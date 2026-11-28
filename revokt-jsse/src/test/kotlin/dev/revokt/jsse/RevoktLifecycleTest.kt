@@ -14,8 +14,6 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.SeedSource
-import dev.revokt.SignatureVerifier
-import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
@@ -166,8 +164,8 @@ class RevoktLifecycleTest {
     @Test
     fun `start and close are idempotent, start after close throws, and the engine closes once`() {
         val revokt = bare().enforcement(Enforcement.OBSERVE).open()
-        val first = revokt.start()
-        assertEquals(first, revokt.start())
+        revokt.start()
+        revokt.start()
         revokt.close()
         revokt.close()
         assertEquals(1, engine.closes)
@@ -426,26 +424,5 @@ class RevoktLifecycleTest {
             assertTrue("NO_DATA_REJECTS_WITHOUT_LOCAL_DATA" in e.message.orEmpty(), e.message)
         }
         assertTrue(loaderThreads(revokt).isEmpty())
-    }
-
-    @Test
-    fun `start returns validate's WARNINGs then the S diagnostics`() {
-        val probe = setOf("1.2.840.10045.4.3.2")
-        val verifier =
-            object : SignatureVerifier by JcaSignatureVerifier() {
-                override fun unsupportedOids(): Set<String> = probe
-            }
-        val builder = bare().enforcement(Enforcement.OBSERVE).policy(RevoktPolicy.STRICT).signatureVerifier(verifier)
-        val revokt = builder.open()
-        val expected =
-            revokt.validate(Enforcement.OBSERVE).map { it.code } + DiagnosticCode.UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP
-        assertEquals(expected, revokt.start().map { it.code })
-        assertTrue(revokt.validate(Enforcement.OBSERVE).isNotEmpty())
-    }
-
-    @Test
-    fun `a verifier probe without a classical gap and DEFAULT give no S diagnostic`() {
-        val revokt = bare().enforcement(Enforcement.OBSERVE).open()
-        assertEquals(revokt.validate(Enforcement.OBSERVE), revokt.start())
     }
 }

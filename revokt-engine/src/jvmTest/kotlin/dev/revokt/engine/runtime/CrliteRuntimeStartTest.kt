@@ -441,9 +441,14 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
                 recording.messages.any { (level, m) -> level == LogLevel.WARN && "SEED_PAST_REJECT_THRESHOLD" in m },
                 "logged, since the start task may end after start() returned: ${recording.messages}",
             )
+            // Measured from the stored generation's signed ts: a restart an hour after it raises nothing (a fresh
+            // runtime, since the code is session-sticky once raised).
+            reset(keepStore = true)
+            val early = runtime(seed, policy = RevoktPolicy.STRICT)
+            early.startTask(early.startSeed(soleSeed = false, nowMillis = ts + hour)) { ts + hour }
             assertEquals(
                 emptyList(),
-                runtime.diagnostics(ts + hour).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+                early.diagnostics(ts + hour).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
                 "measured from the stored generation's signed ts",
             )
         }
@@ -473,8 +478,15 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertEquals(newer, runtime.crlite().generationFile, "adopted under rule (b)")
         val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
         assertEquals(1, runtime.diagnostics(past).count { it.code == code })
-        // 30 d and 30 min after the seed's ts, but under 30 d after the adopted generation's.
-        assertEquals(0, runtime.diagnostics(ts + 30 * 24 * hour + 30 * minute).count { it.code == code })
+        // 30 d and 30 min after the seed's ts, but under 30 d after the adopted generation's: a restart then raises
+        // nothing (a fresh runtime, since the code is session-sticky once raised).
+        val early = ts + 30 * 24 * hour + 30 * minute
+        storage.inner.delete(pointerKey)
+        reset(keepStore = true)
+        val other = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
+        other.startTask(other.startSeed(soleSeed = false, nowMillis = early)) { early }
+        assertEquals(newer, other.crlite().generationFile, "adopted under rule (b)")
+        assertEquals(0, other.diagnostics(early).count { it.code == code })
     }
 
     @Test

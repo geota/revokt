@@ -7,8 +7,11 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
+import dev.revokt.Enforcement
 import dev.revokt.LogLevel
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktState
 import dev.revokt.WarningCode
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.seed.SeedFixture
@@ -96,6 +99,10 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
             true
         }
 
+    /** The state `Revokt` would publish in `STARTED` (spec §4). */
+    private fun CrliteRuntime.state(): RevoktState =
+        state(RevoktLifecycle.STARTED, Enforcement.ENFORCE, emptyList(), null, now)
+
     private fun warned(code: WarningCode): Boolean =
         recording.messages.any { it.first == LogLevel.WARN && it.second.startsWith("$code: ") }
 
@@ -105,6 +112,8 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
             val first = runtime(DirectoryStorage(root))
             first.start()
             assertFalse(first.storageFallback)
+            assertFalse(first.state().storageFallback)
+            assertEquals(emptyList(), first.state().warnings)
             assertTrue(locked(root), "held from openStore() to closeStore()")
             val files = tree(root)
             assertEquals("1", files["store.version"]?.toByteArray()?.decodeToString())
@@ -134,6 +143,8 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
             runtime.start()
             assertTrue(runtime.storageFallback)
             assertTrue(warned(WarningCode.STORE_NEWER_LAYOUT), "${recording.messages}")
+            assertTrue(runtime.state().storageFallback)
+            assertEquals(listOf(WarningCode.STORE_NEWER_LAYOUT), runtime.state().warnings.map { it.code })
             assertEquals("$ts/${delta.id}", runtime.crlite().generationId, "the seed is live, in memory")
             assertEquals(before, tree(root))
             assertFalse(locked(root))
@@ -147,6 +158,11 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
             DirectoryStorage(root).lock().use { runtime.start() }
             assertTrue(runtime.storageFallback)
             assertTrue(warned(WarningCode.STORE_LOCKED), "${recording.messages}")
+            // On the state (spec §4): the fallback, and STORE_LOCKED with the logged text, no dataset.
+            val locked = runtime.state().warnings.single()
+            assertEquals(WarningCode.STORE_LOCKED, locked.code)
+            assertEquals(null, locked.dataset)
+            assertTrue(runtime.state().storageFallback)
             assertTrue(runtime.crlite().generationId != null, "the seed is live, in memory")
             // The holder has gone; a second openStore() (a start() retried) keeps the in-memory store.
             runtime.openStore()
