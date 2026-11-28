@@ -32,7 +32,8 @@ jobs:
       - name: version is SemVer
         env:
           VERSION: ${{ github.event.inputs.version }}
-        run: printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        # No leading zeros: release-seed.yml's oldest-minor check refuses such a tag, which would stop every seed release.
+        run: printf '%s' "$VERSION" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
       - name: check, api, golden fixture
         env:
           VERSION: ${{ github.event.inputs.version }}
