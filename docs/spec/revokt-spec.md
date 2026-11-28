@@ -598,7 +598,7 @@ remaining a subsequence.
 - V `IO_DISPATCHER_UNCONFINED`: `ioDispatcher` is exactly
   `Dispatchers.Unconfined` → `WARNING` under both enforcements (fetches would run on the loader thread, defeating the
   per-fetch timeout, §4). Other inline executors are covered by §4's sentence only.
-- R: `outcome(NO_ISSUER) == ALLOW` with the PKIX fallback disabled (§5.1: the fallback is load-bearing).
+- R: `outcome(NO_ISSUER) == ALLOW` with the PKIX fallback disabled (§5.1 decision step 6: the fallback is load-bearing).
 - (not a diagnostic) [0.3] An empty anchor set, a throwing `getAcceptedIssuers()` or a failed index build throws `IllegalStateException` from `trustManager(delegate)` in `STARTED` and from `start()` for consumer trust managers created in `CREATED`, on both platforms (§5.1 "Anchor snapshot"). In 0.2 the anchor snapshot build throws it, `start()` succeeds and `Evaluator.evaluate` throws it until an index exists (§11).
 - S `SEED_UNREADABLE` / `SEED_CHANNEL_MISMATCH` / `STORE_UNREADABLE` / `STORE_MIGRATED` / `STORE_NEWER_LAYOUT` (per §6.5) / `STORE_LOCKED` (§3: another process holds the store lock); S→`ERROR` thrown by `start()` under `ENFORCE` with `outcome(NO_DATA) == REJECT` when the seed is the only local data source and is unreadable: **in that configuration, and only when the synchronous read of the pointer and its `live` generation file (§6.5 Load's steps 1 and 2) finds no stored generation (first run, a rebuild, corruption), the seed's verification, `index.bin` rebuild, `prepare` and `activate` run synchronously inside `start()` on the calling thread, before the flip and before any loader task exists (the one exception to "loader dispatcher only"; a `prepare` or `activate` failure is `SEED_UNREADABLE` and throws here; the factory lock is released around this work, §5.1 lifecycle)**; with a pointer and `live` that pass Load's steps 1 and 2 (§6.5) the loader decodes it as §5.1 states (falling to `previous`, then the seed, so a readable store masks a bad seed and the common cold start never decodes on the calling thread), otherwise on the loader task (a loud failure in `CREATED`, platform-only, instead of a silent reject-all); when the start task's store step then leaves no generation (that `live` fails Load's step 3 or 4 on the loader and the seed does not install either, or a store read throws there and the read stays unresolved), `start()` has already returned and does not throw: `NO_DATA` rejects every handshake until a generation installs, and the condition is logged at `ERROR` naming `SEED_UNREADABLE` and `NO_DATA`, except while the loader thread is interrupted (`close()` stopping it) (`CrliteRuntimeStartTest` "a sole-seed start whose live fails step 3 beside a seed that does not verify logs SEED_UNREADABLE", "a sole-seed start whose store read throws on the loader logs SEED_UNREADABLE, unless it is interrupted"); [0.3] with `state` it is `SEED_UNREADABLE` on `RevoktState.warnings` beside `generationId == null` and `pending == false` for the dataset, the triple `NO_DATA_AT_FLIP` reads (`RevoktStateTest`); `STORE_UNREADABLE` never throws (§6.5); a seed
   channel mismatch is an `ERROR` thrown synchronously by `start()` on both platforms (the `seed.json`
@@ -634,7 +634,7 @@ remaining a subsequence.
 | `MAX_BACKOFF` | 24 h | cap on honoured `Backoff`/`Retry-After` and on persisted `backoffUntilMillis`; computed failure backoff ≤ the 6 h poll interval; the longest wait between two scheduled syncs |
 | `POLL_INTERVAL` / `POLL_JITTER` | 6 h / 36 min | the wait after a sync that did not fail, plus a jitter uniform in `[0, POLL_JITTER)` (§5.1 "The sync schedule"; `RevoktLimitsTest`) |
 | `MIN_POLL_DELAY` | 60 s | the shortest wait between two scheduled syncs, so a `Retry-After: 0` or a backoff already past never re-polls at once (§7.1) |
-| `AWAIT_DATA_COMPAT`, `AWAIT_DATA_DEFAULT` | measured (§6.4) on Android; a fixed 2 s on the JVM (§11) | readiness deadline per channel |
+| `AWAIT_DATA_COMPAT`, `AWAIT_DATA_DEFAULT` | measured (§6.4's `AWAIT_DATA_<CHANNEL>` rule) on Android; a fixed 2 s on the JVM (§11) | readiness deadline per channel |
 
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree compared, and one more per AVA pair a directoryName comparison
@@ -795,7 +795,7 @@ pointer and its `live` generation file through §6.5 Load's steps 1 and 2 (a fai
 in memory, §3; test-plan.md (e), `CrliteRuntimeStartTest`), and the `seed.json` header (`SEED_CHANNEL_MISMATCH` →
 `IllegalStateException`). **When the sole-seed `ENFORCE` configuration finds no pointer and `live` that pass Load's
 steps 1 and 2** (§4 S bullet) the factory lock is now released, the seed is verified, rebuilt, prepared
-and activated on the calling thread (more than §6.4's interpreted load on the default channel, since the seed's
+and activated on the calling thread (more than the interpreted load on the default channel in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage), since the seed's
 bodies are also inflated, hashed and decoded for `buildIndex`),
 the lock is re-taken, snapshots are built for any trust manager created in the gap (it saw `CREATED`
 and built nothing), and the flip follows; a `trustManager(d)` racing this therefore blocks only for the
@@ -980,7 +980,7 @@ The pseudocode of `reconstruct` is explanatory, not normative: [docs/design/walk
   built it: no issuer rule is applied to it; `jdk.certpath.disabledAlgorithms` and provider
   divergence from the delegate fail the build, and like every failed build (null or a throw) are reported as
   `Finding.FallbackNotUsed(FAILED)` and surface as `PLATFORM_ONLY` on a walk `NotFound` at a trust-manager binding.
-  When it is skipped (`FallbackNotUsed(SKIPPED)`) or disabled (`DISABLED`) is decision step 6's.
+  Decision step 6 states when it is skipped (`FallbackNotUsed(SKIPPED)`) or disabled (`DISABLED`).
 
 **Anchor snapshot, built where upki builds its state.** The snapshot (`getAcceptedIssuers()` plus
 the `CandidateIndex` build over `platformTrust.anchors(delegate)`, i.e. `getAcceptedIssuers()`, ~10 ms for 140 anchors) exists before any handshake can go past step 1
@@ -1407,9 +1407,9 @@ the x5u validity (`CLOCK_SKEW`).
 
 ### 7.2 Mozilla CRLite, channels, seeds and data artifacts [M1]
 Channel is top-level (`DEFAULT`: all reasons, a 6.0 MB full and 242 KB a delta on average (measured 2026-11-12,
-§6.4), Firefox desktop and the public mirrors; `COMPAT`: keyCompromise, cessationOfOperation, privilegeWithdrawn, a
+[core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)), Firefox desktop and the public mirrors; `COMPAT`: keyCompromise, cessationOfOperation, privilegeWithdrawn, a
 1.57 MB full and 134 KB a delta (the same measurement),
-Firefox for Android, no public mirror). Recommended: `DEFAULT` for backends, `COMPAT` for Android apps (APK and metered cost, §12). Delta chain depth varies: 8 deltas per channel on Remote Settings on 2026-10-21, 52 on 2026-11-12 (§6.4). When the stored full is no longer the delta parent, the new full downloads
+Firefox for Android, no public mirror). Recommended: `DEFAULT` for backends, `COMPAT` for Android apps (APK and metered cost, §12). Delta chain depth varies: 8 deltas per channel on Remote Settings on 2026-10-21, 52 on 2026-11-12 ([core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)). When the stored full is no longer the delta parent, the new full downloads
 in the same sync, on any network: neither Firefox nor upki defers a download on a metered network. **Seeds** verified like a live fetch except x5u validity at the seed's signed
 `last_modified`; a seed-backed generation is never `NO_DATA`; a future-dated seed installs like any other (§6.5); `DataState.fromSeed`, `ageMillis` and
 `stale` are loud. **Data artifacts**: date-versioned (`YYYY.MM.DD`, the run's UTC date; the signed `<ts>` is not

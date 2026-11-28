@@ -44,8 +44,8 @@ protection, JVM scanner expectations.
 
 ## 3.2 `RevocationEngine` and the upki-backed engine
 
-**Why selection equivalence makes the two engines agree.** The core's `index.bin` consistency rule (every
-`index.bin` the loader installs is selection-equivalent by construction) is what makes the Kotlin engine's
+**Why selection equivalence makes the two engines agree.** The core's `index.bin` consistency rule, that the loader builds every `index.bin` it
+installs and so each is selection-equivalent by construction, is what makes the Kotlin engine's
 coverage-driven filter selection (§6.2, every filter consulted by its own coverage) equal to C2SP's
 `index.bin`-driven selection (upki binary-searches the log directory and loads only the filters it names)
 on every generation the suite admits; upki's `Index::write` writes one entry per (log, filter), the filter's
@@ -232,8 +232,8 @@ candidate, so it accepts the attacker's path in either order. M2's candidate ord
 preload, is Firefox's `FindIssuer` order. Querying only the first path's SPKI encoding is as in Firefox. Neither
 reference applies the RFC 5280 self-issued exemptions either.
 
-Name constraints follow Firefox's mozilla::pkix ([name-constraints.md](../spec/name-constraints.md), §5.1, pinned to `pkixnames.cpp` at
-`cac25a6`): directoryName and rfc822Name subtrees are evaluated, the subject's emailAddress attributes stand in
+Name constraints follow Firefox's mozilla::pkix ([name-constraints.md](../spec/name-constraints.md), §5.1, pinned to
+`pkixnames.cpp` at `cac25a6`): directoryName and rfc822Name subtrees are evaluated, the subject's emailAddress attributes stand in
 for a missing subjectAltName, and a serverAuth leaf's CN-ID is checked when its subjectAltName has no dNSName or
 iPAddress. Where revokt is stricter than Firefox:
 - the 250,000-comparison bound, which pkix does not have;
