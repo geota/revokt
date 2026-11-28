@@ -10,6 +10,8 @@ Status: **draft spec, revision 61** · Target: JVM 17+ and Android API 26+, Kotl
 builds on. Its companions:
 - [test-plan.md](test-plan.md): §9, the fixture rows, §9.1 fuzzing and the walker properties, §9.2 the differential
   parser oracle (normative);
+- [name-constraints.md](name-constraints.md), [seed-archive.md](seed-archive.md) and [x5u-chain.md](x5u-chain.md):
+  §5.1's nameConstraints rule, §6.5's seed archive and writer, and §7.1's x5u chain (normative);
 - [references.md](references.md): Appendix A, the verification log;
 - [CHANGELOG.md](CHANGELOG.md): what each revision changed, and why;
 - [`docs/design/`](../design/): non-normative notes for later milestones and cut features, each promoted into this
@@ -18,7 +20,7 @@ builds on. Its companions:
 - [`docs/design/core-rationale.md`](../design/core-rationale.md): the rationale, measurements and worked examples
   behind this file's sections (not normative).
 
-What enters this file, and its line budget, follow CONTRIBUTING §1 ("Keeping the core small").
+What enters this file, and its word budget, follow CONTRIBUTING §1 ("Keeping the core small").
 
 ## 1. Problem and gap
 
@@ -207,17 +209,8 @@ they have no POM. Why Apache over MIT: [core-rationale.md §3](../design/core-ra
 
 ### 3.1 Containing the MPL port
 
-MPL-2.0 is file-level copyleft. Upstream files carry the Exhibit A header only, **no Exhibit B**.
-1. One module, own `LICENSE` and `NOTICE`; every publication's POM lists MPL-2.0 only; CI asserts.
-2. 1:1 translation files in `…clubcard.port` with SPDX and provenance headers; glue in `…clubcard.api` under Apache.
-3. `reuse lint` on every PR plus the header-location rule.
-4. `public` + `@RevoktInternalApi` (error-level opt-in, engine only), BCV `nonPublicMarkers = ["dev.revokt.RevoktInternalApi", "dev.revokt.RevoktTestingApi"]` (so testing builders never enter the 1.0 dump), `implementation` scope. The cross-artifact plumbing `Revokt` (revokt-jsse) drives in revokt-engine (identity registry, store lock, loader, `generationEpoch`/`policyEpoch`, the `RevocationEngine` seam of §3.2) is public under `@RevoktInternalApi`; a Kotlin consumer compile runs beside the Java one in CI, since `@JvmSynthetic` members are invisible to BCV.
-5. No `inline fun`, no `const val` in the port.
-6. Never shaded or merged into another Apache artifact.
-7. `UPSTREAM.md`; weekly drift job; re-syncs translate the upstream diff.
-8. `-sources.jar` on Central; POM license picked up by notice tooling.
-9. Contributions under MPL-2.0; DCO.
-10. Exit path: nothing MPL is supported API; the oracle corpus is the acceptance test.
+Project rules, kept with their item numbers in [CONTRIBUTING §10.1](../../CONTRIBUTING.md#101-containing-the-mpl-port-spec-31);
+"§3.1 item N" anywhere means that list's item N.
 
 ### 3.2 `RevocationEngine` and the upki-backed engine
 
@@ -944,34 +937,8 @@ within that `pathLenConstraint`, counting every CA between it and the leaf, self
 `keyCertSign` when it has keyUsage; and it lists the request's purpose (`serverAuth`, or `clientAuth` for a client
 certificate) when it has extKeyUsage, `anyExtendedKeyUsage` not counting. Every nameConstraints on the path, an
 anchor's included, must admit each certificate below it, under mozilla::pkix's rule (`pkixnames.cpp` at Firefox
-`cac25a6`, Appendix A; fixture (as)), stated in full here:
-
-- **The names a certificate presents:** each subjectAltName entry; its subject as a directoryName, always; when it has
-  no subjectAltName extension at all, each subject `emailAddress` attribute as an rfc822Name, one that is not an
-  IA5String failing; and, for the leaf of a `serverAuth` request whose subjectAltName holds no dNSName or iPAddress,
-  its CN-ID. The CN-ID is the subject's last commonName: a dNSName when its value is a PrintableString, UTF8String or
-  TeletexString that is a valid presented DNS name (a wildcard allowed), else an iPAddress when it is a dotted IPv4
-  address (four decimal components of 0 to 255 without leading zeros); a last commonName of another string type, or
-  that is neither, presents nothing. A subject read for these attributes must be a well-formed `Name` with no empty
-  RDN.
-- **The subtrees:** a permitted list binds a name only when it holds a subtree of the name's form, and one of those
-  must then match; an excluded subtree that matches is a violation. By form:
-  - **dNSName:** on label boundaries, ignoring ASCII case; `""` matches every name and a leading dot only subdomains;
-    a wildcard name is inside a permitted subtree only when every expansion is, and inside an excluded one when any
-    expansion could be.
-  - **iPAddress:** address and mask of the same family; a mask that is not ones then zeros fails.
-  - **directoryName:** a permitted subtree's RDNs must be a prefix of the name's, so the empty Name admits every name
-    and a non-empty Name never admits an empty subject. RDNs at the same position hold as many AVAs, compared in
-    encoded order, not as sets; two AVAs match when their type OIDs and value bytes are equal and their value tags
-    are equal, a UTF8String and a PrintableString counting as one, with no case or whitespace folding. Any excluded
-    directoryName subtree, the empty Name included, refuses every certificate below it.
-  - **rfc822Name:** a presented mailbox must be valid: dot-separated atoms of RFC 2822 `atext`, no quoted string,
-    `@`, and a valid DNS name without a wildcard. A subtree with an `@` is one mailbox, valid too, and matches the
-    same mailbox ignoring ASCII case. One without is a host: `example.com` matches the mailboxes at that host only,
-    not its subdomains, `.example.com` those at its subdomains only, and `""` every mailbox.
-  - **URI and any other form** that a name and a subtree share: a violation.
-- **Failing closed:** a value that does not read, a duplicated extension, a malformed name or subtree met in a
-  comparison, and a subject that must be read and does not, all fail.
+`cac25a6`, Appendix A; fixture (as)), stated in full in
+[name-constraints.md](name-constraints.md).
 
 Each rule is a dead end before the link is verified; an anchor by bytes is exempt from all but its nameConstraints.
 The comparisons are bounded as Limits states (fixture (as)). An `UNSUPPORTED` link is never trusted. Why these rules
@@ -1168,7 +1135,7 @@ nothing stored is ever changed into something else. **A file's name in a generat
 the SHA-256 of the filename's ASCII bytes (not `attachment.hash`), 32 characters in all, since §6.3 admits names of up
 to 64 characters and C2SP up to 32. That name is the file's name in `index.bin` and `GenerationFiles.names`, derived
 at load from the records; no key is named after an attachment. A seed's `attachments/<f>` entry keeps the attachment
-filename f, is looked up by it (Seed archive, below) and is mapped by this rule at load. Two attachments that map to
+filename f, is looked up by it ([seed-archive.md](seed-archive.md)) and is mapped by this rule at load. Two attachments that map to
 one name fail the generation before any body is fetched: `SyncOutcome.FAILED` with `INDEX_INCONSISTENT`, and
 `SEED_UNREADABLE` for a seed (`buildIndex` refuses it). 0.2's in-memory store keeps its generation directories with
 `meta.json` until this layout replaces them in 0.3; no stored data depends on them. Path segments for dataset and
@@ -1240,7 +1207,7 @@ generation `H`:
 1. read `generations/H`, check the size cap, re-hash it against `H` and parse it, with this dataset and channel and a
    `generationVersion` this binary reads;
 2. schema-check `records` for the channel (`CrliteSchema`, capped at `MAX_CHANGESET_RECORDS`) and place the filters
-   (`buildIndex`'s placement, Seed archive below);
+   (`buildIndex`'s placement, [seed-archive.md](seed-archive.md));
 3. read each placed filter's blob and re-hash it against its record's `attachment.hash`;
 4. rebuild `index.bin` with `buildIndex` (≤ 1 MiB, §3.2) and build `GenerationFiles` under the derived names. At
    `start()` `buildIndex` reads each placed filter's coverage alone, the first field after the 2-byte prefix in v3
@@ -1339,29 +1306,9 @@ the pinned content-signature root (signatures, names and every check except vali
 periods are then checked at the decoded `<ts>` (§7.2), so only JSON signed under Mozilla's root is decoded inside
 `start()`. The budgets are measured on HotSpot only; ART is not asserted.
 
-**Seed archive** (`revokt-seed-<channel>`, weekly; **shipped by default**: `SeedSource.bundled()`, the builder default, resolves `/revokt/seed-<channel>.zip` from that artifact's jar on the classpath, which an app bundles in 0.2 (a GitHub release asset, §7.2), and the OkHttp and Android quickstarts say so): a zip with `seed.json` {`seedFormat`, `channel`,
-`dataset`, `filterFormat`, `recordsLastModified`, `engineFloor`}, `records.json` (byte-for-byte the canonical-JSON signed payload `{"data": records sorted by id, tombstones removed, "last_modified": "<ts>"}`, so the seed verifier hashes the file unchanged; the `<ts>` inside it, verified, is the seed's timestamp for every rule below, the unsigned `seed.json.recordsLastModified` being a hint for the header read only), `signature` (the `signature` field as served, of the `metadata.signatures[]` entry that verified when the seed was
-built, whose `x5u` body is `x5u.pem`: unpadded base64url of the raw r‖s pair, any non-empty even length, a
-wrong-size pair failing verification, §7.1; for today's P-384 leaf the 128-character text of 96 bytes), `x5u.pem` (the x5u body as served, leaf first), `attachments/<f>`, `index.bin` (produced by one engine function `buildIndex(records, channel)` with entries ordered by `(effectiveTimestamp, record id)`, full before deltas; it places exactly the channel's one full filter, a channel with none or more than one being refused
-(`SyncOutcome.FAILED` with `INDEX_INCONSISTENT`, or `SEED_UNREADABLE` for a seed; the previous generation
-stays live), plus every delta of the channel, ordered by time, without reading `parent`, as Firefox does (upki-mirror walks the `parent` chain instead, Appendix A; an extra delta can only add
-revocations, so the rule fails closed); a placed filter that does not decode is `FAILED` with `FILTER_UNREADABLE`; its
-output bytes are frozen per `seedFormat`, a change bumps `seedFormat`, which is what makes the load-time byte compare valid across minors; the weekly job calls that function from the oldest supported minor). **Entry names** (a zip entry's name is outside the signature): the loader never derives a name or a path from a zip entry. It accepts exactly the fixed entries `seed.json`, `records.json`, `signature`, `x5u.pem` and `index.bin`, plus `attachments/<f>` for each §6.3-checked `attachment.filename` f of a record in the verified `records.json` that `buildIndex(records, channel)` places in the generation, and reads each entry by that exact name. The entries are the zip's central directory: every read goes through a central-directory entry whose local header names the same file, and the first entry is `seed.json`; otherwise the seed is `SEED_UNREADABLE`. A duplicate, extra or missing entry is `SEED_UNREADABLE`; an entry that differs from an expected name only in letter case is an extra entry, and so is a directory entry. The fixed entries are checked before any entry but `seed.json` is read, and at that check every name that is neither a fixed entry nor under `attachments/` is already extra; the attachment entries are checked once `records.json` is verified and before any of them is inflated. **Entry caps, enforced while inflating** (zip-declared sizes are untrusted; `fromResource`/`fromPath`/`of` accept any file, and the sole-seed `ENFORCE` path inflates inside `start()`, where an `OutOfMemoryError` would crash-loop an app): `records.json` ≤ `MAX_JSON_BYTES`, `x5u.pem` ≤ `MAX_X5U_BYTES`, each attachment ≤ `min(signed size, MAX_FILTER_BYTES)`, `index.bin` ≤ 1 MiB, `seed.json` ≤ 64 KiB, `signature` ≤ 64 KiB, and the whole archive ≤ 256 MiB (`SeedArchive.MAX_BYTES`: a channel at today's sizes, a 6 MB full and deltas of about 242 KB, holds about 254 MB even at the full `MAX_CHANGESET_RECORDS` of 1,024 records, and a real seed is far below that; the cap is what makes a source that never ends fail closed, and a larger archive is refused whole, never truncated or partly read); over any cap → `SEED_UNREADABLE`, never a store failure (§10 supply chain; `SeedArchiveTest`, `SeedLoaderTest`). **The zip the loader reads** (`SeedArchiveTest`, `SeedArchiveFuzzTest`): one disk, no zip64, an end record with no comment as the archive's last bytes, right after a central directory of at most 1 MiB and at most 5 + `MAX_CHANGESET_RECORDS` entries; each entry stored or deflated, never encrypted, its local header naming the same file with the same method and flags (and, without a data descriptor, the same CRC-32 and sizes), its data ending before the central directory, no two entries overlapping, and each inflating to exactly its declared size and CRC-32; anything else is `SEED_UNREADABLE`. The source is re-opened for each read (the central directory, `seed.json`, the fixed entries, the attachments), and each read must find the same size and central directory, else `SEED_UNREADABLE`. **`seed.json`** is a JSON object whose `seedFormat`, `recordsLastModified` and `engineFloor` are integers and whose `channel`, `dataset` and `filterFormat` are enum names (`"COMPAT"`, `"CRLITE"`, `"V3"`), other members ignored; `seedFormat` must be 1, and an `engineFloor` above the engine's level (1) is unreadable (`SeedHeaderTest`, `SeedLoaderTest`). `records.json` must be the canonical payload of its own records and `<ts>`; every placed filter's encoding must be listed by the engine, and `filterFormat` must name the full filter's decoded encoding (a delta may be in another listed encoding, `SeedLoaderTest`); each is `SEED_UNREADABLE` otherwise. The seed's generation id is `"<ts>/<last placed record id>"`, a sync's shape. Engine rules: `seedFormat` or
-`engineFloor` above what this engine supports, or `filterFormat ∉ revocationEngine.formats`, → `SEED_UNREADABLE` warning and the seed is ignored (so in the sole-seed `ENFORCE` configuration `start()` throws, §4 S bullet); **a seed whose signed timestamp is ahead of the local clock installs like any other** (the timestamp is Mozilla-signed and its x5u checks run at that signed time, so "future" can only mean the local clock is behind; no rule on signed data reads the local clock, §7.1), with `ageMillis` clamped at 0 and the watermark set as for any seed;
-`channel` ≠ configured channel → `SEED_CHANNEL_MISMATCH` `ERROR` thrown by `start()`; the shipped
-`index.bin` is **rebuilt from `records.json` and byte-compared** at load (the signature binds records
-and attachment hashes, not parentage), a mismatch → `SEED_UNREADABLE`; the weekly job publishes
-every `seedFormat` the oldest supported minor lists, in the filter format Mozilla signs.
-**The writer** (`buildSeed` and the job's core `SeedJob`, internal to revokt-engine; `SeedWriterTest`): the entries in
-the order `seed.json`, `records.json`, `signature`, `x5u.pem`, `index.bin`, then `attachments/<f>` in placement order;
-`seed.json` stored (the reader accepts it deflated too) and every other entry raw deflate at level 9; each entry dated
-1980-02-01 00:00, with flags 0, no extra field, no comment and no data descriptor; `seed.json` compact JSON with its
-members in the order listed above and `filterFormat` the full filter's decoded encoding (a delta may be in another
-encoding the engine lists, as a sync installs it). It refuses whatever the loader would refuse. The job fetches and
-verifies as a sync verifies the whole collection (`monitor/changes`, the changeset with no `_since`, the server root's
-attachment base, each placed attachment by size and SHA-256), loads the archive once from memory under the source's
-pins, and only then writes it, through a temporary file moved into place. One changeset gives one archive on the same
-Temurin 21 build, whose zlib deflates it; the weekly job pins that build and records it in its attestation.
+**Seed archive** and **the writer**: the archive's entries and their names, the entry caps, the zip the loader
+reads, `seed.json`, the engine rules a seed is loaded under, and the archive `buildSeed` writes are normative in
+[seed-archive.md](seed-archive.md), which also defines `buildIndex(records, channel)`.
 **Seed-load rule** (the seed always leaves a live generation behind; `SeedLoaderTest`, `SeedLoaderStoreTest`,
 `SeedAdoptTest`). The store is read first: a read that throws fails the load with nothing written (`STORE_FAILED`); a
 malformed `updater.json` reads as absent. Each store fault is counted once, where it is found. A seed load at
@@ -1400,7 +1347,7 @@ malformed `updater.json` reads as absent. Each store fault is counted once, wher
 
 ### 7.1 Mozilla Remote Settings protocol and verification [M1]
 All constants live in `MozillaRemoteSettings` (per source, overridable), including the pinned root
-SPKI hash set and the three fields read from each `metadata.signatures[]` entry (`signature`, `x5u`, `mode`). `MozillaRemoteSettings.Builder` exposes `baseUrl`, `attachmentBaseUrl` and `allowedDomains` (§4). **Hosts:** `allowedDomains` (default `cdn.mozilla.net`, Mozilla's CDN) governs every host revokt takes from unsigned input: a host is allowed when it equals a domain or ends with `.` and a domain, on a label boundary, so `evilcdn.mozilla.net` is not; domains and rewrite targets are compared exactly, ASCII case included. It applies to an `x5u` host after the rewrite and to the server's attachment base. Firefox checks neither host; the rule stays because the server root response is unsigned, and it is what keeps a compromised settings host from pointing clients at arbitrary hosts, while integrity rests on the pinned root and the signed hashes. **The attachment base:** `attachmentBaseUrl` is null by default, and the base is then the server root's `capabilities.attachments.base_url`, as Firefox reads it: `GET <baseUrl>/` once per sync, only before the first attachment the sync fetches (a sync that fetches none makes no such request), under `MAX_JSON_BYTES`, never persisted. The value must be a string read by the x5u URL grammar below (`https://` in lowercase, no userinfo, a DNS host name, no port or port 443), with no path or a path of `pchar`s and `/` and no query or fragment, and a host `allowedDomains` allows; Mozilla's is `https://firefox-settings-attachments.cdn.mozilla.net/` (Appendix A). Anything else, a failed fetch included, is `SyncOutcome.FAILED` with `ATTACHMENT_BASE`, a feed failure that advances nothing, with no fallback to a built-in URL. A configured `attachmentBaseUrl` pins the base: it is not fetched and not checked against `allowedDomains`. **a private mirror that serves the changeset, attachment and x5u bytes unchanged (a byte-for-byte reverse proxy of the three Mozilla hosts) with the builder's `baseUrl` and a pinned `attachmentBaseUrl` pointing at it, `allowedDomains` holding the mirror host, and `x5uHostRewrite("content-signature-2.cdn.mozilla.net", mirrorHost)` (`attachment.location` is relative, so `attachmentBaseUrl` suffices, and pinned because a byte-for-byte proxy serves Mozilla's `base_url`; the rewrite is applied to the parsed x5u URI host before the `allowedDomains` check, so no JSON is rewritten on the wire; x5u is outside the signed payload; the https-only, port-443 and no-userinfo rules apply to the mirror host too), verifies and installs as `SIGNED` under the default `sourceId`, so the delta path carries over (`_since` is the served generation's own `<ts>`, §7.1, and the watermark is per dataset and channel and carries over whatever the `sourceId`, §6.5); this is the supported offline-fleet path** (`c2spMirror` is bootstrap-only and never updates a seeded client, §7.3). Base `https://firefox.settings.services.mozilla.com/v1` (the Kinto API, Firefox's own `services.settings.server`; `/v2`, a distinct newer server that was hours old at verification, serves the same changeset shape and is the documented alternative value of `MozillaRemoteSettings.baseUrl`; both verified 2026-10-22, Appendix A);
+SPKI hash set and the three fields read from each `metadata.signatures[]` entry (`signature`, `x5u`, `mode`). `MozillaRemoteSettings.Builder` exposes `baseUrl`, `attachmentBaseUrl` and `allowedDomains` (§4). **Hosts:** `allowedDomains` (default `cdn.mozilla.net`, Mozilla's CDN) governs every host revokt takes from unsigned input: a host is allowed when it equals a domain or ends with `.` and a domain, on a label boundary, so `evilcdn.mozilla.net` is not; domains and rewrite targets are compared exactly, ASCII case included. It applies to an `x5u` host after the rewrite and to the server's attachment base. Firefox checks neither host; the rule stays because the server root response is unsigned, and it is what keeps a compromised settings host from pointing clients at arbitrary hosts, while integrity rests on the pinned root and the signed hashes. **The attachment base:** `attachmentBaseUrl` is null by default, and the base is then the server root's `capabilities.attachments.base_url`, as Firefox reads it: `GET <baseUrl>/` once per sync, only before the first attachment the sync fetches (a sync that fetches none makes no such request), under `MAX_JSON_BYTES`, never persisted. The value must be a string read by the x5u URL grammar ([x5u-chain.md](x5u-chain.md); `https://` in lowercase, no userinfo, a DNS host name, no port or port 443), with no path or a path of `pchar`s and `/` and no query or fragment, and a host `allowedDomains` allows; Mozilla's is `https://firefox-settings-attachments.cdn.mozilla.net/` (Appendix A). Anything else, a failed fetch included, is `SyncOutcome.FAILED` with `ATTACHMENT_BASE`, a feed failure that advances nothing, with no fallback to a built-in URL. A configured `attachmentBaseUrl` pins the base: it is not fetched and not checked against `allowedDomains`. **a private mirror that serves the changeset, attachment and x5u bytes unchanged (a byte-for-byte reverse proxy of the three Mozilla hosts) with the builder's `baseUrl` and a pinned `attachmentBaseUrl` pointing at it, `allowedDomains` holding the mirror host, and `x5uHostRewrite("content-signature-2.cdn.mozilla.net", mirrorHost)` (`attachment.location` is relative, so `attachmentBaseUrl` suffices, and pinned because a byte-for-byte proxy serves Mozilla's `base_url`; the rewrite is applied to the parsed x5u URI host before the `allowedDomains` check, so no JSON is rewritten on the wire; x5u is outside the signed payload; the https-only, port-443 and no-userinfo rules apply to the mirror host too), verifies and installs as `SIGNED` under the default `sourceId`, so the delta path carries over (`_since` is the served generation's own `<ts>`, §7.1, and the watermark is per dataset and channel and carries over whatever the `sourceId`, §6.5); this is the supported offline-fleet path** (`c2spMirror` is bootstrap-only and never updates a seeded client, §7.3). Base `https://firefox.settings.services.mozilla.com/v1` (the Kinto API, Firefox's own `services.settings.server`; `/v2`, a distinct newer server that was hours old at verification, serves the same changeset shape and is the documented alternative value of `MozillaRemoteSettings.baseUrl`; both verified 2026-10-22, Appendix A);
 only `monitor/changes` and per-collection `changeset`; `_expected` mandatory; a delta poll sends `_since=<ts>`
 bare in the changeset query, as Firefox does, where `<ts>` is the served
 generation's own, read from the file that is the merge base (§6.5), **only while that file loads, its `<ts>` is the live
@@ -1430,97 +1377,9 @@ before any state change every record is schema-validated for the requested colle
 schemas likewise); a verified changeset whose records fail validation is `SyncOutcome.FAILED` with
 `SCHEMA_REJECTED`, counts as a feed failure, and advances nothing. Redirects are never followed. **JSON**: the
 engine's own tree and tokenizer; duplicate keys and unpaired surrogates rejected; keys sorted by code
-point. **Content signature**: each entry's `mode` is read, and an entry is tried when it is absent, `null` or `p384ecdsa`; the algorithm is never derived from it. **x5u chain**: the body is
-read as `rustls-pki-types` 1.15.1 reads it (upki v1.0.1's pin): text and blank lines outside a block are skipped; a block whose label `rustls-pki-types` knows (`CERTIFICATE`,
-`PUBLIC KEY`, `RSA PRIVATE KEY`, `PRIVATE KEY`, `EC PRIVATE KEY`, `X509 CRL`, `CERTIFICATE REQUEST`, `ECHCONFIG`) is
-decoded, only `CERTIFICATE` blocks are kept and the others dropped, and a decode error in any of them fails the body;
-a block with an unknown label is skipped undecoded; the base64 decoder skips whitespace (HT, LF, VT, FF, CR, space)
-and needs no padding; a body that ends inside a block, or has no `CERTIFICATE` block, fails; HTTPS from a host `allowedDomains` allows (today `content-signature-2.cdn.mozilla.net`; the parsed URI host after rejecting userinfo, a non-https scheme and a port other than 443; `_expected` is validated as an integer before it enters a query string). **The x5u URL grammar**, strict and never repaired: `https://` in lowercase, so `HTTPS://` is refused; an authority with no userinfo; a host that is a DNS host name (labels of ASCII letters, digits and `-` of 1 to 63 characters that start and end with a letter or digit, at most 253 in all, no trailing dot, a last label that starts with a letter, as `java.net.URI` reads a host), never an IP literal and never a percent-encoded or non-ASCII host; no port, or port 443; then a path and an optional query of RFC 3986 `pchar`s, `/` and `?`, every `%` followed by two hex digits; and any fragment, which must be one RFC 3986 allows and is dropped. Anything else is `FAILED` with `X5U_URL`, never repaired, `MAX_X5U_BYTES` (64 KiB) cap; **algorithm floor** for every link below the terminal (Firefox's `AppTrustDomain` set): a signature is RSA PKCS#1 v1.5 or ECDSA with SHA-256, SHA-384 or SHA-512 (an ECDSA AlgorithmIdentifier with NULL or absent parameters, as mozilla::pkix reads it), or `id-RSASSA-PSS` whose parameters are byte for byte one of mozilla::pkix's three encodings (SHA-256, SHA-384 or SHA-512 with NULL hash parameters, MGF1 with the same hash, a salt length equal to the hash length, `trailerField` omitted for its default 1); a link's key is `rsaEncryption` of at least 2048 bits or `id-ecPublicKey` on P-256, P-384 or P-521, so an `id-RSASSA-PSS` key fails; anything else `FAILED` (`ALGORITHM`; the JCA verifier is called directly, so `jdk.certpath.disabledAlgorithms` does not apply). This floor is the x5u chain's own: §3's `id-RSASSA-PSS` rule for the TLS verifier is unchanged; validity at verification time for the leaf
-and every non-terminal link; for every non-leaf link below the terminal: basicConstraints `cA = TRUE`,
-`pathLenConstraint` honoured, subject name equal to the child's issuer (raw or canonical), keyUsage
-`keyCertSign` when present (`KEY_USAGE`);
-links verified with the signed TBS algorithm; root SPKI hash in the pinned set (today one entry, the SPKI SHA-256 of
-`CN=root-ca-production-amo`, `3317FA45154AC7DA55694D3782316056471FC147C04AED3E03FFE99565B1E2E7`, which
-`MozillaRemoteSettings.DEFAULT` pins; certificate SHA-256 `C8A80E9A…A106DB`; both verified in Appendix A;
-the set is additive while any seed references a root); **the terminal is a trust anchor**: the first certificate after the leaf whose SPKI is
-pinned, anything after it ignored (a pinned SPKI on the leaf pins nothing, so a chain pinned only there is `FAILED`,
-`NOT_PINNED`; mozilla::pkix fails a pinned root used as the end entity with
-`ERROR_CA_CERT_USED_AS_END_ENTITY`, and rustls-webpki never takes the end entity as an anchor); only its SPKI is checked, never its validity, CA bits, key usage
-or subject. **The path is the x5u order:** the leaf first, each certificate verified under the next one's key, with no
-path search or reordering (why both rules, and how Firefox differs: [core-rationale.md §7.1](../design/core-rationale.md#71-mozilla-remote-settings-protocol-and-verification-m1)). **Order:** the pin lookup runs first, over each certificate after the leaf as read leniently (§9.2's parser);
-the strict profile below then applies only to the links below the terminal, and the terminal is read for its SPKI
-alone. Leaf EKU,
-when present, codeSigning and never `id-kp-OCSPSigning` (`EKU`); an absent one passes, as mozilla::pkix's `requiredEKUIfPresent` reads it. Leaf SAN (`SAN`): present, of dNSNames only, each a plain DNS host name (no wildcard, no empty or malformed name), one of them `onecrl.content-signature.mozilla.org` with ASCII case ignored, as Firefox matches it; other dNSNames are allowed. Two narrowings from Firefox stay: a wildcard never matches, since the signer name is exact and a wildcard leaf would sign for every content-signature signer; and a name of another form fails, since nameConstraints are evaluated for dNSNames only and such a name could escape a CA's constraint. Any non-terminal certificate
-on the path outside its window at a live fetch is `SyncOutcome.FAILED` with `CLOCK_SKEW`.
-
-**The chain follows mozilla::pkix** (at Firefox
-`cac25a6fa321b0051932359b84c4e2fe3caabdc5`, with rustls-webpki consulted: 0.104.0-alpha.7, the version upki builds paths
-with (`upki/Cargo.toml:32` at 9821cce), its divergences listed in Appendix A and `docs/decisions/DIVERGENCES.md`). Every failure is
-`SyncOutcome.FAILED` with `X5U_CHAIN`, and the parenthesis names the chain's failure reason. For every link below the terminal:
-- **DER as mozilla::pkix reads it** (`PARSE` for the certificate's outer structure, `EXTENSION` inside an
-  extension value): in the outer structure, minimal tag and length headers; no indefinite length, the
-  TBS and the outer `signatureAlgorithm` included; no element the certificate grammar does not place (a TLV after the
-  SPKI other than the optional unique IDs, which are primitive, and `[3]`, a second SEQUENCE inside `[3]`, bytes after
-  an extension's `extnValue`); a minimally encoded serial; the `critical` BOOLEAN `00` or `FF`; zero unused bits in
-  the signature BIT STRING. Each extension value revokt reads (basicConstraints, keyUsage, extKeyUsage, subjectAltName,
-  nameConstraints, the leaf's embedded SCT list) is parsed first and to its end, and anything malformed is
-  `EXTENSION`: bytes after the value, a BOOLEAN other than `00` or `FF`, a non-minimal length, an empty keyUsage BIT
-  STRING (`03 00`) or one with no named-bit byte (`03 01 00`), an empty extKeyUsage SEQUENCE (`30 00`) or a non-OID
-  element in it, an unknown GeneralName tag. Only a well-formed value reaches the `SAN`, `EKU` and `KEY_USAGE` checks,
-  so a SAN with an unknown GeneralName tag is `EXTENSION`, not `SAN`. An empty `extnValue` is the understood-empty rule
-  below. The TLS feature is compared byte for byte and never parsed. Times are read
-  as mozilla::pkix reads them: `UTCTime` as `YYMMDDHHMMSSZ` and `GeneralizedTime` as `YYYYMMDDHHMMSSZ`, either type
-  for any year (Mozilla's `Content Signing Intermediate` uses GeneralizedTime `20150317000000Z`), a year of 1970 or
-  later, and notBefore ≤ notAfter. **What mozilla::pkix accepts and revokt accepts too, although DER or RFC 5280
-  forbids it:** an explicitly encoded v1 version (bug 1031093), an explicit DEFAULT FALSE for `critical` and for
-  `cA`, an empty Extensions SEQUENCE, a negative or zero serial, and a keyUsage BIT STRING without the minimal
-  named-bit encoding. This is the x5u chain's profile only: §9.2's TLS parser stays as lenient as the platforms.
-- **Version and names:** the version INTEGER is 0 to 3 (`PARSE` otherwise; 3 is v4), and `[3]` is read whatever the
-  version, an implicit v1 included, as mozilla::pkix does; an issuer name with no RDN fails (`NAME`).
-- **Outer algorithm** (`ALGORITHM`): the outer `signatureAlgorithm` equals the TBS `signature` as parsed algorithms,
-  with a NULL and an absent parameter comparing equal. The link is still verified with the signed TBS algorithm.
-- **SubjectPublicKeyInfo** (`ALGORITHM`), as mozilla::pkix's `CheckSubjectPublicKeyInfo`: zero unused bits in its
-  BIT STRING; `id-ecPublicKey` with a namedCurve OID only and an uncompressed point, the bytes after `04` exactly twice the
-  field length in bytes; `rsaEncryption` with NULL parameters (absent fails) and a minimally encoded positive modulus and
-  exponent.
-- **Extensions** (`EXTENSION`): an OID that occurs twice fails, whatever it is (RFC 5280's MUST NOT; stricter than
-  mozilla::pkix, which rejects only a repeated extension it understands, Appendix A); an understood extension with
-  an empty value fails, except `id-pkix-ocsp-nocheck`; a malformed basicConstraints or keyUsage on the leaf fails as
-  on every link; a `pathLenConstraint` above 127 fails, as mozilla::pkix's integer reader does. **The leaf's
-  embedded SCT list** (as Firefox): when the leaf carries the extension, its `extnValue` is exactly one
-  OCTET STRING with nothing after it (`pkixbuild.cpp` lines 218 to 229 at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`,
-  `ExtractSignedCertificateTimestampListFromExtension`); anything else fails. The list's content is not read.
-- **Critical extensions** (`EXTENSION`): a critical extension outside mozilla::pkix's understood set
-  (`BackCert::RememberExtension`: keyUsage, subjectAltName, basicConstraints, nameConstraints, certificatePolicies,
-  policyConstraints, extKeyUsage, inhibitAnyPolicy, authorityInfoAccess, the TLS feature extension, the embedded SCT
-  list and qcStatements, and, when critical, `id-pkix-ocsp-nocheck` and the Netscape certificate type) fails on any
-  link. A critical Netscape certificate type is accepted only when basicConstraints and extKeyUsage are both present,
-  whose own checks then decide (mozilla::pkix does not read the type bits).
-- **TLS feature** (`EXTENSION`), enforced between the links below the terminal, as mozilla::pkix's
-  `CheckTLSFeatures`: when a non-leaf link below the terminal carries the TLS feature extension, its child carries one
-  with the same value, its `extnValue` compared byte for byte. The terminal's TLS feature is never read: the root is pinned, and a TLS feature there could only
-  add a constraint.
-- **Leaf basicConstraints:** `cA = TRUE` on the leaf fails (`LEAF_CA`; Firefox `ERROR_CA_CERT_USED_AS_END_ENTITY`,
-  webpki `CaUsedAsEndEntity`).
-- **EKU below the leaf** (`EKU`): every non-leaf link below the terminal that has an extKeyUsage includes codeSigning
-  (anyExtendedKeyUsage alone does not). The terminal's is never read.
-- **nameConstraints**, critical or not, as mozilla::pkix enforces them (`pkixbuild.cpp`, `pkixnames.cpp`), on every
-  non-leaf link below the terminal and checked against every one of the leaf's dNSNames:
-  - a dNSName in no permitted dNSName subtree, when any permitted dNSName subtree is listed, or in an excluded one,
-    fails (`NAME_CONSTRAINTS`). Permitted applies per name type, so permitted subtrees of other types alone do not
-    restrict the dNSName;
-  - a subtree matches on label boundaries, ignoring ASCII case: a base without a leading dot covers the name and its
-    subdomains (`bigfoo.bar.com` is not under `foo.bar.com`), one with a leading dot only the subdomains, and the
-    empty base `""` matches every name, so it permits all when permitted and rejects all when excluded;
-  - a malformed or unsupported constraint fails (`EXTENSION`): an invalid dNSName base (an absolute `x.`, `.`, a
-    wildcard), an encoded `minimum` or `maximum`, an empty NameConstraints, an empty GeneralSubtrees, and any
-    directoryName subtree, which mozilla::pkix checks against the subject and revokt does not evaluate (fail closed).
-    Each GeneralSubtree is still parsed: an unknown GeneralName tag is malformed (`EXTENSION`), and an encoded
-    `minimum` or `maximum` fails whatever the form. Only the base of a form revokt does not evaluate is left
-    unevaluated: such a subtree cannot affect a leaf whose only name is a dNSName. An rfc822Name subtree has no
-    effect, as in mozilla::pkix: its fallback to the subject's emailAddress (`pkixnames.cpp` `SearchNames`) runs
-    only for a certificate with no subjectAltName, and the leaf must carry one.
-  - Only the leaf's name is checked; mozilla::pkix and webpki check every descendant (Appendix A).
+point. **Content signature**: each entry's `mode` is read, and an entry is tried when it is absent, `null` or `p384ecdsa`; the algorithm is never derived from it. **x5u chain**: how the body is read, the x5u URL grammar, the algorithm floor, the pinned terminal, the path
+order, the leaf's EKU and SAN, and the profile every link below the terminal is held to are normative in
+[x5u-chain.md](x5u-chain.md).
 
 **Rollback guard**, as Firefox's `RemoteSettingsClient` compares a changeset's timestamp with its local data's (Appendix A):
 a high-water mark (the watermark) on the signed `last_modified` (`<ts>`, the value the verified payload was built
@@ -1840,28 +1699,11 @@ Not normative: [docs/design/crema-approach.md](../design/crema-approach.md).
 
 ## 13. Naming and publishing
 
-**Decision: `revokt`** (what was verified, and the trademark call: [core-rationale.md §13](../design/core-rationale.md#13-naming-and-publishing)).
-Consequences:
-1. Register `revokt.dev` and claim `dev.revokt` on Central before the first tag; the repository lives
-   under the maintainer's account, never a `Revokt` organisation.
-2. README and POM description open with "revokt, a Kotlin TLS revocation library, is not affiliated
-   with Revokt (revokt.com)"; no `.com` anywhere in docs or artifacts; the project never uses the
-   bare word as a product name in marketing contexts outside the JVM ecosystem.
-3. Artifact ids per §3; POM license Apache-2.0 except `revokt-clubcard`.
-4. Trademark risk: the decision, and when it is revisited, are in [core-rationale.md §13](../design/core-rationale.md#13-naming-and-publishing).
-5. The OkHttp and Android README quickstarts add the `revokt-seed-<channel>` jar (a GitHub release asset in 0.2,
-   §7.2) beside the binding, so the `SeedSource.bundled()` default resolves (§4, §6.5).
+Project rules, kept with their item numbers in [CONTRIBUTING §10.2](../../CONTRIBUTING.md#102-naming-and-publishing-spec-13).
 
 ## 14. Governance and maintenance
 
-A project with two release-capable maintainers (under the maintainer's personal account, §13); Central Portal publishing from CI only, through a protected release environment with a second maintainer's approval, PGP-signed, with provenance attestations (no OIDC trusted publishing exists for the Portal);
-`MAINTAINERS.md` (what keeps working untouched for a year; the pinned-root retention rule); the
-§3.1 containment checks on every PR; weekly upstream-drift and `mozilla/crlite` release watchers;
-`SECURITY.md` with a 90-day disclosure policy; two-person review on the trust manager, walker,
-verifiers and clubcard module; external review before 1.0; **the walker and the `Rule` model get a
-dedicated adversarial review once they are implemented (after the walker, `reconstruct` and decision steps 1–8
-merge) and before the §9.1 walker fuzzer runs against them**, since every review round so far found its hole there.
-**Before 0.2 ships, the §9.1 walker fuzzer must pass P1–P8 against the implementation.**
+Project rules: [CONTRIBUTING §10.3](../../CONTRIBUTING.md#103-governance-and-maintenance-spec-14).
 
 ## Appendix A. Verification log (2026-10-21, additions 2026-10-22)
 

@@ -232,7 +232,7 @@ candidate, so it accepts the attacker's path in either order. M2's candidate ord
 preload, is Firefox's `FindIssuer` order. Querying only the first path's SPKI encoding is as in Firefox. Neither
 reference applies the RFC 5280 self-issued exemptions either.
 
-Name constraints follow Firefox's mozilla::pkix (the core's §5.1 "Why this is sound", pinned to `pkixnames.cpp` at
+Name constraints follow Firefox's mozilla::pkix ([name-constraints.md](../spec/name-constraints.md), §5.1, pinned to `pkixnames.cpp` at
 `cac25a6`): directoryName and rfc822Name subtrees are evaluated, the subject's emailAddress attributes stand in
 for a missing subjectAltName, and a serverAuth leaf's CN-ID is checked when its subjectAltName has no dNSName or
 iPAddress. Where revokt is stricter than Firefox:
