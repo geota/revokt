@@ -44,8 +44,8 @@ protection, JVM scanner expectations.
 
 ## 3.2 `RevocationEngine` and the upki-backed engine
 
-**Why selection equivalence makes the two engines agree.** The core's `index.bin` consistency rule (every
-`index.bin` the loader installs is selection-equivalent by construction) is what makes the Kotlin engine's
+**Why selection equivalence makes the two engines agree.** The core's `index.bin` consistency rule, that the loader builds every `index.bin` it
+installs and so each is selection-equivalent by construction, is what makes the Kotlin engine's
 coverage-driven filter selection (§6.2, every filter consulted by its own coverage) equal to C2SP's
 `index.bin`-driven selection (upki binary-searches the log directory and loads only the filters it names)
 on every generation the suite admits; upki's `Index::write` writes one entry per (log, filter), the filter's
