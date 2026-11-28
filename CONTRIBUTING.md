@@ -716,7 +716,11 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
   tag-derived version would still need a commit for each release. Set it in a `chore(release)` PR once a release is
   on Maven Central, and in that PR run `docs/dev/deps.md`'s commands for its lockfile and verification entries. After
   the first release, or in `0.x` a new minor's, the weekly job fails until that PR merges, by design: the tag says a
-  release exists. After a patch release it keeps loading with the earlier patch of the same minor until then.
+  release exists. After a patch release it keeps loading with the earlier patch of the same minor until then. The smoke
+  sources (`data/seed/src/smoke`) must compile against both this commit and that release, so a change to them or to the
+  `@RevoktInternalApi` seam they call keeps the older form working: `check` compiles them against the release
+  (`:revokt-seed:compileSmokeOldestSupported`; against this commit while the property is empty), so such a break fails
+  the PR rather than the weekly job.
 - **Release workflow** (never by hand): `workflow_dispatch` by a maintainer on `main` → build on the pinned
   toolchain → `apiCheck` and the golden-fixture diff rule (§4 growability) → reproducible-build check → SBOM →
   **`release` environment**, whose required reviewers are both maintainers with "Prevent self-review" on

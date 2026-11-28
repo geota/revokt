@@ -84,8 +84,9 @@ internal object OldestSupported {
 
 /**
  * `checkOldestSupportedVersion` ([OldestSupported.problem]): fails unless `revokt.oldestSupportedVersion` and the
- * newest release tag agree. Every oldest-minor smoke load and its compilation depend on it, so a mismatch fails before
- * anything resolves the released artifact. It declares no outputs, so it is never up to date.
+ * newest release tag agree. Every oldest-minor smoke load depends on it, and the `smokeOldest` compilation and the
+ * network writes run after it, so in the weekly job a mismatch fails before anything resolves the released artifact or
+ * fetches from Mozilla. It declares no outputs, so it is never up to date.
  */
 abstract class CheckOldestSupportedTask : DefaultTask() {
     /** `revokt.oldestSupportedVersion`, blank when unset. */

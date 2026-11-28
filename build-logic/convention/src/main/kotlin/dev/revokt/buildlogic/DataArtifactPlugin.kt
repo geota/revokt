@@ -74,7 +74,9 @@ abstract class SeedTimestampExec : JavaExec() {
  *   source set, against that release's revokt-jsse from Maven Central, under dependency verification, and run on its
  *   class path and the jar alone. While it names none, the task is `smokeLoadSeed<Channel>`: nothing is released, so the
  *   oldest supported minor is this commit's. Both depend on `checkOldestSupportedVersion`
- *   ([CheckOldestSupportedTask]), which fails when a release exists that the property does not name.
+ *   ([CheckOldestSupportedTask]), which fails when a release exists that the property does not name; the compile and
+ *   the network writes run after it. `check` runs `compileSmokeOldestSupported`, the smoke sources compiled against
+ *   that release (or this commit), without the guard.
  * - `seedTimestamp<Channel>` (#308): the weekly job's floor check re-verifies the content signature of the last
  *   released seed jar, `-Prevokt.seedJar=<absolute path>`, under Mozilla's pins with the x5u valid at its signed
  *   `<ts>` (the engine's `verifySeedSignature`), and writes that `<ts>` to `-Prevokt.seedTimestampOut=<file>`
@@ -177,9 +179,20 @@ class DataArtifactPlugin : Plugin<Project> {
                 oldest.set(oldestVersion)
                 newest.set(providers.gradleProperty(OldestSupported.NEWEST_RELEASE_PROPERTY))
             }
+        // In a job the guard runs before the release resolves; check compiles it without the guard, which needs the tag.
         if (smokeOldest != null) {
-            tasks.named(smokeOldest.getCompileTaskName("kotlin")) { dependsOn(guard) }
+            tasks.named(smokeOldest.getCompileTaskName("kotlin")) { mustRunAfter(guard) }
         }
+        // Every check compiles the smoke sources against the oldest supported minor, so a change to them, or to the API
+        // they call, cannot break only the weekly job: against the named release, or this commit while none is named.
+        val compileOldest =
+            tasks.register("compileSmokeOldestSupported") {
+                description = "Compiles the smoke sources against the oldest supported engine minor: " +
+                    (if (smokeOldest == null) "this commit, none being released." else "${OldestSupported.MODULE}:$oldestVersion.")
+                group = "verification"
+                dependsOn((smokeOldest ?: smoke).classesTaskName)
+            }
+        tasks.named("check") { dependsOn(compileOldest) }
 
         for (channel in DataArtifacts.CHANNELS) {
             val suffix = channel.replaceFirstChar { it.uppercase() }

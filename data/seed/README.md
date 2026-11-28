@@ -65,7 +65,8 @@ is empty, nothing is released, so the oldest supported minor is the run's own co
 `smokeLoadSeed<Channel>`. The job passes the newest `vX.Y.Z` tag as `-Prevokt.newestRelease`, and
 `checkOldestSupportedVersion` fails the run when a release exists that the property does not name, or names a minor no
 longer supported. A named release that does not resolve or verify fails the run too; neither falls back to the run's
-commit.
+commit. `check` compiles the smoke sources against that release (`compileSmokeOldestSupported`), so they must keep
+compiling against both it and this commit.
 
 ```
 ./gradlew :revokt-seed:smokeLoadOldestSeedCompat -Prevokt.newestRelease= -Prevokt.seedVersion=YYYY.MM.DD   # empty: no release yet

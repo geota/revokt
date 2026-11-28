@@ -233,21 +233,56 @@ class DataArtifactPluginFunctionalTest {
             assertTrue(":revokt-seed:smokeLoadSeedCompat SKIPPED" in dry, "no fallback to the same-commit load:\n$dry")
             assertTrue(":revokt-seed:checkOldestSupportedVersion SKIPPED" in dry, dry)
             val tasks = runner(dir, ":revokt-seed:tasks", "--all").build().output
-            assertFalse("SmokeOldest" in tasks, "a smokeOldest source set exists with nothing named:\n$tasks")
+            assertFalse("SmokeOldestKotlin" in tasks || "smokeOldestClasses" in tasks, "a smokeOldest source set exists with nothing named:\n$tasks")
+            // check compiles the smoke sources against this commit, the oldest supported minor while none is released.
+            val check = runner(dir, ":revokt-seed:check", "--dry-run").build().output
+            assertTrue(":revokt-seed:compileSmokeOldestSupported SKIPPED" in check && ":revokt-seed:compileSmokeKotlin SKIPPED" in check, check)
             // An empty value is unset too.
             File(dir, "gradle.properties").appendText("${OldestSupported.PROPERTY}=\n")
             runner(dir, ":revokt-seed:checkOldestSupportedVersion", newest("")).build()
         }
 
+    /** release-seed.yml's smoke loads, in its order: the same-commit ones first. */
+    private val workflowTasks =
+        arrayOf(
+            ":revokt-seed:smokeLoadSeedCompat",
+            ":revokt-seed:smokeLoadSeedDefault",
+            ":revokt-seed:smokeLoadOldestSeedCompat",
+            ":revokt-seed:smokeLoadOldestSeedDefault",
+        )
+
+    /** The workflow's run with [newestRelease], which must fail on the guard before any network write or compile. */
+    private fun failsBeforeFetching(
+        dir: File,
+        newestRelease: String,
+        says: String,
+    ) {
+        // --write-locks: the fixture's lockfile holds no state for the smoke configurations this run resolves.
+        val failed = runner(dir, *workflowTasks, newest(newestRelease), "-Prevokt.seedVersion=2026.11.28", "--write-locks").buildAndFail().output
+        assertTrue(says in failed, failed)
+        for (task in listOf("writeSeedCompat", "writeSeedDefault", "compileSmokeOldestKotlin")) {
+            assertFalse("Task :revokt-seed:$task" in failed, "$task ran before the guard:\n$failed")
+        }
+    }
+
     @Test
     fun `a release that gradle_properties does not name fails before anything is fetched`() =
         withDir { dir ->
             oldestBuild(dir, oldest = null)
-            val failed = runner(dir, ":revokt-seed:smokeLoadOldestSeedCompat", ":revokt-seed:smokeLoadSeedCompat", newest("0.2.0")).buildAndFail().output
-            assertTrue("v0.2.0 is released, but ${OldestSupported.PROPERTY} in gradle.properties is empty" in failed, failed)
-            assertFalse("Task :revokt-seed:writeSeedCompat" in failed, "the network write ran first:\n$failed")
+            failsBeforeFetching(dir, "0.2.0", "v0.2.0 is released, but ${OldestSupported.PROPERTY} in gradle.properties is empty")
             val unpassed = runner(dir, ":revokt-seed:checkOldestSupportedVersion").buildAndFail().output
             assertTrue("needs -P${OldestSupported.NEWEST_RELEASE_PROPERTY}" in unpassed, unpassed)
+        }
+
+    @Test
+    fun `a named release of a minor no longer supported fails before anything is fetched or compiled`() =
+        withDir { dir ->
+            oldestBuild(dir, oldest = "0.2.0")
+            failsBeforeFetching(dir, "0.3.0", "only the latest 0.x minor is supported")
+            // The compile waits for the guard even when it is asked for first.
+            val first = runner(dir, ":revokt-seed:compileSmokeOldestKotlin", ":revokt-seed:checkOldestSupportedVersion", newest("0.3.0")).buildAndFail().output
+            assertTrue("only the latest 0.x minor is supported" in first, first)
+            assertFalse("Task :revokt-seed:compileSmokeOldestKotlin" in first, "the compile ran before the guard:\n$first")
         }
 
     @Test
@@ -264,9 +299,13 @@ class DataArtifactPluginFunctionalTest {
             assertTrue(classpath.any { it.endsWith("/revokt-jsse-0.2.0.jar") }, "the release is not on the class path:\n$out")
             assertTrue(classpath.any { it.endsWith("/build/seed/revokt-seed-compat-unset.jar") }, "the seed jar is not on the class path:\n$out")
             assertFalse(classpath.any { "/revokt-jsse/build/" in it || "/revokt-engine/build/" in it }, "a local project is on the class path:\n$out")
-            // check neither compiles nor lints the release's sources.
+            // check compiles the smoke sources against the release, without the guard (it has no tag), and lints them
+            // only as the smoke source set.
             val check = runner(dir, ":revokt-seed:check", "--dry-run").build().output
-            assertFalse("compileSmokeOldestKotlin" in check || "detektSmokeOldest" in check, "check resolves the release:\n$check")
+            for (task in listOf("compileSmokeOldestKotlin", "compileSmokeOldestSupported")) {
+                assertTrue(":revokt-seed:$task SKIPPED" in check, "check does not compile against the release:\n$check")
+            }
+            assertFalse("checkOldestSupportedVersion" in check || "detektSmokeOldest" in check, "check runs the guard or lints twice:\n$check")
         }
 
     @Test
