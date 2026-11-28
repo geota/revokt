@@ -28,7 +28,7 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    core, counted by `wc -w docs/spec/revokt-spec.md`. Words, not lines, because the core mixes hard-wrapped prose
    with signature lines thousands of characters long, so a line count measures wrapping more than content; words
    rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
-   left the core at about 37,200 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
+   left the core at about 37,300 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
    pass brings the core back under it. Every other rule of this paragraph binds the three
    companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
    no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
