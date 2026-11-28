@@ -5,8 +5,8 @@
 
 Normative: the nameConstraints rule of §5.1 "Why this is sound", which every path member and an anchor's
 nameConstraints are held to (fixture (as)), under mozilla::pkix's rule (`pkixnames.cpp` at Firefox `cac25a6`,
-Appendix A). Moved out of `revokt-spec.md` by the 0.2 deletion pass (#399), unchanged, so a citation of §5.1 "Why
-this is sound" still covers it; section numbers here are the core's. The comparison bound is §5.1 Limits'.
+Appendix A). §5.1 points here, so a citation of §5.1 "Why this is sound" covers this file. Section numbers here
+are the core's. The comparison bound is §5.1 Limits'.
 
 - **The names a certificate presents:** each subjectAltName entry; its subject as a directoryName, always; when it has
   no subjectAltName extension at all, each subject `emailAddress` attribute as an rfc822Name, one that is not an

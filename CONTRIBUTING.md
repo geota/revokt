@@ -29,8 +29,11 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    with signature lines thousands of characters long, so a line count measures wrapping more than content; words
    rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
    left the core at about 37,200 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
-   pass brings the core back under it. The companions are not counted, and are no loophole: text moves to one only
-   as a self-contained normative block that a core section points to.
+   pass brings the core back under it. Every other rule of this paragraph binds the three
+   companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
+   no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
+   them out, and they are no loophole: text moves to one only as a self-contained normative block that a core
+   section points to.
 2. **Spec changes are `spec` PRs**, reviewed like code, merged before the code that depends on them. A spec
    diff under 20 lines that is inseparable from its code may ride in the code PR, which then also carries
    the `kind/spec` label and the reviewer checks the spec diff against the three growability contracts

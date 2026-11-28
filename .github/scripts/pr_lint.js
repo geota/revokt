@@ -86,14 +86,14 @@ if (maintainers.length >= 2) {
 
 const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
 
-// Trademark rule (spec §13): every added line that mentions revokt.com is the disambiguation sentence, except in
+// Trademark rule (CONTRIBUTING section 10.2, item 2): every added line that mentions revokt.com is the disambiguation sentence, except in
 // the files that state the rule itself.
 const ruleFiles = /^(CONTRIBUTING\.md|GOVERNANCE\.md|README\.md|NOTICE|docs\/spec\/.*|docs\/adr\/.*|\.github\/scripts\/pr_lint\.js)$/;
 for (const f of files) {
   if (!f.patch || ruleFiles.test(f.filename)) continue;
   for (const line of f.patch.split('\n')) {
     if (/^\+/.test(line) && /revokt\.com/.test(line) && !/not affiliated with Revokt \(revokt\.com\)/.test(line)) {
-      failures.push(`${f.filename} mentions revokt.com outside the disambiguation sentence (spec §13)`);
+      failures.push(`${f.filename} mentions revokt.com outside the disambiguation sentence (CONTRIBUTING section 10.2)`);
       break;
     }
   }

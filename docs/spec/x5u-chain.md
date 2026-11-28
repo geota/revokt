@@ -3,9 +3,9 @@
 
 # The x5u chain (§7.1)
 
-Normative: §7.1's rules for the content signature's x5u chain. Moved out of `revokt-spec.md` by the 0.2 deletion
-pass (#399), unchanged, so a citation of §7.1 "x5u chain" or of the x5u URL grammar still points here; section
-numbers here are the core's, and "below" means this file.
+Normative: §7.1's rules for the content signature's x5u chain, which §7.1 points to, so a citation of §7.1 "x5u
+chain" or of the x5u URL grammar means this file. Section numbers here are the core's, and "below" means this
+file.
 
 **x5u chain**: the body is
 read as `rustls-pki-types` 1.15.1 reads it (upki v1.0.1's pin): text and blank lines outside a block are skipped; a block whose label `rustls-pki-types` knows (`CERTIFICATE`,

@@ -3,9 +3,10 @@
 
 # The seed archive and its writer (§6.5)
 
-Normative: §6.5's seed archive format, the loader's rules for reading it, and the writer. Moved out of
-`revokt-spec.md` by the 0.2 deletion pass (#399), unchanged, so a citation of §6.5 "Seed archive" still points
-here; section numbers here are the core's, and "below" and "above" mean §6.5 there (Load, the seed-load rule).
+Normative: §6.5's seed archive format, the loader's rules for reading it, and the writer, which §6.5 points to, so
+a citation of §6.5 "Seed archive" means this file. Section numbers here are the core's. "Every rule below"
+includes the core's §6.5 seed-load rule, and the layout and Load it names are the core's §6.5; "above" in the
+writer means `seed.json` in this file.
 
 **Seed archive** (`revokt-seed-<channel>`, weekly; **shipped by default**: `SeedSource.bundled()`, the builder default, resolves `/revokt/seed-<channel>.zip` from that artifact's jar on the classpath, which an app bundles in 0.2 (a GitHub release asset, §7.2), and the OkHttp and Android quickstarts say so): a zip with `seed.json` {`seedFormat`, `channel`,
 `dataset`, `filterFormat`, `recordsLastModified`, `engineFloor`}, `records.json` (byte-for-byte the canonical-JSON signed payload `{"data": records sorted by id, tombstones removed, "last_modified": "<ts>"}`, so the seed verifier hashes the file unchanged; the `<ts>` inside it, verified, is the seed's timestamp for every rule below, the unsigned `seed.json.recordsLastModified` being a hint for the header read only), `signature` (the `signature` field as served, of the `metadata.signatures[]` entry that verified when the seed was
