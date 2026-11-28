@@ -31,6 +31,39 @@ command on the Renovate branch and pushes.
 
 The dependency ingress files are protected paths (CODEOWNERS).
 
+## The seed job's oldest supported release
+
+`revokt.oldestSupportedVersion` in `gradle.properties` (CONTRIBUTING §9) adds a `smokeOldest` source set to
+`:revokt-seed` that depends on `dev.revokt:revokt-jsse:<that version>` from Maven Central, and so on its revokt-engine and
+revokt-clubcard and their dependencies; `check` compiles it (`compileSmokeOldestSupported`). The PR that sets or bumps it
+runs the two commands above with the property set: they lock the `smokeOldest*` configurations and add a SHA-256 for
+each `dev.revokt` artifact of that version, and, once the release key exists, the first adds that key as trusted.
+
+Those commands record whatever Maven Central served at that moment, so before committing, check the bytes against the
+release itself (`v` is the version; Gradle's cache holds what it downloaded):
+
+```
+v=X.Y.Z; scratch=$(mktemp -d)
+files=$(find ~/.gradle/caches/modules-2/files-2.1/dev.revokt -path "*/$v/*" -type f)
+gh release download "v$v" --repo geota/revokt --dir "$scratch/v$v"         # the release's jars, .asc and bundles
+for f in $files; do
+  case "$f" in *.jar) gh attestation verify "$f" --repo geota/revokt \
+      --signer-workflow geota/revokt/.github/workflows/release.yml --deny-self-hosted-runners ;; esac
+  gpg --verify "$scratch/v$v/$(basename "$f").asc" "$f"   # each jar, .pom and .module, by the release key
+done
+```
+
+- every jar verifies by its attestation, as built by `release.yml`, and every file by its `.asc`, signed by the key
+  whose fingerprint `SECURITY.md` and `MAINTAINERS.md` publish (the Central Portal copy of the `.asc` serves when the
+  GitHub release attaches only the jars' signatures);
+- each SHA-256 the commands wrote equals `sha256sum` of the file checked above;
+- the `trusted-key` Gradle wrote for `dev.revokt` is that same fingerprint.
+
+The reviewer repeats the check. Once the release key is trusted for the group, any version it signed verifies, so
+verification alone no longer forces a bump commit; STRICT locking does, since a version with no lock state does not
+resolve. Until then, a version with no checksum entries fails verification as well. While the property is empty the
+source set does not exist and nothing is resolved.
+
 ## Keys added after the bootstrap
 
 | Key | Owner (key server uid) | Checked against | Added |
