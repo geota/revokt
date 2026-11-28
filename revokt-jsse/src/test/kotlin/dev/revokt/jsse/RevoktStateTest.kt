@@ -20,7 +20,10 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.SyncOutcome
 import dev.revokt.WarningCode
 import dev.revokt.verify.JcaSignatureVerifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
@@ -83,6 +86,18 @@ class RevoktStateTest {
         val millis: Long,
     ) : Clock {
         override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
+    }
+
+    /** A feed whose requests wait for [release], counting down [entered] first, then answer 503. */
+    private class Held : HttpFetcher {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun fetch(request: FetchRequest): FetchResponse {
+            entered.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            return Down.fetch(request)
+        }
     }
 
     /** A feed that answers every request 503: every sync fails, as one with no reachable server does. */
@@ -151,12 +166,91 @@ class RevoktStateTest {
     }
 
     @Test
-    fun `ready stays false while a required dataset has no generation`() {
+    fun `ready stays false while a required dataset has no generation, and start returns on the task's final state`() {
         val revokt = bare().seed(ScriptedSeed({ headerSeed() }).source).enforcement(Enforcement.OBSERVE).open()
         revokt.start()
-        val state = revokt.awaitState { it.dataStates.values.none { d -> d.pending } }
+        // The start task ended within awaitData, so its final publish is on state when start() returns.
+        val state = revokt.state.value
+        assertFalse(
+            state.dataStates.values
+                .single()
+                .pending,
+        )
         assertFalse(state.ready, "a header-only seed installs nothing")
         assertEquals(RevoktLifecycle.STARTED, state.lifecycle)
+        assertEquals(listOf(WarningCode.SEED_UNREADABLE), state.warnings.map { it.code }, "the loader's full load")
+    }
+
+    @Test
+    fun `the loader publishes after its store step, before the first sync ends`() {
+        val seedHeld = CountDownLatch(1)
+        val seed =
+            ScriptedSeed(
+                { headerSeed() },
+            ) { if (Thread.currentThread().name.startsWith("revokt-loader")) seedHeld.await() }
+        val fetch = Held()
+        val revokt =
+            bare()
+                .seed(seed.source)
+                .remoteSettings(remoteSettings())
+                .enforcement(Enforcement.OBSERVE)
+                .http(fetch)
+                .awaitDataMillis(0)
+                .also { it.pollTimer = Delays() }
+                .open()
+        try {
+            revokt.start()
+            assertEquals(emptyList(), revokt.state.value.warnings, "start()'s own publish, before the store step")
+            seedHeld.countDown()
+            // The store step's load of the header-only seed is unreadable; the first sync's fetch is still held.
+            val state = revokt.awaitState { s -> s.warnings.any { it.code == WarningCode.SEED_UNREADABLE } }
+            assertTrue(fetch.entered.await(10, TimeUnit.SECONDS))
+            assertNull(state.lastSync, "published before the first sync ended")
+        } finally {
+            seedHeld.countDown()
+            fetch.release.countDown()
+        }
+    }
+
+    @Test
+    fun `start publishes after its lock is released, so a collector that runs inline can reach the lock`() {
+        val fetch = Held()
+        // The loader waits in the seed until the test ends, so start()'s publish is the one the collector sees first.
+        val loaderHeld = CountDownLatch(1)
+        val seed =
+            ScriptedSeed(
+                { headerSeed() },
+            ) { if (Thread.currentThread().name.startsWith("revokt-loader")) loaderHeld.await() }
+        val revokt =
+            bare()
+                .seed(seed.source)
+                .remoteSettings(remoteSettings())
+                .enforcement(Enforcement.OBSERVE)
+                .http(fetch)
+                .also { it.pollTimer = Delays() }
+                .open()
+        val reached = CompletableFuture<Boolean>()
+
+        // An inline collector runs on the publishing thread: start()'s, at its STARTED publish. From there another
+        // thread calls syncAsync(), which takes the start lock; it returns only if start() no longer holds it.
+        @Suppress("InjectDispatcher") // The inline dispatcher is the point of the test.
+        val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { s ->
+                    if (s.lifecycle == RevoktLifecycle.STARTED && !reached.isDone) {
+                        val call = CompletableFuture.supplyAsync { revokt.syncAsync() }
+                        reached.complete(runCatching { call.get(2, TimeUnit.SECONDS) }.isSuccess)
+                    }
+                }
+            }
+        try {
+            revokt.start()
+            assertTrue(reached.get(10, TimeUnit.SECONDS), "syncAsync() blocked on the start lock")
+        } finally {
+            collector.cancel()
+            loaderHeld.countDown()
+            fetch.release.countDown()
+        }
     }
 
     @Test
@@ -203,8 +297,10 @@ class RevoktStateTest {
             assertEquals(emptyList(), revokt.state.value.warnings, "session-sticky until close()")
         } finally {
             holder.outputStream.close()
-            assertTrue(holder.waitFor(30, TimeUnit.SECONDS))
+            val exited = holder.waitFor(30, TimeUnit.SECONDS)
+            if (!exited) holder.destroyForcibly()
             dir.toFile().deleteRecursively()
+            assertTrue(exited, "the holder process exits once its input closes")
         }
     }
 

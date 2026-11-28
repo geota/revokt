@@ -56,7 +56,10 @@ public class RevoktState private constructor(
     /** How the last sync ended; null before the first. */
     public val lastSync: SyncResult? = builder.lastSync
 
-    /** When the next scheduled sync runs, on the wall clock; null when nothing polls, before `start()` and after `close()`. */
+    /**
+     * When the next scheduled sync runs, on the wall clock; null when nothing polls, before `start()`, after `close()`,
+     * and when the clock threw as the sync was scheduled.
+     */
     public val nextSyncAtMillis: Long? = builder.nextSyncAtMillis
 
     public val warnings: List<RevoktWarning> = builder.warnings

@@ -7,7 +7,6 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
-import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.Evaluator
 import dev.revokt.HttpFetcher
@@ -149,13 +148,6 @@ public class CrliteRuntime internal constructor(
     private val probe: Set<String> = verifier.unsupportedOids().toSet()
 
     /**
-     * The signed `<ts>` of the seed generation this instance serves: one it installed, or one an earlier process stored
-     * that the recovery chain loaded (a restart is a first start, spec §4 `SEED_PAST_REJECT_THRESHOLD`); null until one is.
-     */
-    @Volatile
-    private var seedTimestampMillis: Long? = null
-
-    /**
      * Whether the start task's store step did not resolve (the #273 review on #143, spec §7.1 "no sync runs after a
      * stored-generation read that threw until that read resolves"): a store read of the recovery chain threw, or the
      * seed's install failed before `activate`. No generation is live then, although the store may hold one, so a sync
@@ -203,7 +195,11 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var sticky: List<RevoktWarning> = emptyList()
 
-    /** `SEED_PAST_REJECT_THRESHOLD` once raised: session-sticky (spec §4), so it stays after a sync replaces the seed. */
+    /**
+     * `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24), decided once, where the served seed generation's `<ts>` is taken: by
+     * `start()`'s sole-seed install or the start task's store step, at that step's clock. Session-sticky: it stays after
+     * a sync replaces the seed, and no later clock reading raises it.
+     */
     @Volatile
     private var seedPast: List<PolicyDiagnostic> = emptyList()
 
@@ -302,7 +298,7 @@ public class CrliteRuntime internal constructor(
         if (storedLive(store)) return true
         val load = loader.load(nowMillis)
         when (load) {
-            is SeedLoad.Installed -> seedTimestampMillis = load.timestampMillis
+            is SeedLoad.Installed -> noteSeedAge(load.timestampMillis, nowMillis)
 
             // The engine holds the seed; the snapshot was published unless a fatal error interrupted it (§6.5).
             is SeedLoad.Failed -> check(load.activated) { unreadable(load) }
@@ -730,10 +726,9 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * The seed's `<ts>` for [diagnostics] from the generation of [dataset] that [recover] leaves served (spec §4
-     * `SEED_PAST_REJECT_THRESHOLD`): a seed generation's signed `<ts>`, whether this start installed it or an earlier
-     * process stored it, with `SEED_PAST_REJECT_THRESHOLD` logged and kept (session-sticky, spec §4); none for a synced
-     * generation, even after a pass served a seed generation first. Nothing served leaves it as it was.
+     * `SEED_PAST_REJECT_THRESHOLD` from the generation of [dataset] that [recover] leaves served (spec §4, B24): a seed
+     * generation's signed `<ts>`, whether this start installed it or an earlier process stored it ([noteSeedAge]); none
+     * for a synced generation, even after a pass served a seed generation first. Nothing served decides nothing.
      */
     private fun noteServedSeed(
         dataset: Dataset,
@@ -741,10 +736,16 @@ public class CrliteRuntime internal constructor(
     ) {
         val served = snapshot.snapshot.datasets[dataset]
         if (served?.generationId == null) return
-        val at = served.sourceTimestampMillis?.takeIf { served.fromSeed }
-        seedTimestampMillis = at
-        if (at == null) return
-        val past = seedPastRejectThreshold(policy.form, at, nowMillis())
+        val at = served.sourceTimestampMillis?.takeIf { served.fromSeed } ?: return
+        noteSeedAge(at, nowMillis())
+    }
+
+    /** Decides `SEED_PAST_REJECT_THRESHOLD` for a served seed generation signed at [at], at [nowMillis]: kept and logged. */
+    private fun noteSeedAge(
+        at: Long,
+        nowMillis: Long,
+    ) {
+        val past = seedPastRejectThreshold(policy.form, at, nowMillis)
         if (past.isNotEmpty()) seedPast = past
         past.forEach { logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}") }
     }
@@ -761,17 +762,11 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * The S diagnostics of spec §4 on `RevoktState.diagnostics` (`SEED_PAST_REJECT_THRESHOLD`,
-     * `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`, `RULE_FLIPPED_THIS_MINOR`), at [nowMillis], over the seed live so far.
-     * `SEED_PAST_REJECT_THRESHOLD` is session-sticky: once raised it stays, after a sync replaces the seed too. With no
-     * clock reading ([nowMillis] null) only a raised one is reported.
+     * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order: `SEED_PAST_REJECT_THRESHOLD` when it was
+     * decided ([seedPast]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`. Reads no clock.
      */
-    public fun diagnostics(nowMillis: Long?): List<PolicyDiagnostic> {
-        val all = startDiagnostics(policy.form, probe, seedTimestampMillis.takeIf { nowMillis != null }, nowMillis ?: 0)
-        val (past, rest) = all.partition { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
-        if (past.isNotEmpty()) seedPast = past
-        return seedPast + rest
-    }
+    public fun diagnostics(): List<PolicyDiagnostic> =
+        seedPast + startDiagnostics(policy.form, probe, seedTimestampMillis = null, nowMillis = 0)
 
     /**
      * The `RevoktState` to publish (spec §4 `revokt.state`), from what this runtime holds and the binding's [lifecycle],
@@ -818,7 +813,7 @@ public class CrliteRuntime internal constructor(
             .lastSync(sync)
             .nextSyncAtMillis(nextSyncAtMillis.takeIf { started })
             .warnings(warnings)
-            .diagnostics(if (started) configuration + diagnostics(nowMillis) else emptyList())
+            .diagnostics(if (started) configuration + diagnostics() else emptyList())
             .build()
     }
 

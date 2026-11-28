@@ -126,6 +126,8 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
             val warning = state.warnings.single()
             assertEquals(WarningCode.SEED_UNREADABLE, warning.code, "sole=$sole")
             assertEquals(Dataset.CRLITE, warning.dataset)
+            // The first raised is kept: the seed load's own, ahead of the sole-seed no-data report's.
+            assertTrue(warning.message.startsWith("seed: "), warning.message)
             // The triple NO_DATA_AT_FLIP reads (spec §4 V bullet).
             assertNull(state.crlite().generationId)
             assertFalse(state.crlite().pending)
@@ -258,5 +260,35 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
         assertTrue(fatal.fatal is OutOfMemoryError, "${fatal.fatal}")
         assertNull(fatal.firstSync, "no sync after a fatal error")
         assertFalse(other.at().crlite().pending, "pending still cleared")
+    }
+
+    @Test
+    fun `a seed fresh at start never raises SEED_PAST_REJECT_THRESHOLD later, with or without a sync replacing it`() {
+        val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
+        val late = ts + 31 * day
+        for (server in listOf(null, Server(ts = ts + hour))) {
+            reset()
+            val runtime = runtime(source(Seed()), RevoktPolicy.STRICT, server)
+            runtime.startSeed(soleSeed = false, nowMillis = now)
+            runtime.startTask(loadSeed = true) { now }
+            assertEquals(server != null, runtime.at().lastSync?.outcome == SyncOutcome.INSTALLED, "server=$server")
+            // §4: decided once, where the seed's <ts> is taken; a publish 31 days on raises nothing.
+            assertEquals(0, runtime.at(late).diagnostics.count { it.code == code }, "server=$server")
+        }
+    }
+
+    @Test
+    fun `the sole-seed install on the calling thread decides SEED_PAST_REJECT_THRESHOLD at its clock`() {
+        val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
+        val past = ts + 31 * day
+        val runtime = runtime(source(Seed()), RevoktPolicy.STRICT)
+        assertFalse(runtime.startSeed(soleSeed = true, nowMillis = past), "installed on the calling thread")
+        runtime.startTask(loadSeed = false) { past }
+        assertEquals(1, runtime.at(past).diagnostics.count { it.code == code })
+        reset()
+        val fresh = runtime(source(Seed()), RevoktPolicy.STRICT)
+        fresh.startSeed(soleSeed = true, nowMillis = now)
+        fresh.startTask(loadSeed = false) { past }
+        assertEquals(0, fresh.at(past).diagnostics.count { it.code == code }, "fresh when start() installed it")
     }
 }

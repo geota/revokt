@@ -435,7 +435,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
             assertEquals(stored, runtime.crlite().generationFile)
             assertEquals(installedAt, updater(now).seedInstalledAtMillis, "the seed did not install again")
             assertTrue(runtime.crlite().fromSeed)
-            val fired = runtime.diagnostics(past).single { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
+            val fired = runtime.diagnostics().single { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
             assertEquals(Dataset.CRLITE, fired.dataset)
             assertTrue(
                 recording.messages.any { (level, m) -> level == LogLevel.WARN && "SEED_PAST_REJECT_THRESHOLD" in m },
@@ -448,7 +448,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
             early.startTask(early.startSeed(soleSeed = false, nowMillis = ts + hour)) { ts + hour }
             assertEquals(
                 emptyList(),
-                early.diagnostics(ts + hour).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+                early.diagnostics().filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
                 "measured from the stored generation's signed ts",
             )
         }
@@ -464,7 +464,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         val runtime = runtime(null, policy = RevoktPolicy.STRICT)
         runtime.startTask(false) { past }
         assertEquals(previous, runtime.crlite().generationFile)
-        assertEquals(1, runtime.diagnostics(past).count { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD })
+        assertEquals(1, runtime.diagnostics().count { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD })
     }
 
     @Test
@@ -477,7 +477,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = past)) { past }
         assertEquals(newer, runtime.crlite().generationFile, "adopted under rule (b)")
         val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
-        assertEquals(1, runtime.diagnostics(past).count { it.code == code })
+        assertEquals(1, runtime.diagnostics().count { it.code == code })
         // 30 d and 30 min after the seed's ts, but under 30 d after the adopted generation's: a restart then raises
         // nothing (a fresh runtime, since the code is session-sticky once raised).
         val early = ts + 30 * 24 * hour + 30 * minute
@@ -486,7 +486,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         val other = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
         other.startTask(other.startSeed(soleSeed = false, nowMillis = early)) { early }
         assertEquals(newer, other.crlite().generationFile, "adopted under rule (b)")
-        assertEquals(0, other.diagnostics(early).count { it.code == code })
+        assertEquals(0, other.diagnostics().count { it.code == code })
     }
 
     @Test

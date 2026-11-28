@@ -200,9 +200,9 @@ public class Revokt private constructor(
             // Once the loader runs it owns the store: only close(), after stopping the loader, releases it (spec §5.1).
             var loaderOwnsStore = false
             try {
-                validateOrThrow(config.enforcement)
-                // Copied in for state (spec §4), before the loader can publish.
-                configuration = validate(config.enforcement).filter { it.severity == Severity.WARNING }
+                // An ERROR throws, as validateOrThrow does; the WARNINGs are copied in for state before the loader can
+                // publish (spec §4).
+                configuration = checkValid(validate(config.enforcement), config.enforcement)
                 val index = runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
                 // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
                 runtime.openStore()
@@ -371,11 +371,20 @@ public class Revokt private constructor(
      * `WARNING`s alone return normally.
      */
     public fun validateOrThrow(enforcement: Enforcement) {
-        val errors = validate(enforcement).filter { it.severity == Severity.ERROR }
+        checkValid(validate(enforcement), enforcement)
+    }
+
+    /** Throws as [validateOrThrow] does when [diagnostics] hold an `ERROR`; returns their `WARNING`s. */
+    private fun checkValid(
+        diagnostics: List<PolicyDiagnostic>,
+        enforcement: Enforcement,
+    ): List<PolicyDiagnostic> {
+        val errors = diagnostics.filter { it.severity == Severity.ERROR }
         check(errors.isEmpty()) {
             "the configuration is invalid under $enforcement: " +
                 errors.joinToString("; ") { "${it.code}: ${it.message}" }
         }
+        return diagnostics.filter { it.severity == Severity.WARNING }
     }
 
     /**
@@ -501,8 +510,8 @@ public class Revokt private constructor(
 
     /**
      * The loader's start task (spec §5.1 "one loader task"): the runtime's, publishing [state] after its store step,
-     * then the next sync scheduled, [state] published, and the first sync's result delivered to the `sync()` calls that
-     * joined it ([first]), in `finally`s, so that a fatal error, rethrown last, never ends the schedule (#147, §6.5) or
+     * then the next sync scheduled, [state] published, [start]'s join released ([done]) and the first sync's result
+     * delivered to the `sync()` calls that joined it ([first]), in `finally`s, so that a fatal error, rethrown last, never ends the schedule (#147, §6.5) or
      * leaves a caller waiting.
      */
     private fun startTask(
@@ -519,11 +528,11 @@ public class Revokt private constructor(
         } catch (e: VirtualMachineError) {
             fatal = e
         } finally {
-            done.countDown()
             try {
                 if (runtime.polls) reschedule(executor, end?.nextAtMillis)
             } finally {
-                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal)
+                // start()'s join ends once the task's final state is published, so start() then reads it on state.
+                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal, done::countDown)
             }
         }
         fatal?.let {
@@ -605,18 +614,21 @@ public class Revokt private constructor(
 
     /**
      * A sync's end on the loader: [future] detached, so a `sync()` from here on queues a sync of its own, then [state]
-     * published, then [finish], in a `finally`: a caller of `sync()` reads its result on [state] once the call returns.
-     * Only [state] is published when nothing joined ([future] null).
+     * published, then [released] and [finish], in a `finally`: a caller of `sync()`, or of `start()` whose join
+     * [released] ends, reads the result on [state] once the call returns. Only [state] is published when nothing joined
+     * ([future] null).
      */
     private fun publishThenFinish(
         future: CompletableFuture<SyncResult>?,
         result: SyncResult?,
         error: Throwable?,
+        released: () -> Unit = {},
     ) {
         future?.let(::detach)
         try {
             publish()
         } finally {
+            released()
             future?.let { finish(it, result, error) }
         }
     }

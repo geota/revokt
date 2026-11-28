@@ -213,11 +213,11 @@ internal class CrliteRuntimeTest : SeedFixture() {
         val runtime = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
         assertEquals(
             listOf(),
-            runtime.diagnostics(past).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+            runtime.diagnostics().filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
         )
         runtime.startSeed(soleSeed = false, nowMillis = now)
         runtime.startTask(loadSeed = true) { past }
-        val fired = runtime.diagnostics(past).single { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
+        val fired = runtime.diagnostics().single { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
         assertEquals(Dataset.CRLITE, fired.dataset)
         assertEquals(Rule.STALE, fired.rule)
         assertTrue(recording.messages.any { (level, message) -> level == LogLevel.WARN && "SEED_PAST" in message })
@@ -228,13 +228,13 @@ internal class CrliteRuntimeTest : SeedFixture() {
         edge.startTask(loadSeed = true) { ts + 30 * day }
         assertEquals(
             listOf(),
-            edge.diagnostics(ts + 30 * day).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+            edge.diagnostics().filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
         )
         // A fresh store, as at every 0.2 build: a stored generation not older than the seed would skip it.
         storage.inner.names().forEach(storage.inner::delete)
         val default = runtime(source(Seed()))
         default.startSeed(soleSeed = true, nowMillis = now)
-        assertEquals(listOf(), default.diagnostics(past), "DEFAULT allows STALE and has no rejectStaleAfter")
+        assertEquals(listOf(), default.diagnostics(), "DEFAULT allows STALE and has no rejectStaleAfter")
     }
 
     @Test
