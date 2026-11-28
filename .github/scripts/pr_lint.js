@@ -86,14 +86,14 @@ if (maintainers.length >= 2) {
 
 const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
 
-// Trademark rule (spec §13): every added line that mentions revokt.com is the disambiguation sentence, except in
+// Trademark rule (CONTRIBUTING section 10.2, item 2): every added line that mentions revokt.com is the disambiguation sentence, except in
 // the files that state the rule itself.
 const ruleFiles = /^(CONTRIBUTING\.md|GOVERNANCE\.md|README\.md|NOTICE|docs\/spec\/.*|docs\/adr\/.*|\.github\/scripts\/pr_lint\.js)$/;
 for (const f of files) {
   if (!f.patch || ruleFiles.test(f.filename)) continue;
   for (const line of f.patch.split('\n')) {
     if (/^\+/.test(line) && /revokt\.com/.test(line) && !/not affiliated with Revokt \(revokt\.com\)/.test(line)) {
-      failures.push(`${f.filename} mentions revokt.com outside the disambiguation sentence (spec §13)`);
+      failures.push(`${f.filename} mentions revokt.com outside the disambiguation sentence (CONTRIBUTING section 10.2)`);
       break;
     }
   }
@@ -103,7 +103,7 @@ for (const f of files) {
 // an issue its Why section references. Only the cut PR, titled "spec(<scope>): cut revision <N>" (tools/spec_cut.py),
 // writes CHANGELOG.md's newest block or the core's status line, so no two open PRs edit the same spec file region.
 const isCut = /^spec\([a-z]+\): cut revision \d+\b/.test(title);
-const specFile = /^docs\/spec\/(revokt-spec|test-plan|references)\.md$/;
+const specFile = /^docs\/spec\/(revokt-spec|test-plan|name-constraints|seed-archive|x5u-chain|references)\.md$/;
 const fragmentFile = /^docs\/spec\/changes\/(\d+)\.md$/;
 const cutOnly = 'only the cut PR ("spec(<scope>): cut revision <N>", tools/spec_cut.py)';
 if (!isCut && !isRenovate) {
@@ -112,7 +112,7 @@ if (!isCut && !isRenovate) {
     const issues = new Set([...why.matchAll(/#(\d+)|\/(?:issues|pull)\/(\d+)/g)].map((m) => m[1] || m[2]));
     const fragments = files.filter((f) => f.status !== 'removed' && fragmentFile.test(f.filename));
     if (fragments.length === 0) {
-      failures.push('a PR that edits revokt-spec.md, test-plan.md or references.md adds its changelog bullets as docs/spec/changes/<issue>.md (CONTRIBUTING §1)');
+      failures.push('a PR that edits revokt-spec.md, test-plan.md, a companion (name-constraints.md, seed-archive.md, x5u-chain.md) or references.md adds its changelog bullets as docs/spec/changes/<issue>.md (CONTRIBUTING §1)');
     } else if (!fragments.some((f) => issues.has(f.filename.match(fragmentFile)[1]))) {
       failures.push('the changelog fragment is named after the issue: docs/spec/changes/<n>.md for an issue the Why section references (CONTRIBUTING §1)');
     }

@@ -567,15 +567,15 @@ and the model must pass at its default seed budget before review.
 
 - **Load decodes every filter twice:** `buildIndex` decodes each placed filter to read its coverage, then `prepare`
   decodes it again. Today a stored generation's load decodes once (it reads the stored `index.bin`). The
-  implementation PR measured `start()` against §6.4's load columns, and it was over. Of the two fallbacks, #333 took
+  implementation PR measured `start()` against the load columns, then the spec's §6.4 and now [core-rationale.md §6.4](core-rationale.md#64-filter-storage), and it was over. Of the two fallbacks, #333 took
   the first: Load at `start()` reads each filter's coverage alone, through a coverage-only read in revokt-clubcard's
   Apache glue (the port's own `CRLiteCoverage` reader for v4, the v3 reader's coverage map for v3), with its own fuzz
   target (`ClubcardCoverageFuzzTest`, differential against the whole decode). `prepare` is then the one decode, and a
   filter that does not decode past its coverage fails there. Installs and the adopt scan keep the whole decode, since
   they write before anything is prepared. The second fallback, storing `index.bin` as a blob that the generation file
   names, as upki persists it, was not taken: `index.bin` stays derived, as Firefox derives coverage from each filter.
-  §6.4's load columns are the emulator measurement of the result (DECISIONS B27).
+  [core-rationale.md §6.4](core-rationale.md#64-filter-storage)'s load columns are the emulator measurement of the result (DECISIONS B27).
 - **More hashing at load:** today only the full filter's blob is re-hashed at load (`readGeneration`). Now every
-  delta is too, which is about 12.6 MB more on `default` at 52 deltas (§6.4's measured column less the 6 MB full).
+  delta is too, which is about 12.6 MB more on `default` at 52 deltas ([core-rationale.md §6.4](core-rationale.md#64-filter-storage)'s measured column less the 6 MB full).
 - **Fewer writes per install:** a daily delta install writes its new deltas, one generation file and the pointer.
   Today it writes every delta again, plus `index.bin`, `records.json` and `meta.json`, each fsynced.

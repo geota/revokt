@@ -11,9 +11,12 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
 
 ## 1. Sources of truth and how they change
 
-1. **The spec** is normative, in two files: `docs/spec/revokt-spec.md`, the core (the behaviour of the current
-   milestone and what the next one builds on), and `docs/spec/test-plan.md` (§9: the CI tiers, the fixture rows,
-   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite). Beside them,
+1. **The spec** is normative, in these files: `docs/spec/revokt-spec.md`, the core (the behaviour of the current
+   milestone and what the next one builds on); `docs/spec/test-plan.md` (§9: the CI tiers, the fixture rows,
+   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and three
+   companions the core points to, each a self-contained block of one section: `docs/spec/name-constraints.md`
+   (§5.1's nameConstraints rule), `docs/spec/seed-archive.md` (§6.5's seed archive and writer) and
+   `docs/spec/x5u-chain.md` (§7.1's x5u chain). Beside them,
    `docs/spec/references.md` is the verification log (Appendix A), `docs/spec/CHANGELOG.md` holds the "Changes in
    revision N" blocks, and `docs/design/` holds non-normative notes for later milestones and cut features, each
    promoted into the core when its milestone starts. A code PR that implements a section says so with the `Spec:`
@@ -21,14 +24,22 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    **Keeping the core small** (revision 59, #216): a new sentence enters the core only with a fixture id or a test
    name that checks it; rationale goes to an ADR; pseudocode for an internal function gives way to the code and its
    property tests; the core states the present, with no revision, issue or decision references (the changelog and
-   `docs/decisions/` carry those); and each milestone ends with a deletion pass against a line budget of 1,500 lines
-   for the core.
+   `docs/decisions/` carry those); and each milestone ends with a deletion pass against a budget of 40,000 words for the
+   core, counted by `wc -w docs/spec/revokt-spec.md`. Words, not lines, because the core mixes hard-wrapped prose
+   with signature lines thousands of characters long, so a line count measures wrapping more than content; words
+   rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
+   left the core at about 37,300 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
+   pass brings the core back under it. Every other rule of this paragraph binds the three
+   companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
+   no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
+   them out, and they are no loophole: text moves to one only as a self-contained normative block that a core
+   section points to.
 2. **Spec changes are `spec` PRs**, reviewed like code, merged before the code that depends on them. A spec
    diff under 20 lines that is inseparable from its code may ride in the code PR, which then also carries
    the `kind/spec` label and the reviewer checks the spec diff against the three growability contracts
    (§4 Rule model, §3.2 engine seam, §11 milestones).
-   **Changelog fragments** (#272): a PR that edits `revokt-spec.md`, `test-plan.md` or `references.md` adds
-   `docs/spec/changes/<issue>.md`, named after its issue, holding its changelog bullets as they will read in the
+   **Changelog fragments** (#272): a PR that edits `revokt-spec.md`, `test-plan.md`, a companion or `references.md`
+   adds `docs/spec/changes/<issue>.md`, named after its issue, holding its changelog bullets as they will read in the
    revision's block (`- **#<issue>:** …`, with nested bullets as needed). A second PR on the same issue appends to
    that file. No other PR writes `CHANGELOG.md`'s newest block or the core's status line, so two open spec PRs
    never conflict in `docs/spec/`.
@@ -785,6 +796,51 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     the attestations' OIDC identity.
 - The `0.x` promise: no compatibility promise before 1.0, but the API dumps are committed and every
   non-additive diff needs `!`, so the history shows every break on purpose.
+
+## 10. Licensing containment, naming and governance
+
+Project rules moved out of the spec's §3.1, §13 and §14, which point here, by the 0.2 deletion pass. As elsewhere
+in this file, a bare § is a spec section. The item numbers are the spec's, so "§3.1 item 3" in code and docs is item 3
+of section 10.1, and "§13 item 1" item 1 of section 10.2.
+
+### 10.1 Containing the MPL port (spec §3.1)
+
+MPL-2.0 is file-level copyleft. Upstream files carry the Exhibit A header only, **no Exhibit B**.
+1. One module, own `LICENSE` and `NOTICE`; every publication's POM lists MPL-2.0 only; CI asserts.
+2. 1:1 translation files in `…clubcard.port` with SPDX and provenance headers; glue in `…clubcard.api` under Apache.
+3. `reuse lint` on every PR plus the header-location rule.
+4. `public` + `@RevoktInternalApi` (error-level opt-in, engine only), BCV `nonPublicMarkers = ["dev.revokt.RevoktInternalApi", "dev.revokt.RevoktTestingApi"]` (so testing builders never enter the 1.0 dump), `implementation` scope. The cross-artifact plumbing `Revokt` (revokt-jsse) drives in revokt-engine (identity registry, store lock, loader, `generationEpoch`/`policyEpoch`, the `RevocationEngine` seam of §3.2) is public under `@RevoktInternalApi`; a Kotlin consumer compile runs beside the Java one in CI, since `@JvmSynthetic` members are invisible to BCV.
+5. No `inline fun`, no `const val` in the port.
+6. Never shaded or merged into another Apache artifact.
+7. `UPSTREAM.md`; weekly drift job; re-syncs translate the upstream diff.
+8. `-sources.jar` on Central; POM license picked up by notice tooling.
+9. Contributions under MPL-2.0; DCO.
+10. Exit path: nothing MPL is supported API; the oracle corpus is the acceptance test.
+
+### 10.2 Naming and publishing (spec §13)
+
+**Decision: `revokt`** (what was verified, and the trademark call: [core-rationale.md §13](docs/design/core-rationale.md#13-naming-and-publishing)).
+Consequences:
+1. Register `revokt.dev` and claim `dev.revokt` on Central before the first tag; the repository lives
+   under the maintainer's account, never a `Revokt` organisation.
+2. README and POM description open with "revokt, a Kotlin TLS revocation library, is not affiliated
+   with Revokt (revokt.com)"; no `.com` anywhere in docs or artifacts; the project never uses the
+   bare word as a product name in marketing contexts outside the JVM ecosystem.
+3. Artifact ids per §3; POM license Apache-2.0 except `revokt-clubcard`.
+4. Trademark risk: the decision, and when it is revisited, are in [core-rationale.md §13](docs/design/core-rationale.md#13-naming-and-publishing).
+5. The OkHttp and Android README quickstarts add the `revokt-seed-<channel>` jar (a GitHub release asset in 0.2,
+   §7.2) beside the binding, so the `SeedSource.bundled()` default resolves (§4, §6.5).
+
+### 10.3 Governance and maintenance (spec §14)
+
+A project with two release-capable maintainers (under the maintainer's personal account, section 10.2); Central Portal publishing from CI only, through a protected release environment with a second maintainer's approval, PGP-signed, with provenance attestations (no OIDC trusted publishing exists for the Portal);
+`MAINTAINERS.md` (what keeps working untouched for a year; the pinned-root retention rule); the
+section 10.1 containment checks on every PR; weekly upstream-drift and `mozilla/crlite` release watchers;
+`SECURITY.md` with a 90-day disclosure policy; two-person review on the trust manager, walker,
+verifiers and clubcard module; external review before 1.0; **the walker and the `Rule` model get a
+dedicated adversarial review once they are implemented (after the walker, `reconstruct` and decision steps 1–8
+merge) and before the §9.1 walker fuzzer runs against them**, since every review round so far found its hole there.
+**Before 0.2 ships, the §9.1 walker fuzzer must pass P1–P8 against the implementation.**
 
 ## 11. Where we depart from the reference repos, and why
 
