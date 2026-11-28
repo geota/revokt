@@ -24,18 +24,19 @@ import kotlin.test.assertEquals
 /**
  * The measurement #287 asks for, not a gate: `start()`'s load of a stored generation (Load's steps 1 to 4, which
  * re-hash the file and every blob and read every filter's coverage for `buildIndex`, then `prepare`, the one decode of
- * each filter) on HotSpot. §6.4's load columns are the same shapes measured on ART (an emulator), which this test does
- * not reproduce. Run with `REVOKT_LOAD_TIME=1` in the environment (`--rerun`); it prints the medians, JIT-compiled in
- * this JVM and interpreted in a child JVM under `-Xint`, and writes them to `build/load-time.txt`.
+ * each filter) on HotSpot. The load columns in docs/design/core-rationale.md §6.4 are the same shapes measured on ART
+ * (an emulator), which this test does not reproduce. Run with `REVOKT_LOAD_TIME=1` in the environment (`--rerun`); it
+ * prints the medians, JIT-compiled in this JVM and interpreted in a child JVM under `-Xint`, and writes them to
+ * `build/load-time.txt`.
  *
- * `compat` is the corpus's real 1.5 MB full filter beside 52 synthetic deltas of §6.4's measured mean size (134 KB);
+ * `compat` is the corpus's real 1.5 MB full filter beside 52 synthetic deltas of the measured mean size (134 KB);
  * `default` is wholly synthetic (a 6 MB full and 52 deltas of 242 KB), since no default filter is committed and the
  * coordinator ruled out a live fetch. A synthetic v4 filter is ribbon columns of the right size, so its decode is the
  * bulk `LongArray` read that dominates a real one's.
  */
 internal class StoreLoadTimeTest {
     @Test
-    fun `the load of a stored generation, against the load columns of section 6_4`() {
+    fun `the load of a stored generation, against the measured load columns`() {
         Assumptions.assumeTrue(
             System.getenv("REVOKT_LOAD_TIME") == "1",
             "run with REVOKT_LOAD_TIME=1 in the environment",

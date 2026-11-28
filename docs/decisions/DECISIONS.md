@@ -78,7 +78,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - #163 mode: keep §7.1 (mode == p384ecdsa), a narrowing from Firefox, which accepts a missing mode.
 
 ## upki audit decisions (maintainer, 2026-11-06); rows in [DIVERGENCES.md](DIVERGENCES.md)
-- Q12: MAX_MANIFEST_ENTRIES 32 → 256; fix §7.2 "about four days" and recompute §6.4's memory table from live mirror sizes.
+- Q12: MAX_MANIFEST_ENTRIES 32 → 256; fix §7.2 "about four days" and recompute §6.4's memory table (now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)) from live mirror sizes.
 - Q24: a MIRROR/SYSTEM generation with no filters or no coverage is refused (NO_DATA keeps firing), with a warning naming the source.
 - Q15: validate every mirror and index filename per C2SP filename rules before it is used.
 - Q13: the mirror fetch follows up to 10 redirects, HTTPS only; write upki's manifest/fetch grammar into §7.3.
@@ -581,7 +581,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     backoff records no check (`remote-settings.sys.mjs:381-396`), but opening the gate only lets `STALE` fire.
   - **Deferred to #330 (B11 to B13):** `JvmStorage` (directory fsync at open and on create, the temp sweep, the lock,
     `store.version`) and the in-memory entry points; #287 writes the §3 and §4 text only. `RevoktState.readOnly`,
-    `READONLY_POLL_INTERVAL` and the `STORE_LOCKED` sync result go. §6.4's `MAX_CHANGESET_RECORDS` reads 1,024, and
+    `READONLY_POLL_INTERVAL` and the `STORE_LOCKED` sync result go. §6.4's `MAX_CHANGESET_RECORDS` (now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)) reads 1,024, and
     §6.3's reserved attachment names stay (B14).
   - **Process (B1, B15):** the spec lands first, as its own PR (CONTRIBUTING §1.2; the issue had it in the code PR), then
     the codec, the store switch and the `start()` recovery chain, each on `main`. The air-gapped `sync()` of a replaced
@@ -593,7 +593,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     bytes, so a change to the canonical encoder's output is a `store.version` change.
 - 2026-11-26 (lead, #287, PRs #332, #335 and #336; each with an independent review and fix rounds): decisions from
   building the store switch and the `start()` recovery chain.
-  - **Load time (B16):** `start()`'s load runs over §6.4's columns: 25 ms on `compat` and 43 ms on `default` under
+  - **Load time (B16):** `start()`'s load runs over §6.4's columns (now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)): 25 ms on `compat` and 43 ms on `default` under
     HotSpot's JIT, about 1.5 to 2.5 times the estimate, with ART not yet measured. As design note §16 planned, the
     fallbacks are a follow-up, #333, which measures on ART first. §6.4's numbers stay until then. upki persists
     `index.bin` (`fetch.rs:337-376`, `index.rs:69-80`); Firefox keeps no index, and each filter carries its own coverage
@@ -716,7 +716,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - **Load reads coverage alone (B27, fallback (a) of design note §16):** on an API 31 arm64 emulator, #287's Load,
     which decoded every filter for `buildIndex` and again in `prepare`, ran 86 ms cold and 360 ms interpreted on
     `compat` and 112 and 621 ms on `default` (the 2026-11-27 measurement: 91, 370, 113 and 631; before #287 61, 199,
-    76 and 338), over §6.4's estimate. Load at `start()` now reads each filter's coverage alone, the first field after
+    76 and 338), over §6.4's estimate (now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)). Load at `start()` now reads each filter's coverage alone, the first field after
     the 2-byte prefix in v3 and v4, through a coverage-only read in revokt-clubcard's Apache glue that reuses the
     port's v4 `CRLiteCoverage` reader and the v3 reader's coverage map, so no MPL file changes. It has its own Jazzer
     target, `ClubcardCoverageFuzzTest`, differential against the whole decode. `prepare` is the one decode; a body
