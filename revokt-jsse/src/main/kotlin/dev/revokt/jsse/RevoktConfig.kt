@@ -153,6 +153,8 @@ private fun requireBuildable(builder: Revokt.Builder) {
             "there, so a chain the walker cannot build would pass unchecked; keep the fallback, or reject NO_ISSUER " +
             "(spec §4, §5.1)"
     }
+    // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.
+    (builder.http as? CheckedHttpFetcher)?.requireBuildable()
 }
 
 /**

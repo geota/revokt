@@ -74,6 +74,15 @@ source set does not exist and nothing is resolved.
 | `49CF4E3B2996BE658A57DD39655CCC51B9BD2C38` | uid "Juerg Wullschleger (Key for signing maven artifacts) `<juerg@google.com>`" (self-asserted on `keyserver.ubuntu.com`, created 2026-05-27; `keys.openpgp.org` serves the key without a uid, so the email is unverified there) for `org.conscrypt:conscrypt-openjdk-uber` 2.7.0, the matrix's previous Conscrypt minor; trusted for that version only | As for 2.8.0, upstream publishes no project key. The evidence: the Maven Central `.asc` signatures for 2.7.0 carry this key's fingerprint (signed 2026-08-31), and the GitHub user `juergw` (Jürg Wullschleger), who made 74 of the last 100 upstream commits, published the 2.7.0 release on `github.com/google/conscrypt` that day. The uid's tie to that person is not otherwise verified | 2026-10-25, #13 |
 | `F3FF33E96F18AA62DD580F9651FBF517CE6D6B80` | Gradle Inc. `<maven-publishing@gradle.com>`: the signing subkey of primary key `EA96F38569C044AAEF7FCF732887F479B0B9771A`, created 2026-08-14 (`org.gradle.kotlin:gradle-kotlin-dsl-plugins` 6.7.13 only, the `kotlin-dsl` plugin Gradle 9.9.2 applies) | both fingerprints in `KEYS.md` on `github.com/gradle/gradle`, which names the subkey as the one to trust and lists the previous key `1BD97A6A154E7810EE0BC832E2F38302C8075E3D` as revoked (superseded) on 2026-08-08; the same primary key and uid on `keyserver.ubuntu.com`; `gpg --verify` of the `.asc` signatures on the Plugin Portal for the 6.7.13 jar, `.module` and `.pom`, and of `gradle-9.9.2-bin.zip.asc` | 2026-11-26, Gradle 9.9.2 bump |
 
+Scope changes to keys already trusted:
+
+- `5DD80B0DDCCBE005F0A47FD66751E1A6E2001B8D` (uid "lysine.dev `<project-lysine@commonhaus.org>`", ed25519, created
+  2026-07-21; already trusted for `com.squareup.okio`) also trusts `com.squareup.okhttp3` `okhttp` and
+  `okhttp-jvm` (#364). Checked against OkHttp's `CHANGELOG.md` on `github.com/lysine-dev/okhttp` (5.5.0: "OkHttp
+  artifacts are now signed with our new signing key", linking this fingerprint on `keyserver.ubuntu.com`), and by
+  `gpg --verify` of the Maven Central `.asc` signatures for the `okhttp` 4.12.1 jar, `.module` and `.pom`, the `okhttp`
+  5.5.1 `.module` and `.pom`, and the `okhttp-jvm` 5.5.1 jar and `.module`.
+
 ## State of signature verification
 
 `verification-metadata.xml` declares the key servers (`keyserver.ubuntu.com`, `keys.openpgp.org`) and trusts

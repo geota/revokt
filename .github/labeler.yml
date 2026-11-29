@@ -10,6 +10,9 @@
 "area/jsse":
   - changed-files:
       - any-glob-to-any-file: ["revokt-jsse/**"]
+"area/okhttp":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-okhttp/**"]
 "area/bom":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bom/**"]
