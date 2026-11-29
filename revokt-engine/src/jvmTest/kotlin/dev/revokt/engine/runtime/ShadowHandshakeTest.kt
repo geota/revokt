@@ -60,7 +60,7 @@ class ShadowHandshakeTest {
     }
 
     @Test
-    fun `Rule model a shadowPolicy STRICT under DEFAULT-ENFORCE with a NO_SCTS chain is Accepted, shadow Rejected(NO_SCTS)`() {
+    fun `Rule model shadowPolicy STRICT under DEFAULT-ENFORCE with a NO_SCTS chain - Accepted, shadow Rejected`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         val handshakes = rig.handshakes(counters, listeners, shadow = { PolicyPair(RevoktPolicy.STRICT, 1) })
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
@@ -109,7 +109,13 @@ class ShadowHandshakeTest {
         assertEquals(1, reads)
         assertEquals(1, rig.policyReads)
         assertNull(events.single().shadowVerdict, "no shadow policy, no shadow verdict")
-        assertEquals(0, counters.status(0).shadowWouldRejects.values.sum())
+        assertEquals(
+            0,
+            counters
+                .status(0)
+                .shadowWouldRejects.values
+                .sum(),
+        )
         pair = PolicyPair(RevoktPolicy.STRICT, 1)
         handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
         assertEquals(2, reads)
@@ -125,6 +131,12 @@ class ShadowHandshakeTest {
             verdict.findings.any { it is Finding.EngineError && it.producer == EngineErrorProducer.BOUNDARY },
         )
         assertNull(events.single().shadowVerdict)
-        assertEquals(0, counters.status(0).shadowWouldRejects.values.sum())
+        assertEquals(
+            0,
+            counters
+                .status(0)
+                .shadowWouldRejects.values
+                .sum(),
+        )
     }
 }

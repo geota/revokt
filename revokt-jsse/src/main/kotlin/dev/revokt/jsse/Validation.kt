@@ -39,7 +39,8 @@ internal fun validateConfiguration(
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 
-private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> = Dataset.entries.filter { it in policy.requiredDatasets }
+private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> =
+    Dataset.entries.filter { it in policy.requiredDatasets }
 
 /** `ERROR` under `ENFORCE`, else `WARNING`: under `OFF` every V code is a `WARNING` (spec §4). */
 private fun Enforcement.errorWhenEnforced(): Severity =

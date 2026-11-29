@@ -70,11 +70,16 @@ class ShadowEvaluateTest {
     }
 
     @Test
-    fun `the shadow computes its own data rules from the same snapshot under its own staleness and required datasets`() {
+    fun `the shadow computes its own data rules from the same snapshot, under its own staleness and datasets`() {
         // 31 days old: DEFAULT never fires STALE, STRICT rejects it at 30 days.
         val stale = Run.of(honest, RevoktPolicy.DEFAULT, snapshot(generation(31 * DAY))).evaluate()
         assertIs<Verdict.Accepted>(stale.verdict)
-        assertEquals(emptySet(), stale.verdict.dataStates.getValue(Dataset.CRLITE).rules)
+        assertEquals(
+            emptySet(),
+            stale.verdict.dataStates
+                .getValue(Dataset.CRLITE)
+                .rules,
+        )
         val strict = assertNotNull(stale.shadow(RevoktPolicy.STRICT.form))
         assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(strict).rule)
         assertEquals(setOf(Rule.STALE), strict.dataStates.getValue(Dataset.CRLITE).rules)

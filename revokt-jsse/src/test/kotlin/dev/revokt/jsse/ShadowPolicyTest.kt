@@ -181,7 +181,9 @@ class ShadowPolicyTest {
         val atBuild = shadowWarnings()
         assertTrue(
             atBuild.any {
-                it.startsWith("shadowPolicy: ${Severity.WARNING} ${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}: ")
+                it.startsWith(
+                    "shadowPolicy: ${Severity.WARNING} ${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}: ",
+                )
             },
             "$atBuild",
         )
@@ -196,7 +198,9 @@ class ShadowPolicyTest {
         assertEquals(atBuild, shadowWarnings(), "the setter logs what build() does")
         assertTrue(atBuild.all { it.startsWith("shadowPolicy: ${Severity.WARNING} ") }, "validated under OBSERVE")
         for (r in listOf(built, revokt)) {
-            val codes = r.state.value.diagnostics.map { it.code }
+            val codes =
+                r.state.value.diagnostics
+                    .map { it.code }
             assertTrue(DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA !in codes, "$codes")
         }
         // It takes effect at the next handshake.
