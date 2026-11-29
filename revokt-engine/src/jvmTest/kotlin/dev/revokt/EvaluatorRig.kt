@@ -64,7 +64,7 @@ internal class EvaluatorRig(
             override fun unsupportedOids(): Set<String> = sym.unsupportedOids()
         }
 
-    val evaluator: Evaluator =
+    private val core: RevoktEvaluator =
         RevoktEvaluator(
             lifecycle = { lifecycle.also { lifecycleReads++ } },
             anchors = { indexed.also { anchorReads++ } },
@@ -88,6 +88,8 @@ internal class EvaluatorRig(
                     verified = { path, index, snapshot -> decideVerified(path, index, snapshot).also { last = it } },
                 ),
         )
+
+    val evaluator: Evaluator = core
 
     /** Every line the evaluator logged, with its level. */
     val logged = ArrayList<Pair<LogLevel, String>>()
@@ -121,6 +123,19 @@ internal class EvaluatorRig(
                 .host(host)
                 .build(),
         )
+
+    /**
+     * A trust manager's evaluation of [presented] at [host] (`RevoktEvaluator.handshake`, spec §5.1 flow steps 2 and 3)
+     * over the rig's current index, read once here as the trust manager reads its snapshot.
+     */
+    fun handshake(
+        presented: List<ByteArray>,
+        host: String? = null,
+    ): Verdict {
+        last = null
+        val index = checkNotNull(indexed).also { anchorReads++ }
+        return core.handshake(presented, host, index).also { details[it] = last?.detail }
+    }
 
     companion object {
         /** The snapshot of [anchors] with [id], and its index. */

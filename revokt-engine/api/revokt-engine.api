@@ -419,6 +419,11 @@ public final class dev/revokt/PresentedChain {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/RevoktCertificateException : java/security/cert/CertificateException {
+	public fun <init> (Ldev/revokt/Verdict$Rejected;)V
+	public final fun getVerdict ()Ldev/revokt/Verdict$Rejected;
+}
+
 public abstract interface annotation class dev/revokt/RevoktInternalApi : java/lang/annotation/Annotation {
 }
 

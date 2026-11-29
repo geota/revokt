@@ -24,7 +24,7 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
  * The single [Evaluator] (spec §4 `revokt.evaluator`, §11's 0.2 row): decision steps 1 to 8 over one candidate index,
  * outside any trust manager, so with no step 1 to fall back to, no step 4 and no `PLATFORM_ONLY` promotion (the
  * walker's reason is reported directly). It shares no path or verdict cache with the trust managers and keeps none of
- * its own, emits no event and counts nothing (§4; caches, events and counters are 0.3).
+ * its own, emits no event and counts nothing (§4, B32; caches, events and counters are 0.3).
  *
  * - **Before any boundary** (§4, §5.5): [lifecycle] outside `STARTED`, and [anchors] with no index yet (a start over an
  *   empty or throwing default trust store), throw `IllegalStateException`.
@@ -42,6 +42,9 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
  * - **One `DEBUG` line per evaluation** to [logger]: the path's status and reason, then the decision's [PathDetail]
  *   (the walker's reason and counters, the reported path, `anchorSnapshotId`), or "no decision" with the
  *   `anchorSnapshotId` when the boundary caught a throw before one.
+ *
+ * [handshake] is the trust managers' entry over the same engine, walk inputs (the cross-call memo is one per `Revokt`,
+ * §5.1 limits) and suppliers.
  */
 @OptIn(RevoktInternalApi::class)
 internal class RevoktEvaluator(
@@ -61,36 +64,71 @@ internal class RevoktEvaluator(
         val state = lifecycle()
         check(state == RevoktLifecycle.STARTED) { "Evaluator.evaluate needs a STARTED Revokt; it is $state" }
         val indexed = checkNotNull(anchors()) { "Evaluator.evaluate has no candidate index: no anchor snapshot exists" }
-        val snapshot = generation()
-        val form = policy()
         val verified = request.verifiedPath?.map { it.toByteArray() }
         val chain =
             checkNotNull(verified ?: request.presented?.map { it.toByteArray() }) {
                 "a request holds a chain or a path (spec §4)"
             }
-        val input =
-            EvaluationInput(
-                chain,
-                normalisedHost(request.host),
-                snapshot,
-                form,
-                source = request.chainSource,
-            )
-        val now = request.nowMillis
+        return run(
+            Route.EVALUATOR,
+            chain,
+            request.host,
+            indexed,
+            verified = verified != null,
+            nowMillis = request.nowMillis,
+            source = request.chainSource,
+        )
+    }
+
+    /**
+     * A trust manager's flow steps 2 and 3 (spec §5.1) for [chain], the presented chain as read (leaf first), once flow
+     * step 1 accepted it: decision steps 1 to 8 over [indexed], the trust manager's one anchor-snapshot read, with
+     * step 6's `PLATFORM_ONLY` promotion, since the platform accepted the chain. [host] is the host as the overload
+     * found it, normalised here, once, to host'. The generation and the policy are read once each, as in [evaluate],
+     * and the time is one read of the clock. No lifecycle check: the trust manager read the lifecycle before flow step
+     * 2. Counts nothing and emits nothing: that is the caller's (B32).
+     */
+    fun handshake(
+        chain: List<ByteArray>,
+        host: String?,
+        indexed: IndexedSnapshot,
+    ): Verdict =
+        run(
+            Route.TRUST_MANAGER,
+            chain,
+            host,
+            indexed,
+            verified = false,
+            nowMillis = null,
+            source = ChainSource.RECONSTRUCTED,
+        )
+
+    /** Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. */
+    @Suppress("LongParameterList") // One per input of an evaluation; both entries above are thin.
+    private fun run(
+        route: Route,
+        chain: List<ByteArray>,
+        host: String?,
+        indexed: IndexedSnapshot,
+        verified: Boolean,
+        nowMillis: Long?,
+        source: ChainSource,
+    ): Verdict {
+        val input = EvaluationInput(chain, normalisedHost(host), generation(), policy(), source = source)
         val evaluated =
             evaluate(
                 input,
                 engine,
-                clock = if (now != null) ({ now }) else clock,
-                decide = { nowMillis ->
-                    if (verified != null) {
+                clock = if (nowMillis != null) ({ nowMillis }) else clock,
+                decide = { now ->
+                    if (verified) {
                         deciders.verified(chain, indexed.index, indexed.snapshot)
                     } else {
                         deciders.presented(
                             chain,
                             indexed.index,
                             indexed.snapshot,
-                            walk.at(nowMillis, platformOnly = false),
+                            walk.at(now, platformOnly = route.platformOnly),
                         )
                     }
                 },
@@ -99,11 +137,23 @@ internal class RevoktEvaluator(
         val detail =
             evaluated.decision?.detail?.toString()
                 ?: "no decision, anchorSnapshotId=${
-                    verified?.let { verifiedAnchorSnapshotId(it, indexed.snapshot) } ?: indexed.snapshot.id
+                    if (verified) verifiedAnchorSnapshotId(chain, indexed.snapshot) else indexed.snapshot.id
                 }"
         val reason = verdict.path.reason?.let { "($it)" } ?: ""
-        logger.safeLog(LogLevel.DEBUG, "evaluate: ${verdict.path.status}$reason: $detail")
+        logger.safeLog(LogLevel.DEBUG, "${route.label}: ${verdict.path.status}$reason: $detail")
         return verdict
+    }
+
+    /**
+     * Who asked: `Evaluator.evaluate`, which has no step 1, or a trust manager, whose step 1 accepted the chain, so its
+     * walk `NotFound` is `NO_ISSUER(PLATFORM_ONLY)` (§5.1 decision step 6).
+     */
+    private enum class Route(
+        val label: String,
+        val platformOnly: Boolean,
+    ) {
+        EVALUATOR("evaluate", false),
+        TRUST_MANAGER("handshake", true),
     }
 }
 

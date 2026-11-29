@@ -1,0 +1,263 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.jsse
+
+import dev.revokt.Enforcement
+import dev.revokt.RevoktCertificateException
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
+import dev.revokt.Verdict
+import dev.revokt.engine.parse.PlatformRead
+import dev.revokt.engine.walker.IndexedSnapshot
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.net.Socket
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLongArray
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * revokt's trust manager (spec §4 `revokt.trustManager`, §5.1 flow), over one platform delegate. Obtain it from
+ * [Revokt.trustManager] and wire it as the only trust manager of an `SSLContext`:
+ * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`.
+ *
+ * Every `checkServerTrusted` overload runs, in order (§5.1 flow):
+ * 1. **The platform call**, authoritative: the delegate's overload of the same shape (the 3-arg host overload and a
+ *    delegate that is not an `X509ExtendedTrustManager` take its 2-arg call). A throw propagates unchanged, and nothing
+ *    else runs, so a chain the platform rejected is never accepted. In `CREATED`, after `close()` and under
+ *    `Enforcement.OFF` the call returns here (`unevaluated[NOT_STARTED]`, `[CLOSED]`, `[OFF]`), so a client that
+ *    outlives `close()` keeps working on the platform verdict alone.
+ * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
+ *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
+ *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read through the §9.2
+ *    read fallback.
+ * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain.
+ * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
+ *
+ * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
+ * binding or an R8 rule can name it (§4, `android.md`).
+ */
+public class RevoktTrustManager internal constructor(
+    private val owner: Revokt,
+    private val delegate: X509TrustManager,
+) : X509ExtendedTrustManager() {
+    private val extended: X509ExtendedTrustManager? = delegate as? X509ExtendedTrustManager
+
+    /**
+     * The anchor snapshot and its index (spec §5.1 "Anchor snapshot"): set before this instance can be seen in
+     * `STARTED` (by `start()` for an instance created in `CREATED`, at creation in `STARTED`), never replaced in 0.3
+     * before `refreshAnchors()`; null for an instance that never ran in `STARTED`. Read once per handshake.
+     */
+    @Volatile
+    internal var anchors: IndexedSnapshot? = null
+
+    /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
+    internal val platformDelegate: X509TrustManager get() = delegate
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ) {
+        delegate.checkServerTrusted(chain, authType)
+        afterPlatform(chain, null)
+    }
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) {
+        val e = extended
+        if (e != null) e.checkServerTrusted(chain, authType, socket) else delegate.checkServerTrusted(chain, authType)
+        afterPlatform(chain, peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost })
+    }
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
+    ) {
+        val e = extended
+        if (e != null) e.checkServerTrusted(chain, authType, engine) else delegate.checkServerTrusted(chain, authType)
+        afterPlatform(chain, peerHost { engine?.peerHost })
+    }
+
+    /**
+     * The 3-arg host overload (spec §5.1 overload table, `android.md`), which `X509TrustManagerExtensions` duck-types
+     * on Android. On the JVM, where the platform offers no verified chain (`verifiedChain` is null, §5.3), step 1 is
+     * the delegate's 2-arg call, host' comes from [host], and the return value is the presented chain as a list.
+     */
+    @Throws(CertificateException::class)
+    public fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        host: String?,
+    ): List<X509Certificate> {
+        delegate.checkServerTrusted(chain, authType)
+        afterPlatform(chain, host)
+        return chain?.toList().orEmpty()
+    }
+
+    /**
+     * Whether [hostname1] and [hostname2] share one trust configuration (`X509TrustManagerExtensions`, which OkHttp asks
+     * before it coalesces HTTP/2 connections): the delegate's answer when it declares this method, as Android's
+     * `RootTrustManager` does, else true, as `X509TrustManagerExtensions` answers for such a delegate. revokt adds no
+     * per-host configuration of its own.
+     */
+    public fun isSameTrustConfiguration(
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean {
+        // No such public method: one trust configuration, X509TrustManagerExtensions' default.
+        val method = sameTrustConfigurationMethod(delegate) ?: return true
+        return try {
+            method.invoke(delegate, hostname1, hostname2) as Boolean
+        } catch (e: InvocationTargetException) {
+            throw e.cause ?: e
+        }
+    }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = delegate.checkClientTrusted(chain, authType)
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) {
+        val e = extended
+        if (e != null) e.checkClientTrusted(chain, authType, socket) else delegate.checkClientTrusted(chain, authType)
+    }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
+    ) {
+        val e = extended
+        if (e != null) e.checkClientTrusted(chain, authType, engine) else delegate.checkClientTrusted(chain, authType)
+    }
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = delegate.acceptedIssuers
+
+    override fun toString(): String = "RevoktTrustManager(delegate=${delegate.javaClass.name})"
+
+    /**
+     * Flow steps 2 to 4 (spec §5.1), once flow step 1 returned. The handshake counts itself in flight before it reads
+     * the lifecycle, and out in a `finally`, so `close()`'s drain cannot miss it. Outside `STARTED` and under `OFF` it
+     * returns at once and counts `unevaluated[reason]`.
+     */
+    private fun afterPlatform(
+        chain: Array<out X509Certificate>?,
+        host: String?,
+    ) {
+        val gate = owner.handshakeGate
+        gate.inFlight.incrementAndGet()
+        try {
+            val lifecycle = owner.lifecycleNow
+            // One read, which drives step 4 (and, with #360, RevoktEvent.enforced).
+            val enforcement = if (lifecycle == RevoktLifecycle.STARTED) owner.enforcementNow else null
+            val skipped =
+                when {
+                    lifecycle == RevoktLifecycle.CREATED -> UnevaluatedReason.NOT_STARTED
+                    lifecycle == RevoktLifecycle.CLOSED -> UnevaluatedReason.CLOSED
+                    enforcement == Enforcement.OFF -> UnevaluatedReason.OFF
+                    else -> null
+                }
+            if (skipped != null) gate.unevaluated(skipped) else evaluate(chain, host, checkNotNull(enforcement))
+        } finally {
+            gate.inFlight.decrementAndGet()
+        }
+    }
+
+    /** Flow steps 2 to 4 in `STARTED` under [enforcement], `ENFORCE` or `OBSERVE`. */
+    private fun evaluate(
+        chain: Array<out X509Certificate>?,
+        host: String?,
+        enforcement: Enforcement,
+    ) {
+        // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
+        val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
+        val verdict = owner.handshakes.evaluate(read(chain), host, index)
+        if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
+    }
+
+    /**
+     * The presented chain as the engine reads it (spec §9.2 read fallback, §5.3): each certificate's bytes read, and an
+     * empty encoding for a certificate with no bytes (a null element, or `getEncoded()` throwing), so a leaf without
+     * bytes is `PARSE_FAILED(STRUCTURE)` and an issuer without bytes is a dropped candidate.
+     */
+    private fun read(chain: Array<out X509Certificate>?): List<ByteArray> =
+        chain.orEmpty().map { certificate: X509Certificate? -> certificate?.let(PlatformRead::of)?.read ?: EMPTY }
+
+    /**
+     * The peer host an overload's [read] returns; null where it throws (a consumer socket or engine, or an `SSLSocket`
+     * that has no handshake session): no host, so a host exemption does not match. A fatal error propagates.
+     */
+    private inline fun peerHost(read: () -> String?): String? =
+        try {
+            read()
+        } catch (
+            // Not fatal (spec §5.5): no host.
+            @Suppress("SwallowedException") e: StackOverflowError,
+        ) {
+            null
+        } catch (e: VirtualMachineError) {
+            throw e
+        } catch (
+            // A consumer socket or engine that is interrupted: no host, the interrupt kept.
+            @Suppress("SwallowedException") e: InterruptedException,
+        ) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (
+            // Any other throw is no host (spec §5.1 flow step 2).
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") t: Throwable,
+        ) {
+            null
+        }
+
+    private companion object {
+        private val EMPTY = ByteArray(0)
+    }
+}
+
+/** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */
+private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
+    delegate.javaClass.methods.firstOrNull {
+        it.name == "isSameTrustConfiguration" &&
+            it.returnType == Boolean::class.javaPrimitiveType &&
+            it.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java))
+    }
+
+/**
+ * Why a handshake returned after flow step 1 without reaching step 2 (spec §4 `RevoktStatus.unevaluated`). Internal
+ * until `status()` publishes it (#359).
+ */
+internal enum class UnevaluatedReason { NOT_STARTED, CLOSED, OFF }
+
+/**
+ * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count `close()`'s drain will wait on (spec
+ * §5.1 `close()`, #367), and the `unevaluated` counters (monotonic since `build()`, §4), read by `status()` from #359.
+ */
+internal class HandshakeGate {
+    val inFlight: AtomicInteger = AtomicInteger()
+    private val counts = AtomicLongArray(UnevaluatedReason.entries.size)
+
+    fun unevaluated(reason: UnevaluatedReason) {
+        counts.incrementAndGet(reason.ordinal)
+    }
+
+    fun unevaluatedCount(reason: UnevaluatedReason): Long = counts.get(reason.ordinal)
+}
