@@ -1,0 +1,68 @@
+<!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Trust managers per delegate and their caches (§5.1)
+
+Normative: §5.1's "Trust managers per delegate" and "Caches", which §5.1 points to, so a citation of either name means
+this file. Section numbers here are the core's, and flow and decision steps are §5.1's.
+
+**Trust managers per delegate.** `trustManager(d)` and `sslContext(d, km)` create, look up and count instances under
+one lock, the factory lock: drain the `ReferenceQueue`, purge the entries whose trust-manager reference has cleared,
+count the live referents, and either return the instance whose delegate is `=== d` or create one. Before the cap
+throws, every entry whose `WeakReference.get()` is null is evicted, whether or not the `ReferenceQueue` has delivered
+it, and `IllegalStateException("<n> live trust managers; close clients or reuse delegates")` is thrown only when the
+live referents still reach `maxTrustManagers` (fixture (h) "`limits { maxTrustManagers = 2 }`";
+`TrustManagerRegistryTest`). The `ReferenceQueue` is registered on the trust-manager reference. Loader and refresh
+tasks hold a `WeakReference` to the trust manager, `get()` it on each run and reach the delegate through it, so no task
+keeps a dropped client's instance live (`TrustManagerRegistryTest`).
+
+In `STARTED` the anchor snapshot (§5.1 "Anchor snapshot") is built inside the lock, before the instance is registered
+against the cap and the `ReferenceQueue`. A concurrent `trustManager(d)` for the same delegate waits on the lock and
+then returns the built instance or, after a failed build, builds again itself: a failure is not memoised. A failed
+build registers nothing, takes no cap slot and leaves no `sslContext` memo entry (fixture (h); the trust-manager
+invariants). The delegate's `getAcceptedIssuers()` runs under the lock and must not call back into `Revokt`: the lock
+is not reentrant for `trustManager(d)`, and a call from the thread holding it throws
+`IllegalStateException("re-entrant trustManager() from a delegate")` (`TrustManagerRegistryTest`).
+
+`start()` runs its synchronous part and flips the lifecycle to `STARTED` under this lock, `close()` flips it to
+`CLOSED` under it, and `trustManager(d)` reads the lifecycle under it, so each instance's snapshot is built by exactly
+one of `start()`, the builds for the trust managers created during the sole-seed decode (§5.1 "Lifecycle") and
+wiring, and none falls between (fixture (h) "`trustManager(d)` racing `start()`"). A `trustManager(d)` or
+`sslContext(d)` that arrives while `start()` holds the lock blocks for `start()`'s lock-held part: at most
+`maxTrustManagers + 1` index builds, on an Android cold process the NSC directory read, the store lock's bounded try
+(at most 1 s, §3) and the reads of the pointer, its `live` generation file and the seed header; the sole-seed decode
+runs with the lock released. A consumer that wires on the main thread therefore creates its trust managers before
+`start()`, or wires after `start()` returned. `RevoktState` publishes, listener dispatch and the JVM's join of the
+loader task run after the lock is released.
+
+`sslContext(delegate, keyManagers)` is memoised by bucket on identity hashes and matched by
+`delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
+are distinct keys. The memo holds each `SSLContext` through a `WeakReference`, so the client's own reference is what
+keeps a context, and the trust managers it holds, live. Its `ReferenceQueue` is drained on every factory call and on
+every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
+blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
+
+**Caches.** Per trust manager, LRU-bounded at `caches { pathEntries; verdictEntries }` (§4; `PATH_CACHE_ENTRIES`,
+`VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Every TTL is absolute from insertion on the
+monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
+
+- **The path cache** holds `Found`, `NotFound`, `Budget` and the fallback's result alike, under flow step 2's
+  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is exactly: `status`, `source`, `noIssuerReason`,
+  `walkerReason`, `parseReason`, `keyabilityClause`, `terminalKind`, `usedFallback`, the step-6 `FallbackReason` (null
+  when no `FallbackNotUsed` was reported), `pathsFound`, the reported path (as (source, index) pairs for a walker
+  entry, and for a `PLATFORM` entry the leaf-issuer SPKI hash, the anchor hash and the path length, since a
+  Conscrypt-completed chain can hold certificates from neither source), `reportedPathSha256s`, `issuerSpkiSha256s`,
+  `candidatesDropped`, `anchorSha256`, the walk's `WalkStats` and `unsupportedOids`, and the leaf's DER, `serial` and
+  `scts`. It holds neither the other presented certificates nor the overload that produced it (the 3-arg retry
+  decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the stored one with `cacheHit = true`
+  and `anchorSnapshotId` from the key, step 7 runs without a parse, `pathCacheHits` advances, and an exemption's
+  `PresentedChain` is rebuilt from the call's live `chain` argument (`CacheTest`; the `Rule` model's [0.3] K6 leaf
+  "on a path-cache hit"). Nothing is cached when `decide` threw or step 6's `build` threw.
+- **The verdict cache** is keyed (`chainHash`, `host'`, `generationEpoch`, `anchorSnapshotId`, `policyEpoch`,
+  `shadowPolicyEpoch`), as flow step 2 reads it, and holds the verdict and the shadow verdict as flow step 3a puts
+  them. `generationEpoch` is internal: a `Long` incremented on every generation publish and whenever a dataset leaves
+  `pending` without a generation at the end of the start task, so a verdict cached as a pending allow is never served
+  once `NO_DATA` should fire (`CacheTest`). A hit emits no event and counts as flow step 2 states.
+- **The walker-reason trigger.** A walker reason of `NO_CANDIDATE` or `UNANCHORED`, read before any `PLATFORM_ONLY`
+  promotion, schedules `refreshAnchors()`, at most once per `ANCHOR_REFRESH_MIN_INTERVAL` and never while a rebuild is
+  in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`CacheTest`).

@@ -131,6 +131,20 @@ arbitrary.
 
 **Fetches run no revokt trust manager**, so revokt's verdicts never gate its own feed, as in Firefox and upki.
 
+**Trust managers per delegate** ([trust-managers.md](../spec/trust-managers.md)). Creation, lookup and the cap share
+one lock because that path runs once per client build. The `ReferenceQueue` is registered on the trust-manager
+reference because the trust manager holds its delegate strongly, so a delegate reference could never clear first. The
+cap evicts cleared referents without waiting for the `ReferenceQueue`, whose delivery the collector may postpone, so a
+rebuilt client's dropped instance never counts against it. The `sslContext` memo holds its contexts weakly because an
+`SSLContext` holds its trust managers strongly, and a strong memo would pin every instance.
+
+**Caches.** A path-cache entry keeps the leaf only, never the other presented certificates, which would let a server
+park `PATH_CACHE_ENTRIES × MAX_PRESENTED_BYTES` in the cache.
+
+**Listeners.** An event carrying `Finding.Exempted` takes `Rejected` priority so that exempted evidence, which an
+audit reads, never vanishes under load. The drain re-checks the tail after clearing its flag because an enqueue that
+lands between the last delivery and the clear would otherwise wait for the next handshake.
+
 ## 6.3 Filter decoding
 
 - **Observed 2026-10-21:** Mozilla serves v3 on both channels; `upki.rustls.dev` serves a v4 transcode.

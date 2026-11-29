@@ -804,3 +804,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   sync whenever it is called, whatever its poll timer, and a sync whose local read throws fails again
   (`services/settings/RemoteSettingsClient.sys.mjs:743-751, 928-944` at `cac25a6`; B35); it also reopens a
   cert_storage database that failed to open on every query (CS:1288-1300, B25). upki has no in-process sync (B31).
+- 2026-11-28 (lead, #355): readings taken in promoting the 0.3 trust-manager, readiness and listener notes, where the
+  notes left a case open. upki is `9821cce`.
+  - **`dataReady` also completes once no dataset is `pending`** (§5.1 "Readiness"), not only at `dataDeadline` and on
+    `close()`: completed at the deadline alone, it would hold every waiting handshake to the full `awaitData` after the
+    seed or the first sync had installed. The note's "a slow download never delays the deadline" assumed a loader that
+    hands each fetch off; this loader waits on its fetch (`FetchWithin`), so the spec instead bounds the wait by the
+    handshake's own `get(max(0, dataDeadline − now))`, which no loader task can lengthen. upki has no readiness wait:
+    `ServerVerifier::new` fails on `NoData` (`lib.rs:44, 70-75`; B26, B30). Firefox's behaviour was not checked.
+  - **The ring's overflow** (§5.1 "Listeners"): an `Accepted` event into a ring that holds only `Rejected`-priority
+    events is itself dropped (`droppedEvents`), so it never displaces one; the side queue takes the ring's oldest
+    `Rejected`-priority event, and a full side queue drops its own oldest (`droppedRejectedEvents`), drop-oldest as the
+    ring is. The note said only that the ring "overflows into" the side queue. Neither reference has an event ring
+    (B33): upki has no listener, and Firefox sends observer notifications per poll.
+  - **The companion** (CONTRIBUTING §1): "Trust managers per delegate" and "Caches" go to `docs/spec/trust-managers.md`
+    rather than into the core, so the core stays at about 37,800 words with room for #373 under the 40,000 budget;
+    "Readiness" and "Listeners", shorter and bound to flow steps 0 and 3b, go into §5.1.
