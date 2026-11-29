@@ -501,7 +501,9 @@ tests; **live checks** are informational.
     `removeListener` during a drain → nothing after the current event is delivered to it; the side queue is empty once
     the slowest of two listeners has drained; with the listener drained, 64 `Rejected` events then one `Accepted` → the
     `Accepted` one delivered, `droppedEvents == 0`; `onVerdict` runs on the listener's executor, never on the
-    handshake thread; a verdict-cache hit emits no event, and a path-cache hit emits one.
+    handshake thread; a verdict-cache hit emits no event, and a path-cache hit emits one; a second `addListener` of the
+    same instance on another executor → each event and the state delivered once, on the first executor, and one
+    `removeListener` → nothing more delivered.
   - `ReadinessTest` (a fake `TimeSource`): no wait under `OFF` or with `needsData` false; under `needsData` a socket
     handshake waits until the start task installs and then proceeds before `dataDeadline`, its verdict under the
     installed generation (`pendingAllows` unchanged); with no seed and the first

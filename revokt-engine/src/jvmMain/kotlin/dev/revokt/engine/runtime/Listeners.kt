@@ -68,7 +68,8 @@ public class Listeners internal constructor(
 
     /**
      * Registers [listener] on [executor] (spec §4 `addListener`): it sees only events enqueued from now on, and the
-     * current state first. Each call is its own registration.
+     * current state first. A listener already registered (the same instance, `===`) stays as it is, on its first
+     * executor, so nothing is delivered or counted twice.
      */
     public fun add(
         listener: RevoktListener,
@@ -77,6 +78,7 @@ public class Listeners internal constructor(
         val registration = Registration(listener, executor)
         val wake =
             synchronized(lock) {
+                if (registrations.any { it.listener === listener }) return
                 registration.cursor = tail
                 registration.pendingState = state
                 registrations = registrations + registration
@@ -85,13 +87,12 @@ public class Listeners internal constructor(
         if (wake) schedule(registration)
     }
 
-    /** Removes every registration of [listener] (spec §4 `removeListener`); a running drain stops at its next event. */
+    /** Removes [listener]'s registration (spec §4 `removeListener`), if any; a running drain stops at its next event. */
     public fun remove(listener: RevoktListener) {
         synchronized(lock) {
-            val gone = registrations.filter { it.listener === listener }
-            if (gone.isEmpty()) return
-            gone.forEach { it.active = false }
-            registrations = registrations - gone.toSet()
+            val gone = registrations.firstOrNull { it.listener === listener } ?: return
+            gone.active = false
+            registrations = registrations - gone
             release()
         }
     }

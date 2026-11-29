@@ -418,6 +418,27 @@ class RevoktListenerTest {
         assertEquals(listOf(1L, 2L), kept.events.map { it.sequence })
     }
 
+    @Test
+    fun `a second addListener of the same instance is a no-op, and one removeListener removes it`() {
+        val revokt = refusing()
+        revokt.start()
+        val first = Held()
+        val second = Held()
+        val listener = Recording()
+        revokt.addListener(listener, first)
+        revokt.addListener(listener, second)
+        revokt.check()
+        first.run()
+        second.run()
+        assertEquals(listOf(1L), listener.events.map { it.sequence }, "delivered once, on the first executor")
+        assertEquals(1, listener.states.size, "the current state once")
+        revokt.removeListener(listener)
+        revokt.check()
+        first.run()
+        second.run()
+        assertEquals(listOf(1L), listener.events.map { it.sequence })
+    }
+
     /** spec §5.1 flow step 2: SHA-256 over `u32be(length) ‖ DER` of each certificate in order. */
     private fun chainHash(certificates: Array<X509Certificate>): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")

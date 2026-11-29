@@ -851,3 +851,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   catalog's `okhttp` (4.12.1, the 4.12 patch of 2026-10-22 that blocks the compromised eMudhra intermediates) and the
   5.x one is `okhttp5` (5.5.1), which `testOkHttp5` runs inside `check`, so every `check (…)` job runs both. Neither
   upki nor Firefox uses OkHttp.
+- 2026-11-29 (lead, #360, PR #408): **`addListener` of a listener already registered is a no-op (B40).** A second
+  `addListener` with the same instance (compared by `===`), on any executor, leaves the first registration as it is,
+  and one `removeListener` removes it (§4 `addListener`, `RevoktListenerTest`), so no event is delivered twice and no
+  `listenerFailures` or drop is counted twice for one listener. Allowing duplicates, each its own registration as the
+  JDK's `java.beans.PropertyChangeSupport.addPropertyChangeListener` does (where `removePropertyChangeListener` removes
+  one), was declined for that double delivery and double counting. Neither upki nor Firefox has a comparable listener
+  API to follow: upki has no event stream (B33), and Firefox's CRLite telemetry and Remote Settings events are not a
+  per-instance listener registration revokt exposes.

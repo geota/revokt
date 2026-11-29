@@ -161,7 +161,8 @@ public class Revokt private constructor(
      * `EVENT_RING_CAPACITY` dropped before it read them (`status().droppedEvents`; `Rejected` and exempted ones overflow
      * to a side queue first, `droppedRejectedEvents`) and sees a sequence jump. A throw from either method counts
      * `status().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
-     * and removes the listener. Each call is its own registration. [evaluator] emits nothing.
+     * and removes the listener. A second call with a listener already registered (the same instance) does nothing, so
+     * no event is delivered or counted twice. [evaluator] emits nothing.
      */
     public fun addListener(
         listener: RevoktListener,
@@ -170,7 +171,7 @@ public class Revokt private constructor(
         runtime.listeners.add(listener, executor)
     }
 
-    /** Removes every registration of [listener] (spec §4); a drain running on its executor stops at its next event. */
+    /** Removes [listener] (spec §4), if registered; a drain running on its executor stops at its next event. */
     public fun removeListener(listener: RevoktListener) {
         runtime.listeners.remove(listener)
     }
