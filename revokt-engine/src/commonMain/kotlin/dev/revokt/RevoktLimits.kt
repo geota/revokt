@@ -53,6 +53,12 @@ public object RevoktLimits {
      */
     @JvmField public val MAX_CHANGESET_RECORDS: Int = 1_024
 
+    /** The listener ring's capacity: events no listener has read yet (spec §5.1 "Listeners"). */
+    internal val EVENT_RING_CAPACITY: Int = 64
+
+    /** The side queue's capacity: `Rejected`-priority events the full ring moved out, no listener has read yet. */
+    internal val REJECTED_QUEUE_CAPACITY: Int = 4_096
+
     internal val MAX_BACKOFF: Long = 24L * 60 * 60 * 1_000
 
     /** §7.1 "poll at most every 6 h": the spacing after a poll that did not fail, before the jitter (#147). */

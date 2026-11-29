@@ -6,11 +6,13 @@ public final class dev/revokt/jsse/JdkHttpFetcher : dev/revokt/HttpFetcher {
 public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public static final field Companion Ldev/revokt/jsse/Revokt$Companion;
 	public synthetic fun <init> (Ldev/revokt/jsse/RevoktConfig;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun addListener (Ldev/revokt/RevoktListener;Ljava/util/concurrent/Executor;)V
 	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
 	public fun close ()V
 	public final fun getEvaluator ()Ldev/revokt/Evaluator;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
+	public final fun removeListener (Ldev/revokt/RevoktListener;)V
 	public final fun start ()V
 	public final fun status ()Ldev/revokt/RevoktStatus;
 	public final synthetic fun sync (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

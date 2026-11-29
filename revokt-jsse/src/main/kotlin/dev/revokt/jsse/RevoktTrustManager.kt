@@ -40,7 +40,8 @@ import javax.net.ssl.X509TrustManager
  *    read fallback.
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
  *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain; then counted on `revokt.status()` under the
- *    enforcement read at step 2 (step 3a).
+ *    enforcement read at step 2 (step 3a), and, while a listener is registered, enqueued as a `RevoktEvent` for the
+ *    listeners' executors (step 3b), which never run a listener on this thread.
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
  *
  * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
@@ -179,7 +180,7 @@ public class RevoktTrustManager internal constructor(
         gate.inFlight.incrementAndGet()
         try {
             val lifecycle = owner.lifecycleNow
-            // One read, which drives step 4 (and, with #360, RevoktEvent.enforced).
+            // One read, which drives step 4 and RevoktEvent.enforced.
             val enforcement = if (lifecycle == RevoktLifecycle.STARTED) owner.enforcementNow else null
             val skipped =
                 when {
@@ -208,10 +209,8 @@ public class RevoktTrustManager internal constructor(
     ) {
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
-        val evaluation = owner.handshakes.evaluate(chain, host, index)
-        // Flow step 3a: the verdict is final, so it is counted before step 4 throws.
-        owner.counters.apply(evaluation, enforcement)
-        val verdict = evaluation.verdict
+        // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
+        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
@@ -253,7 +252,7 @@ private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
 
 /**
  * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count `close()`'s drain will wait on (spec
- * §5.1 `close()`, #367). The counters are the runtime's `StatusCounters`.
+ * §5.1 `close()`, #367). The counters and the listeners are the runtime's.
  */
 internal class HandshakeGate {
     val inFlight: AtomicInteger = AtomicInteger()

@@ -5,8 +5,10 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.Enforcement
 import dev.revokt.Evaluator
 import dev.revokt.RevoktEvaluator
+import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Verdict
 import dev.revokt.engine.parse.CertificateParse
@@ -16,33 +18,72 @@ import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDetail
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.isFatal
+import dev.revokt.normalisedHost
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 
 /**
- * The evaluation behind a `Revokt`'s trust managers (spec §5.1 flow steps 2 and 3): decision steps 1 to 8 over the
- * runtime's generation reference and policy, read once each per handshake, with step 6's `PLATFORM_ONLY` promotion.
- * It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate] ([CrliteRuntime.evaluators])
- * and counts and emits nothing (B32: the trust manager does). `@RevoktInternalApi`: the JVM binding's plumbing.
+ * The evaluation behind a `Revokt`'s trust managers (spec §5.1 flow steps 2 to 3b): decision steps 1 to 8 over the
+ * runtime's generation reference and policy, read once each per handshake, with step 6's `PLATFORM_ONLY` promotion;
+ * then the verdict counted on [counters] (step 3a) and, while a listener is registered, its event enqueued on
+ * [listeners] (step 3b). It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
+ * ([CrliteRuntime.evaluators]), which counts and emits nothing (B32). `@RevoktInternalApi`: the JVM binding's plumbing.
  */
 @RevoktInternalApi
 public class Handshakes internal constructor(
     private val evaluator: RevoktEvaluator,
+    private val counters: StatusCounters,
+    private val listeners: Listeners,
+    private val clock: () -> Long,
 ) {
     /**
      * The verdict for [chain], the presented chain after flow step 1 accepted it, at [host], the host the overload found
-     * (normalised to host', once), over [anchors], the trust manager's one read of its anchor snapshot. `decide` reads
-     * the chain ([PlatformCertificates]) inside the catch boundary (spec §5.5): a throw reading the leaf, or anywhere
-     * else in decision steps 1 to 8, is the verdict's `ENGINE_ERROR`, a throw reading an issuer drops that candidate,
-     * and only a fatal error propagates. The trust manager applies the result to [StatusCounters] (flow step 3a).
+     * (normalised to host', once), over [anchors], the trust manager's one read of its anchor snapshot, under
+     * [enforcement], the handshake's one read of it (`ENFORCE` or `OBSERVE`). `decide` reads the chain
+     * ([PlatformCertificates]) inside the catch boundary (spec §5.5): a throw reading the leaf, or anywhere else in
+     * decision steps 1 to 8, is the verdict's `ENGINE_ERROR`, a throw reading an issuer drops that candidate, and only a
+     * fatal error propagates. The verdict is final before it is counted and emitted, and neither changes it; step 4 is
+     * the caller's.
      */
     public fun evaluate(
         chain: Array<out X509Certificate?>?,
         host: String?,
         anchors: IndexedSnapshot,
-    ): Evaluation =
-        evaluator.handshake(PlatformCertificates(chain?.toList().orEmpty()), host, anchors).let {
-            Evaluation(it.verdict, it.decision?.detail)
+        enforcement: Enforcement,
+    ): Verdict {
+        val certificates = PlatformCertificates(chain?.toList().orEmpty())
+        val evaluated = evaluator.handshake(certificates, host, anchors)
+        val verdict = evaluated.verdict
+        // Flow step 3a: after the verdict is final, never inside the evaluation.
+        counters.apply(Evaluation(verdict, evaluated.decision?.detail), enforcement)
+        // Flow step 3b: an event only while a listener is registered, so an unobserved handshake hashes nothing.
+        if (listeners.active) {
+            val chainSha256 = certificates.chainSha256()
+            val leafSerial = certificates.leafSerial()
+            val hostPrime = normalisedHost(host)
+            val atMillis = clock()
+            listeners.emit { sequence ->
+                RevoktEvent
+                    .Builder()
+                    .sequence(sequence)
+                    .atMillis(atMillis)
+                    .policyEpoch(POLICY_EPOCH)
+                    .host(hostPrime)
+                    .chainSha256(chainSha256)
+                    .leafSerial(leafSerial)
+                    .verdict(verdict)
+                    .enforcement(enforcement)
+                    .build()
+            }
         }
+        return verdict
+    }
+
+    private companion object {
+        /** The epoch of the policy `build()` set, the only one until the policy setter publishes another. */
+        const val POLICY_EPOCH = 0L
+    }
 }
 
 /**
@@ -81,6 +122,39 @@ internal class PlatformCertificates(
 
     override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
 
+    /**
+     * The chain hash (spec §5.1 flow step 2): SHA-256 over `u32be(length) ‖ DER` of each certificate's `getEncoded()`
+     * in order, one with no bytes (or whose read throws) as empty. Only a fatal error propagates.
+     */
+    fun chainSha256(): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (i in certificates.indices) {
+            val der = quietly { encoded(i) } ?: EMPTY
+            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(der.size).array())
+            digest.update(der)
+        }
+        return digest.digest()
+    }
+
+    /** The leaf's `rawSerial` from its parse; null when there is no leaf, it does not parse, or its read throws. */
+    fun leafSerial(): ByteArray? =
+        if (certificates.isEmpty()) {
+            null
+        } else {
+            quietly { (read(0)?.parse as? CertificateParse.Parsed)?.certificate?.rawSerial() }
+        }
+
+    /** [block]'s value, or null where it throws a non-fatal throwable (spec §5.5). */
+    private inline fun <T> quietly(block: () -> T?): T? =
+        try {
+            block()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            if (isFatal(t)) throw t
+            null
+        }
+
     /** `getEncoded()` once: its bytes, or its non-fatal throw, are kept, so every later call sees the same answer. */
     private fun encoded(i: Int): ByteArray? {
         encodedFailed[i]?.let { throw it }
@@ -117,7 +191,10 @@ internal class PlatformCertificates(
 @RevoktInternalApi
 public class Evaluators internal constructor(
     evaluator: RevoktEvaluator,
+    counters: StatusCounters,
+    listeners: Listeners,
+    clock: () -> Long,
 ) {
     public val evaluator: Evaluator = evaluator
-    public val handshakes: Handshakes = Handshakes(evaluator)
+    public val handshakes: Handshakes = Handshakes(evaluator, counters, listeners, clock)
 }
