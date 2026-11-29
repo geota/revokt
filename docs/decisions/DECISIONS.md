@@ -839,3 +839,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - **The companion** (CONTRIBUTING §1): "Trust managers per delegate" and "Caches" go to `docs/spec/trust-managers.md`
     rather than into the core, which is 38,276 words with this change (main: 37,733), leaving room for #373 under the
     40,000 budget; "Readiness" and "Listeners", shorter and bound to flow steps 0 and 3b, go into §5.1.
+- 2026-11-28 (maintainer, #364): **every spec §3 module is approved, `revokt-okhttp` first (B38).** Each module
+  §3's table lists is approved as a published artifact, with the dependency §3 names for it, which answers AGENTS.md's
+  ask-first on adding a dependency for those: `revokt-okhttp` (OkHttp, `api`) is created and joins `revokt-bom`.
+  `revokt-bc`'s release gating is decided later. Neither reference has an OkHttp binding to compare: upki is a Rust
+  crate whose check is a rustls `ServerCertVerifier`, and Firefox fetches Remote Settings through its own network
+  stack.
+- 2026-11-28 (maintainer, #364, D9): **OkHttp 4.12 to compile, the newest 5.x stable as a PR leg (B39).**
+  `revokt-okhttp` compiles against OkHttp 4.12 (spec §3), and its tests also run on the newest 5.x stable on every PR,
+  as #364 recommended: the binding's correctness depends on OkHttp's `Platform` code. In the build the 4.12 pin is the
+  catalog's `okhttp` (4.12.1, the 4.12 patch of 2026-10-22 that blocks the compromised eMudhra intermediates) and the
+  5.x one is `okhttp5` (5.5.1), which `testOkHttp5` runs inside `check`, so every `check (…)` job runs both. Neither
+  upki nor Firefox uses OkHttp.

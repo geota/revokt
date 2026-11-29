@@ -1,0 +1,5 @@
+public final class dev/revokt/okhttp/OkHttpFetcher : dev/revokt/jsse/CheckedHttpFetcher {
+	public fun <init> (Lokhttp3/OkHttpClient;)V
+	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
+}
+

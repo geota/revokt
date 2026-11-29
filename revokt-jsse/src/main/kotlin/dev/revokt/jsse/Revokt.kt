@@ -1094,6 +1094,8 @@ public class Revokt private constructor(
          *   userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch path accepts;
          * - a download or record cap is below its `RevoktLimits` constant;
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
+         * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
+         *   `hostnameVerifier` is not OkHttp's default;
          * - the injected revocation engine already went into another `Revokt`.
          *
          * A [build] that throws leaves an injected engine with the caller. Each [build] without an injected engine
