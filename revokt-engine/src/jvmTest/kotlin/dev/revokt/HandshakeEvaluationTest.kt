@@ -126,7 +126,7 @@ class HandshakeEvaluationTest {
 
     @Test
     fun `the chain is read through the read fallback, and over MAX_PRESENTED only the leaf is parsed`() {
-        val parsed = FakeX509Certificate({ ByteArray(8) }, tbs = { throw AssertionError("parsed") })
+        val parsed = FakeX509Certificate({ ByteArray(8) }, tbs = { raise(AssertionError("parsed")) })
         val leaf = FakeX509Certificate({ h.leaf.der })
         // At the cap the issuer is parsed, and its unparseable bytes send it to the platform canon, here an Error.
         assertFailsWith<AssertionError> { Handshakes.read(listOf(leaf, parsed)) }
@@ -147,7 +147,7 @@ class HandshakeEvaluationTest {
             )
         assertTrue(none.all { it.isEmpty() }, "empty encodings")
         // An Error from getEncoded() propagates, to the boundary.
-        assertFailsWith<AssertionError> { Handshakes.read(listOf(FakeX509Certificate({ throw AssertionError("x") }))) }
+        assertFailsWith<AssertionError> { Handshakes.read(listOf(FakeX509Certificate({ raise(AssertionError("x")) }))) }
     }
 
     @Test
@@ -184,3 +184,6 @@ class HandshakeEvaluationTest {
         }
     }
 }
+
+/** Throws [t]: a getter that throws, as an expression. */
+private fun raise(t: Throwable): Nothing = throw t
