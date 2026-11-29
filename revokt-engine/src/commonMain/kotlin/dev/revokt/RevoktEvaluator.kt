@@ -85,14 +85,16 @@ internal class RevoktEvaluator(
      * host'. The generation and the policy are read once each, as in [evaluate], and the time is one read of the clock.
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
      * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
+     * With [shadow] the result keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`).
      */
     fun handshake(
         certificates: PresentedCertificates,
         host: String?,
         indexed: IndexedSnapshot,
+        shadow: Boolean = false,
     ): Evaluated {
         val input = EvaluationInput(certificates, normalisedHost(host), generation(), policy())
-        return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null)
+        return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null, keepAnswers = shadow)
     }
 
     /**
@@ -105,6 +107,7 @@ internal class RevoktEvaluator(
         indexed: IndexedSnapshot,
         verified: Boolean,
         nowMillis: Long?,
+        keepAnswers: Boolean = false,
     ): Evaluated {
         val evaluated =
             evaluate(
@@ -123,6 +126,7 @@ internal class RevoktEvaluator(
                         )
                     }
                 },
+                keepAnswers = keepAnswers,
             )
         val verdict = evaluated.verdict
         val detail =

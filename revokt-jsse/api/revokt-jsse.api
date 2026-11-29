@@ -10,9 +10,11 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
 	public fun close ()V
 	public final fun getEvaluator ()Ldev/revokt/Evaluator;
+	public final fun getShadowPolicy ()Ldev/revokt/RevoktPolicy;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
 	public final fun removeListener (Ldev/revokt/RevoktListener;)V
+	public final fun setShadowPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final fun start ()V
 	public final fun status ()Ldev/revokt/RevoktStatus;
 	public final synthetic fun sync (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -37,6 +39,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final synthetic fun getIoDispatcher ()Lkotlinx/coroutines/CoroutineDispatcher;
 	public final synthetic fun getLogger ()Ldev/revokt/RevoktLogger;
 	public final synthetic fun getPolicy ()Ldev/revokt/RevoktPolicy;
+	public final synthetic fun getShadowPolicy ()Ldev/revokt/RevoktPolicy;
 	public final synthetic fun getSignatureVerifier ()Ldev/revokt/SignatureVerifier;
 	public final synthetic fun getStorage ()Ldev/revokt/RevoktStorage;
 	public final fun http (Ldev/revokt/HttpFetcher;)Ldev/revokt/jsse/Revokt$Builder;
@@ -58,8 +61,10 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final synthetic fun setIoDispatcher (Lkotlinx/coroutines/CoroutineDispatcher;)V
 	public final synthetic fun setLogger (Ldev/revokt/RevoktLogger;)V
 	public final synthetic fun setPolicy (Ldev/revokt/RevoktPolicy;)V
+	public final synthetic fun setShadowPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final synthetic fun setSignatureVerifier (Ldev/revokt/SignatureVerifier;)V
 	public final synthetic fun setStorage (Ldev/revokt/RevoktStorage;)V
+	public final fun shadowPolicy (Ldev/revokt/RevoktPolicy;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun signatureVerifier (Ldev/revokt/SignatureVerifier;)Ldev/revokt/jsse/Revokt$Builder;
 	public final synthetic fun sources (Lkotlin/jvm/functions/Function1;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun storage (Ldev/revokt/RevoktStorage;)Ldev/revokt/jsse/Revokt$Builder;

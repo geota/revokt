@@ -139,7 +139,11 @@ internal class Run(
     var chainsBuilt = 0
         private set
 
-    fun evaluate(named: NamedEngine = NamedEngine(engine)): Evaluated =
+    /** The evaluation; [keepAnswers] keeps step 7's answers for `Evaluated.shadow`, as a shadowed handshake does. */
+    fun evaluate(
+        named: NamedEngine = NamedEngine(engine),
+        keepAnswers: Boolean = false,
+    ): Evaluated =
         evaluate(
             EvaluationInput(presented, host, snapshot, policy.form),
             named,
@@ -149,6 +153,7 @@ internal class Run(
                 chainsBuilt++
                 PresentedChain.of(ders, parses)
             },
+            keepAnswers = keepAnswers,
         )
 
     companion object {
