@@ -8,7 +8,9 @@ package dev.revokt.engine.runtime
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
+import dev.revokt.Enforcement
 import dev.revokt.LogLevel
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
 import dev.revokt.engine.generation.DatasetGeneration
@@ -19,6 +21,7 @@ import dev.revokt.engine.update.UpdateFixtures
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.update.stored
 import okio.ByteString.Companion.toByteString
+import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InterruptedIOException
 import kotlin.test.Test
@@ -454,6 +457,33 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
                 "measured from the stored generation's signed ts",
             )
         }
+    }
+
+    @Test
+    @Timeout(60)
+    fun `SEED_PAST_REJECT_THRESHOLD follows the published policy at the age the step measured`() {
+        installedAt(ts)
+        reset(keepStore = true)
+        val past = ts + 31 * 24 * hour
+        val runtime = runtime(source(Seed()), policy = RevoktPolicy.DEFAULT)
+        runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = past)) { past }
+        assertTrue(runtime.crlite().fromSeed)
+        val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
+        // DEFAULT allows STALE: nothing; a policy setter publishing STRICT, which rejects it, raises it at the same age.
+        assertEquals(0, runtime.diagnostics().count { it.code == code })
+        runtime.policySource = { PolicyPair(RevoktPolicy.STRICT, 1) }
+        assertEquals(1, runtime.diagnostics().count { it.code == code })
+        val started = runtime.state(RevoktLifecycle.STARTED, Enforcement.OBSERVE, emptyList(), null, ts)
+        assertEquals(1, started.diagnostics.count { it.code == code }, "state reads the published policy")
+        // And back: a policy that no longer rejects STALE drops it.
+        runtime.policySource = { PolicyPair(RevoktPolicy.DEFAULT, 2) }
+        assertEquals(0, runtime.diagnostics().count { it.code == code })
+        // The age is the step's: a later clock reading never raises it under a policy whose threshold it was under.
+        reset(keepStore = true)
+        val fresh = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
+        fresh.startTask(fresh.startSeed(soleSeed = false, nowMillis = ts + hour)) { ts + hour }
+        val later = fresh.state(RevoktLifecycle.STARTED, Enforcement.OBSERVE, emptyList(), null, past)
+        assertEquals(0, later.diagnostics.count { it.code == code })
     }
 
     @Test

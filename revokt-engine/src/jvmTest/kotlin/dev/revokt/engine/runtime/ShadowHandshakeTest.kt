@@ -117,6 +117,27 @@ class ShadowHandshakeTest {
     }
 
     @Test
+    fun `a handshake handed the pair it read with the enforcement evaluates under it and reads no supplier`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
+        var reads = 0
+        val handshakes =
+            rig.handshakes(
+                counters,
+                listeners,
+                policy = {
+                    reads++
+                    PolicyPair(RevoktPolicy.STRICT, 9)
+                },
+            )
+        // The trust manager's one read of (enforcement, policy pair): DEFAULT at epoch 3, while the supplier has STRICT.
+        val verdict =
+            handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE, PolicyPair(RevoktPolicy.DEFAULT, 3))
+        assertIs<Verdict.Accepted>(verdict, "DEFAULT allows NO_SCTS")
+        assertEquals(3, events.single().policyEpoch)
+        assertEquals(0, reads, "the supplier is not read when the pair is handed in")
+    }
+
+    @Test
     fun `the pair is read once per handshake, beside the policy, and a null shadow runs nothing`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         var reads = 0

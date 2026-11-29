@@ -45,7 +45,8 @@ public class Handshakes internal constructor(
     /**
      * The verdict for [chain], the presented chain after flow step 1 accepted it, at [host], the host the overload found
      * (normalised to host', once), over [anchors], the trust manager's one read of its anchor snapshot, under
-     * [enforcement], the handshake's one read of it (`ENFORCE` or `OBSERVE`). `decide` reads the chain
+     * [enforcement] and [policyPair], the handshake's one read of them (`ENFORCE` or `OBSERVE`, and the (policy,
+     * policyEpoch) pair; by default one read of the policy supplier). `decide` reads the chain
      * ([PlatformCertificates]) inside the catch boundary (spec §5.5): a throw reading the leaf, or anywhere else in
      * decision steps 1 to 8, is the verdict's `ENGINE_ERROR`, a throw reading an issuer drops that candidate, and only a
      * fatal error propagates. The verdict is final before the shadow runs (step 3a: only after the enforced boundary
@@ -57,10 +58,11 @@ public class Handshakes internal constructor(
         host: String?,
         anchors: IndexedSnapshot,
         enforcement: Enforcement,
+        policyPair: PolicyPair<RevoktPolicy> = policy(),
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
-        // Flow step 2: the (policy, policyEpoch) pair and the (shadowPolicy, shadowPolicyEpoch) pair, read once each.
-        val enforced = policy()
+        // Flow step 2: the (policy, policyEpoch) pair, read once with the enforcement, and the shadow pair beside it.
+        val enforced = policyPair
         val shadowPolicy = shadow().policy
         val evaluated =
             evaluator.handshake(certificates, host, anchors, enforced.policy.form, shadow = shadowPolicy != null)

@@ -30,9 +30,11 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
@@ -432,6 +434,100 @@ class RevoktSettersTest {
             }
         racers.forEach { it.join() }
         assertEquals(0, bad.get(), "a published (enforcement, policy) pair with an ERROR")
+    }
+
+    @Test
+    fun `a handshake's event never carries an (enforcement, policyEpoch) pair that was never published`() {
+        // Two policy calls per enforcement flip: (OBSERVE, 0), (OBSERVE, 1), (OBSERVE, 2), (ENFORCE, 2), (ENFORCE, 3),
+        // (ENFORCE, 4), (OBSERVE, 4), ... so (OBSERVE, 3) or (ENFORCE, 1), say, is never published: a handshake that read
+        // the enforcement and the policy pair apart, across two setter calls, would carry one.
+        val revokt = builder().policy(noneRequired).open()
+        revokt.start()
+        val published = Collections.newSetFromMap(ConcurrentHashMap<Pair<Enforcement, Long>, Boolean>())
+        published += Enforcement.OBSERVE to 0L
+        val stop = AtomicBoolean()
+        val setter =
+            thread {
+                var epoch = 0L
+                var enforcement = Enforcement.OBSERVE
+                repeat(3_000) {
+                    repeat(2) {
+                        published += enforcement to ++epoch
+                        revokt.policy = noneRequired
+                    }
+                    enforcement = if (enforcement == Enforcement.OBSERVE) Enforcement.ENFORCE else Enforcement.OBSERVE
+                    published += enforcement to epoch
+                    revokt.enforcement = enforcement
+                }
+                stop.set(true)
+            }
+        val handshakes =
+            thread {
+                while (!stop.get()) revokt.check()
+            }
+        setter.join()
+        handshakes.join()
+        val seen = synchronized(events) { events.map { it.enforcement to it.policyEpoch } }
+        assertTrue(seen.size > 1, "handshakes ran beside the setters")
+        val torn = seen.filterNot { it in published }
+        assertEquals(emptyList(), torn, "pairs no setter published, of ${seen.size} events")
+    }
+
+    @Test
+    fun `a setter call during start() that changes the sole-seed decision makes start() throw, and it stays CREATED`() {
+        // OBSERVE: start() decides no synchronous seed load; ENFORCE, set from another thread while start() reads the
+        // seed header, would need one.
+        lateinit var revokt: Revokt
+        val seed =
+            ScriptedSeed({ headerSeed() }) {
+                if (!Thread.currentThread().name.startsWith("revokt-loader")) {
+                    thread { revokt.enforcement = Enforcement.ENFORCE }.join()
+                }
+            }
+        revokt = builder().seed(seed.source).open()
+        val e = assertFailsWith<IllegalStateException> { revokt.start() }
+        assertTrue("changed during start()" in e.message.orEmpty(), e.message)
+        assertEquals(RevoktLifecycle.CREATED, revokt.state.value.lifecycle)
+        assertEquals(Enforcement.ENFORCE, revokt.enforcement, "the setter's pair stands")
+        // A setter call that leaves the decision alone does not: OBSERVE again, then a policy change during start().
+        revokt.enforcement = Enforcement.OBSERVE
+        lateinit var other: Revokt
+        val keeps =
+            ScriptedSeed({ headerSeed() }) {
+                if (!Thread.currentThread().name.startsWith("revokt-loader")) {
+                    thread { other.policy = RevoktPolicy.STRICT }.join()
+                }
+            }
+        other = builder().seed(keeps.source).open()
+        other.start()
+        assertEquals(RevoktLifecycle.STARTED, other.state.value.lifecycle)
+        assertSame(RevoktPolicy.STRICT, other.policy)
+    }
+
+    @Test
+    fun `a setter called on start()'s own thread throws IllegalStateException`() {
+        val thrown = Collections.synchronizedList(ArrayList<Throwable>())
+        lateinit var revokt: Revokt
+        val seed =
+            ScriptedSeed({ headerSeed() }) {
+                if (!Thread.currentThread().name.startsWith("revokt-loader")) {
+                    runCatching { revokt.enforcement = Enforcement.OFF }.exceptionOrNull()?.let { thrown += it }
+                    runCatching { revokt.policy = noneRequired }.exceptionOrNull()?.let { thrown += it }
+                }
+            }
+        revokt = builder().seed(seed.source).open()
+        revokt.start()
+        // The seed is opened on start()'s thread for its header and again for its load: each call threw.
+        assertTrue(thrown.size >= 2, "$thrown")
+        assertTrue(
+            thrown.all {
+                it is IllegalStateException && "setter from the start() thread" in it.message.orEmpty()
+            },
+            "$thrown",
+        )
+        assertEquals(Enforcement.OBSERVE, revokt.enforcement)
+        assertSame(RevoktPolicy.DEFAULT, revokt.policy)
+        assertEquals(0, revokt.policyEpoch)
     }
 
     /** A `Revokt` whose built pair is STRICT under ENFORCE with no seed, for validateOrThrow's message. */

@@ -105,13 +105,16 @@ public class CrliteRuntime internal constructor(
     private val random: Random = Random.Default,
 ) {
     /**
-     * The (policy, policyEpoch) pair (spec §4 `policy`, §5.1 flow step 2): one `@Volatile` reference, the built policy at
-     * epoch 0, then one pair per policy setter call, which the binding publishes under its setter lock. A handshake
-     * reads it once and threads it through the evaluation and its event; [state] and the S diagnostics read the pair
-     * published when they run.
+     * Where the (policy, policyEpoch) pair is published (spec §4 `policy`, §5.1 flow step 2): by default the built
+     * policy at epoch 0; the binding points it at its own `@Volatile` holder, which its setters replace whole. A
+     * handshake reads it once and threads it through the evaluation and its event; the evaluator, the start task and
+     * [diagnostics] read the pair published when they run.
      */
     @Volatile
-    public var policyPair: PolicyPair<RevoktPolicy> = PolicyPair(policy, 0)
+    public var policySource: () -> PolicyPair<RevoktPolicy> = PolicyPair(policy, 0).let { built -> { built } }
+
+    /** The published pair, one read of [policySource]. */
+    public val policyPair: PolicyPair<RevoktPolicy> get() = policySource()
 
     /** The published pair's policy, read once by each caller. */
     private val policy: RevoktPolicy get() = policyPair.policy
@@ -218,12 +221,14 @@ public class CrliteRuntime internal constructor(
     private var sticky: List<RevoktWarning> = emptyList()
 
     /**
-     * `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24), decided once, where the served seed generation's `<ts>` is taken: by
-     * `start()`'s sole-seed install or the start task's store step, at that step's clock. Session-sticky: it stays after
-     * a sync replaces the seed, and no later clock reading raises it.
+     * The served seed generation's signed `<ts>` and the clock reading of the step that took it, for
+     * `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24): taken by `start()`'s sole-seed install or the start task's store
+     * step. Session-sticky: it stays after a sync replaces the seed, and no later clock reading changes it; the code is
+     * computed from it under the policy each [diagnostics] call reads, so it follows a policy setter call. Null when no
+     * seed generation was served.
      */
     @Volatile
-    private var seedPast: List<PolicyDiagnostic> = emptyList()
+    private var seedAge: LongArray? = null
 
     /** How the last sync ended ([syncStep]), for `RevoktState.lastSync`; null before the first. */
     @Volatile
@@ -770,8 +775,8 @@ public class CrliteRuntime internal constructor(
         at: Long,
         nowMillis: Long,
     ) {
+        seedAge = longArrayOf(at, nowMillis)
         val past = seedPastRejectThreshold(policy.form, at, nowMillis)
-        if (past.isNotEmpty()) seedPast = past
         past.forEach { logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}") }
     }
 
@@ -787,21 +792,26 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order: `SEED_PAST_REJECT_THRESHOLD` when it was
-     * decided ([seedPast]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR` under the published
-     * policy, so a policy setter call changes them at the next publish. Reads no clock.
+     * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order, each under the published policy, so a
+     * policy setter call changes them at the next publish: `SEED_PAST_REJECT_THRESHOLD` from the served seed's age at
+     * the step that took it ([seedAge]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`.
+     * Reads no clock.
      */
     public fun diagnostics(): List<PolicyDiagnostic> = diagnostics(policy.form)
 
     /** [diagnostics] under [form], the policy of the caller's one read of the pair. */
-    private fun diagnostics(form: PolicyForm): List<PolicyDiagnostic> =
-        seedPast + startDiagnostics(form, probe, seedTimestampMillis = null, nowMillis = 0)
+    private fun diagnostics(form: PolicyForm): List<PolicyDiagnostic> {
+        val age = seedAge
+        val past = if (age == null) emptyList() else seedPastRejectThreshold(form, age[0], age[1])
+        return past + startDiagnostics(form, probe, seedTimestampMillis = null, nowMillis = 0)
+    }
 
     /**
      * The `RevoktState` to publish (spec §4 `revokt.state`), from what this runtime holds and the binding's [lifecycle],
      * [enforcement], [configuration] (the `validate()` `WARNING`s `start()` copied in) and [nextSyncAtMillis], at
      * [nowMillis], the binding's last clock reading (null before one: no age, and no time-based condition, is then
-     * computed). The warnings and
+     * computed). [policy] is the binding's one read of the published pair, so the state agrees with the enforcement and
+     * configuration read beside it (by default one read of [policySource]). The warnings and
      * the diagnostics are those of a started session: empty in `CREATED` and `CLOSED` (spec §4: session-sticky codes
      * stay until `close()`). Reads the published snapshot and never the store.
      */
@@ -811,11 +821,11 @@ public class CrliteRuntime internal constructor(
         configuration: List<PolicyDiagnostic>,
         nextSyncAtMillis: Long?,
         nowMillis: Long?,
+        policy: RevoktPolicy = this.policy,
     ): RevoktState {
         val current = snapshot.snapshot
         val started = lifecycle == RevoktLifecycle.STARTED
-        // One read of the pair: readiness, the data states, the failing source and the S diagnostics agree.
-        val policy = policy
+        // One policy: readiness, the data states, the failing source and the S diagnostics agree.
         val form = policy.form
         val sync = lastSync
         val record = updaterRecord.takeIf { polls }
