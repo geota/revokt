@@ -14,7 +14,9 @@ import dev.revokt.Finding
 import dev.revokt.PathStatus
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktListener
+import dev.revokt.RevoktState
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
@@ -340,6 +342,42 @@ class RevoktListenerTest {
         assertEquals(1, counters.status(0).listenerFailures)
         assertFalse(listeners.active)
         assertEquals(0 to 0, listeners.held())
+    }
+
+    private fun state(lifecycle: RevoktLifecycle): RevoktState =
+        RevoktState
+            .Builder()
+            .lifecycle(lifecycle)
+            .enforcement(Enforcement.OBSERVE)
+            .build()
+
+    @Test
+    fun `states are delivered as the StateFlow is - the current one at registration, then conflated and distinct`() {
+        val created = state(RevoktLifecycle.CREATED)
+        listeners.publishState { created }
+        val held = Held()
+        val seen = ArrayList<RevoktState>()
+        listeners.add(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) = Unit
+
+                override fun onStateChanged(state: RevoktState) {
+                    seen += state
+                }
+            },
+            held,
+        )
+        held.run()
+        assertEquals(listOf(created), seen, "the current state at registration")
+        // An equal state again is not delivered again.
+        listeners.publishState { state(RevoktLifecycle.CREATED) }
+        held.run()
+        assertEquals(listOf(created), seen)
+        // Two states while held: only the latest.
+        listeners.publishState { state(RevoktLifecycle.STARTED) }
+        listeners.publishState { state(RevoktLifecycle.CLOSED) }
+        held.run()
+        assertEquals(listOf(RevoktLifecycle.CREATED, RevoktLifecycle.CLOSED), seen.map { it.lifecycle })
     }
 
     @Test
