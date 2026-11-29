@@ -36,7 +36,8 @@ internal object StoreRegistry {
 
 /**
  * The store `start()` runs on (spec §5.1, §6.5): the configured one, locked and registered, or a fresh in-memory store
- * for the life of the process ([fallback]) with [warning] logged. [close] releases the lock, then deregisters the
+ * for the life of the process ([fallback]) with [warning] logged, and [message] the logged text without the code
+ * (spec §4: `RevoktState.warnings` carries the code and that text). [close] releases the lock, then deregisters the
  * identity, once; a fallback holds neither.
  */
 internal class OpenedStore(
@@ -45,6 +46,7 @@ internal class OpenedStore(
     val fallback: Boolean,
     private val lock: AutoCloseable?,
     private val registration: AutoCloseable?,
+    val message: String? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
@@ -104,7 +106,7 @@ internal object StoreOpen {
             if (step is Step.Fallback) return fallback(logger, step.code, step.message, step.cause)
             val warning = (step as Step.Open).warning
             if (warning != null) logger.safeLog(LogLevel.WARN, "$warning: ${step.message}")
-            return OpenedStore(storage, warning, fallback = false, lock = lock, registration = registration)
+            return OpenedStore(storage, warning, false, lock, registration, step.message.takeIf { warning != null })
                 .also { opened = it }
         } finally {
             if (opened == null) release(logger, lock, registration)
@@ -206,8 +208,9 @@ internal object StoreOpen {
         message: String,
         cause: Throwable?,
     ): OpenedStore {
-        logger.safeLog(LogLevel.WARN, "$code: $message; the instance runs in memory for the life of the process", cause)
-        return OpenedStore(InMemoryStorage(), code, fallback = true, lock = null, registration = null)
+        val text = "$message; the instance runs in memory for the life of the process"
+        logger.safeLog(LogLevel.WARN, "$code: $text", cause)
+        return OpenedStore(InMemoryStorage(), code, fallback = true, lock = null, registration = null, message = text)
     }
 
     /** Releases [lock], then deregisters; a release that throws is logged, as the lock is dropped with its channel. */
