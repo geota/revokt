@@ -1029,8 +1029,9 @@ Not normative before 0.3: [docs/design/android.md](../design/android.md).
   which is what SunJSSE's `X500Name.equals` compares. Every M1 chain is `RECONSTRUCTED`.
 - Certificates are read through the §9.2 read fallback where the engine parses them: `getEncoded()`, or the platform
   canon where revokt's parse of that is `ParseFailed(STRUCTURE)`. Presented and platform-built certificates are read
-  inside `decide`: the leaf at decision step 2 (one certificate, whose parse step 3 reuses), the others after step 3's
-  `MAX_PRESENTED` and `MAX_PRESENTED_BYTES` checks; anchors when the `AnchorSnapshot` is built (`start()`,
+  inside `decide`: the leaf first, at decision step 2 (one certificate, parsed once, whose parse step 3 reuses); then
+  step 3's `MAX_PRESENTED` and `MAX_PRESENTED_BYTES` checks over the presented encodings (`getEncoded()` sizes, no
+  parse); then the others; anchors when the `AnchorSnapshot` is built (`start()`,
   `refreshAnchors()`). The identity keys stay over `getEncoded()`: `chainHash` and with it the verdict-cache,
   path-cache and acceptance-memo keys, which on a fixed JDK determine the bytes read. The bytes read are the
   certificate's DER only where the engine needs it: `Cert.der` and `bytesHash`, the anchor-by-bytes check,
@@ -1038,8 +1039,9 @@ Not normative before 0.3: [docs/design/android.md](../design/android.md).
   checked on `getEncoded()` before any parse and again on the bytes read. The PKIX fallback is given the platform's
   own anchor objects' `getEncoded()` and returns an anchor as its bytes read. A certificate whose `getEncoded()` throws
   has no bytes: an anchor is left out of the snapshot, and a presented certificate is read as an empty encoding (a leaf
-  is `PARSE_FAILED(STRUCTURE)`, an issuer a dropped candidate); a `getEncoded()` that throws an `Error`, like any throw
-  while the chain is read, is the catch boundary's `ENGINE_ERROR` (§5.5).
+  is `PARSE_FAILED(STRUCTURE)`, an issuer a dropped candidate). Any other throw reading a presented certificate (an
+  `Error` from `getEncoded()`, a throw from the parser), short of a fatal error, drops that issuer as a candidate, and
+  on the leaf is the catch boundary's `ENGINE_ERROR` (§5.5), so one bad issuer never costs the leaf its verdict.
 
 ### 5.4 Ktor engine caveats (verified against Ktor 3.6.0 source)
 Not normative before 0.3: [docs/design/okhttp-and-ktor.md](../design/okhttp-and-ktor.md).
@@ -1050,7 +1052,9 @@ All byte inputs come from one minimal DER parse of each certificate's `Cert.tbs`
 `notBefore`/`notAfter` (M4's distrust-after needs them; parsed from 0.1 so the corpus covers them), the SCT list, extension byte offsets, and `producerKeyable` (§9.2 D8); the outer `signatureAlgorithm` and `signatureValue` come from the envelope under §9.2's unsigned-header rule. Structurally strict except where §9.2
 follows the JDK's TBS read, semantically lenient, at least as lenient as the platforms (§9.2 differential parser oracle). The
 leaf is parsed once at decision step 3; `PARSE_FAILED` applies to the leaf only; unparseable
-candidates are dropped. SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
+candidates are dropped, and so is a candidate whose read or parse throws anything short of a fatal error (webpki skips
+a candidate that fails, `verify_cert.rs:112-113, 761-777` at 0.104.0-alpha.7, and NSS ignores an unusable
+intermediate), so the boundary's `ENGINE_ERROR` comes from the leaf, never from one issuer. SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
 and `Evaluator.evaluate` (which throws `IllegalStateException` outside `STARTED`, §4, before any boundary) catch `Throwable` (every `VirtualMachineError` except `StackOverflowError` is rethrown; a `LinkageError` from a bad R8 config or a `StackOverflowError` is not a policy reject) into `ENGINE_ERROR`; the boundary closes at flow step 3, before event emission; **fired rules accumulate**: a throw after step 7 answered adds `ENGINE_ERROR` to the rules fired so far (`REVOKED` included) rather than replacing them, so a late failure is allow-safe by construction; `Verdict.path.status = NOT_WALKED` when
 the exception preceded the walk; the data rules and `dataStates`, computed before the boundary, are
 on the verdict regardless. `ENGINE_ERROR` has exactly three producers (`EngineErrorProducer`): the

@@ -16,6 +16,7 @@ import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.decideVerified
 import dev.revokt.engine.walker.verifiedAnchorSnapshotId
@@ -77,25 +78,25 @@ internal class RevoktEvaluator(
     /**
      * A trust manager's flow steps 2 and 3 (spec §5.1) once flow step 1 accepted the chain: decision steps 1 to 8 over
      * [indexed], the trust manager's one anchor-snapshot read, with step 6's `PLATFORM_ONLY` promotion, since the
-     * platform accepted the chain. [read] gives the presented chain as read (leaf first) and runs inside the catch
-     * boundary, at decide's entry (spec §5.5, §5.3), so a throw from reading the platform's certificates is the
-     * verdict's `ENGINE_ERROR`, never an escape. [host] is the host as the overload found it, normalised here, once, to
+     * platform accepted the chain. [certificates] are the presented chain (leaf first), which `decide` reads inside
+     * the catch boundary (spec §5.5, §5.3): a throw reading the leaf is the verdict's `ENGINE_ERROR`, one reading an
+     * issuer drops that candidate, and neither escapes. [host] is the host as the overload found it, normalised here, once, to
      * host'. The generation and the policy are read once each, as in [evaluate], and the time is one read of the clock.
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
      * that is the caller's (B32).
      */
     fun handshake(
-        read: () -> List<ByteArray>,
+        certificates: PresentedCertificates,
         host: String?,
         indexed: IndexedSnapshot,
     ): Verdict {
-        val input = EvaluationInput.reading(read, normalisedHost(host), generation(), policy())
+        val input = EvaluationInput(certificates, normalisedHost(host), generation(), policy())
         return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null)
     }
 
     /**
      * Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. The chain
-     * is first read inside decide.
+     * is read inside decide.
      */
     private fun run(
         route: Route,
@@ -110,12 +111,11 @@ internal class RevoktEvaluator(
                 engine,
                 clock = if (nowMillis != null) ({ nowMillis }) else clock,
                 decide = { now ->
-                    val chain = input.presented
                     if (verified) {
-                        deciders.verified(chain, indexed.index, indexed.snapshot)
+                        deciders.verified(input.presented, indexed.index, indexed.snapshot)
                     } else {
                         deciders.presented(
-                            chain,
+                            input.certificates,
                             indexed.index,
                             indexed.snapshot,
                             walk.at(now, platformOnly = route.platformOnly),
@@ -149,6 +149,6 @@ internal class RevoktEvaluator(
 
 /** [RevoktEvaluator]'s two decision routes: [decide] for a presented chain, [decideVerified] for a verified path. */
 internal class Deciders(
-    val presented: (List<ByteArray>, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
+    val presented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
     val verified: (List<ByteArray>, CandidateIndex, AnchorSnapshot) -> PathDecision = ::decideVerified,
 )

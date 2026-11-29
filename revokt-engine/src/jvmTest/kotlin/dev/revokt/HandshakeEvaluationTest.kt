@@ -4,10 +4,13 @@
 package dev.revokt
 
 import dev.revokt.engine.evaluate.StubEngine
-import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.runtime.PlatformCertificates
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
 import dev.revokt.engine.walker.Honest
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.WalkerFixturesS1ToAj
 import dev.revokt.engine.walker.WalkerHarness
 import org.junit.jupiter.api.Timeout
@@ -18,7 +21,6 @@ import java.io.ObjectOutputStream
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertPathValidatorException.BasicReason
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -100,55 +102,113 @@ class HandshakeEvaluationTest {
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
     }
 
-    @Test
-    fun `a throw reading the chain, an Error included, is the verdict's ENGINE_ERROR, and the read runs once`() {
-        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
-        for (thrown in listOf<Throwable>(
-            AssertionError("getEncoded"),
-            NoClassDefFoundError("stripped"),
-            IllegalStateException("parser"),
-        )) {
-            val v = rig.handshakeReading({ throw thrown })
-            assertTrue(Rule.ENGINE_ERROR in v.rules, "$thrown: $v")
-            assertEquals(PathStatus.NOT_WALKED, v.path.status)
-        }
-        var reads = 0
-        val v =
-            rig.handshakeReading({
-                reads++
-                chain
-            })
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(1, reads)
-        // A fatal error is not the boundary's.
-        assertFailsWith<OutOfMemoryError> { rig.handshakeReading({ throw OutOfMemoryError("fatal") }) }
+    /** [chain] in bytes, whose read of certificate [at] throws what [thrown] gives. */
+    private class ThrowingAt(
+        chain: List<ByteArray>,
+        private val at: Int,
+        private val thrown: () -> Throwable,
+    ) : PresentedCertificates {
+        private val inner = ByteChain(chain)
+
+        override val size: Int get() = inner.size
+
+        override fun encodedSize(i: Int): Long = inner.encodedSize(i)
+
+        override fun bytes(i: Int): ByteArray = if (i == at) raise(thrown()) else inner.bytes(i)
+
+        override fun parse(i: Int): CertificateParse = if (i == at) raise(thrown()) else inner.parse(i)
     }
 
     @Test
-    fun `the chain is read through the read fallback, and over MAX_PRESENTED only the leaf is parsed`() {
-        val parsed = FakeX509Certificate({ ByteArray(8) }, tbs = { raise(AssertionError("parsed")) })
-        val leaf = FakeX509Certificate({ h.leaf.der })
-        // At the cap the issuer is parsed, and its unparseable bytes send it to the platform canon, here an Error.
-        assertFailsWith<AssertionError> { Handshakes.read(listOf(leaf, parsed)) }
-        val over = Handshakes.read(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { parsed })
-        assertEquals(RevoktLimits.MAX_PRESENTED + 1, over.size)
-        assertContentEquals(h.leaf.der, over[0])
-        assertTrue(over.drop(1).all { it.contentEquals(ByteArray(8)) }, "the issuers stay as encoded, unparsed")
-        // No bytes: a null element, a getEncoded() that throws an Exception or returns null.
-        val none =
-            Handshakes.read(
-                listOf(
-                    null,
-                    FakeX509Certificate({
-                        throw java.security.cert.CertificateEncodingException("x")
-                    }),
-                    FakeX509Certificate({ null }),
-                ),
+    fun `a throw reading the leaf, an Error included, is the verdict's ENGINE_ERROR, and a fatal error propagates`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
+        val throws =
+            listOf<() -> Throwable>(
+                { AssertionError("e") },
+                { NoClassDefFoundError("x") },
+                { IllegalStateException("p") },
             )
-        assertTrue(none.all { it.isEmpty() }, "empty encodings")
-        // An Error from getEncoded() propagates, to the boundary.
-        assertFailsWith<AssertionError> { Handshakes.read(listOf(FakeX509Certificate({ raise(AssertionError("x")) }))) }
+        for (thrown in throws) {
+            val v = rig.handshakeOf(ThrowingAt(chain, 0, thrown))
+            assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
+            assertEquals(PathStatus.NOT_WALKED, v.path.status)
+        }
+        assertFailsWith<OutOfMemoryError> { rig.handshakeOf(ThrowingAt(chain, 0) { OutOfMemoryError("fatal") }) }
     }
+
+    @Test
+    fun `an issuer whose read throws is a dropped candidate, so a revoked leaf is still REVOKED`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
+        // The honest chain with one more certificate appended, whose read throws (a parser bug, or an Error).
+        val appended = chain + listOf(h.root.der)
+        for (thrown in listOf<() -> Throwable>({ IllegalStateException("parser") }, { AssertionError("e") })) {
+            val v = rig.handshakeOf(ThrowingAt(appended, 2, thrown))
+            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule, "$v")
+            assertEquals(1, rig.detail(v).candidatesDropped)
+        }
+        // On the platform's certificates: an issuer whose canon read throws an Error.
+        val bad = FakeX509Certificate({ ByteArray(8) }, tbs = { raise(AssertionError("canon")) })
+        val certificates = PlatformCertificates(listOf(leafOf(h.leaf.der), leafOf(h.intermediate.der), bad))
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(certificates)).rule)
+        // And one whose getEncoded() throws an Error, which step 3's size count meets first.
+        val unsized = FakeX509Certificate({ raise(AssertionError("encoded")) })
+        val sized = PlatformCertificates(listOf(leafOf(h.leaf.der), leafOf(h.intermediate.der), unsized))
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(sized)).rule)
+        // A fatal error reading an issuer still propagates.
+        assertFailsWith<OutOfMemoryError> { rig.handshakeOf(ThrowingAt(appended, 2) { OutOfMemoryError("fatal") }) }
+    }
+
+    @Test
+    fun `step 3 cuts on the presented encodings before any issuer is parsed, by count and by bytes`() {
+        val rig = EvaluatorRig(honest)
+        var parsed = 0
+
+        // An issuer the parser rejects as STRUCTURE goes to the canon, which counts the read; it then reads as nothing.
+        fun junk(size: Int) = FakeX509Certificate({ ByteArray(size) }, tbs = { parsed++.let { null } })
+        val leaf = leafOf(h.leaf.der)
+        val byCount = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { junk(8) }))
+        assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, byCount.path.status)
+        assertEquals(PathReason.EXPLORATION_BUDGET, byCount.path.reason)
+        assertEquals(0, parsed, "no issuer parsed over MAX_PRESENTED")
+        // Five issuers of 250,000 bytes (under MAX_CERT_BYTES each) are over MAX_PRESENTED_BYTES together.
+        val byBytes = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(5) { junk(250_000) }))
+        assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, byBytes.path.status)
+        assertEquals(PathReason.EXPLORATION_BUDGET, byBytes.path.reason)
+        assertEquals(0, parsed, "no issuer parsed over MAX_PRESENTED_BYTES")
+        // Under both caps every issuer is read: each junk one through the canon, then dropped.
+        val under = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(4) { junk(250_000) }))
+        assertEquals(PathStatus.NO_ISSUER, under.path.status)
+        assertEquals(4, parsed)
+        assertEquals(4, rig.detail(under).candidatesDropped)
+    }
+
+    @Test
+    fun `a platform certificate with no bytes reads as an empty encoding, and the leaf is parsed once`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
+        val none =
+            listOf(
+                null,
+                FakeX509Certificate({ raise(java.security.cert.CertificateEncodingException("x")) }),
+                FakeX509Certificate({ null }),
+            )
+        for (leaf in none) {
+            val v = rig.handshakeOf(PlatformCertificates(listOf(leaf, leafOf(h.intermediate.der))))
+            assertEquals(PathStatus.PARSE_FAILED, v.path.status)
+            assertEquals(PathReason.STRUCTURE, v.path.reason)
+        }
+        // An Error from the leaf's getEncoded() is the boundary's.
+        val error = rig.handshakeOf(PlatformCertificates(listOf(FakeX509Certificate({ raise(AssertionError("x")) }))))
+        assertTrue(Rule.ENGINE_ERROR in error.rules)
+        // The leaf's getEncoded() is taken once, and its parse is the read's own.
+        var encodes = 0
+        val counted = FakeX509Certificate({ encodes++.let { h.leaf.der } })
+        val v = rig.handshakeOf(PlatformCertificates(listOf(counted, leafOf(h.intermediate.der))))
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(1, encodes)
+    }
+
+    /** A platform certificate whose `getEncoded()` is [der]. */
+    private fun leafOf(der: ByteArray): FakeX509Certificate = FakeX509Certificate({ der })
 
     @Test
     fun `RevoktCertificateException carries the verdict and the declared reason for every rule`() {

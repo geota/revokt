@@ -9,12 +9,14 @@ import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
@@ -37,7 +39,7 @@ internal class EvaluatorRig(
     fallback: PathBuilderFallback? = null,
     clock: () -> Long = { NOW },
     verifier: (SignatureVerifier) -> SignatureVerifier = { it },
-    decidePresented: (List<ByteArray>, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
+    decidePresented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
 ) {
     var lifecycle: RevoktLifecycle = RevoktLifecycle.STARTED
     var indexed: IndexedSnapshot? = indexed(f.snapshot, WalkerHarness.SNAPSHOT_ID)
@@ -131,16 +133,16 @@ internal class EvaluatorRig(
     fun handshake(
         presented: List<ByteArray>,
         host: String? = null,
-    ): Verdict = handshakeReading({ presented }, host)
+    ): Verdict = handshakeOf(ByteChain(presented), host)
 
-    /** [handshake] whose chain is [read] inside the evaluation, as a trust manager's is. */
-    fun handshakeReading(
-        read: () -> List<ByteArray>,
+    /** [handshake] over [certificates], which `decide` reads inside the evaluation, as a trust manager's are. */
+    fun handshakeOf(
+        certificates: PresentedCertificates,
         host: String? = null,
     ): Verdict {
         last = null
         val index = checkNotNull(indexed).also { anchorReads++ }
-        return core.handshake(read, host, index).also { details[it] = last?.detail }
+        return core.handshake(certificates, host, index).also { details[it] = last?.detail }
     }
 
     companion object {

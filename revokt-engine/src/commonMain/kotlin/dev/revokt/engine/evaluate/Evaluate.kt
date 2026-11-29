@@ -20,7 +20,9 @@ import dev.revokt.Verdict
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.PathDecision
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.isFatal
 import kotlin.time.TimeMark
@@ -38,20 +40,19 @@ internal class NamedEngine(
 }
 
 /**
- * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [presented] chain, leaf
- * first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read once
- * for this handshake; and the chain's [source], which a path the evaluation never reached reports.
+ * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [certificates] presented,
+ * leaf first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read
+ * once for this handshake; and the chain's [source], which a path the evaluation never reached reports.
  *
- * A trust manager's chain is read from the platform's certificates ([reading]): the read runs on the first access to
- * [presented], which is decide's, inside the catch boundary (spec §5.5, §5.3: presented certificates are read inside
- * `decide`), and is kept for the exemptions.
+ * A trust manager's certificates are read from the platform's on demand, by `decide` (spec §5.3), so inside the
+ * catch boundary (§5.5).
  */
-internal class EvaluationInput private constructor(
-    private val chain: Lazy<List<ByteArray>>,
+internal class EvaluationInput(
+    val certificates: PresentedCertificates,
     val host: String?,
     val snapshot: GenerationSnapshot,
     val policy: PolicyForm,
-    val source: ChainSource,
+    val source: ChainSource = ChainSource.RECONSTRUCTED,
 ) {
     constructor(
         presented: List<ByteArray>,
@@ -59,21 +60,23 @@ internal class EvaluationInput private constructor(
         snapshot: GenerationSnapshot,
         policy: PolicyForm,
         source: ChainSource = ChainSource.RECONSTRUCTED,
-    ) : this(lazyOf(presented), host, snapshot, policy, source)
+    ) : this(ByteChain(presented), host, snapshot, policy, source)
 
-    /** The presented chain, read on first access; a read that throws throws again on the next access. */
-    val presented: List<ByteArray> get() = chain.value
-
-    companion object {
-        /** An input whose chain is [read] on the first access to [presented], once it succeeds. */
-        fun reading(
-            read: () -> List<ByteArray>,
-            host: String?,
-            snapshot: GenerationSnapshot,
-            policy: PolicyForm,
-        ): EvaluationInput =
-            EvaluationInput(lazy(LazyThreadSafetyMode.NONE, read), host, snapshot, policy, ChainSource.RECONSTRUCTED)
-    }
+    /**
+     * The presented chain's bytes as read, for the exemptions' `PresentedChain`: each certificate's, or an empty
+     * encoding where reading it throws (anything but a fatal error), as `decide` dropped it.
+     */
+    val presented: List<ByteArray>
+        get() =
+            List(certificates.size) { i ->
+                @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+                try {
+                    certificates.bytes(i)
+                } catch (t: Throwable) {
+                    absorb(t)
+                    ByteArray(0)
+                }
+            }
 }
 
 /** A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it. */

@@ -25,9 +25,15 @@ import java.security.cert.X509Certificate
 public class PlatformRead private constructor(
     public val encoded: ByteArray,
     public val read: ByteArray,
+    encodedParse: CertificateParse,
 ) {
     /** Whether [read] is the platform canon rather than [encoded]. */
     public val platformCanon: Boolean get() = read !== encoded
+
+    /** The parse of [read]: the one the read itself took of [encoded], or the canon's, parsed on first use. */
+    internal val parse: CertificateParse by lazy(LazyThreadSafetyMode.NONE) {
+        if (platformCanon) CertificateParser.parse(read) else encodedParse
+    }
 
     @RevoktInternalApi
     public companion object {
@@ -58,7 +64,7 @@ public class PlatformRead private constructor(
             // The parser checks MAX_CERT_BYTES before it parses: an oversize certificate is OVERSIZE, never re-read.
             val parse = CertificateParser.parse(encoded)
             if (parse !is CertificateParse.Failed || parse.reason != ParseReason.STRUCTURE) {
-                return PlatformRead(encoded, encoded)
+                return PlatformRead(encoded, encoded, parse)
             }
             val canon =
                 try {
@@ -67,7 +73,7 @@ public class PlatformRead private constructor(
                     rethrowInterrupt(e)
                     null
                 }
-            return PlatformRead(encoded, canon ?: encoded)
+            return PlatformRead(encoded, canon ?: encoded, parse)
         }
 
         /** No getter blocks, but one that wraps an interrupt keeps the flag. */

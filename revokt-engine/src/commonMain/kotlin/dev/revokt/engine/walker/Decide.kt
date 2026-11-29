@@ -84,8 +84,11 @@ internal class DecideContext(
  * - **Step 3:** the leaf is parsed once (§5.5): over `MAX_CERT_BYTES` is `PARSE_FAILED(OVERSIZE)` (checked before the
  *   parse), unparseable `PARSE_FAILED(STRUCTURE)`, outside the §9.2 keyability profile
  *   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its clause (D8). Then more than `MAX_PRESENTED` certificates or more than
- *   `MAX_PRESENTED_BYTES` of DER, over the raw chain, is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with no walk. Only then are the other certificates parsed; one the parser rejects is dropped and
- *   counted in `candidatesDropped`. `producerKeyable` gates the leaf only.
+ *   `MAX_PRESENTED_BYTES` of encodings as presented ([PresentedCertificates.encodedSize], measured without parsing) is
+ *   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with no walk. Only then are the other certificates read and parsed; one
+ *   the parser rejects, or whose read throws (anything but a fatal error), is dropped and counted in
+ *   `candidatesDropped`, as webpki skips a candidate whose parse fails. A throw reading the leaf propagates, to the
+ *   caller's catch boundary. `producerKeyable` gates the leaf only.
  * - **Step 5:** [reconstruct]; a `Found` is final.
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
@@ -95,14 +98,22 @@ internal class DecideContext(
  * Every exit carries `AlgorithmIdMismatch` once per certificate parsed here whose outer and TBS signature algorithms
  * differ, and every walk `UnsupportedAlgorithm(oid, PATH, outcomeDepended)` once per OID in `Walk.unsupportedOids`,
  * `outcomeDepended` true exactly when the path is `NO_ISSUER(UNSUPPORTED_ALGORITHM)`. Nothing here throws except a
- * fatal error and an empty [chain].
+ * fatal error, an empty [chain], and a throw reading the leaf.
  */
+internal fun decide(
+    chain: PresentedCertificates,
+    index: CandidateIndex,
+    snapshot: AnchorSnapshot,
+    context: DecideContext,
+): PathDecision = Decider(chain, index, snapshot, context).run(presentedCut = true)
+
+/** [decide] over a chain already in bytes. */
 internal fun decide(
     chain: List<ByteArray>,
     index: CandidateIndex,
     snapshot: AnchorSnapshot,
     context: DecideContext,
-): PathDecision = Decider(chain, index, snapshot, context).run(presentedCut = true)
+): PathDecision = decide(ByteChain(chain), index, snapshot, context)
 
 /**
  * [decide] for the walker-only harness (spec §9): step 3's leaf checks without its `MAX_PRESENTED` and
@@ -116,7 +127,7 @@ internal fun decideWalkerHarness(
     index: CandidateIndex,
     snapshot: AnchorSnapshot,
     context: DecideContext,
-): PathDecision = Decider(chain, index, snapshot, context).run(presentedCut = false)
+): PathDecision = Decider(ByteChain(chain), index, snapshot, context).run(presentedCut = false)
 
 /** Step 6's PKIX fallback, as decide uses it. */
 private sealed interface Fallback {
@@ -135,7 +146,7 @@ private sealed interface Fallback {
 /** One decision's state: the findings so far, the dropped count and whether `build` threw. */
 @OptIn(RevoktInternalApi::class)
 private class Decider(
-    private val chain: List<ByteArray>,
+    private val chain: PresentedCertificates,
     private val index: CandidateIndex,
     private val snapshot: AnchorSnapshot,
     private val context: DecideContext,
@@ -146,12 +157,12 @@ private class Decider(
     private val parses = arrayOfNulls<ParsedCertificate>(chain.size)
 
     fun run(presentedCut: Boolean): PathDecision {
-        require(chain.isNotEmpty()) { "decide needs the leaf: the presented chain is empty" }
+        require(chain.size > 0) { "decide needs the leaf: the presented chain is empty" }
         // Step 3's leaf parse runs first because step 2 compares the parsed leaf. A leaf the parser rejects is never
         // an anchor by bytes, since the index holds parsed anchors only, so step 2 still decides before step 3. The
         // parser checks MAX_CERT_BYTES before it parses.
         val leaf =
-            when (val r = CertificateParser.parse(chain[0])) {
+            when (val r = chain.parse(0)) {
                 is CertificateParse.Failed -> return parseFailed(r.reason, clause = null)
                 is CertificateParse.Parsed -> index.cert(r.certificate).also { parses[0] = r.certificate }
             }
@@ -176,18 +187,27 @@ private class Decider(
         }
     }
 
-    /** Step 3's cut, over the raw presented chain before any candidate is dropped (`MAX_PRESENTED` bounds parsing). */
-    private fun overPresented(): Boolean =
-        chain.size > RevoktLimits.MAX_PRESENTED ||
-            chain.sumOf { it.size.toLong() } > RevoktLimits.MAX_PRESENTED_BYTES
+    /**
+     * Step 3's cut, over the encodings as presented, before any issuer is parsed or dropped (`MAX_PRESENTED` bounds
+     * parsing). An issuer whose size cannot be read counts as no bytes; it is dropped when the walk reads it.
+     */
+    private fun overPresented(): Boolean {
+        if (chain.size > RevoktLimits.MAX_PRESENTED) return true
+        var bytes = chain.encodedSize(0)
+        for (i in 1 until chain.size) bytes += issuer { chain.encodedSize(i) } ?: 0
+        return bytes > RevoktLimits.MAX_PRESENTED_BYTES
+    }
 
-    /** [leaf], then every other presented certificate the parser reads, in order; the rest are dropped. */
+    /**
+     * [leaf], then every other presented certificate the parser reads, in order; the rest are dropped, one whose read
+     * throws included.
+     */
     private fun presented(leaf: Cert): List<Cert> {
         val certs = ArrayList<Cert>(chain.size)
         certs += leaf
         for (i in 1 until chain.size) {
-            when (val r = CertificateParser.parse(chain[i])) {
-                is CertificateParse.Failed -> {
+            when (val r = issuer { chain.parse(i) }) {
+                null, is CertificateParse.Failed -> {
                     dropped++
                 }
 
@@ -329,6 +349,20 @@ private class Decider(
     }
 
     /**
+     * [read] of an issuer, or null when it throws anything but a fatal error (§5.5): that candidate is dropped, as
+     * webpki skips a candidate whose parse fails and NSS ignores an unusable intermediate, so one bad issuer never
+     * costs the leaf its verdict. An interrupt is kept ([absorb]).
+     */
+    @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+    private inline fun <T> issuer(read: () -> T): T? =
+        try {
+            read()
+        } catch (t: Throwable) {
+            absorb(t)
+            null
+        }
+
+    /**
      * Step 6's PKIX fallback: `DISABLED` with none configured, `SKIPPED` over `FALLBACK_MAX_PRESENTED`, else one
      * `build` over the raw presented chain (copies, so the builder cannot change the caller's arrays). `FAILED` is a
      * null, a throw, or a path decide cannot use: shorter than the leaf and its issuer, holding a null element (a Java
@@ -342,7 +376,17 @@ private class Decider(
         val builder = context.fallback ?: return Fallback.NotUsed(FallbackReason.DISABLED)
         if (chain.size > RevoktLimits.FALLBACK_MAX_PRESENTED) return Fallback.NotUsed(FallbackReason.SKIPPED)
         return try {
-            builder.build(chain.map { it.copyOf() }, snapshot, context.nowMillis)?.let { path(it) }
+            val presented =
+                (0 until chain.size).mapNotNull {
+                    if (it ==
+                        0
+                    ) {
+                        chain.bytes(0)
+                    } else {
+                        issuer { chain.bytes(it) }
+                    }
+                }
+            builder.build(presented.map { it.copyOf() }, snapshot, context.nowMillis)?.let { path(it) }
         } catch (t: Throwable) {
             absorb(t)
             buildThrew = true
@@ -358,7 +402,7 @@ private class Decider(
      */
     private fun path(result: List<ByteArray?>): Fallback.Path? {
         val ders = result.map { it ?: return null }
-        if (ders.size < 2 || !ders[0].contentEquals(chain[0])) return null
+        if (ders.size < 2 || !ders[0].contentEquals(chain.bytes(0))) return null
         val parsed = issuersMayIssue(ders) ?: return null
         val key = parsed[1].rawSpki().toByteString().sha256()
         return Fallback.Path(ders.map { it.toByteString().sha256() }, key)
