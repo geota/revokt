@@ -511,6 +511,38 @@ public final class dev/revokt/RevoktState {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/RevoktStatus {
+	public synthetic fun <init> (Ldev/revokt/RevoktStatus$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidatesDropped ()J
+	public final fun getChainSources ()Ljava/util/Map;
+	public final fun getDroppedEvents ()J
+	public final fun getDroppedRejectedEvents ()J
+	public final fun getEvaluations ()J
+	public final fun getExempted ()Ljava/util/Map;
+	public final fun getFallbackUsed ()J
+	public final fun getFired ()Ljava/util/Map;
+	public final fun getListenerFailures ()J
+	public final fun getNoData ()Ljava/util/Map;
+	public final fun getNoIssuer ()Ljava/util/Map;
+	public final fun getParseFailed ()Ljava/util/Map;
+	public final fun getPendingAllows ()Ljava/util/Map;
+	public final fun getReadinessTimeouts ()J
+	public final fun getReadinessWaitNanosTotal ()J
+	public final fun getReadinessWaits ()J
+	public final fun getRejects ()Ljava/util/Map;
+	public final fun getShadowWouldRejects ()Ljava/util/Map;
+	public final fun getStale ()Ljava/util/Map;
+	public final fun getStoreFailures ()J
+	public final fun getTrustManagerCount ()I
+	public final fun getUnevaluated ()Ljava/util/Map;
+	public final fun getVerdictCacheHits ()J
+	public final fun getVerifierErrors ()J
+	public final fun getWouldRejects ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract class dev/revokt/RevoktStorage {
 	public static final field Companion Ldev/revokt/RevoktStorage$Companion;
 	public static final fun inMemory ()Ldev/revokt/RevoktStorage;
@@ -674,6 +706,15 @@ public final class dev/revokt/SyncResult {
 	public final fun getWarnings ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/UnevaluatedReason : java/lang/Enum {
+	public static final field CLOSED Ldev/revokt/UnevaluatedReason;
+	public static final field NOT_STARTED Ldev/revokt/UnevaluatedReason;
+	public static final field OFF Ldev/revokt/UnevaluatedReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/UnevaluatedReason;
+	public static fun values ()[Ldev/revokt/UnevaluatedReason;
 }
 
 public abstract interface class dev/revokt/Verdict {

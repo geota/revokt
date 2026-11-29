@@ -7,8 +7,9 @@ import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Layer
 import dev.revokt.Outcome
-import dev.revokt.ParseReason
+import dev.revokt.PathReason
 import dev.revokt.PathStatus
+import dev.revokt.RevoktStatus
 import dev.revokt.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -117,7 +118,19 @@ class RuleModelTest {
         assertEquals(Rule.entries, counts.keys.toList())
         assertTrue(counts.values.all { it == 0L })
         val parseFailed = zeroParseFailedCounts()
-        assertEquals(ParseReason.entries, parseFailed.keys.toList())
+        assertEquals(PathReason.entries.filter { it.status == PathStatus.PARSE_FAILED }, parseFailed.keys.toList())
         assertTrue(parseFailed.values.all { it == 0L })
+        // RevoktStatus's rule-keyed maps, built empty, are filled over Rule.entries.
+        val status = RevoktStatus.Builder().build()
+        for (map in listOf(
+            status.rejects,
+            status.wouldRejects,
+            status.shadowWouldRejects,
+            status.fired,
+            status.exempted,
+        )) {
+            assertEquals(counts, map)
+        }
+        assertEquals(parseFailed, status.parseFailed)
     }
 }

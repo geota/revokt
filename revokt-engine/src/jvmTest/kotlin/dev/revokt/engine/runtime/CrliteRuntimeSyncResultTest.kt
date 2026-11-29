@@ -94,6 +94,21 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
     }
 
     @Test
+    fun `a sync's store failures are counted for status()`() {
+        val now = ts - 25 * hour
+        val server = Server(ts = ts + 2 * hour)
+        val runtime = runtime(source(Seed()), server)
+        runtime.startSeed(soleSeed = false, nowMillis = now)
+        runtime.startTaskWithSync(loadSeed = true) { now }
+        assertEquals(0, runtime.counters.storeFailureCount)
+        // A malformed updater.json is one store failure of the next sync (spec §6.5).
+        storage.inner.write(updaterKey, "{".encodeToByteArray())
+        runtime.syncStep(now + 7 * hour)
+        assertEquals(1, runtime.counters.storeFailureCount)
+        assertEquals(1, runtime.counters.status(trustManagerCount = 0).storeFailures)
+    }
+
+    @Test
     fun `a throw after the sync ended keeps its result, and the next sync is in 15 min`() {
         val now = ts - 25 * hour
         val server = Server(ts = ts + 2 * hour)

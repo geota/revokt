@@ -9,6 +9,7 @@ import dev.revokt.Enforcement
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.reflect.InvocationTargetException
@@ -17,7 +18,6 @@ import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLongArray
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
@@ -39,7 +39,8 @@ import javax.net.ssl.X509TrustManager
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read through the §9.2
  *    read fallback.
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
- *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain.
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain; then counted on `revokt.status()` under the
+ *    enforcement read at step 2 (step 3a).
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
  *
  * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
@@ -187,7 +188,13 @@ public class RevoktTrustManager internal constructor(
                     enforcement == Enforcement.OFF -> UnevaluatedReason.OFF
                     else -> null
                 }
-            if (skipped != null) gate.unevaluated(skipped) else evaluate(chain, host, checkNotNull(enforcement))
+            if (skipped !=
+                null
+            ) {
+                owner.counters.unevaluated(skipped)
+            } else {
+                evaluate(chain, host, checkNotNull(enforcement))
+            }
         } finally {
             gate.inFlight.decrementAndGet()
         }
@@ -201,7 +208,10 @@ public class RevoktTrustManager internal constructor(
     ) {
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
-        val verdict = owner.handshakes.evaluate(chain, host, index)
+        val evaluation = owner.handshakes.evaluate(chain, host, index)
+        // Flow step 3a: the verdict is final, so it is counted before step 4 throws.
+        owner.counters.apply(evaluation, enforcement)
+        val verdict = evaluation.verdict
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
@@ -242,22 +252,9 @@ private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
     }
 
 /**
- * Why a handshake returned after flow step 1 without reaching step 2 (spec §4 `RevoktStatus.unevaluated`). Internal
- * until `status()` publishes it (#359).
- */
-internal enum class UnevaluatedReason { NOT_STARTED, CLOSED, OFF }
-
-/**
  * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count `close()`'s drain will wait on (spec
- * §5.1 `close()`, #367), and the `unevaluated` counters (monotonic since `build()`, §4), read by `status()` from #359.
+ * §5.1 `close()`, #367). The counters are the runtime's `StatusCounters`.
  */
 internal class HandshakeGate {
     val inFlight: AtomicInteger = AtomicInteger()
-    private val counts = AtomicLongArray(UnevaluatedReason.entries.size)
-
-    fun unevaluated(reason: UnevaluatedReason) {
-        counts.incrementAndGet(reason.ordinal)
-    }
-
-    fun unevaluatedCount(reason: UnevaluatedReason): Long = counts.get(reason.ordinal)
 }

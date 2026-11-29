@@ -213,6 +213,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertFalse(runtime.storeReadUnresolved)
         assertTrue(store.generationNames().containsAll(names))
         assertEquals(listOf("the start task counted 9 store failures"), counted())
+        assertEquals(9, runtime.counters.storeFailureCount, "status() counts what the start task counted")
     }
 
     @Test
@@ -263,6 +264,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertTrue(runtime.crlite().fromSeed)
         // The adopt healed the pointer before the second pass: its fault counts from the first pass.
         assertEquals(2, runtime.startStoreFailures)
+        assertEquals(2, runtime.counters.storeFailureCount)
         assertTrue(adoptee in store.generationNames())
     }
 

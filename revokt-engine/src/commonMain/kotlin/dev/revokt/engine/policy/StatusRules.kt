@@ -4,7 +4,7 @@
 package dev.revokt.engine.policy
 
 import dev.revokt.CrliteQueryResult
-import dev.revokt.ParseReason
+import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.Rule
 
@@ -36,5 +36,8 @@ internal fun CrliteQueryResult.firedRule(generationPublished: Boolean): Rule? =
 /** A rule-keyed counter map zero-filled over `Rule.entries`, as `RevoktStatus` and `RevoktEvent` hold them (spec §9). */
 internal fun zeroRuleCounts(): Map<Rule, Long> = Rule.entries.associateWith { 0L }
 
-/** The `parseFailed` counters, zero-filled over `ParseReason.entries` (spec §9). */
-internal fun zeroParseFailedCounts(): Map<ParseReason, Long> = ParseReason.entries.associateWith { 0L }
+/** The reasons of [status], in declaration order: the key set of `RevoktStatus.noIssuer` and `parseFailed` (spec §4). */
+internal fun reasonsOf(status: PathStatus): List<PathReason> = PathReason.entries.filter { it.status == status }
+
+/** The `parseFailed` counters, zero-filled over the `PARSE_FAILED` `PathReason`s (spec §4, §9). */
+internal fun zeroParseFailedCounts(): Map<PathReason, Long> = reasonsOf(PathStatus.PARSE_FAILED).associateWith { 0L }

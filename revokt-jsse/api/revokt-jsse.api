@@ -12,6 +12,7 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
 	public final fun start ()V
+	public final fun status ()Ldev/revokt/RevoktStatus;
 	public final synthetic fun sync (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun syncAsync ()Ljava/util/concurrent/CompletableFuture;
 	public final fun syncBlocking ()Ldev/revokt/SyncResult;
