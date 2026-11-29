@@ -14,6 +14,7 @@ import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PresentedCertificates
+import dev.revokt.engine.walker.isFatal
 import java.security.cert.X509Certificate
 
 /**
@@ -53,6 +54,7 @@ internal class PlatformCertificates(
 ) : PresentedCertificates {
     private val encoded = arrayOfNulls<ByteArray>(certificates.size)
     private val encodedTaken = BooleanArray(certificates.size)
+    private val encodedFailed = arrayOfNulls<Throwable>(certificates.size)
     private val reads = arrayOfNulls<PlatformRead>(certificates.size)
 
     override val size: Int get() = certificates.size
@@ -65,10 +67,21 @@ internal class PlatformCertificates(
 
     override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
 
-    /** `getEncoded()` once; a throw is not kept, so a retry throws again. */
+    /** `getEncoded()` once: its bytes, or its non-fatal throw, are kept, so every later call sees the same answer. */
     private fun encoded(i: Int): ByteArray? {
+        encodedFailed[i]?.let { throw it }
         if (!encodedTaken[i]) {
-            encoded[i] = certificates[i]?.let(PlatformRead::encoded)
+            encoded[i] =
+                try {
+                    certificates[i]?.let(PlatformRead::encoded)
+                } catch (
+                    // Kept and thrown again on every later call: getEncoded() is asked once, so step 3's count and the
+                    // read see the same certificate (an issuer counted as no bytes is never read later).
+                    @Suppress("TooGenericExceptionCaught") t: Throwable,
+                ) {
+                    if (!isFatal(t)) encodedFailed[i] = t
+                    throw t
+                }
             encodedTaken[i] = true
         }
         return encoded[i]

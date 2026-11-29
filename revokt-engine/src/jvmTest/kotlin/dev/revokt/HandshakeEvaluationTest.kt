@@ -27,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -216,6 +217,62 @@ class HandshakeEvaluationTest {
         assertTrue(chainSeen.parsed(0))
         assertFalse(chainSeen.parsed(1))
         assertTrue(chainSeen.der(1).contentEquals(ByteArray(8)), "the issuer's encoding as presented")
+    }
+
+    @Test
+    fun `an issuer whose read throws is left out of the fallback's input, and the fallback still runs`() {
+        val f = WalkerFixturesS1ToAj.ae().single()
+        val fallback = FakeFallback.finds(h.leaf, h.intermediate, h.root)
+        val rig = EvaluatorRig(f, fallback = fallback)
+        val presented = f.presented + listOf(h.root.der)
+        val v = rig.handshakeOf(ThrowingAt(presented, presented.size - 1) { AssertionError("issuer") })
+        assertEquals(1, fallback.calls)
+        assertEquals(f.presented.size, assertNotNull(fallback.seen).first.size, "only the throwing issuer is left out")
+        assertTrue(rig.detail(v).usedFallback, "the fallback path is evaluated, not a failed build")
+        assertEquals(PathStatus.FOUND, v.path.status)
+    }
+
+    @Test
+    fun `an Error from getEncoded() while the exemption chain is built is an empty entry, not ENGINE_ERROR`() {
+        val seen = ArrayList<PresentedChain>()
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .exempt(
+                    Rule.NO_DATA,
+                    Exemption {
+                        seen += checkNotNull(it.chain)
+                        false
+                    },
+                ).build()
+        val rig = EvaluatorRig(honest, policy = policy, generation = snapshot(noGeneration()))
+        // Over MAX_PRESENTED decide reads no issuer, so the exemption chain is the first to ask for these encodings.
+        val failing = FakeX509Certificate({ raise(AssertionError("encoded")) })
+        val v =
+            rig.handshakeOf(
+                PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { failing }),
+            )
+        assertFalse(Rule.ENGINE_ERROR in v.rules, "$v")
+        val chainSeen = seen.single()
+        assertTrue(chainSeen.der(1).isEmpty())
+        assertFalse(chainSeen.parsed(1))
+    }
+
+    @Test
+    fun `getEncoded() is asked once, so an issuer step 3 counted as no bytes is never read later`() {
+        var calls = 0
+        var parsed = 0
+        // Throws on the first call, then answers: the read must keep the first answer, a dropped issuer.
+        val flaky =
+            FakeX509Certificate(
+                { if (calls++ == 0) raise(AssertionError("first")) else ByteArray(8) },
+                tbs = { parsed++.let { null } },
+            )
+        val rig = EvaluatorRig(honest)
+        val v = rig.handshakeOf(PlatformCertificates(listOf(leafOf(h.leaf.der), flaky)))
+        assertEquals(1, calls)
+        assertEquals(0, parsed)
+        assertEquals(1, rig.detail(v).candidatesDropped)
     }
 
     @Test
