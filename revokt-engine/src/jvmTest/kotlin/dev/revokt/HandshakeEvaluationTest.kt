@@ -4,6 +4,8 @@
 package dev.revokt
 
 import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.evaluate.noGeneration
+import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.runtime.PlatformCertificates
 import dev.revokt.engine.walker.ByteChain
@@ -23,6 +25,7 @@ import java.security.cert.CertPathValidatorException.BasicReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -117,6 +120,8 @@ class HandshakeEvaluationTest {
         override fun bytes(i: Int): ByteArray = if (i == at) raise(thrown()) else inner.bytes(i)
 
         override fun parse(i: Int): CertificateParse = if (i == at) raise(thrown()) else inner.parse(i)
+
+        override fun unparsedBytes(i: Int): ByteArray = if (i == at) raise(thrown()) else inner.unparsedBytes(i)
     }
 
     @Test
@@ -180,6 +185,37 @@ class HandshakeEvaluationTest {
         assertEquals(PathStatus.NO_ISSUER, under.path.status)
         assertEquals(4, parsed)
         assertEquals(4, rig.detail(under).candidatesDropped)
+    }
+
+    @Test
+    fun `an exemption over a chain cut at step 3 parses no issuer, and sees their encodings unparsed`() {
+        // PATH_BUDGET_EXCEEDED is not exemptable; NO_DATA fires with no generation and is, so an exemption runs.
+        val seen = ArrayList<PresentedChain>()
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .exempt(
+                    Rule.NO_DATA,
+                    Exemption {
+                        seen += checkNotNull(it.chain)
+                        false
+                    },
+                ).build()
+        val rig = EvaluatorRig(honest, policy = policy, generation = snapshot(noGeneration()))
+        var parsed = 0
+        val junk = FakeX509Certificate({ ByteArray(8) }, tbs = { parsed++.let { null } })
+        val v =
+            rig.handshakeOf(
+                PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { junk }),
+            )
+        assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
+        assertTrue(Rule.NO_DATA in v.rules, "$v")
+        val chainSeen = seen.single()
+        assertEquals(0, parsed, "neither decide nor the exemption chain parsed an issuer past the cut")
+        assertEquals(RevoktLimits.MAX_PRESENTED + 1, chainSeen.size)
+        assertTrue(chainSeen.parsed(0))
+        assertFalse(chainSeen.parsed(1))
+        assertTrue(chainSeen.der(1).contentEquals(ByteArray(8)), "the issuer's encoding as presented")
     }
 
     @Test

@@ -63,6 +63,8 @@ internal class PlatformCertificates(
 
     override fun parse(i: Int): CertificateParse = read(i)?.parse ?: CertificateParser.parse(EMPTY)
 
+    override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
+
     /** `getEncoded()` once; a throw is not kept, so a retry throws again. */
     private fun encoded(i: Int): ByteArray? {
         if (!encodedTaken[i]) {

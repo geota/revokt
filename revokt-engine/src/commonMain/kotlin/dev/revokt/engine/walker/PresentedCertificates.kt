@@ -26,6 +26,13 @@ internal interface PresentedCertificates {
 
     /** The parse of [bytes] of certificate [i], parsed once and kept. */
     fun parse(i: Int): CertificateParse
+
+    /**
+     * Certificate [i]'s bytes without reading it further: [bytes] when `decide` already read it, else its encoding as
+     * presented, unparsed (one past step 3's cut, or never reached). For the exemptions' `PresentedChain`, which must
+     * not parse what the cut left unparsed.
+     */
+    fun unparsedBytes(i: Int): ByteArray
 }
 
 /** A presented chain already in bytes, leaf first: each certificate's encoding is its bytes as read. */
@@ -42,4 +49,6 @@ internal class ByteChain(
 
     override fun parse(i: Int): CertificateParse =
         parses[i] ?: CertificateParser.parse(chain[i]).also { parses[i] = it }
+
+    override fun unparsedBytes(i: Int): ByteArray = chain[i]
 }

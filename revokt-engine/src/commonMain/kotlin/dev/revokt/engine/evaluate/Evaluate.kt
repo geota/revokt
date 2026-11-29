@@ -63,15 +63,16 @@ internal class EvaluationInput(
     ) : this(ByteChain(presented), host, snapshot, policy, source)
 
     /**
-     * The presented chain's bytes as read, for the exemptions' `PresentedChain`: each certificate's, or an empty
-     * encoding where reading it throws (anything but a fatal error), as `decide` dropped it.
+     * The presented chain's bytes for the exemptions' `PresentedChain`: each as `decide` read it, else its encoding as
+     * presented, unparsed, so the exemptions parse nothing past step 3's cut (spec §5.1 step 3: `MAX_PRESENTED` bounds
+     * parsing); an empty encoding where even that throws (anything but a fatal error).
      */
     val presented: List<ByteArray>
         get() =
             List(certificates.size) { i ->
                 @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
                 try {
-                    certificates.bytes(i)
+                    certificates.unparsedBytes(i)
                 } catch (t: Throwable) {
                     absorb(t)
                     ByteArray(0)
