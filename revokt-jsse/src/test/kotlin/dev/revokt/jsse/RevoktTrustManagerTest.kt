@@ -16,10 +16,12 @@ import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
+import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.RecordingTrustManager
 import dev.revokt.jsse.fetch.TestPki
 import org.junit.jupiter.api.Timeout
@@ -452,6 +454,45 @@ class RevoktTrustManagerTest {
             opened.forEach { it.close() }
             dir.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun `a pre-start trust manager's snapshot is built before the registry and the store lock`() {
+        val calls = ArrayList<String>()
+        val backend =
+            object : StorageBackend {
+                private val files = HashMap<String, ByteArray>()
+
+                override fun read(name: String): ByteArray? = files[name]
+
+                override fun write(
+                    name: String,
+                    bytes: ByteArray,
+                ) {
+                    files[name] = bytes
+                }
+
+                override fun delete(name: String) {
+                    files.remove(name)
+                }
+
+                override fun names(): Set<String> = files.keys.toSet()
+
+                override fun identity(): Any = "revokt-358".also { calls += "identity" }
+
+                override fun lock(): AutoCloseable {
+                    calls += "lock"
+                    return AutoCloseable { calls += "release" }
+                }
+            }
+        val trust = TestTrust().also { it.anchors = { emptyList() } }
+        val revokt = builder(trust, Enforcement.OBSERVE).also { it.storage = RevoktStorage.of(backend) }.open()
+        revokt.trustManager
+        assertFailsWith<IllegalStateException> { revokt.start() }
+        assertEquals(emptyList(), calls, "nothing registered or locked")
+        trust.anchors = { listOf(TestPki.ca) }
+        revokt.start()
+        assertEquals(listOf("identity", "lock"), calls)
     }
 
     @Test
