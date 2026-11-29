@@ -341,8 +341,8 @@ it. `JvmStorage` should delete its own temp files when it opens a directory unde
 ## 10. The lifecycle modes are deferred
 
 Read-only instances, promotion to writer, and the storage fallback with its retry and migration
-([readiness-and-store-modes.md](readiness-and-store-modes.md)) are deferred until a user needs them. Readiness, in the
-same note, stays at 0.3. Three entry points lead into those modes today: `lock()` throws `StoreLockedException`;
+([readiness-and-store-modes.md](readiness-and-store-modes.md)) are deferred until a user needs them. Readiness, once in the
+same note, is in the spec's §5.1. Three entry points lead into those modes today: `lock()` throws `StoreLockedException`;
 `STORE_UNREADABLE` (the ownership check, or Android's credential-encrypted directory before the first unlock); and
 `STORE_NEWER_LAYOUT` under `NewerLayout.IN_MEMORY`.
 

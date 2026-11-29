@@ -1,22 +1,13 @@
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Readiness, read-only mode and the storage fallback
+# Read-only mode and the storage fallback (deferred)
 
-Not normative. Moved out of the spec's §5.1 at revision 59 (#216), as it stood at revision 58; milestone: 0.3. A note is promoted into the spec when its milestone starts, and edited there.
-
-**Readiness.** One future per `Revokt`, `dataReady`, **completed normally by the loader scheduler
-at `dataDeadline = flipToStarted + awaitData` if still pending** (monotonic `TimeSource`; no `orTimeout`,
-which is API 31+) and never completed exceptionally. It is internal to the handshake path; the
-public `awaitReady()`/`readyFuture()` wait for `RevoktState.ready` with no deadline. Waiting
-overloads wait for it only under `needsData` (flow step 0); step 0 does not run under `OFF`;
-`OBSERVE` waits exactly as `ENFORCE` does. There is no snapshot future: the anchor snapshot is built
-before a trust manager can go past step 1 ("Anchor snapshot" below). The loader's deadline-completion task
-runs on the single-parallelism loader dispatcher, which performs only verify, decode, install and
-anchor rebuilds; fetches run on `ioDispatcher`, buffered under the per-kind caps, and hand the body
-to the loader, so a slow download never delays the deadline; the `get(timeout)` bound still covers
-an in-flight install. `InterruptedException` restores the flag and throws
-`CertificateException("interrupted")` with no verdict.
+Not normative, and **deferred** until a user needs them (#229, [content-addressed-store.md](content-addressed-store.md)
+section 10): today an instance that cannot use its store runs in memory for the life of the process, with no retry,
+promotion or migration (the spec's §3). Moved out of the spec's §5.1 at revision 59 (#216), as it stood at revision 58.
+The note's readiness paragraph is now the spec's §5.1 "Readiness". This text predates the content-addressed store and
+is kept as the starting point if the modes return.
 
 **Read-only mode.** A read-only instance **never writes to the store**: no blob, directory, pointer,
 `updater.json`, prune or `store.version` write. Its seed and system cache, when the seed-vs-stored
