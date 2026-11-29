@@ -827,16 +827,30 @@ public class CrliteRuntime internal constructor(
         anchors: () -> IndexedSnapshot?,
         fallback: PathBuilderFallback?,
         clock: () -> Long,
-    ): Evaluator =
-        RevoktEvaluator(
-            lifecycle = lifecycle,
-            anchors = anchors,
-            generation = { snapshot.snapshot },
-            policy = { policy.form },
-            engine = engine,
-            walk = DecideInputs(verifier, probe, lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES), fallback),
-            clock = clock,
-            logger = logger,
+    ): Evaluator = evaluators(lifecycle, anchors, fallback, clock).evaluator
+
+    /**
+     * [evaluator] and the trust managers' [Handshakes] (spec §5.1 flow steps 2 and 3) over one engine, one set of walk
+     * inputs and one cross-call memo, which `CROSS_CALL_MEMO_ENTRIES` sizes per `Revokt` (§5.1 limits). A handshake
+     * reads the generation reference and the policy once each, as an evaluation does.
+     */
+    public fun evaluators(
+        lifecycle: () -> RevoktLifecycle,
+        anchors: () -> IndexedSnapshot?,
+        fallback: PathBuilderFallback?,
+        clock: () -> Long,
+    ): Evaluators =
+        Evaluators(
+            RevoktEvaluator(
+                lifecycle = lifecycle,
+                anchors = anchors,
+                generation = { snapshot.snapshot },
+                policy = { policy.form },
+                engine = engine,
+                walk = DecideInputs(verifier, probe, lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES), fallback),
+                clock = clock,
+                logger = logger,
+            ),
         )
 
     /**

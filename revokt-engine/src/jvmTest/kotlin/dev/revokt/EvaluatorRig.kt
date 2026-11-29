@@ -9,12 +9,14 @@ import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
@@ -37,7 +39,7 @@ internal class EvaluatorRig(
     fallback: PathBuilderFallback? = null,
     clock: () -> Long = { NOW },
     verifier: (SignatureVerifier) -> SignatureVerifier = { it },
-    decidePresented: (List<ByteArray>, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
+    decidePresented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
 ) {
     var lifecycle: RevoktLifecycle = RevoktLifecycle.STARTED
     var indexed: IndexedSnapshot? = indexed(f.snapshot, WalkerHarness.SNAPSHOT_ID)
@@ -64,7 +66,7 @@ internal class EvaluatorRig(
             override fun unsupportedOids(): Set<String> = sym.unsupportedOids()
         }
 
-    val evaluator: Evaluator =
+    private val core: RevoktEvaluator =
         RevoktEvaluator(
             lifecycle = { lifecycle.also { lifecycleReads++ } },
             anchors = { indexed.also { anchorReads++ } },
@@ -88,6 +90,8 @@ internal class EvaluatorRig(
                     verified = { path, index, snapshot -> decideVerified(path, index, snapshot).also { last = it } },
                 ),
         )
+
+    val evaluator: Evaluator = core
 
     /** Every line the evaluator logged, with its level. */
     val logged = ArrayList<Pair<LogLevel, String>>()
@@ -121,6 +125,25 @@ internal class EvaluatorRig(
                 .host(host)
                 .build(),
         )
+
+    /**
+     * A trust manager's evaluation of [presented] at [host] (`RevoktEvaluator.handshake`, spec §5.1 flow steps 2 and 3)
+     * over the rig's current index, read once here as the trust manager reads its snapshot.
+     */
+    fun handshake(
+        presented: List<ByteArray>,
+        host: String? = null,
+    ): Verdict = handshakeOf(ByteChain(presented), host)
+
+    /** [handshake] over [certificates], which `decide` reads inside the evaluation, as a trust manager's are. */
+    fun handshakeOf(
+        certificates: PresentedCertificates,
+        host: String? = null,
+    ): Verdict {
+        last = null
+        val index = checkNotNull(indexed).also { anchorReads++ }
+        return core.handshake(certificates, host, index).also { details[it] = last?.detail }
+    }
 
     companion object {
         /** The snapshot of [anchors] with [id], and its index. */
