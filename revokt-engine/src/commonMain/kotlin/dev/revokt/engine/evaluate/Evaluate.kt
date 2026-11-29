@@ -41,14 +41,40 @@ internal class NamedEngine(
  * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [presented] chain, leaf
  * first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read once
  * for this handshake; and the chain's [source], which a path the evaluation never reached reports.
+ *
+ * A trust manager's chain is read from the platform's certificates ([reading]): the read runs on the first access to
+ * [presented], which is decide's, inside the catch boundary (spec §5.5, §5.3: presented certificates are read inside
+ * `decide`), and is kept for the exemptions.
  */
-internal class EvaluationInput(
-    val presented: List<ByteArray>,
+internal class EvaluationInput private constructor(
+    private val chain: Lazy<List<ByteArray>>,
     val host: String?,
     val snapshot: GenerationSnapshot,
     val policy: PolicyForm,
-    val source: ChainSource = ChainSource.RECONSTRUCTED,
-)
+    val source: ChainSource,
+) {
+    constructor(
+        presented: List<ByteArray>,
+        host: String?,
+        snapshot: GenerationSnapshot,
+        policy: PolicyForm,
+        source: ChainSource = ChainSource.RECONSTRUCTED,
+    ) : this(lazyOf(presented), host, snapshot, policy, source)
+
+    /** The presented chain, read on first access; a read that throws throws again on the next access. */
+    val presented: List<ByteArray> get() = chain.value
+
+    companion object {
+        /** An input whose chain is [read] on the first access to [presented], once it succeeds. */
+        fun reading(
+            read: () -> List<ByteArray>,
+            host: String?,
+            snapshot: GenerationSnapshot,
+            policy: PolicyForm,
+        ): EvaluationInput =
+            EvaluationInput(lazy(LazyThreadSafetyMode.NONE, read), host, snapshot, policy, ChainSource.RECONSTRUCTED)
+    }
+}
 
 /** A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it. */
 internal class Evaluated(

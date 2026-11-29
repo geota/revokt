@@ -131,10 +131,16 @@ internal class EvaluatorRig(
     fun handshake(
         presented: List<ByteArray>,
         host: String? = null,
+    ): Verdict = handshakeReading({ presented }, host)
+
+    /** [handshake] whose chain is [read] inside the evaluation, as a trust manager's is. */
+    fun handshakeReading(
+        read: () -> List<ByteArray>,
+        host: String? = null,
     ): Verdict {
         last = null
         val index = checkNotNull(indexed).also { anchorReads++ }
-        return core.handshake(presented, host, index).also { details[it] = last?.detail }
+        return core.handshake(read, host, index).also { details[it] = last?.detail }
     }
 
     companion object {

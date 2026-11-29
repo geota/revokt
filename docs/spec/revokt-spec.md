@@ -1038,7 +1038,8 @@ Not normative before 0.3: [docs/design/android.md](../design/android.md).
   checked on `getEncoded()` before any parse and again on the bytes read. The PKIX fallback is given the platform's
   own anchor objects' `getEncoded()` and returns an anchor as its bytes read. A certificate whose `getEncoded()` throws
   has no bytes: an anchor is left out of the snapshot, and a presented certificate is read as an empty encoding (a leaf
-  is `PARSE_FAILED(STRUCTURE)`, an issuer a dropped candidate).
+  is `PARSE_FAILED(STRUCTURE)`, an issuer a dropped candidate); a `getEncoded()` that throws an `Error`, like any throw
+  while the chain is read, is the catch boundary's `ENGINE_ERROR` (§5.5).
 
 ### 5.4 Ktor engine caveats (verified against Ktor 3.6.0 source)
 Not normative before 0.3: [docs/design/okhttp-and-ktor.md](../design/okhttp-and-ktor.md).

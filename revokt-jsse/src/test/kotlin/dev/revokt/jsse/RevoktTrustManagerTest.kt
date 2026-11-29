@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
+import dev.revokt.EvaluationRequest
 import dev.revokt.Exemption
 import dev.revokt.JvmStorage
 import dev.revokt.PathBuilderFallback
@@ -24,20 +25,29 @@ import dev.revokt.VerifyResult
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.RecordingTrustManager
 import dev.revokt.jsse.fetch.TestPki
+import dev.revokt.jsse.hidden.hiddenDelegate
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.security.Principal
+import java.security.PublicKey
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Date
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
+import javax.security.auth.x500.X500Principal
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -144,10 +154,10 @@ class RevoktTrustManagerTest {
     private fun Revokt.unevaluated(reason: UnevaluatedReason): Long = handshakeGate.unevaluatedCount(reason)
 
     /** A loopback TLS server presenting the leaf and the CA; each accepted connection handshakes and writes one byte. */
-    private fun server(): Int {
+    private fun server(leaf: TestPki.Leaf = TestPki.loopback): Int {
         val socket =
             TestPki
-                .serverContext(TestPki.loopback)
+                .serverContext(leaf)
                 .serverSocketFactory
                 .createServerSocket(0, 50, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))) as SSLServerSocket
         val worker =
@@ -179,10 +189,13 @@ class RevoktTrustManagerTest {
     private fun handshake(
         manager: X509TrustManager,
         port: Int,
+        open: (SSLContext) -> SSLSocket = { it.socketFactory.createSocket("127.0.0.1", port) as SSLSocket },
+        configure: (SSLSocket) -> Unit = {},
     ): IOException? {
         val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(manager), null) }
         return try {
-            (context.socketFactory.createSocket("127.0.0.1", port) as SSLSocket).use {
+            open(context).use {
+                configure(it)
                 it.soTimeout = 10_000
                 it.startHandshake()
                 assertEquals(1, it.inputStream.read())
@@ -320,9 +333,11 @@ class RevoktTrustManagerTest {
         assertFailsWith<RevoktCertificateException> { manager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?) }
         assertEquals(chain.toList(), manager.checkServerTrusted(chain, "UNKNOWN", "peer.example."))
         assertFailsWith<RevoktCertificateException> { manager.checkServerTrusted(chain, "UNKNOWN", "other.example") }
-        // A plain socket, and one whose peer host throws: no host, never an escape.
+        // A socket that is not an SSLSocket: no host, never an escape.
         assertFailsWith<RevoktCertificateException> { manager.checkServerTrusted(chain, "UNKNOWN", Socket()) }
-        assertEquals(listOf("engine", "engine", "engine", "two", "two", "socket"), accepting.calls)
+        // An engine whose peer host throws: no host, never an escape (spec §5.1 flow step 2).
+        assertFailsWith<RevoktCertificateException> { manager.checkServerTrusted(chain, "UNKNOWN", ThrowingPeerHost()) }
+        assertEquals(listOf("engine", "engine", "engine", "two", "two", "socket", "engine"), accepting.calls)
     }
 
     @Test
@@ -395,8 +410,8 @@ class RevoktTrustManagerTest {
             assertSame(manager, revokt.trustManager)
             manager.checkServerTrusted(chain, "UNKNOWN")
             assertEquals(0, revokt.unevaluated(UnevaluatedReason.NOT_STARTED), "it evaluated, so it has a snapshot")
-            // The evaluator walks against the same snapshot.
-            assertNotNull(manager.anchors)
+            // start() built no index, so the evaluator has one only because the trust manager published its snapshot.
+            revokt.evaluator.evaluate(request())
         }
     }
 
@@ -535,6 +550,170 @@ class RevoktTrustManagerTest {
         assertEquals(0, revokt.handshakeGate.inFlight.get())
     }
 
+    private fun request(): EvaluationRequest =
+        EvaluationRequest
+            .Builder()
+            .presented(chain.map { it.encoded })
+            .build()
+
+    @Test
+    fun `the socket overload hands the platform its socket, so endpoint identification fails a wrong host`() {
+        val port = server(TestPki.wrongHost)
+        val trust = TestTrust()
+        val revokt = builder(trust).open()
+        revokt.start()
+        val https: (SSLSocket) -> Unit = {
+            it.sslParameters =
+                it.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        }
+        val e = assertNotNull(handshake(revokt.trustManager, port, configure = https), "the wrong host is refused")
+        assertNull(revoktCause(e), "the platform's refusal, not revokt's: $e")
+        assertNull(handshake(revokt.trustManager, port), "without endpoint identification the chain is valid")
+    }
+
+    @Test
+    fun `the engine overload hands the platform its engine, which refuses one with no handshake session`() {
+        val revokt = refusing().open()
+        revokt.start()
+        val context = SSLContext.getInstance("TLS").apply { init(null, null, null) }
+        val e =
+            assertFailsWith<CertificateException> {
+                revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", context.createSSLEngine("127.0.0.1", 443))
+            }
+        assertFalse(e is RevoktCertificateException, "$e")
+        assertTrue("No handshake session" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
+    fun `host' is the socket's handshake peer host, not the address it dialled`() {
+        val exempt = rejecting.newBuilder().exempt(Rule.NO_ISSUER, Exemption.hostIn(listOf("peer.example"))).build()
+        val port = server()
+        val revokt = refusing(policy = exempt).open()
+        revokt.start()
+        // A socket layered over a connection to 127.0.0.1 with the host peer.example: its session's peer host.
+        val layered: (SSLContext) -> SSLSocket = {
+            val plain = Socket(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port)
+            it.socketFactory.createSocket(plain, "peer.example", port, true) as SSLSocket
+        }
+        assertNull(handshake(revokt.trustManager, port, open = layered), "peer.example is exempt")
+        assertNotNull(revoktCause(handshake(revokt.trustManager, port)), "127.0.0.1 is not")
+    }
+
+    @Test
+    fun `reading the presented chain runs inside the catch boundary`() {
+        for (thrown in listOf<() -> Throwable>(
+            { AssertionError("getEncoded") },
+            { NoClassDefFoundError("stripped") },
+        )) {
+            // OBSERVE under DEFAULT: the boundary's ENGINE_ERROR, never an escape.
+            val observed =
+                builder(
+                    TestTrust(Arming(TestPki.recordingTrustManager(), thrown)),
+                    Enforcement.OBSERVE,
+                ).open()
+            observed.start()
+            observed.trustManager.checkServerTrusted(armed(), "UNKNOWN")
+            // ENFORCE under STRICT, which rejects ENGINE_ERROR: revokt's exception, carrying it.
+            val enforced =
+                builder(
+                    TestTrust(Arming(TestPki.recordingTrustManager(), thrown)),
+                    policy = rejecting,
+                ).open()
+            enforced.start()
+            val e =
+                assertFailsWith<RevoktCertificateException> {
+                    enforced.trustManager.checkServerTrusted(
+                        armed(),
+                        "UNKNOWN",
+                    )
+                }
+            assertEquals(Rule.ENGINE_ERROR, e.verdict?.rule)
+        }
+        // A getEncoded() that throws a CertificateEncodingException is no bytes: the leaf is PARSE_FAILED.
+        val encoding = Arming(TestPki.recordingTrustManager()) { java.security.cert.CertificateEncodingException("x") }
+        val revokt = builder(TestTrust(encoding), policy = rejecting).open()
+        revokt.start()
+        val e =
+            assertFailsWith<RevoktCertificateException> { revokt.trustManager.checkServerTrusted(armed(), "UNKNOWN") }
+        assertEquals(Rule.PARSE_FAILED, e.verdict?.rule)
+        assertEquals(PathReason.STRUCTURE, e.verdict?.path?.reason)
+    }
+
+    @Test
+    fun `a snapshot built for a trust manager first read in start's seed step also reaches the evaluator`() {
+        // The anchor step sees an empty store, the seed step's build a good one: start() keeps that snapshot.
+        var calls = 0
+        val trust = TestTrust().also { it.anchors = { if (calls++ == 0) emptyList() else listOf(TestPki.ca) } }
+        lateinit var revokt: Revokt
+        val seed = ScriptedSeed({ headerSeed() }, onOpen = { revokt.trustManager }).source
+        revokt = builder(trust, Enforcement.OBSERVE).seed(seed).open()
+        revokt.start()
+        assertNotNull(revokt.trustManager.anchors)
+        revokt.evaluator.evaluate(request())
+    }
+
+    @Test
+    fun `isSameTrustConfiguration throws unchecked when the delegate's method cannot be invoked`() {
+        val hidden = builder(TestTrust(hiddenDelegate(TestPki.recordingTrustManager()))).open().trustManager
+        val e = assertFailsWith<IllegalStateException> { hidden.isSameTrustConfiguration("a", "b") }
+        assertIs<IllegalAccessException>(e.cause)
+        val checked = PerHost(TestPki.recordingTrustManager()) { _, _ -> throw java.io.IOException("checked") }
+        val wrapped =
+            assertFailsWith<IllegalStateException> {
+                builder(TestTrust(checked)).open().trustManager.isSameTrustConfiguration("a", "b")
+            }
+        assertIs<java.io.IOException>(wrapped.cause)
+    }
+
+    /** The leaf, wrapped so that [Arming] can make its `getEncoded()` throw once the platform accepted it, and the CA. */
+    private fun armed(): Array<X509Certificate> = arrayOf(Armable(TestPki.loopback.certificate), TestPki.ca)
+
+    /** A delegate whose 2-arg check runs [inner]'s over the real certificates, then arms each [Armable] with [thrown]. */
+    private class Arming(
+        private val inner: X509ExtendedTrustManager,
+        private val thrown: () -> Throwable,
+    ) : X509ExtendedTrustManager() {
+        override fun checkServerTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+        ) {
+            val real = chain.orEmpty().map { (it as? Armable)?.real ?: it }.toTypedArray()
+            inner.checkServerTrusted(real, authType)
+            chain.orEmpty().filterIsInstance<Armable>().forEach { it.armed = thrown }
+        }
+
+        override fun checkServerTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            socket: Socket?,
+        ) = error("not used")
+
+        override fun checkServerTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            engine: SSLEngine?,
+        ) = error("not used")
+
+        override fun checkClientTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            socket: Socket?,
+        ) = error("not used")
+
+        override fun checkClientTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            engine: SSLEngine?,
+        ) = error("not used")
+
+        override fun checkClientTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+        ) = error("not used")
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = inner.acceptedIssuers
+    }
+
     /** A delegate that accepts whatever its PKIX [inner] accepts through its 2-arg call, recording each overload. */
     private class Accepting(
         private val inner: X509ExtendedTrustManager,
@@ -633,4 +812,138 @@ class PerHost(
     ): Unit = inner.checkClientTrusted(chain, authType)
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = inner.acceptedIssuers
+}
+
+/** [real], whose `getEncoded()` throws what [armed] gives once it is set; every other member is [real]'s. */
+@Suppress("TooManyFunctions")
+private class Armable(
+    val real: X509Certificate,
+) : X509Certificate() {
+    @Volatile
+    var armed: (() -> Throwable)? = null
+
+    override fun getEncoded(): ByteArray = armed?.let { throw it() } ?: real.encoded
+
+    override fun getTBSCertificate(): ByteArray = real.tbsCertificate
+
+    override fun getSignature(): ByteArray = real.signature
+
+    override fun toString(): String = "Armable($real)"
+
+    override fun verify(key: PublicKey?): Unit = real.verify(key)
+
+    override fun verify(
+        key: PublicKey?,
+        sigProvider: String?,
+    ): Unit = real.verify(key, sigProvider)
+
+    override fun getPublicKey(): PublicKey = real.publicKey
+
+    override fun hasUnsupportedCriticalExtension(): Boolean = real.hasUnsupportedCriticalExtension()
+
+    override fun getCriticalExtensionOIDs(): MutableSet<String> = real.criticalExtensionOIDs
+
+    override fun getNonCriticalExtensionOIDs(): MutableSet<String> = real.nonCriticalExtensionOIDs
+
+    override fun getExtensionValue(oid: String?): ByteArray? = real.getExtensionValue(oid)
+
+    override fun checkValidity(): Unit = real.checkValidity()
+
+    override fun checkValidity(date: Date?): Unit = real.checkValidity(date)
+
+    override fun getVersion(): Int = real.version
+
+    override fun getSerialNumber(): BigInteger = real.serialNumber
+
+    @Deprecated("delegated")
+    override fun getIssuerDN(): Principal = real.issuerX500Principal
+
+    @Deprecated("delegated")
+    override fun getSubjectDN(): Principal = real.subjectX500Principal
+
+    override fun getIssuerX500Principal(): X500Principal = real.issuerX500Principal
+
+    override fun getSubjectX500Principal(): X500Principal = real.subjectX500Principal
+
+    override fun getNotBefore(): Date = real.notBefore
+
+    override fun getNotAfter(): Date = real.notAfter
+
+    override fun getSigAlgName(): String = real.sigAlgName
+
+    override fun getSigAlgOID(): String = real.sigAlgOID
+
+    override fun getSigAlgParams(): ByteArray? = real.sigAlgParams
+
+    override fun getIssuerUniqueID(): BooleanArray? = real.issuerUniqueID
+
+    override fun getSubjectUniqueID(): BooleanArray? = real.subjectUniqueID
+
+    override fun getKeyUsage(): BooleanArray? = real.keyUsage
+
+    override fun getBasicConstraints(): Int = real.basicConstraints
+}
+
+/** An engine whose `getPeerHost()` throws; nothing else is used. */
+@Suppress("TooManyFunctions")
+private class ThrowingPeerHost : SSLEngine() {
+    override fun getPeerHost(): String = throw UnsupportedOperationException("peer host")
+
+    override fun wrap(
+        srcs: Array<out ByteBuffer>?,
+        offset: Int,
+        length: Int,
+        dst: ByteBuffer?,
+    ): SSLEngineResult = error("not used")
+
+    override fun unwrap(
+        src: ByteBuffer?,
+        dsts: Array<out ByteBuffer>?,
+        offset: Int,
+        length: Int,
+    ): SSLEngineResult = error("not used")
+
+    override fun getDelegatedTask(): Runnable? = null
+
+    override fun closeInbound() = Unit
+
+    override fun isInboundDone(): Boolean = false
+
+    override fun closeOutbound() = Unit
+
+    override fun isOutboundDone(): Boolean = false
+
+    override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+
+    override fun getEnabledCipherSuites(): Array<String> = emptyArray()
+
+    override fun setEnabledCipherSuites(suites: Array<out String>?) = Unit
+
+    override fun getSupportedProtocols(): Array<String> = emptyArray()
+
+    override fun getEnabledProtocols(): Array<String> = emptyArray()
+
+    override fun setEnabledProtocols(protocols: Array<out String>?) = Unit
+
+    override fun getSession(): SSLSession = error("not used")
+
+    override fun beginHandshake() = Unit
+
+    override fun getHandshakeStatus(): SSLEngineResult.HandshakeStatus = SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING
+
+    override fun setUseClientMode(mode: Boolean) = Unit
+
+    override fun getUseClientMode(): Boolean = true
+
+    override fun setNeedClientAuth(need: Boolean) = Unit
+
+    override fun getNeedClientAuth(): Boolean = false
+
+    override fun setWantClientAuth(want: Boolean) = Unit
+
+    override fun getWantClientAuth(): Boolean = false
+
+    override fun setEnableSessionCreation(flag: Boolean) = Unit
+
+    override fun getEnableSessionCreation(): Boolean = true
 }

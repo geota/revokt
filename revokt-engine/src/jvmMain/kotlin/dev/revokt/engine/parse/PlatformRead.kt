@@ -34,15 +34,27 @@ public class PlatformRead private constructor(
         /**
          * [certificate] as read; null when `getEncoded()` throws or returns null, so the certificate has no bytes at all.
          */
+        public fun of(certificate: X509Certificate): PlatformRead? = encoded(certificate)?.let { of(certificate, it) }
+
+        /**
+         * [certificate]'s `getEncoded()`, or null when it throws an `Exception` or returns null: no bytes. An `Error`
+         * propagates, to the caller's catch boundary (spec §5.5).
+         */
         @Suppress("TooGenericExceptionCaught") // §9.2: a getter that throws leaves the bytes as they are
-        public fun of(certificate: X509Certificate): PlatformRead? {
-            val encoded: ByteArray =
-                try {
-                    certificate.encoded
-                } catch (e: Exception) {
-                    rethrowInterrupt(e)
-                    null
-                } ?: return null
+        internal fun encoded(certificate: X509Certificate): ByteArray? =
+            try {
+                certificate.encoded
+            } catch (e: Exception) {
+                rethrowInterrupt(e)
+                null
+            }
+
+        /** [certificate] as read, over [encoded], its `getEncoded()` already taken ([encoded]). */
+        @Suppress("TooGenericExceptionCaught") // §9.2: a getter that throws leaves the bytes as they are
+        internal fun of(
+            certificate: X509Certificate,
+            encoded: ByteArray,
+        ): PlatformRead {
             // The parser checks MAX_CERT_BYTES before it parses: an oversize certificate is OVERSIZE, never re-read.
             val parse = CertificateParser.parse(encoded)
             if (parse !is CertificateParse.Failed || parse.reason != ParseReason.STRUCTURE) {

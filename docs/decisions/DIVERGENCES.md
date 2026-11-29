@@ -284,7 +284,15 @@ audit. Rows with a follow-up issue change when that issue lands.
 | R1 | `NO_DATA` rejects in `DEFAULT` (exemptable) | `missing_data = Error` (`rustls-upki/src/lib.rs:259-267`) | No filter is `Success`, so it falls back to OCSP, as `NOT_COVERED` does (NSSTD:712-715) | stricter than Firefox | Matches upki | spec §8 | kept; the §8 table now cites both (#217) |
 | R2 | `ENGINE_ERROR` allows in `DEFAULT` | Hard fail (`rustls-upki/src/lib.rs:132-136`) | `FATAL_ERROR_LIBRARY_FAILURE` (NSSTD:716-720) | looser than both | ADR-0001; see Q21 | ADR-0001, spec §8 | kept |
 
+### Trust manager
+
+| # | revokt | upki / webpki | Firefox | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| TM1 | A trust manager runs flow step 1 only (the platform verdict alone) in `CREATED` before `start()` and after `close()`, counting `unevaluated[NOT_STARTED]` or `[CLOSED]`; once `STARTED`, a dataset with no generation and not `pending` fires `NO_DATA` (`RevoktTrustManager.kt`) | No such window: `ServerVerifier::new` returns an error on `NoData` under `missing_data = Error`, so there is no verifier to handshake with (`rustls-upki/src/lib.rs:44, 70-75`, src, via B30) | Before a filter loads, CRLite has no filter, which is `Success`, and the check falls to OCSP (NSSTD:712-715, as R1); no not-started state was read | looser than upki | Creating trust managers before `start()` is the recommended main-thread pattern (§4 `NOT_STARTED` bullet), and clients that outlive `close()` keep working (§5.1 lifecycle); the window is counted, never silent | spec §4, §5.1; reviewer (#404 N7) | kept |
+
 ## Log
+- 2026-11-28 (#358, #404 review N7): TM1 added, the trust manager's step-1-only window in `CREATED` and `CLOSED`,
+  against upki at 9821cce (`rustls-upki/src/lib.rs:44, 70-75`) and Firefox as R1 records it.
 - 2026-11-25 (#287): T1 restated for the content-addressed store (blobs, generation files, the pointer). T2 widened:
   a failed install deletes nothing, and prune deletes nothing beside a pointer, or a pointed generation, that does
   not read, before or after the install. Checked against upki at 9821cce (`fetch.rs:64, 178-231, 337-390, 430-447`)

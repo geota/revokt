@@ -10,7 +10,6 @@ import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.Verdict
-import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -111,7 +110,9 @@ public class RevoktTrustManager internal constructor(
      * Whether [hostname1] and [hostname2] share one trust configuration (`X509TrustManagerExtensions`, which OkHttp asks
      * before it coalesces HTTP/2 connections): the delegate's answer when it declares this method, as Android's
      * `RootTrustManager` does, else true, as `X509TrustManagerExtensions` answers for such a delegate. revokt adds no
-     * per-host configuration of its own.
+     * per-host configuration of its own. A method this code cannot invoke, and a checked exception from it, throw an
+     * unchecked `IllegalStateException` (Android's `X509TrustManagerExtensions` wraps them in a `RuntimeException`);
+     * the delegate's own unchecked throw propagates unchanged.
      */
     public fun isSameTrustConfiguration(
         hostname1: String?,
@@ -119,11 +120,22 @@ public class RevoktTrustManager internal constructor(
     ): Boolean {
         // No such public method: one trust configuration, X509TrustManagerExtensions' default.
         val method = sameTrustConfigurationMethod(delegate) ?: return true
-        return try {
-            method.invoke(delegate, hostname1, hostname2) as Boolean
-        } catch (e: InvocationTargetException) {
-            throw e.cause ?: e
-        }
+        val failure: Throwable =
+            try {
+                return method.invoke(delegate, hostname1, hostname2) as Boolean
+            } catch (e: IllegalAccessException) {
+                // A public method on a class this code cannot access: unchecked, as X509TrustManagerExtensions throws.
+                IllegalStateException("isSameTrustConfiguration is not accessible on ${delegate.javaClass.name}", e)
+            } catch (e: InvocationTargetException) {
+                // The delegate's own unchecked throw propagates as it is; a checked one is wrapped, as Android does.
+                val cause = e.cause
+                if (cause is RuntimeException || cause is Error) {
+                    cause
+                } else {
+                    IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
+                }
+            }
+        throw failure
     }
 
     override fun checkClientTrusted(
@@ -189,17 +201,9 @@ public class RevoktTrustManager internal constructor(
     ) {
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
-        val verdict = owner.handshakes.evaluate(read(chain), host, index)
+        val verdict = owner.handshakes.evaluate(chain, host, index)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
-
-    /**
-     * The presented chain as the engine reads it (spec §9.2 read fallback, §5.3): each certificate's bytes read, and an
-     * empty encoding for a certificate with no bytes (a null element, or `getEncoded()` throwing), so a leaf without
-     * bytes is `PARSE_FAILED(STRUCTURE)` and an issuer without bytes is a dropped candidate.
-     */
-    private fun read(chain: Array<out X509Certificate>?): List<ByteArray> =
-        chain.orEmpty().map { certificate: X509Certificate? -> certificate?.let(PlatformRead::of)?.read ?: EMPTY }
 
     /**
      * The peer host an overload's [read] returns; null where it throws (a consumer socket or engine, or an `SSLSocket`
@@ -227,10 +231,6 @@ public class RevoktTrustManager internal constructor(
         ) {
             null
         }
-
-    private companion object {
-        private val EMPTY = ByteArray(0)
-    }
 }
 
 /** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */

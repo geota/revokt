@@ -4,11 +4,13 @@
 package dev.revokt
 
 import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
 import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.WalkerFixturesS1ToAj
 import dev.revokt.engine.walker.WalkerHarness
+import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.ObjectInputStream
@@ -16,7 +18,9 @@ import java.io.ObjectOutputStream
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertPathValidatorException.BasicReason
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -29,6 +33,7 @@ import kotlin.test.assertTrue
  * `RevoktTrustManagerTest` (revokt-jsse).
  */
 @OptIn(RevoktTestingApi::class, RevoktInternalApi::class)
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class HandshakeEvaluationTest {
     private val h = Honest()
 
@@ -93,6 +98,56 @@ class HandshakeEvaluationTest {
         val v = rig.handshake(chain)
         assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
+    }
+
+    @Test
+    fun `a throw reading the chain, an Error included, is the verdict's ENGINE_ERROR, and the read runs once`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
+        for (thrown in listOf<Throwable>(
+            AssertionError("getEncoded"),
+            NoClassDefFoundError("stripped"),
+            IllegalStateException("parser"),
+        )) {
+            val v = rig.handshakeReading({ throw thrown })
+            assertTrue(Rule.ENGINE_ERROR in v.rules, "$thrown: $v")
+            assertEquals(PathStatus.NOT_WALKED, v.path.status)
+        }
+        var reads = 0
+        val v =
+            rig.handshakeReading({
+                reads++
+                chain
+            })
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(1, reads)
+        // A fatal error is not the boundary's.
+        assertFailsWith<OutOfMemoryError> { rig.handshakeReading({ throw OutOfMemoryError("fatal") }) }
+    }
+
+    @Test
+    fun `the chain is read through the read fallback, and over MAX_PRESENTED only the leaf is parsed`() {
+        val parsed = FakeX509Certificate({ ByteArray(8) }, tbs = { throw AssertionError("parsed") })
+        val leaf = FakeX509Certificate({ h.leaf.der })
+        // At the cap the issuer is parsed, and its unparseable bytes send it to the platform canon, here an Error.
+        assertFailsWith<AssertionError> { Handshakes.read(listOf(leaf, parsed)) }
+        val over = Handshakes.read(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { parsed })
+        assertEquals(RevoktLimits.MAX_PRESENTED + 1, over.size)
+        assertContentEquals(h.leaf.der, over[0])
+        assertTrue(over.drop(1).all { it.contentEquals(ByteArray(8)) }, "the issuers stay as encoded, unparsed")
+        // No bytes: a null element, a getEncoded() that throws an Exception or returns null.
+        val none =
+            Handshakes.read(
+                listOf(
+                    null,
+                    FakeX509Certificate({
+                        throw java.security.cert.CertificateEncodingException("x")
+                    }),
+                    FakeX509Certificate({ null }),
+                ),
+            )
+        assertTrue(none.all { it.isEmpty() }, "empty encodings")
+        // An Error from getEncoded() propagates, to the boundary.
+        assertFailsWith<AssertionError> { Handshakes.read(listOf(FakeX509Certificate({ throw AssertionError("x") }))) }
     }
 
     @Test

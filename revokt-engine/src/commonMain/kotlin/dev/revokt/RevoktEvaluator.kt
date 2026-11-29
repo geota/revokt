@@ -69,58 +69,48 @@ internal class RevoktEvaluator(
             checkNotNull(verified ?: request.presented?.map { it.toByteArray() }) {
                 "a request holds a chain or a path (spec §4)"
             }
-        return run(
-            Route.EVALUATOR,
-            chain,
-            request.host,
-            indexed,
-            verified = verified != null,
-            nowMillis = request.nowMillis,
-            source = request.chainSource,
-        )
+        val input =
+            EvaluationInput(chain, normalisedHost(request.host), generation(), policy(), source = request.chainSource)
+        return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis)
     }
 
     /**
-     * A trust manager's flow steps 2 and 3 (spec §5.1) for [chain], the presented chain as read (leaf first), once flow
-     * step 1 accepted it: decision steps 1 to 8 over [indexed], the trust manager's one anchor-snapshot read, with
-     * step 6's `PLATFORM_ONLY` promotion, since the platform accepted the chain. [host] is the host as the overload
-     * found it, normalised here, once, to host'. The generation and the policy are read once each, as in [evaluate],
-     * and the time is one read of the clock. No lifecycle check: the trust manager read the lifecycle before flow step
-     * 2. Counts nothing and emits nothing: that is the caller's (B32).
+     * A trust manager's flow steps 2 and 3 (spec §5.1) once flow step 1 accepted the chain: decision steps 1 to 8 over
+     * [indexed], the trust manager's one anchor-snapshot read, with step 6's `PLATFORM_ONLY` promotion, since the
+     * platform accepted the chain. [read] gives the presented chain as read (leaf first) and runs inside the catch
+     * boundary, at decide's entry (spec §5.5, §5.3), so a throw from reading the platform's certificates is the
+     * verdict's `ENGINE_ERROR`, never an escape. [host] is the host as the overload found it, normalised here, once, to
+     * host'. The generation and the policy are read once each, as in [evaluate], and the time is one read of the clock.
+     * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
+     * that is the caller's (B32).
      */
     fun handshake(
-        chain: List<ByteArray>,
+        read: () -> List<ByteArray>,
         host: String?,
         indexed: IndexedSnapshot,
-    ): Verdict =
-        run(
-            Route.TRUST_MANAGER,
-            chain,
-            host,
-            indexed,
-            verified = false,
-            nowMillis = null,
-            source = ChainSource.RECONSTRUCTED,
-        )
+    ): Verdict {
+        val input = EvaluationInput.reading(read, normalisedHost(host), generation(), policy())
+        return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null)
+    }
 
-    /** Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. */
-    @Suppress("LongParameterList") // One per input of an evaluation; both entries above are thin.
+    /**
+     * Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. The chain
+     * is first read inside decide.
+     */
     private fun run(
         route: Route,
-        chain: List<ByteArray>,
-        host: String?,
+        input: EvaluationInput,
         indexed: IndexedSnapshot,
         verified: Boolean,
         nowMillis: Long?,
-        source: ChainSource,
     ): Verdict {
-        val input = EvaluationInput(chain, normalisedHost(host), generation(), policy(), source = source)
         val evaluated =
             evaluate(
                 input,
                 engine,
                 clock = if (nowMillis != null) ({ nowMillis }) else clock,
                 decide = { now ->
+                    val chain = input.presented
                     if (verified) {
                         deciders.verified(chain, indexed.index, indexed.snapshot)
                     } else {
@@ -137,7 +127,7 @@ internal class RevoktEvaluator(
         val detail =
             evaluated.decision?.detail?.toString()
                 ?: "no decision, anchorSnapshotId=${
-                    if (verified) verifiedAnchorSnapshotId(chain, indexed.snapshot) else indexed.snapshot.id
+                    if (verified) verifiedAnchorSnapshotId(input.presented, indexed.snapshot) else indexed.snapshot.id
                 }"
         val reason = verdict.path.reason?.let { "($it)" } ?: ""
         logger.safeLog(LogLevel.DEBUG, "${route.label}: ${verdict.path.status}$reason: $detail")
