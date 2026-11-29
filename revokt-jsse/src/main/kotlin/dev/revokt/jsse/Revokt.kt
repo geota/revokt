@@ -229,8 +229,9 @@ public class Revokt private constructor(
      * changes the enforced verdict, and it is skipped when the enforced evaluation's boundary caught a throw.
      *
      * The setter is allowed in every lifecycle state and takes effect at the next handshake. It validates the new policy
-     * as `validate(OBSERVE)` would in the enforced policy's place: every diagnostic is a `WARNING`, logged at `WARN` and
-     * never thrown or added to `state`'s diagnostics, so a shadow can measure what the fleet's data cannot yet support.
+     * under `OBSERVE` semantics, with the V codes that depend on a policy: every diagnostic is a `WARNING`, logged at
+     * `WARN` and never thrown or added to `state`'s diagnostics, so a shadow can measure what the fleet's data cannot yet
+     * support.
      * Every call, `null` included, publishes the policy with a new epoch.
      */
     public var shadowPolicy: RevoktPolicy?
@@ -245,10 +246,10 @@ public class Revokt private constructor(
     /** The epoch of [shadowPolicy] (spec §4 `shadowPolicyEpoch`): 0 at `build()`, one more per setter call. */
     internal val shadowPolicyEpoch: Long get() = shadow.epoch
 
-    /** Logs [policy]'s diagnostics under `OBSERVE`, in the enforced policy's place, at `WARN` (spec §4 `shadowPolicy`). */
+    /** Logs [policy]'s own diagnostics under `OBSERVE` at `WARN` (spec §4 `shadowPolicy`; [validateShadow]). */
     private fun warnShadow(policy: RevoktPolicy?) {
         if (policy == null) return
-        for (d in validateConfiguration(config, Enforcement.OBSERVE, policy)) {
+        for (d in validateShadow(config, policy)) {
             runtime.log(LogLevel.WARN, "shadowPolicy: ${d.severity} ${d.code}: ${d.message}")
         }
     }

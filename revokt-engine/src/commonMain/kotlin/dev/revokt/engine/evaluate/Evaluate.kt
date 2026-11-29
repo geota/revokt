@@ -82,7 +82,8 @@ internal class EvaluationInput(
 
 /**
  * A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it.
- * [answered] is what decision step 7 answered, kept for [shadow]; null when the boundary caught a throw.
+ * [answered] is what decision step 7 answered, kept for [shadow] only when the evaluation was asked to keep it (a
+ * handshake with a shadow policy set); null otherwise, and when the boundary caught a throw.
  */
 internal class Evaluated(
     val verdict: Verdict,
@@ -93,18 +94,70 @@ internal class Evaluated(
      * Decision steps 7 and 8 again under [policy], the shadow policy (spec §4 `shadowPolicy`, §5.1 flow step 3a), over
      * this evaluation's path, its CRLite results and its generation snapshot: no second walk, no second engine query,
      * and the same clock read. [policy]'s own `requiredDatasets`, staleness map, outcomes and exemptions apply, so its
-     * data rules are its own. It runs under its own boundary, as step 8 does: a throwing shadow exemption is not exempt
-     * and adds a shadow-only `EngineError(EXEMPTION)`, any other throw an `EngineError(BOUNDARY)`, and neither touches
-     * [verdict]. Null, with nothing run, when [verdict] carries `EngineError(BOUNDARY)`.
+     * data rules are its own. It runs under its own boundary, which covers all of it: a throwing shadow exemption is
+     * not exempt and adds a shadow-only `EngineError(EXEMPTION)`; any other throw short of a fatal error (§5.5) adds an
+     * `EngineError(BOUNDARY)`, inside step 8 to the rules fired so far, elsewhere to a verdict of `ENGINE_ERROR` alone
+     * ([caught]); none of it touches [verdict]. Null, with nothing run, when [verdict] carries `EngineError(BOUNDARY)`
+     * or the evaluation kept no answers.
      */
     fun shadow(policy: PolicyForm): Verdict? {
         val a = answered ?: return null
-        val start = a.timeSource.markNow()
-        val acc = Accumulator(a.engineName)
-        acc.decision = a.decision
-        acc.crlite += a.crlite
-        val dataStates = dataStates(a.input.snapshot, policy, a.now)
-        return decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
+        // §5.5: the shadow's boundary catches Throwable, as the enforced one does.
+        @Suppress("TooGenericExceptionCaught")
+        return try {
+            val start = a.timeSource.markNow()
+            val acc = Accumulator(a.engineName)
+            acc.decision = a.decision
+            acc.crlite += a.crlite
+            val dataStates = dataStates(a.input.snapshot, policy, a.now)
+            decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
+        } catch (t: Throwable) {
+            absorb(t)
+            caught(a, policy, t)
+        }
+    }
+
+    /**
+     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR` alone, at [policy]'s outcome, with the
+     * path, the CRLite findings and one `EngineError(BOUNDARY)`; no data states, since computing them may be what threw.
+     */
+    @OptIn(RevoktInternalApi::class)
+    private fun caught(
+        a: Answered,
+        policy: PolicyForm,
+        t: Throwable,
+    ): Verdict {
+        val path = a.decision.path
+        val error =
+            Finding.EngineError
+                .Builder()
+                .message("caught ${described(t)}")
+                .producer(EngineErrorProducer.BOUNDARY)
+                .build()
+        val crlite = a.crlite.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: a.crlite.firstOrNull()
+        val rules = setOf(Rule.ENGINE_ERROR)
+        val findings = listOf(path) + a.decision.findings + a.crlite + error
+        val epoch = a.input.snapshot.generationEpoch
+        return if (policy.outcome(Rule.ENGINE_ERROR) == Outcome.REJECT) {
+            Verdict.Rejected
+                .Builder()
+                .rules(rules)
+                .rule(Rule.ENGINE_ERROR)
+                .findings(findings)
+                .path(path)
+                .crlite(crlite)
+                .generationEpoch(epoch)
+                .build()
+        } else {
+            Verdict.Accepted
+                .Builder()
+                .rules(rules)
+                .findings(findings)
+                .path(path)
+                .crlite(crlite)
+                .generationEpoch(epoch)
+                .build()
+        }
     }
 }
 
@@ -136,6 +189,8 @@ internal class Answered(
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
  *   verdict ([verdict]). The exemptions' `PresentedChain` is built by [chainOf] (a test seam), and only once an
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
+ * - **[keepAnswers]:** keeps step 7's answers on the result for [Evaluated.shadow], for a handshake with a shadow policy
+ *   set; otherwise nothing is kept.
  *
  * The boundary catches every throwable but a fatal one ([isFatal]: every `VirtualMachineError` except
  * `StackOverflowError`, rethrown) and adds `ENGINE_ERROR` with a `Finding.EngineError(BOUNDARY)` to the rules fired so
@@ -151,6 +206,7 @@ internal fun evaluate(
     decide: (nowMillis: Long) -> PathDecision,
     timeSource: TimeSource = TimeSource.Monotonic,
     chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain = PresentedChain::of,
+    keepAnswers: Boolean = false,
 ): Evaluated {
     val start = timeSource.markNow()
     val acc = Accumulator(engine.name)
@@ -170,9 +226,10 @@ internal fun evaluate(
     }
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
+    // No answers to keep after the boundary caught a throw: then the shadow is skipped (spec §5.1 flow step 3a).
     val answered =
-        if (now != null && decision != null && !acc.boundaryError) {
-            Answered(input, now, decision, acc.crlite.toList(), published, engine.name, timeSource, chainOf)
+        if (keepAnswers && now != null && !acc.boundaryError) {
+            decision?.let { Answered(input, now, it, acc.crlite, published, engine.name, timeSource, chainOf) }
         } else {
             null
         }

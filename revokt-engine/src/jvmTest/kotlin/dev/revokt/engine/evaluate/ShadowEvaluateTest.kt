@@ -20,16 +20,19 @@ import dev.revokt.engine.walker.Honest
 import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The shadow policy's re-run of decision steps 7 and 8 (`Evaluated.shadow`; spec §4 `shadowPolicy`, §5.1 flow step 3a,
  * §5.5): over the enforced evaluation's path, CRLite answers, generation snapshot and clock read, under the shadow's own
  * data rules, outcomes and exemptions and its own boundary; skipped when the enforced boundary caught a throw. The
- * handshake wiring (counters, events) is `HandshakeEvaluationTest`, and the `Revokt` setter `ShadowPolicyTest`.
+ * handshake wiring (counters, events) is `ShadowHandshakeTest`, and the `Revokt` setter `ShadowPolicyTest`.
  */
 @Timeout(60)
 class ShadowEvaluateTest {
@@ -56,7 +59,7 @@ class ShadowEvaluateTest {
                 decides++
                 Run.decideFixture(honest, null, now)
             }
-        val evaluated = run.evaluate()
+        val evaluated = run.evaluate(keepAnswers = true)
         assertIs<Verdict.Accepted>(evaluated.verdict)
         val queries = engine.queries.size
         val shadow = assertNotNull(evaluated.shadow(RevoktPolicy.STRICT.form))
@@ -72,7 +75,7 @@ class ShadowEvaluateTest {
     @Test
     fun `the shadow computes its own data rules from the same snapshot, under its own staleness and datasets`() {
         // 31 days old: DEFAULT never fires STALE, STRICT rejects it at 30 days.
-        val stale = Run.of(honest, RevoktPolicy.DEFAULT, snapshot(generation(31 * DAY))).evaluate()
+        val stale = Run.of(honest, RevoktPolicy.DEFAULT, snapshot(generation(31 * DAY))).evaluate(keepAnswers = true)
         assertIs<Verdict.Accepted>(stale.verdict)
         assertEquals(
             emptySet(),
@@ -89,7 +92,7 @@ class ShadowEvaluateTest {
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .build()
-        val none = Run.of(honest, nothingRequired, snapshot(null)).evaluate()
+        val none = Run.of(honest, nothingRequired, snapshot(null)).evaluate(keepAnswers = true)
         assertIs<Verdict.Accepted>(none.verdict)
         assertEquals(emptyMap(), none.verdict.dataStates)
         val required = assertNotNull(none.shadow(RevoktPolicy.DEFAULT.form))
@@ -107,7 +110,7 @@ class ShadowEvaluateTest {
                 engine = StubEngine.always(CrliteQueryResult.NO_SCTS),
                 host = "example.com",
             )
-        val evaluated = run.evaluate()
+        val evaluated = run.evaluate(keepAnswers = true)
         val shadow =
             evaluated.shadow(
                 strictExempting(Rule.NO_SCTS) {
@@ -125,7 +128,12 @@ class ShadowEvaluateTest {
     @Test
     fun `ShadowPolicyTest a throwing shadow exemption is not exempt plus a shadow-only EngineError`() {
         val evaluated =
-            Run.of(honest, RevoktPolicy.DEFAULT, engine = StubEngine.always(CrliteQueryResult.NO_SCTS)).evaluate()
+            Run
+                .of(
+                    honest,
+                    RevoktPolicy.DEFAULT,
+                    engine = StubEngine.always(CrliteQueryResult.NO_SCTS),
+                ).evaluate(keepAnswers = true)
         val shadow =
             assertNotNull(
                 evaluated.shadow(strictExempting(Rule.NO_SCTS) { error("consumer exemption") }.form),
@@ -152,6 +160,7 @@ class ShadowEvaluateTest {
                     chains++
                     error("chain build")
                 },
+                keepAnswers = true,
             )
         assertEquals(0, chains, "DEFAULT runs no exemption, so the enforced evaluation built no chain")
         val shadow = assertNotNull(evaluated.shadow(strictExempting(Rule.NO_SCTS) { true }.form))
@@ -166,13 +175,13 @@ class ShadowEvaluateTest {
     @Test
     fun `the shadow is skipped, null, when the enforced verdict carries EngineError(BOUNDARY)`() {
         val walkThrows =
-            Run(honest.presented, RevoktPolicy.DEFAULT) { error("walker") }.evaluate()
+            Run(honest.presented, RevoktPolicy.DEFAULT) { error("walker") }.evaluate(keepAnswers = true)
         val clockThrows =
             Run(honest.presented, RevoktPolicy.DEFAULT, clock = { error("clock") }) { now ->
                 Run.decideFixture(honest, null, now)
-            }.evaluate()
+            }.evaluate(keepAnswers = true)
         val engineThrows =
-            Run.of(honest, RevoktPolicy.DEFAULT, engine = StubEngine { error("engine") }).evaluate()
+            Run.of(honest, RevoktPolicy.DEFAULT, engine = StubEngine { error("engine") }).evaluate(keepAnswers = true)
         val exemptionBoundary =
             evaluate(
                 EvaluationInput(
@@ -185,6 +194,7 @@ class ShadowEvaluateTest {
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
                 chainOf = { _, _ -> error("chain build") },
+                keepAnswers = true,
             )
         for (evaluated in listOf(walkThrows, clockThrows, engineThrows, exemptionBoundary)) {
             assertTrue(
@@ -200,10 +210,77 @@ class ShadowEvaluateTest {
     fun `an enforced exemption's throw is no boundary error, so the shadow still runs`() {
         val throwing = strictExempting(Rule.NO_SCTS) { error("enforced exemption") }
         val evaluated =
-            Run.of(honest, throwing, engine = StubEngine.always(CrliteQueryResult.NO_SCTS)).evaluate()
+            Run.of(honest, throwing, engine = StubEngine.always(CrliteQueryResult.NO_SCTS)).evaluate(keepAnswers = true)
         assertEquals(listOf(EngineErrorProducer.EXEMPTION), engineErrors(evaluated.verdict).map { it.producer })
         val shadow = assertNotNull(evaluated.shadow(RevoktPolicy.DEFAULT.form))
         assertIs<Verdict.Accepted>(shadow)
         assertEquals(emptyList(), engineErrors(shadow), "the enforced exemption's error is not the shadow's")
+    }
+
+    /** A time source whose first [calls] marks are the monotonic clock's and whose next one throws [t]. */
+    private class FailingAfter(
+        private val calls: Int,
+        private val t: Throwable,
+    ) : TimeSource {
+        private var marks = 0
+
+        override fun markNow(): TimeMark {
+            if (marks++ >= calls) throw t
+            return TimeSource.Monotonic.markNow()
+        }
+    }
+
+    @Test
+    fun `an evaluation keeps no answers unless asked, so its shadow is null`() {
+        val evaluated = Run.of(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS)).evaluate()
+        assertNull(evaluated.shadow(RevoktPolicy.STRICT.form))
+    }
+
+    @Test
+    fun `a throw in the shadow outside step 8's catch is an ENGINE_ERROR shadow with EngineError(BOUNDARY)`() {
+        for (policy in listOf(RevoktPolicy.STRICT, RevoktPolicy.DEFAULT)) {
+            // §5.5: a StackOverflowError is not fatal; the shadow's first act, its time mark, throws it.
+            val evaluated =
+                evaluate(
+                    EvaluationInput(honest.presented, null, snapshot(), RevoktPolicy.DEFAULT.form),
+                    NamedEngine(StubEngine.always(CrliteQueryResult.REVOKED)),
+                    { NOW },
+                    { now -> Run.decideFixture(honest, null, now) },
+                    timeSource = FailingAfter(1, StackOverflowError("deep")),
+                    keepAnswers = true,
+                )
+            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(evaluated.verdict).rule, "the enforced verdict")
+            assertEquals(emptyList(), engineErrors(evaluated.verdict))
+            val shadow = assertNotNull(evaluated.shadow(policy.form))
+            assertEquals(setOf(Rule.ENGINE_ERROR), shadow.rules)
+            val epoch =
+                if (policy == RevoktPolicy.STRICT) {
+                    assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(shadow).rule)
+                    shadow.generationEpoch
+                } else {
+                    assertIs<Verdict.Accepted>(shadow, "DEFAULT allows ENGINE_ERROR").generationEpoch
+                }
+            assertEquals(EPOCH, epoch)
+            val error = engineErrors(shadow).single()
+            assertEquals(EngineErrorProducer.BOUNDARY, error.producer)
+            assertTrue(error.message.contains("deep"), error.message)
+            assertEquals(evaluated.verdict.path, shadow.path)
+            assertEquals(evaluated.verdict.crlite, shadow.crlite)
+            assertEquals(emptyMap(), shadow.dataStates)
+        }
+    }
+
+    @Test
+    fun `a fatal error in the shadow propagates`() {
+        val evaluated =
+            evaluate(
+                EvaluationInput(honest.presented, null, snapshot(), RevoktPolicy.DEFAULT.form),
+                NamedEngine(StubEngine.always(CrliteQueryResult.NOT_REVOKED)),
+                { NOW },
+                { now -> Run.decideFixture(honest, null, now) },
+                timeSource = FailingAfter(1, OutOfMemoryError("fatal")),
+                keepAnswers = true,
+            )
+        assertFailsWith<OutOfMemoryError> { evaluated.shadow(RevoktPolicy.STRICT.form) }
     }
 }

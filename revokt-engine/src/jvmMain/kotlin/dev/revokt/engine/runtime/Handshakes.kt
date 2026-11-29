@@ -60,7 +60,7 @@ public class Handshakes internal constructor(
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
         // Flow step 2: the (shadowPolicy, shadowPolicyEpoch) pair, read once beside the policy pair.
         val shadowPolicy = shadow().policy
-        val evaluated = evaluator.handshake(certificates, host, anchors)
+        val evaluated = evaluator.handshake(certificates, host, anchors, shadow = shadowPolicy != null)
         val verdict = evaluated.verdict
         // Flow step 3a: the shadow after the enforced boundary closed, then the counters, never inside the evaluation.
         val shadowVerdict = shadowPolicy?.let { evaluated.shadow(it.form) }

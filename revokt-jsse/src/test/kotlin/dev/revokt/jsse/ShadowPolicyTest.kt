@@ -24,10 +24,13 @@ import dev.revokt.Severity
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.jsse.fetch.TestPki
+import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.CyclicBarrier
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -232,5 +235,35 @@ class ShadowPolicyTest {
         assertEquals(5, revokt.shadowPolicyEpoch, "CLOSED")
         assertTrue(shadowWarnings().isNotEmpty())
         assertEquals(0, builder().shadowPolicy(null).open().shadowPolicyEpoch)
+    }
+
+    @Suppress("InjectDispatcher") // Injected into the builder: the configuration under test.
+    @Test
+    fun `a shadow's diagnostics are its own - configuration-only codes are not logged for it`() {
+        val unconfined = builder().also { it.ioDispatcher = Dispatchers.Unconfined }
+        val revokt = unconfined.shadowPolicy(RevoktPolicy.STRICT).open()
+        val own = revokt.validate(Enforcement.OBSERVE).map { it.code }
+        assertTrue(DiagnosticCode.IO_DISPATCHER_UNCONFINED in own, "$own")
+        revokt.shadowPolicy = RevoktPolicy.STRICT
+        val lines = shadowWarnings()
+        assertTrue(lines.isNotEmpty())
+        assertTrue(lines.none { DiagnosticCode.IO_DISPATCHER_UNCONFINED.name in it }, "$lines")
+        assertTrue(lines.any { DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA.name in it }, "$lines")
+    }
+
+    @Test
+    fun `concurrent setter calls each publish their own epoch`() {
+        val revokt = builder().open()
+        val calls = 20_000
+        val ready = CyclicBarrier(2)
+        val threads =
+            List(2) {
+                thread {
+                    ready.await()
+                    repeat(calls) { revokt.shadowPolicy = null }
+                }
+            }
+        threads.forEach { it.join() }
+        assertEquals(2L * calls, revokt.shadowPolicyEpoch)
     }
 }

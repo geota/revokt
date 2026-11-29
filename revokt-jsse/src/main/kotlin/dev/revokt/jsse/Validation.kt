@@ -24,20 +24,34 @@ import kotlinx.coroutines.Dispatchers
  * the policy's own (revokt-engine's `validatePolicy`), then `IO_DISPATCHER_UNCONFINED`. A per-dataset code lists its
  * datasets in declaration order. Only `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, `FORMAT_UNSUPPORTED` and
  * `EVIDENCE_LOWERED_BELOW_PRESET` can be an `ERROR`, and only under `ENFORCE`, so under `OFF` and `OBSERVE` every one
- * is a `WARNING`. [policy] is the configuration's, or a shadow policy validated in its place (spec §4 `shadowPolicy`).
+ * is a `WARNING`.
  */
 internal fun validateConfiguration(
     config: RevoktConfig,
     enforcement: Enforcement,
-    policy: RevoktPolicy = config.policy,
 ): List<PolicyDiagnostic> =
-    noDataRejectsWithoutLocalData(config, policy, enforcement) +
-        noRequiredDatasets(config, policy) +
+    noDataRejectsWithoutLocalData(config, config.policy, enforcement) +
+        noRequiredDatasets(config, config.policy) +
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
-        noFetchingSource(config, policy) +
-        validatePolicy(policy, enforcement) +
+        noFetchingSource(config, config.policy) +
+        validatePolicy(config.policy, enforcement) +
         ioDispatcherUnconfined(config)
+
+/**
+ * A shadow policy's diagnostics (spec §4 `shadowPolicy`: validated under `OBSERVE` semantics, so every one is a
+ * `WARNING`): the V codes that depend on the policy, with [policy] in the configuration's policy's place, in
+ * [validateConfiguration]'s order. The codes of the configuration alone (`IN_MEMORY_STORE_WITH_FETCHING_SOURCE`,
+ * `FORMAT_UNSUPPORTED`, `IO_DISPATCHER_UNCONFINED`) are not the shadow's, and are left out.
+ */
+internal fun validateShadow(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> =
+    noDataRejectsWithoutLocalData(config, policy, Enforcement.OBSERVE) +
+        noRequiredDatasets(config, policy) +
+        noFetchingSource(config, policy) +
+        validatePolicy(policy, Enforcement.OBSERVE)
 
 private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> =
     Dataset.entries.filter { it in policy.requiredDatasets }
