@@ -80,10 +80,48 @@ internal class EvaluationInput(
             }
 }
 
-/** A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it. */
+/**
+ * A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it.
+ * [answered] is what decision step 7 answered, kept for [shadow]; null when the boundary caught a throw.
+ */
 internal class Evaluated(
     val verdict: Verdict,
     val decision: PathDecision?,
+    private val answered: Answered?,
+) {
+    /**
+     * Decision steps 7 and 8 again under [policy], the shadow policy (spec §4 `shadowPolicy`, §5.1 flow step 3a), over
+     * this evaluation's path, its CRLite results and its generation snapshot: no second walk, no second engine query,
+     * and the same clock read. [policy]'s own `requiredDatasets`, staleness map, outcomes and exemptions apply, so its
+     * data rules are its own. It runs under its own boundary, as step 8 does: a throwing shadow exemption is not exempt
+     * and adds a shadow-only `EngineError(EXEMPTION)`, any other throw an `EngineError(BOUNDARY)`, and neither touches
+     * [verdict]. Null, with nothing run, when [verdict] carries `EngineError(BOUNDARY)`.
+     */
+    fun shadow(policy: PolicyForm): Verdict? {
+        val a = answered ?: return null
+        val start = a.timeSource.markNow()
+        val acc = Accumulator(a.engineName)
+        acc.decision = a.decision
+        acc.crlite += a.crlite
+        val dataStates = dataStates(a.input.snapshot, policy, a.now)
+        return decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
+    }
+}
+
+/**
+ * Decision step 7's answers, which a shadow re-reads (spec §5.1 flow step 3a): the [input], the clock read [now], the
+ * [decision], its CRLite findings in key order ([crlite]) and whether a generation was [published]; with the engine's
+ * name and the seams step 8 needs.
+ */
+internal class Answered(
+    val input: EvaluationInput,
+    val now: Long,
+    val decision: PathDecision,
+    val crlite: List<Finding.Crlite>,
+    val published: Boolean,
+    val engineName: String,
+    val timeSource: TimeSource,
+    val chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain,
 )
 
 /**
@@ -130,25 +168,49 @@ internal fun evaluate(
             queryCrlite(decision, input.snapshot, published, engine.engine, acc)
         }
     }
+    val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
+    val decision = acc.decision
+    val answered =
+        if (now != null && decision != null && !acc.boundaryError) {
+            Answered(input, now, decision, acc.crlite.toList(), published, engine.name, timeSource, chainOf)
+        } else {
+            null
+        }
+    return Evaluated(verdict, decision, answered)
+}
+
+/**
+ * Decision step 8 under [policy] over what [acc] gathered: the rule table, the exemptions for its fired, exemptable
+ * `REJECT` rules (inside the boundary, and only with a clock read and a decision and no throw caught yet), then the
+ * verdict.
+ */
+@Suppress("LongParameterList") // Step 8's inputs, shared by the enforced evaluation and the shadow.
+private fun decideOutcome(
+    input: EvaluationInput,
+    policy: PolicyForm,
+    now: Long?,
+    dataStates: Map<Dataset, Finding.DataState>,
+    published: Boolean,
+    acc: Accumulator,
+    start: TimeMark,
+    chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain,
+): Verdict {
     val decision = acc.decision
     val path = decision?.path ?: notWalked(input)
-    val pre = fire(acc.facts(path.status, published, dataStates), input.policy)
+    val pre = fire(acc.facts(path.status, published, dataStates), policy)
     if (now != null && decision != null && !acc.boundaryError) {
-        guarded(acc) { exempt(pre, input, decision, now, dataStates, acc, chainOf) }
+        guarded(acc) { exempt(pre, input, policy, decision, now, dataStates, acc, chainOf) }
     }
     // An exemption that threw, or a throw the boundary caught while they ran, fires ENGINE_ERROR, which is not
     // exemptable, so one more pass over the table is the whole of it.
     val facts = acc.facts(path.status, published, dataStates)
-    return Evaluated(
-        verdict(
-            Outcomes(fire(facts, input.policy), acc.exempted),
-            path,
-            facts,
-            acc,
-            input.snapshot.generationEpoch,
-            start,
-        ),
-        acc.decision,
+    return verdict(
+        Outcomes(fire(facts, policy), acc.exempted),
+        path,
+        facts,
+        acc,
+        input.snapshot.generationEpoch,
+        start,
     )
 }
 
@@ -200,12 +262,14 @@ private fun queryCrlite(
 
 /**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
- * registered, in `Rule.PRECEDENCE` order. The `PresentedChain` is built only once one is about to run, from the
+ * registered in [policy], in `Rule.PRECEDENCE` order. The `PresentedChain` is built only once one is about to run, from the
  * decision's own parses so nothing is parsed twice.
  */
+@Suppress("LongParameterList") // The exemption context's inputs.
 private fun exempt(
     pre: List<FiredRule>,
     input: EvaluationInput,
+    policy: PolicyForm,
     decision: PathDecision,
     now: Long,
     dataStates: Map<Dataset, Finding.DataState>,
@@ -215,7 +279,7 @@ private fun exempt(
     val running =
         pre
             .filter { it.outcome == Outcome.REJECT && it.rule.exemptable }
-            .mapNotNull { fired -> input.policy.exemption(fired.rule)?.let { fired.rule to it } }
+            .mapNotNull { fired -> policy.exemption(fired.rule)?.let { fired.rule to it } }
     var chain: PresentedChain? = null
     for ((rule, exemption) in running) {
         val presented =

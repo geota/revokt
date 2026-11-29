@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.LongAdder
  *
  * - [apply] counts one verdict, once per trust-manager handshake that reached flow step 3, after step 3a and never
  *   inside an evaluation: `Evaluator.evaluate` counts nothing (B32). `rejects` advances under `ENFORCE` only and
- *   `wouldRejects` under `OBSERVE` only, both on `Verdict.rule`.
+ *   `wouldRejects` under `OBSERVE` only, both on `Verdict.rule`; `shadowWouldRejects` under both, on the shadow
+ *   verdict's rule, and nothing else from the shadow verdict.
  * - [unevaluated] counts a handshake that returned after flow step 1 without reaching step 2; monotonic since
  *   `build()`, and the one group [freeze] leaves live.
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
@@ -35,14 +36,15 @@ import java.util.concurrent.atomic.LongAdder
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
  *
- * The counters whose producers come in later issues (`shadowWouldRejects`, `verdictCacheHits`, the readiness counters
- * and `pendingAllows`) are declared on [RevoktStatus] and stay 0 here until then.
+ * The counters whose producers come in later issues (`verdictCacheHits`, the readiness counters and `pendingAllows`)
+ * are declared on [RevoktStatus] and stay 0 here until then.
  */
 @RevoktInternalApi
 public class StatusCounters internal constructor() {
     private val evaluations = LongAdder()
     private val rejects = AtomicLongArray(RULES.size)
     private val wouldRejects = AtomicLongArray(RULES.size)
+    private val shadowWouldRejects = AtomicLongArray(RULES.size)
     private val fired = AtomicLongArray(RULES.size)
     private val exempted = AtomicLongArray(RULES.size)
     private val noData = AtomicLongArray(DATASETS.size)
@@ -61,7 +63,10 @@ public class StatusCounters internal constructor() {
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
     private val frozen = AtomicReference<RevoktStatus?>(null)
 
-    /** Counts [evaluation]'s verdict, applied under [enforcement] (spec §5.1 flow step 3a); `OFF` never gets here. */
+    /**
+     * Counts [evaluation]'s verdict and its shadow verdict, applied under [enforcement] (spec §5.1 flow step 3a); `OFF`
+     * never gets here.
+     */
     public fun apply(
         evaluation: Evaluation,
         enforcement: Enforcement,
@@ -77,6 +82,10 @@ public class StatusCounters internal constructor() {
                 // Under OFF flow steps 2 to 4 do not run, so no verdict is applied.
                 Enforcement.OFF -> Unit
             }
+        }
+        // The shadow counts its rejects under ENFORCE and OBSERVE alike, and touches no other counter.
+        if (enforcement != Enforcement.OFF) {
+            evaluation.shadowVerdict?.rule?.let { shadowWouldRejects.incrementAndGet(it.ordinal) }
         }
         verdict.rules.forEach { fired.incrementAndGet(it.ordinal) }
         findings(verdict)
@@ -157,6 +166,7 @@ public class StatusCounters internal constructor() {
             b.evaluations = evaluations.sum()
             b.rejects = RULES.associateWith { rejects.get(it.ordinal) }
             b.wouldRejects = RULES.associateWith { wouldRejects.get(it.ordinal) }
+            b.shadowWouldRejects = RULES.associateWith { shadowWouldRejects.get(it.ordinal) }
             b.fired = RULES.associateWith { fired.get(it.ordinal) }
             b.exempted = RULES.associateWith { exempted.get(it.ordinal) }
             b.noData = DATASETS.associateWith { noData.get(it.ordinal) }

@@ -12,6 +12,7 @@ import dev.revokt.FilterFormat
 import dev.revokt.Outcome
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Severity
 import dev.revokt.policyDiagnostic
@@ -22,22 +23,23 @@ import kotlinx.coroutines.Dispatchers
  * `Revokt.validate(enforcement)` (spec §4): the configuration-dependent V diagnostics, in the order §4 lists them, then
  * the policy's own (revokt-engine's `validatePolicy`), then `IO_DISPATCHER_UNCONFINED`. A per-dataset code lists its
  * datasets in declaration order. Only `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, `FORMAT_UNSUPPORTED` and
- * `EVIDENCE_LOWERED_BELOW_PRESET` can be an `ERROR`, and only under `ENFORCE`, so under `OFF` every one is a `WARNING`.
+ * `EVIDENCE_LOWERED_BELOW_PRESET` can be an `ERROR`, and only under `ENFORCE`, so under `OFF` and `OBSERVE` every one
+ * is a `WARNING`. [policy] is the configuration's, or a shadow policy validated in its place (spec §4 `shadowPolicy`).
  */
 internal fun validateConfiguration(
     config: RevoktConfig,
     enforcement: Enforcement,
+    policy: RevoktPolicy = config.policy,
 ): List<PolicyDiagnostic> =
-    noDataRejectsWithoutLocalData(config, enforcement) +
-        noRequiredDatasets(config) +
+    noDataRejectsWithoutLocalData(config, policy, enforcement) +
+        noRequiredDatasets(config, policy) +
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
-        noFetchingSource(config) +
-        validatePolicy(config.policy, enforcement) +
+        noFetchingSource(config, policy) +
+        validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 
-private fun requiredDatasets(config: RevoktConfig): List<Dataset> =
-    Dataset.entries.filter { it in config.policy.requiredDatasets }
+private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> = Dataset.entries.filter { it in policy.requiredDatasets }
 
 /** `ERROR` under `ENFORCE`, else `WARNING`: under `OFF` every V code is a `WARNING` (spec §4). */
 private fun Enforcement.errorWhenEnforced(): Severity =
@@ -49,12 +51,13 @@ private fun Enforcement.errorWhenEnforced(): Severity =
 /** `NO_DATA` rejects and a required dataset has no local source: every handshake rejects until a first fetch lands. */
 private fun noDataRejectsWithoutLocalData(
     config: RevoktConfig,
+    policy: RevoktPolicy,
     enforcement: Enforcement,
 ): List<PolicyDiagnostic> =
-    if (config.policy.outcome(Rule.NO_DATA) != Outcome.REJECT) {
+    if (policy.outcome(Rule.NO_DATA) != Outcome.REJECT) {
         emptyList()
     } else {
-        requiredDatasets(config).filterNot(config::hasLocalSource).map { dataset ->
+        requiredDatasets(policy).filterNot(config::hasLocalSource).map { dataset ->
             diagnostic(
                 DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA,
                 enforcement.errorWhenEnforced(),
@@ -66,8 +69,11 @@ private fun noDataRejectsWithoutLocalData(
     }
 
 /** A CRLite source without `CRLITE` among the required datasets: a loss of data would be silent. */
-private fun noRequiredDatasets(config: RevoktConfig): List<PolicyDiagnostic> =
-    if (config.hasCrliteSource && Dataset.CRLITE !in config.policy.requiredDatasets) {
+private fun noRequiredDatasets(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> =
+    if (config.hasCrliteSource && Dataset.CRLITE !in policy.requiredDatasets) {
         listOf(
             diagnostic(
                 DiagnosticCode.NO_REQUIRED_DATASETS,
@@ -116,8 +122,11 @@ private fun formatUnsupported(
     }
 
 /** A required dataset with a local source and no fetching source: it updates only through the seed re-check. */
-private fun noFetchingSource(config: RevoktConfig): List<PolicyDiagnostic> =
-    requiredDatasets(config)
+private fun noFetchingSource(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> =
+    requiredDatasets(policy)
         .filter { config.hasLocalSource(it) && !config.hasFetchingSource(it) }
         .map { dataset ->
             diagnostic(

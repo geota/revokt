@@ -161,6 +161,33 @@ class StatusCountersTest {
     }
 
     @Test
+    fun `shadowWouldRejects advance under ENFORCE and OBSERVE on the shadow verdict's rule, and nothing else does`() {
+        val enforced = accepted(rules = setOf(Rule.NO_SCTS))
+        val shadow =
+            rejected(
+                Rule.NO_SCTS,
+                rules = setOf(Rule.NO_SCTS, Rule.STALE),
+                findings = listOf(exempted(Rule.STALE)),
+                dataStates = mapOf(Dataset.CRLITE to dataState(setOf(Rule.STALE), stale = true)),
+            )
+        counters.apply(Evaluation(enforced, PathDetail(), shadow), Enforcement.ENFORCE)
+        counters.apply(Evaluation(enforced, PathDetail(), shadow), Enforcement.OBSERVE)
+        // OFF never reaches step 3a; a call under it still counts no shadow reject.
+        counters.apply(Evaluation(enforced, PathDetail(), shadow), Enforcement.OFF)
+        counters.apply(Evaluation(enforced, PathDetail(), accepted(rules = setOf(Rule.NO_SCTS))), Enforcement.ENFORCE)
+        counters.apply(Evaluation(enforced, PathDetail(), null), Enforcement.ENFORCE)
+        val s = status()
+        assertEquals(2, s.shadowWouldRejects.getValue(Rule.NO_SCTS))
+        assertEquals(2, s.shadowWouldRejects.values.sum(), "one per rejecting shadow verdict, on its rule only")
+        // The shadow verdict touches no other counter: these are the enforced verdict's alone.
+        assertEquals(5, s.evaluations)
+        assertEquals(0, s.rejects.values.sum() + s.wouldRejects.values.sum())
+        assertEquals(mapOf(Rule.NO_SCTS to 5L), s.fired.filterValues { it > 0 })
+        assertEquals(0, s.exempted.values.sum())
+        assertEquals(0, s.stale.values.sum() + s.noData.values.sum())
+    }
+
+    @Test
     fun `exempted counts each Finding Exempted rule, and verifierErrors each VerifierError`() {
         counters.apply(
             accepted(

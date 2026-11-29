@@ -10,6 +10,7 @@ import dev.revokt.Evaluator
 import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
 import dev.revokt.Verdict
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
@@ -26,9 +27,11 @@ import java.security.cert.X509Certificate
 /**
  * The evaluation behind a `Revokt`'s trust managers (spec §5.1 flow steps 2 to 3b): decision steps 1 to 8 over the
  * runtime's generation reference and policy, read once each per handshake, with step 6's `PLATFORM_ONLY` promotion;
- * then the verdict counted on [counters] (step 3a) and, while a listener is registered, its event enqueued on
+ * then, when [shadow]'s pair (read once, beside the policy) holds a shadow policy, steps 7 and 8 again under it (step
+ * 3a); then both verdicts counted on [counters] (step 3a) and, while a listener is registered, their event enqueued on
  * [listeners] (step 3b). It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
- * ([CrliteRuntime.evaluators]), which counts and emits nothing (B32). `@RevoktInternalApi`: the JVM binding's plumbing.
+ * ([CrliteRuntime.evaluators]), which counts and emits nothing and runs no shadow (B32). `@RevoktInternalApi`: the JVM
+ * binding's plumbing.
  */
 @RevoktInternalApi
 public class Handshakes internal constructor(
@@ -36,6 +39,7 @@ public class Handshakes internal constructor(
     private val counters: StatusCounters,
     private val listeners: Listeners,
     private val clock: () -> Long,
+    private val shadow: () -> PolicyPair<RevoktPolicy?> = { PolicyPair(null, 0) },
 ) {
     /**
      * The verdict for [chain], the presented chain after flow step 1 accepted it, at [host], the host the overload found
@@ -43,8 +47,9 @@ public class Handshakes internal constructor(
      * [enforcement], the handshake's one read of it (`ENFORCE` or `OBSERVE`). `decide` reads the chain
      * ([PlatformCertificates]) inside the catch boundary (spec §5.5): a throw reading the leaf, or anywhere else in
      * decision steps 1 to 8, is the verdict's `ENGINE_ERROR`, a throw reading an issuer drops that candidate, and only a
-     * fatal error propagates. The verdict is final before it is counted and emitted, and neither changes it; step 4 is
-     * the caller's.
+     * fatal error propagates. The verdict is final before the shadow runs (step 3a: only after the enforced boundary
+     * closed, and not when the verdict carries `EngineError(BOUNDARY)`), and before it is counted and emitted; none of
+     * them changes it. Step 4 is the caller's.
      */
     public fun evaluate(
         chain: Array<out X509Certificate?>?,
@@ -53,21 +58,25 @@ public class Handshakes internal constructor(
         enforcement: Enforcement,
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
+        // Flow step 2: the (shadowPolicy, shadowPolicyEpoch) pair, read once beside the policy pair.
+        val shadowPolicy = shadow().policy
         val evaluated = evaluator.handshake(certificates, host, anchors)
         val verdict = evaluated.verdict
-        // Flow step 3a: after the verdict is final, never inside the evaluation.
-        counters.apply(Evaluation(verdict, evaluated.decision?.detail), enforcement)
+        // Flow step 3a: the shadow after the enforced boundary closed, then the counters, never inside the evaluation.
+        val shadowVerdict = shadowPolicy?.let { evaluated.shadow(it.form) }
+        counters.apply(Evaluation(verdict, evaluated.decision?.detail, shadowVerdict), enforcement)
         // Flow step 3b: an event only while a listener is registered, so an unobserved handshake hashes nothing. All of
         // it under one catch: a throw here (a consumer clock's included) counts listenerFailures and never reaches step 4.
-        if (listeners.active) listeners.guarded { emit(certificates, host, verdict, enforcement) }
+        if (listeners.active) listeners.guarded { emit(certificates, host, verdict, shadowVerdict, enforcement) }
         return verdict
     }
 
-    /** Flow step 3b's event for [verdict], enqueued on [listeners]. */
+    /** Flow step 3b's event for [verdict] and [shadowVerdict], enqueued on [listeners] at [verdict]'s priority. */
     private fun emit(
         certificates: PlatformCertificates,
         host: String?,
         verdict: Verdict,
+        shadowVerdict: Verdict?,
         enforcement: Enforcement,
     ) {
         val chainSha256 = certificates.chainSha256()
@@ -84,6 +93,7 @@ public class Handshakes internal constructor(
                 .chainSha256(chainSha256)
                 .leafSerial(leafSerial)
                 .verdict(verdict)
+                .shadowVerdict(shadowVerdict)
                 .enforcement(enforcement)
                 .build()
         }
@@ -96,13 +106,26 @@ public class Handshakes internal constructor(
 }
 
 /**
- * One handshake's [verdict] (spec §5.1 flow step 3) and the decision's [detail], which carries the counters `Verdict`
- * does not (`fallbackUsed`, `candidatesDropped`); null when the catch boundary caught a throw before a decision.
+ * One handshake's [verdict] (spec §5.1 flow step 3), the decision's [detail], which carries the counters `Verdict`
+ * does not (`fallbackUsed`, `candidatesDropped`; null when the catch boundary caught a throw before a decision), and
+ * the [shadowVerdict] of step 3a (null when no shadow policy is set or the shadow was skipped).
  */
 @RevoktInternalApi
 public class Evaluation internal constructor(
     public val verdict: Verdict,
     internal val detail: PathDetail?,
+    public val shadowVerdict: Verdict? = null,
+)
+
+/**
+ * A policy and its epoch, published together as one `@Volatile` reference and read once per handshake (spec §4
+ * `policy`, `shadowPolicy`, §5.1 flow step 2): [policy] is null for an unset shadow policy, and every setter call
+ * publishes a new pair with [epoch] one higher.
+ */
+@RevoktInternalApi
+public class PolicyPair<out P : RevoktPolicy?>(
+    public val policy: P,
+    public val epoch: Long,
 )
 
 /**
@@ -196,14 +219,18 @@ internal class PlatformCertificates(
     }
 }
 
-/** A runtime's [evaluator] (`revokt.evaluator`) and its trust managers' [handshakes], over one engine and memo. */
+/**
+ * A runtime's [evaluator] (`revokt.evaluator`) and its trust managers' [handshakes], over one engine and memo; the
+ * handshakes read the shadow policy pair from [shadow].
+ */
 @RevoktInternalApi
 public class Evaluators internal constructor(
     evaluator: RevoktEvaluator,
     counters: StatusCounters,
     listeners: Listeners,
     clock: () -> Long,
+    shadow: () -> PolicyPair<RevoktPolicy?>,
 ) {
     public val evaluator: Evaluator = evaluator
-    public val handshakes: Handshakes = Handshakes(evaluator, counters, listeners, clock)
+    public val handshakes: Handshakes = Handshakes(evaluator, counters, listeners, clock, shadow)
 }

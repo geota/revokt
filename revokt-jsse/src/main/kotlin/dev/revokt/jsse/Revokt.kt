@@ -32,6 +32,7 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
@@ -194,15 +195,62 @@ public class Revokt private constructor(
     /** The trust managers' evaluation (spec §5.1 flow steps 2 and 3), sharing [evaluator]'s engine and memo. */
     internal val handshakes: Handshakes
 
+    /**
+     * The setters' lock (spec §4): [shadowPolicy]'s setter takes it, and so do the enforcement and policy setters, so
+     * the three serialise.
+     */
+    private val setterLock = Any()
+
+    /**
+     * The (shadowPolicy, shadowPolicyEpoch) pair (spec §4), one `@Volatile` reference that a handshake reads once at flow
+     * step 2: the builder's shadow policy at epoch 0, then one pair per [shadowPolicy] setter call.
+     */
+    @Volatile
+    private var shadow: PolicyPair<RevoktPolicy?> = PolicyPair(config.shadowPolicy, 0)
+
     init {
         // The initial state, which a listener registered in CREATED gets first.
         runtime.listeners.publishState { published.value }
         val both =
-            runtime.evaluators({ lifecycle }, { indexed }, config.pathBuilder) {
+            runtime.evaluators({ lifecycle }, { indexed }, config.pathBuilder, { shadow }) {
                 config.clock.now().toEpochMilliseconds()
             }
         evaluator = both.evaluator
         handshakes = both.handshakes
+        warnShadow(config.shadowPolicy)
+    }
+
+    /**
+     * The policy measured beside the enforced one (spec §4 `shadowPolicy`, §8 "What `shadowPolicy` yields"); null, the
+     * default, measures nothing. On each verdict a trust manager computes under `ENFORCE` or `OBSERVE` (never `OFF`),
+     * once the enforced verdict is final, decision steps 7 and 8 run again under it over the same path, CRLite results
+     * and generation: its own required datasets, staleness map, outcomes and exemptions apply. Its verdict is
+     * `RevoktEvent.shadowVerdict` and its rejects `status().shadowWouldRejects`; it never throws, never waits and never
+     * changes the enforced verdict, and it is skipped when the enforced evaluation's boundary caught a throw.
+     *
+     * The setter is allowed in every lifecycle state and takes effect at the next handshake. It validates the new policy
+     * as `validate(OBSERVE)` would in the enforced policy's place: every diagnostic is a `WARNING`, logged at `WARN` and
+     * never thrown or added to `state`'s diagnostics, so a shadow can measure what the fleet's data cannot yet support.
+     * Every call, `null` included, publishes the policy with a new epoch.
+     */
+    public var shadowPolicy: RevoktPolicy?
+        get() = shadow.policy
+        set(value) {
+            synchronized(setterLock) {
+                warnShadow(value)
+                shadow = PolicyPair(value, shadow.epoch + 1)
+            }
+        }
+
+    /** The epoch of [shadowPolicy] (spec §4 `shadowPolicyEpoch`): 0 at `build()`, one more per setter call. */
+    internal val shadowPolicyEpoch: Long get() = shadow.epoch
+
+    /** Logs [policy]'s diagnostics under `OBSERVE`, in the enforced policy's place, at `WARN` (spec §4 `shadowPolicy`). */
+    private fun warnShadow(policy: RevoktPolicy?) {
+        if (policy == null) return
+        for (d in validateConfiguration(config, Enforcement.OBSERVE, policy)) {
+            runtime.log(LogLevel.WARN, "shadowPolicy: ${d.severity} ${d.code}: ${d.message}")
+        }
     }
 
     /** The in-flight count every trust manager of this instance shares (spec §5.1). */
@@ -218,8 +266,8 @@ public class Revokt private constructor(
      * since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per handshake that
      * reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
-     * nothing. `shadowWouldRejects`, `verdictCacheHits`, the readiness counters and `pendingAllows` stay 0 until the
-     * features that produce them.
+     * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
+     * `verdictCacheHits`, the readiness counters and `pendingAllows` stay 0 until the features that produce them.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
 
@@ -999,6 +1047,10 @@ public class Revokt private constructor(
         @get:JvmSynthetic @set:JvmSynthetic
         public var enforcement: Enforcement = Enforcement.ENFORCE
 
+        /** The policy measured beside [policy], never enforced (spec §4 `shadowPolicy`); default null, none. */
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var shadowPolicy: RevoktPolicy? = null
+
         internal var awaitDataMillis: Long = AWAIT_DATA_MILLIS
             private set
 
@@ -1057,6 +1109,9 @@ public class Revokt private constructor(
         public fun policy(policy: RevoktPolicy): Builder = apply { this.policy = policy }
 
         public fun enforcement(enforcement: Enforcement): Builder = apply { this.enforcement = enforcement }
+
+        /** The shadow policy (Kotlin: the `shadowPolicy` property); [build] logs its diagnostics as the setter does. */
+        public fun shadowPolicy(policy: RevoktPolicy?): Builder = apply { shadowPolicy = policy }
 
         /**
          * How long `start()` waits for the first data (spec §4, §5.1), a deadline; default 2 s on the JVM. Kept in
