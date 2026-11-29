@@ -20,7 +20,9 @@ import dev.revokt.Verdict
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.PathDecision
+import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.isFatal
 import kotlin.time.TimeMark
@@ -38,17 +40,45 @@ internal class NamedEngine(
 }
 
 /**
- * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [presented] chain, leaf
- * first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read once
- * for this handshake; and the chain's [source], which a path the evaluation never reached reports.
+ * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [certificates] presented,
+ * leaf first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read
+ * once for this handshake; and the chain's [source], which a path the evaluation never reached reports.
+ *
+ * A trust manager's certificates are read from the platform's on demand, by `decide` (spec §5.3), so inside the
+ * catch boundary (§5.5).
  */
 internal class EvaluationInput(
-    val presented: List<ByteArray>,
+    val certificates: PresentedCertificates,
     val host: String?,
     val snapshot: GenerationSnapshot,
     val policy: PolicyForm,
     val source: ChainSource = ChainSource.RECONSTRUCTED,
-)
+) {
+    constructor(
+        presented: List<ByteArray>,
+        host: String?,
+        snapshot: GenerationSnapshot,
+        policy: PolicyForm,
+        source: ChainSource = ChainSource.RECONSTRUCTED,
+    ) : this(ByteChain(presented), host, snapshot, policy, source)
+
+    /**
+     * The presented chain's bytes for the exemptions' `PresentedChain`: each as `decide` read it, else its encoding as
+     * presented, unparsed, so the exemptions parse nothing past step 3's cut (spec §5.1 step 3: `MAX_PRESENTED` bounds
+     * parsing); an empty encoding where even that throws (anything but a fatal error).
+     */
+    val presented: List<ByteArray>
+        get() =
+            List(certificates.size) { i ->
+                @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+                try {
+                    certificates.unparsedBytes(i)
+                } catch (t: Throwable) {
+                    absorb(t)
+                    ByteArray(0)
+                }
+            }
+}
 
 /** A verdict and the decision it was computed from; [decision] is null when the boundary caught a throw before it. */
 internal class Evaluated(

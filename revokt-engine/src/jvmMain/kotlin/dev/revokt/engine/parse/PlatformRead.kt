@@ -25,28 +25,46 @@ import java.security.cert.X509Certificate
 public class PlatformRead private constructor(
     public val encoded: ByteArray,
     public val read: ByteArray,
+    encodedParse: CertificateParse,
 ) {
     /** Whether [read] is the platform canon rather than [encoded]. */
     public val platformCanon: Boolean get() = read !== encoded
+
+    /** The parse of [read]: the one the read itself took of [encoded], or the canon's, parsed on first use. */
+    internal val parse: CertificateParse by lazy(LazyThreadSafetyMode.NONE) {
+        if (platformCanon) CertificateParser.parse(read) else encodedParse
+    }
 
     @RevoktInternalApi
     public companion object {
         /**
          * [certificate] as read; null when `getEncoded()` throws or returns null, so the certificate has no bytes at all.
          */
+        public fun of(certificate: X509Certificate): PlatformRead? = encoded(certificate)?.let { of(certificate, it) }
+
+        /**
+         * [certificate]'s `getEncoded()`, or null when it throws an `Exception` or returns null: no bytes. An `Error`
+         * propagates, to the caller's catch boundary (spec §5.5).
+         */
         @Suppress("TooGenericExceptionCaught") // §9.2: a getter that throws leaves the bytes as they are
-        public fun of(certificate: X509Certificate): PlatformRead? {
-            val encoded: ByteArray =
-                try {
-                    certificate.encoded
-                } catch (e: Exception) {
-                    rethrowInterrupt(e)
-                    null
-                } ?: return null
+        internal fun encoded(certificate: X509Certificate): ByteArray? =
+            try {
+                certificate.encoded
+            } catch (e: Exception) {
+                rethrowInterrupt(e)
+                null
+            }
+
+        /** [certificate] as read, over [encoded], its `getEncoded()` already taken ([encoded]). */
+        @Suppress("TooGenericExceptionCaught") // §9.2: a getter that throws leaves the bytes as they are
+        internal fun of(
+            certificate: X509Certificate,
+            encoded: ByteArray,
+        ): PlatformRead {
             // The parser checks MAX_CERT_BYTES before it parses: an oversize certificate is OVERSIZE, never re-read.
             val parse = CertificateParser.parse(encoded)
             if (parse !is CertificateParse.Failed || parse.reason != ParseReason.STRUCTURE) {
-                return PlatformRead(encoded, encoded)
+                return PlatformRead(encoded, encoded, parse)
             }
             val canon =
                 try {
@@ -55,7 +73,7 @@ public class PlatformRead private constructor(
                     rethrowInterrupt(e)
                     null
                 }
-            return PlatformRead(encoded, canon ?: encoded)
+            return PlatformRead(encoded, canon ?: encoded, parse)
         }
 
         /** No getter blocks, but one that wraps an interrupt keeps the flag. */

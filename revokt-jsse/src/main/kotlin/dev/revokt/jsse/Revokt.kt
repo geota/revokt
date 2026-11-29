@@ -29,6 +29,8 @@ import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,6 +52,8 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -63,8 +67,9 @@ import kotlin.time.TimeSource
  *
  * [Builder.build] runs the spec §4 R checks and throws [IllegalArgumentException] on the first that fails;
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
- * [start] loads the data and [close] releases it, both idempotent; [evaluator] evaluates in `STARTED`, [sync],
- * [syncAsync] and [syncBlocking] sync on demand, and [state] publishes what changed.
+ * [start] loads the data and [close] releases it, both idempotent; [trustManager] checks each handshake's chain once
+ * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
+ * and [state] publishes what changed.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member, and one per loader step of §5.1 it drives.
 public class Revokt private constructor(
@@ -72,13 +77,20 @@ public class Revokt private constructor(
 ) : AutoCloseable {
     private val runtime = config.runtime
 
-    /** Serialises [start]'s synchronous part and [close]'s flip (spec §5.1; the 0.3 factory lock replaces it). */
+    /**
+     * The factory lock (spec §5.1): serialises [start]'s synchronous part, [close]'s flip and [trustManager]'s creation,
+     * which reads the lifecycle under it, so a trust manager is built by exactly one of [start] and its own creation.
+     */
     private val lock = Any()
 
     @Volatile
     private var lifecycle: RevoktLifecycle = RevoktLifecycle.CREATED
 
-    /** The anchor snapshot and its index, published by [start]; null before, after [close], or when none could be built. */
+    /**
+     * The default delegate's anchor snapshot and its index, which [evaluator] and [trustManager] share: published by
+     * [start], or by [trustManager]'s creation in `STARTED` when [start] could build none; null before, after [close],
+     * or while none could be built.
+     */
     @Volatile
     private var indexed: IndexedSnapshot? = null
 
@@ -149,15 +161,98 @@ public class Revokt private constructor(
      * `STARTED` while no anchor index exists (a default trust store that is empty, throws, or holds no anchor revokt
      * parses: §11's 0.2 row).
      */
-    public val evaluator: Evaluator =
-        runtime.evaluator({ lifecycle }, { indexed }, config.pathBuilder) { config.clock.now().toEpochMilliseconds() }
+    public val evaluator: Evaluator
+
+    /** The trust managers' evaluation (spec §5.1 flow steps 2 and 3), sharing [evaluator]'s engine and memo. */
+    internal val handshakes: Handshakes
+
+    init {
+        val both =
+            runtime.evaluators({ lifecycle }, { indexed }, config.pathBuilder) {
+                config.clock.now().toEpochMilliseconds()
+            }
+        evaluator = both.evaluator
+        handshakes = both.handshakes
+    }
+
+    /** The in-flight count and the `unevaluated` counters every trust manager of this instance shares (spec §5.1). */
+    internal val handshakeGate = HandshakeGate()
+
+    /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
+    internal val lifecycleNow: RevoktLifecycle get() = lifecycle
+
+    /** The enforcement a handshake reads, once (spec §4: it drives step 0, step 4 and `RevoktEvent.enforced`). */
+    internal val enforcementNow: Enforcement get() = config.enforcement
+
+    /**
+     * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
+     * [lock], read without it.
+     */
+    @Volatile
+    private var defaultTrustManager: RevoktTrustManager? = null
+
+    /** The thread building [trustManager]'s anchor snapshot under [lock], so a delegate calling back throws. */
+    private var factoryThread: Thread? = null
+
+    /**
+     * The single trust manager over the platform's default delegate, captured at `build()` (spec §4
+     * `revokt.trustManager`, §5.1): created on the first read, under the factory lock, and the same instance afterwards.
+     * Wire it as an `SSLContext`'s only trust manager: `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`.
+     *
+     * - **In `STARTED`** the instance gets its anchor snapshot here, before it is returned: the one [start] built over the
+     *   same delegate, else one built now. A throwing `getAcceptedIssuers()`, an empty or null anchor set, a null anchor
+     *   or no anchor that parses throws [IllegalStateException], and nothing is kept: the next read tries again.
+     * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
+     *   the store is touched, and throws [IllegalStateException] when it cannot: so a seed-only configuration over an
+     *   empty default trust store starts, unless this property was read before [start]. Until then it runs step 1 only.
+     * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
+     *
+     * A default delegate that is not an `X509ExtendedTrustManager` throws [IllegalArgumentException] on the JVM, where
+     * fronting it would drop SunJSSE's algorithm constraints and endpoint identification (spec §5.3). A delegate whose
+     * `getAcceptedIssuers()` reads this property again from inside the build throws [IllegalStateException].
+     */
+    public val trustManager: RevoktTrustManager
+        get() = defaultTrustManager ?: synchronized(lock) { defaultTrustManager ?: createTrustManager() }
+
+    /** [trustManager]'s creation, under [lock]: checked, given its snapshot in `STARTED`, then memoised. */
+    private fun createTrustManager(): RevoktTrustManager {
+        check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
+        val delegate = config.defaultDelegate
+        require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
+            "the default delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
+                "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
+        }
+        val manager = RevoktTrustManager(this, delegate)
+        if (lifecycle == RevoktLifecycle.STARTED) {
+            manager.anchors = indexed ?: trustManagerAnchors(delegate).also { indexed = it }
+        }
+        defaultTrustManager = manager
+        return manager
+    }
+
+    /**
+     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), under [lock]: an empty, null or throwing
+     * anchor set, or none that parses, throws [IllegalStateException]. A call back into [trustManager] from the delegate
+     * throws too.
+     */
+    private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
+        factoryThread = Thread.currentThread()
+        try {
+            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
+        } finally {
+            factoryThread = null
+        }
+    }
 
     /**
      * Starts the instance (spec §4, §5.1 "Lifecycle"), synchronously: call it off the main thread. In order, under one
      * lock:
      * 1. `validate(enforcement)`: an `ERROR` throws [IllegalStateException], as [validateOrThrow] does;
-     * 2. the anchor snapshot over the default trust manager and its index; when it cannot be built `start()` goes on with
-     *    none, and [evaluator] throws until one exists (§11's 0.2 row);
+     * 2. the anchor snapshot over the default delegate and its index: when [trustManager] was read before, one that
+     *    cannot be built (an empty, null or throwing anchor set, or none that parses) throws [IllegalStateException]
+     *    here, holding nothing; otherwise `start()` goes on with none, and [evaluator] throws until one exists (spec
+     *    §5.1 "Anchor snapshot", §4 "(not a diagnostic) [0.3]"). A [trustManager] first read during steps 3 to 5 (consumer
+     *    code on this thread) gets its snapshot before the flip, or `start()` throws;
      * 3. the store (§5.1, §6.5): its identity registered, where a second instance on one store in this process throws
      *    [IllegalStateException], its lock taken and held until [close], and `store.version` read; a lock another
      *    process holds, a store that cannot be opened or one of a newer layout runs the instance in memory for the life
@@ -203,10 +298,23 @@ public class Revokt private constructor(
                 // An ERROR throws, as validateOrThrow does; the WARNINGs are copied in for state before the loader can
                 // publish (spec §4).
                 configuration = checkValid(validate(config.enforcement), config.enforcement)
-                val index = runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
+                // The trust manager read before start() gets its snapshot first, before the registry and the store
+                // lock: one it cannot get throws here, holding nothing (spec §5.1 "Anchor snapshot"). Without one, a
+                // default trust store that yields none leaves the evaluator without an index (§11's 0.2 row).
+                val early = defaultTrustManager
+                val index =
+                    if (early != null) {
+                        trustManagerAnchors(early.platformDelegate)
+                    } else {
+                        runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
+                    }
                 // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
                 runtime.openStore()
                 val loadSeed = runtime.startSeed(soleSeed(), nowMillis())
+                // A trust manager first read during the steps above (consumer code on this thread) saw CREATED and
+                // has no snapshot: it gets one before the flip, or start() throws (spec §5.1 lifecycle).
+                val manager = defaultTrustManager
+                val managerIndex = manager?.let { index ?: trustManagerAnchors(it.platformDelegate) }
                 done = CountDownLatch(1)
                 // The start task's first sync is queued from the flip on: a sync() then joins it (spec §4 `sync`).
                 val first = if (runtime.polls) CompletableFuture<SyncResult>() else null
@@ -228,7 +336,9 @@ public class Revokt private constructor(
                 loader = executor
                 current = first
                 loaderOwnsStore = true
-                indexed = index
+                indexed = index ?: managerIndex
+                // Before the flip: a handshake that reads STARTED finds the snapshot.
+                manager?.anchors = managerIndex
                 startTaskDone = done
                 lifecycle = RevoktLifecycle.STARTED
                 flipped = config.timeSource.markNow()
