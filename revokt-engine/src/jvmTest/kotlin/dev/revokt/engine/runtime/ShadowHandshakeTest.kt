@@ -92,6 +92,31 @@ class ShadowHandshakeTest {
     }
 
     @Test
+    fun `the policy pair is read once per handshake, decides the verdict, and its epoch is the event's policyEpoch`() {
+        val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
+        var reads = 0
+        var pair = PolicyPair(RevoktPolicy.DEFAULT, 0)
+        val handshakes =
+            rig.handshakes(
+                counters,
+                listeners,
+                policy = {
+                    reads++
+                    pair
+                },
+            )
+        assertIs<Verdict.Accepted>(handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE))
+        assertEquals(0, events.single().policyEpoch)
+        // A setter publishes a new pair: the next handshake reads it once and evaluates under it.
+        pair = PolicyPair(RevoktPolicy.STRICT, 7)
+        val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(verdict).rule, "STRICT rejects NO_SCTS")
+        assertEquals(7, events.last().policyEpoch)
+        assertEquals(2, reads, "one read per handshake")
+        assertEquals(0, rig.policyReads, "the evaluator's own supplier is not read on this path")
+    }
+
+    @Test
     fun `the pair is read once per handshake, beside the policy, and a null shadow runs nothing`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         var reads = 0

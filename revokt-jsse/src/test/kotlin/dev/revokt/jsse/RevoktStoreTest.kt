@@ -5,13 +5,19 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
+import dev.revokt.FetchResponse
 import dev.revokt.JvmStorage
 import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktStorage
+import dev.revokt.WarningCode
 import dev.revokt.engine.store.StorageBackend
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.nio.file.Files
@@ -189,6 +195,43 @@ class RevoktStoreTest {
         revokt.close()
         // Deregistered at the fallback: another instance on the same store starts.
         build(Tracked("d")).start()
+    }
+
+    @Test
+    fun `NO_DATA_AT_FLIP reads STORE_UNREADABLE - no seed, the store unreadable and no data refuses the flip`() {
+        val revokt =
+            bare()
+                .enforcement(Enforcement.OBSERVE)
+                .remoteSettings(remoteSettings())
+                .http {
+                    FetchResponse
+                        .Builder()
+                        .status(503)
+                        .body(ByteArray(0))
+                        .build()
+                }.also {
+                    it.storage = RevoktStorage.of(Tracked("g", failLock = IOException("no")))
+                    it.pollTimer = PollTimer { _, _, _ -> null }
+                }.revocationEngine(StubEngine())
+                .build()
+                .also { opened += it }
+        revokt.start()
+        val state =
+            runBlocking {
+                withTimeout(10_000) {
+                    revokt.state.first { s ->
+                        s.dataStates.values.none { it.pending }
+                    }
+                }
+            }
+        assertEquals(
+            listOf(WarningCode.STORE_UNREADABLE),
+            state.warnings.map { it.code }.distinct(),
+            "${state.warnings}",
+        )
+        val e = assertFailsWith<IllegalStateException> { revokt.enforcement = Enforcement.ENFORCE }
+        assertTrue(DiagnosticCode.NO_DATA_AT_FLIP.name in e.message.orEmpty(), e.message)
+        assertEquals(Enforcement.OBSERVE, revokt.enforcement)
     }
 
     /** A builder as [build]'s, with [storage] set through the public setter, Java's form. */

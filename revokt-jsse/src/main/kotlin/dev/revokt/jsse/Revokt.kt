@@ -128,9 +128,16 @@ public class Revokt private constructor(
     /** Where `syncAsync()`'s futures are completed (spec §4): the configured I/O dispatcher, never the loader. */
     private val ioExecutor: Executor = config.ioDispatcher.asExecutor()
 
-    /** The `validate()` `WARNING`s [start] copied in for [state]'s diagnostics (spec §4); empty before. */
+    /**
+     * The `validate()` `WARNING`s of the published (enforcement, policy) pair, for [state]'s diagnostics (spec §4): copied
+     * in by [start] and by the [enforcement] and [policy] setters, under [setterLock]; empty before.
+     */
     @Volatile
     private var configuration: List<PolicyDiagnostic> = emptyList()
+
+    /** The published enforcement (spec §4 `enforcement`): the builder's, then the setter's; written under [setterLock]. */
+    @Volatile
+    private var enforcementValue: Enforcement = config.enforcement
 
     /** The last reading of the wall clock ([nowMillis]); null before the first. */
     @Volatile
@@ -196,8 +203,9 @@ public class Revokt private constructor(
     internal val handshakes: Handshakes
 
     /**
-     * The setters' lock (spec §4): [shadowPolicy]'s setter takes it, and so do the enforcement and policy setters, so
-     * the three serialise.
+     * The setters' lock (spec §4): the [enforcement], [policy] and [shadowPolicy] setters take it, so the three
+     * serialise, each validating and publishing its pair under it; [start] takes it to read and validate the pair it
+     * starts with, inside the factory lock and never the other way round.
      */
     private val setterLock = Any()
 
@@ -243,6 +251,77 @@ public class Revokt private constructor(
             }
         }
 
+    /**
+     * The enforcement (spec §4 `revokt.enforcement`), read once per handshake, after flow step 1: it drives step 4,
+     * `RevoktEvent.enforcement` and which counters a verdict advances. Default [Enforcement.ENFORCE], or the builder's.
+     *
+     * The setter validates the (new enforcement, current [policy]) pair as `validate(enforcement)` does and throws
+     * [IllegalStateException] on an `ERROR`, with [validateOrThrow]'s message, leaving the enforcement unchanged. In
+     * `STARTED` that includes `NO_DATA_AT_FLIP`: a flip to `ENFORCE` while `NO_DATA` rejects and a required dataset has
+     * no generation, is not pending and has its local source unreadable is refused; while the dataset is pending the
+     * flip is accepted. Under [Enforcement.OFF] every diagnostic is a `WARNING`, so the switch to `OFF` always succeeds.
+     * Allowed in every lifecycle state; it takes effect at the next handshake. It replaces `state`'s copied diagnostics
+     * with the new pair's `WARNING`s and publishes [state]. The enforcement, policy and shadow policy setters serialise.
+     */
+    public var enforcement: Enforcement
+        get() = enforcementValue
+        set(value) {
+            synchronized(setterLock) {
+                configuration = checkValid(validatePair(policyNow, value), value)
+                enforcementValue = value
+            }
+            publish()
+        }
+
+    /**
+     * The enforced policy (spec §4 `revokt.policy`): [RevoktPolicy.DEFAULT], or the builder's; the per-rule kill switch
+     * for the rules no exemption reaches.
+     *
+     * The setter has the [enforcement] setter's contract, for the (current enforcement, new policy) pair: validated as
+     * `validate(enforcement)` does, `NO_DATA_AT_FLIP` included in `STARTED`, with an `ERROR` thrown as
+     * [IllegalStateException] and the policy left unchanged. Under `pkixFallback(false)` a policy whose `NO_ISSUER`
+     * outcome is `ALLOW` throws [IllegalStateException] too, under every enforcement, as [Builder.build] refuses it.
+     * Allowed in every lifecycle state; it takes effect at the
+     * next handshake. Each call publishes the policy with a new `policyEpoch` (`RevoktEvent.policyEpoch`), one
+     * `@Volatile` pair that a handshake reads once at flow step 2, then recomputes [state]: `ready` (a policy that
+     * requires no dataset is ready at once), the data states, and the diagnostics of the new pair.
+     */
+    public var policy: RevoktPolicy
+        get() = policyNow
+        set(value) {
+            synchronized(setterLock) {
+                // The build() R check, under every enforcement (spec §4 `policy`, §10 item 1).
+                fallbackRefusal(config.pkixFallback, value)?.let { error(it) }
+                val enforcement = enforcementValue
+                configuration = checkValid(validatePair(value, enforcement), enforcement)
+                runtime.policyPair = PolicyPair(value, runtime.policyPair.epoch + 1)
+            }
+            publish()
+        }
+
+    /** The epoch of [policy] (spec §4 `policyEpoch`): 0 at `build()`, one more per policy setter call. */
+    internal val policyEpoch: Long get() = runtime.policyPair.epoch
+
+    /** The published policy, one read of the pair. */
+    private val policyNow: RevoktPolicy get() = runtime.policyPair.policy
+
+    /**
+     * The V diagnostics of [policy] under [enforcement] (spec §4 `validate`): in `STARTED` with the state the instance
+     * holds now, which `NO_DATA_AT_FLIP` reads.
+     */
+    private fun validatePair(
+        policy: RevoktPolicy,
+        enforcement: Enforcement,
+    ): List<PolicyDiagnostic> {
+        val started =
+            if (lifecycle == RevoktLifecycle.STARTED) {
+                runtime.state(RevoktLifecycle.STARTED, enforcement, emptyList(), null, lastNowMillis)
+            } else {
+                null
+            }
+        return validateConfiguration(config, policy, enforcement, started)
+    }
+
     /** The epoch of [shadowPolicy] (spec §4 `shadowPolicyEpoch`): 0 at `build()`, one more per setter call. */
     internal val shadowPolicyEpoch: Long get() = shadow.epoch
 
@@ -276,7 +355,7 @@ public class Revokt private constructor(
     internal val lifecycleNow: RevoktLifecycle get() = lifecycle
 
     /** The enforcement a handshake reads, once (spec §4: it drives step 0, step 4 and `RevoktEvent.enforced`). */
-    internal val enforcementNow: Enforcement get() = config.enforcement
+    internal val enforcementNow: Enforcement get() = enforcementValue
 
     /**
      * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
@@ -389,9 +468,16 @@ public class Revokt private constructor(
             // Once the loader runs it owns the store: only close(), after stopping the loader, releases it (spec §5.1).
             var loaderOwnsStore = false
             try {
-                // An ERROR throws, as validateOrThrow does; the WARNINGs are copied in for state before the loader can
-                // publish (spec §4).
-                configuration = checkValid(validate(config.enforcement), config.enforcement)
+                // The published pair, read and validated under the setters' lock: an ERROR throws, as validateOrThrow
+                // does; the WARNINGs are copied in for state before the loader can publish (spec §4).
+                val soleSeed =
+                    synchronized(setterLock) {
+                        val enforcement = enforcementValue
+                        val policy = policyNow
+                        configuration =
+                            checkValid(validateConfiguration(config, policy, enforcement, null), enforcement)
+                        soleSeed(enforcement, policy)
+                    }
                 // The trust manager read before start() gets its snapshot first, before the registry and the store
                 // lock: one it cannot get throws here, holding nothing (spec §5.1 "Anchor snapshot"). Without one, a
                 // default trust store that yields none leaves the evaluator without an index (§11's 0.2 row).
@@ -404,7 +490,7 @@ public class Revokt private constructor(
                     }
                 // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
                 runtime.openStore()
-                val loadSeed = runtime.startSeed(soleSeed(), nowMillis())
+                val loadSeed = runtime.startSeed(soleSeed, nowMillis())
                 // A trust manager first read during the steps above (consumer code on this thread) saw CREATED and
                 // has no snapshot: it gets one before the flip, or start() throws (spec §5.1 lifecycle).
                 val manager = defaultTrustManager
@@ -566,11 +652,12 @@ public class Revokt private constructor(
     }
 
     /**
-     * The V diagnostics of spec §4 for [enforcement]: the configuration's, then the policy's, then the I/O
-     * dispatcher's. An `ERROR` is possible only under [Enforcement.ENFORCE]; under [Enforcement.OFF] every diagnostic is a
-     * `WARNING`. Tests and consumers match on the code, never on the message.
+     * The V diagnostics of spec §4 for [enforcement] and the current [policy]: the configuration's, then, in `STARTED`,
+     * `NO_DATA_AT_FLIP`, then the policy's, then the I/O dispatcher's. An `ERROR` is possible only under
+     * [Enforcement.ENFORCE]; under [Enforcement.OFF] every diagnostic is a `WARNING`. Tests and consumers match on the
+     * code, never on the message.
      */
-    public fun validate(enforcement: Enforcement): List<PolicyDiagnostic> = validateConfiguration(config, enforcement)
+    public fun validate(enforcement: Enforcement): List<PolicyDiagnostic> = validatePair(policyNow, enforcement)
 
     /**
      * [validate], throwing [IllegalStateException] when any diagnostic is an `ERROR`, with every `ERROR` in the message;
@@ -594,17 +681,16 @@ public class Revokt private constructor(
     }
 
     /**
-     * Publishes [state] (spec §4) from what the runtime and this instance hold now; nothing in `CREATED`, whose state is
-     * the initial one. The ages and the time-based conditions are at the last clock reading ([lastNowMillis], the
+     * Publishes [state] (spec §4) from what the runtime and this instance hold now, the published (enforcement, policy)
+     * pair included; in `CREATED` only a setter calls it. The ages and the time-based conditions are at the last clock reading ([lastNowMillis], the
      * step's own: a publish reads no clock of its own). Never under the start lock: [update] recomputes until no other
      * publish raced it, so a state computed earlier never replaces a later one, and a collector that runs inline holds
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
     private fun publish() {
-        if (lifecycle == RevoktLifecycle.CREATED) return
         try {
             published.update {
-                runtime.state(lifecycle, config.enforcement, configuration, nextSyncAtMillis, lastNowMillis)
+                runtime.state(lifecycle, enforcementValue, configuration, nextSyncAtMillis, lastNowMillis)
             }
             // The listeners get the value the flow holds now: a later publish that raced this one stays last.
             runtime.listeners.publishState { published.value }
@@ -633,12 +719,15 @@ public class Revokt private constructor(
     }
 
     /**
-     * The sole-seed `ENFORCE` configuration (spec §4 S bullet): `ENFORCE`, `NO_DATA` rejecting, and a seed, which in 0.2
-     * is always the only local data source (the store is in memory, fresh at every build).
+     * The sole-seed `ENFORCE` configuration (spec §4 S bullet) for the pair [start] read: `ENFORCE`, `NO_DATA` rejecting,
+     * and a seed, which in 0.2 is always the only local data source (the store is in memory, fresh at every build).
      */
-    private fun soleSeed(): Boolean =
-        config.enforcement == Enforcement.ENFORCE &&
-            config.policy.outcome(Rule.NO_DATA) == Outcome.REJECT &&
+    private fun soleSeed(
+        enforcement: Enforcement,
+        policy: RevoktPolicy,
+    ): Boolean =
+        enforcement == Enforcement.ENFORCE &&
+            policy.outcome(Rule.NO_DATA) == Outcome.REJECT &&
             config.seed != null
 
     /** [start]'s wait for the start task: up to `awaitData` from the flip, measured on the configured time source. */
@@ -967,7 +1056,7 @@ public class Revokt private constructor(
             .also { lastNowMillis = it }
 
     override fun toString(): String =
-        "Revokt(channel=${config.channel}, enforcement=${config.enforcement}, engine=${config.engineName})"
+        "Revokt(channel=${config.channel}, enforcement=$enforcementValue, engine=${config.engineName})"
 
     public companion object {
         /** A builder with every default of spec §4. */

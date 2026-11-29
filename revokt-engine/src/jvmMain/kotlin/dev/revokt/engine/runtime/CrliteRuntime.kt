@@ -36,6 +36,7 @@ import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.policy.seedPastRejectThreshold
 import dev.revokt.engine.policy.startDiagnostics
 import dev.revokt.engine.seed.SeedLoad
@@ -96,13 +97,25 @@ public class CrliteRuntime internal constructor(
     private val fetchingSource: Boolean,
     private val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
-    private val policy: RevoktPolicy,
+    policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,
     private val storage: StorageBackend,
     private val logger: RevoktLogger,
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
 ) {
+    /**
+     * The (policy, policyEpoch) pair (spec §4 `policy`, §5.1 flow step 2): one `@Volatile` reference, the built policy at
+     * epoch 0, then one pair per policy setter call, which the binding publishes under its setter lock. A handshake
+     * reads it once and threads it through the evaluation and its event; [state] and the S diagnostics read the pair
+     * published when they run.
+     */
+    @Volatile
+    public var policyPair: PolicyPair<RevoktPolicy> = PolicyPair(policy, 0)
+
+    /** The published pair's policy, read once by each caller. */
+    private val policy: RevoktPolicy get() = policyPair.policy
+
     /** What the store's layout reads and writes: [storage] until [openStore] falls back to a fresh in-memory store. */
     private val active = ActiveStorage(storage)
 
@@ -775,10 +788,14 @@ public class CrliteRuntime internal constructor(
 
     /**
      * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order: `SEED_PAST_REJECT_THRESHOLD` when it was
-     * decided ([seedPast]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`. Reads no clock.
+     * decided ([seedPast]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR` under the published
+     * policy, so a policy setter call changes them at the next publish. Reads no clock.
      */
-    public fun diagnostics(): List<PolicyDiagnostic> =
-        seedPast + startDiagnostics(policy.form, probe, seedTimestampMillis = null, nowMillis = 0)
+    public fun diagnostics(): List<PolicyDiagnostic> = diagnostics(policy.form)
+
+    /** [diagnostics] under [form], the policy of the caller's one read of the pair. */
+    private fun diagnostics(form: PolicyForm): List<PolicyDiagnostic> =
+        seedPast + startDiagnostics(form, probe, seedTimestampMillis = null, nowMillis = 0)
 
     /**
      * The `RevoktState` to publish (spec §4 `revokt.state`), from what this runtime holds and the binding's [lifecycle],
@@ -797,6 +814,8 @@ public class CrliteRuntime internal constructor(
     ): RevoktState {
         val current = snapshot.snapshot
         val started = lifecycle == RevoktLifecycle.STARTED
+        // One read of the pair: readiness, the data states, the failing source and the S diagnostics agree.
+        val policy = policy
         val form = policy.form
         val sync = lastSync
         val record = updaterRecord.takeIf { polls }
@@ -825,7 +844,7 @@ public class CrliteRuntime internal constructor(
             .lastSync(sync)
             .nextSyncAtMillis(nextSyncAtMillis.takeIf { started })
             .warnings(warnings)
-            .diagnostics(if (started) configuration + diagnostics() else emptyList())
+            .diagnostics(if (started) configuration + diagnostics(form) else emptyList())
             .build()
     }
 
@@ -869,6 +888,7 @@ public class CrliteRuntime internal constructor(
             listeners,
             clock,
             shadow,
+            { policyPair },
         )
 
     /**

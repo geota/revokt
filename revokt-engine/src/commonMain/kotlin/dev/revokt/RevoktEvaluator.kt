@@ -82,7 +82,8 @@ internal class RevoktEvaluator(
      * platform accepted the chain. [certificates] are the presented chain (leaf first), which `decide` reads inside
      * the catch boundary (spec §5.5, §5.3): a throw reading the leaf is the verdict's `ENGINE_ERROR`, one reading an
      * issuer drops that candidate, and neither escapes. [host] is the host as the overload found it, normalised here, once, to
-     * host'. The generation and the policy are read once each, as in [evaluate], and the time is one read of the clock.
+     * host'. The generation is read once, as in [evaluate], the policy is [form], the caller's one read of its policy pair
+     * (by default one read of the policy supplier), and the time is one read of the clock.
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
      * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
      * With [shadow] the result keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`).
@@ -91,9 +92,10 @@ internal class RevoktEvaluator(
         certificates: PresentedCertificates,
         host: String?,
         indexed: IndexedSnapshot,
+        form: PolicyForm = policy(),
         shadow: Boolean = false,
     ): Evaluated {
-        val input = EvaluationInput(certificates, normalisedHost(host), generation(), policy())
+        val input = EvaluationInput(certificates, normalisedHost(host), generation(), form)
         return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null, keepAnswers = shadow)
     }
 
