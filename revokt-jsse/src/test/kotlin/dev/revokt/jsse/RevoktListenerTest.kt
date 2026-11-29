@@ -270,15 +270,19 @@ class RevoktListenerTest {
     fun `onStateChanged sees STARTED, then CLOSED`() {
         val revokt = refusing()
         revokt.start()
+        val started = CountDownLatch(1)
         val closed = CountDownLatch(1)
         val listener =
             object : Recording() {
                 override fun onStateChanged(state: RevoktState) {
                     super.onStateChanged(state)
+                    if (state.lifecycle == RevoktLifecycle.STARTED) started.countDown()
                     if (state.lifecycle == RevoktLifecycle.CLOSED) closed.countDown()
                 }
             }
         revokt.addListener(listener, thread())
+        // The registration's delivery first: a close() before it would conflate it away, as the StateFlow does.
+        started.awaitOrFail()
         revokt.close()
         closed.awaitOrFail()
         val states = listener.states.toList()
