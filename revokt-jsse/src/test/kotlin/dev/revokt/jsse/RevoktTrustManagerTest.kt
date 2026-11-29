@@ -5,6 +5,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
 import dev.revokt.Exemption
@@ -23,10 +24,14 @@ import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.UnevaluatedReason
 import dev.revokt.VerifyResult
+import dev.revokt.WarningCode
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.RecordingTrustManager
 import dev.revokt.jsse.fetch.TestPki
 import dev.revokt.jsse.hidden.hiddenDelegate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.math.BigInteger
@@ -250,6 +255,33 @@ class RevoktTrustManagerTest {
         off.start()
         assertNull(handshake(off.trustManager, port))
         assertEquals(1, off.unevaluated(UnevaluatedReason.OFF), "OFF returns after step 1")
+    }
+
+    @Test
+    fun `trust-manager invariants ENFORCE after the start task found the sole seed unreadable is NO_DATA_AT_FLIP`() {
+        // OBSERVE with DEFAULT (NO_DATA rejects, CRLITE required) over a seed the loader cannot load: start() succeeds.
+        val revokt =
+            builder(enforcement = Enforcement.OBSERVE, policy = RevoktPolicy.DEFAULT)
+                .seed(ScriptedSeed({ headerSeed() }).source)
+                .open()
+        revokt.start()
+        val state =
+            runBlocking { withTimeout(10_000) { revokt.state.first { s -> s.dataStates.values.none { it.pending } } } }
+        assertTrue(state.warnings.any { it.code == WarningCode.SEED_UNREADABLE }, "${state.warnings}")
+        val e = assertFailsWith<IllegalStateException> { revokt.enforcement = Enforcement.ENFORCE }
+        assertTrue(DiagnosticCode.NO_DATA_AT_FLIP.name in e.message.orEmpty(), e.message)
+        assertEquals(Enforcement.OBSERVE, revokt.enforcement, "enforcement unchanged")
+        assertEquals(Enforcement.OBSERVE, revokt.state.value.enforcement)
+        // The handshake still runs under OBSERVE: NO_DATA is a would-reject, never thrown.
+        revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
+        assertEquals(1, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(
+            0,
+            revokt
+                .status()
+                .rejects.values
+                .sum(),
+        )
     }
 
     @Test

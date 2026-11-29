@@ -60,4 +60,10 @@ public enum class DiagnosticCode {
 
     /** `start()`: a rule whose preset row flipped from `ALLOW` to `REJECT` in this minor rejects in the policy. */
     RULE_FLIPPED_THIS_MINOR,
+
+    /**
+     * In `STARTED` under `ENFORCE`, `NO_DATA` rejects and a required dataset has no generation, is not pending, and its
+     * local source was found unreadable: an `ERROR`, so the enforcement and policy setters refuse the change.
+     */
+    NO_DATA_AT_FLIP,
 }

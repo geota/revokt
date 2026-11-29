@@ -151,14 +151,16 @@ internal class EvaluatorRig(
 
     /**
      * The trust managers' [Handshakes] over this rig's evaluator, counting on [counters], emitting to [listeners] and
-     * reading the shadow policy pair from [shadow].
+     * reading the shadow policy pair from [shadow] and the policy pair from [policy] (by default the rig's policy at
+     * epoch 0).
      */
     fun handshakes(
         counters: StatusCounters,
         listeners: Listeners,
         shadow: () -> PolicyPair<RevoktPolicy?> = { PolicyPair(null, 0) },
+        policy: () -> PolicyPair<RevoktPolicy> = { PolicyPair(this.policy.also { policyReads++ }, 0) },
         clock: () -> Long = { NOW },
-    ): Handshakes = Handshakes(core, counters, listeners, clock, shadow)
+    ): Handshakes = Handshakes(core, counters, listeners, clock, shadow, policy)
 
     companion object {
         /** The snapshot of [anchors] with [id], and its index. */

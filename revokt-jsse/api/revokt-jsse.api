@@ -9,11 +9,15 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public final fun addListener (Ldev/revokt/RevoktListener;Ljava/util/concurrent/Executor;)V
 	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
 	public fun close ()V
+	public final fun getEnforcement ()Ldev/revokt/Enforcement;
 	public final fun getEvaluator ()Ldev/revokt/Evaluator;
+	public final fun getPolicy ()Ldev/revokt/RevoktPolicy;
 	public final fun getShadowPolicy ()Ldev/revokt/RevoktPolicy;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
 	public final fun removeListener (Ldev/revokt/RevoktListener;)V
+	public final fun setEnforcement (Ldev/revokt/Enforcement;)V
+	public final fun setPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final fun setShadowPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final fun start ()V
 	public final fun status ()Ldev/revokt/RevoktStatus;

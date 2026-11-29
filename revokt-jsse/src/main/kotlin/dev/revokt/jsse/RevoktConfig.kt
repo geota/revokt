@@ -17,6 +17,7 @@ import dev.revokt.PlatformTrust
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
+import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -149,14 +150,27 @@ private fun requireBuildable(builder: Revokt.Builder) {
     requireCap("maxJsonBytes", builder.maxJsonBytes, RevoktLimits.MAX_JSON_BYTES)
     requireCap("maxX5uBytes", builder.maxX5uBytes, RevoktLimits.MAX_X5U_BYTES)
     requireCap("maxChangesetRecords", builder.maxChangesetRecords.toLong(), RevoktLimits.MAX_CHANGESET_RECORDS.toLong())
-    require(builder.pkixFallback || builder.policy.outcome(Rule.NO_ISSUER) != Outcome.ALLOW) {
+    fallbackRefusal(builder.pkixFallback, builder.policy)?.let { throw IllegalArgumentException(it) }
+    // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.
+    (builder.http as? CheckedHttpFetcher)?.requireBuildable()
+}
+
+/**
+ * The R check that the PKIX fallback is load-bearing where `NO_ISSUER` allows (spec §4, §5.1 decision step 6, §10 item
+ * 1): its message when [policy] allows `NO_ISSUER` and [pkixFallback] is off, else null. `build()` throws it as
+ * [IllegalArgumentException], and the policy setter as [IllegalStateException].
+ */
+internal fun fallbackRefusal(
+    pkixFallback: Boolean,
+    policy: RevoktPolicy,
+): String? =
+    if (pkixFallback || policy.outcome(Rule.NO_ISSUER) != Outcome.ALLOW) {
+        null
+    } else {
         "pkixFallback(false) with a policy whose NO_ISSUER outcome is ALLOW: the PKIX fallback is load-bearing " +
             "there, so a chain the walker cannot build would pass unchecked; keep the fallback, or reject NO_ISSUER " +
             "(spec §4, §5.1)"
     }
-    // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.
-    (builder.http as? CheckedHttpFetcher)?.requireBuildable()
-}
 
 /**
  * A source URL (spec §4): `https` (any case) with a host, no userinfo, no query or fragment, and a port from 1 to

@@ -13,29 +13,36 @@ import dev.revokt.Outcome
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktState
+import dev.revokt.RevoktWarning
 import dev.revokt.Rule
 import dev.revokt.Severity
+import dev.revokt.WarningCode
 import dev.revokt.policyDiagnostic
 import dev.revokt.validatePolicy
 import kotlinx.coroutines.Dispatchers
 
 /**
- * `Revokt.validate(enforcement)` (spec §4): the configuration-dependent V diagnostics, in the order §4 lists them, then
- * the policy's own (revokt-engine's `validatePolicy`), then `IO_DISPATCHER_UNCONFINED`. A per-dataset code lists its
- * datasets in declaration order. Only `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, `FORMAT_UNSUPPORTED` and
- * `EVIDENCE_LOWERED_BELOW_PRESET` can be an `ERROR`, and only under `ENFORCE`, so under `OFF` and `OBSERVE` every one
- * is a `WARNING`.
+ * `Revokt.validate(enforcement)` (spec §4) for [policy], the published one or the one a setter would publish: the
+ * configuration-dependent V diagnostics, in the order §4 lists them, then `NO_DATA_AT_FLIP` from [started], the state
+ * of a `STARTED` instance (null outside `STARTED`, where it is never emitted), then the policy's own (revokt-engine's
+ * `validatePolicy`), then `IO_DISPATCHER_UNCONFINED`. A per-dataset code lists its datasets in declaration order. Only
+ * `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, `FORMAT_UNSUPPORTED`, `NO_DATA_AT_FLIP` and `EVIDENCE_LOWERED_BELOW_PRESET` can
+ * be an `ERROR`, and only under `ENFORCE`, so under `OFF` and `OBSERVE` every one is a `WARNING`.
  */
 internal fun validateConfiguration(
     config: RevoktConfig,
+    policy: RevoktPolicy,
     enforcement: Enforcement,
+    started: RevoktState?,
 ): List<PolicyDiagnostic> =
-    noDataRejectsWithoutLocalData(config, config.policy, enforcement) +
-        noRequiredDatasets(config, config.policy) +
+    noDataRejectsWithoutLocalData(config, policy, enforcement) +
+        noRequiredDatasets(config, policy) +
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
-        noFetchingSource(config, config.policy) +
-        validatePolicy(config.policy, enforcement) +
+        noFetchingSource(config, policy) +
+        noDataAtFlip(policy, enforcement, started) +
+        validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 
 /**
@@ -82,6 +89,43 @@ private fun noDataRejectsWithoutLocalData(
             )
         }
     }
+
+/**
+ * `NO_DATA_AT_FLIP` (spec §4, the one state-dependent V code): under `ENFORCE` in `STARTED` ([started]), with `NO_DATA`
+ * rejecting, an `ERROR` per required dataset that has no generation, is no longer pending, and whose local source the
+ * start task found unreadable (`SEED_UNREADABLE` for it, or `STORE_UNREADABLE`): every handshake would be rejected. While
+ * the dataset is pending the flip is accepted, since the start task may still install data.
+ */
+private fun noDataAtFlip(
+    policy: RevoktPolicy,
+    enforcement: Enforcement,
+    started: RevoktState?,
+): List<PolicyDiagnostic> {
+    if (started == null || enforcement != Enforcement.ENFORCE || policy.outcome(Rule.NO_DATA) != Outcome.REJECT) {
+        return emptyList()
+    }
+    return requiredDatasets(policy)
+        .filter { dataset ->
+            val data = started.dataStates[dataset]
+            data != null &&
+                data.generationId == null &&
+                !data.pending &&
+                started.warnings.any { it.unreadableSourceOf(dataset) }
+        }.map { dataset ->
+            diagnostic(
+                DiagnosticCode.NO_DATA_AT_FLIP,
+                Severity.ERROR,
+                dataset,
+                "NO_DATA rejects and required dataset $dataset has no data: the start task found its local source " +
+                    "unreadable, so every handshake would be rejected; fix the seed or the store and restart, allow " +
+                    "NO_DATA, or stay in OBSERVE",
+            )
+        }
+}
+
+/** Whether this warning is the start task's finding that [dataset]'s local source is unreadable. */
+private fun RevoktWarning.unreadableSourceOf(dataset: Dataset): Boolean =
+    (code == WarningCode.SEED_UNREADABLE && this.dataset == dataset) || code == WarningCode.STORE_UNREADABLE
 
 /** A CRLite source without `CRLITE` among the required datasets: a loss of data would be silent. */
 private fun noRequiredDatasets(

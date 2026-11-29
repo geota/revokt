@@ -180,8 +180,10 @@ public class RevoktTrustManager internal constructor(
         gate.inFlight.incrementAndGet()
         try {
             val lifecycle = owner.lifecycleNow
-            // One read, which drives step 4 and RevoktEvent.enforced.
-            val enforcement = if (lifecycle == RevoktLifecycle.STARTED) owner.enforcementNow else null
+            // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforced and the
+            // evaluation (spec §4).
+            val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
+            val enforcement = settings?.enforcement
             val skipped =
                 when {
                     lifecycle == RevoktLifecycle.CREATED -> UnevaluatedReason.NOT_STARTED
@@ -194,23 +196,24 @@ public class RevoktTrustManager internal constructor(
             ) {
                 owner.counters.unevaluated(skipped)
             } else {
-                evaluate(chain, host, checkNotNull(enforcement))
+                evaluate(chain, host, checkNotNull(settings))
             }
         } finally {
             gate.inFlight.decrementAndGet()
         }
     }
 
-    /** Flow steps 2 to 4 in `STARTED` under [enforcement], `ENFORCE` or `OBSERVE`. */
+    /** Flow steps 2 to 4 in `STARTED` under [settings]' enforcement, `ENFORCE` or `OBSERVE`, and its policy pair. */
     private fun evaluate(
         chain: Array<out X509Certificate>?,
         host: String?,
-        enforcement: Enforcement,
+        settings: Settings,
     ) {
+        val enforcement = settings.enforcement
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
-        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement)
+        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
