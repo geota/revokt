@@ -4,8 +4,12 @@ package dev.revokt.consumer;
 
 import dev.revokt.Outcome;
 import dev.revokt.RevoktLimits;
+import dev.revokt.RevoktListener;
 
-/** A Java caller sees the limits as static fields and the closed enums as plain enums (spec §4 public type rule). */
+/**
+ * A Java caller sees the limits as static fields and the closed enums as plain enums (spec §4 public type rule), and
+ * implements {@code RevoktListener} with only {@code onVerdict}, as a lambda (§9 Java compile row).
+ */
 public final class JavaConsumer {
     private JavaConsumer() {}
 
@@ -16,6 +20,8 @@ public final class JavaConsumer {
         if (Outcome.valueOf("REJECT") != Outcome.REJECT) {
             throw new IllegalStateException("Outcome is not a plain enum from Java");
         }
+        // onStateChanged has a default body, so the listener is a functional interface from Java.
+        RevoktListener listener = event -> { };
         System.out.println("java-consumer: ok");
     }
 }

@@ -329,7 +329,7 @@ var revokt.shadowPolicy: RevoktPolicy?                  // builder shadowPolicy(
 fun revokt.validate(enforcement: Enforcement): List<PolicyDiagnostic>   // the setter throws iff any ERROR; validateOrThrow(enforcement) for Java, IllegalStateException iff any ERROR; the configuration's codes first, in the order the V bullets below list them, then the policy's own, then IO_DISPATCHER_UNCONFINED (`RevoktValidateTest`)
 fun revokt.status(): RevoktStatus                       // cheap snapshot; counters monotonic since build() for unevaluated, since start() for every other
 val revokt.state: StateFlow<RevoktState>                // slow-changing fields only; Java: RevoktListener.onStateChanged. CREATED until start(); published by start() once its lock is released, by the loader once the start task's store step has installed or served what it could (before the first sync's fetches) and at each sync's end (before the sync() calls that joined it complete, so a caller reads its result on state), and by close() once it is done; a start task that ends within awaitData has published its final state when start() returns; a publish reads no clock of its own, its ages and time-based conditions are at the step's clock reading (`RevoktStateTest`, `CrliteRuntimeStateTest`)
-fun addListener(listener: RevoktListener, executor: Executor); fun removeListener(listener: RevoktListener)
+fun addListener(listener: RevoktListener, executor: Executor); fun removeListener(listener: RevoktListener)   // a listener already registered (the same instance, ===) makes addListener a no-op, so nothing is delivered or counted twice, and one removeListener removes it (`RevoktListenerTest`)
 val revokt.trustManager: RevoktTrustManager               // the single memoised instance over platformTrust.defaultDelegate(); the delegate is captured at build(), the RevoktTrustManager is created on the first read of this property or the first null-delegate wiring (lazily, under the factory lock; in STARTED with its snapshot), so a seed-only configuration over an empty default trust store starts (fixture (h)) and throws only once something asks for the instance; created in `STARTED`, it takes the snapshot `start()` built over that delegate when there is one, so it and `Evaluator.evaluate` walk against one snapshot
 fun revokt.trustManager(delegate: X509TrustManager): RevoktTrustManager   // RevoktTrustManager is a final class extending X509ExtendedTrustManager. In STARTED builds the anchor snapshot synchronously inside the factory lock (§5.1 "Anchor snapshot"); a plain delegate (JVM) → IllegalArgumentException; a throwing getAcceptedIssuers() or an empty anchor set → IllegalStateException; nothing registered in either case
 val revokt.evaluator: Evaluator; fun Revokt.Builder.pkixFallback(enabled: Boolean): Builder   // default true; Evaluator.evaluate walks against revokt.trustManager's anchor snapshot (created lazily as above; one @Volatile read at entry, its id reported as anchorSnapshotId) and shares no path or verdict cache; outside STARTED it throws IllegalStateException (there is no step 1 to fall back to)
@@ -661,7 +661,7 @@ checkServerTrusted(chain, authType, socket|engine|host|none)
      walk = pathCache[pathKey] ?: decide(chain, index).also { cache unless decide threw or step 6's build threw }               // decide = decision steps 1–6 only (the path result; no CRLite query, so the path cache is valid across installs)
   3. verdict = evaluate(walk, gen, policy)                                                            // decision steps 7–8; the enforced catch boundary closes here: the verdict is final before any event work
   3a. shadowVerdict = evaluate(walk, gen, shadowPolicy) under its own boundary (the §5.5 catch rule) when set, skipped (null) when verdict carries EngineError(BOUNDARY)   // after the enforced boundary closed: a throw yields a shadow Verdict carrying Finding.EngineError(BOUNDARY) and never touches `verdict`; verdictCache.put(verdict, shadowVerdict) unless `verdict` is ENGINE_ERROR or step 6's build threw (a throw's outcome is cached nowhere), with shadowVerdict stored as null when it is a shadow-only ENGINE_ERROR (never cached, counted once on this miss); counters (`rejects`/`wouldRejects`/`fired`/`exempted`, per-dataset and per-reason maps from `verdict`; `shadowWouldRejects` from `shadowVerdict`) are applied by `apply()` here, after 3a, never inside `evaluate`. Runs on every trust-manager path and in `Revokt.evaluate` (which shares the registry caches); `Evaluator.evaluate` evaluates the enforced policy only, `shadowVerdict` null
-  3b. emit event (verdict-cache misses only): each listener's drain submission (executor.execute) runs under its own try/catch; a throw (RejectedExecutionException after shutdown, or any Throwable other than a VirtualMachineError except StackOverflowError, as §5.5) counts listenerFailures, removes that listener and clears its cursor; the ring entry is untouched, so droppedEvents/droppedRejectedEvents are unaffected; nothing here changes the verdict or step 4
+  3b. emit event (verdict-cache misses only), all of it (the chain hash, the leaf serial, the clock read, the enqueue) under one catch, so a non-fatal throw counts listenerFailures and never reaches step 4 (`RevoktListenerTest`); each listener's drain submission (executor.execute) runs under its own try/catch; a throw (RejectedExecutionException after shutdown, or any Throwable other than a VirtualMachineError except StackOverflowError, as §5.5) counts listenerFailures, removes that listener and clears its cursor; the ring entry is untouched, so droppedEvents/droppedRejectedEvents are unaffected; nothing here changes the verdict or step 4
   4. if enforcement == ENFORCE && verdict is Rejected throw RevoktCertificateException(verdict)
 ```
 
@@ -1022,10 +1022,11 @@ the loader never lengthens it; step 0 does not run under `OFF`, and `OBSERVE` wa
 `CertificateException("interrupted")` with no verdict (`ReadinessTest`). The public `awaitReady()` and `readyFuture()`
 wait for `RevoktState.ready`, with no deadline (§4).
 
-**Listeners** are dispatched off the handshake thread, on each listener's executor (`RevoktListenerTest`). Events carry monotonic sequence
+**Listeners** are dispatched off the handshake thread, on each listener's executor, whose `execute` must hand the task
+off without blocking: a direct executor runs listener code on the handshake thread (`RevoktListenerTest`). Events carry monotonic sequence
 numbers and pass through one sequence-indexed ring of `EVENT_RING_CAPACITY`. The ring and the side queue below hold,
 count toward their capacity and evict only the entries some cursor has not passed: an entry every cursor has passed is
-released, so a drop counts only an event some listener had not read. An event whose verdict is `Rejected` or
+released, so a drop counts only an event no drain had copied (`RevoktListenerTest`). An event whose verdict is `Rejected` or
 carries `Finding.Exempted` has `Rejected` priority, so exempted evidence never leaves the audit stream under load; any
 other event is `Accepted`. Into a full ring an `Accepted` event evicts the oldest `Accepted` one, itself when the ring
 holds none, and a `Rejected`-priority event evicts the oldest `Accepted` one, each eviction counting `droppedEvents`;
@@ -1037,11 +1038,13 @@ its own cursor, set to the current tail by `addListener`, so it sees only events
 its own `drainScheduled` flag; `removeListener` clears its cursor, and a running drain stops at its next event. On
 enqueue the handshake thread CASes each listener's flag and submits one drain task to that listener's executor (a
 throwing `execute` removes the listener, flow step 3b). The task copies the pending slice (every event with
-`sequence > cursor` still in the ring or the side queue, in sequence order) under the ring lock and delivers it
-outside the lock, each `onVerdict` under its own try/catch: a throw, caught as flow step 3b catches, counts
-`listenerFailures` and the drain continues, so a cursor never stalls. It then advances the cursor, clears the flag,
-re-checks `tail > cursor` and, if so, CASes the flag again and loops, so no wake-up is lost (fixture (h) "an enqueue
-racing a drain's flag clear"; `RevoktListenerTest`).
+`sequence > cursor` still in the ring or the side queue, in sequence order) under the ring lock and advances the
+cursor past it, which releases the slice's room, then delivers it outside the lock, each `onVerdict` under its own
+try/catch: a throw, caught as flow step 3b catches, counts `listenerFailures` and the drain continues, so a cursor
+never stalls. It then clears the flag, re-checks for a `tail > cursor` or a state published meanwhile and, if so,
+CASes the flag again and loops, so no wake-up is lost (fixture (h) "an enqueue racing a drain's flag clear";
+`RevoktListenerTest`). A fatal error from a listener call propagates, and the next drain delivers the rest of that
+slice first, from the event whose call threw: delivery is at least once after a fatal error (`RevoktListenerTest`).
 
 **Trust managers per delegate** and **Caches** are in [trust-managers.md](trust-managers.md), which this section
 points to; a reference in this file to either name means that file.

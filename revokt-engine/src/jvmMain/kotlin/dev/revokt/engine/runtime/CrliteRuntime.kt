@@ -179,6 +179,9 @@ public class CrliteRuntime internal constructor(
      */
     public val counters: StatusCounters = StatusCounters()
 
+    /** The listeners and their event ring (spec §5.1 "Listeners"): the trust managers emit to it, on [counters]. */
+    public val listeners: Listeners = Listeners(counters)
+
     /**
      * The store failures the last run of the start task's store step counted, each once (spec §5.1, §6.5); each run
      * also adds them to [counters].
@@ -839,9 +842,10 @@ public class CrliteRuntime internal constructor(
     ): Evaluator = evaluators(lifecycle, anchors, fallback, clock).evaluator
 
     /**
-     * [evaluator] and the trust managers' [Handshakes] (spec §5.1 flow steps 2 and 3) over one engine, one set of walk
+     * [evaluator] and the trust managers' [Handshakes] (spec §5.1 flow steps 2 to 3b) over one engine, one set of walk
      * inputs and one cross-call memo, which `CROSS_CALL_MEMO_ENTRIES` sizes per `Revokt` (§5.1 limits). A handshake
-     * reads the generation reference and the policy once each, as an evaluation does.
+     * reads the generation reference and the policy once each, as an evaluation does, then counts on [counters] and
+     * emits to [listeners]; the evaluator does neither (B32).
      */
     public fun evaluators(
         lifecycle: () -> RevoktLifecycle,
@@ -860,6 +864,9 @@ public class CrliteRuntime internal constructor(
                 clock = clock,
                 logger = logger,
             ),
+            counters,
+            listeners,
+            clock,
         )
 
     /**

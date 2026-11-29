@@ -30,11 +30,13 @@ import java.util.concurrent.atomic.LongAdder
  * - [unevaluated] counts a handshake that returned after flow step 1 without reaching step 2; monotonic since
  *   `build()`, and the one group [freeze] leaves live.
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
+ * - [droppedEvent], [droppedRejectedEvent] and [listenerFailure] count the listener ring's drops and the listeners'
+ *   throws ([Listeners], spec §5.1 "Listeners" and flow step 3b).
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
  *
- * The counters whose producers come in later issues (`shadowWouldRejects`, `verdictCacheHits`, the readiness counters,
- * `pendingAllows` and the listener counters) are declared on [RevoktStatus] and stay 0 here until then.
+ * The counters whose producers come in later issues (`shadowWouldRejects`, `verdictCacheHits`, the readiness counters
+ * and `pendingAllows`) are declared on [RevoktStatus] and stay 0 here until then.
  */
 @RevoktInternalApi
 public class StatusCounters internal constructor() {
@@ -52,6 +54,9 @@ public class StatusCounters internal constructor() {
     private val candidatesDropped = LongAdder()
     private val storeFailures = AtomicLong()
     private val unevaluated = AtomicLongArray(UNEVALUATED.size)
+    private val droppedEvents = LongAdder()
+    private val droppedRejectedEvents = LongAdder()
+    private val listenerFailures = LongAdder()
 
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
     private val frozen = AtomicReference<RevoktStatus?>(null)
@@ -115,6 +120,21 @@ public class StatusCounters internal constructor() {
         if (count > 0) storeFailures.addAndGet(count.toLong())
     }
 
+    /** An `Accepted`-priority event the full listener ring dropped (spec §5.1 "Listeners"). */
+    internal fun droppedEvent() {
+        droppedEvents.increment()
+    }
+
+    /** A `Rejected`-priority event the full side queue dropped (spec §5.1 "Listeners"). */
+    internal fun droppedRejectedEvent() {
+        droppedRejectedEvents.increment()
+    }
+
+    /** A listener's throw, or its executor's (spec §5.1 flow step 3b and "Listeners"). */
+    internal fun listenerFailure() {
+        listenerFailures.increment()
+    }
+
     /** The store faults counted so far. */
     internal val storeFailureCount: Long get() = storeFailures.get()
 
@@ -149,6 +169,9 @@ public class StatusCounters internal constructor() {
             b.verifierErrors = verifierErrors.sum()
             b.candidatesDropped = candidatesDropped.sum()
             b.storeFailures = storeFailures.get()
+            b.droppedEvents = droppedEvents.sum()
+            b.droppedRejectedEvents = droppedRejectedEvents.sum()
+            b.listenerFailures = listenerFailures.sum()
         }
 
     private companion object {

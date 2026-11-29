@@ -18,6 +18,7 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
+import dev.revokt.RevoktListener
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktLoggers
 import dev.revokt.RevoktPolicy
@@ -147,10 +148,35 @@ public class Revokt private constructor(
      * [start] once its lock is released, by the loader once the start task's store step has installed or served what it
      * could and at the end of each sync (before the `sync()` calls that joined it complete), and by [close] once it is
      * done. Never published under the start lock; a collector resumes on its own dispatcher, and one that runs inline
-     * (`Dispatchers.Unconfined`) runs on the publishing thread, which may be the loader. The Java alternative,
-     * `RevoktListener.onStateChanged`, comes with the listeners.
+     * (`Dispatchers.Unconfined`) runs on the publishing thread, which may be the loader. The Java alternative is
+     * [RevoktListener.onStateChanged] ([addListener]), delivered the same way.
      */
     public val state: StateFlow<RevoktState> = published.asStateFlow()
+
+    /**
+     * Registers [listener] (spec §4 `addListener`, §5.1 "Listeners"), allowed in every lifecycle state. Its calls run on
+     * [executor], whose `execute` the handshake thread calls: it must hand the task off and not block, since a direct
+     * executor or `CallerRunsPolicy` runs listener code on the handshake thread. The calls are
+     * [RevoktListener.onVerdict] for each verdict a trust manager computes under `ENFORCE` or `OBSERVE` after this call,
+     * in sequence order, and [RevoktListener.onStateChanged] with the current [state], then each later one, conflated
+     * and distinct. A listener that falls behind misses the events the ring of
+     * `EVENT_RING_CAPACITY` dropped before it read them (`status().droppedEvents`; `Rejected` and exempted ones overflow
+     * to a side queue first, `droppedRejectedEvents`) and sees a sequence jump. A throw from either method counts
+     * `status().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
+     * and removes the listener. A second call with a listener already registered (the same instance) does nothing, so
+     * no event is delivered or counted twice. [evaluator] emits nothing.
+     */
+    public fun addListener(
+        listener: RevoktListener,
+        executor: Executor,
+    ) {
+        runtime.listeners.add(listener, executor)
+    }
+
+    /** Removes [listener] (spec §4), if registered; a drain running on its executor stops at its next event. */
+    public fun removeListener(listener: RevoktListener) {
+        runtime.listeners.remove(listener)
+    }
 
     /** The thread running [close], and the latch it counts down when done, so a second [close] waits for the first. */
     @Volatile
@@ -169,6 +195,8 @@ public class Revokt private constructor(
     internal val handshakes: Handshakes
 
     init {
+        // The initial state, which a listener registered in CREATED gets first.
+        runtime.listeners.publishState { published.value }
         val both =
             runtime.evaluators({ lifecycle }, { indexed }, config.pathBuilder) {
                 config.clock.now().toEpochMilliseconds()
@@ -189,8 +217,9 @@ public class Revokt private constructor(
      * that returned after the platform call in `CREATED`, after [close] or under `OFF`. Every other counter is monotonic
      * since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per handshake that
      * reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
-     * the data path counted. [evaluator] counts nothing. `shadowWouldRejects`, `verdictCacheHits`, the readiness
-     * counters, `pendingAllows` and the listener counters stay 0 until the features that produce them.
+     * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
+     * nothing. `shadowWouldRejects`, `verdictCacheHits`, the readiness counters and `pendingAllows` stay 0 until the
+     * features that produce them.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
 
@@ -528,6 +557,8 @@ public class Revokt private constructor(
             published.update {
                 runtime.state(lifecycle, config.enforcement, configuration, nextSyncAtMillis, lastNowMillis)
             }
+            // The listeners get the value the flow holds now: a later publish that raced this one stays last.
+            runtime.listeners.publishState { published.value }
         } catch (e: VirtualMachineError) {
             throw e
         } catch (

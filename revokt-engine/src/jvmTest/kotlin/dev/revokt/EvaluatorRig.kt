@@ -9,6 +9,9 @@ import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.runtime.Listeners
+import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
@@ -144,6 +147,13 @@ internal class EvaluatorRig(
         val index = checkNotNull(indexed).also { anchorReads++ }
         return core.handshake(certificates, host, index).verdict.also { details[it] = last?.detail }
     }
+
+    /** The trust managers' [Handshakes] over this rig's evaluator, counting on [counters] and emitting to [listeners]. */
+    fun handshakes(
+        counters: StatusCounters,
+        listeners: Listeners,
+        clock: () -> Long = { NOW },
+    ): Handshakes = Handshakes(core, counters, listeners, clock)
 
     companion object {
         /** The snapshot of [anchors] with [id], and its index. */

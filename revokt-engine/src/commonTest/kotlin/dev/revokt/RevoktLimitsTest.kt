@@ -25,6 +25,8 @@ class RevoktLimitsTest {
         assertEquals(4L shl 20, RevoktLimits.MAX_JSON_BYTES)
         assertEquals(64L shl 10, RevoktLimits.MAX_X5U_BYTES)
         assertEquals(1_024, RevoktLimits.MAX_CHANGESET_RECORDS)
+        assertEquals(64, RevoktLimits.EVENT_RING_CAPACITY)
+        assertEquals(4_096, RevoktLimits.REJECTED_QUEUE_CAPACITY)
         assertEquals(24 * hour, RevoktLimits.MAX_BACKOFF)
         assertEquals(6 * hour, RevoktLimits.POLL_INTERVAL)
         assertEquals(36L * 60 * 1_000, RevoktLimits.POLL_JITTER)

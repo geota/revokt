@@ -851,3 +851,24 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   catalog's `okhttp` (4.12.1, the 4.12 patch of 2026-10-22 that blocks the compromised eMudhra intermediates) and the
   5.x one is `okhttp5` (5.5.1), which `testOkHttp5` runs inside `check`, so every `check (…)` job runs both. Neither
   upki nor Firefox uses OkHttp.
+- 2026-11-29 (lead, #360, PR #408): **`addListener` of a listener already registered is a no-op (B40).** A second
+  `addListener` with the same instance (compared by `===`), on any executor, leaves the first registration as it is,
+  and one `removeListener` removes it (§4 `addListener`, `RevoktListenerTest`), so no event is delivered twice and no
+  `listenerFailures` or drop is counted twice for one listener. Allowing duplicates, each its own registration as the
+  JDK's `java.beans.PropertyChangeSupport.addPropertyChangeListener` does (where `removePropertyChangeListener` removes
+  one), was declined for that double delivery and double counting. Neither upki nor Firefox has a comparable listener
+  API to follow: upki has no event stream (B33), and Firefox's CRLite telemetry and Remote Settings events are not a
+  per-instance listener registration revokt exposes.
+- 2026-11-29 (lead, #360, the independent review of PR #408): **the listener drain's room, its fatal path and step 3b's
+  catch (B41).** A drain advances its listener's cursor when it copies a slice, not after delivering it, so the
+  slice's ring and side-queue room is released at once and `droppedEvents` counts only an event no drain had copied;
+  advancing after delivery made an event that was then delivered count as dropped once the ring filled behind a slow
+  `onVerdict`. After a fatal error (§5.5) from a listener call, which propagates, the next drain delivers the rest of
+  that slice first, from the event whose call threw: at least once after a fatal error, accepted over losing the
+  rest. A fatal error from `execute` propagates only after the registration is removed and its flag cleared, so it
+  never leaves a listener that is registered but never drained. All of flow step 3b (the chain hash, the leaf serial,
+  the clock read, the enqueue) runs under one catch, so a consumer clock that throws counts `listenerFailures` and
+  the handshake returns or enforces as with no listener. The executor must hand the task off without blocking; a
+  direct executor runs listener code on the handshake thread. Neither reference has a bounded event ring or consumer
+  callbacks to compare: upki has no event stream (B33), and how Firefox's telemetry drops events was not checked
+  (#355 entry).

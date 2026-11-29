@@ -424,6 +424,23 @@ public final class dev/revokt/RevoktCertificateException : java/security/cert/Ce
 	public final fun getVerdict ()Ldev/revokt/Verdict$Rejected;
 }
 
+public final class dev/revokt/RevoktEvent {
+	public synthetic fun <init> (Ldev/revokt/RevoktEvent$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAtMillis ()J
+	public final fun getChainSha256 ()[B
+	public final fun getEnforced ()Z
+	public final fun getEnforcement ()Ldev/revokt/Enforcement;
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getLeafSerial ()[B
+	public final fun getPolicyEpoch ()J
+	public final fun getSequence ()J
+	public final fun getShadowVerdict ()Ldev/revokt/Verdict;
+	public final fun getVerdict ()Ldev/revokt/Verdict;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface annotation class dev/revokt/RevoktInternalApi : java/lang/annotation/Annotation {
 }
 
@@ -442,6 +459,15 @@ public final class dev/revokt/RevoktLimits {
 	public static final field MAX_FILTER_BYTES J
 	public static final field MAX_JSON_BYTES J
 	public static final field MAX_X5U_BYTES J
+}
+
+public abstract interface class dev/revokt/RevoktListener {
+	public fun onStateChanged (Ldev/revokt/RevoktState;)V
+	public abstract fun onVerdict (Ldev/revokt/RevoktEvent;)V
+}
+
+public final class dev/revokt/RevoktListener$DefaultImpls {
+	public static fun onStateChanged (Ldev/revokt/RevoktListener;Ldev/revokt/RevoktState;)V
 }
 
 public abstract interface class dev/revokt/RevoktLogger {

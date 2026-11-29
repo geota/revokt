@@ -74,10 +74,16 @@ public class RevoktStatus private constructor(
     /** The trust managers this instance holds. */
     public val trustManagerCount: Int = builder.trustManagerCount
 
-    /** Events dropped from the listener ring. */
+    /**
+     * `Accepted`-priority events the full listener ring dropped before every listener had read them (spec §5.1
+     * "Listeners"): the ring never drops a `Rejected`-priority one, it moves it to the side queue.
+     */
     public val droppedEvents: Long = builder.droppedEvents
 
-    /** `Rejected` events among [droppedEvents]. */
+    /**
+     * `Rejected`-priority events (a `Rejected` verdict, or one carrying `Finding.Exempted`) the full side queue dropped
+     * before every listener had read them; not counted in [droppedEvents].
+     */
     public val droppedRejectedEvents: Long = builder.droppedRejectedEvents
 
     /** Listener deliveries that threw, and listener submissions an executor refused. */
