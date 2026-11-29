@@ -19,24 +19,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * One `Revokt`'s listeners and the event ring between its handshakes and them (spec §4 `addListener`, §5.1
  * "Listeners" and flow step 3b). The handshake thread enqueues under one short lock, then, for each listener, CASes its
- * `drainScheduled` flag and submits one drain task to its executor; delivery happens on that executor, never on the
- * handshake thread.
+ * `drainScheduled` flag and submits one drain task to its executor; delivery happens on that executor, which must hand
+ * the task off: an executor that runs it inline (a direct executor, `CallerRunsPolicy`) or blocks in `execute` runs
+ * listener code on, or blocks, the handshake thread.
  *
- * - **Occupancy**: the ring and the side queue hold only events some listener's cursor has not passed; once every
- *   cursor passed an event it is released, so a drop counts only an event some listener had not read.
+ * - **Occupancy**: the ring and the side queue hold only events some listener's drain has not copied; a drain advances
+ *   its cursor past a slice when it copies it, so once every cursor passed an event it is released, and a drop counts
+ *   only an event no drain had taken.
  * - **Overflow**: an event is `Rejected`-priority when its verdict is `Rejected` or carries `Finding.Exempted`. Into a
  *   full ring an `Accepted` event evicts the oldest `Accepted` one, or is itself dropped when the ring holds none, and a
  *   `Rejected`-priority one evicts the oldest `Accepted` one, each drop counting `droppedEvents`; into a ring of
  *   `Rejected`-priority events only, a `Rejected`-priority one moves the ring's oldest to the side queue, whose own
  *   oldest is dropped when it is full (`droppedRejectedEvents`).
  * - **Drain**: a listener's cursor starts at the tail when it registers, so it sees only later events. Its task copies
- *   the pending slice under the lock, delivers it outside, each call under its own catch (`listenerFailures`), then
- *   advances the cursor, clears the flag and re-checks for events enqueued meanwhile, so no wake-up is lost.
+ *   the pending slice and advances the cursor past it under the lock, delivers it outside, each call under its own
+ *   catch (`listenerFailures`), then clears the flag and re-checks for events or a state that arrived meanwhile, so no
+ *   wake-up is lost. A fatal error from a call propagates, and the next drain delivers the rest of that slice first,
+ *   starting with the event whose call threw: at least once after a fatal error.
  * - **State**: [publishState] hands each listener the latest state, delivered by the same task before its events:
- *   conflated and distinct, as the `StateFlow` is, the current state included at registration.
+ *   conflated and distinct, as the `StateFlow` is, the current state included at registration. So a state can arrive
+ *   before events enqueued earlier.
  *
- * Nothing is enqueued, and no drop counted, while no listener is registered. A throwing `execute` counts
- * `listenerFailures` and removes that registration. `@RevoktInternalApi`: the JVM binding's plumbing.
+ * Nothing is enqueued, and no drop counted, while no listener is registered. A throwing `execute` removes that
+ * registration and counts `listenerFailures` (a fatal error propagates once it is removed). `@RevoktInternalApi`: the
+ * JVM binding's plumbing.
  */
 @RevoktInternalApi
 public class Listeners internal constructor(
@@ -171,9 +177,23 @@ public class Listeners internal constructor(
     }
 
     /**
+     * Runs [block], flow step 3b's work on the handshake thread, under one catch: a non-fatal throw counts
+     * `listenerFailures` and never reaches step 4; a fatal one propagates (spec §5.5).
+     */
+    internal fun guarded(block: () -> Unit) {
+        try {
+            block()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            failed(t)
+        }
+    }
+
+    /**
      * Submits [registration]'s drain unless one is already scheduled. A throwing `execute` (a shut-down executor's
-     * `RejectedExecutionException`, or any non-fatal throwable, spec §5.5) counts `listenerFailures` and removes the
-     * registration; a fatal error propagates.
+     * `RejectedExecutionException`, or any other throwable) removes the registration, then counts `listenerFailures`;
+     * a fatal error (spec §5.5) propagates once the registration is removed and its flag cleared.
      */
     private fun schedule(registration: Registration) {
         if (!registration.active || !registration.scheduled.compareAndSet(false, true)) return
@@ -182,12 +202,13 @@ public class Listeners internal constructor(
         } catch (
             @Suppress("TooGenericExceptionCaught") t: Throwable,
         ) {
-            failed(t)
             synchronized(lock) {
                 registration.active = false
                 registrations = registrations - registration
                 release()
             }
+            registration.scheduled.set(false)
+            failed(t)
         }
     }
 
@@ -207,32 +228,39 @@ public class Listeners internal constructor(
     }
 
     /**
-     * One pass: the latest state, then the pending slice; then the cursor advanced, the flag cleared and the re-check.
-     * Whether anything arrived after the slice was copied; false once the listener is removed.
+     * One pass: under the lock, the latest state taken and the slice copied (a fatal error's undelivered rest first),
+     * the cursor advanced past it and its room released; then the state and the slice delivered, the flag cleared and
+     * the re-check. Whether anything arrived after the slice was copied; false once the listener is removed.
      */
     private fun pass(registration: Registration): Boolean {
         val pendingState: RevoktState?
         val slice: List<RevoktEvent>
-        val copied: Long
         synchronized(lock) {
             if (!registration.active) return false
             pendingState = registration.pendingState
             registration.pendingState = null
-            copied = tail
-            slice = pending(registration.cursor)
-        }
-        if (pendingState != null && pendingState != registration.delivered) {
-            registration.delivered = pendingState
-            deliver { registration.listener.onStateChanged(pendingState) }
-        }
-        for (event in slice) {
-            if (!registration.active) return false
-            deliver { registration.listener.onVerdict(event) }
-        }
-        synchronized(lock) {
-            if (!registration.active) return false
-            registration.cursor = copied
+            slice = registration.carried + pending(registration.cursor)
+            registration.carried = emptyList()
+            registration.cursor = tail
             release()
+        }
+        var next = 0
+        try {
+            if (pendingState != null && pendingState != registration.delivered) {
+                registration.delivered = pendingState
+                deliver { registration.listener.onStateChanged(pendingState) }
+            }
+            while (next < slice.size) {
+                if (!registration.active) return false
+                deliver { registration.listener.onVerdict(slice[next]) }
+                next++
+            }
+        } catch (
+            // Only a fatal error gets here: the next drain delivers the rest, from the event whose call threw.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            synchronized(lock) { registration.carried = slice.subList(next, slice.size).toList() }
+            throw t
         }
         registration.scheduled.set(false)
         return synchronized(lock) {
@@ -283,8 +311,11 @@ public class Listeners internal constructor(
         val listener: RevoktListener,
         val executor: Executor,
     ) {
-        /** Guarded by the ring lock: the last sequence this listener's drain passed. */
+        /** Guarded by the ring lock: the last sequence this listener's drain copied. */
         var cursor = 0L
+
+        /** Guarded by the ring lock: the undelivered rest of a slice whose delivery a fatal error stopped. */
+        var carried: List<RevoktEvent> = emptyList()
 
         /** Guarded by the ring lock: the latest state not yet taken by a drain. */
         var pendingState: RevoktState? = null

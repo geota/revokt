@@ -439,6 +439,58 @@ class RevoktListenerTest {
         assertEquals(listOf(1L), listener.events.map { it.sequence })
     }
 
+    @Test
+    fun `a clock that throws in step 3b leaves the handshake as it is with no listener, under OBSERVE and ENFORCE`() {
+        for (enforcement in listOf(Enforcement.OBSERVE, Enforcement.ENFORCE)) {
+            // The handshake's outcome: the verdict it threw, or null when it returned.
+            fun outcome(listened: Boolean): Pair<Verdict?, Long> {
+                val broken =
+                    java.util.concurrent.atomic
+                        .AtomicBoolean(false)
+                val clock =
+                    object : java.time.Clock() {
+                        override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+
+                        override fun withZone(zone: java.time.ZoneId?): java.time.Clock = this
+
+                        override fun instant(): java.time.Instant {
+                            check(!broken.get()) { "consumer clock" }
+                            return java.time.Instant.now()
+                        }
+                    }
+                val revokt =
+                    bare()
+                        .enforcement(enforcement)
+                        .policy(rejecting)
+                        .signatureVerifier(refusingVerifier)
+                        .pkixFallback(false)
+                        .clock(clock)
+                        .also {
+                            it.platformTrust = TestTrust()
+                            it.revocationEngine(StubEngine())
+                        }.build()
+                        .also { opened += it }
+                revokt.start()
+                if (listened) revokt.addListener(Recording(), thread())
+                broken.set(true)
+                val thrown =
+                    try {
+                        revokt.check()
+                        null
+                    } catch (e: RevoktCertificateException) {
+                        e.verdict
+                    }
+                return thrown to revokt.status().listenerFailures
+            }
+            val (alone, aloneFailures) = outcome(listened = false)
+            val (listened, failures) = outcome(listened = true)
+            assertEquals(alone, listened, "$enforcement: the same step-4 outcome with a listener")
+            assertEquals(enforcement == Enforcement.ENFORCE, listened != null, "$enforcement")
+            assertEquals(0, aloneFailures)
+            assertEquals(1, failures, "$enforcement: the step-3b throw is counted")
+        }
+    }
+
     /** spec §5.1 flow step 2: SHA-256 over `u32be(length) ‖ DER` of each certificate in order. */
     private fun chainHash(certificates: Array<X509Certificate>): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")

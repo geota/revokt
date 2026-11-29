@@ -57,27 +57,36 @@ public class Handshakes internal constructor(
         val verdict = evaluated.verdict
         // Flow step 3a: after the verdict is final, never inside the evaluation.
         counters.apply(Evaluation(verdict, evaluated.decision?.detail), enforcement)
-        // Flow step 3b: an event only while a listener is registered, so an unobserved handshake hashes nothing.
-        if (listeners.active) {
-            val chainSha256 = certificates.chainSha256()
-            val leafSerial = certificates.leafSerial()
-            val hostPrime = normalisedHost(host)
-            val atMillis = clock()
-            listeners.emit { sequence ->
-                RevoktEvent
-                    .Builder()
-                    .sequence(sequence)
-                    .atMillis(atMillis)
-                    .policyEpoch(POLICY_EPOCH)
-                    .host(hostPrime)
-                    .chainSha256(chainSha256)
-                    .leafSerial(leafSerial)
-                    .verdict(verdict)
-                    .enforcement(enforcement)
-                    .build()
-            }
-        }
+        // Flow step 3b: an event only while a listener is registered, so an unobserved handshake hashes nothing. All of
+        // it under one catch: a throw here (a consumer clock's included) counts listenerFailures and never reaches step 4.
+        if (listeners.active) listeners.guarded { emit(certificates, host, verdict, enforcement) }
         return verdict
+    }
+
+    /** Flow step 3b's event for [verdict], enqueued on [listeners]. */
+    private fun emit(
+        certificates: PlatformCertificates,
+        host: String?,
+        verdict: Verdict,
+        enforcement: Enforcement,
+    ) {
+        val chainSha256 = certificates.chainSha256()
+        val leafSerial = certificates.leafSerial()
+        val hostPrime = normalisedHost(host)
+        val atMillis = clock()
+        listeners.emit { sequence ->
+            RevoktEvent
+                .Builder()
+                .sequence(sequence)
+                .atMillis(atMillis)
+                .policyEpoch(POLICY_EPOCH)
+                .host(hostPrime)
+                .chainSha256(chainSha256)
+                .leafSerial(leafSerial)
+                .verdict(verdict)
+                .enforcement(enforcement)
+                .build()
+        }
     }
 
     private companion object {

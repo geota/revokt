@@ -27,10 +27,18 @@ import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.Honest
 import org.junit.jupiter.api.Timeout
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -341,6 +349,160 @@ class RevoktListenerTest {
         assertEquals(1, calls, "removed after the first refusal")
         assertEquals(1, counters.status(0).listenerFailures)
         assertFalse(listeners.active)
+        assertEquals(0 to 0, listeners.held())
+    }
+
+    /** A listener whose `onVerdict(1)` blocks until [release]; [received] counts down per event, [stated] per state. */
+    private class Blocking(
+        events: Int,
+    ) : RevoktListener {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val received = CountDownLatch(events)
+        val stated = CountDownLatch(1)
+        val sequences: MutableList<Long> = Collections.synchronizedList(ArrayList())
+        val states: MutableList<RevoktState> = Collections.synchronizedList(ArrayList())
+
+        override fun onVerdict(event: RevoktEvent) {
+            if (event.sequence == 1L) {
+                entered.countDown()
+                assertTrue(release.await(30, TimeUnit.SECONDS))
+            }
+            sequences += event.sequence
+            received.countDown()
+        }
+
+        override fun onStateChanged(state: RevoktState) {
+            states += state
+            stated.countDown()
+        }
+    }
+
+    private fun pool(): ExecutorService = Executors.newSingleThreadExecutor().also { pools += it }
+
+    private val pools = ArrayList<ExecutorService>()
+
+    @AfterTest
+    fun shutDown() {
+        pools.forEach { it.shutdownNow() }
+    }
+
+    private fun CountDownLatch.awaitOrFail() = assertTrue(await(30, TimeUnit.SECONDS), "timed out")
+
+    @Test
+    fun `a slice the drain has copied takes no ring room, so an event after it drops nothing`() {
+        val listener = Blocking(65)
+        // Held until all 64 are in, then the drain runs on its own thread, which goes on to the next tasks.
+        val held = Held()
+        listeners.add(listener) { held.execute(it) }
+        emit(accepted, 64)
+        val drainer = pool()
+        drainer.execute { held.run() }
+        listener.entered.awaitOrFail() // the drain copied 1..64 and is in onVerdict(1)
+        assertEquals(0 to 0, listeners.held())
+        emit(accepted)
+        listener.release.countDown()
+        // The drain's re-check picks up event 65 in the same task, or the queued task does.
+        drainer.execute { held.run() }
+        listener.received.awaitOrFail()
+        assertEquals((1L..65L).toList(), listener.sequences)
+        assertEquals(0, counters.status(0).droppedEvents)
+    }
+
+    @Test
+    fun `a state published while the drain holds its flag is delivered without a further event`() {
+        val listener = Blocking(1)
+        val executes = AtomicInteger()
+        val executor = pool()
+        listeners.add(listener) {
+            executes.incrementAndGet()
+            executor.execute(it)
+        }
+        emit(accepted)
+        listener.entered.awaitOrFail()
+        val before = executes.get()
+        val started = state(RevoktLifecycle.STARTED)
+        listeners.publishState { started }
+        assertEquals(before, executes.get(), "the flag was set: no second drain task")
+        listener.release.countDown()
+        listener.stated.awaitOrFail()
+        assertEquals(listOf(started), listener.states)
+    }
+
+    @Test
+    fun `a listener's InterruptedException is counted and the interrupt restored`() {
+        val held = Held()
+        listeners.add(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent): Unit = throw InterruptedException("listener")
+            },
+            held,
+        )
+        emit(accepted)
+        try {
+            held.run()
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(1, counters.status(0).listenerFailures)
+    }
+
+    @Test
+    fun `after a fatal error in onVerdict the next drain is scheduled and delivers the rest, from that event`() {
+        val held = Held()
+        val seen = ArrayList<Long>()
+        var thrown = false
+        listeners.add(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) {
+                    seen += event.sequence
+                    if (event.sequence == 2L && !thrown) {
+                        thrown = true
+                        throw OutOfMemoryError("listener")
+                    }
+                }
+            },
+            held,
+        )
+        emit(accepted, 3)
+        assertFailsWith<OutOfMemoryError> { held.run() }
+        assertEquals(listOf(1L, 2L), seen)
+        emit(accepted)
+        assertEquals(1, held.queued, "the flag was cleared, so the next enqueue schedules a drain")
+        held.run()
+        assertEquals(listOf(1L, 2L, 2L, 3L, 4L), seen, "at least once after a fatal error")
+        assertEquals(0, counters.status(0).listenerFailures, "a fatal error is not counted")
+    }
+
+    @Test
+    fun `a fatal error from execute propagates once its listener is removed`() {
+        val listener = Recording()
+        listeners.add(listener) { throw OutOfMemoryError("execute") }
+        assertFailsWith<OutOfMemoryError> { emit(accepted) }
+        assertFalse(listeners.active)
+        assertEquals(0 to 0, listeners.held())
+        emit(accepted, 70)
+        assertEquals(0 to 0, listeners.held())
+        assertTrue(listener.sequences.isEmpty())
+    }
+
+    @Test
+    fun `step 3b runs under one catch, so a throw building the event never reaches the caller`() {
+        val h = Honest()
+        val fixture = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
+        val rig = EvaluatorRig(fixture, engine = StubEngine.always(CrliteQueryResult.REVOKED))
+        val handshakes = rig.handshakes(counters, listeners) { error("consumer clock") }
+        val held = Held()
+        val listener = register(held)
+        val chain = listOf(h.leaf.der, h.intermediate.der).map { der -> FakeX509Certificate({ der }) }.toTypedArray()
+        for (enforcement in listOf(Enforcement.OBSERVE, Enforcement.ENFORCE)) {
+            val verdict = handshakes.evaluate(chain, null, rig.indexed!!, enforcement)
+            assertEquals(Rule.REVOKED, verdict.rule, "the verdict, as with no listener")
+        }
+        held.run()
+        assertTrue(listener.sequences.isEmpty())
+        assertEquals(2, counters.status(0).listenerFailures)
         assertEquals(0 to 0, listeners.held())
     }
 

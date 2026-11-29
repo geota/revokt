@@ -155,9 +155,11 @@ public class Revokt private constructor(
 
     /**
      * Registers [listener] (spec §4 `addListener`, §5.1 "Listeners"), allowed in every lifecycle state. Its calls run on
-     * [executor], never on a handshake thread: [RevoktListener.onVerdict] for each verdict a trust manager computes under
-     * `ENFORCE` or `OBSERVE` after this call, in sequence order, and [RevoktListener.onStateChanged] with the current
-     * [state], then each later one, conflated and distinct. A listener that falls behind misses the events the ring of
+     * [executor], whose `execute` the handshake thread calls: it must hand the task off and not block, since a direct
+     * executor or `CallerRunsPolicy` runs listener code on the handshake thread. The calls are
+     * [RevoktListener.onVerdict] for each verdict a trust manager computes under `ENFORCE` or `OBSERVE` after this call,
+     * in sequence order, and [RevoktListener.onStateChanged] with the current [state], then each later one, conflated
+     * and distinct. A listener that falls behind misses the events the ring of
      * `EVENT_RING_CAPACITY` dropped before it read them (`status().droppedEvents`; `Rejected` and exempted ones overflow
      * to a side queue first, `droppedRejectedEvents`) and sees a sequence jump. A throw from either method counts
      * `status().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
