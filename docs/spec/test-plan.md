@@ -468,13 +468,17 @@ tests; **live checks** are informational.
     (a fixed random source); `syncAsync()`'s future is completed on the io executor, and a consumer's `cancel()`
     neither cancels the sync nor corrupts a later call; `close()` with a pending `syncAsync()` completes it
     exceptionally (the API-26 leg is the (h) row).
-  - `RevoktStateTest`: `ready` true once the start task installs; `start()` returns `Unit`, with `validate()`'s
+  - `RevoktStateTest` (the rows over a signed seed or feed in `CrliteRuntimeStateTest`): `ready` false in `CREATED`
+    even with `requiredDatasets` empty, and true once started (fixture (h)); `ready` true once the start task
+    installs; `start()` returns `Unit`, with `validate()`'s
     `WARNING`s and the S codes it found on `state.value.diagnostics` and `warnings`; a start task that leaves no
     generation beside an unreadable seed → `SEED_UNREADABLE` on `warnings` beside `generationId == null` and `pending ==
     false`; a restart serving a stored seed generation past `rejectStaleAfter` → `SEED_PAST_REJECT_THRESHOLD` on `diagnostics`; a second process
     on the same directory → `STORE_LOCKED` on `warnings` and `storageFallback == true`; `lastSync` and
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
-    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1); a collector sees `CLOSED` after `close()`.
+    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; a `syncBlocking()` caller
+    reads its result on `state.value.lastSync`; a collector sees `CLOSED` after `close()`, with no warnings or
+    diagnostics.
   - `RevoktTrustManagerTest` (SunJSSE over a local `SSLServerSocket` and the §9.1 chain generator; it also runs the
     trust-manager invariants and the (h) wiring rows): a revoked chain under `ENFORCE` → `RevoktCertificateException`
     carrying the `Rejected` verdict, and under `OBSERVE` the handshake succeeds.

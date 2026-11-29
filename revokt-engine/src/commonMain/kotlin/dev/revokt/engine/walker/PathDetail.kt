@@ -20,7 +20,7 @@ import okio.ByteString
  *   path), and [terminalKind], null when it is empty.
  * - [anchorSnapshotId]: the `AnchorSnapshot` the decision read, 0 when none was consulted.
  * - [usedFallback], [pathsFound] (1 when the decision found a path: step 2, the walk, or the fallback after a walk
- *   `NotFound`; else 0), [candidatesDropped] (presented certificates the parser rejected) and [walkStats].
+ *   `NotFound`; else 0), [candidatesDropped] (presented certificates the parser rejected, or whose read threw) and [walkStats].
  */
 @Suppress("LongParameterList") // One parameter per field of the DEBUG line, each defaulted.
 internal class PathDetail(

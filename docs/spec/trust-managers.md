@@ -16,12 +16,13 @@ live referents still reach `maxTrustManagers` (fixture (h) "`limits { maxTrustMa
 tasks hold a `WeakReference` to the trust manager, `get()` it on each run and reach the delegate through it, so no task
 keeps a dropped client's instance live (`TrustManagerRegistryTest`).
 
-In `STARTED` the anchor snapshot (§5.1 "Anchor snapshot") is built inside the lock, before the instance is registered
-against the cap and the `ReferenceQueue`. A concurrent `trustManager(d)` for the same delegate waits on the lock and
+In `STARTED` an instance gets its anchor snapshot (§5.1 "Anchor snapshot") inside the lock, before it is registered
+against the cap and the `ReferenceQueue`: the one `start()` built over the same delegate when there is one (§4
+`revokt.trustManager`), else one built then. A concurrent `trustManager(d)` for the same delegate waits on the lock and
 then returns the built instance or, after a failed build, builds again itself: a failure is not memoised. A failed
 build registers nothing, takes no cap slot and leaves no `sslContext` memo entry (fixture (h); the trust-manager
-invariants). The delegate's `getAcceptedIssuers()` runs under the lock and must not call back into `Revokt`: the lock
-is not reentrant for `trustManager(d)`, and a call from the thread holding it throws
+invariants). The delegate's `getAcceptedIssuers()` runs under the lock and must not call back into `Revokt`: a
+`trustManager(d)` from inside it, while it builds a snapshot, throws
 `IllegalStateException("re-entrant trustManager() from a delegate")` (`TrustManagerRegistryTest`).
 
 `start()` runs its synchronous part and flips the lifecycle to `STARTED` under this lock, `close()` flips it to

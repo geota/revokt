@@ -419,7 +419,21 @@ public final class dev/revokt/PresentedChain {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/RevoktCertificateException : java/security/cert/CertificateException {
+	public fun <init> (Ldev/revokt/Verdict$Rejected;)V
+	public final fun getVerdict ()Ldev/revokt/Verdict$Rejected;
+}
+
 public abstract interface annotation class dev/revokt/RevoktInternalApi : java/lang/annotation/Annotation {
+}
+
+public final class dev/revokt/RevoktLifecycle : java/lang/Enum {
+	public static final field CLOSED Ldev/revokt/RevoktLifecycle;
+	public static final field CREATED Ldev/revokt/RevoktLifecycle;
+	public static final field STARTED Ldev/revokt/RevoktLifecycle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/RevoktLifecycle;
+	public static fun values ()[Ldev/revokt/RevoktLifecycle;
 }
 
 public final class dev/revokt/RevoktLimits {
@@ -476,6 +490,25 @@ public final class dev/revokt/RevoktPolicy$Companion {
 public final class dev/revokt/RevoktPolicyDurations {
 	public static final synthetic fun rejectStaleAfter-moChb0s (Ldev/revokt/RevoktPolicy$Builder;Ldev/revokt/Dataset;Lkotlin/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
 	public static final synthetic fun signedSourceFailingAfter-HG0u8IE (Ldev/revokt/RevoktPolicy$Builder;J)Ldev/revokt/RevoktPolicy$Builder;
+}
+
+public final class dev/revokt/RevoktState {
+	public synthetic fun <init> (Ldev/revokt/RevoktState$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDataStates ()Ljava/util/Map;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getEnforcement ()Ldev/revokt/Enforcement;
+	public final fun getLastSync ()Ldev/revokt/SyncResult;
+	public final fun getLifecycle ()Ldev/revokt/RevoktLifecycle;
+	public final fun getNextSyncAtMillis ()Ljava/lang/Long;
+	public final fun getReady ()Z
+	public final fun getSignedSourceFailing ()Z
+	public final fun getSignedSourceFailingSinceMillis ()Ljava/lang/Long;
+	public final fun getStorageFallback ()Z
+	public final fun getUnsupportedOids ()Ljava/util/Set;
+	public final fun getWarnings ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract class dev/revokt/RevoktStorage {

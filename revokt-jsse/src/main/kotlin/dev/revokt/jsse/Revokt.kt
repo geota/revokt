@@ -21,6 +21,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktLoggers
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -28,12 +29,18 @@ import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.future.await
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -45,6 +52,8 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -58,8 +67,9 @@ import kotlin.time.TimeSource
  *
  * [Builder.build] runs the spec §4 R checks and throws [IllegalArgumentException] on the first that fails;
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
- * [start] loads the data and [close] releases it, both idempotent; [evaluator] evaluates in `STARTED`, and [sync],
- * [syncAsync] and [syncBlocking] sync on demand.
+ * [start] loads the data and [close] releases it, both idempotent; [trustManager] checks each handshake's chain once
+ * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
+ * and [state] publishes what changed.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member, and one per loader step of §5.1 it drives.
 public class Revokt private constructor(
@@ -67,13 +77,20 @@ public class Revokt private constructor(
 ) : AutoCloseable {
     private val runtime = config.runtime
 
-    /** Serialises [start]'s synchronous part and [close]'s flip (spec §5.1; the 0.3 factory lock replaces it). */
+    /**
+     * The factory lock (spec §5.1): serialises [start]'s synchronous part, [close]'s flip and [trustManager]'s creation,
+     * which reads the lifecycle under it, so a trust manager is built by exactly one of [start] and its own creation.
+     */
     private val lock = Any()
 
     @Volatile
     private var lifecycle: RevoktLifecycle = RevoktLifecycle.CREATED
 
-    /** The anchor snapshot and its index, published by [start]; null before, after [close], or when none could be built. */
+    /**
+     * The default delegate's anchor snapshot and its index, which [evaluator] and [trustManager] share: published by
+     * [start], or by [trustManager]'s creation in `STARTED` when [start] could build none; null before, after [close],
+     * or while none could be built.
+     */
     @Volatile
     private var indexed: IndexedSnapshot? = null
 
@@ -107,6 +124,32 @@ public class Revokt private constructor(
     /** Where `syncAsync()`'s futures are completed (spec §4): the configured I/O dispatcher, never the loader. */
     private val ioExecutor: Executor = config.ioDispatcher.asExecutor()
 
+    /** The `validate()` `WARNING`s [start] copied in for [state]'s diagnostics (spec §4); empty before. */
+    @Volatile
+    private var configuration: List<PolicyDiagnostic> = emptyList()
+
+    /** The last reading of the wall clock ([nowMillis]); null before the first. */
+    @Volatile
+    private var lastNowMillis: Long? = null
+
+    /** When the scheduled sync runs, on the wall clock ([reschedule]); null when none is scheduled. */
+    @Volatile
+    private var nextSyncAtMillis: Long? = null
+
+    private val published: MutableStateFlow<RevoktState> =
+        MutableStateFlow(runtime.state(RevoktLifecycle.CREATED, config.enforcement, emptyList(), null, null))
+
+    /**
+     * The instance's slow-changing state (spec §4 `revokt.state`): conflated and distinct, as a `StateFlow` is, so a
+     * slow collector gets the latest state and may skip intermediate ones. `CREATED` until [start]; then published by
+     * [start] once its lock is released, by the loader once the start task's store step has installed or served what it
+     * could and at the end of each sync (before the `sync()` calls that joined it complete), and by [close] once it is
+     * done. Never published under the start lock; a collector resumes on its own dispatcher, and one that runs inline
+     * (`Dispatchers.Unconfined`) runs on the publishing thread, which may be the loader. The Java alternative,
+     * `RevoktListener.onStateChanged`, comes with the listeners.
+     */
+    public val state: StateFlow<RevoktState> = published.asStateFlow()
+
     /** The thread running [close], and the latch it counts down when done, so a second [close] waits for the first. */
     @Volatile
     private var closing: Thread? = null
@@ -118,15 +161,98 @@ public class Revokt private constructor(
      * `STARTED` while no anchor index exists (a default trust store that is empty, throws, or holds no anchor revokt
      * parses: §11's 0.2 row).
      */
-    public val evaluator: Evaluator =
-        runtime.evaluator({ lifecycle }, { indexed }, config.pathBuilder, ::nowMillis)
+    public val evaluator: Evaluator
+
+    /** The trust managers' evaluation (spec §5.1 flow steps 2 and 3), sharing [evaluator]'s engine and memo. */
+    internal val handshakes: Handshakes
+
+    init {
+        val both =
+            runtime.evaluators({ lifecycle }, { indexed }, config.pathBuilder) {
+                config.clock.now().toEpochMilliseconds()
+            }
+        evaluator = both.evaluator
+        handshakes = both.handshakes
+    }
+
+    /** The in-flight count and the `unevaluated` counters every trust manager of this instance shares (spec §5.1). */
+    internal val handshakeGate = HandshakeGate()
+
+    /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
+    internal val lifecycleNow: RevoktLifecycle get() = lifecycle
+
+    /** The enforcement a handshake reads, once (spec §4: it drives step 0, step 4 and `RevoktEvent.enforced`). */
+    internal val enforcementNow: Enforcement get() = config.enforcement
+
+    /**
+     * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
+     * [lock], read without it.
+     */
+    @Volatile
+    private var defaultTrustManager: RevoktTrustManager? = null
+
+    /** The thread building [trustManager]'s anchor snapshot under [lock], so a delegate calling back throws. */
+    private var factoryThread: Thread? = null
+
+    /**
+     * The single trust manager over the platform's default delegate, captured at `build()` (spec §4
+     * `revokt.trustManager`, §5.1): created on the first read, under the factory lock, and the same instance afterwards.
+     * Wire it as an `SSLContext`'s only trust manager: `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`.
+     *
+     * - **In `STARTED`** the instance gets its anchor snapshot here, before it is returned: the one [start] built over the
+     *   same delegate, else one built now. A throwing `getAcceptedIssuers()`, an empty or null anchor set, a null anchor
+     *   or no anchor that parses throws [IllegalStateException], and nothing is kept: the next read tries again.
+     * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
+     *   the store is touched, and throws [IllegalStateException] when it cannot: so a seed-only configuration over an
+     *   empty default trust store starts, unless this property was read before [start]. Until then it runs step 1 only.
+     * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
+     *
+     * A default delegate that is not an `X509ExtendedTrustManager` throws [IllegalArgumentException] on the JVM, where
+     * fronting it would drop SunJSSE's algorithm constraints and endpoint identification (spec §5.3). A delegate whose
+     * `getAcceptedIssuers()` reads this property again from inside the build throws [IllegalStateException].
+     */
+    public val trustManager: RevoktTrustManager
+        get() = defaultTrustManager ?: synchronized(lock) { defaultTrustManager ?: createTrustManager() }
+
+    /** [trustManager]'s creation, under [lock]: checked, given its snapshot in `STARTED`, then memoised. */
+    private fun createTrustManager(): RevoktTrustManager {
+        check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
+        val delegate = config.defaultDelegate
+        require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
+            "the default delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
+                "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
+        }
+        val manager = RevoktTrustManager(this, delegate)
+        if (lifecycle == RevoktLifecycle.STARTED) {
+            manager.anchors = indexed ?: trustManagerAnchors(delegate).also { indexed = it }
+        }
+        defaultTrustManager = manager
+        return manager
+    }
+
+    /**
+     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), under [lock]: an empty, null or throwing
+     * anchor set, or none that parses, throws [IllegalStateException]. A call back into [trustManager] from the delegate
+     * throws too.
+     */
+    private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
+        factoryThread = Thread.currentThread()
+        try {
+            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
+        } finally {
+            factoryThread = null
+        }
+    }
 
     /**
      * Starts the instance (spec §4, §5.1 "Lifecycle"), synchronously: call it off the main thread. In order, under one
      * lock:
      * 1. `validate(enforcement)`: an `ERROR` throws [IllegalStateException], as [validateOrThrow] does;
-     * 2. the anchor snapshot over the default trust manager and its index; when it cannot be built `start()` goes on with
-     *    none, and [evaluator] throws until one exists (§11's 0.2 row);
+     * 2. the anchor snapshot over the default delegate and its index: when [trustManager] was read before, one that
+     *    cannot be built (an empty, null or throwing anchor set, or none that parses) throws [IllegalStateException]
+     *    here, holding nothing; otherwise `start()` goes on with none, and [evaluator] throws until one exists (spec
+     *    §5.1 "Anchor snapshot", §4 "(not a diagnostic) [0.3]"). A [trustManager] first read during steps 3 to 5 (consumer
+     *    code on this thread) gets its snapshot before the flip, or `start()` throws;
      * 3. the store (§5.1, §6.5): its identity registered, where a second instance on one store in this process throws
      *    [IllegalStateException], its lock taken and held until [close], and `store.version` read; a lock another
      *    process holds, a store that cannot be opened or one of a newer layout runs the instance in memory for the life
@@ -143,24 +269,24 @@ public class Revokt private constructor(
      *
      * A `start()` that throws leaves the instance `CREATED`, holding nothing, and may be called again; one that throws
      * after its loader started (only an `Error` can) leaves the store to the loader, and [close] releases it. Then `start()`
-     * waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future: §11's 0.2 row has none)
-     * and returns the start diagnostics: `validate()`'s `WARNING`s, then the S diagnostics of §4
-     * (`SEED_PAST_REJECT_THRESHOLD` once the seed is live, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`,
-     * `RULE_FLIPPED_THIS_MINOR`). Runtime warnings (`SEED_UNREADABLE` where it does not throw) are logged; they reach a
-     * public value with the 0.3 `state`.
+     * publishes [state] and waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future).
+     * It returns nothing: the start diagnostics are on [state] (spec §4), `validate()`'s `WARNING`s then the S
+     * diagnostics (`SEED_PAST_REJECT_THRESHOLD` once a seed generation is live, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`,
+     * `RULE_FLIPPED_THIS_MINOR`) on `diagnostics`, and the runtime warnings (`STORE_*`, `SEED_UNREADABLE` where it does
+     * not throw) on `warnings`, each also logged.
      *
-     * Idempotent: in `STARTED` it returns the diagnostics at once, without waiting. After [close] it throws
+     * Idempotent: in `STARTED` it returns at once, without waiting. After [close] it throws
      * [IllegalStateException]; one whose wait sees [close] returns normally. Called from the thread of step 5 (an
      * engine, a seed source or a verifier calling back) it throws [IllegalStateException].
      */
-    public fun start(): List<PolicyDiagnostic> {
+    public fun start() {
         checkNotFromStart()
         val done: CountDownLatch
         val flipped: TimeMark
         synchronized(lock) {
             when (lifecycle) {
                 RevoktLifecycle.CLOSED -> error("closed: start() after close() (spec §5.1)")
-                RevoktLifecycle.STARTED -> return startDiagnostics()
+                RevoktLifecycle.STARTED -> return
                 RevoktLifecycle.CREATED -> Unit
             }
             // Every step below may call consumer code (the logger, the trust store, the seed source, the engine), and
@@ -169,11 +295,26 @@ public class Revokt private constructor(
             // Once the loader runs it owns the store: only close(), after stopping the loader, releases it (spec §5.1).
             var loaderOwnsStore = false
             try {
-                validateOrThrow(config.enforcement)
-                val index = runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
+                // An ERROR throws, as validateOrThrow does; the WARNINGs are copied in for state before the loader can
+                // publish (spec §4).
+                configuration = checkValid(validate(config.enforcement), config.enforcement)
+                // The trust manager read before start() gets its snapshot first, before the registry and the store
+                // lock: one it cannot get throws here, holding nothing (spec §5.1 "Anchor snapshot"). Without one, a
+                // default trust store that yields none leaves the evaluator without an index (§11's 0.2 row).
+                val early = defaultTrustManager
+                val index =
+                    if (early != null) {
+                        trustManagerAnchors(early.platformDelegate)
+                    } else {
+                        runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
+                    }
                 // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
                 runtime.openStore()
                 val loadSeed = runtime.startSeed(soleSeed(), nowMillis())
+                // A trust manager first read during the steps above (consumer code on this thread) saw CREATED and
+                // has no snapshot: it gets one before the flip, or start() throws (spec §5.1 lifecycle).
+                val manager = defaultTrustManager
+                val managerIndex = manager?.let { index ?: trustManagerAnchors(it.platformDelegate) }
                 done = CountDownLatch(1)
                 // The start task's first sync is queued from the flip on: a sync() then joins it (spec §4 `sync`).
                 val first = if (runtime.polls) CompletableFuture<SyncResult>() else null
@@ -195,7 +336,9 @@ public class Revokt private constructor(
                 loader = executor
                 current = first
                 loaderOwnsStore = true
-                indexed = index
+                indexed = index ?: managerIndex
+                // Before the flip: a handshake that reads STARTED finds the snapshot.
+                manager?.anchors = managerIndex
                 startTaskDone = done
                 lifecycle = RevoktLifecycle.STARTED
                 flipped = config.timeSource.markNow()
@@ -206,8 +349,9 @@ public class Revokt private constructor(
                 startThread = null
             }
         }
+        // After the lock is released, never under it (spec §5.1).
+        publish()
         join(done, flipped)
-        return startDiagnostics()
     }
 
     /**
@@ -220,8 +364,9 @@ public class Revokt private constructor(
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
-     * as suppressed when their body threw); a second `close()` is then a no-op. Throws [IllegalStateException] on the
-     * loader thread and from [start]'s own thread, before doing anything.
+     * as suppressed when their body threw); a second `close()` is then a no-op. Then [state] is published `CLOSED`, before
+     * a second `close()` waiting on this one returns. Throws [IllegalStateException] on the loader thread and from
+     * [start]'s own thread, before doing anything.
      */
     override fun close() {
         val thread = Thread.currentThread()
@@ -272,7 +417,12 @@ public class Revokt private constructor(
         ) {
             failure?.addSuppressed(t) ?: run { failure = t }
         } finally {
-            closed.countDown()
+            nextSyncAtMillis = null
+            try {
+                publish()
+            } finally {
+                closed.countDown()
+            }
         }
         failure?.let { throw it }
     }
@@ -331,16 +481,44 @@ public class Revokt private constructor(
      * `WARNING`s alone return normally.
      */
     public fun validateOrThrow(enforcement: Enforcement) {
-        val errors = validate(enforcement).filter { it.severity == Severity.ERROR }
+        checkValid(validate(enforcement), enforcement)
+    }
+
+    /** Throws as [validateOrThrow] does when [diagnostics] hold an `ERROR`; returns their `WARNING`s. */
+    private fun checkValid(
+        diagnostics: List<PolicyDiagnostic>,
+        enforcement: Enforcement,
+    ): List<PolicyDiagnostic> {
+        val errors = diagnostics.filter { it.severity == Severity.ERROR }
         check(errors.isEmpty()) {
             "the configuration is invalid under $enforcement: " +
                 errors.joinToString("; ") { "${it.code}: ${it.message}" }
         }
+        return diagnostics.filter { it.severity == Severity.WARNING }
     }
 
-    /** `validate()`'s `WARNING`s for the configured enforcement, then the S diagnostics (spec §4). */
-    private fun startDiagnostics(): List<PolicyDiagnostic> =
-        validate(config.enforcement).filter { it.severity == Severity.WARNING } + runtime.diagnostics(nowMillis())
+    /**
+     * Publishes [state] (spec §4) from what the runtime and this instance hold now; nothing in `CREATED`, whose state is
+     * the initial one. The ages and the time-based conditions are at the last clock reading ([lastNowMillis], the
+     * step's own: a publish reads no clock of its own). Never under the start lock: [update] recomputes until no other
+     * publish raced it, so a state computed earlier never replaces a later one, and a collector that runs inline holds
+     * no lock of revokt's. A throw is logged, and a fatal error rethrown.
+     */
+    private fun publish() {
+        if (lifecycle == RevoktLifecycle.CREATED) return
+        try {
+            published.update {
+                runtime.state(lifecycle, config.enforcement, configuration, nextSyncAtMillis, lastNowMillis)
+            }
+        } catch (e: VirtualMachineError) {
+            throw e
+        } catch (
+            // The state stays as it was; the caller's step (a sync's result, close()) must still complete.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            runtime.log(LogLevel.ERROR, "publishing the state threw", t)
+        }
+    }
 
     /**
      * The store's lock released and its identity deregistered after a `start()` that threw (spec §5.1: it holds
@@ -397,10 +575,12 @@ public class Revokt private constructor(
         var fatal: Throwable? = null
         // A consumer clock that throws: retry in 15 min, as after a sync that threw.
         val retry = runtime.delayMillis(runtime.retryAtMillis(0), 0)
+        // The wall-clock time of the next sync, for state; null when the clock threw.
+        var at: Long? = null
         val delay =
             try {
                 val now = nowMillis()
-                runtime.delayMillis(atMillis ?: runtime.retryAtMillis(now), now)
+                runtime.delayMillis(atMillis ?: runtime.retryAtMillis(now), now).also { at = saturatedAdd(now, it) }
             } catch (e: VirtualMachineError) {
                 fatal = e
                 retry
@@ -422,12 +602,15 @@ public class Revokt private constructor(
                 scheduled?.cancel(false)
                 scheduled =
                     try {
-                        config.pollTimer.schedule(executor, delay) { scheduledSync(executor, token) }
+                        config.pollTimer.schedule(executor, delay) { scheduledSync(executor, token) }.also {
+                            nextSyncAtMillis = at
+                        }
                     } catch (
                         // close() shut the loader down after the flip was read: nothing runs after close() (spec §5.1).
                         @Suppress("SwallowedException") e: RejectedExecutionException,
                     ) {
                         // Dropped.
+                        nextSyncAtMillis = null
                         null
                     }
             }
@@ -436,9 +619,10 @@ public class Revokt private constructor(
     }
 
     /**
-     * The loader's start task (spec §5.1 "one loader task"): the runtime's, then the next sync scheduled and the first
-     * sync's result delivered to the `sync()` calls that joined it ([first]), in `finally`s, so that a fatal error,
-     * rethrown last, never ends the schedule (#147, §6.5) or leaves a caller waiting.
+     * The loader's start task (spec §5.1 "one loader task"): the runtime's, publishing [state] after its store step,
+     * then the next sync scheduled, [state] published, [start]'s join released ([done]) and the first sync's result
+     * delivered to the `sync()` calls that joined it ([first]), in `finally`s, so that a fatal error, rethrown last, never ends the schedule (#147, §6.5) or
+     * leaves a caller waiting.
      */
     private fun startTask(
         executor: ScheduledExecutorService,
@@ -449,16 +633,16 @@ public class Revokt private constructor(
         var end: CrliteRuntime.StartTaskEnd? = null
         var fatal: Throwable? = null
         try {
-            end = runtime.startTaskWithSync(loadSeed, ::nowMillis)
+            end = runtime.startTaskWithSync(loadSeed, ::publish, ::nowMillis)
             fatal = end.fatal
         } catch (e: VirtualMachineError) {
             fatal = e
         } finally {
-            done.countDown()
             try {
                 if (runtime.polls) reschedule(executor, end?.nextAtMillis)
             } finally {
-                first?.let { finish(it, end?.firstSync, end?.notRun ?: fatal) }
+                // start()'s join ends once the task's final state is published, so start() then reads it on state.
+                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal, done::countDown)
             }
         }
         fatal?.let {
@@ -498,11 +682,11 @@ public class Revokt private constructor(
     }
 
     /**
-     * One sync on the loader (spec §5.1, #147), scheduled or explicit, then the next one scheduled from its outcome and
-     * its result delivered to [future], in `finally`s, so that a fatal error, which the runtime returns and this rethrows
-     * last, never ends the schedule; the runtime restores an interrupt it absorbed. A clock that throws before the sync
-     * is a logged failure, retried in 15 min, and [future] fails with its throwable (no sync ran, so there is no
-     * result); a fatal error is logged and rethrown.
+     * One sync on the loader (spec §5.1, #147), scheduled or explicit, then the next one scheduled from its outcome,
+     * [state] published and its result delivered to [future], in `finally`s, so that a fatal error, which the runtime
+     * returns and this rethrows last, never ends the schedule; the runtime restores an interrupt it absorbed. A clock
+     * that throws before the sync is a logged failure, retried in 15 min, and [future] fails with its throwable (no
+     * sync ran, so there is no result); a fatal error is logged and rethrown.
      */
     private fun runSync(
         executor: ScheduledExecutorService,
@@ -532,10 +716,31 @@ public class Revokt private constructor(
             try {
                 if (runtime.polls) reschedule(executor, step?.nextAtMillis)
             } finally {
-                finish(future, step?.result, failure)
+                publishThenFinish(future, step?.result, failure)
             }
         }
         (step?.fatal ?: failure as? VirtualMachineError)?.let { throw it }
+    }
+
+    /**
+     * A sync's end on the loader: [future] detached, so a `sync()` from here on queues a sync of its own, then [state]
+     * published, then [released] and [finish], in a `finally`: a caller of `sync()`, or of `start()` whose join
+     * [released] ends, reads the result on [state] once the call returns. Only [state] is published when nothing joined
+     * ([future] null).
+     */
+    private fun publishThenFinish(
+        future: CompletableFuture<SyncResult>?,
+        result: SyncResult?,
+        error: Throwable?,
+        released: () -> Unit = {},
+    ) {
+        future?.let(::detach)
+        try {
+            publish()
+        } finally {
+            released()
+            future?.let { finish(it, result, error) }
+        }
     }
 
     /**
@@ -548,12 +753,17 @@ public class Revokt private constructor(
         result: SyncResult?,
         error: Throwable?,
     ) {
-        synchronized(lock) { if (current === future) current = null }
+        detach(future)
         if (result != null) {
             future.complete(result)
         } else {
             future.completeExceptionally(error ?: IllegalStateException("the sync did not run; the cause is logged"))
         }
+    }
+
+    /** [future] stops being the sync a `sync()` call joins: the sync has ended, and a later call queues its own. */
+    private fun detach(future: CompletableFuture<SyncResult>) {
+        synchronized(lock) { if (current === future) current = null }
     }
 
     /**
@@ -651,7 +861,12 @@ public class Revokt private constructor(
         check(Thread.currentThread() !== startThread) { "re-entrant start()/close() from the start() thread" }
     }
 
-    private fun nowMillis(): Long = config.clock.now().toEpochMilliseconds()
+    /** The wall clock, kept as [lastNowMillis] for [publish]. */
+    private fun nowMillis(): Long =
+        config.clock
+            .now()
+            .toEpochMilliseconds()
+            .also { lastNowMillis = it }
 
     override fun toString(): String =
         "Revokt(channel=${config.channel}, enforcement=${config.enforcement}, engine=${config.engineName})"
@@ -917,6 +1132,12 @@ public class Revokt private constructor(
             }
     }
 }
+
+/** [a] + [b] for a non-negative [b], [Long.MAX_VALUE] where it would overflow: a clock far ahead never wraps. */
+private fun saturatedAdd(
+    a: Long,
+    b: Long,
+): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 
 /** Spec §5.1 limits table: `AWAIT_DATA_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
 internal const val AWAIT_DATA_MILLIS: Long = 2_000L

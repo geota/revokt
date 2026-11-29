@@ -804,6 +804,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   sync whenever it is called, whatever its poll timer, and a sync whose local read throws fails again
   (`services/settings/RemoteSettingsClient.sys.mjs:743-751, 928-944` at `cac25a6`; B35); it also reopens a
   cert_storage database that failed to open on every query (CS:1288-1300, B25). upki has no in-process sync (B31).
+- 2026-11-28 (maintainer, #357): **`RevoktState.signedSourceFailingSinceMillis` is the time of the last verified data
+  (B37).** While `signedSourceFailing`, it is the source's `lastVerifiedAtMillis` in `updater.json`, else the seed's
+  `seedInstalledAtMillis`: the last time signed data verified, which the source has been failing since. It is null
+  while the source is not failing, and null when nothing ever verified. It is read from the persisted record, so it
+  survives a restart. The time the flag turned true was declined: the record does not persist it for the
+  three-consecutive-failures arm, so it would reset at every restart. Firefox Remote Settings reports
+  `isSynchronizationBroken` beside `lastCheck` and each collection's `localTimestamp`, and has no "failing since";
+  cert_storage's `note_crlite_update_time` records the last CRLite update, the same instant read from the other side.
+  upki records nothing of the kind.
 - 2026-11-28 (lead, #355): readings taken in promoting the 0.3 trust-manager, readiness and listener notes, where the
   notes left a case open. upki is `9821cce`.
   - **`dataReady` also completes once no dataset is `pending`** (§5.1 "Readiness"), not only at `dataDeadline` and on

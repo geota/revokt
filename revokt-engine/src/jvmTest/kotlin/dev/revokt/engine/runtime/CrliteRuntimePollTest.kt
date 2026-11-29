@@ -307,7 +307,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
         assertEquals("${ts + 30 * minute}/${delta.id}", restart.crlite().generationId)
         assertEquals(
             emptyList(),
-            restart.diagnostics(past).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+            restart.diagnostics().filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
         )
         assertTrue(recording.messages.none { "SEED_PAST_REJECT_THRESHOLD" in it.second }, "${recording.messages}")
     }
@@ -345,7 +345,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
         assertFalse(restart.crlite().fromSeed)
         assertEquals(
             emptyList(),
-            restart.diagnostics(past).filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
+            restart.diagnostics().filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD },
         )
         assertTrue(recording.messages.none { "SEED_PAST_REJECT_THRESHOLD" in it.second }, "${recording.messages}")
     }

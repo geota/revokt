@@ -7,6 +7,7 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
+import dev.revokt.Enforcement
 import dev.revokt.Evaluator
 import dev.revokt.HttpFetcher
 import dev.revokt.LogLevel
@@ -21,13 +22,16 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
+import dev.revokt.RevoktWarning
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
 import dev.revokt.WarningCode
+import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.generation.DatasetGeneration
@@ -48,6 +52,7 @@ import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.StoredServe
 import dev.revokt.engine.update.SyncRun
+import dev.revokt.engine.update.UpdaterTransitions
 import dev.revokt.engine.update.serveStored
 import dev.revokt.engine.update.servedFile
 import dev.revokt.engine.update.stored
@@ -66,8 +71,9 @@ import kotlin.random.Random
 
 /**
  * The data side of one `Revokt` (spec §4, §5.1 "Lifecycle", §11's 0.2 row): the store over [storage], the one published
- * generation reference, the seed's start steps, the S diagnostics, the anchor index build and the [Evaluator]. The JVM
- * binding (revokt-jsse) keeps the lifecycle, the start lock, the loader thread and the join, and calls these in the order
+ * generation reference, the seed's start steps, the S diagnostics, the anchor index build, the [Evaluator] and what
+ * [state] reads. The JVM binding (revokt-jsse) keeps the lifecycle, the start lock, the loader thread, the join and the
+ * published `RevoktState`, and calls these in the order
  * §5.1 gives: [openStore] and [startSeed] under its lock on the `start()` caller, [startTask] and each scheduled [sync] on
  * the loader, [closeStore], [clear] and [closeEngine] from `close()`. Never two of them at once, so the reference has one writer at a time (spec
  * §3 "Purity gate"). `@RevoktInternalApi`: the binding's plumbing, outside the public API.
@@ -142,13 +148,6 @@ public class CrliteRuntime internal constructor(
     private val probe: Set<String> = verifier.unsupportedOids().toSet()
 
     /**
-     * The signed `<ts>` of the seed generation this instance serves: one it installed, or one an earlier process stored
-     * that the recovery chain loaded (a restart is a first start, spec §4 `SEED_PAST_REJECT_THRESHOLD`); null until one is.
-     */
-    @Volatile
-    private var seedTimestampMillis: Long? = null
-
-    /**
      * Whether the start task's store step did not resolve (the #273 review on #143, spec §7.1 "no sync runs after a
      * stored-generation read that threw until that read resolves"): a store read of the recovery chain threw, or the
      * seed's install failed before `activate`. No generation is live then, although the store may hold one, so a sync
@@ -186,6 +185,32 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var seedHeaderFailed = false
 
+    /** Guards the writes of [sticky]. */
+    private val stickyLock = Any()
+
+    /**
+     * The session-sticky warnings raised so far (spec §4 `RevoktState.warnings`): the store's and the seed's, one per
+     * code and dataset, the first kept, in the order raised. Replaced whole under [stickyLock], read without it.
+     */
+    @Volatile
+    private var sticky: List<RevoktWarning> = emptyList()
+
+    /**
+     * `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24), decided once, where the served seed generation's `<ts>` is taken: by
+     * `start()`'s sole-seed install or the start task's store step, at that step's clock. Session-sticky: it stays after
+     * a sync replaces the seed, and no later clock reading raises it.
+     */
+    @Volatile
+    private var seedPast: List<PolicyDiagnostic> = emptyList()
+
+    /** How the last sync ended ([syncStep]), for `RevoktState.lastSync`; null before the first. */
+    @Volatile
+    private var lastSync: SyncResult? = null
+
+    /** The last `updater.json` a sync wrote, for `RevoktState.signedSourceFailing` (§7.1); null before one. */
+    @Volatile
+    private var updaterRecord: UpdaterRecord? = null
+
     /**
      * The anchor snapshot over [delegate] and its index (spec §5.1 "Anchor snapshot"), or null when it cannot be built:
      * an empty, null or throwing `getAcceptedIssuers()`, or no anchor that parses. In 0.2 `start()` then succeeds and
@@ -210,8 +235,9 @@ public class CrliteRuntime internal constructor(
      * the identity registered, the lock taken and held until [closeStore], then `store.version` read ([StoreOpen]). A
      * second instance on one store in this process throws [IllegalStateException], with nothing held. On
      * `STORE_LOCKED`, `STORE_UNREADABLE` or `STORE_NEWER_LAYOUT` under `IN_MEMORY` the instance runs on a fresh
-     * in-memory store for the life of the process: the lock is released, the identity deregistered and the warning
-     * logged (0.2 has no `state`), and a later call keeps that store, so the lock is never tried again.
+     * in-memory store for the life of the process: the lock is released, the identity deregistered, and the warning
+     * logged and kept for `RevoktState.warnings`, as `STORE_MIGRATED` is; a later call keeps that store, so the lock is
+     * never tried again.
      */
     public fun openStore() {
         val previous = opened
@@ -222,6 +248,7 @@ public class CrliteRuntime internal constructor(
         val open = StoreOpen.open(storage, logger)
         active.target = open.storage
         opened = open
+        open.warning?.let { warn(it, null, open.message ?: it.name) }
     }
 
     /**
@@ -235,7 +262,7 @@ public class CrliteRuntime internal constructor(
         open.close()
     }
 
-    /** Whether the instance runs in memory instead of on its storage (spec §4 `RevoktState.storageFallback`, in 0.3). */
+    /** Whether the instance runs in memory instead of on its storage (spec §4 `RevoktState.storageFallback`). */
     internal val storageFallback: Boolean get() = opened?.fallback == true
 
     /**
@@ -262,7 +289,7 @@ public class CrliteRuntime internal constructor(
         if (header != null) {
             seedHeaderFailed = true
             check(!soleSeed) { unreadable(header) }
-            if (header is SeedLoad.Absent) logAbsent()
+            noteSeed(header)
             return false
         }
         if (!soleSeed) return true
@@ -271,7 +298,7 @@ public class CrliteRuntime internal constructor(
         if (storedLive(store)) return true
         val load = loader.load(nowMillis)
         when (load) {
-            is SeedLoad.Installed -> seedTimestampMillis = load.timestampMillis
+            is SeedLoad.Installed -> noteSeedAge(load.timestampMillis, nowMillis)
 
             // The engine holds the seed; the snapshot was published unless a fatal error interrupted it (§6.5).
             is SeedLoad.Failed -> check(load.activated) { unreadable(load) }
@@ -297,7 +324,7 @@ public class CrliteRuntime internal constructor(
         loadSeed: Boolean,
         nowMillis: () -> Long,
     ): Long? {
-        val end = startTaskWithSync(loadSeed, nowMillis)
+        val end = startTaskWithSync(loadSeed, nowMillis = nowMillis)
         end.fatal?.let { throw it }
         return end.nextAtMillis
     }
@@ -305,11 +332,14 @@ public class CrliteRuntime internal constructor(
     /**
      * [startTask], returning instead of throwing: when the loader syncs next, the first sync's [SyncResult] for the
      * `sync()` calls that joined it (spec §4 `sync`), and a fatal error for the binding to rethrow once it has
-     * rescheduled and delivered the result ([StartTaskEnd]).
+     * rescheduled and delivered the result ([StartTaskEnd]). [afterStoreStep] runs once the store step has installed or
+     * served what it could, before the first sync: the binding publishes `RevoktState` there, so `ready` does not wait
+     * for the network; a throw from it is logged.
      */
     @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
     public fun startTaskWithSync(
         loadSeed: Boolean,
+        afterStoreStep: () -> Unit = {},
         nowMillis: () -> Long,
     ): StartTaskEnd {
         var fatal: Throwable? = null
@@ -321,6 +351,9 @@ public class CrliteRuntime internal constructor(
             logger.safeLog(LogLevel.ERROR, "the start task's store step threw", t)
         }
         reportNoData()
+        // The install's publish (spec §4 `state`), before the first sync's fetches.
+        val publishFatal = guarded("the start task's publish threw", afterStoreStep)
+        fatal = fatal ?: publishFatal
         var next: Long? = null
         var first: SyncResult? = null
         // Why no first sync ran although a fetching source is configured: the store step's fatal error or the clock's.
@@ -351,6 +384,21 @@ public class CrliteRuntime internal constructor(
         }
         return StartTaskEnd(next, first, notRun.takeIf { first == null && polls }, fatal)
     }
+
+    /** Runs [block], logging a throw as [what]; returns a fatal one, for the start task to rethrow at its end. */
+    @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
+    private fun guarded(
+        what: String,
+        block: () -> Unit,
+    ): Throwable? =
+        try {
+            block()
+            null
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            logger.safeLog(LogLevel.ERROR, what, t)
+            t.takeIf { isFatal(it) }
+        }
 
     /**
      * How the start task ended ([startTaskWithSync]): when the loader syncs next ([nextAtMillis], null when nothing
@@ -393,10 +441,14 @@ public class CrliteRuntime internal constructor(
      *    generation is published again with the gate open and `generationEpoch++`.
      *
      * A throwable is logged, and the next sync is at [retryAtMillis]; the result is the sync's own when it ended
-     * before the throw, else `FAILED` with `INTERNAL_ERROR` and the throwable as its cause.
+     * before the throw, else `FAILED` with `INTERNAL_ERROR` and the throwable as its cause. The result, and the
+     * `updater.json` the sync wrote, are kept for [state].
      */
+    public fun syncStep(nowMillis: Long): SyncStep = runSyncStep(nowMillis).also { lastSync = it.result }
+
+    /** [syncStep]'s body; [syncStep] keeps its result for `RevoktState.lastSync`. */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    public fun syncStep(nowMillis: Long): SyncStep {
+    private fun runSyncStep(nowMillis: Long): SyncStep {
         val sync = updater ?: return SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
         var result: SyncResult? = null
         return try {
@@ -407,6 +459,7 @@ public class CrliteRuntime internal constructor(
             }
             val run = sync.syncOnce(nowMillis)
             result = run.result
+            run.updater?.let { updaterRecord = it }
             report(run)
             openGate(run.updater)
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
@@ -471,17 +524,19 @@ public class CrliteRuntime internal constructor(
      * In the sole-seed configuration, after the start task's store step (not run when `start()` installed the seed): a
      * step that left no generation (spec §4 S bullet: a stored `live` that passes Load's steps 1 and 2 but not 3 or 4
      * beside a seed that does not install, or a store read that threw and stays unresolved) is logged at `ERROR`, naming
-     * `SEED_UNREADABLE` and `NO_DATA`, since `start()` has returned (0.2 has no `state`). Not while the loader thread is
-     * interrupted: `close()` is stopping it, and the reference is about to be cleared.
+     * `SEED_UNREADABLE` and `NO_DATA`, since `start()` has returned, and `SEED_UNREADABLE` is kept for
+     * `RevoktState.warnings`, beside the dataset's `generationId == null` and `pending == false` (the triple
+     * `NO_DATA_AT_FLIP` reads). Not while the loader thread is interrupted: `close()` is stopping it, and the reference
+     * is about to be cleared.
      */
     private fun reportNoData() {
         if (!soleSeed || seededSynchronously || Thread.currentThread().isInterrupted) return
         if (snapshot.snapshot.datasets[Dataset.CRLITE]?.generationId != null) return
-        logger.safeLog(
-            LogLevel.ERROR,
-            "SEED_UNREADABLE: the start task left no generation (the stored one does not load or its read failed, " +
-                "and the seed does not install), so NO_DATA rejects every handshake until one installs (spec §4)",
-        )
+        val message =
+            "the start task left no generation (the stored one does not load or its read failed, and the seed does " +
+                "not install), so NO_DATA rejects every handshake until one installs (spec §4)"
+        logger.safeLog(LogLevel.ERROR, "${WarningCode.SEED_UNREADABLE}: $message")
+        warn(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, message)
     }
 
     /**
@@ -597,7 +652,7 @@ public class CrliteRuntime internal constructor(
         val storeFailures: Int,
     )
 
-    /** Logs [run]'s result (spec §11's 0.2 row: no `state` yet): `FAILED` is the sync's own log line. */
+    /** Logs [run]'s result, which [state] also carries as `lastSync`: `FAILED` is the sync's own log line. */
     private fun report(run: SyncRun) {
         val result = run.result
         if (result.outcome == SyncOutcome.INSTALLED) {
@@ -634,31 +689,46 @@ public class CrliteRuntime internal constructor(
      * then loads the stored generation.
      */
     private fun loaded(load: SeedLoad): Boolean {
-        when (load) {
-            is SeedLoad.Failed -> {
-                return !load.activated
-            }
-
-            is SeedLoad.Absent -> {
-                logAbsent()
-            }
-
-            // Logged by the loader; the stored ones are recover's.
-            is SeedLoad.Installed, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch, is SeedLoad.Skipped,
-            is SeedLoad.Adopted,
-            -> {
-                return false
-            }
-        }
-        return false
+        noteSeed(load)
+        return load is SeedLoad.Failed && !load.activated
     }
 
     /**
-     * The seed's `<ts>` for [diagnostics] from the generation of [dataset] that [recover] leaves served (spec §4
-     * `SEED_PAST_REJECT_THRESHOLD`): a seed generation's signed `<ts>`, whether this start installed it or an earlier
-     * process stored it, with `SEED_PAST_REJECT_THRESHOLD` logged as well as returned, since the start task may end after
-     * `start()` returned (0.2 has no `state`); none for a synced generation, even after a pass served a seed generation
-     * first. Nothing served leaves it as it was.
+     * Keeps a seed load's warnings for `RevoktState.warnings` (spec §4: `SEED_UNREADABLE` is session-sticky), and logs
+     * a seed that opened no archive, which carries none of its own; the loader logs the others.
+     */
+    private fun noteSeed(load: SeedLoad) {
+        for (w in load.warnings) warn(w)
+        if (load is SeedLoad.Absent) {
+            logAbsent()
+            warn(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, ABSENT)
+        }
+    }
+
+    private fun warn(
+        code: WarningCode,
+        dataset: Dataset?,
+        message: String,
+    ) = warn(
+        RevoktWarning
+            .Builder()
+            .code(code)
+            .dataset(dataset)
+            .message(message)
+            .build(),
+    )
+
+    /** Adds [w] to [sticky] unless a warning of its code and dataset is there. */
+    private fun warn(w: RevoktWarning) {
+        synchronized(stickyLock) {
+            if (sticky.none { it.code == w.code && it.dataset == w.dataset }) sticky = sticky + w
+        }
+    }
+
+    /**
+     * `SEED_PAST_REJECT_THRESHOLD` from the generation of [dataset] that [recover] leaves served (spec §4, B24): a seed
+     * generation's signed `<ts>`, whether this start installed it or an earlier process stored it ([noteSeedAge]); none
+     * for a synced generation, even after a pass served a seed generation first. Nothing served decides nothing.
      */
     private fun noteServedSeed(
         dataset: Dataset,
@@ -666,12 +736,18 @@ public class CrliteRuntime internal constructor(
     ) {
         val served = snapshot.snapshot.datasets[dataset]
         if (served?.generationId == null) return
-        val at = served.sourceTimestampMillis?.takeIf { served.fromSeed }
-        seedTimestampMillis = at
-        if (at == null) return
-        seedPastRejectThreshold(policy.form, at, nowMillis()).forEach {
-            logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}")
-        }
+        val at = served.sourceTimestampMillis?.takeIf { served.fromSeed } ?: return
+        noteSeedAge(at, nowMillis())
+    }
+
+    /** Decides `SEED_PAST_REJECT_THRESHOLD` for a served seed generation signed at [at], at [nowMillis]: kept and logged. */
+    private fun noteSeedAge(
+        at: Long,
+        nowMillis: Long,
+    ) {
+        val past = seedPastRejectThreshold(policy.form, at, nowMillis)
+        if (past.isNotEmpty()) seedPast = past
+        past.forEach { logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}") }
     }
 
     /** Every configured dataset out of `pending`; a dataset with no generation advances the epoch (spec §8). */
@@ -686,11 +762,60 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * The S diagnostics of spec §4 that `start()` returns (`SEED_PAST_REJECT_THRESHOLD`,
-     * `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`, `RULE_FLIPPED_THIS_MINOR`), at [nowMillis], over the seed live so far.
+     * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order: `SEED_PAST_REJECT_THRESHOLD` when it was
+     * decided ([seedPast]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`. Reads no clock.
      */
-    public fun diagnostics(nowMillis: Long): List<PolicyDiagnostic> =
-        startDiagnostics(policy.form, probe, seedTimestampMillis, nowMillis)
+    public fun diagnostics(): List<PolicyDiagnostic> =
+        seedPast + startDiagnostics(policy.form, probe, seedTimestampMillis = null, nowMillis = 0)
+
+    /**
+     * The `RevoktState` to publish (spec §4 `revokt.state`), from what this runtime holds and the binding's [lifecycle],
+     * [enforcement], [configuration] (the `validate()` `WARNING`s `start()` copied in) and [nextSyncAtMillis], at
+     * [nowMillis], the binding's last clock reading (null before one: no age, and no time-based condition, is then
+     * computed). The warnings and
+     * the diagnostics are those of a started session: empty in `CREATED` and `CLOSED` (spec §4: session-sticky codes
+     * stay until `close()`). Reads the published snapshot and never the store.
+     */
+    public fun state(
+        lifecycle: RevoktLifecycle,
+        enforcement: Enforcement,
+        configuration: List<PolicyDiagnostic>,
+        nextSyncAtMillis: Long?,
+        nowMillis: Long?,
+    ): RevoktState {
+        val current = snapshot.snapshot
+        val started = lifecycle == RevoktLifecycle.STARTED
+        val form = policy.form
+        val sync = lastSync
+        val record = updaterRecord.takeIf { polls }
+        val id = sourceId
+        val failing =
+            record != null &&
+                id != null &&
+                UpdaterTransitions.signedSourceFailing(
+                    record,
+                    id,
+                    nowMillis ?: Long.MIN_VALUE,
+                    policy.signedSourceFailingAfterMillis,
+                )
+        val since = record?.let { it.sources[id]?.lastVerifiedAtMillis ?: it.seedInstalledAtMillis }
+        // The sticky codes, then the last sync's CAP_NEAR_LIMIT: true until a sync that does not raise it.
+        val warnings = if (started) sticky + sync?.warnings.orEmpty() else emptyList()
+        return RevoktState
+            .Builder()
+            .lifecycle(lifecycle)
+            .storageFallback(storageFallback)
+            .ready(started && form.requiredDatasets.all { current.datasets[it]?.generationId != null })
+            .enforcement(enforcement)
+            .dataStates(dataStates(current, form, nowMillis))
+            .unsupportedOids(probe)
+            .signedSourceFailing(failing, since)
+            .lastSync(sync)
+            .nextSyncAtMillis(nextSyncAtMillis.takeIf { started })
+            .warnings(warnings)
+            .diagnostics(if (started) configuration + diagnostics() else emptyList())
+            .build()
+    }
 
     /**
      * The [Evaluator] over this runtime's generation reference (spec §4 `revokt.evaluator`): [lifecycle] and [anchors]
@@ -702,16 +827,30 @@ public class CrliteRuntime internal constructor(
         anchors: () -> IndexedSnapshot?,
         fallback: PathBuilderFallback?,
         clock: () -> Long,
-    ): Evaluator =
-        RevoktEvaluator(
-            lifecycle = lifecycle,
-            anchors = anchors,
-            generation = { snapshot.snapshot },
-            policy = { policy.form },
-            engine = engine,
-            walk = DecideInputs(verifier, probe, lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES), fallback),
-            clock = clock,
-            logger = logger,
+    ): Evaluator = evaluators(lifecycle, anchors, fallback, clock).evaluator
+
+    /**
+     * [evaluator] and the trust managers' [Handshakes] (spec §5.1 flow steps 2 and 3) over one engine, one set of walk
+     * inputs and one cross-call memo, which `CROSS_CALL_MEMO_ENTRIES` sizes per `Revokt` (§5.1 limits). A handshake
+     * reads the generation reference and the policy once each, as an evaluation does.
+     */
+    public fun evaluators(
+        lifecycle: () -> RevoktLifecycle,
+        anchors: () -> IndexedSnapshot?,
+        fallback: PathBuilderFallback?,
+        clock: () -> Long,
+    ): Evaluators =
+        Evaluators(
+            RevoktEvaluator(
+                lifecycle = lifecycle,
+                anchors = anchors,
+                generation = { snapshot.snapshot },
+                policy = { policy.form },
+                engine = engine,
+                walk = DecideInputs(verifier, probe, lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES), fallback),
+                clock = clock,
+                logger = logger,
+            ),
         )
 
     /**
@@ -757,7 +896,7 @@ public class CrliteRuntime internal constructor(
         )
 
     private fun logAbsent() {
-        logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: the configured seed source opened no archive")
+        logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
     }
 
     private fun unreadable(load: SeedLoad): String =
@@ -768,6 +907,8 @@ public class CrliteRuntime internal constructor(
 
     @RevoktInternalApi
     public companion object {
+        private const val ABSENT = "the configured seed source opened no archive"
+
         private val CHANNEL_MISMATCH =
             "${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is for another channel than the configured " +
                 "one; ship the seed of the configured channel (spec §4, §6.5)"
