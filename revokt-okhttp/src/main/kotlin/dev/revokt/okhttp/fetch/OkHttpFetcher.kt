@@ -13,6 +13,7 @@ import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.CheckedHttpFetcher
 import dev.revokt.okhttp.fetch.ChallengeRefused
+import dev.revokt.okhttp.fetch.RecheckHost
 import dev.revokt.okhttp.fetch.RefuseChallenges
 import dev.revokt.okhttp.fetch.RefusedTunnelAsStatus
 import dev.revokt.okhttp.fetch.decoded
@@ -32,16 +33,19 @@ import java.util.concurrent.TimeUnit
  *
  * - **TLS:** the base client's, kept: its `sslSocketFactory` and trust manager, and its `hostnameVerifier`, which must
  *   be OkHttp's default (`Revokt.Builder.build()` throws `IllegalArgumentException` otherwise: a replaced verifier can
- *   accept a host the certificate does not name). revokt adds no trust policy (§3 `HttpFetcher`), and the fetch runs no
- *   revokt trust manager unless the base client was wired with one (§10 "No self-lockout").
+ *   accept a host the certificate does not name). A fetch over such a client throws too, for a fetcher that reached
+ *   `build()` wrapped in another one, and a network interceptor matches the host against the leaf certificate with
+ *   OkHttp's default verifier before each request is written, whatever verifier the call ended up with. revokt adds no
+ *   trust policy (§3 `HttpFetcher`), and the fetch runs no revokt trust manager unless the base client was wired with
+ *   one (§10 "No self-lockout").
  * - **Forced:** `followRedirects(false)` and `followSslRedirects(false)`, so a 3xx is returned unfollowed (§7.1);
  *   `authenticator(NONE)`, `cookieJar(NO_COOKIES)` and `cache(null)`, so no consumer disk cache serves a request that
  *   carries no `If-None-Match` (a fresh install, after `resetState()`) from its own `max-age`.
  * - **Inherited, consumer-owned:** proxy, proxy selector and proxy authenticator, dns, connection pool and dispatcher,
  *   `certificatePinner`, and the application and network interceptors, which see every revokt request: the consumer
  *   must not attach credential-adding interceptors to the base client.
- * - **Responses:** https only. A 401 or 407 is returned with its status and headers and no body, never answered: a last
- *   network interceptor stops it before OkHttp's follow-up step, and a proxy's 407 to the `CONNECT` that the base
+ * - **Responses:** https only. A 401 or 407 is returned with its status and headers and no body, never answered: the
+ *   last network interceptor stops it before OkHttp's follow-up step, and a proxy's 407 to the `CONNECT` that the base
  *   client's proxy authenticator does not answer is returned the same way. The request goes without the engine's
  *   `Accept-Encoding`, so OkHttp asks for gzip and inflates the body; it is read under [FetchRequest.maxBodyBytes],
  *   after inflating, and a longer body throws before more than that (and one okio segment) is buffered. A body still
@@ -50,8 +54,9 @@ import java.util.concurrent.TimeUnit
  *   read included; the engine's `Future.get` stays the bound. An interrupt seen before the call or between body reads
  *   throws `InterruptedIOException`, the interrupt flag left set; okio checks it before each socket read too.
  *
- * On OkHttp 5 an application interceptor can replace the authenticator, cookie jar, cache or TLS settings per call
- * (`Interceptor.Chain.withAuthenticator` and the like): that is the consumer's interceptor, as above.
+ * On OkHttp 5 an application interceptor can replace the call's settings (`Interceptor.Chain.withCache`,
+ * `withCookieJar`, `withSslSocketFactory` and the like): apart from the hostname recheck and the unanswered 401 and
+ * 407, which run after any such override, those are the consumer's, as above.
  */
 public class OkHttpFetcher(
     baseClient: OkHttpClient,
@@ -67,6 +72,7 @@ public class OkHttpFetcher(
             .proxyAuthenticator(RefusedTunnelAsStatus(baseClient.proxyAuthenticator))
             .cookieJar(CookieJar.NO_COOKIES)
             .cache(null)
+            .addNetworkInterceptor(RecheckHost)
             .addNetworkInterceptor(RefuseChallenges)
             .build()
 
@@ -80,6 +86,12 @@ public class OkHttpFetcher(
     }
 
     override fun fetch(request: FetchRequest): FetchResponse {
+        // build() refuses this fetcher, but one wrapped in another HttpFetcher reaches build() unchecked.
+        if (!defaultVerifier) {
+            throw IOException(
+                "OkHttpFetcher's base client replaces OkHttp's default hostnameVerifier",
+            )
+        }
         // The URL is never named in a message: it may carry credentials.
         val url = request.url.toHttpUrlOrNull() ?: throw IOException("OkHttpFetcher fetches https URLs only")
         if (!url.isHttps) throw IOException("OkHttpFetcher fetches https only, got ${url.scheme}")

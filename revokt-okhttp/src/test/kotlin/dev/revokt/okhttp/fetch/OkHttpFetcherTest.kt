@@ -6,7 +6,10 @@ package dev.revokt.okhttp.fetch
 import com.sun.net.httpserver.HttpExchange
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
+import dev.revokt.HttpFetcher
 import dev.revokt.RevoktTestingApi
+import dev.revokt.SeedSource
+import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.OkHttpFetcher
 import okhttp3.Authenticator
 import okhttp3.Cache
@@ -18,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -31,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPOutputStream
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.AfterTest
@@ -418,6 +423,56 @@ class OkHttpFetcherTest {
     }
 
     @Test
+    fun `a wrapped fetcher over a replaced hostnameVerifier builds, and its fetches fail before any request`() {
+        // build() sees only the wrapper, so the R rule cannot refuse it; the fetch refuses instead.
+        val lax = OkHttpFetcher(base().hostnameVerifier(HostnameVerifier { _, _ -> true }).build())
+        val wrapped = HttpFetcher { lax.fetch(it) }
+        Revokt
+            .builder()
+            .seed(SeedSource.none())
+            .http(wrapped)
+            .build()
+            .close()
+        LoopbackHttps(TestPki.wrongHost, mapOf("/x" to respond(200, "x".encodeToByteArray()))).use { server ->
+            assertFailsWith<IOException> { wrapped.fetch(request(server.url("/x"))) }
+            assertEquals(0, server.hits("/x"))
+        }
+        // Refused whatever the certificate names: the client, not the host, breaks the rule.
+        LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
+            assertFailsWith<IOException> { wrapped.fetch(request(server.url("/ok"))) }
+            assertEquals(0, server.hits("/ok"))
+        }
+    }
+
+    @Test
+    fun `on OkHttp 5 a per-call hostnameVerifier is rechecked against OkHttp's default before any request`() {
+        // Chain.withHostnameVerifier is OkHttp 5 API: the test compiles against 4.12 and calls it reflectively.
+        val override =
+            runCatching {
+                Interceptor.Chain::class.java.getMethod(
+                    "withHostnameVerifier",
+                    HostnameVerifier::class.java,
+                )
+            }.getOrNull()
+        assumeTrue(override != null, "OkHttp ${System.getProperty("revokt.okhttpVersion")} has no per-call overrides")
+        val allowAll = HostnameVerifier { _, _ -> true }
+        val perCall =
+            Interceptor { chain ->
+                val lax = checkNotNull(override).invoke(chain, allowAll) as Interceptor.Chain
+                lax.proceed(chain.request())
+            }
+        val fetcher = fetcher(base().addInterceptor(perCall).build())
+        LoopbackHttps(TestPki.wrongHost, mapOf("/x" to respond(200, "x".encodeToByteArray()))).use { server ->
+            assertFailsWith<SSLPeerUnverifiedException> { fetcher.fetch(request(server.url("/x"))) }
+            assertEquals(0, server.hits("/x"), "the request reached a server whose certificate does not name the host")
+        }
+        // The same override on a host the certificate names passes the recheck.
+        LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
+            assertEquals(200, fetcher.fetch(request(server.url("/ok"))).status)
+        }
+    }
+
+    @Test
     fun `a base client over the platform's trust does not trust the test CA, and no other trust manager runs`() {
         LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
             assertFailsWith<SSLHandshakeException> { fetcher(OkHttpClient()).fetch(request(server.url("/ok"))) }
@@ -470,6 +525,38 @@ class OkHttpFetcherTest {
                 assertFailsWith<IOException> { fetcher().fetch(request(server.url("/hang"), timeoutMillis = 300)) }
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                 assertTrue(elapsed < 5_000, "the call ran $elapsed ms past a 300 ms timeout")
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `timeoutMillis bounds a body that trickles in`() {
+        // A read timeout alone would never fire: a byte arrives every 50 ms.
+        val release = CountDownLatch(1)
+        val handlers =
+            mapOf(
+                "/trickle" to { exchange: HttpExchange ->
+                    exchange.sendResponseHeaders(200, 0)
+                    val out = exchange.responseBody
+                    try {
+                        while (release.count > 0) {
+                            out.write(ByteArray(8))
+                            out.flush()
+                            Thread.sleep(50)
+                        }
+                    } catch (ignored: IOException) {
+                        // The client went away.
+                    }
+                },
+            )
+        LoopbackHttps(handlers = handlers).use { server ->
+            try {
+                val started = System.nanoTime()
+                assertFailsWith<IOException> { fetcher().fetch(request(server.url("/trickle"), timeoutMillis = 500)) }
+                val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                assertTrue(elapsed < 5_000, "the body read ran $elapsed ms past a 500 ms timeout")
             } finally {
                 release.countDown()
             }

@@ -14,6 +14,8 @@ dependencies {
     // (verifyDependencyScopes asserts the second).
     api(project(":revokt-jsse"))
     api(libs.okhttp)
+    // Body.kt reads okio types itself; the catalog's okio, as everywhere, rather than the older one OkHttp 4.12 names.
+    implementation(libs.okio)
 
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(platform(libs.junit.bom))

@@ -77,15 +77,11 @@ source set does not exist and nothing is resolved.
 Scope changes to keys already trusted:
 
 - `5DD80B0DDCCBE005F0A47FD66751E1A6E2001B8D` (uid "lysine.dev `<project-lysine@commonhaus.org>`", ed25519, created
-  2026-07-21; trusted for `com.squareup.okio` since the bootstrap) also trusts `com.squareup.okhttp3` `okhttp` and
+  2026-07-21; already trusted for `com.squareup.okio`) also trusts `com.squareup.okhttp3` `okhttp` and
   `okhttp-jvm` (#364). Checked against OkHttp's `CHANGELOG.md` on `github.com/lysine-dev/okhttp` (5.5.0: "OkHttp
   artifacts are now signed with our new signing key", linking this fingerprint on `keyserver.ubuntu.com`), and by
   `gpg --verify` of the Maven Central `.asc` signatures for the `okhttp` 4.12.1 jar, `.module` and `.pom`, the `okhttp`
   5.5.1 `.module` and `.pom`, and the `okhttp-jvm` 5.5.1 jar and `.module`.
-- `66B50994442D2D40` (Square Clippy `<opensource@squareup.com>`, the key OkHttp and Okio signed with before 2026) is an
-  ignored key, not a trusted one (#364): it signs only okio 3.6.0, which OkHttp 4.12's POM names and revokt-okhttp's
-  compile classpath resolves. Its `okio` `.module` and `okio-jvm` jar and `.module` are pinned by SHA-256, checked
-  against Maven Central's SHA-1 files and by `gpg --verify` of their `.asc` signatures under that key.
 
 ## State of signature verification
 
