@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.engine.runtime
+
+import dev.revokt.ChainSource
+import dev.revokt.Dataset
+import dev.revokt.Enforcement
+import dev.revokt.Finding
+import dev.revokt.PathReason
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktStatus
+import dev.revokt.Rule
+import dev.revokt.UnevaluatedReason
+import dev.revokt.Verdict
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.LongAdder
+
+/**
+ * One `Revokt`'s counters behind `revokt.status()` (spec §4 `RevoktStatus`, §5.1 flow step 3a). Lock-free: each
+ * counter is its own atomic, so a [status] snapshot is cheap and not atomic across counters.
+ *
+ * - [apply] counts one verdict, once per trust-manager handshake that reached flow step 3, after step 3a and never
+ *   inside an evaluation: `Evaluator.evaluate` counts nothing (B32). `rejects` advances under `ENFORCE` only and
+ *   `wouldRejects` under `OBSERVE` only, both on `Verdict.rule`.
+ * - [unevaluated] counts a handshake that returned after flow step 1 without reaching step 2; monotonic since
+ *   `build()`, and the one group [freeze] leaves live.
+ * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
+ * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
+ *   a handshake still in flight applies later.
+ *
+ * The counters whose producers come in later issues (`shadowWouldRejects`, `verdictCacheHits`, the readiness counters,
+ * `pendingAllows` and the listener counters) are declared on [RevoktStatus] and stay 0 here until then.
+ */
+@RevoktInternalApi
+public class StatusCounters internal constructor() {
+    private val evaluations = LongAdder()
+    private val rejects = AtomicLongArray(RULES.size)
+    private val wouldRejects = AtomicLongArray(RULES.size)
+    private val fired = AtomicLongArray(RULES.size)
+    private val exempted = AtomicLongArray(RULES.size)
+    private val noData = AtomicLongArray(DATASETS.size)
+    private val stale = AtomicLongArray(DATASETS.size)
+    private val reasons = AtomicLongArray(REASONS.size)
+    private val chainSources = AtomicLongArray(SOURCES.size)
+    private val fallbackUsed = LongAdder()
+    private val verifierErrors = LongAdder()
+    private val candidatesDropped = LongAdder()
+    private val storeFailures = AtomicLong()
+    private val unevaluated = AtomicLongArray(UNEVALUATED.size)
+
+    /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
+    private val frozen = AtomicReference<RevoktStatus?>(null)
+
+    /** Counts [evaluation]'s verdict, applied under [enforcement] (spec §5.1 flow step 3a); `OFF` never gets here. */
+    public fun apply(
+        evaluation: Evaluation,
+        enforcement: Enforcement,
+    ) {
+        val verdict = evaluation.verdict
+        evaluations.increment()
+        verdict.rule?.let {
+            when (enforcement) {
+                Enforcement.ENFORCE -> rejects.incrementAndGet(it.ordinal)
+
+                Enforcement.OBSERVE -> wouldRejects.incrementAndGet(it.ordinal)
+
+                // Under OFF flow steps 2 to 4 do not run, so no verdict is applied.
+                Enforcement.OFF -> Unit
+            }
+        }
+        verdict.rules.forEach { fired.incrementAndGet(it.ordinal) }
+        findings(verdict)
+        dataStates(verdict)
+        // noIssuer and parseFailed, by the reported reason: a path of that status always fires its rule, so each sums
+        // to its fired count. One array over every PathReason; RevoktStatus keeps each map to its status's reasons.
+        verdict.path.reason?.let { reasons.incrementAndGet(it.ordinal) }
+        chainSources.incrementAndGet(verdict.path.source.ordinal)
+        evaluation.detail?.let {
+            if (it.usedFallback) fallbackUsed.increment()
+            candidatesDropped.add(it.candidatesDropped.toLong())
+        }
+    }
+
+    /** `exempted` per `Finding.Exempted` rule, `verifierErrors` per `Finding.VerifierError`. */
+    private fun findings(verdict: Verdict) {
+        for (finding in verdict.findings) {
+            when (finding) {
+                is Finding.Exempted -> exempted.incrementAndGet(finding.rule.ordinal)
+                is Finding.VerifierError -> verifierErrors.increment()
+                else -> Unit
+            }
+        }
+    }
+
+    /** `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set. */
+    private fun dataStates(verdict: Verdict) {
+        for ((dataset, state) in verdict.dataStates) {
+            if (Rule.NO_DATA in state.rules) noData.incrementAndGet(dataset.ordinal)
+            if (state.stale) stale.incrementAndGet(dataset.ordinal)
+        }
+    }
+
+    /** Counts a handshake that returned after flow step 1 for [reason] (spec §5.1 "Lifecycle"). */
+    public fun unevaluated(reason: UnevaluatedReason) {
+        unevaluated.incrementAndGet(reason.ordinal)
+    }
+
+    /** Adds [count] store faults (spec §6.5), each counted once by the step that found it. */
+    internal fun storeFailures(count: Int) {
+        if (count > 0) storeFailures.addAndGet(count.toLong())
+    }
+
+    /** The store faults counted so far. */
+    internal val storeFailureCount: Long get() = storeFailures.get()
+
+    /** Fixes every counter but `unevaluated` at its current value (spec §5.1 `close()`); a second call keeps the first. */
+    public fun freeze() {
+        if (frozen.get() == null) frozen.compareAndSet(null, live().build())
+    }
+
+    /** The snapshot `revokt.status()` returns, with the instance's [trustManagerCount]. */
+    public fun status(trustManagerCount: Int): RevoktStatus =
+        (frozen.get()?.newBuilder() ?: live())
+            .also { b ->
+                b.unevaluated = UNEVALUATED.associateWith { unevaluated.get(it.ordinal) }
+                b.trustManagerCount = trustManagerCount
+            }.build()
+
+    /** The live counters, as a builder. */
+    private fun live(): RevoktStatus.Builder =
+        RevoktStatus.Builder().also { b ->
+            b.evaluations = evaluations.sum()
+            b.rejects = RULES.associateWith { rejects.get(it.ordinal) }
+            b.wouldRejects = RULES.associateWith { wouldRejects.get(it.ordinal) }
+            b.fired = RULES.associateWith { fired.get(it.ordinal) }
+            b.exempted = RULES.associateWith { exempted.get(it.ordinal) }
+            b.noData = DATASETS.associateWith { noData.get(it.ordinal) }
+            b.stale = DATASETS.associateWith { stale.get(it.ordinal) }
+            val byReason = REASONS.associateWith { reasons.get(it.ordinal) }
+            b.noIssuer = byReason
+            b.parseFailed = byReason
+            b.chainSources = SOURCES.associateWith { chainSources.get(it.ordinal) }
+            b.fallbackUsed = fallbackUsed.sum()
+            b.verifierErrors = verifierErrors.sum()
+            b.candidatesDropped = candidatesDropped.sum()
+            b.storeFailures = storeFailures.get()
+        }
+
+    private companion object {
+        val RULES = Rule.entries
+        val DATASETS = Dataset.entries
+        val REASONS = PathReason.entries
+        val SOURCES = ChainSource.entries
+        val UNEVALUATED = UnevaluatedReason.entries
+    }
+}

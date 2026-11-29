@@ -174,8 +174,14 @@ public class CrliteRuntime internal constructor(
     private var seededSynchronously = false
 
     /**
-     * The store failures the last run of the start task's store step counted, each once (spec §5.1, §6.5): its value
-     * for `storeFailures`, which 0.2 only logs (§11's 0.2 row has no `state`).
+     * The counters behind `revokt.status()` (spec §4 `RevoktStatus`): the trust managers apply verdicts and the
+     * unevaluated handshakes to it, and this runtime adds the store failures each step counted.
+     */
+    public val counters: StatusCounters = StatusCounters()
+
+    /**
+     * The store failures the last run of the start task's store step counted, each once (spec §5.1, §6.5); each run
+     * also adds them to [counters].
      */
     @Volatile
     internal var startStoreFailures: Int = 0
@@ -297,6 +303,7 @@ public class CrliteRuntime internal constructor(
         // common cold start never decodes on the calling thread, and a readable store masks a bad seed.
         if (storedLive(store)) return true
         val load = loader.load(nowMillis)
+        counters.storeFailures(load.storeFailures)
         when (load) {
             is SeedLoad.Installed -> noteSeedAge(load.timestampMillis, nowMillis)
 
@@ -591,8 +598,9 @@ public class CrliteRuntime internal constructor(
         fun done(unresolved: Boolean): Recovery {
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
-            // Noted for [startStoreFailures], and logged: §11's 0.2 row has no `state`.
+            // Noted for [startStoreFailures], counted for status(), and logged.
             startStoreFailures = counted
+            counters.storeFailures(counted)
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
             // Once, from the generation the step leaves served: a later pass may replace one it served first.
             noteServedSeed(store.dataset) { nowMillis }
@@ -659,6 +667,7 @@ public class CrliteRuntime internal constructor(
             logger.safeLog(LogLevel.INFO, "${result.sourceId}: installed ${result.installed.values.joinToString()}")
         }
         for (w in result.warnings) logger.safeLog(LogLevel.WARN, "${w.code}: ${w.message}")
+        counters.storeFailures(run.storeFailures)
         if (run.storeFailures > 0) logger.safeLog(LogLevel.WARN, "the sync counted ${run.storeFailures} store failures")
     }
 

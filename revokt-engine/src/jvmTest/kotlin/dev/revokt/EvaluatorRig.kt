@@ -142,7 +142,7 @@ internal class EvaluatorRig(
     ): Verdict {
         last = null
         val index = checkNotNull(indexed).also { anchorReads++ }
-        return core.handshake(certificates, host, index).also { details[it] = last?.detail }
+        return core.handshake(certificates, host, index).verdict.also { details[it] = last?.detail }
     }
 
     companion object {

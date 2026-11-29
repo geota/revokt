@@ -13,6 +13,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.walker.IndexedSnapshot
+import dev.revokt.engine.walker.PathDetail
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.isFatal
 import java.security.cert.X509Certificate
@@ -32,14 +33,27 @@ public class Handshakes internal constructor(
      * (normalised to host', once), over [anchors], the trust manager's one read of its anchor snapshot. `decide` reads
      * the chain ([PlatformCertificates]) inside the catch boundary (spec §5.5): a throw reading the leaf, or anywhere
      * else in decision steps 1 to 8, is the verdict's `ENGINE_ERROR`, a throw reading an issuer drops that candidate,
-     * and only a fatal error propagates.
+     * and only a fatal error propagates. The trust manager applies the result to [StatusCounters] (flow step 3a).
      */
     public fun evaluate(
         chain: Array<out X509Certificate?>?,
         host: String?,
         anchors: IndexedSnapshot,
-    ): Verdict = evaluator.handshake(PlatformCertificates(chain?.toList().orEmpty()), host, anchors)
+    ): Evaluation =
+        evaluator.handshake(PlatformCertificates(chain?.toList().orEmpty()), host, anchors).let {
+            Evaluation(it.verdict, it.decision?.detail)
+        }
 }
+
+/**
+ * One handshake's [verdict] (spec §5.1 flow step 3) and the decision's [detail], which carries the counters `Verdict`
+ * does not (`fallbackUsed`, `candidatesDropped`); null when the catch boundary caught a throw before a decision.
+ */
+@RevoktInternalApi
+public class Evaluation internal constructor(
+    public val verdict: Verdict,
+    internal val detail: PathDetail?,
+)
 
 /**
  * A trust manager's presented chain, read from the platform's certificates as `decide` asks (spec §5.3, §9.2): each

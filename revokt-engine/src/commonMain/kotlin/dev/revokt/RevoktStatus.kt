@@ -1,0 +1,215 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt
+
+import dev.revokt.engine.policy.reasonsOf
+
+/**
+ * A snapshot of one `Revokt`'s counters (spec §4 `revokt.status()`): cheap to take, and not atomic across counters.
+ * [unevaluated] is monotonic since `build()` and the one group that still advances in `CREATED`, after `close()` and
+ * under `OFF`; every other counter is monotonic since `start()` and frozen after `close()`. Every map is zero-filled
+ * over its key set: the rule-keyed maps over `Rule.entries`, the dataset-keyed maps over `Dataset.entries`, [noIssuer]
+ * and [parseFailed] over the `PathReason`s of their status, [chainSources] over `ChainSource.entries` and
+ * [unevaluated] over `UnevaluatedReason.entries`.
+ *
+ * Counters advance once per applied verdict (spec §5.1 flow step 3a), on every trust-manager path, never inside
+ * `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
+ * builder, equal by content except [readinessWaitNanosTotal], a timing field.
+ */
+public class RevoktStatus private constructor(
+    builder: Builder,
+) {
+    // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
+    // fields are added (the class is growable).
+
+    /** Verdicts applied. */
+    public val evaluations: Long = builder.evaluations
+
+    /** `Rejected` verdicts by `Verdict.rule`, under `ENFORCE` only. */
+    public val rejects: Map<Rule, Long> = filled(builder.rejects, Rule.entries)
+
+    /** `Rejected` verdicts by `Verdict.rule`, under `OBSERVE` only: what `ENFORCE` would have rejected. */
+    public val wouldRejects: Map<Rule, Long> = filled(builder.wouldRejects, Rule.entries)
+
+    /** The shadow policy's `Rejected` verdicts by rule, under `ENFORCE` and `OBSERVE`. */
+    public val shadowWouldRejects: Map<Rule, Long> = filled(builder.shadowWouldRejects, Rule.entries)
+
+    /** Each rule in `Verdict.rules`, whatever its outcome, exempted ones included. */
+    public val fired: Map<Rule, Long> = filled(builder.fired, Rule.entries)
+
+    /** Each `Finding.Exempted` rule. */
+    public val exempted: Map<Rule, Long> = filled(builder.exempted, Rule.entries)
+
+    /** Verdicts whose data state for the dataset fired `NO_DATA`. */
+    public val noData: Map<Dataset, Long> = filled(builder.noData, Dataset.entries)
+
+    /** Verdicts whose data state for the dataset had its loud `stale` flag set. */
+    public val stale: Map<Dataset, Long> = filled(builder.stale, Dataset.entries)
+
+    /** `fired[NO_ISSUER]` by the reported reason, after the `PLATFORM_ONLY` promotion. */
+    public val noIssuer: Map<PathReason, Long> = filled(builder.noIssuer, reasonsOf(PathStatus.NO_ISSUER))
+
+    /** `fired[PARSE_FAILED]` by reason: its values sum to `fired[PARSE_FAILED]`. */
+    public val parseFailed: Map<PathReason, Long> = filled(builder.parseFailed, reasonsOf(PathStatus.PARSE_FAILED))
+
+    /** Verdicts by `Finding.Path.source`. */
+    public val chainSources: Map<ChainSource, Long> = filled(builder.chainSources, ChainSource.entries)
+
+    /** Verdicts whose decision evaluated a PKIX fallback path, `Found` or `Budget`. */
+    public val fallbackUsed: Long = builder.fallbackUsed
+
+    /** `Finding.VerifierError` findings; `FallbackNotUsed` is not counted. */
+    public val verifierErrors: Long = builder.verifierErrors
+
+    /** Presented certificates the parser rejected, or whose read threw, which the walker never saw. */
+    public val candidatesDropped: Long = builder.candidatesDropped
+
+    /** Verdicts applied from a verdict cache. */
+    public val verdictCacheHits: Long = builder.verdictCacheHits
+
+    /** Store faults the data path counted, each once (spec §5.1, §6.5); the next install heals them. */
+    public val storeFailures: Long = builder.storeFailures
+
+    /** The trust managers this instance holds. */
+    public val trustManagerCount: Int = builder.trustManagerCount
+
+    /** Events dropped from the listener ring. */
+    public val droppedEvents: Long = builder.droppedEvents
+
+    /** `Rejected` events among [droppedEvents]. */
+    public val droppedRejectedEvents: Long = builder.droppedRejectedEvents
+
+    /** Listener deliveries that threw, and listener submissions an executor refused. */
+    public val listenerFailures: Long = builder.listenerFailures
+
+    /**
+     * Handshakes that returned after flow step 1 without reaching step 2, on every trust manager, by reason: the one
+     * group that still advances in `CREATED`, after `close()` and under `OFF`, so an operator can tell "no traffic" from
+     * "not checking".
+     */
+    public val unevaluated: Map<UnevaluatedReason, Long> = filled(builder.unevaluated, UnevaluatedReason.entries)
+
+    /** Handshakes that waited at flow step 0. */
+    public val readinessWaits: Long = builder.readinessWaits
+
+    /** Flow step 0 waits that timed out. */
+    public val readinessTimeouts: Long = builder.readinessTimeouts
+
+    /** The total time handshakes waited at flow step 0. A timing field, so not part of equality, hashing or `toString`. */
+    public val readinessWaitNanosTotal: Long = builder.readinessWaitNanosTotal
+
+    /** Verdicts computed while the dataset was pending, so allowed without its data. */
+    public val pendingAllows: Map<Dataset, Long> = filled(builder.pendingAllows, Dataset.entries)
+
+    /** A builder holding this snapshot's values. */
+    internal fun newBuilder(): Builder =
+        Builder().also {
+            it.evaluations = evaluations
+            it.rejects = rejects
+            it.wouldRejects = wouldRejects
+            it.shadowWouldRejects = shadowWouldRejects
+            it.fired = fired
+            it.exempted = exempted
+            it.noData = noData
+            it.stale = stale
+            it.noIssuer = noIssuer
+            it.parseFailed = parseFailed
+            it.chainSources = chainSources
+            it.fallbackUsed = fallbackUsed
+            it.verifierErrors = verifierErrors
+            it.candidatesDropped = candidatesDropped
+            it.verdictCacheHits = verdictCacheHits
+            it.storeFailures = storeFailures
+            it.trustManagerCount = trustManagerCount
+            it.droppedEvents = droppedEvents
+            it.droppedRejectedEvents = droppedRejectedEvents
+            it.listenerFailures = listenerFailures
+            it.unevaluated = unevaluated
+            it.readinessWaits = readinessWaits
+            it.readinessTimeouts = readinessTimeouts
+            it.readinessWaitNanosTotal = readinessWaitNanosTotal
+            it.pendingAllows = pendingAllows
+        }
+
+    /**
+     * Every field but the timing field, named, in declaration order: equality, hashing and [toString] all read this one
+     * list.
+     */
+    private fun fields(): List<Pair<String, Any?>> =
+        listOf(
+            "evaluations" to evaluations,
+            "rejects" to rejects,
+            "wouldRejects" to wouldRejects,
+            "shadowWouldRejects" to shadowWouldRejects,
+            "fired" to fired,
+            "exempted" to exempted,
+            "noData" to noData,
+            "stale" to stale,
+            "noIssuer" to noIssuer,
+            "parseFailed" to parseFailed,
+            "chainSources" to chainSources,
+            "fallbackUsed" to fallbackUsed,
+            "verifierErrors" to verifierErrors,
+            "candidatesDropped" to candidatesDropped,
+            "verdictCacheHits" to verdictCacheHits,
+            "storeFailures" to storeFailures,
+            "trustManagerCount" to trustManagerCount,
+            "droppedEvents" to droppedEvents,
+            "droppedRejectedEvents" to droppedRejectedEvents,
+            "listenerFailures" to listenerFailures,
+            "unevaluated" to unevaluated,
+            "readinessWaits" to readinessWaits,
+            "readinessTimeouts" to readinessTimeouts,
+            "pendingAllows" to pendingAllows,
+        )
+
+    override fun equals(other: Any?): Boolean = other is RevoktStatus && fields() == other.fields()
+
+    override fun hashCode(): Int = fields().hashCode()
+
+    override fun toString(): String =
+        fields().joinToString(prefix = "RevoktStatus(", postfix = ")") { (name, value) -> "$name=$value" }
+
+    /**
+     * Builds a [RevoktStatus] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
+     * each map over its key set and copies it.
+     */
+    internal class Builder {
+        var evaluations: Long = 0
+        var rejects: Map<Rule, Long> = emptyMap()
+        var wouldRejects: Map<Rule, Long> = emptyMap()
+        var shadowWouldRejects: Map<Rule, Long> = emptyMap()
+        var fired: Map<Rule, Long> = emptyMap()
+        var exempted: Map<Rule, Long> = emptyMap()
+        var noData: Map<Dataset, Long> = emptyMap()
+        var stale: Map<Dataset, Long> = emptyMap()
+        var noIssuer: Map<PathReason, Long> = emptyMap()
+        var parseFailed: Map<PathReason, Long> = emptyMap()
+        var chainSources: Map<ChainSource, Long> = emptyMap()
+        var fallbackUsed: Long = 0
+        var verifierErrors: Long = 0
+        var candidatesDropped: Long = 0
+        var verdictCacheHits: Long = 0
+        var storeFailures: Long = 0
+        var trustManagerCount: Int = 0
+        var droppedEvents: Long = 0
+        var droppedRejectedEvents: Long = 0
+        var listenerFailures: Long = 0
+        var unevaluated: Map<UnevaluatedReason, Long> = emptyMap()
+        var readinessWaits: Long = 0
+        var readinessTimeouts: Long = 0
+        var readinessWaitNanosTotal: Long = 0
+        var pendingAllows: Map<Dataset, Long> = emptyMap()
+
+        fun build(): RevoktStatus = RevoktStatus(this)
+    }
+
+    private companion object {
+        /** A read-only copy of [counts] over exactly [keys], in their order, a missing key at 0. */
+        fun <K> filled(
+            counts: Map<K, Long>,
+            keys: List<K>,
+        ): Map<K, Long> = buildMap { keys.forEach { put(it, counts[it] ?: 0L) } }
+    }
+}

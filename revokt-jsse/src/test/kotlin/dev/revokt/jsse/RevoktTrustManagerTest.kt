@@ -21,6 +21,7 @@ import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
+import dev.revokt.UnevaluatedReason
 import dev.revokt.VerifyResult
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.RecordingTrustManager
@@ -151,7 +152,7 @@ class RevoktTrustManagerTest {
 
     private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
 
-    private fun Revokt.unevaluated(reason: UnevaluatedReason): Long = handshakeGate.unevaluatedCount(reason)
+    private fun Revokt.unevaluated(reason: UnevaluatedReason): Long = status().unevaluated.getValue(reason)
 
     /** A loopback TLS server presenting the leaf and the CA; each accepted connection handshakes and writes one byte. */
     private fun server(leaf: TestPki.Leaf = TestPki.loopback): Int {

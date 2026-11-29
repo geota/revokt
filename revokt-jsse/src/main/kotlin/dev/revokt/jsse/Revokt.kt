@@ -22,6 +22,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.RevoktLoggers
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
+import dev.revokt.RevoktStatus
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -30,6 +31,7 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
@@ -69,7 +71,7 @@ import kotlin.time.TimeSource
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
  * [start] loads the data and [close] releases it, both idempotent; [trustManager] checks each handshake's chain once
  * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
- * and [state] publishes what changed.
+ * [state] publishes what changed, and [status] counts the verdicts.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member, and one per loader step of §5.1 it drives.
 public class Revokt private constructor(
@@ -175,8 +177,22 @@ public class Revokt private constructor(
         handshakes = both.handshakes
     }
 
-    /** The in-flight count and the `unevaluated` counters every trust manager of this instance shares (spec §5.1). */
+    /** The in-flight count every trust manager of this instance shares (spec §5.1). */
     internal val handshakeGate = HandshakeGate()
+
+    /** The counters behind [status], which every trust manager of this instance applies to (spec §4, §5.1 step 3a). */
+    internal val counters: StatusCounters get() = runtime.counters
+
+    /**
+     * A cheap snapshot of this instance's counters (spec §4 `revokt.status()`), not atomic across counters, every map
+     * zero-filled over its key set. `unevaluated` is monotonic since `build()` and advances in every state: a handshake
+     * that returned after the platform call in `CREATED`, after [close] or under `OFF`. Every other counter is monotonic
+     * since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per handshake that
+     * reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
+     * the data path counted. [evaluator] counts nothing. `shadowWouldRejects`, `verdictCacheHits`, the readiness
+     * counters, `pendingAllows` and the listener counters stay 0 until the features that produce them.
+     */
+    public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
 
     /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
     internal val lifecycleNow: RevoktLifecycle get() = lifecycle
@@ -364,9 +380,9 @@ public class Revokt private constructor(
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
-     * as suppressed when their body threw); a second `close()` is then a no-op. Then [state] is published `CLOSED`, before
-     * a second `close()` waiting on this one returns. Throws [IllegalStateException] on the loader thread and from
-     * [start]'s own thread, before doing anything.
+     * as suppressed when their body threw); a second `close()` is then a no-op. Then [status]'s counters other than
+     * `unevaluated` are frozen, and [state] is published `CLOSED`, before a second `close()` waiting on this one
+     * returns. Throws [IllegalStateException] on the loader thread and from [start]'s own thread, before doing anything.
      */
     override fun close() {
         val thread = Thread.currentThread()
@@ -418,6 +434,8 @@ public class Revokt private constructor(
             failure?.addSuppressed(t) ?: run { failure = t }
         } finally {
             nextSyncAtMillis = null
+            // Once the loader has stopped, so its last store failures are in: every counter but unevaluated stays here.
+            counters.freeze()
             try {
                 publish()
             } finally {

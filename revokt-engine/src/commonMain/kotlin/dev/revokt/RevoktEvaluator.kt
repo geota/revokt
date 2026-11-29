@@ -5,6 +5,7 @@
 
 package dev.revokt
 
+import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.EvaluationInput
 import dev.revokt.engine.evaluate.NamedEngine
 import dev.revokt.engine.evaluate.evaluate
@@ -72,7 +73,7 @@ internal class RevoktEvaluator(
             }
         val input =
             EvaluationInput(chain, normalisedHost(request.host), generation(), policy(), source = request.chainSource)
-        return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis)
+        return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis).verdict
     }
 
     /**
@@ -83,13 +84,13 @@ internal class RevoktEvaluator(
      * issuer drops that candidate, and neither escapes. [host] is the host as the overload found it, normalised here, once, to
      * host'. The generation and the policy are read once each, as in [evaluate], and the time is one read of the clock.
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
-     * that is the caller's (B32).
+     * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
      */
     fun handshake(
         certificates: PresentedCertificates,
         host: String?,
         indexed: IndexedSnapshot,
-    ): Verdict {
+    ): Evaluated {
         val input = EvaluationInput(certificates, normalisedHost(host), generation(), policy())
         return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null)
     }
@@ -104,7 +105,7 @@ internal class RevoktEvaluator(
         indexed: IndexedSnapshot,
         verified: Boolean,
         nowMillis: Long?,
-    ): Verdict {
+    ): Evaluated {
         val evaluated =
             evaluate(
                 input,
@@ -131,7 +132,7 @@ internal class RevoktEvaluator(
                 }"
         val reason = verdict.path.reason?.let { "($it)" } ?: ""
         logger.safeLog(LogLevel.DEBUG, "${route.label}: ${verdict.path.status}$reason: $detail")
-        return verdict
+        return evaluated
     }
 
     /**
