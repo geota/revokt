@@ -139,7 +139,9 @@ rebuilt client's dropped instance never counts against it. The `sslContext` memo
 `SSLContext` holds its trust managers strongly, and a strong memo would pin every instance.
 
 **Caches.** A path-cache entry keeps the leaf only, never the other presented certificates, which would let a server
-park `PATH_CACHE_ENTRIES × MAX_PRESENTED_BYTES` in the cache.
+park `PATH_CACHE_ENTRIES × MAX_PRESENTED_BYTES` in the cache. Each `Cert`, presented or in the store, computes its
+canonical subject once, at construction, and its canonical issuer at most once, on first use, so the relation test
+never canonicalises a name twice per pair.
 
 **Listeners.** An event carrying `Finding.Exempted` takes `Rejected` priority so that exempted evidence, which an
 audit reads, never vanishes under load. The drain re-checks the tail after clearing its flag because an enqueue that

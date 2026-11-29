@@ -489,7 +489,7 @@ tests; **live checks** are informational.
     handshake does.
   - `RevoktListenerTest`: a listener registered later sees only later events; a throwing `onVerdict` counts
     `listenerFailures` and the drain continues; an executor that is shut down removes its listener; 65 `Accepted`
-    events drop the oldest (`droppedEvents == 1`); a `Rejected` event evicts an `Accepted` one; an `Exempted` event
+    events with the listener's executor held drop the oldest (`droppedEvents == 1`); a `Rejected` event evicts an `Accepted` one; an `Exempted` event
     overflows to the side queue; under `OBSERVE` a revoked chain → `enforced == false` and
     `wouldRejects[REVOKED] == 1`; `onStateChanged` sees `STARTED`, then `CLOSED`; a listener whose executor is held
     while two states publish gets only the latest, and never one state twice. The ring, the side queue and the drain
@@ -499,30 +499,41 @@ tests; **live checks** are informational.
     4,097 `Rejected` events → `droppedRejectedEvents == 1`, the oldest dropped; 66 `Accepted` events → the listener
     receives the last 64, after a sequence jump; no listener registered → nothing enqueued and no drop counted; a
     `removeListener` during a drain → nothing after the current event is delivered to it; the side queue is empty once
-    the slowest of two listeners has drained; a verdict-cache hit emits no event.
+    the slowest of two listeners has drained; with the listener drained, 64 `Rejected` events then one `Accepted` → the
+    `Accepted` one delivered, `droppedEvents == 0`; `onVerdict` runs on the listener's executor, never on the
+    handshake thread; a verdict-cache hit emits no event, and a path-cache hit emits one.
   - `ReadinessTest` (a fake `TimeSource`): no wait under `OFF` or with `needsData` false; under `needsData` a socket
-    handshake waits until the start task installs and then proceeds before `dataDeadline`; with no seed and the first
+    handshake waits until the start task installs and then proceeds before `dataDeadline`, its verdict under the
+    installed generation (`pendingAllows` unchanged); with no seed and the first
     sync's fetch held on the loader it proceeds at `dataDeadline`; the `SSLEngine` and 2-arg overloads never wait; `OBSERVE` waits
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
-    `readyFuture()` leaves another pending; `pendingAllows` counts a pending-allowed verdict.
+    `readyFuture()` leaves another pending; `pendingAllows` counts a pending-allowed verdict; a handshake waiting at
+    step 0 when `close()` runs proceeds without an exception from the wait.
   - `TrustManagerRegistryTest`: with `maxTrustManagers` instances live, the next distinct delegate →
     `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`, `trustManagerCount`
-    unchanged; one of them dropped and its `WeakReference` cleared, with no `ReferenceQueue` delivery → the next
-    succeeds; the same delegate twice → one instance (`===`), counted once; `trustManager(d)` from inside the
-    delegate's `getAcceptedIssuers()` → `IllegalStateException("re-entrant trustManager() from a delegate")`; a failed
+    unchanged; one of them dropped and its `WeakReference` cleared through the registry's reference seam (an
+    internal factory of the entries' references and their queue, which the test replaces so that it clears a reference
+    and never delivers it to the queue) → the next succeeds; a dropped trust manager's reference, delivered to the
+    queue while its delegate is still strongly reachable, is purged at the next factory call; the same delegate twice → one instance (`===`), counted once; `trustManager(d)` that would create an
+    instance, from inside the delegate's `getAcceptedIssuers()` → `IllegalStateException("re-entrant trustManager()
+    from a delegate")`; a failed
     build, then a good one for the same delegate → built again, succeeds; `sslContext(d, km)` with the same delegate
     and `===` key managers → the same context, and with `null` against an empty array, or another key manager at one
     index → distinct contexts; a dropped context is collected; after `close()` no context is memoised; a loader or
-    refresh task holds no strong reference to a dropped trust manager, which is collected while the loader runs.
+    refresh task holds no strong reference to a dropped trust manager, which is collected while the loader runs; under
+    the sole-seed `ENFORCE` configuration with the seed's decode held, a `trustManager(d)` racing `start()` returns
+    before the decode completes; a `RevoktState` collector and a listener executor that call `trustManager(d)` from
+    inside `start()`'s publishes return without waiting for the lock.
   - `CacheTest` (a fake `TimeSource`): a path-cache entry expires 10 min after insertion and a verdict-cache entry
     60 s after, a hit extending neither; `caches { pathEntries = 2 }` → a third distinct chain evicts the least
     recently used; a generation install misses the verdict cache and hits the path cache; a policy or shadow-policy
     change misses the verdict cache only; the same chain under another host misses the verdict cache and, on the JVM,
     hits the path cache; a cached pending allow is not served once `NO_DATA` should fire; a path-cache entry holds the
-    leaf's DER and none of the other presented certificates; a hit reports `cacheHit = true` and the key's
-    `anchorSnapshotId`, advances `pathCacheHits` and the counters as a miss does, emits no event, and rebuilds an
-    exemption's `PresentedChain` from the live chain; a `decide` or `build` that throws caches nothing; a walker
+    leaf's DER and none of the other presented certificates; a path-cache hit (a verdict-cache miss) reports
+    `cacheHit = true` and the key's `anchorSnapshotId`, advances `pathCacheHits`, emits one event, and rebuilds an
+    exemption's `PresentedChain` from the live chain; a verdict-cache hit advances `verdictCacheHits` and the counters
+    as a miss does and emits no event; a `decide` or `build` that throws caches nothing; a walker
     reason of `UNANCHORED` schedules one `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and
     the triggering verdict stands.
   - `ShadowPolicyTest`: a throwing shadow exemption → not exempt plus a shadow-only `EngineError`, the enforced verdict

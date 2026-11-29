@@ -1011,8 +1011,9 @@ only; refresh is disabled. **Fetches run no revokt trust manager** (§4 `HttpFet
 
 `checkClientTrusted` and `getAcceptedIssuers` delegate to the platform unchanged.
 
-**Readiness.** One internal future per `Revokt`, `dataReady`, is completed normally once no dataset is `pending` (§8
-"Data rules are per dataset"), by the loader at `dataDeadline` (the flip to `STARTED` plus `awaitData`, on the
+**Readiness.** One internal future per `Revokt`, `dataReady`, is completed normally once the generation snapshot that
+leaves no required dataset `pending` (§8 "Data rules are per dataset") is published, never before, so a handshake it
+wakes reads that snapshot at flow step 2; by the loader at `dataDeadline` (the flip to `STARTED` plus `awaitData`, on the
 monotonic `TimeSource`, without `orTimeout`, which is API 31+) if it is still pending, and by `close()`; it is never
 completed exceptionally (`ReadinessTest`). Waiting overloads wait on it only under `needsData` (flow step 0), each for
 at most `max(0, dataDeadline − now)`, so the handshake's own bound ends the wait and a fetch or install in flight on
@@ -1021,8 +1022,10 @@ the loader never lengthens it; step 0 does not run under `OFF`, and `OBSERVE` wa
 `CertificateException("interrupted")` with no verdict (`ReadinessTest`). The public `awaitReady()` and `readyFuture()`
 wait for `RevoktState.ready`, with no deadline (§4).
 
-**Listeners** are dispatched off the handshake thread, on each listener's executor. Events carry monotonic sequence
-numbers and pass through one sequence-indexed ring of `EVENT_RING_CAPACITY`. An event whose verdict is `Rejected` or
+**Listeners** are dispatched off the handshake thread, on each listener's executor (`RevoktListenerTest`). Events carry monotonic sequence
+numbers and pass through one sequence-indexed ring of `EVENT_RING_CAPACITY`. The ring and the side queue below hold,
+count toward their capacity and evict only the entries some cursor has not passed: an entry every cursor has passed is
+released, so a drop counts only an event some listener had not read. An event whose verdict is `Rejected` or
 carries `Finding.Exempted` has `Rejected` priority, so exempted evidence never leaves the audit stream under load; any
 other event is `Accepted`. Into a full ring an `Accepted` event evicts the oldest `Accepted` one, itself when the ring
 holds none, and a `Rejected`-priority event evicts the oldest `Accepted` one, each eviction counting `droppedEvents`;
@@ -1038,7 +1041,7 @@ throwing `execute` removes the listener, flow step 3b). The task copies the pend
 outside the lock, each `onVerdict` under its own try/catch: a throw, caught as flow step 3b catches, counts
 `listenerFailures` and the drain continues, so a cursor never stalls. It then advances the cursor, clears the flag,
 re-checks `tail > cursor` and, if so, CASes the flag again and loops, so no wake-up is lost (fixture (h) "an enqueue
-racing a drain's flag clear"). A side-queue entry is released once every cursor has passed it (`RevoktListenerTest`).
+racing a drain's flag clear"; `RevoktListenerTest`).
 
 **Trust managers per delegate** and **Caches** are in [trust-managers.md](trust-managers.md), which this section
 points to; a reference in this file to either name means that file.

@@ -12,9 +12,9 @@ count the live referents, and either return the instance whose delegate is `=== 
 throws, every entry whose `WeakReference.get()` is null is evicted, whether or not the `ReferenceQueue` has delivered
 it, and `IllegalStateException("<n> live trust managers; close clients or reuse delegates")` is thrown only when the
 live referents still reach `maxTrustManagers` (fixture (h) "`limits { maxTrustManagers = 2 }`";
-`TrustManagerRegistryTest`). The `ReferenceQueue` is registered on the trust-manager reference. Loader and refresh
-tasks hold a `WeakReference` to the trust manager, `get()` it on each run and reach the delegate through it, so no task
-keeps a dropped client's instance live (`TrustManagerRegistryTest`).
+`TrustManagerRegistryTest`). The `ReferenceQueue` is registered on the trust-manager reference
+(`TrustManagerRegistryTest`). Loader and refresh tasks hold a `WeakReference` to the trust manager, `get()` it on each
+run and reach the delegate through it, so no task keeps a dropped client's instance live (`TrustManagerRegistryTest`).
 
 In `STARTED` an instance gets its anchor snapshot (§5.1 "Anchor snapshot") inside the lock, before it is registered
 against the cap and the `ReferenceQueue`: the one `start()` built over the same delegate when there is one (§4
@@ -22,7 +22,7 @@ against the cap and the `ReferenceQueue`: the one `start()` built over the same 
 then returns the built instance or, after a failed build, builds again itself: a failure is not memoised. A failed
 build registers nothing, takes no cap slot and leaves no `sslContext` memo entry (fixture (h); the trust-manager
 invariants). The delegate's `getAcceptedIssuers()` runs under the lock and must not call back into `Revokt`: a
-`trustManager(d)` from inside it, while it builds a snapshot, throws
+`trustManager(d)` from inside it that would create an instance throws
 `IllegalStateException("re-entrant trustManager() from a delegate")` (`TrustManagerRegistryTest`).
 
 `start()` runs its synchronous part and flips the lifecycle to `STARTED` under this lock, `close()` flips it to
@@ -32,9 +32,9 @@ wiring, and none falls between (fixture (h) "`trustManager(d)` racing `start()`"
 `sslContext(d)` that arrives while `start()` holds the lock blocks for `start()`'s lock-held part: at most
 `maxTrustManagers + 1` index builds, on an Android cold process the NSC directory read, the store lock's bounded try
 (at most 1 s, §3) and the reads of the pointer, its `live` generation file and the seed header; the sole-seed decode
-runs with the lock released. A consumer that wires on the main thread therefore creates its trust managers before
-`start()`, or wires after `start()` returned. `RevoktState` publishes, listener dispatch and the JVM's join of the
-loader task run after the lock is released.
+runs with the lock released (`TrustManagerRegistryTest`). A consumer that wires on the main thread therefore creates
+its trust managers before `start()`, or wires after `start()` returned. `RevoktState` publishes, listener dispatch and
+the JVM's join of the loader task run after the lock is released (`TrustManagerRegistryTest`).
 
 `sslContext(delegate, keyManagers)` is memoised by bucket on identity hashes and matched by
 `delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
