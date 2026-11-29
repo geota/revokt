@@ -813,6 +813,32 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `isSynchronizationBroken` beside `lastCheck` and each collection's `localTimestamp`, and has no "failing since";
   cert_storage's `note_crlite_update_time` records the last CRLite update, the same instant read from the other side.
   upki records nothing of the kind.
+- 2026-11-28 (lead, #355; independent review of PR #406): two readings taken in promoting the 0.3 trust-manager,
+  readiness and listener notes, where the notes left a case open, both confirmed. upki is `9821cce` and Firefox
+  `cac25a6`.
+  - **`dataReady` also completes once no required dataset is `pending`** (§5.1 "Readiness"), not only at
+    `dataDeadline` and on `close()`, and only after the generation snapshot that clears the last `pending` is
+    published, so a handshake it wakes never pending-allows a chain `NO_DATA` should reject. Completed at the deadline
+    alone, it would hold every waiting handshake to the full `awaitData` after the seed or the first sync had
+    installed. The note's "a slow download never delays the deadline" assumed a loader that hands each fetch off; this
+    loader waits on its fetch (`FetchWithin`), so the spec bounds the wait by the handshake's own
+    `get(max(0, dataDeadline − now))`, which no loader task can lengthen. upki has no readiness wait:
+    `ServerVerifier::new` checks the store once and fails only when `policy.missing_data` is an error (`rustls-upki/src/lib.rs:70-75`).
+    Firefox never waits: cert_storage loads CRLite deltas on a background queue, verifications before it completes have
+    no delta information (`security/manager/ssl/cert_storage/src/lib.rs:1152-1158`), and with no filter
+    `get_crlite_revocation_state` returns `STATE_NO_FILTER` (`lib.rs:555-564`). Completing as soon as data exists is
+    closer to both than a deadline-only wait.
+  - **The ring's overflow** (§5.1 "Listeners"): the ring and the side queue hold, count and evict only the entries some
+    cursor has not passed. An `Accepted` event into a ring that holds only unread `Rejected`-priority events is itself
+    dropped (`droppedEvents`), so `Accepted` traffic never takes side-queue room meant for reject and exemption
+    evidence; the side queue takes the ring's oldest `Rejected`-priority event, and a full side queue drops its own
+    oldest (`droppedRejectedEvents`), drop-oldest as the ring is. The note said only that the ring "overflows into"
+    the side queue, and without the occupancy rule this reading would drop every `Accepted` event once 64
+    `Rejected`-priority events had ever been seen. upki has no event stream (B33); how Firefox's telemetry drops events
+    was not checked.
+  - **The companion** (CONTRIBUTING §1): "Trust managers per delegate" and "Caches" go to `docs/spec/trust-managers.md`
+    rather than into the core, which is 38,276 words with this change (main: 37,733), leaving room for #373 under the
+    40,000 budget; "Readiness" and "Listeners", shorter and bound to flow steps 0 and 3b, go into §5.1.
 - 2026-11-28 (maintainer, #364): **every spec §3 module is approved, `revokt-okhttp` first (B38).** Each module
   §3's table lists is approved as a published artifact, with the dependency §3 names for it, which answers AGENTS.md's
   ask-first on adding a dependency for those: `revokt-okhttp` (OkHttp, `api`) is created and joins `revokt-bom`.

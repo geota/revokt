@@ -10,8 +10,9 @@ Status: **draft spec, revision 61** · Target: JVM 17+ and Android API 26+, Kotl
 builds on. Its companions:
 - [test-plan.md](test-plan.md): §9, the fixture rows, §9.1 fuzzing and the walker properties, §9.2 the differential
   parser oracle (normative);
-- [name-constraints.md](name-constraints.md), [seed-archive.md](seed-archive.md) and [x5u-chain.md](x5u-chain.md):
-  §5.1's nameConstraints rule, §6.5's seed archive and writer, and §7.1's x5u chain (normative);
+- [name-constraints.md](name-constraints.md), [trust-managers.md](trust-managers.md), [seed-archive.md](seed-archive.md)
+  and [x5u-chain.md](x5u-chain.md): §5.1's nameConstraints rule, §5.1's trust managers per delegate and their caches,
+  §6.5's seed archive and writer, and §7.1's x5u chain (normative);
 - [references.md](references.md): Appendix A, the verification log;
 - [CHANGELOG.md](CHANGELOG.md): what each revision changed, and why;
 - [`docs/design/`](../design/): non-normative notes for later milestones and cut features, each promoted into this
@@ -1001,7 +1002,7 @@ the NSC sources read and cache: [core-rationale.md §5.1](../design/core-rationa
 **whatever the delegate and the thread** (the previous policy is restored in a `finally`; the index build runs outside
 the guard); the guard hides the StrictMode report, not the read. A consumer that
 wants no main-thread work at all creates its trust managers before `start()`. **Rebuild**:
-`refreshAnchors()` (public on `RevoktTrustManager` for delegates that reload their store; also scheduled by the walker-reason trigger above, which is how a newly installed
+`refreshAnchors()` (public on `RevoktTrustManager` for delegates that reload their store; also scheduled by the walker-reason trigger of "Caches", which is how a newly installed
 user CA is picked up: its first chain walks `UNANCHORED`) rebuilds on the loader and publishes the
 new reference whole; a failed rebuild keeps the current snapshot, is logged at `WARN` through
 `RevoktLogger`, counts `TrustManagerStatus.anchorRefreshFailures` and sets
@@ -1010,11 +1011,45 @@ only; refresh is disabled. **Fetches run no revokt trust manager** (§4 `HttpFet
 
 `checkClientTrusted` and `getAcceptedIssuers` delegate to the platform unchanged.
 
-**Moved to design notes** (not normative before 0.3): "Trust managers per delegate" and "Caches"
-([trust-managers.md](../design/trust-managers.md)); "Readiness", and the deferred "Read-only mode" and "Storage fallback" (an instance that cannot use its store runs in memory, §3)
-([readiness-and-store-modes.md](../design/readiness-and-store-modes.md)); "Listeners"
-([listeners.md](../design/listeners.md)); "HTTP/2 coalescing" ([okhttp-and-ktor.md](../design/okhttp-and-ktor.md)).
-A reference in this file to one of these names that note.
+**Readiness.** One internal future per `Revokt`, `dataReady`, is completed normally once the generation snapshot that
+leaves no required dataset `pending` (§8 "Data rules are per dataset") is published, never before, so a handshake it
+wakes reads that snapshot at flow step 2; by the loader at `dataDeadline` (the flip to `STARTED` plus `awaitData`, on the
+monotonic `TimeSource`, without `orTimeout`, which is API 31+) if it is still pending, and by `close()`; it is never
+completed exceptionally (`ReadinessTest`). Waiting overloads wait on it only under `needsData` (flow step 0), each for
+at most `max(0, dataDeadline − now)`, so the handshake's own bound ends the wait and a fetch or install in flight on
+the loader never lengthens it; step 0 does not run under `OFF`, and `OBSERVE` waits as `ENFORCE` does
+(`ReadinessTest`; fixture (h)). An `InterruptedException` in the wait restores the thread's interrupt flag and throws
+`CertificateException("interrupted")` with no verdict (`ReadinessTest`). The public `awaitReady()` and `readyFuture()`
+wait for `RevoktState.ready`, with no deadline (§4).
+
+**Listeners** are dispatched off the handshake thread, on each listener's executor (`RevoktListenerTest`). Events carry monotonic sequence
+numbers and pass through one sequence-indexed ring of `EVENT_RING_CAPACITY`. The ring and the side queue below hold,
+count toward their capacity and evict only the entries some cursor has not passed: an entry every cursor has passed is
+released, so a drop counts only an event some listener had not read. An event whose verdict is `Rejected` or
+carries `Finding.Exempted` has `Rejected` priority, so exempted evidence never leaves the audit stream under load; any
+other event is `Accepted`. Into a full ring an `Accepted` event evicts the oldest `Accepted` one, itself when the ring
+holds none, and a `Rejected`-priority event evicts the oldest `Accepted` one, each eviction counting `droppedEvents`;
+when the ring holds only `Rejected`-priority events its oldest moves to a side queue of `REJECTED_QUEUE_CAPACITY`,
+which when full drops its own oldest and counts `droppedRejectedEvents` (`RevoktListenerTest`). Events are enqueued,
+and drops counted, only while at least one listener is registered. Both counters are global; a slow listener misses
+the events evicted before it read them, and sees the gap as a sequence jump. **Drain**: each registered listener has
+its own cursor, set to the current tail by `addListener`, so it sees only events enqueued after its registration, and
+its own `drainScheduled` flag; `removeListener` clears its cursor, and a running drain stops at its next event. On
+enqueue the handshake thread CASes each listener's flag and submits one drain task to that listener's executor (a
+throwing `execute` removes the listener, flow step 3b). The task copies the pending slice (every event with
+`sequence > cursor` still in the ring or the side queue, in sequence order) under the ring lock and delivers it
+outside the lock, each `onVerdict` under its own try/catch: a throw, caught as flow step 3b catches, counts
+`listenerFailures` and the drain continues, so a cursor never stalls. It then advances the cursor, clears the flag,
+re-checks `tail > cursor` and, if so, CASes the flag again and loops, so no wake-up is lost (fixture (h) "an enqueue
+racing a drain's flag clear"; `RevoktListenerTest`).
+
+**Trust managers per delegate** and **Caches** are in [trust-managers.md](trust-managers.md), which this section
+points to; a reference in this file to either name means that file.
+
+**Moved to design notes** (not normative before 0.3): "HTTP/2 coalescing" ([okhttp-and-ktor.md](../design/okhttp-and-ktor.md));
+a reference in this file to it names that note. Read-only instances and the storage retry are deferred
+([readiness-and-store-modes.md](../design/readiness-and-store-modes.md)): an instance that cannot use its store runs in
+memory for the life of the process (§3).
 
 ### 5.2 Android (`AndroidPlatformTrust`)
 Not normative before 0.3: [docs/design/android.md](../design/android.md).
