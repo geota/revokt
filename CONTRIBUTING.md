@@ -429,8 +429,9 @@ every required check in Appendix B passes**.
   in for another patch, and a patch that changes an outcome fails `check` until the records are regenerated), with
   the Conscrypt dimension inside each job (`gradle/oracle-matrix.properties` names the JDKs and the Conscrypt uber
   versions; `jvmTest` replays on the current Conscrypt and `jvmTestConscryptPrevious` on the previous minor, both in
-  `check`; `verifyOracleMatrix` keeps CI and the nightly in step with the file); Kover instrumentation only on the
-  JDK 21 job; `check` on JDK 21 on macOS and Windows for `revokt-engine` and `revokt-jsse` only (file
+  `check`; `verifyOracleMatrix` keeps CI and the nightly in step with the file), and the OkHttp dimension (`test`
+  runs `revokt-okhttp`'s tests on the OkHttp 4.12 it compiles against, `testOkHttp5` on the newest 5.x, both in
+  `check`; DECISIONS.md B39); Kover instrumentation only on the JDK 21 job; `check` on JDK 21 on macOS and Windows for `revokt-engine` and `revokt-jsse` only (file
   locking, `ATOMIC_MOVE`).
 - `ci-extras` on Linux/JDK 21: `-Prevokt.ci` (Android lint and Robolectric from 0.3, consumer builds, purity). The
   purity compile has no nightly job: this one runs it on every PR and push.
@@ -634,7 +635,7 @@ ADR-0006). Done means merged.
 | Formatting | ktlint | `check` | yes | live |
 | Complexity, forbidden APIs, custom rules | detekt + `revokt-detekt-rules` | `check` | yes | live |
 | commonMain purity | detekt `detektCommonMain` (fast) and the `linuxX64` compile under `-Prevokt.purityGate` (authoritative) | `check`; `ci-extras` | yes | live |
-| API-26 safety of jvm modules | animal-sniffer `gummy-bears-api-26` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse` |
+| API-26 safety of jvm modules | animal-sniffer `gummy-bears-api-26` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse` and `revokt-okhttp` |
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |

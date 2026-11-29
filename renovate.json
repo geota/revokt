@@ -15,6 +15,7 @@
     { "matchManagers": ["github-actions"], "groupName": "github actions", "groupSlug": "actions", "pinDigests": true },
     { "matchManagers": ["npm"], "groupName": "commitlint", "groupSlug": "npm" },
     { "matchPackageNames": ["org.jetbrains.kotlin:kotlin-gradle-plugin", "org.jetbrains.kotlin.multiplatform", "org.jetbrains.kotlin.jvm"], "groupName": "kotlin", "groupSlug": "kotlin", "prBodyNotes": ["A Kotlin bump may leave CodeQL's supported window; see CONTRIBUTING §6."] },
+    { "matchPackageNames": ["com.squareup.okhttp3:okhttp"], "matchCurrentVersion": "/^4\\./", "allowedVersions": "/^4\\.12\\./", "prBodyNotes": ["revokt-okhttp compiles against OkHttp 4.12 (spec §3, DECISIONS.md B39): the catalog's `okhttp` stays on 4.12.x, and `okhttp5` tracks the newest 5.x."] },
     { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": false, "labels": ["kind/chore", "area/deps", "size/XL"] }
   ],
   "gradle": { "enabled": true },

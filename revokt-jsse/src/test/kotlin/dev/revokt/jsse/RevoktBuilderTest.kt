@@ -9,6 +9,8 @@ package dev.revokt.jsse
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Enforcement
+import dev.revokt.FetchRequest
+import dev.revokt.FetchResponse
 import dev.revokt.FilterFormat
 import dev.revokt.KotlinRevocationEngine
 import dev.revokt.LogLevel
@@ -545,6 +547,58 @@ class RevoktBuilderTest {
                 .build()
                 .config.pkixFallback,
         )
+    }
+
+    // R a binding's fetcher checks its own client (spec §4 `http`).
+
+    /** A [CheckedHttpFetcher] that counts its checks and refuses with [refusal] when it is set. */
+    private class CheckingFetcher(
+        private val refusal: String? = null,
+    ) : CheckedHttpFetcher {
+        var checks = 0
+
+        override fun requireBuildable() {
+            checks++
+            require(refusal == null) { refusal.orEmpty() }
+        }
+
+        override fun fetch(request: FetchRequest): FetchResponse = error("never fetched")
+    }
+
+    @Test
+    fun `a checked fetcher is checked once at build, and its refusal fails the build`() {
+        val passing = CheckingFetcher()
+        assertSame(
+            passing,
+            bare()
+                .http(passing)
+                .build()
+                .config.http,
+        )
+        assertEquals(1, passing.checks)
+        val refusing = CheckingFetcher(refusal = "http: refused")
+        assertRefused("http: refused", bare().http(refusing))
+        assertEquals(1, refusing.checks)
+    }
+
+    @Test
+    fun `a checked fetcher's refusal leaves the injected engine unregistered`() {
+        val engine = StubEngine()
+        assertRefused("http: refused", bare().revocationEngine(engine).http(CheckingFetcher(refusal = "http: refused")))
+        assertSame(
+            engine,
+            bare()
+                .revocationEngine(engine)
+                .build()
+                .config.engine,
+        )
+    }
+
+    @Test
+    fun `the fetcher is checked after the builder's own checks`() {
+        val refusing = CheckingFetcher(refusal = "http: refused")
+        assertRefused("CHANNEL_UNSET", Revokt.builder().http(refusing))
+        assertEquals(0, refusing.checks)
     }
 
     // R an engine instance goes into one Revokt only (spec §3.2).

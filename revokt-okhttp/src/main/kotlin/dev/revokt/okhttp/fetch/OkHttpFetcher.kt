@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The public FQN is dev.revokt.okhttp.OkHttpFetcher (detekt.yml), and the file sits under fetch/ so that the protected
+// path **/fetch/** covers it (CONTRIBUTING §5), as JdkHttpFetcher does.
+@file:Suppress("InvalidPackageDeclaration")
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.okhttp
+
+import dev.revokt.FetchRequest
+import dev.revokt.FetchResponse
+import dev.revokt.RevoktInternalApi
+import dev.revokt.jsse.CheckedHttpFetcher
+import dev.revokt.okhttp.fetch.ChallengeRefused
+import dev.revokt.okhttp.fetch.RefuseChallenges
+import dev.revokt.okhttp.fetch.RefusedTunnelAsStatus
+import dev.revokt.okhttp.fetch.decoded
+import dev.revokt.okhttp.fetch.throwIfInterrupted
+import okhttp3.Authenticator
+import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.internal.tls.OkHostnameVerifier
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * An [dev.revokt.HttpFetcher] over a consumer's [OkHttpClient] (spec §3 module table, §4 `http`), OkHttp 4.12 or 5.x:
+ * the preferred default on Android, and the fetcher for proxy-authenticated fleets on the JVM.
+ *
+ * - **TLS:** the base client's, kept: its `sslSocketFactory` and trust manager, and its `hostnameVerifier`, which must
+ *   be OkHttp's default (`Revokt.Builder.build()` throws `IllegalArgumentException` otherwise: a replaced verifier can
+ *   accept a host the certificate does not name). revokt adds no trust policy (§3 `HttpFetcher`), and the fetch runs no
+ *   revokt trust manager unless the base client was wired with one (§10 "No self-lockout").
+ * - **Forced:** `followRedirects(false)` and `followSslRedirects(false)`, so a 3xx is returned unfollowed (§7.1);
+ *   `authenticator(NONE)`, `cookieJar(NO_COOKIES)` and `cache(null)`, so no consumer disk cache serves a request that
+ *   carries no `If-None-Match` (a fresh install, after `resetState()`) from its own `max-age`.
+ * - **Inherited, consumer-owned:** proxy, proxy selector and proxy authenticator, dns, connection pool and dispatcher,
+ *   `certificatePinner`, and the application and network interceptors, which see every revokt request: the consumer
+ *   must not attach credential-adding interceptors to the base client.
+ * - **Responses:** https only. A 401 or 407 is returned with its status and headers and no body, never answered: a last
+ *   network interceptor stops it before OkHttp's follow-up step, and a proxy's 407 to the `CONNECT` that the base
+ *   client's proxy authenticator does not answer is returned the same way. The request goes without the engine's
+ *   `Accept-Encoding`, so OkHttp asks for gzip and inflates the body; it is read under [FetchRequest.maxBodyBytes],
+ *   after inflating, and a longer body throws before more than that (and one okio segment) is buffered. A body still
+ *   marked gzip is inflated under the cap too; any other `Content-Encoding` throws.
+ * - **Time and interruption:** [FetchRequest.timeoutMillis] is the call timeout, which ends the whole call, the body
+ *   read included; the engine's `Future.get` stays the bound. An interrupt seen before the call or between body reads
+ *   throws `InterruptedIOException`, the interrupt flag left set; okio checks it before each socket read too.
+ *
+ * On OkHttp 5 an application interceptor can replace the authenticator, cookie jar, cache or TLS settings per call
+ * (`Interceptor.Chain.withAuthenticator` and the like): that is the consumer's interceptor, as above.
+ */
+public class OkHttpFetcher(
+    baseClient: OkHttpClient,
+) : CheckedHttpFetcher {
+    private val defaultVerifier = baseClient.hostnameVerifier === OkHostnameVerifier
+
+    private val client: OkHttpClient =
+        baseClient
+            .newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .authenticator(Authenticator.NONE)
+            .proxyAuthenticator(RefusedTunnelAsStatus(baseClient.proxyAuthenticator))
+            .cookieJar(CookieJar.NO_COOKIES)
+            .cache(null)
+            .addNetworkInterceptor(RefuseChallenges)
+            .build()
+
+    /** Spec §4 `http` R: the base client's `hostnameVerifier` is OkHttp's default. */
+    @RevoktInternalApi
+    override fun requireBuildable() {
+        require(defaultVerifier) {
+            "http: OkHttpFetcher's base client replaces OkHttp's default hostnameVerifier; the fetcher keeps " +
+                "the base client's verifier, so it must be the default (spec §4)"
+        }
+    }
+
+    override fun fetch(request: FetchRequest): FetchResponse {
+        // The URL is never named in a message: it may carry credentials.
+        val url = request.url.toHttpUrlOrNull() ?: throw IOException("OkHttpFetcher fetches https URLs only")
+        if (!url.isHttps) throw IOException("OkHttpFetcher fetches https only, got ${url.scheme}")
+        val builder = Request.Builder().url(url)
+        for ((name, value) in request.headers) {
+            // OkHttp asks for gzip, and inflates, only when the request names no encoding itself.
+            if (!name.equals("Accept-Encoding", ignoreCase = true)) builder.header(name, value)
+        }
+        val call = client.newCall(builder.build())
+        call.timeout().timeout(request.timeoutMillis.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+        throwIfInterrupted()
+        val response =
+            try {
+                call.execute()
+            } catch (refused: ChallengeRefused) {
+                return refused.toFetchResponse()
+            }
+        return response.use { decoded(it, request.maxBodyBytes) }
+    }
+}

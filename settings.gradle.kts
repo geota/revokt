@@ -30,6 +30,7 @@ rootProject.name = "revokt"
 include(":revokt-clubcard")
 include(":revokt-engine")
 include(":revokt-jsse")
+include(":revokt-okhttp")
 include(":revokt-bom")
 
 // The seed job (spec §6.5, §7.2, #145): builds the revokt-seed-<channel> jars (GitHub release assets in 0.2), never code.
