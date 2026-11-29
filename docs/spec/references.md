@@ -497,7 +497,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `cookie2`, `Proxy-Authorization` and `WWW-Authenticate` on a hop to another host or port; the cut mirror's
     `RedirectingFetcher` stripped the same headers on such a hop, but kept them stripped where reqwest re-sends them
     (revision 58 sources).
-  - **The memory figures** (§6.4): the live `cert-revocations` changeset
+  - **The memory figures** (§6.4, now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)): the live `cert-revocations` changeset
     (`/v1/buckets/security-state/collections/cert-revocations/changeset?_expected=0`), read 2026-11-12, `timestamp`
     1794499022363, 106 records; per channel 1 full and 52 deltas; the signed `attachment.size` values sum to 8,558,354
     bytes on `compat` (full 1,574,015) and 18,593,366 on `default` (full 6,006,419). The committed fixtures hold no

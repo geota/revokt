@@ -244,8 +244,8 @@ internal class SeedArchive private constructor(
 
         /**
          * The most bytes an archive may hold (the coordinator's decision on #138, kept on #223): a channel at today's
-         * sizes (a 6 MB full and deltas of about 242 KB, §6.4) holds about 254 MB even at the full
-         * `MAX_CHANGESET_RECORDS` of 1,024 records, and a real seed is far below that. It makes a source that never ends
+         * sizes (a 6 MB full and deltas of about 242 KB, docs/design/core-rationale.md §6.4) holds about 254 MB even at
+         * the full `MAX_CHANGESET_RECORDS` of 1,024 records, and a real seed is far below that. It makes a source that never ends
          * fail closed: a larger archive is refused whole (`SEED_UNREADABLE`), never truncated.
          */
         const val MAX_BYTES: Long = 256L shl 20
