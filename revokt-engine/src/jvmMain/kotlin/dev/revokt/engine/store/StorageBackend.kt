@@ -18,7 +18,8 @@ import dev.revokt.RevoktInternalApi
 public interface StorageBackend {
     /**
      * The content of [name], or null when no file has that key. A read that fails throws; it never returns null, which
-     * the loader takes to mean the file is absent (spec §6.5, #236).
+     * the loader takes to mean the file is absent (spec §6.5, #236). The array is the caller's own: the backend keeps no
+     * reference to it, so nothing it does later changes it.
      */
     public fun read(name: String): ByteArray?
 

@@ -6,10 +6,12 @@
 package dev.revokt
 
 import dev.revokt.engine.store.StorageBackend
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 
 /**
@@ -48,6 +50,20 @@ abstract class RevoktStorageContract {
         val names = store.names()
         store.write("other", byteArrayOf())
         assertEquals(setOf("k"), names)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a read is the caller's own array, which no later write, read or delete changes`() {
+        store.write("k", byteArrayOf(1, 2, 3))
+        val read = assertNotNullRead("k")
+        val again = assertNotNullRead("k")
+        assertNotSame(read, again)
+        store.write("k", byteArrayOf(4, 5, 6))
+        assertNotNullRead("k")[0] = 9
+        store.delete("k")
+        assertContentEquals(byteArrayOf(1, 2, 3), read)
+        assertContentEquals(byteArrayOf(1, 2, 3), again)
     }
 
     @Test

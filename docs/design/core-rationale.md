@@ -174,7 +174,9 @@ each process's 6th to 15th, with the JIT on; interpreted is the median of 24 loa
 An emulator on a fast host is a lower bound for the physical API 26 device the core's §6.4 measures
 `AWAIT_DATA_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 168 ms on `compat` and 296 ms on
 `default`, and steps 1 to 4 about 21 and 34 ms, of which re-hashing the generation file and every blob alone takes
-about 11 and 18 ms.
+about 11 and 18 ms. Building `GenerationFiles` from the bytes step 3 hashed, without a second copy and hash, takes
+about 6 to 7 ms off Load on `compat` and 14 to 15 ms on `default` in every column, measured interleaved against the
+previous Load on a loaded host (load average 10 to 13), emulator lower bounds.
 
 ## 6.5 Store, persistence and seeds
 

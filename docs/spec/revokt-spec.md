@@ -1264,7 +1264,9 @@ generation `H`:
 2. schema-check `records` for the channel (`CrliteSchema`, capped at `MAX_CHANGESET_RECORDS`) and place the filters
    (`buildIndex`'s placement, [seed-archive.md](seed-archive.md));
 3. read each placed filter's blob and re-hash it against its record's `attachment.hash`;
-4. rebuild `index.bin` with `buildIndex` (≤ 1 MiB, §3.2) and build `GenerationFiles` under the derived names. At
+4. rebuild `index.bin` with `buildIndex` (≤ 1 MiB, §3.2) and build `GenerationFiles` under the derived names, from
+   the very bytes step 3 re-hashed and with those hashes, so only `index.bin` is hashed again; a blob changed after
+   step 3 is refused by the next load's step 3 (`StoreLoadTest`, `GenerationFilesCheckedTest`). At
    `start()` `buildIndex` reads each placed filter's coverage alone, the first field after the 2-byte prefix in v3
    and v4 (§6.3), under §6.3's rules for it, which gives the index the whole decode gives for every filter that decodes
    (`BuildIndexTest`, `ClubcardCoverageFuzzTest`); `prepare` is then the one decode of each filter, and a filter whose
