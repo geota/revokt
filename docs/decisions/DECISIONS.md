@@ -928,6 +928,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
       polls and a worker-only app polls about every 6 h rather than every 10 to 12 h; (2) `SKIPPED` with
       `ROLLBACK_REFUSED` writes `datasetLastSuccessAtMillis` as `INSTALLED` and `UNCHANGED` do, as the schedule
       already counts it a sync that did not fail, so a rolled-back server is not polled on every foreground.
+  - **Lead decisions at #426 (PR #429 and its independent review), for the maintainer to confirm:**
+    - **When the not-served-live condition ends.** At the first sync after the store step that writes
+      `datasetLastSuccessAtMillis`. A fetching sync's `INSTALLED` or `UNCHANGED` already repairs the pointer to the
+      served generation (the re-flip and the heal-install); `ROLLBACK_REFUSED` and a seed re-check that skips under
+      rule (a) heal nothing, but a repeat of the same sync would heal nothing either. Read literally, the condition
+      would last the whole process and every worker run and foreground trigger would fetch. The unresolved-read
+      condition still holds until a re-read resolves it. Firefox's `UpdateTimerManager` keys only on the last fire
+      time and reads no store health, and Remote Settings repairs a corrupt local copy inside the sync itself (it
+      retries the import from scratch) without touching the timer; upki leaves scheduling to its packager. Neither
+      has the condition.
+    - **A seed installed since the last success.** A trigger is also due while `seedInstalledAtMillis` is after `s`.
+      Otherwise a process that installs a newer seed and stops before its first sync, then a restart within the
+      interval, would keep the seed's §8 `STALE` gate shut for up to about 6.6 h, since the gate opens only once an
+      attempt follows the install.
+    - **A malformed `datasetLastSuccessAtMillis`** reads as absent (the trigger due) and never makes `updater.json`
+      malformed, so a bad scheduling hint never costs the rollback watermark (§10).
 - 2026-11-30 (lead, #373, the N3 note on the issue; for the maintainer to confirm): **over a plain delegate on Android,
   the 3-arg overload returns the path OkHttp's `BasicCertificateChainCleaner` would build (B45).** After flow step 1
   (the delegate's 2-arg call), it returns the list `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))

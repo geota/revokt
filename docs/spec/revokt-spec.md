@@ -887,7 +887,7 @@ refused below the watermark", "while the store read stays unresolved nothing is 
 **The due-time gate** (`SyncGateTest`). An automatic trigger (the schedule, the start task's first sync, the §3
 worker, the §5.2 observer) is skipped when `now − s` is in `[0, POLL_INTERVAL − 1 h)`: `s` is the earliest
 `datasetLastSuccessAtMillis` (§6.5) of the datasets synced, `now` the sync's clock read, and 1 h the worker's flex. It
-is due when `s` is absent, unreadable or after `now`, while the start task's store read is unresolved (its re-reads are
+is due when `s` is absent, unreadable, after `now` or before `seedInstalledAtMillis`, while the start task's store read is unresolved (its re-reads are
 never gated), and while the store step served no `live` generation for a dataset. The gate is read before the backoff
 check. A skip fetches, writes and returns nothing (`lastSync` unchanged); the schedule waits until `s + POLL_INTERVAL`
 plus the jitter, and the start task clears `pending`. The worker and the observer call the internal

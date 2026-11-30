@@ -52,7 +52,7 @@ internal object TestSeed {
                 FixtureFetcher(),
                 JcaSignatureVerifier(),
                 CrliteChannel.COMPAT,
-            ).build(read("now.txt").toLong())
+            ).build(nowMillis)
         check(built is SeedJobResult.Built) { "the test seed did not build: $built" }
         built.build.bytes
     }
@@ -74,8 +74,11 @@ internal object TestSeed {
             .enforcement(Enforcement.ENFORCE)
             .revocationEngine(engine)
 
+    /** The fixture's clock reading (`now.txt`), when its exchange was recorded. */
+    val nowMillis: Long by lazy { read("now.txt").toLong() }
+
     /** Answers each request from the fixture's `routes.tsv`; any other URL is a 404. */
-    private class FixtureFetcher : HttpFetcher {
+    internal class FixtureFetcher : HttpFetcher {
         private val routes: Map<String, String> =
             File(fixture, "routes.tsv")
                 .readLines()
