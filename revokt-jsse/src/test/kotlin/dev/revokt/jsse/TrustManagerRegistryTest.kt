@@ -260,6 +260,47 @@ class TrustManagerRegistryTest {
         Reference.reachabilityFence(delegate)
     }
 
+    /**
+     * A trust manager over [delegate] with a rebuild requested (queued behind another) and a second call deferred behind
+     * it; only the returned reference reaches the instance.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    private fun droppedWithWaiter(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+    ): Triple<WeakReference<RevoktTrustManager>, CompletableFuture<Void>, CompletableFuture<Void>> =
+        revokt.trustManager(delegate).let { Triple(WeakReference(it), it.refreshAnchors(), it.refreshAnchors()) }
+
+    @Test
+    fun `a collected trust manager's queued rebuild also fails the rebuild deferred behind it, without close()`() {
+        val timers = Collections.synchronizedList(ArrayList<Runnable>())
+        val revokt = registryRevokt(refreshTimer = PollTimer { _, _, task -> null.also { timers += task } })
+        val reading = CountDownLatch(1)
+        val holder =
+            revokt.trustManager(
+                ScriptedDelegate({
+                    if (Thread.currentThread().name.startsWith("revokt-loader")) {
+                        reading.countDown()
+                        release.await(30, TimeUnit.SECONDS)
+                    }
+                    arrayOf(TestPki.ca)
+                }),
+            )
+        val holding = holder.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS))
+        val (ref, queued, deferred) = droppedWithWaiter(revokt, ScriptedDelegate())
+        assertTrue(queued !== deferred)
+        collect(ref)
+        release.countDown()
+        holding.get(30, TimeUnit.SECONDS)
+        for (future in listOf(queued, deferred)) {
+            val e = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(30, TimeUnit.SECONDS) }
+            assertEquals("the trust manager was collected", e.cause?.message)
+        }
+        assertEquals(emptyList(), timers, "the deferred rebuild was failed, never timed")
+        Reference.reachabilityFence(holder)
+    }
+
     @Test
     fun `a rebuild queued on the loader holds its trust manager weakly - a dropped one is collected`() {
         val revokt = registryRevokt()

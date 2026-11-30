@@ -31,6 +31,7 @@ import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.Verdict
+import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
@@ -603,9 +604,9 @@ public class Revokt private constructor(
     }
 
     /**
-     * `manager.refreshAnchors()` (spec §4): in `STARTED`, [manager]'s rebuild in flight, a new one, or within the
-     * interval the last one ([AnchorRefresh][dev.revokt.engine.runtime.AnchorRefresh]), as a future completed on the I/O
-     * executor. Throws [IllegalStateException] in `CREATED` and `CLOSED`.
+     * `manager.refreshAnchors()` (spec §4): in `STARTED`, a new rebuild or [manager]'s one deferred rebuild
+     * ([AnchorRefresh.request]), as a future completed on the I/O executor. Throws [IllegalStateException] in `CREATED`
+     * and `CLOSED`.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal fun refreshAnchors(manager: RevoktTrustManager): CompletableFuture<Void> {
@@ -625,6 +626,7 @@ public class Revokt private constructor(
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal fun launchRefresh(
         manager: WeakReference<RevoktTrustManager>,
+        refresh: AnchorRefresh,
         future: CompletableFuture<Void>,
     ) {
         val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
@@ -632,7 +634,7 @@ public class Revokt private constructor(
         // stop dropped; a task queued after the stop is refused below.
         refreshes += future
         try {
-            executor.execute { refreshTask(manager, future) }
+            executor.execute { refreshTask(manager, refresh, future) }
         } catch (e: RejectedExecutionException) {
             refreshes -= future
             throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
@@ -686,6 +688,7 @@ public class Revokt private constructor(
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private fun refreshTask(
         manager: WeakReference<RevoktTrustManager>,
+        refresh: AnchorRefresh,
         future: CompletableFuture<Void>,
     ) {
         val tm = manager.get()
@@ -745,10 +748,11 @@ public class Revokt private constructor(
             throw t
         } finally {
             refreshes -= future
+            // Through refresh, never tm: a collected trust manager's deferred rebuild fails with this one.
             if (tm == null) {
-                future.completeExceptionally(checkNotNull(outcome))
+                refresh.abandon(future, checkNotNull(outcome))
             } else {
-                tm.refresh.finish(future, outcome, failedAtMillis)
+                refresh.finish(future, outcome, failedAtMillis)
             }
         }
     }

@@ -192,6 +192,27 @@ public class AnchorRefresh(
     }
 
     /**
+     * Ends [future]'s rebuild for a trust manager that is gone (collected): no longer in flight, and the deferred
+     * rebuild, if any, failed with [cause] too instead of being timed, since no rebuild can serve it; then [future]
+     * failed with [cause].
+     */
+    public fun abandon(
+        future: CompletableFuture<Void>,
+        cause: Throwable,
+    ) {
+        val waiting =
+            synchronized(lock) {
+                if (inFlight === future) inFlight = null
+                deferred.also {
+                    deferred = null
+                    deferredTimed = false
+                }
+            }
+        waiting?.completeExceptionally(cause)
+        future.completeExceptionally(cause)
+    }
+
+    /**
      * `RevoktTrustManager.status()` over [anchors], the trust manager's one read of its snapshot, and [caches], at
      * [nowMillis] on the wall clock that stamped the snapshot.
      */

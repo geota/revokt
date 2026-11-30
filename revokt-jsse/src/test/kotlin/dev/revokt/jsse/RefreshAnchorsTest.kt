@@ -211,6 +211,22 @@ class RefreshAnchorsTest {
     }
 
     @Test
+    fun `close() during a rebuild in flight with a deferred waiter completes both futures with closed`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        val reading = CountDownLatch(1)
+        heldOnLoader(reading)
+        val inFlight = tm.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS), "the rebuild is in flight, reading the store")
+        val deferred = tm.refreshAnchors()
+        thread(name = "refresh-close-waiter") { revokt.close() }.join(30_000)
+        for (future in listOf(inFlight, deferred)) {
+            val e = assertFailsWith<ExecutionException> { future.await() }
+            assertEquals("closed", e.cause?.message)
+        }
+    }
+
+    @Test
     fun `close() fails a rebuild deferred behind one the loader's stop drops`() {
         val revokt = started()
         val holder = revokt.trustManager(TestPki.recordingTrustManager())

@@ -95,7 +95,9 @@ public class RevoktTrustManager internal constructor(
      * deferred or running rebuild never keeps a dropped client's instance live.
      */
     internal val refresh: AnchorRefresh =
-        AnchorRefresh(owner.config.timeSource, RefreshLauncher(owner, WeakReference(this)))
+        RefreshLauncher(owner, WeakReference(this)).let { launcher ->
+            AnchorRefresh(owner.config.timeSource, launcher).also { launcher.refresh = it }
+        }
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
@@ -384,14 +386,19 @@ public class RevoktTrustManager internal constructor(
 
 /**
  * A trust manager's [AnchorRefresh.Launcher] (spec trust-managers.md): rebuilds on [owner]'s loader, reaching the
- * trust manager only through [manager]. Top-level, so it holds no reference to the trust manager it serves.
+ * trust manager only through [manager]. Top-level, so it holds no reference to the trust manager it serves. It holds
+ * the trust manager's [refresh] state itself, so a rebuild whose trust manager was collected still ends its future and
+ * the deferred one.
  */
 @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
 private class RefreshLauncher(
     private val owner: Revokt,
     private val manager: WeakReference<RevoktTrustManager>,
 ) : AnchorRefresh.Launcher {
-    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, future)
+    /** The [AnchorRefresh] this launcher serves, set once it is built; it holds no trust manager either. */
+    lateinit var refresh: AnchorRefresh
+
+    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, refresh, future)
 
     override fun track(future: CompletableFuture<Void>) = owner.trackRefresh(future)
 
