@@ -35,6 +35,7 @@ import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
+import dev.revokt.engine.runtime.ResetEnd
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.AnchorSnapshots
@@ -1223,7 +1224,7 @@ public class Revokt private constructor(
         executor: ScheduledExecutorService,
         future: CompletableFuture<Void>,
     ) {
-        var end: CrliteRuntime.ResetEnd? = null
+        var end: ResetEnd? = null
         var fatal: Throwable? = null
         purgeContextsFromLoader()
         try {
@@ -1253,7 +1254,7 @@ public class Revokt private constructor(
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
     private fun finishReset(
         future: CompletableFuture<Void>,
-        end: CrliteRuntime.ResetEnd?,
+        end: ResetEnd?,
         fatal: Throwable?,
     ) {
         lock.withLock { if (currentReset === future) currentReset = null }

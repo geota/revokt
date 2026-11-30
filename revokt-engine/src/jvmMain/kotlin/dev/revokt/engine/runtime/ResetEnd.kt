@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.engine.runtime
+
+import dev.revokt.LogLevel
+import dev.revokt.RevocationEngine
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLogger
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.store.StorageBackend
+import dev.revokt.engine.store.StoreReset
+import dev.revokt.engine.update.SnapshotRef
+import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.restoreInterrupt
+import dev.revokt.safeLog
+
+/**
+ * How [CrliteRuntime.reset] ended (spec §4 `resetState`): [failure] when it did not reset (a delete threw), which fails
+ * the call, and a fatal error it caught ([fatal]), which the binding rethrows once the call is completed.
+ */
+@RevoktInternalApi
+public class ResetEnd internal constructor(
+    public val failure: Throwable?,
+    public val fatal: Throwable? = null,
+)
+
+/**
+ * `resetState()`'s delete over [storage] ([StoreReset]): null once every key but `store.version` is gone, else the
+ * reset's end. A delete that throws stops it there, part-deleted: one store failure counted on [counters] and logged
+ * at `WARN`, and [ResetEnd.failure] set, so nothing is re-run and the live generation is kept; a fatal one is also
+ * [ResetEnd.fatal].
+ */
+@Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
+internal fun deleteForReset(
+    storage: StorageBackend,
+    counters: StatusCounters,
+    logger: RevoktLogger,
+): ResetEnd? =
+    try {
+        StoreReset.deleteAll(storage)
+        null
+    } catch (t: Throwable) {
+        restoreInterrupt(t)
+        if (isFatal(t)) {
+            ResetEnd(t, t)
+        } else {
+            counters.storeFailures(1)
+            logger.safeLog(LogLevel.WARN, "resetState(): a delete threw; the live generation is kept", t)
+            ResetEnd(IllegalStateException("resetState() could not delete the store (the cause is logged)", t))
+        }
+    }
+
+/**
+ * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: each dataset [reloaded] holds a
+ * generation for is published in one write, `generationEpoch++`; when it holds none, [clear] publishes the empty
+ * snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old snapshot still
+ * finds data.
+ */
+@OptIn(RevoktInternalApi::class)
+internal fun SnapshotRef.swapIn(
+    reloaded: GenerationSnapshot,
+    engine: RevocationEngine,
+    clear: () -> Unit,
+) {
+    val current = snapshot
+    val yielded = reloaded.datasets.filterValues { it.generationId != null }
+    if (yielded.isNotEmpty()) {
+        publish(GenerationSnapshot(current.generationEpoch + 1, current.datasets + yielded, reloaded.coverageEndMillis))
+        return
+    }
+    clear()
+    engine.clear()
+}
