@@ -698,6 +698,7 @@ public final class dev/revokt/SyncFailure : java/lang/Enum {
 	public static final field NO_SIGNATURE Ldev/revokt/SyncFailure;
 	public static final field ROLLBACK_REFUSED Ldev/revokt/SyncFailure;
 	public static final field SCHEMA_REJECTED Ldev/revokt/SyncFailure;
+	public static final field SEED_UNREADABLE Ldev/revokt/SyncFailure;
 	public static final field SIGNATURE_INVALID Ldev/revokt/SyncFailure;
 	public static final field STORE_FAILED Ldev/revokt/SyncFailure;
 	public static final field TOO_MANY_RECORDS Ldev/revokt/SyncFailure;

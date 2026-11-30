@@ -508,7 +508,8 @@ public class CrliteRuntime internal constructor(
     /**
      * One sync at [nowMillis] (spec §4 `sync`, §5.1), scheduled or explicit, with its [SyncResult] and the time of the
      * next one ([SyncStep]). Never throws a throwable the sync caught: a fatal one is returned on [SyncStep.fatal].
-     * 1. With no fetching source: `UNCHANGED`, nothing fetched or written, and no next sync (nothing polls).
+     * 1. With no fetching source, nothing is fetched and no next sync is due (nothing polls): the seed re-check
+     *    ([seedSync]) when a seed is configured, else `UNCHANGED` with nothing written.
      * 2. While [storeReadUnresolved], the start task's recovery chain runs again first, to re-read the store; the sync
      *    runs only once it resolves, and otherwise fetches nothing, writes nothing, ends `FAILED` with `STORE_FAILED`
      *    and is retried after the failure backoff of its consecutive re-reads ([PollSchedule.unresolvedRetryAtMillis]:
@@ -527,7 +528,9 @@ public class CrliteRuntime internal constructor(
     /** [syncStep]'s body; [syncStep] keeps its result for `RevoktState.lastSync`. */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
     private fun runSyncStep(nowMillis: Long): SyncStep {
-        val sync = updater ?: return SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
+        val sync =
+            updater ?: return loader?.let { seedSync(it, nowMillis) }
+                ?: SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
         var result: SyncResult? = null
         return try {
             if (storeReadUnresolved) {
@@ -552,6 +555,41 @@ public class CrliteRuntime internal constructor(
             )
         }
     }
+
+    /**
+     * `sync()` with no fetching source (spec §4 `sync`): the seed source re-opened and loaded as at `start()`, through
+     * the seed loader's verify-then-install path and the seed-load rule, as a completed attempt ([SeedLoader.load]'s
+     * `sync`). While [storeReadUnresolved], the start task's chain runs again first, and nothing else runs until it
+     * resolves (`FAILED` with `STORE_FAILED`), as for a fetching sync.
+     * - A seed newer than the live generation installs (`INSTALLED`, the watermark raised, never lowered beside a loaded
+     *   generation) and the store is pruned as after a sync install (§6.5 "Prune").
+     * - Beside a pointer that cannot be trusted, a stored generation newer than the seed that rule (b) adopts is served,
+     *   then pointed to: `INSTALLED` with its id, never pruned to. A served generation not older than the seed is
+     *   re-pointed to instead, with no `prepare`: `UNCHANGED`.
+     * - A seed not newer is skipped: `UNCHANGED`, with only the attempt written to `updater.json`.
+     * - A seed that opens no archive or does not load is `FAILED` with `SEED_UNREADABLE`: nothing written, the live
+     *   generation kept. A store failure is `FAILED` with the load's failure.
+     * Nothing polls, so no next sync is due. A throwable is logged and is `FAILED` with `INTERNAL_ERROR`, a fatal one
+     * returned on [SyncStep.fatal].
+     */
+    @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
+    private fun seedSync(
+        loader: SeedLoader,
+        nowMillis: Long,
+    ): SyncStep =
+        try {
+            if (storeReadUnresolved && reRead(nowMillis) != null) {
+                SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), null, null)
+            } else {
+                val load = loader.load(nowMillis, sync = true)
+                SyncStep(SeedRecheck(counters, logger).result(load, nowMillis), null, null)
+            }
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            val fatal = isFatal(t)
+            logger.safeLog(LogLevel.ERROR, if (fatal) "the sync threw a fatal error, rethrown" else "the sync threw", t)
+            SyncStep(ended(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t), null, t.takeIf { fatal })
+        }
 
     /**
      * One sync's end ([syncStep]): its [result], when the loader syncs next ([nextAtMillis], null when nothing polls),
