@@ -125,9 +125,12 @@ internal sealed interface InstallResult {
  *
  * The publish follows `activate`: a verdict in between carries the new answer under the old epoch, for at most the
  * verdict-cache TTL (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once.
+ * two at once. [cancelled] is read before the generation file is written and again between `prepare` and `activate`:
+ * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
+ * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).
  */
 @OptIn(RevoktInternalApi::class)
+@Suppress("LongParameterList") // The install's inputs, and the cancel only the sole-seed decode passes.
 internal fun install(
     generation: PendingGeneration,
     engine: RevocationEngine,
@@ -136,7 +139,11 @@ internal fun install(
     publication: Publication,
     updater: UpdaterRecord?,
     logger: RevoktLogger,
-): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger).run()
+    cancelled: () -> Boolean = { false },
+): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger, cancelled).run()
+
+/** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
+internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
 
 /** The name of the generation file the engine serves for [dataset], as the snapshot published it, or null. */
 internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? =
@@ -273,6 +280,7 @@ private class Install(
     publication: Publication,
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
+    private val cancelled: () -> Boolean,
 ) : PointerFlip(store, snapshot, publication) {
     private val file = generation.file
 
@@ -310,12 +318,17 @@ private class Install(
             logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
             return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
         }
+        // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)), seen before anything is written.
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         step = SyncFailure.STORE_FAILED
         val name = store.putGeneration(bytes)
         val files =
             loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
+        // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, never
+        // activated, and nothing is published or flipped.
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         engine.activate(p)
         activated = true
         step = SyncFailure.INTERNAL_ERROR

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 // The JVM facade (spec §3 module table): `Revokt` and the types around it arrive with their issues (#139 and on).
 // ADR-0003 keeps it a separate artifact.
 plugins {
@@ -21,7 +23,36 @@ dependencies {
 }
 
 // Conscrypt loads its JNI library; JDK 24+ warn and a later release blocks it without this (JDK 17+), as in revokt-engine.
-tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // The STARTING racers (#367) decode a real seed, which the tests build with the engine's SeedJob from data/seed's
+    // committed test-signed fixture and the corpus filters it routes to. The trees are inputs; their paths reach the
+    // tests without entering the cache key.
+    jvmArgumentProviders.add(
+        TestSeedFixture(rootProject.file("data/seed/src/test/resources/fixture"), rootProject.file("corpus/clubcard")),
+    )
+}
+
+// The tests that build that seed call the engine's internal SeedJob: friends of revokt-engine's jvm classes as they sit
+// on the test compile classpath, as data/seed's job is (DataArtifactPlugin).
+tasks.named<KotlinCompile>("compileTestKotlin") {
+    friendPaths.from(
+        configurations.named("testCompileClasspath").map { c ->
+            c.incoming
+                .artifactView {
+                    componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
+                }.files
+        },
+    )
+}
+
+class TestSeedFixture(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val fixture: File,
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val corpus: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> =
+        listOf("-Drevokt.seedFixture=${fixture.absolutePath}", "-Drevokt.clubcardCorpus=${corpus.absolutePath}")
+}
 
 animalsniffer {
     // The API-26 check skips only code marked @JdkOnly: JdkHttpFetcher's JDK 9+ calls (setAuthenticator,
