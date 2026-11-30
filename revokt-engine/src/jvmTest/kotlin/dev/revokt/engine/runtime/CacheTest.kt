@@ -1030,6 +1030,7 @@ class CacheTest {
         assertSame(third, launches.futures.last())
     }
 
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     @Test
     fun `a deferred rebuild whose timer finds the launcher closed fails with closed`() {
         val deferred = ArrayList<Runnable>()
