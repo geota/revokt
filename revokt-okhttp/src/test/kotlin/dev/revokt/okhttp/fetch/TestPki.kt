@@ -9,6 +9,7 @@ import java.net.Socket
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.Principal
 import java.security.PrivateKey
 import java.security.Provider
 import java.security.Signature
@@ -24,6 +25,7 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509ExtendedTrustManager
 
 /**
@@ -51,19 +53,88 @@ internal object TestPki {
 
     const val NAMED_HOST: String = "revokt.test"
 
+    /** Two hosts one leaf names, for HTTP/2 coalescing: [twoHosts] covers both. */
+    const val HOST_A: String = "a.revokt.test"
+    const val HOST_B: String = "b.revokt.test"
+
+    /** A leaf whose SANs are [HOST_A] and [HOST_B]. */
+    val twoHosts: Leaf = leaf(sanDns = HOST_A, moreDns = listOf(HOST_B))
+
+    /** A self-signed CA no trust manager here trusts and nothing here chains to: an extra presented certificate. */
+    val unrelatedKeys: KeyPair = ecKeys()
+    val unrelated: X509Certificate =
+        certificate(
+            unrelatedKeys,
+            "revokt unrelated CA",
+            unrelatedKeys.private,
+            "revokt unrelated CA",
+            ca = true,
+            san = null,
+        )
+
     class Leaf(
         val keys: KeyPair,
         val certificate: X509Certificate,
     )
 
-    /** The server side: [leaf] and the CA as its chain. */
-    fun serverContext(leaf: Leaf): SSLContext {
+    /** The server side: [leaf] and the CA as its chain, then [extra] as presented after them. */
+    fun serverContext(
+        leaf: Leaf,
+        vararg extra: X509Certificate,
+    ): SSLContext {
+        if (extra.isNotEmpty()) {
+            // A key store refuses a chain that does not link, so the extra certificates come from a key manager.
+            val manager = FixedKeyManager(leaf.keys.private, arrayOf(leaf.certificate, ca, *extra))
+            return SSLContext.getInstance("TLS").apply { init(arrayOf(manager), null, null) }
+        }
         val store = KeyStore.getInstance("PKCS12")
         store.load(null, null)
         store.setKeyEntry("leaf", leaf.keys.private, PASSWORD, arrayOf(leaf.certificate, ca))
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(store, PASSWORD)
         return SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
+    }
+
+    /** A server key manager presenting [chain], as given, under [key]. */
+    private class FixedKeyManager(
+        private val key: PrivateKey,
+        private val chain: Array<X509Certificate>,
+    ) : X509ExtendedKeyManager() {
+        override fun chooseServerAlias(
+            keyType: String?,
+            issuers: Array<out Principal>?,
+            socket: Socket?,
+        ): String? = ALIAS.takeIf { keyType == "EC" }
+
+        override fun chooseEngineServerAlias(
+            keyType: String?,
+            issuers: Array<out Principal>?,
+            engine: SSLEngine?,
+        ): String? = ALIAS.takeIf { keyType == "EC" }
+
+        override fun getCertificateChain(alias: String?): Array<X509Certificate> = chain.clone()
+
+        override fun getPrivateKey(alias: String?): PrivateKey = key
+
+        override fun getServerAliases(
+            keyType: String?,
+            issuers: Array<out Principal>?,
+        ): Array<String> = arrayOf(ALIAS)
+
+        override fun getClientAliases(
+            keyType: String?,
+            issuers: Array<out Principal>?,
+        ): Array<String> = emptyArray()
+
+        override fun chooseClientAlias(
+            keyType: Array<out String>?,
+            issuers: Array<out Principal>?,
+            socket: Socket?,
+        ): String? = null
+
+        private companion object {
+            const val ALIAS = "leaf"
+        }
     }
 
     /** A PKIX trust manager over the test CA alone from [provider] (null: the JDK's), recording each server check. */
@@ -102,9 +173,18 @@ internal object TestPki {
     private fun leaf(
         sanIp: ByteArray? = null,
         sanDns: String? = null,
+        moreDns: List<String> = emptyList(),
     ): Leaf {
         val keys = ecKeys()
-        val san = if (sanIp != null) Der.tlv(0x87, sanIp) else Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
+        val first =
+            if (sanIp !=
+                null
+            ) {
+                Der.tlv(0x87, sanIp)
+            } else {
+                Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
+            }
+        val san = moreDns.fold(first) { names, dns -> names + Der.tlv(0x82, dns.encodeToByteArray()) }
         return Leaf(
             keys,
             certificate(keys, "revokt test leaf", caKeys.private, "revokt test CA", ca = false, san = san),

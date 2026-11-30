@@ -592,7 +592,9 @@ tests; **live checks** are informational.
     under `OBSERVE` the call succeeds with one event; a later `sslSocketFactory(...)` replaces revokt (`evaluations`
     stays 0) and `revoktTrustManager()` is null; two clients over the default delegate count once; an HTTP/2 request
     to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
-    `host` the first host's).
+    `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
+    and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
+    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md).
   - `KtorHttpFetcherTest` [JVM; Ktor's `MockEngine` and a real engine] (§4 `http`): the (g) fetcher rows on this
     fetcher: a 401 or 407 → `FAILED` with `httpStatus` set; a Remote Settings 3xx → `FAILED`; a gzip body inflating past
     its cap → `FAILED` before the cap is exceeded; over a client wired by each adapter of §5.4 → `build()` throws
