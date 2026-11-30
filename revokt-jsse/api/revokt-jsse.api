@@ -22,6 +22,9 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
 	public final fun readyFuture ()Ljava/util/concurrent/CompletableFuture;
 	public final fun removeListener (Ldev/revokt/RevoktListener;)V
+	public final synthetic fun resetState (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun resetStateAsync ()Ljava/util/concurrent/CompletableFuture;
+	public final fun resetStateBlocking ()V
 	public final fun setEnforcement (Ldev/revokt/Enforcement;)V
 	public final fun setPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final fun setShadowPolicy (Ldev/revokt/RevoktPolicy;)V
@@ -135,6 +138,8 @@ public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509Extend
 	public fun getAcceptedIssuers ()[Ljava/security/cert/X509Certificate;
 	public final fun isSameTrustConfiguration (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun readyFuture ()Ljava/util/concurrent/CompletableFuture;
+	public final fun refreshAnchors ()Ljava/util/concurrent/CompletableFuture;
+	public final fun status ()Ldev/revokt/TrustManagerStatus;
 	public fun toString ()Ljava/lang/String;
 }
 

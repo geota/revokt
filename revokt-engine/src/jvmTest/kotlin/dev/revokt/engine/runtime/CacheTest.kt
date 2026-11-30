@@ -55,9 +55,11 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -73,7 +75,8 @@ import kotlin.time.TestTimeSource
  * flow steps 2, 3a and 3b, "Caches" in trust-managers.md, §4 `RevoktStatus.verdictCacheHits`): the `CacheTest` row of
  * test-plan.md §9 and the `Rule` model's [0.3] cache items, on a fake `TimeSource`. Each key component, each TTL and
  * each no-cache rule has a test that fails when it is dropped. The `caches { }` member and the wiring into
- * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger comes with `refreshAnchors()`.
+ * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger is tested here over
+ * [AnchorRefresh] with recorded launches, and `refreshAnchors()` itself in `RefreshAnchorsTest` (revokt-jsse).
  */
 @Timeout(60)
 @Suppress("LargeClass") // The test plan's one CacheTest row, which the spec cites by test name.
@@ -851,5 +854,219 @@ class CacheTest {
         assertEquals(0, r.caches.verdictCacheHits)
         r.handshake()
         assertEquals(1, r.caches.verdictCacheHits)
+    }
+
+    /** An [AnchorRefresh] launcher that records each rebuild it is asked to start and runs none. */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    private class Launches : AnchorRefresh.Launcher {
+        val futures = ArrayList<CompletableFuture<Void>>()
+        val deferred = ArrayList<Pair<Long, Runnable>>()
+
+        override fun launch(future: CompletableFuture<Void>) {
+            futures += future
+        }
+
+        val tracked = ArrayList<CompletableFuture<Void>>()
+
+        override fun track(future: CompletableFuture<Void>) {
+            tracked += future
+        }
+
+        override fun defer(
+            delayMillis: Long,
+            task: Runnable,
+        ) {
+            deferred += delayMillis to task
+        }
+    }
+
+    /** A snapshot of one root that the honest chain does not chain to: its walks end `UNANCHORED` or `NO_CANDIDATE`. */
+    private val unanchored =
+        EvaluatorRig.indexed(
+            listOf(h.w.root("X", "Other root").der),
+            WalkerHarness.SNAPSHOT_ID + 7,
+        )
+
+    @Test
+    fun `a walker reason of UNANCHORED schedules one refreshAnchors(), a second within the interval none`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val untriggered = r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = caches())
+        val first =
+            r.handshakes.evaluate(
+                chain,
+                null,
+                unanchored,
+                Enforcement.ENFORCE,
+                caches = r.caches,
+                refresh = refresh,
+            )
+        // Read before the promotion: the reported reason is PLATFORM_ONLY, the walker's own UNANCHORED.
+        assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
+        assertTrue("walkerReason=UNANCHORED" in r.lastDebug(), r.lastDebug())
+        assertEquals(1, launches.futures.size, "one rebuild scheduled")
+        assertEquals(untriggered.rules, first.rules, "the triggering verdict stands")
+        assertEquals(untriggered.path.status, first.path.status)
+        assertIs<Verdict.Accepted>(first)
+        refresh.finish(launches.futures.single(), null, null)
+        // A verdict-cache hit, then a path-cache hit once the verdict expired, both within the interval: none.
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        time += 59.seconds
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size, "a second within ANCHOR_REFRESH_MIN_INTERVAL schedules none")
+        time += 1.seconds
+        r.handshakes.evaluate(chain, "c.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, launches.futures.size, "one once the interval has passed")
+        assertEquals(2, r.decides, "every call after the first two was a cache hit, and each triggered")
+    }
+
+    @Test
+    fun `a walker reason of NO_CANDIDATE schedules one rebuild, and a FOUND walk none`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(0, launches.futures.size, "FOUND")
+        val leafOnly = certificates(h.leaf.der)
+        r.handshakes.evaluate(leafOnly, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertTrue("walkerReason=NO_CANDIDATE" in r.lastDebug(), r.lastDebug())
+        assertEquals(1, launches.futures.size)
+    }
+
+    @Test
+    fun `the walker-reason trigger never starts a rebuild while one is in flight`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size)
+        // The rebuild outlives the interval: still none while it is in flight.
+        time += 61.seconds
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size, "in flight")
+        refresh.finish(launches.futures.single(), IllegalStateException("rebuild failed"), 5L)
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, launches.futures.size, "the failed rebuild ended; the interval had passed")
+    }
+
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    @Test
+    fun `a launcher that cannot start a rebuild leaves the verdict standing and nothing in flight`() {
+        val r = Manager()
+        var refusals = 0
+        val refresh =
+            AnchorRefresh(
+                time,
+                object : AnchorRefresh.Launcher {
+                    override fun launch(future: CompletableFuture<Void>) {
+                        refusals++
+                        error("closed")
+                    }
+
+                    override fun track(future: CompletableFuture<Void>) = error("closed")
+
+                    override fun defer(
+                        delayMillis: Long,
+                        task: Runnable,
+                    ) = error("closed")
+                },
+            )
+        val verdict =
+            r.handshakes.evaluate(
+                chain,
+                null,
+                unanchored,
+                Enforcement.ENFORCE,
+                caches = r.caches,
+                refresh = refresh,
+            )
+        assertIs<Verdict.Accepted>(verdict)
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, refusals, "a refused launch starts no interval")
+    }
+
+    @Test
+    fun `requests within the interval share one deferred rebuild, and the trigger drops its request meanwhile`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val first = refresh.request()
+        refresh.finish(first, null, null)
+        time += 20.seconds
+        val second = refresh.request()
+        assertSame(second, refresh.request(), "one deferred rebuild, shared")
+        assertEquals(listOf(40_000L), launches.deferred.map { it.first }, "deferred to the interval's end")
+        // At the interval's end, before the timer runs: the trigger leaves the start to the deferred rebuild.
+        time += 40.seconds
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size, "the trigger dropped its request")
+        launches.deferred
+            .single()
+            .second
+            .run()
+        assertSame(second, launches.futures.last(), "the timer started the deferred rebuild")
+    }
+
+    @Test
+    fun `a request while a rebuild is in flight gets a deferred one, at the later of its end and the interval's`() {
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val first = refresh.request()
+        val second = refresh.request()
+        assertTrue(second !== first, "not the rebuild in flight, which may have read the store before this request")
+        assertSame(second, refresh.request())
+        assertEquals(listOf(second), launches.tracked, "registered with the binding the moment it was created")
+        assertEquals(emptyList(), launches.deferred, "no timer while the first is in flight")
+        time += 15.seconds
+        refresh.finish(first, null, null)
+        assertEquals(listOf(45_000L), launches.deferred.map { it.first }, "the interval ends after the first did")
+        // A rebuild that outlives the interval: the deferred one starts as soon as it ends.
+        launches.deferred
+            .single()
+            .second
+            .run()
+        val third = refresh.request()
+        time += 70.seconds
+        refresh.finish(second, null, null)
+        assertEquals(0L, launches.deferred.last().first)
+        launches.deferred
+            .last()
+            .second
+            .run()
+        assertSame(third, launches.futures.last())
+    }
+
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    @Test
+    fun `a deferred rebuild whose timer finds the launcher closed fails with closed`() {
+        val deferred = ArrayList<Runnable>()
+        val refresh =
+            AnchorRefresh(
+                time,
+                object : AnchorRefresh.Launcher {
+                    var closed = false
+
+                    override fun launch(future: CompletableFuture<Void>) {
+                        check(!closed) { "closed: no loader to rebuild the anchor snapshot on" }
+                        closed = true
+                    }
+
+                    override fun track(future: CompletableFuture<Void>) = Unit
+
+                    override fun defer(
+                        delayMillis: Long,
+                        task: Runnable,
+                    ) {
+                        deferred += task
+                    }
+                },
+            )
+        val first = refresh.request()
+        refresh.finish(first, null, null)
+        val second = refresh.request()
+        deferred.single().run()
+        val e = assertFailsWith<java.util.concurrent.ExecutionException> { second.get() }
+        assertEquals("closed", e.cause?.message)
     }
 }

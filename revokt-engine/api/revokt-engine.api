@@ -736,6 +736,20 @@ public final class dev/revokt/SyncResult {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/TrustManagerStatus {
+	public synthetic fun <init> (Ldev/revokt/TrustManagerStatus$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnchorCount ()I
+	public final fun getAnchorRefreshFailures ()J
+	public final fun getAnchorSnapshotAgeMillis ()Ljava/lang/Long;
+	public final fun getAnchorSnapshotId ()Ljava/lang/Long;
+	public final fun getLastAnchorRefreshFailedAtMillis ()Ljava/lang/Long;
+	public final fun getPathCacheHits ()J
+	public final fun getVerdictCacheHits ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/UnevaluatedReason : java/lang/Enum {
 	public static final field CLOSED Ldev/revokt/UnevaluatedReason;
 	public static final field NOT_STARTED Ldev/revokt/UnevaluatedReason;

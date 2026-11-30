@@ -10,11 +10,14 @@ import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
+import dev.revokt.TrustManagerStatus
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
+import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.IndexedSnapshot
+import java.lang.ref.WeakReference
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.net.Socket
@@ -71,8 +74,9 @@ public class RevoktTrustManager internal constructor(
 
     /**
      * The anchor snapshot and its index (spec §5.1 "Anchor snapshot"): set before this instance can be seen in
-     * `STARTED` (by `start()` for an instance created in `CREATED`, at creation in `STARTED`), never replaced in 0.3
-     * before `refreshAnchors()`; null for an instance that never ran in `STARTED`. Read once per handshake.
+     * `STARTED` (by `start()` for an instance created in `CREATED`, at creation in `STARTED`), then replaced whole by
+     * each successful [refreshAnchors] rebuild; null for an instance that never ran in `STARTED`. Read once per
+     * handshake.
      */
     @Volatile
     internal var anchors: IndexedSnapshot? = null
@@ -83,6 +87,17 @@ public class RevoktTrustManager internal constructor(
      */
     internal val caches =
         TrustManagerCaches(owner.config.pathCacheEntries, owner.config.verdictCacheEntries, owner.config.timeSource)
+
+    /**
+     * When this instance rebuilds its anchor snapshot (spec §4 [refreshAnchors], trust-managers.md "Caches"), and its
+     * failed rebuilds. Its launcher ([RefreshLauncher], a top-level class, so it has no outer reference) holds this
+     * instance through a [WeakReference] only, as the loader task and the deferred rebuild's timer task do, so a queued,
+     * deferred or running rebuild never keeps a dropped client's instance live.
+     */
+    internal val refresh: AnchorRefresh =
+        RefreshLauncher(owner, WeakReference(this)).let { launcher ->
+            AnchorRefresh(owner.config.timeSource, launcher).also { launcher.refresh = it }
+        }
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
@@ -196,6 +211,43 @@ public class RevoktTrustManager internal constructor(
     @JvmSynthetic
     public suspend fun awaitReady(): Unit = owner.awaitReady()
 
+    /**
+     * Rebuilds this instance's anchor snapshot on the loader (spec §4, §5.1 "Anchor snapshot"), for a delegate that
+     * reloaded its trust store: `getAcceptedIssuers()` read again and, when the anchor set changed, the new snapshot and
+     * its index published as one reference under a new `anchorSnapshotId`, so both caches miss from the next handshake
+     * on; an unchanged set keeps the snapshot and its id. A rebuild starts at most once per
+     * `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call then gets the
+     * one deferred rebuild, which every call until it starts shares, and which starts at the later of the in-flight
+     * rebuild's end and the interval's end. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is
+     * in flight or deferred and the interval has passed, and otherwise starts nothing (trust-managers.md "Caches").
+     *
+     * A rebuild that fails (a throwing `getAcceptedIssuers()`, an empty or null anchor set, none that parses) keeps the
+     * current snapshot, is logged at `WARN`, counts `TrustManagerStatus.anchorRefreshFailures`, sets
+     * `lastAnchorRefreshFailedAtMillis`, and completes the future exceptionally with its [IllegalStateException]; it is
+     * never a verdict. The future is completed on the I/O executor, never on the loader; [Revokt.close] fails a pending
+     * one with `IllegalStateException("closed")`. Throws [IllegalStateException] in `CREATED` and after `close()`,
+     * where refresh is disabled.
+     */
+    @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    public fun refreshAnchors(): CompletableFuture<Void> = owner.refreshAnchors(this)
+
+    /**
+     * This instance's anchor snapshot, cache hits and refresh failures (spec §4 [TrustManagerStatus]); null while the
+     * owning [Revokt] is `CREATED` or `CLOSED`, where it runs flow step 1 only.
+     */
+    public fun status(): TrustManagerStatus? =
+        if (owner.lifecycleState != RevoktLifecycle.STARTED) {
+            null
+        } else {
+            refresh.status(
+                anchors,
+                caches,
+                owner.config.clock
+                    .now()
+                    .toEpochMilliseconds(),
+            )
+        }
+
     override fun toString(): String = "RevoktTrustManager(delegate=${delegate.javaClass.name})"
 
     /**
@@ -231,6 +283,7 @@ public class RevoktTrustManager internal constructor(
                 current.policy,
                 owner.shadowNow,
                 caches,
+                refresh,
             )
         } finally {
             gate.exit(slot)
@@ -298,7 +351,8 @@ public class RevoktTrustManager internal constructor(
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
-        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches)
+        val verdict =
+            owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches, refresh)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
@@ -328,6 +382,30 @@ public class RevoktTrustManager internal constructor(
         ) {
             null
         }
+}
+
+/**
+ * A trust manager's [AnchorRefresh.Launcher] (spec trust-managers.md): rebuilds on [owner]'s loader, reaching the
+ * trust manager only through [manager]. Top-level, so it holds no reference to the trust manager it serves. It holds
+ * the trust manager's [refresh] state itself, so a rebuild whose trust manager was collected still ends its future and
+ * the deferred one.
+ */
+@Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+private class RefreshLauncher(
+    private val owner: Revokt,
+    private val manager: WeakReference<RevoktTrustManager>,
+) : AnchorRefresh.Launcher {
+    /** The [AnchorRefresh] this launcher serves, set once it is built; it holds no trust manager either. */
+    lateinit var refresh: AnchorRefresh
+
+    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, refresh, future)
+
+    override fun track(future: CompletableFuture<Void>) = owner.trackRefresh(future)
+
+    override fun defer(
+        delayMillis: Long,
+        task: Runnable,
+    ) = owner.deferRefresh(delayMillis, task)
 }
 
 /** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */

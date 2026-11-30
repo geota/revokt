@@ -230,7 +230,7 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 26: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances on that trust
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 26: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
   manager and the next handshake for a previously cached chain misses both caches, `pathCacheHits`
   unchanged; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake is a verdict-cache miss (`generationEpoch`) and a path-cache hit; Android instrumented,
@@ -238,7 +238,19 @@ tests; **live checks** are informational.
   cold process (the `start()` warm-up), after a trust-store change (the guarded delegate call) and
   with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate;
   `resetState()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
-  `NO_DATA`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
+  `NO_DATA`; `ResetStateTest` (the data side's rows in `CrliteRuntimeResetTest`): `resetStateAsync()`,
+  `resetStateBlocking()` and `resetState()` in `CREATED` and after `close()` → `IllegalStateException`; a reset over a
+  synced generation → the seed served at `generationEpoch` + 1, every key but `store.version` gone (`.lock` kept), the
+  watermark at the seed's `<ts>`, no store failure counted; during the reset the old generation stays published and
+  served, and a handshake is never `NO_DATA`; no local source yielding a generation → the empty snapshot published,
+  then `engine.clear()`; a delete that throws → nothing re-run, the live generation kept, one store failure, the call
+  failed, and the first sync still queued and due; a delete that throws at a generation file → the pointer already
+  gone; a re-run whose seed write throws, one `close()` interrupts and one that throws a fatal error → nothing swapped,
+  the engine never cleared, the call failed (the fatal error itself); a reset over a stored synced generation → a
+  handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
+  recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a
+  reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
+  `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
 - **Verifier**: OID harvest; key-OID gaps; PSS parameters (each `INVALID`: a SHA-1 message hash, the all-default
   parameters included; a SHA-256 message hash with MGF1 over SHA-1, which the JDK verifies; a mask generation

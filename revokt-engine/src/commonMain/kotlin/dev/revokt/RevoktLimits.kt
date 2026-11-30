@@ -50,6 +50,12 @@ public object RevoktLimits {
     /** A verdict-cache entry's life in milliseconds, absolute from insertion on the monotonic `TimeSource`. */
     internal val VERDICT_CACHE_TTL: Long = 60_000
 
+    /**
+     * The least time in milliseconds between two anchor-snapshot rebuilds of one trust manager, on the monotonic
+     * `TimeSource` (spec §5.1 limits, §4 `refreshAnchors`).
+     */
+    internal val ANCHOR_REFRESH_MIN_INTERVAL: Long = 60_000
+
     /** Per-certificate DER size; a larger certificate is a dropped candidate, or `PARSE_FAILED(OVERSIZE)` for the leaf. */
     internal val MAX_CERT_BYTES: Int = 262_144
 

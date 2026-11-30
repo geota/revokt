@@ -20,4 +20,15 @@ internal object VersionCatalog {
         catalog(project)?.findLibrary("gummy-bears-api26")?.orElse(null)?.get()
             ?.let { "${it.module}:${it.versionConstraint.requiredVersion}@signature" }
             ?: "com.toasttab.android:gummy-bears-api-26:0.16.0@signature"
+
+    fun kotlin(project: Project): String =
+        catalog(project)?.findVersion("kotlin")?.orElse(null)?.requiredVersion ?: "2.4.21"
+
+    fun androidCompileSdk(project: Project): Int =
+        (catalog(project)?.findVersion("android-compileSdk")?.orElse(null)?.requiredVersion ?: "36").toInt()
+
+    fun robolectricAndroidAll(project: Project): String =
+        catalog(project)?.findLibrary("robolectric-android-all")?.orElse(null)?.get()
+            ?.let { "${it.module}:${it.versionConstraint.requiredVersion}" }
+            ?: "org.robolectric:android-all-instrumented:16-robolectric-13921718-2-i7"
 }
