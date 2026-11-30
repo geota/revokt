@@ -8,6 +8,7 @@ package dev.revokt
 import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.EvaluationInput
 import dev.revokt.engine.evaluate.NamedEngine
+import dev.revokt.engine.evaluate.PathSlot
 import dev.revokt.engine.evaluate.evaluate
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.policy.PolicyForm
@@ -87,16 +88,31 @@ internal class RevoktEvaluator(
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
      * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
      * With [shadow] the result keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`).
+     * [snapshot] is the caller's one read of the generation reference, the one its verdict-cache key holds (by default
+     * one read here). [paths] is the trust manager's path cache under this handshake's key (spec §5.1 flow step 2): a
+     * hit is the decision, with no walk and no parse; a miss decides and stores the decision unless decide or step 6's
+     * `build` threw.
      */
+    @Suppress("LongParameterList") // The handshake's one read of each input, then its path-cache slot.
     fun handshake(
         certificates: PresentedCertificates,
         host: String?,
         indexed: IndexedSnapshot,
         form: PolicyForm = policy(),
         shadow: Boolean = false,
+        snapshot: GenerationSnapshot = generation(),
+        paths: PathSlot? = null,
     ): Evaluated {
-        val input = EvaluationInput(certificates, normalisedHost(host), generation(), form)
-        return run(Route.TRUST_MANAGER, input, indexed, verified = false, nowMillis = null, keepAnswers = shadow)
+        val input = EvaluationInput(certificates, normalisedHost(host), snapshot, form)
+        return run(
+            Route.TRUST_MANAGER,
+            input,
+            indexed,
+            verified = false,
+            nowMillis = null,
+            keepAnswers = shadow,
+            paths = paths,
+        )
     }
 
     /**
@@ -110,7 +126,9 @@ internal class RevoktEvaluator(
         verified: Boolean,
         nowMillis: Long?,
         keepAnswers: Boolean = false,
+        paths: PathSlot? = null,
     ): Evaluated {
+        var hit = false
         val evaluated =
             evaluate(
                 input,
@@ -120,15 +138,17 @@ internal class RevoktEvaluator(
                     if (verified) {
                         deciders.verified(input.presented, indexed.index, indexed.snapshot)
                     } else {
-                        deciders.presented(
-                            input.certificates,
-                            indexed.index,
-                            indexed.snapshot,
-                            walk.at(now, platformOnly = route.platformOnly),
-                        )
+                        paths?.lookup(input.certificates)?.also { hit = true }
+                            ?: deciders.presented(
+                                input.certificates,
+                                indexed.index,
+                                indexed.snapshot,
+                                walk.at(now, platformOnly = route.platformOnly),
+                            )
                     }
                 },
                 keepAnswers = keepAnswers,
+                decided = { if (!hit) paths?.store(it) },
             )
         val verdict = evaluated.verdict
         val detail =

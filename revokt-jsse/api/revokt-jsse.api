@@ -44,6 +44,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final fun awaitData (Ljava/time/Duration;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun awaitDataMillis (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun build ()Ldev/revokt/jsse/Revokt;
+	public final synthetic fun caches (Lkotlin/jvm/functions/Function1;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun channel (Ldev/revokt/CrliteChannel;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun clock (Ljava/time/Clock;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun enforcement (Ldev/revokt/Enforcement;)Ldev/revokt/jsse/Revokt$Builder;
@@ -66,6 +67,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final fun maxJsonBytes (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxTrustManagers (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxX5uBytes (J)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun pathCacheEntries (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun pkixFallback (Z)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun policy (Ldev/revokt/RevoktPolicy;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun remoteSettings (Ldev/revokt/MozillaRemoteSettings;)Ldev/revokt/jsse/Revokt$Builder;
@@ -84,6 +86,14 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final fun signatureVerifier (Ldev/revokt/SignatureVerifier;)Ldev/revokt/jsse/Revokt$Builder;
 	public final synthetic fun sources (Lkotlin/jvm/functions/Function1;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun storage (Ldev/revokt/RevoktStorage;)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun verdictCacheEntries (I)Ldev/revokt/jsse/Revokt$Builder;
+}
+
+public final class dev/revokt/jsse/Revokt$Caches {
+	public final synthetic fun getPathEntries ()I
+	public final synthetic fun getVerdictEntries ()I
+	public final synthetic fun setPathEntries (I)V
+	public final synthetic fun setVerdictEntries (I)V
 }
 
 public final class dev/revokt/jsse/Revokt$Companion {

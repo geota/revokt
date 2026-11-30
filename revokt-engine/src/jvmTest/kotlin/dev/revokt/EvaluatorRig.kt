@@ -160,7 +160,8 @@ internal class EvaluatorRig(
         shadow: () -> PolicyPair<RevoktPolicy?> = { PolicyPair(null, 0) },
         policy: () -> PolicyPair<RevoktPolicy> = { PolicyPair(this.policy.also { policyReads++ }, 0) },
         clock: () -> Long = { NOW },
-    ): Handshakes = Handshakes(core, counters, listeners, clock, shadow, policy)
+    ): Handshakes =
+        Handshakes(core, counters, listeners, clock, shadow, policy) { generation.also { generationReads++ } }
 
     companion object {
         /** The snapshot of [anchors] with [id], and its index. */

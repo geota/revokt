@@ -957,6 +957,7 @@ public class CrliteRuntime internal constructor(
             clock,
             shadow,
             { policyPair },
+            { snapshot.snapshot },
         )
 
     /**

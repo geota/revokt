@@ -13,6 +13,7 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.engine.runtime.PolicyPair
+import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -71,6 +72,13 @@ public class RevoktTrustManager internal constructor(
      */
     @Volatile
     internal var anchors: IndexedSnapshot? = null
+
+    /**
+     * This instance's path and verdict caches (spec §5.1 "Caches"), sized by `caches { }`, which its handshakes and
+     * `Revokt.evaluate` on it share.
+     */
+    internal val caches =
+        TrustManagerCaches(owner.config.pathCacheEntries, owner.config.verdictCacheEntries, owner.config.timeSource)
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
@@ -218,6 +226,7 @@ public class RevoktTrustManager internal constructor(
                 current.enforcement,
                 current.policy,
                 owner.shadowNow,
+                caches,
             )
         } finally {
             gate.exit(slot)
@@ -285,7 +294,7 @@ public class RevoktTrustManager internal constructor(
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
-        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow)
+        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
