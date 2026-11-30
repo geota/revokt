@@ -147,6 +147,61 @@ never canonicalises a name twice per pair.
 audit reads, never vanishes under load. The drain re-checks the tail after clearing its flag because an enqueue that
 lands between the last delivery and the clear would otherwise wait for the next handshake.
 
+**HTTP/2 coalescing.** OkHttp also treats a non-default `HostnameVerifier` instance as non-coalescable, but revokt does
+not rely on that to get per-host policy. `java.net.http` was not seen to coalesce across hosts, which is unverified.
+
+**The due-time gate.** Without it, an app with both the in-process schedule and the WorkManager worker polls up to
+twice per 6 h, the foreground observer adds a poll per foreground, and every cold start polls. Production answers
+`If-None-Match` with a 200 and no `ETag` (DECISIONS, #319), so each extra poll is a real changeset fetch, not a 304.
+Firefox polls on one 24 h timer plus Push broadcasts, never two schedulers, and upki leaves scheduling to its
+packager. The gate needs its own stored time, `datasetLastSuccessAtMillis`: `lastVerifiedAtMillis` advances only on an
+install, so production's polls, which end `UNCHANGED` on a timestamp match, would never close the gate, and the attempt
+times also move on `SKIPPED` and `FAILED`, so a failure would close it. A trigger that is not due produces no
+`SyncResult`, so the gate adds no `SyncOutcome` or `SyncFailure`, and an explicit `sync()` is never gated because the
+caller asked. A stored time after `now` leaves the trigger due so that a clock set back cannot hold the triggers off.
+The gate's interval is `POLL_INTERVAL` − 1 h because WorkManager may run the 6 h periodic worker up to its 1 h flex
+early; gated at the full interval, that run would skip and the next would be a period later, so an app whose process
+is usually dead would poll about every 10 to 12 h. `SKIPPED` with `ROLLBACK_REFUSED` counts as a success for the gate,
+as the schedule already counts it as a sync that did not fail, so a server stuck on older data is not polled on every
+foreground. A trigger is due whenever the store step did not serve its `live` generation, so the gate never holds off
+the sync that heals a corrupt pointer, `live` file or unresolved read, which before the gate ran in seconds.
+
+## 5.2 Android
+
+**`isSameTrustConfiguration` through `X509TrustManagerExtensions`.** A reflective `getMethods()` lookup on the
+delegate may not see `RootTrustManager.isSameTrustConfiguration` under Android's hidden-API restrictions; if it did not,
+the method would answer `true`, and OkHttp would coalesce hosts whose network security configs differ.
+
+**The 3-arg overload over a plain delegate.** Because `RevoktTrustManager` declares the 3-arg method,
+`X509TrustManagerExtensions` wraps it, and OkHttp's `AndroidPlatform.buildCertificateChainCleaner` picks
+`AndroidCertificateChainCleaner` (OkHttp 4.12, `okhttp3/internal/platform/android/AndroidCertificateChainCleaner.kt`,
+`buildIfSupported`) over `BasicCertificateChainCleaner`, whose `CertificatePinner` input is then whatever the 3-arg call
+returns. A plain delegate without revokt has no such method, so OkHttp builds the path itself with
+`BasicCertificateChainCleaner.clean` (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt:48-96`) over a
+`BasicTrustRootIndex` of `getAcceptedIssuers()` (`Platform.kt:159-163`). Returning that same path keeps the widely
+deployed behaviour and fails closed. Returning the presented list would have left a pin bypass: a server could add a
+certificate carrying the pinned key to a valid chain, and the pin check would pass on it. Throwing would have failed
+every pinned call, and every read of `Handshake.peerCertificates`, on a plain delegate. Firefox likewise checks its
+pins against the chain mozilla::pkix built, never the presented list. The rule is stated as the list OkHttp's own
+`BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean` returns, rather than paraphrased, because OkHttp
+reuses an anchor until its nine-signer limit while it uses each presented certificate once, which a paraphrase got
+wrong.
+
+**The 5-arg `checkServerTrusted`.** It would close the CT gap only with the TLS SCT bytes, which app code cannot read
+from a platform Conscrypt session, so 0.3 only records, per image, whether it is public; using it waits for M3's CT
+layer.
+
+## 5.4 Ktor engine caveats
+
+**No Ktor plugin.** A client plugin runs in the request pipeline and cannot reach the engine's TLS configuration, so the
+binding is one extension per engine config, as §4's OkHttp form is one extension on the client builder;
+`rustls-upki` plugs in the same way, as the client's certificate verifier.
+
+**CIO on Android is refused at wiring.** CIO calls the 2-arg `checkServerTrusted`, which Android's `RootTrustManager`
+throws on whenever the app's network security config has a `<domain-config>`; CIO also never runs CT and negotiates
+TLS 1.2 only. Failing at wiring, as R `PLATFORM_TRUST_MISMATCH` does, beats a client whose every request fails, or a
+fetcher that fails each sync.
+
 ## 6.3 Filter decoding
 
 - **Observed 2026-10-21:** Mozilla serves v3 on both channels; `upki.rustls.dev` serves a v4 transcode.

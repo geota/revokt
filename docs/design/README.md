@@ -12,11 +12,9 @@ there; until then a note may be stale, and the spec wins.
 |---|---|---|
 | [readiness-and-store-modes.md](readiness-and-store-modes.md) | deferred (#229) | §5.1: read-only mode, the storage fallback |
 | [content-addressed-store.md](content-addressed-store.md) | 0.3 | #229: content-addressed blobs, one generation file and the pointer (a design, not moved spec text) |
-| [android.md](android.md) | 0.3 | §5.2 |
-| [okhttp-and-ktor.md](okhttp-and-ktor.md) | 0.3 | §5.1 HTTP/2 coalescing, §5.4 |
 | [walker-pseudocode.md](walker-pseudocode.md) | 0.2, explanatory | §5.1: the `reconstruct` pseudocode; the code and the §9.1 properties are normative |
 | [mirror-and-system-cache.md](mirror-and-system-cache.md) | cut by #218 | §7.3 |
 | [fetcher-policy.md](fetcher-policy.md) | cut by #219 | §8 |
 | [m2-sources.md](m2-sources.md) | M2 | §7.4, §7.5 |
 | [crema-approach.md](crema-approach.md) | background | §12 |
-| [core-rationale.md](core-rationale.md) | background | #399: the rationale, measurements and worked examples behind §1, §3, §3.2, §4, §5.1, §6.3 to §6.5, §7.1, §7.2, §8, §10 and §13 |
+| [core-rationale.md](core-rationale.md) | background | #399: the rationale, measurements and worked examples behind §1, §3, §3.2, §4, §5.1, §5.2, §5.4, §6.3 to §6.5, §7.1, §7.2, §8, §10 and §13 |

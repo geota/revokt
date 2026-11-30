@@ -872,3 +872,79 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   direct executor runs listener code on the handshake thread. Neither reference has a bounded event ring or consumer
   callbacks to compare: upki has no event stream (B33), and how Firefox's telemetry drops events was not checked
   (#355 entry).
+- 2026-11-29 (maintainer, #373, D12): **the 5-arg `checkServerTrusted` is probed and recorded only (B42).** AOSP's
+  `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg `checkServerTrusted(chain, ocspData, tlsSctData,
+  authType, host)`. In 0.3 the emulator matrix records, per image, whether it is public
+  (`AndroidTrustManagerDeviceTest`, spec `android.md`), and revokt does not call it: it would close the §5.2 CT gap only
+  with the TLS SCT bytes, which app code cannot read from a platform Conscrypt session. There is no behaviour change
+  until M3's CT layer. Neither reference has a counterpart, since neither calls Android's platform trust manager: upki's
+  check is a rustls `ServerCertVerifier` over webpki, and Firefox, GeckoView on Android included, verifies with NSS's
+  mozilla::pkix.
+- 2026-11-30 (maintainer, #373, D10): **the Ktor binding is one extension per engine config, and CIO is refused on
+  Android at wiring (B43).** `HttpClientConfig<XConfig>.revokt(revokt, delegate = null)` for the OkHttp, Java, CIO and
+  Android engines (spec `ktor.md`), mirroring §4's `OkHttpClient.Builder.revokt`; there is no Ktor plugin, since a
+  client plugin cannot reach the engine's TLS configuration. On Android the CIO adapter throws `IllegalStateException`,
+  and `revokt-ktor-core`'s fetcher over a CIO engine fails `build()` with the new R code `CIO_ON_ANDROID`, because CIO
+  calls the 2-arg `checkServerTrusted`, which `RootTrustManager` throws on with any `<domain-config>`, never runs CT,
+  and negotiates TLS 1.2 only. The code is listed in §4's R bullets and joins `DiagnosticCode` when its producer is
+  built, as `PLATFORM_TRUST_MISMATCH` and `STORAGE_UNSET` will; `validate()` returns no R code, so its order is
+  unchanged. Neither reference has a Ktor binding: upki plugs in as the client's verifier (`rustls-upki`'s
+  `ServerCertVerifier`), the closest shape to a per-engine extension, and Firefox fetches through its own network
+  stack.
+- 2026-11-30 (maintainer, #373, D11): **one due-time gate for every automatic sync trigger (B44).** The in-process
+  schedule, the start task's first sync, the WorkManager worker and the foreground lifecycle observer each skip when
+  the last successful sync is younger than `POLL_INTERVAL` (6 h); an explicit `sync()` always runs (spec §5.1 "The
+  due-time gate"). The 0.3 plan had kept both schedulers ("overlap with the worker is harmless"); since production
+  answers `If-None-Match` with a 200 and no `ETag` (#319), every extra poll was a real changeset fetch. Firefox polls on
+  one 24 h timer (`services.settings.poll_interval`) plus Push broadcasts, never two schedulers (#147), and upki leaves
+  scheduling to its packager; the gate keeps revokt at one poll per interval however many triggers an app wires.
+  Firefox's closest counterpart is `UpdateTimerManager.sys.mjs`, which fires a timer at its persisted last fire time
+  plus the interval and resets a last fire time in the future (references.md, #147 sources): a persisted due-time gate
+  too, and the source of the rule that a stored time after `now` leaves a trigger due. It differs in its key: Firefox
+  keys on the last fire, an attempt, so after a failure it waits the interval, while revokt keys on the last success,
+  so after a failure the triggers stay due and the failure backoff (§7.1) paces them.
+  Readings taken by the builder in specifying it:
+  - **Where the success is stored.** A new dataset-level `updater.json` member, `datasetLastSuccessAtMillis`, written
+    with `datasetLastAttemptAtMillis` by every `INSTALLED` or `UNCHANGED` sync (§6.5), the seed re-check's (#363) included, beside the attempt in one write, so with no fetching source a re-check within the interval is skipped rather than re-verifying the seed archive at every foreground and worker run (lead, at the merge of #363). No stored value fitted:
+    `lastVerifiedAtMillis` advances only on an install, so production's polls, which end `UNCHANGED`, would never
+    close the gate, and the attempt times also move on `SKIPPED` and `FAILED`. It is internal store state, on no
+    public type. An absent or unreadable value, and a time after `now`, leave a trigger due.
+  - **What a skipped trigger returns.** Nothing observable: no fetch, no `updater.json` write, no `SyncResult`, and
+    `lastSync` unchanged. The schedule waits until the success + `POLL_INTERVAL` + the jitter, the start task clears
+    `pending` without a sync, and the worker and the observer call the internal `Revokt.syncIfDue()`
+    (`@RevoktInternalApi`), which completes with `null`; the worker maps that to `Result.success()`. No `SyncOutcome`
+    or `SyncFailure` is added.
+  - **Joining.** An explicit call that joins a queued automatic sync lifts the gate for it, so the caller always gets
+    a sync that ran; one that arrives after the start task's gate read skipped queues its own sync.
+  - **Independent review of PR #424:**
+    - A trigger is also due while the start task's store read is unresolved, so the re-read and its retries are never
+      gated, and while the store step served no `live` generation for a dataset (it fell to `previous`, the seed or
+      nothing). Gating those would hold off the sync that heals the store for up to about 6.6 h.
+    - With several datasets, the gate and the next scheduled time use the earliest dataset's success.
+    - After the start task's skip, as after a scheduled sync's, the next sync is at the success + `POLL_INTERVAL` +
+      the jitter.
+    - **Lead decisions, for the maintainer to confirm:** (1) the gate skips only when the success is younger than
+      `POLL_INTERVAL` − 1 h, the worker's WorkManager flex, for every trigger, so a worker run early by the flex still
+      polls and a worker-only app polls about every 6 h rather than every 10 to 12 h; (2) `SKIPPED` with
+      `ROLLBACK_REFUSED` writes `datasetLastSuccessAtMillis` as `INSTALLED` and `UNCHANGED` do, as the schedule
+      already counts it a sync that did not fail, so a rolled-back server is not polled on every foreground.
+- 2026-11-30 (lead, #373, the N3 note on the issue; for the maintainer to confirm): **over a plain delegate on Android,
+  the 3-arg overload returns the path OkHttp's `BasicCertificateChainCleaner` would build (B45).** After flow step 1
+  (the delegate's 2-arg call), it returns the list `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
+  .clean(chain, host)` returns (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt:48-96`, OkHttp 4.12), over the
+  anchors of the delegate's `getAcceptedIssuers()`, with `SSLPeerUnverifiedException` thrown as `CertificateException`
+  and a throwing `getAcceptedIssuers()` a `CertificateException`; it never returns the presented list unless that is
+  the cleaner's path (spec `android.md`, `PlainDelegateChainTest` with a differential row against OkHttp). The final
+  class tells a plain delegate from an extended one through two new `PlatformTrust` members, settled before #379 makes
+  the type public: `verifiedChain` returns null for a delegate `X509TrustManagerExtensions` refuses, `cleanedChain`
+  gives the 3-arg return then (the presented list on the JVM), and `isSameTrustConfiguration` lives on `PlatformTrust`
+  (spec §3, §5.1 overload table). Declaring
+  the 3-arg method makes OkHttp pick `AndroidCertificateChainCleaner` (`AndroidCertificateChainCleaner.kt`,
+  `buildIfSupported`); without revokt a plain delegate gets the Basic cleaner, so this keeps the deployed behaviour.
+  Declined: (a) throwing, whose residual is that every pinned call and every `Handshake.peerCertificates` read fails on
+  a plain delegate; (b) returning the presented list, whose residual is a pin bypass, a pinned key carried by an extra
+  presented certificate passing `CertificatePinner`. Firefox is the direct counterpart and supports (c): it checks its
+  pins against the chain mozilla::pkix built, never the presented list. upki's verifier likewise works on webpki's one
+  verified path. With it, N2: on Android
+  `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
+  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.
