@@ -174,9 +174,11 @@ class TrustManagerRegistryTest {
         cap: Int? = null,
         started: Boolean = true,
         references: ReferenceFactory? = null,
+        refreshTimer: PollTimer? = null,
     ): Revokt {
         val builder = bare().enforcement(Enforcement.OBSERVE).revocationEngine(StubEngine())
         builder.platformTrust = PerDelegateTrust()
+        refreshTimer?.let { builder.refreshTimer = it }
         cap?.let(builder::maxTrustManagers)
         val revokt = builder.build().also { opened += it }
         references?.let { revokt.registry.references = it }
@@ -215,6 +217,115 @@ class TrustManagerRegistryTest {
             System.gc()
             then()
         }
+    }
+
+    /** A trust manager over [delegate] with a rebuild requested; only the returned reference reaches the instance. */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    private fun droppedWithRefresh(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+    ): Pair<WeakReference<RevoktTrustManager>, CompletableFuture<Void>> =
+        revokt.trustManager(delegate).let { WeakReference(it) to it.refreshAnchors() }
+
+    /**
+     * A trust manager over [delegate] whose first rebuild ended and whose second is deferred, its timer task held by the
+     * test's timer; only the returned reference reaches the instance.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    private fun droppedWithDeferredRefresh(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+    ): Pair<WeakReference<RevoktTrustManager>, CompletableFuture<Void>> =
+        revokt.trustManager(delegate).let {
+            it.refreshAnchors().get(30, TimeUnit.SECONDS)
+            WeakReference(it) to it.refreshAnchors()
+        }
+
+    @Test
+    fun `a deferred rebuild holds its trust manager weakly - a dropped one is collected, its timer reads nothing`() {
+        val timers = Collections.synchronizedList(ArrayList<Runnable>())
+        val revokt = registryRevokt(refreshTimer = PollTimer { _, _, task -> null.also { timers += task } })
+        val reads = AtomicInteger()
+        val delegate = ScriptedDelegate({ arrayOf(TestPki.ca).also { reads.incrementAndGet() } })
+        val (ref, deferred) = droppedWithDeferredRefresh(revokt, delegate)
+        assertEquals(1, timers.size, "the second rebuild is deferred, its timer task held")
+        collect(ref)
+        assertEquals(0, revokt.status().trustManagerCount, "a collected instance does not count toward the cap")
+        val atTimer = reads.get()
+        timers.single().run()
+        // The timer queues the rebuild, which get()s its reference, finds it cleared, and reads nothing.
+        val e = assertFailsWith<java.util.concurrent.ExecutionException> { deferred.get(30, TimeUnit.SECONDS) }
+        assertEquals("the trust manager was collected", e.cause?.message)
+        assertEquals(atTimer, reads.get())
+        Reference.reachabilityFence(delegate)
+    }
+
+    /**
+     * A trust manager over [delegate] with a rebuild requested (queued behind another) and a second call deferred behind
+     * it; only the returned reference reaches the instance.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    private fun droppedWithWaiter(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+    ): Triple<WeakReference<RevoktTrustManager>, CompletableFuture<Void>, CompletableFuture<Void>> =
+        revokt.trustManager(delegate).let { Triple(WeakReference(it), it.refreshAnchors(), it.refreshAnchors()) }
+
+    @Test
+    fun `a collected trust manager's queued rebuild also fails the rebuild deferred behind it, without close()`() {
+        val timers = Collections.synchronizedList(ArrayList<Runnable>())
+        val revokt = registryRevokt(refreshTimer = PollTimer { _, _, task -> null.also { timers += task } })
+        val reading = CountDownLatch(1)
+        val holder =
+            revokt.trustManager(
+                ScriptedDelegate({
+                    if (Thread.currentThread().name.startsWith("revokt-loader")) {
+                        reading.countDown()
+                        release.await(30, TimeUnit.SECONDS)
+                    }
+                    arrayOf(TestPki.ca)
+                }),
+            )
+        val holding = holder.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS))
+        val (ref, queued, deferred) = droppedWithWaiter(revokt, ScriptedDelegate())
+        assertTrue(queued !== deferred)
+        collect(ref)
+        release.countDown()
+        holding.get(30, TimeUnit.SECONDS)
+        for (future in listOf(queued, deferred)) {
+            val e = assertFailsWith<java.util.concurrent.ExecutionException> { future.get(30, TimeUnit.SECONDS) }
+            assertEquals("the trust manager was collected", e.cause?.message)
+        }
+        assertEquals(emptyList(), timers, "the deferred rebuild was failed, never timed")
+        Reference.reachabilityFence(holder)
+    }
+
+    @Test
+    fun `a rebuild queued on the loader holds its trust manager weakly - a dropped one is collected`() {
+        val revokt = registryRevokt()
+        val reading = CountDownLatch(1)
+        // A rebuild of another instance holds the loader, so the dropped one's rebuild stays queued behind it.
+        val holder =
+            revokt.trustManager(
+                ScriptedDelegate({
+                    if (Thread.currentThread().name.startsWith("revokt-loader")) {
+                        reading.countDown()
+                        release.await(30, TimeUnit.SECONDS)
+                    }
+                    arrayOf(TestPki.ca)
+                }),
+            )
+        val holding = holder.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS))
+        val (ref, queued) = droppedWithRefresh(revokt, ScriptedDelegate())
+        collect(ref)
+        release.countDown()
+        holding.get(30, TimeUnit.SECONDS)
+        // The queued task get()s its reference, finds it cleared, and rebuilds nothing.
+        val e = assertFailsWith<java.util.concurrent.ExecutionException> { queued.get(30, TimeUnit.SECONDS) }
+        assertTrue(e.cause is IllegalStateException, "${e.cause}")
+        Reference.reachabilityFence(holder)
     }
 
     @Test

@@ -24,6 +24,7 @@ class RevoktLimitsTest {
         assertEquals(30_000, RevoktLimits.FETCH_TIMEOUT)
         assertEquals(1_024, RevoktLimits.VERDICT_CACHE_ENTRIES)
         assertEquals(60_000, RevoktLimits.VERDICT_CACHE_TTL)
+        assertEquals(60_000, RevoktLimits.ANCHOR_REFRESH_MIN_INTERVAL)
         assertEquals(262_144, RevoktLimits.MAX_CERT_BYTES)
         assertEquals(16L shl 20, RevoktLimits.MAX_FILTER_BYTES)
         assertEquals(4L shl 20, RevoktLimits.MAX_JSON_BYTES)

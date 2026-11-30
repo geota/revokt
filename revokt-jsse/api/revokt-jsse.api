@@ -135,6 +135,8 @@ public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509Extend
 	public fun getAcceptedIssuers ()[Ljava/security/cert/X509Certificate;
 	public final fun isSameTrustConfiguration (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun readyFuture ()Ljava/util/concurrent/CompletableFuture;
+	public final fun refreshAnchors ()Ljava/util/concurrent/CompletableFuture;
+	public final fun status ()Ldev/revokt/TrustManagerStatus;
 	public fun toString ()Ljava/lang/String;
 }
 

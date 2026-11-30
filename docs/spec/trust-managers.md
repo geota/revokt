@@ -75,4 +75,13 @@ monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
   states (`CacheTest` "a verdict-cache hit writes no DEBUG line").
 - **The walker-reason trigger.** A walker reason of `NO_CANDIDATE` or `UNANCHORED`, read before any `PLATFORM_ONLY`
   promotion, schedules `refreshAnchors()`, at most once per `ANCHOR_REFRESH_MIN_INTERVAL` and never while a rebuild is
-  in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`CacheTest`).
+  in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`CacheTest`). Every
+  flow step 3 result fires it, a path-cache or verdict-cache hit and `Revokt.evaluate` included; `Evaluator.evaluate`
+  never does (`CacheTest`).
+- **`refreshAnchors()`** starts a rebuild when none is in flight or deferred and none started within
+  `ANCHOR_REFRESH_MIN_INTERVAL`; otherwise every call shares one deferred rebuild, started at the later of the
+  in-flight rebuild's end and the interval's end, and the walker-reason trigger drops its request (`RefreshAnchorsTest`,
+  `CacheTest`). A rebuild whose snapshot `sha256` equals the current one keeps the current snapshot and id
+  (`RefreshAnchorsTest`). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
+  `refreshAnchors()` throws `IllegalStateException` in `CREATED` and `CLOSED`, and `close()` fails a pending or
+  deferred future with `IllegalStateException("closed")` (`RefreshAnchorsTest`).

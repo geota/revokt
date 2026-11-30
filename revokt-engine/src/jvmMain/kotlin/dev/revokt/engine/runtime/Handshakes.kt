@@ -69,6 +69,10 @@ public class Handshakes internal constructor(
      * `verdictCacheHits`) and never emitted. A miss decides through the path cache under (chain hash, anchor id), then
      * puts the verdict unless it fired `ENGINE_ERROR` or step 6's `build` threw, a shadow-only `ENGINE_ERROR` stored as
      * null. Without [caches] nothing is cached.
+     *
+     * With [refresh], the trust manager's (trust-managers.md "Caches", the walker-reason trigger): once the verdict is
+     * final, counted and emitted, a walker reason of `NO_CANDIDATE` or `UNANCHORED` on the decision's detail, a cached
+     * one's included, schedules an anchor-snapshot rebuild; the verdict stands.
      */
     @Suppress("LongParameterList") // The handshake's one read of each input, then its trust manager's caches.
     public fun evaluate(
@@ -79,6 +83,7 @@ public class Handshakes internal constructor(
         policyPair: PolicyPair<RevoktPolicy> = policy(),
         shadowPair: PolicyPair<RevoktPolicy?> = shadow(),
         caches: TrustManagerCaches? = null,
+        refresh: AnchorRefresh? = null,
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
         // Flow step 2: one read of the generation reference; the (policy, policyEpoch) pair, read once with the
@@ -100,6 +105,7 @@ public class Handshakes internal constructor(
         caches?.verdict(key)?.let { hit ->
             // No parse and no event; the counters advance as on a miss, pendingAllows aside (spec §4, §5.1 step 2).
             counters.apply(hit, enforcement, verdictCacheHit = true)
+            refresh?.trigger(hit.detail)
             return hit.verdict
         }
         // Flow step 2's path key: host' only where decision step 4 would run, which it never does on the JVM. Android's
@@ -133,6 +139,7 @@ public class Handshakes internal constructor(
                 emit(certificates, chainHash, host, verdict, shadowVerdict, enforcement, enforced.epoch)
             }
         }
+        refresh?.trigger(evaluation.detail)
         return verdict
     }
 
