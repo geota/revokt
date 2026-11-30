@@ -29,7 +29,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -629,5 +631,35 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertEquals(listOf("$ts/${delta.id}"), engine.prepared)
         runtime.startTask(false) { now }
         assertEquals(listOf("$ts/${delta.id}"), engine.prepared, "the start task loads nothing more")
+    }
+
+    @Test
+    fun `a sole-seed decode cancelled before activate closes the prepared generation and installs nothing`() {
+        val engine = TestEngine()
+        var activated = false
+        engine.onActivate = { activated = true }
+        val runtime = runtime(source(Seed()), engine)
+        assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
+        runtime.decodeSeed(now) { true }
+        assertEquals(listOf(seedId()), engine.prepared)
+        assertEquals(listOf(seedId()), engine.closed, "the prepared generation is closed")
+        assertFalse(activated, "never activated")
+        assertNull(engine.live)
+        assertNull(runtime.crlite().generationId, "nothing published")
+        assertNothingInstalled(written = true)
+        assertTrue(recording.messages.none { "unreadable" in it.second }, "a cancel is no seed fault")
+    }
+
+    @Test
+    fun `a sole-seed decode whose cancel comes after activate installs the seed`() {
+        val engine = TestEngine()
+        var cancelled = false
+        engine.onActivate = { cancelled = true }
+        val runtime = runtime(source(Seed()), engine)
+        assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
+        runtime.decodeSeed(now) { cancelled }
+        assertEquals(seedId(), engine.live)
+        assertEquals(seedId(), runtime.crlite().generationId)
+        assertIs<StoreRead.Found<*>>(store.pointer())
     }
 }

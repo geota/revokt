@@ -21,10 +21,12 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.withLock
 
 /**
  * revokt's trust manager (spec §4 `revokt.trustManager`, §5.1 flow), over one platform delegate. Obtain it from
@@ -195,7 +197,7 @@ public class RevoktTrustManager internal constructor(
         waits: Boolean,
     ) {
         val gate = owner.handshakeGate
-        gate.inFlight.incrementAndGet()
+        gate.enter()
         try {
             val lifecycle = owner.lifecycleNow
             // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforced and the
@@ -217,10 +219,11 @@ public class RevoktTrustManager internal constructor(
                 val shadow = owner.shadowNow
                 // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
                 if (waits) owner.readiness.awaitData(current.policy.policy)
+                gate.probe(HandshakeGate.Point.AFTER_STEP_0)
                 evaluate(chain, host, current, shadow)
             }
         } finally {
-            gate.inFlight.decrementAndGet()
+            gate.exit()
         }
     }
 
@@ -279,9 +282,57 @@ private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
     }
 
 /**
- * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count `close()`'s drain will wait on (spec
- * §5.1 `close()`, #367). The counters and the listeners are the runtime's.
+ * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count that `close()`'s drain waits on (spec
+ * §5.1 `close()`). A handshake [enter]s before it reads the lifecycle and [exit]s in a `finally`, so the drain cannot miss
+ * a thread that has passed the check. The counters and the listeners are the runtime's.
  */
 internal class HandshakeGate {
     val inFlight: AtomicInteger = AtomicInteger()
+
+    private val lock = ReentrantLock()
+    private val drained = lock.newCondition()
+
+    /** Set by [drain] before it reads [inFlight], so an [exit] that empties the gate wakes it. */
+    @Volatile
+    private var draining = false
+
+    /** A test seam: called at each [Point] a test parks a handshake or a drain at; null outside tests. */
+    @Volatile
+    var probe: ((Point) -> Unit)? = null
+
+    /** Where [probe] is called. */
+    enum class Point {
+        /** On the handshake thread, just before its one read of the lifecycle. */
+        LIFECYCLE_READ,
+
+        /** On the handshake thread, once flow step 0 returned, before steps 2 to 4. */
+        AFTER_STEP_0,
+
+        /** In [drain], under its lock, when a handshake is in flight and the drain is about to wait. */
+        DRAIN_WAITS,
+    }
+
+    fun probe(point: Point) {
+        probe?.invoke(point)
+    }
+
+    fun enter() {
+        inFlight.incrementAndGet()
+    }
+
+    fun exit() {
+        if (inFlight.decrementAndGet() == 0 && draining) lock.withLock { drained.signalAll() }
+    }
+
+    /**
+     * Waits, uninterruptibly, until no handshake is in flight (spec §5.1 `close()`, after the flip to `CLOSED` and the
+     * loader's stop); an interrupt is kept on the thread.
+     */
+    fun drain() {
+        draining = true
+        lock.withLock {
+            if (inFlight.get() > 0) probe(Point.DRAIN_WAITS)
+            while (inFlight.get() > 0) drained.awaitUninterruptibly()
+        }
+    }
 }

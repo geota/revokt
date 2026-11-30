@@ -57,8 +57,11 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.Condition
+import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.withLock
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -83,10 +86,27 @@ public class Revokt private constructor(
     private val runtime = config.runtime
 
     /**
-     * The factory lock (spec §5.1): serialises [start]'s synchronous part, [close]'s flip and [trustManager]'s creation,
-     * which reads the lifecycle under it, so a trust manager is built by exactly one of [start] and its own creation.
+     * The factory lock (spec §5.1, trust-managers.md): serialises [start]'s synchronous part, [close]'s flip and
+     * [trustManager]'s creation, which reads the lifecycle under it, so a trust manager is built by exactly one of
+     * [start] and its own creation. [start] releases it around the sole-seed decode only, with [starting] set.
      */
-    private val lock = Any()
+    private val lock = ReentrantLock()
+
+    /** Signalled under [lock] when a [start] ends, so a second [start] and a [close] waiting on [starting] wake. */
+    private val startEnded: Condition = lock.newCondition()
+
+    /**
+     * `STARTING` (spec §5.1 lifecycle): the [start] in progress, set under [lock] for its whole synchronous part, the
+     * released sole-seed decode included; null otherwise. Guarded by [lock].
+     */
+    private var starting: StartAttempt? = null
+
+    /**
+     * The cancel flag (spec §5.1 lifecycle): set under [lock] by a [close] that finds [starting]; the decoding thread
+     * reads it, without the lock, between `prepare` and `activate`.
+     */
+    @Volatile
+    private var cancelStart = false
 
     @Volatile
     private var lifecycle: RevoktLifecycle = RevoktLifecycle.CREATED
@@ -404,7 +424,11 @@ public class Revokt private constructor(
     public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
 
     /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
-    internal val lifecycleNow: RevoktLifecycle get() = lifecycle
+    internal val lifecycleNow: RevoktLifecycle
+        get() {
+            handshakeGate.probe(HandshakeGate.Point.LIFECYCLE_READ)
+            return lifecycle
+        }
 
     /**
      * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
@@ -434,7 +458,7 @@ public class Revokt private constructor(
      * `getAcceptedIssuers()` reads this property again from inside the build throws [IllegalStateException].
      */
     public val trustManager: RevoktTrustManager
-        get() = defaultTrustManager ?: synchronized(lock) { defaultTrustManager ?: createTrustManager() }
+        get() = defaultTrustManager ?: lock.withLock { defaultTrustManager ?: createTrustManager() }
 
     /** [trustManager]'s creation, under [lock]: checked, given its snapshot in `STARTED`, then memoised. */
     private fun createTrustManager(): RevoktTrustManager {
@@ -467,8 +491,8 @@ public class Revokt private constructor(
     }
 
     /**
-     * Starts the instance (spec §4, §5.1 "Lifecycle"), synchronously: call it off the main thread. In order, under one
-     * lock:
+     * Starts the instance (spec §4, §5.1 "Lifecycle"), synchronously: call it off the main thread. In order, under the
+     * factory lock (the one [trustManager] takes), with `STARTING` set:
      * 1. `validate(enforcement)`: an `ERROR` throws [IllegalStateException], as [validateOrThrow] does;
      * 2. the anchor snapshot over the default delegate and its index: when [trustManager] was read before, one that
      *    cannot be built (an empty, null or throwing anchor set, or none that parses) throws [IllegalStateException]
@@ -481,9 +505,11 @@ public class Revokt private constructor(
      *    of the process, with the warning logged (`STORE_LOCKED`, `STORE_UNREADABLE`, `STORE_NEWER_LAYOUT`);
      * 4. the seed's `seed.json` header: a seed for another channel throws [IllegalStateException]
      *    (`SEED_CHANNEL_MISMATCH`);
-     * 5. under `ENFORCE` with `NO_DATA` rejecting, where the seed is the only local data source, the seed's whole load
-     *    on this thread: a seed that is absent, unreadable, or does not install throws [IllegalStateException]
-     *    (`SEED_UNREADABLE`) instead of every handshake being rejected;
+     * 5. under `ENFORCE` with `NO_DATA` rejecting, where the seed is the only local data source and the store has no
+     *    pointer and `live` that pass Load's steps 1 and 2, the seed's whole load on this thread, **with the factory lock
+     *    released**, so a [trustManager] read meanwhile waits only for the lock's short holds: a seed that is absent,
+     *    unreadable, or does not install throws [IllegalStateException] (`SEED_UNREADABLE`) instead of every handshake
+     *    being rejected. Then the lock is taken again, and a [trustManager] created meanwhile gets its snapshot;
      * 6. the flip to `STARTED`, and one task on the loader thread `revokt-loader-<n>`: the seed's load unless step 5 ran
      *    it, then, with a fetching source, the first sync, then the data's `pending` cleared. The loader then syncs on
      *    its schedule (spec §5.1, §7.1, #147): 6 h plus a jitter of up to 36 min after a poll that did not fail, the
@@ -497,15 +523,26 @@ public class Revokt private constructor(
      * `RULE_FLIPPED_THIS_MINOR`) on `diagnostics`, and the runtime warnings (`STORE_*`, `SEED_UNREADABLE` where it does
      * not throw) on `warnings`, each also logged.
      *
-     * Idempotent: in `STARTED` it returns at once, without waiting. After [close] it throws
-     * [IllegalStateException]; one whose wait sees [close] returns normally. Called from the thread of step 5 (an
-     * engine, a seed source or a verifier calling back) it throws [IllegalStateException].
+     * Idempotent: in `STARTED` it returns at once, without waiting. A second `start()` while one is in progress waits
+     * for it, uninterruptibly, and then returns, or throws [IllegalStateException] with the first's throwable as its
+     * cause; it never decodes the seed a second time. After [close] it throws [IllegalStateException]; one whose wait
+     * sees [close] returns normally, and one whose seed decode a [close] interrupted throws `IllegalStateException
+     * ("closed")`, `CLOSED`. Called from the thread of steps 1 to 5 (an engine, a seed source, a verifier or a delegate
+     * calling back) or from any thread holding the factory lock, it throws [IllegalStateException].
      */
     public fun start() {
         checkNotFromStart()
+        check(!lock.isHeldByCurrentThread) { "start() from a thread holding the factory lock (spec §4)" }
         val done: CountDownLatch
         val flipped: TimeMark
-        synchronized(lock) {
+        lock.withLock {
+            // STARTING: the first start() has released the lock around its seed decode. This one waits for it and ends
+            // as it ended, never registering, locking or decoding a second time (spec §5.1 lifecycle).
+            starting?.let { first ->
+                while (!first.done) startEnded.awaitUninterruptibly()
+                first.failure?.let { throw IllegalStateException("start() threw on another thread: ${it.message}", it) }
+                return
+            }
             when (lifecycle) {
                 RevoktLifecycle.CLOSED -> error("closed: start() after close() (spec §5.1)")
                 RevoktLifecycle.STARTED -> return
@@ -513,6 +550,8 @@ public class Revokt private constructor(
             }
             // A start() that threw after its loader started (only an Error can) left the store to that loader.
             check(loader == null) { "start() threw after its loader started: close() it (spec §5.1)" }
+            val attempt = StartAttempt()
+            starting = attempt
             // Every step below may call consumer code (the logger, the trust store, the seed source, the engine), and
             // the lock is re-entrant: a call back into start() or close() from this thread throws instead.
             startThread = Thread.currentThread()
@@ -545,9 +584,12 @@ public class Revokt private constructor(
                     }
                 // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
                 runtime.openStore()
-                val loadSeed = runtime.startSeed(soleSeed, nowMillis())
-                // A trust manager first read during the steps above (consumer code on this thread) saw CREATED and
-                // has no snapshot: it gets one before the flip, or start() throws (spec §5.1 lifecycle).
+                val step = runtime.startSeedHeader(soleSeed)
+                if (step == CrliteRuntime.SeedStep.DECODE) decodeUnlocked()
+                val loadSeed = step == CrliteRuntime.SeedStep.LOADER
+                // A trust manager first read during the steps above (consumer code on this thread, or any thread during
+                // the decode) saw CREATED and has no snapshot: it gets one before the flip, or start() throws (spec §5.1
+                // lifecycle).
                 val manager = defaultTrustManager
                 val managerIndex = manager?.let { index ?: trustManagerAnchors(it.platformDelegate) }
                 // From here to the flip under the setters' lock: a setter that completed during the steps above, in
@@ -587,11 +629,21 @@ public class Revokt private constructor(
                     readiness.flipped(flipped, executor)
                     lifecycle = RevoktLifecycle.STARTED
                 }
+            } catch (
+                // Kept for a second start() waiting on STARTING, which ends as this one did.
+                @Suppress("TooGenericExceptionCaught") t: Throwable,
+            ) {
+                attempt.failure = t
+                throw t
             } finally {
                 // A start() that throws before its loader runs holds nothing: the store's lock released and its
                 // identity deregistered. After, the loader may be writing, so close() releases it once it has stopped.
                 if (!loaderOwnsStore) releaseStore()
                 startThread = null
+                // STARTING ends: a second start() and a close() waiting on it wake (spec §5.1 lifecycle).
+                starting = null
+                attempt.done = true
+                startEnded.signalAll()
             }
         }
         // After the lock is released, never under it (spec §5.1).
@@ -600,13 +652,48 @@ public class Revokt private constructor(
     }
 
     /**
+     * The sole-seed decode (spec §4 S bullet, §5.1 lifecycle), on [start]'s thread with the factory lock released, so a
+     * [trustManager] read meanwhile blocks only for the lock's short holds, then the lock taken again. `STARTING` stays
+     * set throughout. A [close] that ran meanwhile flipped the lifecycle to `CLOSED` and set [cancelStart], which the
+     * install reads between `prepare` and `activate`: whether the decode stopped there (outcome (i), the prepared
+     * generation closed) or had activated (outcome (ii), the generation published and left on disk), this throws
+     * `IllegalStateException("closed")` once the lock is taken again, with any throw of the decode suppressed in it.
+     */
+    private fun decodeUnlocked() {
+        var failure: Throwable? = null
+        lock.unlock()
+        try {
+            runtime.decodeSeed(nowMillis()) { cancelStart }
+        } catch (
+            // Rethrown below, once the lock is held again, unless close() ran meanwhile.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            failure = t
+        } finally {
+            lock.lock()
+        }
+        if (lifecycle == RevoktLifecycle.CLOSED) {
+            throw IllegalStateException("closed").also { e -> failure?.let(e::addSuppressed) }
+        }
+        failure?.let { throw it }
+    }
+
+    /** One [start]'s `STARTING` (spec §5.1): whether it has ended, and what it threw. Guarded by [lock]. */
+    private class StartAttempt {
+        var done = false
+        var failure: Throwable? = null
+    }
+
+    /**
      * Closes the instance (spec §5.1 `close()`); it blocks. Idempotent: a second `close()` returns once the first has
-     * finished. In order: the flip to `CLOSED` (under the start lock, so a `close()` racing [start] waits for its
-     * synchronous part); a pending [sync], [syncAsync] or [syncBlocking] call failed with
+     * finished. In order: the flip to `CLOSED` (under the factory lock, so a `close()` racing [start] waits for its
+     * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
+     * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
+     * [syncAsync] or [syncBlocking] call failed with
      * `IllegalStateException("closed")`; the readiness futures completed, so a handshake waiting at flow step 0
      * proceeds and a pending [readyFuture] fails with `IllegalStateException("closed")`; the loader cancelled, and an
      * in-flight install and the loader thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation and no loader thread outlives
-     * `close()`; the store's lock released and its identity deregistered; the generation reference cleared; then
+     * `close()`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
@@ -621,11 +708,19 @@ public class Revokt private constructor(
         val executor: ScheduledExecutorService?
         val first: Boolean
         val pending: CompletableFuture<SyncResult>?
-        synchronized(lock) {
+        lock.withLock {
             first = lifecycle != RevoktLifecycle.CLOSED
             if (first) {
                 lifecycle = RevoktLifecycle.CLOSED
                 closing = thread
+            }
+            // STARTING (spec §5.1 lifecycle): start() has released the lock around its seed decode. Cancel it and wait,
+            // unconditionally, until the decoding thread has taken the lock again and left, so that no store lock this
+            // close() did not take is released and engine.close() never runs while prepare or activate does.
+            val decoding = starting
+            if (first && decoding != null) {
+                cancelStart = true
+                while (!decoding.done) startEnded.awaitUninterruptibly()
             }
             executor = loader
             loader = null
@@ -645,6 +740,9 @@ public class Revokt private constructor(
         var failure: Throwable? = null
         try {
             executor?.let(::stop)
+            // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none evaluates
+            // after the store is released or the reference cleared (spec §5.1 close()).
+            handshakeGate.drain()
             // Once the loader has stopped, so nothing writes after (spec §5.1 close()): then the reference is cleared.
             try {
                 runtime.closeStore()
@@ -869,7 +967,7 @@ public class Revokt private constructor(
                 runtime.log(LogLevel.ERROR, "the clock threw", t)
                 retry
             }
-        synchronized(lock) {
+        lock.withLock {
             // Read again under the lock that close() flips it under: nothing is scheduled after close() (spec §5.1).
             if (lifecycle != RevoktLifecycle.CLOSED) {
                 // One sync scheduled at a time: an explicit sync's reschedule supersedes the one it found.
@@ -937,7 +1035,7 @@ public class Revokt private constructor(
         token: Long,
     ) {
         val future =
-            synchronized(lock) {
+            lock.withLock {
                 if (token != scheduleToken || lifecycle == RevoktLifecycle.CLOSED) return
                 current ?: CompletableFuture<SyncResult>().also { current = it }
             }
@@ -952,7 +1050,7 @@ public class Revokt private constructor(
         executor: ScheduledExecutorService,
         future: CompletableFuture<SyncResult>,
     ) {
-        if (synchronized(lock) { current !== future }) return
+        if (lock.withLock { current !== future }) return
         runSync(executor, future)
     }
 
@@ -1038,7 +1136,7 @@ public class Revokt private constructor(
 
     /** [future] stops being the sync a `sync()` call joins: the sync has ended, and a later call queues its own. */
     private fun detach(future: CompletableFuture<SyncResult>) {
-        synchronized(lock) { if (current === future) current = null }
+        lock.withLock { if (current === future) current = null }
     }
 
     /**
@@ -1047,7 +1145,7 @@ public class Revokt private constructor(
      * Throws [IllegalStateException] in `CREATED` and `CLOSED`.
      */
     private fun request(): CompletableFuture<SyncResult> =
-        synchronized(lock) {
+        lock.withLock {
             when (lifecycle) {
                 RevoktLifecycle.CREATED -> error("sync() before start() (spec §4)")
                 RevoktLifecycle.CLOSED -> error("closed: sync() after close() (spec §4)")

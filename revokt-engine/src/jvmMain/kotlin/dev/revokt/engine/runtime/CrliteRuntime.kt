@@ -49,6 +49,7 @@ import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.CrliteSync
+import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.StoredServe
@@ -294,47 +295,95 @@ public class CrliteRuntime internal constructor(
 
     /**
      * The synchronous seed steps of `start()` (spec §4 S bullet, §5.1), on the caller's thread, before the flip:
-     * 1. the `seed.json` header, read in every configuration: a channel mismatch throws `IllegalStateException`
-     *    (`SEED_CHANNEL_MISMATCH`);
-     * 2. under [soleSeed] (`ENFORCE`, `NO_DATA` rejecting, the seed the only local data source) the whole load, which
-     *    must leave the seed live: a seed that is absent, unreadable, or whose install failed before `activate` throws
-     *    `IllegalStateException` (`SEED_UNREADABLE`), since every handshake would otherwise be rejected without a word
-     *    (spec §2 goal 3).
-     *
-     * Elsewhere an absent or unreadable seed is a logged `SEED_UNREADABLE`, and the instance runs without it. Returns
-     * whether the loader's start task still has the seed to load. The messages name the code and never the seed's
-     * contents, a path or an exception's text: [SeedLoader] has logged the detail.
+     * [startSeedHeader], then, when it returns [SeedStep.DECODE], [decodeSeed]. Returns whether the loader's start task
+     * still has the seed to load. The binding runs the two itself, so that it can release its factory lock around the
+     * decode.
      */
     public fun startSeed(
         soleSeed: Boolean,
         nowMillis: Long,
-    ): Boolean {
+    ): Boolean =
+        when (startSeedHeader(soleSeed)) {
+            SeedStep.NONE -> {
+                false
+            }
+
+            SeedStep.LOADER -> {
+                true
+            }
+
+            SeedStep.DECODE -> {
+                decodeSeed(nowMillis)
+                false
+            }
+        }
+
+    /**
+     * What `start()` does with the seed (spec §4 S bullet, §5.1): [NONE] when there is none to load, [LOADER] when the
+     * loader's start task loads it, [DECODE] when `start()` verifies and installs it on its own thread ([decodeSeed]).
+     */
+    public enum class SeedStep { NONE, LOADER, DECODE }
+
+    /**
+     * `start()`'s seed header step (spec §4 S bullet, §5.1), on the caller's thread under the binding's factory lock:
+     * 1. the `seed.json` header, read in every configuration: a channel mismatch throws `IllegalStateException`
+     *    (`SEED_CHANNEL_MISMATCH`);
+     * 2. under [soleSeed] (`ENFORCE`, `NO_DATA` rejecting, the seed the only local data source) the pointer and its
+     *    `live` generation file through Load's steps 1 and 2: one that passes leaves the seed to the start task
+     *    ([SeedStep.LOADER]), so the common cold start never decodes on the calling thread and a readable store masks a
+     *    bad seed; none leaves the whole load to `start()` ([SeedStep.DECODE]).
+     *
+     * Elsewhere an absent or unreadable seed is a logged `SEED_UNREADABLE` ([SeedStep.NONE]), and the instance runs
+     * without it; under [soleSeed] it throws `IllegalStateException` (`SEED_UNREADABLE`). The messages name the code and
+     * never the seed's contents, a path or an exception's text: [SeedLoader] has logged the detail.
+     */
+    public fun startSeedHeader(soleSeed: Boolean): SeedStep {
         this.soleSeed = soleSeed
-        val loader = loader ?: return false
+        val loader = loader ?: return SeedStep.NONE
         val header = loader.checkHeader()
         check(header !is SeedLoad.ChannelMismatch) { CHANNEL_MISMATCH }
         if (header != null) {
             seedHeaderFailed = true
             check(!soleSeed) { unreadable(header) }
             noteSeed(header)
-            return false
+            return SeedStep.NONE
         }
-        if (!soleSeed) return true
-        // §4 S bullet: a stored live generation that passes Load's steps 1 and 2 is the start task's to load, so the
-        // common cold start never decodes on the calling thread, and a readable store masks a bad seed.
-        if (storedLive(store)) return true
-        val load = loader.load(nowMillis)
+        if (!soleSeed || storedLive(store)) return SeedStep.LOADER
+        return SeedStep.DECODE
+    }
+
+    /**
+     * The sole-seed decode (spec §4 S bullet, §5.1), on `start()`'s thread with the binding's factory lock released,
+     * after [startSeedHeader] returned [SeedStep.DECODE]: the seed's whole load, which must leave the seed live. A seed
+     * that is absent, unreadable, or whose install failed before `activate` throws `IllegalStateException`
+     * (`SEED_UNREADABLE`), since every handshake would otherwise be rejected without a word (spec §2 goal 3).
+     * [cancelled] is read between `prepare` and `activate` (a `close()` during the decode, outcome (i)): true closes the
+     * prepared generation, activates nothing and returns normally, the seed not live; the binding then throws.
+     */
+    public fun decodeSeed(
+        nowMillis: Long,
+        cancelled: () -> Boolean = { false },
+    ) {
+        val loader = checkNotNull(loader) { "no seed to decode" }
+        val load = loader.load(nowMillis, cancelled = cancelled)
         counters.storeFailures(load.storeFailures)
         when (load) {
-            is SeedLoad.Installed -> noteSeedAge(load.timestampMillis, nowMillis)
+            is SeedLoad.Installed -> {
+                noteSeedAge(load.timestampMillis, nowMillis)
+            }
 
-            // The engine holds the seed; the snapshot was published unless a fatal error interrupted it (§6.5).
-            is SeedLoad.Failed -> check(load.activated) { unreadable(load) }
+            is SeedLoad.Failed -> {
+                // Cancelled before activate: nothing is live, and the instance is closing.
+                if (!load.activated && load.cause is InstallCancelled) return
+                // The engine holds the seed; the snapshot was published unless a fatal error interrupted it (§6.5).
+                check(load.activated) { unreadable(load) }
+            }
 
-            else -> error(if (load is SeedLoad.ChannelMismatch) CHANNEL_MISMATCH else unreadable(load))
+            else -> {
+                error(if (load is SeedLoad.ChannelMismatch) CHANNEL_MISMATCH else unreadable(load))
+            }
         }
         seededSynchronously = true
-        return false
     }
 
     /**

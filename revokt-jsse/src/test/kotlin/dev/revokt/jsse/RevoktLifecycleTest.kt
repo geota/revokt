@@ -11,13 +11,21 @@ import dev.revokt.EvaluationRequest
 import dev.revokt.FilterFormat
 import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
+import dev.revokt.SignatureVerifier
+import dev.revokt.UnevaluatedReason
+import dev.revokt.VerifyResult
+import dev.revokt.jsse.fetch.TestPki
+import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
@@ -26,6 +34,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -424,5 +434,298 @@ class RevoktLifecycleTest {
             assertTrue("NO_DATA_REJECTS_WITHOUT_LOCAL_DATA" in e.message.orEmpty(), e.message)
         }
         assertTrue(loaderThreads(revokt).isEmpty())
+    }
+
+    /** What [block] threw on its own thread, once [ended]. */
+    private class Call(
+        name: String,
+        block: () -> Unit,
+    ) {
+        val failure = AtomicReference<Throwable?>()
+        val thread: Thread = thread(name = name) { failure.set(runCatching(block).exceptionOrNull()) }
+
+        fun ended(): Boolean {
+            thread.join(30_000)
+            return !thread.isAlive
+        }
+    }
+
+    /**
+     * The sole-seed configuration over a real seed ([TestSeed]) and [store], whose decode signals [at] in the engine's
+     * `prepare` (or, with [afterActivate], once `activate` returned) and then waits for [released].
+     */
+    private fun heldDecode(
+        at: CountDownLatch,
+        afterActivate: Boolean = false,
+        store: RevoktStorage = RevoktStorage.inMemory(),
+        seed: ScriptedSeed = ScriptedSeed({ TestSeed.bytes }),
+        trust: ScriptedTrust? = null,
+        verifier: SignatureVerifier? = null,
+        prepare: () -> Unit = {},
+    ): Pair<Revokt, CountingEngine> {
+        val hold = {
+            at.countDown()
+            released.await()
+        }
+        val counting =
+            CountingEngine(
+                onPrepare = {
+                    if (!afterActivate) hold()
+                    prepare()
+                },
+                onActivate = { if (afterActivate) hold() },
+            )
+        val builder = TestSeed.soleSeed(seed, counting).storage(store)
+        trust?.let { builder.platformTrust = it }
+        verifier?.let { builder.signatureVerifier(it) }
+        return builder.build().also { opened += it } to counting
+    }
+
+    /** Whether [store] is free again: another instance on it starts, which a held identity or lock would refuse. */
+    private fun assertReleased(store: RevoktStorage) {
+        val next = bare().enforcement(Enforcement.OBSERVE).storage(store).open(StubEngine())
+        next.start()
+        next.close()
+    }
+
+    @Test
+    fun `fixture h a second start during the sole-seed decode ends as the first did, with one prepare call`() {
+        for (fails in listOf(false, true)) {
+            val decoding = CountDownLatch(1)
+            val gate = CountDownLatch(1)
+            val (revokt, counting) =
+                heldDecode(decoding, prepare = {
+                    gate.await()
+                    if (fails) throw IllegalStateException("prepare")
+                })
+            released.countDown()
+            val first = Call("first-start") { revokt.start() }
+            assertTrue(decoding.await(30, TimeUnit.SECONDS))
+            val second = Call("second-start") { revokt.start() }
+            // The second waits on STARTING, the lock free while the first decodes.
+            awaitParked(second.thread)
+            gate.countDown()
+            assertTrue(first.ended() && second.ended())
+            assertEquals(1, counting.prepares.get(), "fails=$fails: one decode, never a second")
+            if (fails) {
+                val e = first.failure.get()
+                assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_UNREADABLE"), "$e")
+                val again = second.failure.get()
+                assertTrue(again is IllegalStateException, "$again")
+                assertSame(e, again.cause, "the second throws because the first did")
+                assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+            } else {
+                assertNull(first.failure.get())
+                assertNull(second.failure.get())
+                assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+                assertEquals(1, counting.activates.get())
+            }
+        }
+    }
+
+    @Test
+    fun `fixture h close during the sole-seed decode closes the prepared generation and start throws closed`() {
+        val decoding = CountDownLatch(1)
+        val store = RevoktStorage.inMemory()
+        val (revokt, counting) = heldDecode(decoding, store = store)
+        val starter = Call("decoding-start") { revokt.start() }
+        assertTrue(decoding.await(30, TimeUnit.SECONDS))
+        val closer = Call("closer") { revokt.close() }
+        // close() flips, sets the cancel flag and waits for the decoding thread, unconditionally.
+        awaitParked(closer.thread)
+        assertEquals(RevoktLifecycle.CLOSED, revokt.lifecycleNow)
+        assertEquals(0, counting.closes.get(), "the engine stays open while the decode runs")
+        released.countDown()
+        assertTrue(starter.ended() && closer.ended())
+        val e = starter.failure.get()
+        assertTrue(e is IllegalStateException && e.message == "closed", "$e")
+        assertNull(closer.failure.get())
+        assertEquals(1, counting.prepares.get())
+        assertEquals(0, counting.activates.get(), "outcome (i): never activated")
+        assertEquals(1, counting.discards.get(), "the prepared generation is closed")
+        assertEquals(1, counting.closes.get())
+        assertEquals(1, counting.discardsAtClose, "engine.close() ran once the decode thread had closed its generation")
+        assertEquals(RevoktLifecycle.CLOSED, revokt.lifecycleNow)
+        assertTrue(loaderThreads(revokt).isEmpty())
+        assertReleased(store)
+    }
+
+    @Test
+    fun `fixture h close after the decode activated leaves the written generation, and start throws closed`() {
+        val activated = CountDownLatch(1)
+        val store = RevoktStorage.inMemory()
+        val (revokt, counting) = heldDecode(activated, afterActivate = true, store = store)
+        val starter = Call("decoding-start") { revokt.start() }
+        assertTrue(activated.await(30, TimeUnit.SECONDS))
+        val closer = Call("closer") { revokt.close() }
+        awaitParked(closer.thread)
+        released.countDown()
+        assertTrue(starter.ended() && closer.ended())
+        val e = starter.failure.get()
+        assertTrue(e is IllegalStateException && e.message == "closed", "$e")
+        assertEquals(1, counting.activates.get(), "outcome (ii): the decoder missed the flag")
+        assertEquals(0, counting.discards.get())
+        assertEquals(1, counting.closes.get())
+        val names = store.backend.names()
+        assertTrue(names.any { it.endsWith("/current") } && names.any { it.endsWith("updater.json") }, "$names")
+        assertReleased(store)
+    }
+
+    @Test
+    fun `fixture h a gap trust manager whose snapshot fails throws after activate, and the retry decodes nothing`() {
+        val decoding = CountDownLatch(1)
+        val reads =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val trust =
+            ScriptedTrust {
+                when (reads.incrementAndGet()) {
+                    // start()'s own index over the default delegate: none, so the gap instance builds its own.
+                    1 -> emptyList()
+
+                    2 -> error("the trust store is unavailable")
+
+                    else -> listOf(TestPki.ca)
+                }
+            }
+        val jca = JcaSignatureVerifier()
+        val verifications = AtomicInteger()
+        val verifier =
+            object : SignatureVerifier by jca {
+                override fun verify(
+                    sigAlg: ByteArray,
+                    spki: ByteArray,
+                    message: ByteArray,
+                    signature: ByteArray,
+                ): VerifyResult = jca.verify(sigAlg, spki, message, signature).also { verifications.incrementAndGet() }
+            }
+        val store = RevoktStorage.inMemory()
+        val (revokt, counting) = heldDecode(decoding, store = store, trust = trust, verifier = verifier)
+        val starter = Call("decoding-start") { revokt.start() }
+        assertTrue(decoding.await(30, TimeUnit.SECONDS))
+        // Created during the decode, in CREATED: no snapshot until start() builds one.
+        val manager = revokt.trustManager
+        released.countDown()
+        assertTrue(starter.ended())
+        val e = starter.failure.get()
+        assertTrue(e is IllegalStateException && "unavailable" in e.stackTraceToString(), "$e")
+        assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        assertEquals(1, counting.activates.get(), "outcome (iii): thrown after activate")
+        assertTrue(store.backend.names().any { it.endsWith("/current") }, "the stored generation is complete")
+        assertNull(manager.anchors)
+        val verified = verifications.get()
+        assertTrue(verified > 0, "the decode verified the seed")
+        revokt.start()
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+        assertNotNull(manager.anchors)
+        assertEquals(1, counting.prepares.get(), "no second decode")
+        assertEquals(verified, verifications.get(), "no second seed verification")
+    }
+
+    @Test
+    fun `start and close from the decoding thread throw while the factory lock is released`() {
+        val thrown = ArrayList<Throwable?>()
+        lateinit var revokt: Revokt
+        val counting =
+            CountingEngine({
+                thrown += runCatching { revokt.start() }.exceptionOrNull()
+                thrown += runCatching { revokt.close() }.exceptionOrNull()
+            })
+        revokt = TestSeed.soleSeed(ScriptedSeed({ TestSeed.bytes }), counting).build().also { opened += it }
+        revokt.start()
+        assertEquals(2, thrown.size)
+        for (e in thrown) {
+            assertTrue(e is IllegalStateException && "re-entrant" in e.message.orEmpty(), "$e")
+        }
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+        assertEquals(0, counting.closes.get(), "the re-entrant close() closed nothing")
+    }
+
+    /**
+     * A started instance over [ScriptedTrust] whose handshakes, on [handshake]'s thread, park at [point] until
+     * [released]; [drainWaits] and [progress] count down when `close()`'s drain finds a handshake in flight.
+     */
+    private fun parkedHandshake(
+        point: HandshakeGate.Point,
+        parked: CountDownLatch,
+        drainWaits: CountDownLatch,
+        progress: CountDownLatch,
+    ): Triple<Revokt, StubEngine, Call> {
+        val stub = StubEngine()
+        val accepting =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .requiredDatasets(emptySet())
+                .build()
+        val builder = bare().enforcement(Enforcement.OBSERVE).policy(accepting)
+        builder.platformTrust = ScriptedTrust()
+        val revokt = builder.open(stub)
+        revokt.start()
+        val manager = revokt.trustManager
+        revokt.handshakeGate.probe = { p ->
+            when {
+                p == HandshakeGate.Point.DRAIN_WAITS -> {
+                    drainWaits.countDown()
+                    progress.countDown()
+                }
+
+                p == point && Thread.currentThread().name == "handshake" -> {
+                    parked.countDown()
+                    released.await()
+                }
+            }
+        }
+        val handshake = Call("handshake") { manager.checkServerTrusted(testChain, "UNKNOWN") }
+        return Triple(revokt, stub, handshake)
+    }
+
+    @Test
+    fun `close waits for an in-flight handshake before it releases the store and closes the engine`() {
+        val parked = CountDownLatch(1)
+        val drainWaits = CountDownLatch(1)
+        val progress = CountDownLatch(1)
+        val (revokt, stub, handshake) = parkedHandshake(HandshakeGate.Point.AFTER_STEP_0, parked, drainWaits, progress)
+        assertTrue(parked.await(30, TimeUnit.SECONDS))
+        val closer =
+            Call("closer") {
+                revokt.close()
+                progress.countDown()
+            }
+        assertTrue(progress.await(30, TimeUnit.SECONDS))
+        assertEquals(0, drainWaits.count, "close() waits in its drain for the handshake")
+        assertEquals(0, stub.closes, "the engine is open while a handshake evaluates")
+        released.countDown()
+        assertTrue(handshake.ended() && closer.ended())
+        assertNull(handshake.failure.get())
+        assertEquals(1, stub.closes)
+    }
+
+    @Test
+    fun `a handshake parked before its lifecycle read is in flight, so a racing close waits for it`() {
+        // The handshake counts itself in flight before it reads the lifecycle (spec §5.1 close()): a count taken after
+        // the read would let close() miss it.
+        val parked = CountDownLatch(1)
+        val drainWaits = CountDownLatch(1)
+        val progress = CountDownLatch(1)
+        val (revokt, stub, handshake) =
+            parkedHandshake(
+                HandshakeGate.Point.LIFECYCLE_READ,
+                parked,
+                drainWaits,
+                progress,
+            )
+        assertTrue(parked.await(30, TimeUnit.SECONDS))
+        val closer =
+            Call("closer") {
+                revokt.close()
+                progress.countDown()
+            }
+        assertTrue(progress.await(30, TimeUnit.SECONDS))
+        assertEquals(0, drainWaits.count, "close() waits for the parked handshake")
+        released.countDown()
+        assertTrue(handshake.ended() && closer.ended())
+        assertNull(handshake.failure.get())
+        assertEquals(1, revokt.status().unevaluated.getValue(UnevaluatedReason.CLOSED), "it then read CLOSED")
+        assertEquals(1, stub.closes)
     }
 }

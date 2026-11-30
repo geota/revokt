@@ -125,7 +125,9 @@ internal sealed interface InstallResult {
  *
  * The publish follows `activate`: a verdict in between carries the new answer under the old epoch, for at most the
  * verdict-cache TTL (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once.
+ * two at once. [cancelled] is read once, between `prepare` and `activate`: true fails the install with
+ * [InstallCancelled], the prepared generation closed and no store failure counted (a `close()` during `start()`'s
+ * sole-seed decode, spec §5.1).
  */
 @OptIn(RevoktInternalApi::class)
 internal fun install(
@@ -136,7 +138,11 @@ internal fun install(
     publication: Publication,
     updater: UpdaterRecord?,
     logger: RevoktLogger,
-): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger).run()
+    cancelled: () -> Boolean = { false },
+): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger, cancelled).run()
+
+/** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
+internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
 
 /** The name of the generation file the engine serves for [dataset], as the snapshot published it, or null. */
 internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? =
@@ -273,6 +279,7 @@ private class Install(
     publication: Publication,
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
+    private val cancelled: () -> Boolean,
 ) : PointerFlip(store, snapshot, publication) {
     private val file = generation.file
 
@@ -316,6 +323,9 @@ private class Install(
             loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
+        // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, never
+        // activated, and nothing is published or flipped.
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         engine.activate(p)
         activated = true
         step = SyncFailure.INTERNAL_ERROR
