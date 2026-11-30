@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.bcv.gradle.plugin)
     implementation(libs.kover.gradle.plugin)
     implementation(libs.animalsniffer.gradle.plugin)
+    implementation(libs.android.gradle.plugin)
 
     testImplementation(gradleTestKit())
     testImplementation(platform(libs.junit.bom))
@@ -70,6 +71,10 @@ gradlePlugin {
         register("jvmLibrary") {
             id = "revokt.jvm-library"
             implementationClass = "dev.revokt.buildlogic.JvmLibraryPlugin"
+        }
+        register("androidLibrary") {
+            id = "revokt.android-library"
+            implementationClass = "dev.revokt.buildlogic.AndroidLibraryPlugin"
         }
         register("bom") {
             id = "revokt.bom"

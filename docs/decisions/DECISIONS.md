@@ -948,3 +948,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   verified path. With it, N2: on Android
   `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
   see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.
+- 2026-11-30 (maintainer, #378): **the Android modules build on AGP 9.5.3 with its built-in Kotlin (B46).** No AGP 8.x
+  applies on the repository's Gradle 9.9.2: Gradle 9.6.0 removed the internal `InternalProblems` API that AGP 8's
+  library plugin uses, and applying AGP 8.13.2, CONTRIBUTING §3's former pin, fails with "a Gradle internal API that was
+  removed in Gradle 9.6.0 … use Gradle 9.5" (Gradle's upgrading guide, `agp_8x_incompatible`). AGP 9.5.3, the newest
+  release (2026-11-25), was chosen over the AGP 9.3 line that Kotlin 2.4 states support for, and was verified to apply
+  and build on Kotlin 2.4.21 and Gradle 9.9.2 (#378: `./gradlew check -Prevokt.ci` with the empty `revokt-android`).
+  The android-library convention uses AGP 9's built-in Kotlin and no `org.jetbrains.kotlin.android`; since the
+  binary-compatibility validator's Android support keys on that plugin, the convention registers the validator's
+  `apiBuild`, `apiCheck` and `apiDump` over the release variant itself. Declined: going back to Gradle 9.5, which
+  reverses the 9.9.2 bump. The consumer floor is unchanged: consumers still need the AGP 8.5.2 or later that Kotlin 2.4
+  requires (spec §3, #388's fixture build). Neither upki nor Firefox builds with Gradle or AGP, so there is no
+  reference to compare.

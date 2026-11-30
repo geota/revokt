@@ -74,6 +74,7 @@ source set does not exist and nothing is resolved.
 | `49CF4E3B2996BE658A57DD39655CCC51B9BD2C38` | uid "Juerg Wullschleger (Key for signing maven artifacts) `<juerg@google.com>`" (self-asserted on `keyserver.ubuntu.com`, created 2026-05-27; `keys.openpgp.org` serves the key without a uid, so the email is unverified there) for `org.conscrypt:conscrypt-openjdk-uber` 2.7.0, the matrix's previous Conscrypt minor; trusted for that version only | As for 2.8.0, upstream publishes no project key. The evidence: the Maven Central `.asc` signatures for 2.7.0 carry this key's fingerprint (signed 2026-08-31), and the GitHub user `juergw` (Jürg Wullschleger), who made 74 of the last 100 upstream commits, published the 2.7.0 release on `github.com/google/conscrypt` that day. The uid's tie to that person is not otherwise verified | 2026-10-25, #13 |
 | `F3FF33E96F18AA62DD580F9651FBF517CE6D6B80` | Gradle Inc. `<maven-publishing@gradle.com>`: the signing subkey of primary key `EA96F38569C044AAEF7FCF732887F479B0B9771A`, created 2026-08-14 (`org.gradle.kotlin:gradle-kotlin-dsl-plugins` 6.7.13 only, the `kotlin-dsl` plugin Gradle 9.9.2 applies) | both fingerprints in `KEYS.md` on `github.com/gradle/gradle`, which names the subkey as the one to trust and lists the previous key `1BD97A6A154E7810EE0BC832E2F38302C8075E3D` as revoked (superseded) on 2026-08-08; the same primary key and uid on `keyserver.ubuntu.com`; `gpg --verify` of the `.asc` signatures on the Plugin Portal for the 6.7.13 jar, `.module` and `.pom`, and of `gradle-9.9.2-bin.zip.asc` | 2026-11-26, Gradle 9.9.2 bump |
 | `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` | The Legion of the Bouncy Castle Inc. (Maven Repository Artifact Signer) `<bcmavensync@bouncycastle.org>`, rsa3072, created 2023-06-07, expires 2028-06-05 (`org.bouncycastle:bcprov-jdk18on` 1.87 only, `revokt-bc`'s provider) | `bc_maven_public_key.asc` (`downloads.bouncycastle.org/java/`), the key Bouncy Castle publishes under "Maven Central Signing Key" on `bouncycastle.org/download/bouncy-castle-java/`: same fingerprint; the same key and uid on `keyserver.ubuntu.com`; `gpg --verify` of the Maven Central `.asc` signatures for the 1.87 jar and `.pom` (signed 2026-11-11), whose SHA-256s match the ones recorded | 2026-11-29, #394 |
+| `5767F9CDE920750621875079A40E24B5B408DBD5` | Robolectric Developers `<robolectric@googlegroups.com>`, rsa2048, created 2014-11-07 (`org.robolectric:android-all-instrumented` 16-robolectric-13921718-2-i7 only, the SDK 36 jar Robolectric reads offline) | Robolectric's own release instructions, `Performing-a-Release.md` and `Update-Preinstrumented-Jars-to-a-new-version.md` in the project wiki (`github.com/robolectric/robolectric.wiki.git` at `237ac7b`), name the project signing key as `signing.keyId=B408DBD5`, this key's short ID (the wiki gives no full fingerprint); the same key and uid on `keyserver.ubuntu.com`; `gpg --verify` of the Maven Central `.asc` signatures for that jar and `.pom` (signed 2026-11-04), whose SHA-256s match the ones recorded | 2026-11-30, #378 |
 
 Scope changes to keys already trusted:
 
@@ -83,6 +84,25 @@ Scope changes to keys already trusted:
   artifacts are now signed with our new signing key", linking this fingerprint on `keyserver.ubuntu.com`), and by
   `gpg --verify` of the Maven Central `.asc` signatures for the `okhttp` 4.12.1 jar, `.module` and `.pom`, the `okhttp`
   5.5.1 `.module` and `.pom`, and the `okhttp-jvm` 5.5.1 jar and `.module`.
+- `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` (Bouncy Castle, above) also trusts `bc-jdk18on-bom`, `bcprov-jdk18on`,
+  `bcpkix-jdk18on` and `bcutil-jdk18on` 1.80.2, which AGP 9.5.3 and Android lint put on the build and lint classpaths
+  (#378). Checked by `gpg --verify` of the Maven Central `.asc` signatures for each jar and `.pom`, against the key from
+  `bc_maven_public_key.asc` on `downloads.bouncycastle.org/java/`.
+- `2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB` (uid "Gary David Gregory (Code signing key) `<ggregory@apache.org>`";
+  already trusted for `commons-io`, `commons-lang3` 3.18.0 and `commons-text` 1.14.0) also trusts `commons-codec`
+  1.17.1, `commons-compress` 1.27.1, `commons-lang3` 3.16.0 and `commons-parent` 69, 71 and 72, from AGP 9.5.3's and
+  detekt's classpaths (#378). Checked against the Apache Commons `KEYS` file (`downloads.apache.org/commons/KEYS`), which
+  lists this key with the same fingerprint, and by `gpg --verify` of the Maven Central `.asc` signatures for each of those
+  jars and `.pom` files.
+
+Keys ignored, with their artifacts verified by SHA-256 only (#378): the Android Gradle plugin, Android lint and their
+dependencies are signed by 33 keys (Google's Android key `0E225917414670F4442C250DFD533C07C264648F` for
+`com.android.*` and `androidx.databinding`, and individual maintainers' keys for the rest) whose fingerprints no
+publisher source that was checked lists: `developer.android.com/build/dependency-verification` names none. Each is an
+`<ignored-key>` in `verification-metadata.xml`, so Gradle checks those artifacts against the recorded SHA-256 instead of
+failing on an untrusted signature. `com.google.auto.value` 1.6.2, signed by the key trusted for `com.google.code.gson`
+(`C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7`), ignores that key for its own artifacts only. The aapt2 binary jars, which AGP
+resolves in a detached configuration for the host (`-osx` and `-linux`), carry SHA-256s taken from `dl.google.com`.
 
 ## State of signature verification
 

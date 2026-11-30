@@ -274,7 +274,7 @@ jobs:
             git fetch --no-tags --depth=1 origin "$BASE"
             echo "property=-Prevokt.growabilityBase=$BASE" >> "$GITHUB_OUTPUT"
           fi
-      - name: purity compile, consumers (Android modules from 0.3)
+      - name: purity compile, consumers, Android modules (lint NewApi fatal, Robolectric offline)
         if: needs.changes.outputs.code != 'false'
         env:
           GROWABILITY_BASE: ${{ steps.base.outputs.property }}
