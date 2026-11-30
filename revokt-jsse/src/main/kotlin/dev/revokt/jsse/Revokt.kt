@@ -506,7 +506,9 @@ public class Revokt private constructor(
      * [status], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
      * thrown. It never waits for data. A null [delegate] is the default delegate, so [trustManager]; another delegate
      * uses, and if needed creates (counting toward `maxTrustManagers`), its registry instance, as [trustManager] does,
-     * with that method's throws. [evaluator] shares nothing with it but the engine.
+     * with that method's throws, which come before step 1. The registry holds its instances weakly, so a caller that
+     * evaluates repeatedly with a [delegate] holds `trustManager(delegate)` while it does; otherwise each call may
+     * rebuild the instance and its anchor snapshot. [evaluator] shares nothing with it but the engine.
      *
      * Outside `STARTED` and under `Enforcement.OFF` there is no verdict: once step 1 returned, the call counts
      * `unevaluated[reason]` as a handshake does and throws [IllegalStateException].
@@ -1552,7 +1554,8 @@ public class Revokt private constructor(
 
         /**
          * The cap on live trust managers (spec §5.1 `MAX_TRUST_MANAGERS`, default 16), overridable in both directions:
-         * [build] throws below 1.
+         * [build] throws below 1. It counts delegates, the default one's [Revokt.trustManager] included once read: at
+         * 1, that instance leaves no slot for another delegate.
          */
         public fun maxTrustManagers(count: Int): Builder = apply { maxTrustManagers = count }
 

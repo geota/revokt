@@ -20,6 +20,7 @@ import dev.revokt.Verdict
 import dev.revokt.VerifyResult
 import dev.revokt.jsse.fetch.TestPki
 import org.junit.jupiter.api.Timeout
+import java.lang.ref.Reference
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
@@ -123,6 +124,8 @@ class RevoktEvaluateTest {
         val events = LinkedBlockingQueue<RevoktEvent>()
         revokt.addListener(collecting(events)) { it.run() }
         val delegate = ScriptedDelegate()
+        // Held, as a caller that evaluates with a delegate does: the registry holds its instances weakly.
+        val manager = revokt.trustManager(delegate)
         val verdict = revokt.evaluate(chain, "Example.COM.", delegate)
         assertIs<Verdict.Rejected>(verdict, "under ENFORCE the reject is returned, not thrown")
         assertEquals(Rule.NO_ISSUER, verdict.rule)
@@ -135,9 +138,10 @@ class RevoktEvaluateTest {
         assertSame(verdict, event.verdict)
         assertEquals("example.com", event.host)
         assertIs<Verdict.Rejected>(event.shadowVerdict)
-        // The registry instance for the delegate did it: it exists now, and counts.
-        assertNotNull(revokt.trustManager(delegate).anchors)
+        // The registry instance for the delegate did it: no second instance.
+        assertSame(manager, revokt.trustManager(delegate))
         assertEquals(1, revokt.status().trustManagerCount)
+        Reference.reachabilityFence(manager)
     }
 
     @Test
@@ -155,12 +159,18 @@ class RevoktEvaluateTest {
         val revokt = builder().maxTrustManagers(1).open()
         revokt.start()
         val first = ScriptedDelegate()
+        // Held, as a caller that evaluates repeatedly with a delegate does (spec §4).
+        val manager = revokt.trustManager(first)
         assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, first))
         assertEquals(1, revokt.status().trustManagerCount)
-        val e = assertFailsWith<IllegalStateException> { revokt.evaluate(chain, null, ScriptedDelegate()) }
+        val capped = ScriptedDelegate()
+        val e = assertFailsWith<IllegalStateException> { revokt.evaluate(chain, null, capped) }
         assertEquals("1 live trust managers; close clients or reuse delegates", e.message)
+        assertTrue(capped.authTypes.isEmpty(), "resolving the instance, and its throw, precede step 1")
         assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, first), "the same delegate: the same instance")
         assertEquals(2, revokt.status().evaluations)
+        assertSame(manager, revokt.trustManager(first))
+        Reference.reachabilityFence(manager)
     }
 
     @Test

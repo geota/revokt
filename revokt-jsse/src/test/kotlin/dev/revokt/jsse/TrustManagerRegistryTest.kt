@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Timeout
+import java.lang.ref.Reference
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.net.Socket
@@ -226,13 +227,18 @@ class TrustManagerRegistryTest {
         // A delegate equal to every other (a hostile equals): identity, not equals(), finds the instance.
         val equalA = ScriptedDelegate(equalsEverything = true)
         val equalB = ScriptedDelegate(equalsEverything = true)
-        assertNotSame(revokt.trustManager(equalA), revokt.trustManager(equalB))
+        val a = revokt.trustManager(equalA)
+        val b = revokt.trustManager(equalB)
+        assertNotSame(a, b)
         assertEquals(3, revokt.status().trustManagerCount)
         // The default delegate passed explicitly is revokt.trustManager, counted once.
         val default = revokt.trustManager
         assertSame(default, revokt.trustManager(revokt.config.defaultDelegate))
         assertEquals(4, revokt.status().trustManagerCount)
         assertNotNull(first.anchors, "created in STARTED: its own snapshot")
+        // The registry holds its instances weakly: these locals keep them live through the counts above.
+        Reference.reachabilityFence(a)
+        Reference.reachabilityFence(b)
     }
 
     @Test
@@ -246,6 +252,7 @@ class TrustManagerRegistryTest {
             assertEquals(cap, revokt.status().trustManagerCount, "a refused creation registers nothing")
             // A delegate that has its instance is still found at the cap.
             assertSame(kept.last(), revokt.trustManager(kept.last().platformDelegate))
+            Reference.reachabilityFence(kept)
         }
     }
 
@@ -261,22 +268,27 @@ class TrustManagerRegistryTest {
         assertFailsWith<IllegalStateException> { revokt.trustManager(third) }
         assertEquals(2, revokt.status().trustManagerCount)
         collect(second)
-        assertNotNull(revokt.trustManager(third).anchors)
+        val created = revokt.trustManager(third)
+        assertNotNull(created.anchors)
         assertEquals(2, revokt.status().trustManagerCount)
         assertSame(first, revokt.trustManager(first.platformDelegate))
+        Reference.reachabilityFence(created)
     }
 
     @Test
     fun `a reference cleared through the seam and never delivered to the queue frees its slot`() {
         val kept = KeptReferences(queued = false)
         val revokt = registryRevokt(cap = 2, references = kept)
-        revokt.trustManager(ScriptedDelegate())
+        val first = revokt.trustManager(ScriptedDelegate())
         val held = revokt.trustManager(ScriptedDelegate())
         assertFailsWith<IllegalStateException> { revokt.trustManager(ScriptedDelegate()) }
         kept.made.first { it.get() === held }.clear()
         assertEquals(1, revokt.status().trustManagerCount)
-        revokt.trustManager(ScriptedDelegate())
+        val next = revokt.trustManager(ScriptedDelegate())
         assertEquals(2, revokt.status().trustManagerCount)
+        Reference.reachabilityFence(first)
+        Reference.reachabilityFence(held)
+        Reference.reachabilityFence(next)
     }
 
     @Test
@@ -296,8 +308,10 @@ class TrustManagerRegistryTest {
         }
         assertEquals(1, revokt.status().trustManagerCount)
         // The delegate was strongly reachable throughout; a new instance over it is a new registration.
-        assertNotNull(revokt.trustManager(delegate))
+        val again = revokt.trustManager(delegate)
         assertEquals(2, revokt.registry.size())
+        Reference.reachabilityFence(keeper)
+        Reference.reachabilityFence(again)
     }
 
     @Test
@@ -313,8 +327,10 @@ class TrustManagerRegistryTest {
             assertFailsWith<IllegalStateException>(name) { revokt.sslContext(bad) }
             assertEquals(0, revokt.contexts.size(), "$name: no sslContext memo entry")
             assertEquals(0, revokt.status().trustManagerCount, name)
-            assertNotNull(revokt.trustManager(ScriptedDelegate()).anchors, name)
+            val good = revokt.trustManager(ScriptedDelegate())
+            assertNotNull(good.anchors, name)
             assertEquals(1, revokt.status().trustManagerCount, name)
+            Reference.reachabilityFence(good)
         }
     }
 
@@ -349,12 +365,15 @@ class TrustManagerRegistryTest {
                 )
                 arrayOf(TestPki.ca)
             })
-        assertNotNull(revokt.trustManager(self).anchors)
+        val built = revokt.trustManager(self)
+        assertNotNull(built.anchors)
         assertSame(existing, found.get())
         val e = thrown.get()
         assertTrue(e is IllegalStateException, "$e")
         assertEquals("re-entrant trustManager() from a delegate", e.message)
         assertEquals(2, revokt.status().trustManagerCount, "the re-entrant calls registered nothing")
+        Reference.reachabilityFence(existing)
+        Reference.reachabilityFence(built)
     }
 
     @Test
@@ -405,6 +424,7 @@ class TrustManagerRegistryTest {
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         managers.forEach { assertNotNull(it.anchors) }
         assertEquals(3, revokt.status().trustManagerCount)
+        Reference.reachabilityFence(managers)
     }
 
     @Test
@@ -423,16 +443,20 @@ class TrustManagerRegistryTest {
             val builder = TestSeed.soleSeed(ScriptedSeed({ TestSeed.bytes }), engine)
             builder.platformTrust = PerDelegateTrust()
             val revokt = builder.build().also { opened += it }
-            if (phase == "before") revokt.trustManager(delegate)
+            // Kept, so the instance start() gave a snapshot is the one the later call finds.
+            var early: RevoktTrustManager? = null
+            if (phase == "before") early = revokt.trustManager(delegate)
             val starter = thread(name = "registry-start-$phase") { revokt.start() }
             assertTrue(decoding.await(30, TimeUnit.SECONDS))
-            if (phase == "during") revokt.trustManager(delegate)
+            if (phase == "during") early = revokt.trustManager(delegate)
             gate.countDown()
             starter.join(30_000)
             assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
             val manager = revokt.trustManager(delegate)
             assertNotNull(manager.anchors, phase)
             assertEquals(1, reads.get(), "$phase: the anchor set is read once, by start() or by the creation")
+            early?.let { assertSame(it, manager, phase) }
+            Reference.reachabilityFence(early)
         }
     }
 
@@ -445,14 +469,21 @@ class TrustManagerRegistryTest {
         val context = revokt.sslContext(d, km)
         assertSame(context, revokt.sslContext(d, km))
         assertSame(context, revokt.sslContext(d, km.copyOf()), "the same key managers in another array")
-        assertNotSame(context, revokt.sslContext(d, other), "another key manager at index 0")
-        assertNotSame(revokt.sslContext(d, null), revokt.sslContext(d, emptyArray()), "null and empty are distinct")
-        assertSame(revokt.sslContext(d, null), revokt.sslContext(d))
-        assertNotSame(context, revokt.sslContext(ScriptedDelegate(), km), "another delegate")
+        // The memo holds contexts weakly: each is kept in a local until the fence below.
+        val withOther = revokt.sslContext(d, other)
+        assertNotSame(context, withOther, "another key manager at index 0")
+        val withNull = revokt.sslContext(d, null)
+        val withEmpty = revokt.sslContext(d, emptyArray())
+        assertNotSame(withNull, withEmpty, "null and empty are distinct")
+        assertSame(withNull, revokt.sslContext(d))
+        val otherDelegate = revokt.sslContext(ScriptedDelegate(), km)
+        assertNotSame(context, otherDelegate, "another delegate")
         // A null delegate is the default delegate's, so revokt.trustManager.
-        assertSame(revokt.sslContext(), revokt.sslContext(revokt.config.defaultDelegate))
+        val default = revokt.sslContext()
+        assertSame(default, revokt.sslContext(revokt.config.defaultDelegate))
         assertEquals(3, revokt.status().trustManagerCount, "d, the other delegate and the default")
         assertEquals("TLS", context.protocol)
+        Reference.reachabilityFence(listOf(context, withOther, withNull, withEmpty, otherDelegate, default))
     }
 
     @Test
