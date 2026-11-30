@@ -8,15 +8,16 @@ import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.json.JsonValue
 
 /**
- * A dataset and channel's `updater.json` (spec §6.5): the rollback watermark, [seedInstalledAtMillis] and
- * [datasetLastAttemptAtMillis] once per dataset and channel, outside the per-source map [sources], which is keyed by
- * each source's stable id.
+ * A dataset and channel's `updater.json` (spec §6.5): the rollback watermark, [seedInstalledAtMillis],
+ * [datasetLastAttemptAtMillis] and [datasetLastSuccessAtMillis] (§5.1's due-time gate) once per dataset and channel,
+ * outside the per-source map [sources], which is keyed by each source's stable id.
  */
 internal data class UpdaterRecord(
     val watermarkMillis: Long? = null,
     val seedInstalledAtMillis: Long? = null,
     val datasetLastAttemptAtMillis: Long? = null,
     val sources: Map<String, SourceRecord> = emptyMap(),
+    val datasetLastSuccessAtMillis: Long? = null,
 )
 
 /**
@@ -59,6 +60,7 @@ internal object UpdaterJson {
             "watermarkMillis" to StoreFields.long(record.watermarkMillis),
             "seedInstalledAtMillis" to StoreFields.long(record.seedInstalledAtMillis),
             "datasetLastAttemptAtMillis" to StoreFields.long(record.datasetLastAttemptAtMillis),
+            "datasetLastSuccessAtMillis" to StoreFields.long(record.datasetLastSuccessAtMillis),
             "sources" to
                 StoreFields.objectOf(record.sources.map { (id, s) -> id to source(clamped(s, nowMillis)) }),
         )
@@ -86,6 +88,7 @@ internal object UpdaterJson {
                     watermarkMillis = f.optLong("watermarkMillis"),
                     seedInstalledAtMillis = f.optLong("seedInstalledAtMillis"),
                     datasetLastAttemptAtMillis = f.optLong("datasetLastAttemptAtMillis"),
+                    datasetLastSuccessAtMillis = f.optLong("datasetLastSuccessAtMillis"),
                     sources = sources,
                 )
             UpdaterRead(record, dropped, sourcesMalformed = f.presentNotObject("sources"))

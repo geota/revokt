@@ -368,9 +368,12 @@ internal class SeedLoader(
          */
         private val passedOver: Set<String> = if (sync) excluded + setOfNotNull(snapshot.servedFile()) else excluded
 
-        /** [record] as this load writes it: the re-check's attempt recorded (spec §4 `sync`, §8), else unchanged. */
+        /**
+         * [record] as this load writes it: at the re-check, the attempt and the success recorded (spec §4 `sync`, §8,
+         * §5.1's due-time gate; every write of the re-check ends `INSTALLED` or `UNCHANGED`), else unchanged.
+         */
         private fun attempted(record: UpdaterRecord): UpdaterRecord =
-            if (sync) record.copy(datasetLastAttemptAtMillis = now) else record
+            if (sync) record.copy(datasetLastAttemptAtMillis = now, datasetLastSuccessAtMillis = now) else record
 
         private var storeFailures = 0
 

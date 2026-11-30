@@ -155,6 +155,9 @@ public class CrliteRuntime internal constructor(
     private val updater: CrliteSync? =
         if (client != null && store != null) CrliteSync(client, store, engine, snapshot, verifier, logger) else null
 
+    /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
+    private val gate = SyncGate(store, random, logger)
+
     /** The fetching source's id, for its entry in `updater.json`. */
     private val sourceId: String? = client?.source?.sourceId
 
@@ -412,17 +415,25 @@ public class CrliteRuntime internal constructor(
      * `sync()` calls that joined it (spec §4 `sync`), and a fatal error for the binding to rethrow once it has
      * rescheduled and delivered the result ([StartTaskEnd]). [afterStoreStep] runs once the store step has installed or
      * served what it could, before the first sync: the binding publishes `RevoktState` there, so `ready` does not wait
-     * for the network; a throw from it is logged.
+     * for the network; a throw from it is logged. The first sync is gated (spec §5.1 "The due-time gate"): when
+     * [skipUntilMillis] would skip it, [skipFirst] decides, the binding answering false when an explicit `sync()` has
+     * joined it, which lifts the gate; a skip runs no sync and the loader syncs next at `s + POLL_INTERVAL` plus the
+     * jitter.
      */
-    @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
+    @Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod") // §5.1: every loader task catches Throwable.
     public fun startTaskWithSync(
         loadSeed: Boolean,
         afterStoreStep: () -> Unit = {},
+        skipFirst: () -> Boolean = { true },
         nowMillis: () -> Long,
     ): StartTaskEnd {
         var fatal: Throwable? = null
         try {
-            if (!seededSynchronously) storeReadUnresolved = recover(nowMillis, withSeed = loadSeed).unresolved
+            if (!seededSynchronously) {
+                val recovery = recover(nowMillis, withSeed = loadSeed)
+                storeReadUnresolved = recovery.unresolved
+                gate.servedNoLive = !recovery.servedLive
+            }
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) fatal = t
@@ -434,6 +445,7 @@ public class CrliteRuntime internal constructor(
         fatal = fatal ?: publishFatal
         var next: Long? = null
         var first: SyncResult? = null
+        var skipped = false
         // Why no first sync ran although a fetching source is configured: the store step's fatal error or the clock's.
         var notRun: Throwable? = fatal
         if (polls && fatal == null) {
@@ -441,10 +453,16 @@ public class CrliteRuntime internal constructor(
             try {
                 val now = nowMillis()
                 clockRead = true
-                val step = syncStep(now)
-                first = step.result
-                next = step.nextAtMillis
-                fatal = step.fatal
+                val skipUntil = skipUntilMillis(now, skipFirst)
+                if (skipUntil != null) {
+                    skipped = true
+                    next = skipUntil
+                } else {
+                    val step = syncStep(now)
+                    first = step.result
+                    next = step.nextAtMillis
+                    fatal = step.fatal
+                }
             } catch (t: Throwable) {
                 restoreInterrupt(t)
                 if (isFatal(t)) fatal = t
@@ -460,7 +478,7 @@ public class CrliteRuntime internal constructor(
             if (isFatal(t) && fatal == null) fatal = t
             logger.safeLog(LogLevel.ERROR, "the start task could not clear pending", t)
         }
-        return StartTaskEnd(next, first, notRun.takeIf { first == null && polls }, fatal)
+        return StartTaskEnd(next, first, notRun.takeIf { first == null && polls && !skipped }, fatal, skipped)
     }
 
     /** Runs [block], logging a throw as [what]; returns a fatal one, for the start task to rethrow at its end. */
@@ -481,7 +499,8 @@ public class CrliteRuntime internal constructor(
     /**
      * How the start task ended ([startTaskWithSync]): when the loader syncs next ([nextAtMillis], null when nothing
      * polls), the first sync's result ([firstSync]; null when nothing polls or it did not run, and then [notRun] says
-     * why), and a fatal error the task caught ([fatal]), rethrown by the binding after the next sync is scheduled.
+     * why, or [skipped] that the due-time gate skipped it), and a fatal error the task caught ([fatal]), rethrown by
+     * the binding after the next sync is scheduled.
      */
     @RevoktInternalApi
     public class StartTaskEnd internal constructor(
@@ -489,7 +508,19 @@ public class CrliteRuntime internal constructor(
         public val firstSync: SyncResult?,
         public val notRun: Throwable?,
         public val fatal: Throwable?,
+        public val skipped: Boolean = false,
     )
+
+    /**
+     * The due-time gate (spec §5.1) for an automatic sync trigger at [nowMillis], the sync's own clock read: null when
+     * the trigger is due, else when the schedule syncs next ([SyncGate.skipUntilMillis]). Due while the start task's
+     * store read is unresolved; when the gate would skip, [holds] decides (the binding answers false when an explicit
+     * `sync()` has joined the trigger, which lifts the gate). A fatal error propagates.
+     */
+    public fun skipUntilMillis(
+        nowMillis: Long,
+        holds: () -> Boolean = { true },
+    ): Long? = if (storeReadUnresolved) null else gate.skipUntilMillis(nowMillis, holds)
 
     /**
      * One sync of the fetching source at [nowMillis], the loader's one clock read for it (spec §5.1, §7.1, #147), and
@@ -541,6 +572,7 @@ public class CrliteRuntime internal constructor(
             val run = sync.syncOnce(nowMillis)
             result = run.result
             run.updater?.let { updaterRecord = it }
+            gate.noteSuccess(nowMillis, run.updater)
             report(run)
             openGate(run.updater)
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
@@ -582,7 +614,9 @@ public class CrliteRuntime internal constructor(
                 SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), null, null)
             } else {
                 val load = loader.load(nowMillis, sync = true)
-                SyncStep(SeedRecheck(counters, logger).result(load, nowMillis), null, null)
+                val result = SeedRecheck(counters, logger).result(load, nowMillis)
+                gate.noteSuccess(nowMillis, null, result)
+                SyncStep(result, null, null)
             }
         } catch (t: Throwable) {
             restoreInterrupt(t)
@@ -626,7 +660,9 @@ public class CrliteRuntime internal constructor(
      * failure backoff of the consecutive re-reads (spec §5.1 "The sync schedule").
      */
     private fun reRead(nowMillis: Long): Long? {
-        storeReadUnresolved = recover({ nowMillis }, withSeed = loader != null && !seedHeaderFailed).unresolved
+        val recovery = recover({ nowMillis }, withSeed = loader != null && !seedHeaderFailed)
+        storeReadUnresolved = recovery.unresolved
+        gate.servedNoLive = !recovery.servedLive
         if (!storeReadUnresolved) {
             unresolvedReReads = 0
             return null
@@ -677,8 +713,9 @@ public class CrliteRuntime internal constructor(
      * Without a seed ([withSeed] false, or none configured), the chain is the pointer's `live`, then its `previous`.
      *
      * Returns whether the store read stays unresolved (a store read that threw, or a seed install that failed before
-     * `activate`), and the start's store failures: the chain's, and each pass's new ones through one fault set
-     * ([SeedLoader.load]'s `faults`), so each fault is counted once across passes. A fatal error propagates, for the
+     * `activate`), whether the step ended serving the pointer's `live` through the chain (for the due-time gate; a
+     * seed install, `previous` or nothing is not), and the start's store failures: the chain's, and each pass's new
+     * ones through one fault set ([SeedLoader.load]'s `faults`), so each fault is counted once across passes. A fatal error propagates, for the
      * start task to rethrow after `pending` is cleared.
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount", "CyclomaticComplexMethod") // One arm per way a step ends.
@@ -686,7 +723,7 @@ public class CrliteRuntime internal constructor(
         clock: () -> Long,
         withSeed: Boolean,
     ): Recovery {
-        val store = store ?: return Recovery(unresolved = false, storeFailures = 0)
+        val store = store ?: return Recovery(unresolved = false, storeFailures = 0, servedLive = false)
         val failed = LinkedHashSet<String>()
         val faults = HashSet<String>()
         var counted = 0
@@ -704,7 +741,10 @@ public class CrliteRuntime internal constructor(
             }
         }
 
-        fun done(unresolved: Boolean): Recovery {
+        fun done(
+            unresolved: Boolean,
+            live: Boolean = false,
+        ): Recovery {
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
             // Noted for [startStoreFailures], counted for status(), and logged.
@@ -713,10 +753,12 @@ public class CrliteRuntime internal constructor(
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
             // Once, from the generation the step leaves served: a later pass may replace one it served first.
             noteServedSeed(store.dataset) { nowMillis }
-            return Recovery(unresolved, counted)
+            return Recovery(unresolved, counted, live)
         }
         return try {
-            val seedLoader = loader.takeIf { withSeed } ?: return chain().let { done(unresolved = false) }
+            val seedLoader =
+                loader.takeIf { withSeed }
+                    ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
@@ -730,15 +772,15 @@ public class CrliteRuntime internal constructor(
 
                     is SeedLoad.Absent, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
                         loaded(load)
-                        if (served == null) chain()
-                        return done(unresolved = false)
+                        val live = served == null && chain() == StartChain.LIVE
+                        return done(unresolved = false, live = live)
                     }
 
                     is SeedLoad.Skipped -> {
                         // Kept beside the previous the chain fell back to, when nothing newer is adoptable.
                         if (served != null) return done(unresolved = false)
                         when (chain(notBefore = load.seedTimestampMillis)) {
-                            StartChain.LIVE -> return done(unresolved = false)
+                            StartChain.LIVE -> return done(unresolved = false, live = true)
 
                             // Rule (b) still runs for the live that did not load: a newer stored generation wins.
                             StartChain.PREVIOUS -> served = snapshot.servedFile(store.dataset)
@@ -748,7 +790,9 @@ public class CrliteRuntime internal constructor(
                     }
 
                     is SeedLoad.Adopted -> {
-                        if (chain() != StartChain.NONE) return done(unresolved = false)
+                        // The pointer now names the adopted generation: served as its live, it is the live one.
+                        val chained = chain()
+                        if (chained != StartChain.NONE) return done(unresolved = false, chained == StartChain.LIVE)
                     }
                 }
             }
@@ -763,10 +807,14 @@ public class CrliteRuntime internal constructor(
         }
     }
 
-    /** How [recover] ended: whether the store read stays unresolved, and the store failures it counted, each once. */
+    /**
+     * How [recover] ended: whether the store read stays unresolved, the store failures it counted, each once, and
+     * whether it served the pointer's `live` ([servedLive]).
+     */
     private class Recovery(
         val unresolved: Boolean,
         val storeFailures: Int,
+        val servedLive: Boolean,
     )
 
     /** Logs [run]'s result, which [state] also carries as `lastSync`: `FAILED` is the sync's own log line. */
