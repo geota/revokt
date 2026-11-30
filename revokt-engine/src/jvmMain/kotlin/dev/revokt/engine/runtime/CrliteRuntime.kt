@@ -563,8 +563,9 @@ public class CrliteRuntime internal constructor(
      * resolves (`FAILED` with `STORE_FAILED`), as for a fetching sync.
      * - A seed newer than the live generation installs (`INSTALLED`, the watermark raised, never lowered beside a loaded
      *   generation) and the store is pruned as after a sync install (§6.5 "Prune").
-     * - Beside a pointer that cannot be trusted, a stored generation newer than the seed that rule (b) adopts is served
-     *   ([SeedRecheck]): `INSTALLED` with its id, never pruned to.
+     * - Beside a pointer that cannot be trusted, a stored generation newer than the seed that rule (b) adopts is served,
+     *   then pointed to: `INSTALLED` with its id, never pruned to. A served generation not older than the seed is
+     *   re-pointed to instead, with no `prepare`: `UNCHANGED`.
      * - A seed not newer is skipped: `UNCHANGED`, with only the attempt written to `updater.json`.
      * - A seed that opens no archive or does not load is `FAILED` with `SEED_UNREADABLE`: nothing written, the live
      *   generation kept. A store failure is `FAILED` with the load's failure.
@@ -581,8 +582,7 @@ public class CrliteRuntime internal constructor(
                 SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), null, null)
             } else {
                 val load = loader.load(nowMillis, sync = true)
-                val recheck = SeedRecheck(checkNotNull(store), engine, snapshot, counters, logger)
-                SyncStep(recheck.result(load, nowMillis), null, null)
+                SyncStep(SeedRecheck(counters, logger).result(load, nowMillis), null, null)
             }
         } catch (t: Throwable) {
             restoreInterrupt(t)

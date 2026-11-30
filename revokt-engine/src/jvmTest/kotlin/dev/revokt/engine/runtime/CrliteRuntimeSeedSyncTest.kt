@@ -31,7 +31,9 @@ import kotlin.test.assertTrue
 /**
  * `sync()` with no fetching source (spec §4 `sync`, §6.5 seed-load rule and "Prune", §8 `STALE` gate): the seed source
  * re-opened and loaded through the seed loader's verify-then-install path, a completed attempt either way, an install
- * pruned to as a sync install is, and a seed that does not load `FAILED` with `SEED_UNREADABLE`, nothing written.
+ * pruned to as a sync install is, an adoption served before the pointer names it, a pointer that cannot be trusted
+ * re-flipped to the served generation, and a seed that does not load `FAILED` with `SEED_UNREADABLE`: no generation
+ * installed, `updater.json` and the pointer untouched.
  */
 @Timeout(60)
 internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
@@ -209,6 +211,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     @Test
     fun `beside a pointer that cannot be trusted, a newer stored generation is adopted and served`() {
         start()
+        val served = crlite().generationFile
         // A newer generation on disk, then a malformed pointer: rule (b) adopts it rather than install the seed.
         val newer = installedAt(ts + 3 * hour)
         storage.inner.write(pointerKey, "{".encodeToByteArray())
@@ -216,12 +219,94 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         val result = refresh(Seed(ts = ts + hour), at)
         result.assert(SyncOutcome.INSTALLED)
         assertEquals(mapOf(Dataset.CRLITE to seedId(ts + 3 * hour)), result.installed)
-        assertEquals(Pointer(newer, null), pointer())
+        assertEquals(Pointer(newer, assertNotNull(served)), pointer(), "the generation served before is the previous")
         assertEquals(newer, crlite().generationFile, "the pointer and the engine agree")
         assertEquals(seedId(ts + 3 * hour), crlite().generationId)
         assertEquals(seedId(ts + 3 * hour), engine.prepared.last())
         assertEquals(at, updater(at).datasetLastAttemptAtMillis)
         assertTrue(seedId(ts + hour) !in engine.prepared, "the seed is not installed")
+    }
+
+    @Test
+    fun `an adoption whose serve fails leaves the store untouched, and the next re-check adopts again`() {
+        start()
+        val served = crlite().generationFile
+        val newer = installedAt(ts + 3 * hour)
+        storage.inner.write(pointerKey, "{".encodeToByteArray())
+        val before = contents()
+        engine.onPrepare = { throw IllegalStateException("refused") }
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.ENGINE_FAILED)
+        assertEquals(before, contents(), "updater.json and the pointer untouched")
+        assertEquals(served, crlite().generationFile, "the engine keeps what it served")
+        assertTrue(store.pointer() !is StoreRead.Found, "the pointer names no generation the engine does not serve")
+        // Rule (b) runs again, rather than a trusted pointer reporting UNCHANGED.
+        engine.onPrepare = {}
+        refresh(Seed(ts = ts + hour), now + 2 * hour).assert(SyncOutcome.INSTALLED)
+        assertEquals(newer, pointer().live)
+        assertEquals(pointer().live, crlite().generationFile, "the pointer and the engine agree")
+    }
+
+    @Test
+    fun `beside a pointer that cannot be trusted, a newer served generation is re-pointed to, UNCHANGED`() {
+        start(ts + 3 * hour)
+        val served = crlite().generationFile
+        val epoch = runtime.snapshot.snapshot.generationEpoch
+        storage.inner.write(pointerKey, "{".encodeToByteArray())
+        val at = now + hour
+        refresh(Seed(ts = ts + hour), at).assert(SyncOutcome.UNCHANGED)
+        assertEquals(served, pointer().live, "the pointer healed")
+        assertEquals(listOf(seedId(ts + 3 * hour)), engine.prepared, "no second prepare")
+        assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
+        assertEquals(at, updater(at).datasetLastAttemptAtMillis)
+    }
+
+    @Test
+    fun `beside a pointer that cannot be trusted, an equal seed re-points to the served generation, UNCHANGED`() {
+        start()
+        val served = crlite().generationFile
+        val epoch = runtime.snapshot.snapshot.generationEpoch
+        storage.inner.delete(pointerKey)
+        refresh(Seed(ts = ts)).assert(SyncOutcome.UNCHANGED)
+        assertEquals(served, pointer().live, "the pointer healed")
+        assertEquals(listOf(seedId(ts)), engine.prepared, "no second prepare")
+        assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
+    }
+
+    @Test
+    fun `while the store read stays unresolved the re-check fails with STORE_FAILED, and runs once it resolves`() {
+        storage.failRead = { if (it == pointerKey) IOException("disk") else null }
+        start()
+        assertTrue(runtime.storeReadUnresolved)
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        assertTrue(recording.messages.any { "the store read is still unresolved" in it.second })
+        assertTrue(runtime.storeReadUnresolved)
+        assertNull(crlite().generationId)
+        storage.failRead = { null }
+        refresh(Seed(ts = ts + hour), now + 2 * hour)
+        assertTrue(!runtime.storeReadUnresolved)
+        assertEquals(seedId(ts + hour), crlite().generationId)
+        assertEquals(crlite().generationFile, pointer().live)
+    }
+
+    @Test
+    fun `a failure after activate keeps the install's own code`() {
+        start()
+        storage.failWrite = { if (it == pointerKey) IOException("disk") else null }
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        storage.failWrite = { null }
+        assertEquals(seedId(ts + hour), crlite().generationId, "activated: the engine holds the seed")
+    }
+
+    @Test
+    fun `with no generation live the install sets the watermark to the seed's ts`() {
+        artifact = null
+        runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = now)) { now }
+        assertNull(crlite().generationId)
+        store.writeUpdater(updater(now).copy(watermarkMillis = ts + 5 * hour), now)
+        val at = now + hour
+        refresh(Seed(ts = ts + hour), at).assert(SyncOutcome.INSTALLED)
+        assertEquals(ts + hour, updater(at).watermarkMillis, "lowered to the seed's <ts>, as §7.1 says")
+        assertEquals(seedId(ts + hour), crlite().generationId)
     }
 
     @Test
@@ -237,7 +322,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     }
 
     @Test
-    fun `a seed for another channel is FAILED with SEED_UNREADABLE, nothing written, and logged`() {
+    fun `a seed for another channel is FAILED with SEED_UNREADABLE, the store untouched, and logged`() {
         start()
         val before = contents()
         val other = Seed(ts = ts + hour).apply { header = header + ("channel" to "DEFAULT") }
@@ -250,7 +335,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     }
 
     @Test
-    fun `a seed that fails verification is FAILED with SEED_UNREADABLE, nothing written, the live kept`() {
+    fun `a seed that fails verification is FAILED with SEED_UNREADABLE, the store untouched, the live kept`() {
         start()
         val before = contents()
         val epoch = runtime.snapshot.snapshot.generationEpoch
@@ -258,14 +343,14 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         val forged = Seed(ts = ts + hour).apply { signature = Seed().signature() }
         val result = refresh(forged)
         result.assert(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE)
-        assertEquals(before, contents(), "nothing written")
+        assertEquals(before, contents(), "no generation installed, updater.json and the pointer untouched")
         assertEquals(seedId(ts), crlite().generationId)
         assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
         assertEquals(listOf(seedId(ts)), engine.prepared, "never prepared")
     }
 
     @Test
-    fun `a seed source that opens no archive is FAILED with SEED_UNREADABLE, nothing written`() {
+    fun `a seed source that opens no archive is FAILED with SEED_UNREADABLE, the store untouched`() {
         start()
         val before = contents()
         refresh(null).assert(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE)
@@ -276,7 +361,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     }
 
     @Test
-    fun `a store read that throws is FAILED with STORE_FAILED, nothing written`() {
+    fun `a store read that throws is FAILED with STORE_FAILED, the store untouched`() {
         start()
         val before = contents()
         storage.failRead = { if (it == updaterKey) IOException("disk") else null }

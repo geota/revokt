@@ -154,16 +154,19 @@ internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? 
  * name it as `live`, and its file and blobs pass Load's steps 1 to 3 ([served]). `current` is flipped to `{live:
  * served, previous: per the candidate rule}` and [updater] written, with no fetch, no `prepare` and no publish: the
  * engine already serves it. It is a heal flip, never pruned after ([InstallResult.Installed.prunable] is false). A store
- * failure is `STORE_FAILED`, counted.
+ * failure is `STORE_FAILED`, counted. [servedBefore] is the first `previous` candidate: by default the generation the
+ * engine serves now; the seed re-check's adoption, which serves [served] first, passes the one served before it.
  */
 @OptIn(RevoktInternalApi::class)
+@Suppress("LongParameterList") // The flip's inputs, and the adoption's served-before generation.
 internal fun reflip(
     served: StoredGeneration,
     store: StoreLayout,
     snapshot: SnapshotRef,
     publication: Publication,
     updater: UpdaterRecord?,
-): InstallResult = Reflip(served, store, snapshot, publication, updater).run()
+    servedBefore: String? = snapshot.servedFile(store.dataset),
+): InstallResult = Reflip(served, store, snapshot, publication, updater, servedBefore).run()
 
 /**
  * What an install and a re-flip share: the pointer as it read before anything was written, the generations it named
@@ -173,11 +176,10 @@ private open class PointerFlip(
     protected val store: StoreLayout,
     protected val snapshot: SnapshotRef,
     protected val publication: Publication,
+    /** The generation file the engine served when this flip began, before any publish. */
+    protected val servedBefore: String? = snapshot.servedFile(store.dataset),
 ) {
     protected var storeFailures = 0
-
-    /** The generation file the engine served when this flip began, before any publish. */
-    protected val servedBefore: String? = snapshot.servedFile(store.dataset)
 
     /** The pointer as it read when this flip began. */
     protected var pointerBefore: StoreRead<Pointer> = StoreRead.Absent
@@ -247,7 +249,8 @@ private class Reflip(
     snapshot: SnapshotRef,
     publication: Publication,
     private val updater: UpdaterRecord?,
-) : PointerFlip(store, snapshot, publication) {
+    servedBefore: String?,
+) : PointerFlip(store, snapshot, publication, servedBefore) {
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError included.
     fun run(): InstallResult =
         try {
