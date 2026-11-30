@@ -12,12 +12,6 @@ import javax.net.ssl.X509TrustManager
 /** Spec §5.1 limits table: `MAX_TRUST_MANAGERS`, the default of `limits { maxTrustManagers }`. */
 internal const val MAX_TRUST_MANAGERS: Int = 16
 
-/** Spec §5.1 limits table: `PATH_CACHE_ENTRIES`, the default of `caches { pathEntries }`. */
-internal const val PATH_CACHE_ENTRIES: Int = 256
-
-/** Spec §5.1 limits table: `VERDICT_CACHE_ENTRIES`, the default of `caches { verdictEntries }`. */
-internal const val VERDICT_CACHE_ENTRIES: Int = 1_024
-
 /**
  * How the registry references its trust managers (spec trust-managers.md): a [WeakReference] registered on the queue
  * by default. A test seam: a test's factory keeps the references it made, so it can clear one without the queue ever

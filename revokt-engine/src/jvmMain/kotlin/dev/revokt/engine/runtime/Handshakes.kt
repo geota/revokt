@@ -15,6 +15,7 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.PathKey
+import dev.revokt.engine.evaluate.cacheableDecision
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
@@ -101,7 +102,8 @@ public class Handshakes internal constructor(
             counters.apply(hit, enforcement, verdictCacheHit = true)
             return hit.verdict
         }
-        // Flow step 2's path key: host' only where decision step 4 would run, which it never does on the JVM.
+        // Flow step 2's path key: host' only where decision step 4 would run, which it never does on the JVM. Android's
+        // step 4 (a verified chain, #379) must pass host' here, or a PLATFORM result would be served across hosts.
         val paths = caches?.pathSlot(PathKey(chainHash, anchorSnapshotId, host = null))
         val evaluated =
             evaluator.handshake(
@@ -135,11 +137,13 @@ public class Handshakes internal constructor(
     }
 
     /**
-     * Whether flow step 3a caches [evaluated]'s verdict (spec §5.1): never an `ENGINE_ERROR` verdict (fired, whatever
-     * its outcome), and never one whose step 6 `build` threw, so a throw's outcome is cached nowhere.
+     * Whether flow step 3a caches [evaluated]'s verdict (spec §5.1, trust-managers.md "Caches"): never an
+     * `ENGINE_ERROR` verdict (fired, whatever its outcome), and never one whose decision is not cacheable
+     * ([cacheableDecision]: step 6's `build` threw, or a verifier error left it short of `FOUND`), so a throw's outcome
+     * is cached nowhere.
      */
     private fun cacheable(evaluated: Evaluated): Boolean =
-        Rule.ENGINE_ERROR !in evaluated.verdict.rules && evaluated.decision?.buildThrew != true
+        Rule.ENGINE_ERROR !in evaluated.verdict.rules && evaluated.decision?.let(::cacheableDecision) != false
 
     /**
      * Flow step 3b's event for [verdict] and [shadowVerdict] under the pair of [policyEpoch], enqueued on [listeners] at
@@ -224,6 +228,8 @@ internal class PlatformCertificates(
     override fun parse(i: Int): CertificateParse = read(i)?.parse ?: CertificateParser.parse(EMPTY)
 
     override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
+
+    override fun wasRead(i: Int): Boolean = reads[i] != null
 
     /**
      * The chain hash (spec §5.1 flow step 2): SHA-256 over `u32be(length) ‖ DER` of each certificate's `getEncoded()`

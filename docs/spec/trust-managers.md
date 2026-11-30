@@ -53,18 +53,20 @@ a cache off: `build()` throws `IllegalArgumentException` below it; Java sets the
 monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
 
 - **The path cache** holds `Found`, `NotFound`, `Budget` and the fallback's result alike, under flow step 2's
-  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result without the presented
-  certificates' parses: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`, `terminalKind`,
-  `usedFallback`, `pathsFound`, `reportedPathSha256s`, `candidatesDropped`, `WalkStats`), the leaf-issuer keys,
-  `decide`'s findings verbatim, which presented certificates `decide` parsed, and the leaf's DER, `serial` and `scts`.
-  It holds neither the other presented certificates nor the overload that produced it (the 3-arg retry decision is
-  the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the stored one with `cacheHit = true` and
-  `anchorSnapshotId` from the key, step 7 runs without a parse, `pathCacheHits` advances, and an exemption's
-  `PresentedChain` is rebuilt from the call's live `chain` argument, parsing the certificates the miss's `decide`
-  parsed (`CacheTest`; the `Rule` model's [0.3] K6 leaf "on a path-cache hit"). A hit's verdict and counters equal the
-  miss's but for `cacheHit`, `anchorSnapshotId` and the timing (`CacheTest` "a path-cache hit's verdict and counters
-  equal the miss's"). Nothing is cached when `decide` threw, its decision failed the leaf-issuer key check, or step 6's
-  `build` threw.
+  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result and holds no presented
+  certificate's bytes or parse: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`,
+  `terminalKind`, `usedFallback`, `pathsFound`, `reportedPathSha256s`, `candidatesDropped`, `WalkStats`), the
+  leaf-issuer keys, the leaf's `serial` and `scts`, `decide`'s findings verbatim, and which presented certificates
+  `decide` read (`CacheTest` "a path-cache entry holds no presented certificate bytes"); nor does it record the overload
+  that produced it (the 3-arg retry decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the
+  stored one, the detail's `cacheHit` (the `DEBUG` line) is true and its `anchorSnapshotId` is the key's, step 7 runs
+  without a parse, `pathCacheHits` advances, and an exemption's `PresentedChain` is rebuilt from the call's live
+  `chain` argument, reading the certificates the miss's `decide` read (`CacheTest`; the `Rule` model's [0.3] K6 leaf
+  "on a path-cache hit"). A hit's verdict and counters equal the miss's but for the detail's `cacheHit` and
+  `anchorSnapshotId` and the timing (`CacheTest` "a path-cache hit's verdict and counters equal the miss's"). Nothing
+  is cached, as a path or as a verdict, when `decide` threw, its decision failed the leaf-issuer key check, step 6's
+  `build` threw, or a `Finding.VerifierError` left the decision short of `FOUND`, since a verifier error is not
+  remembered (`CacheTest` "a decision a verifier error left short of FOUND caches neither its path nor its verdict").
 - **The verdict cache** is keyed (`chainHash`, `host'`, `generationEpoch`, `anchorSnapshotId`, `policyEpoch`,
   `shadowPolicyEpoch`), as flow step 2 reads it, and holds the verdict and the shadow verdict as flow step 3a puts
   them. `generationEpoch` is internal: a `Long` incremented on every generation publish and whenever a dataset leaves

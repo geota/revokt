@@ -7,6 +7,7 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.CrliteSct
 import dev.revokt.Finding
+import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.ParsedCertificate
@@ -76,11 +77,20 @@ internal class PathKey(
 }
 
 /**
- * A path-cache entry (spec trust-managers.md "Caches"): what decision steps 1 to 6 returned, without the presented
- * certificates' parses, so it holds no presented certificate but the leaf: [leafDer] is the leaf's bytes as decide read
- * them, and [serial] and [scts] are the leaf's, so a hit queries step 7 without a parse. [findings] are decide's,
- * verbatim. [parsed] records which presented certificates decide parsed, so an exemption on a hit parses exactly
- * those, from the live chain, as the miss's exemption saw them.
+ * Whether decide's [decision] may be cached, in the path cache and, through its verdict, the verdict cache (spec
+ * trust-managers.md "Caches"): not when step 6's `build` threw, and not when a `Finding.VerifierError` left it short
+ * of `FOUND`, since a verifier error may be transient and is never remembered (step 6; the cross-call memo keeps
+ * `VERIFIED` only). A `FOUND` decision whose `VerifierError` came from a branch the walk left stays cacheable.
+ */
+internal fun cacheableDecision(decision: PathDecision): Boolean =
+    !decision.buildThrew &&
+        (decision.path.status == PathStatus.FOUND || decision.findings.none { it is Finding.VerifierError })
+
+/**
+ * A path-cache entry (spec trust-managers.md "Caches"): what decision steps 1 to 6 returned, holding no presented
+ * certificate's bytes or parse: the path, the detail, the leaf-issuer keys, the leaf's [serial] and [scts] (so a hit
+ * queries step 7 without a parse) and decide's [findings], verbatim. [read] records which presented certificates
+ * decide read, so an exemption on a hit reads exactly those from the live chain and sees the bytes the miss's saw.
  */
 internal class PathEntry private constructor(
     val path: Finding.Path,
@@ -89,8 +99,7 @@ internal class PathEntry private constructor(
     val serial: ByteArray?,
     val scts: List<CrliteSct>,
     val findings: List<Finding>,
-    val leafDer: ByteArray,
-    private val parsed: BooleanArray,
+    private val read: BooleanArray,
 ) {
     /**
      * The decision a hit hands to steps 7 and 8 for the live [chain] under [key]: the stored path, the detail with
@@ -108,11 +117,11 @@ internal class PathEntry private constructor(
             scts,
             findings,
             buildThrew = false,
-            parses = LiveParses(chain, parsed),
+            parses = LiveParses(chain, read),
         )
 
     companion object {
-        /** The entry for [decision], which decide returned for [chain]; [chain]'s leaf was read by decide. */
+        /** The entry for [decision], which decide returned for [chain]. */
         fun of(
             decision: PathDecision,
             chain: PresentedCertificates,
@@ -124,26 +133,26 @@ internal class PathEntry private constructor(
                 decision.serial,
                 decision.scts,
                 decision.findings,
-                chain.unparsedBytes(0),
-                BooleanArray(decision.parses.size) { decision.parses[it] != null },
+                BooleanArray(chain.size) { chain.wasRead(it) },
             )
     }
 }
 
 /**
  * A path-cache hit's parses (spec trust-managers.md "Caches": the exemption's `PresentedChain` is rebuilt from the
- * call's live `chain`): certificate `i` of [chain] is parsed on first read, and only where the miss's decide parsed it
- * ([parsed]); a parse the parser rejects, or a read that throws anything but a fatal error, is null, as decide drops it.
+ * call's live `chain`): certificate `i` of [chain] is read and parsed on first get, and only where the miss's decide
+ * read it ([read]), so its bytes are the bytes read; a parse the parser rejects, or a read that throws anything but a
+ * fatal error, is null, as decide drops it.
  */
 private class LiveParses(
     private val chain: PresentedCertificates,
-    private val parsed: BooleanArray,
+    private val read: BooleanArray,
 ) : AbstractList<ParsedCertificate?>() {
-    override val size: Int get() = parsed.size
+    override val size: Int get() = read.size
 
     @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
     override fun get(index: Int): ParsedCertificate? {
-        if (!parsed[index]) return null
+        if (!read[index]) return null
         return try {
             (chain.parse(index) as? CertificateParse.Parsed)?.certificate
         } catch (t: Throwable) {
@@ -155,7 +164,7 @@ private class LiveParses(
 
 /**
  * One handshake's view of its trust manager's path cache (spec §5.1 flow step 2): [lookup] under [key], counting a
- * hit on [onHit], and [store] of a fresh decision, never one whose step 6 `build` threw.
+ * hit on [onHit], and [store] of a fresh decision, only a [cacheableDecision].
  */
 internal class PathSlot(
     private val cache: TtlCache<PathKey, PathEntry>,
@@ -165,11 +174,11 @@ internal class PathSlot(
     /** The cached decision for the live [chain], or null on a miss. */
     fun lookup(chain: PresentedCertificates): PathDecision? = cache[key]?.decision(chain, key)?.also { onHit() }
 
-    /** Caches [decision], which decide returned for the live [chain] under this key, unless its step 6 `build` threw. */
+    /** Caches [decision], which decide returned for the live [chain] under this key, when it is cacheable. */
     fun store(
         decision: PathDecision,
         chain: PresentedCertificates,
     ) {
-        if (!decision.buildThrew) cache.put(key, PathEntry.of(decision, chain))
+        if (cacheableDecision(decision)) cache.put(key, PathEntry.of(decision, chain))
     }
 }

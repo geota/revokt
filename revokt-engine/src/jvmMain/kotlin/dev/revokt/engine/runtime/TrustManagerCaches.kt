@@ -47,6 +47,16 @@ public class TrustManagerCaches(
 
     /** The live cached evaluation under [key], counted as a hit; null on a miss. */
     internal fun verdict(key: VerdictKey): Evaluation? = verdicts[key]?.also { verdictHits.increment() }
+
+    /** The `caches { }` defaults, from `RevoktLimits`, for the JVM binding's builder. */
+    @RevoktInternalApi
+    public companion object {
+        /** `caches { pathEntries }`'s default, `PATH_CACHE_ENTRIES` (spec §5.1 limits). */
+        public val DEFAULT_PATH_ENTRIES: Int = RevoktLimits.PATH_CACHE_ENTRIES
+
+        /** `caches { verdictEntries }`'s default, `VERDICT_CACHE_ENTRIES` (spec §5.1 limits). */
+        public val DEFAULT_VERDICT_ENTRIES: Int = RevoktLimits.VERDICT_CACHE_ENTRIES
+    }
 }
 
 /**

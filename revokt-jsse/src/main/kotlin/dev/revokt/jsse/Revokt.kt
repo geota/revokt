@@ -35,6 +35,7 @@ import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
@@ -1471,10 +1472,10 @@ public class Revokt private constructor(
         internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
             private set
 
-        internal var pathCacheEntries: Int = PATH_CACHE_ENTRIES
+        internal var pathCacheEntries: Int = TrustManagerCaches.DEFAULT_PATH_ENTRIES
             private set
 
-        internal var verdictCacheEntries: Int = VERDICT_CACHE_ENTRIES
+        internal var verdictCacheEntries: Int = TrustManagerCaches.DEFAULT_VERDICT_ENTRIES
             private set
 
         internal var pkixFallback: Boolean = true

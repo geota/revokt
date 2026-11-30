@@ -37,6 +37,8 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
@@ -380,25 +382,25 @@ class CacheTest {
     }
 
     @Test
-    fun `a path-cache entry holds the leaf's DER and none of the other presented certificates`() {
+    fun `a path-cache entry holds no presented certificate bytes`() {
         val r = Manager()
         r.handshake()
         val key = PathKey(chainHashOf(h.leaf.der, h.intermediate.der), WalkerHarness.SNAPSHOT_ID, host = null)
         val entry = checkNotNull(r.caches.paths[key])
-        assertContentEquals(h.leaf.der, entry.leafDer)
-        // Every value the entry holds, one level into its lists: none is (or holds) the intermediate's encoding.
-        val intermediate = h.intermediate.der.toByteString()
-        for (field in PathEntry::class.java.declaredFields) {
-            field.isAccessible = true
-            val values = (field.get(entry) as? List<*>) ?: listOf(field.get(entry))
-            for (v in values) {
-                val bytes =
-                    when (v) {
-                        is ByteArray -> v.toByteString()
-                        is ByteString -> v
-                        else -> null
-                    }
-                assertTrue(bytes == null || bytes.indexOf(intermediate) < 0, "${field.name} holds the intermediate")
+        // Every value the entry holds, one level into its lists: none is, or holds, a presented certificate's encoding.
+        for (der in listOf(h.leaf.der, h.intermediate.der).map { it.toByteString() }) {
+            for (field in PathEntry::class.java.declaredFields) {
+                field.isAccessible = true
+                val values = (field.get(entry) as? List<*>) ?: listOf(field.get(entry))
+                for (v in values) {
+                    val bytes =
+                        when (v) {
+                            is ByteArray -> v.toByteString()
+                            is ByteString -> v
+                            else -> null
+                        }
+                    assertTrue(bytes == null || bytes.indexOf(der) < 0, "${field.name} holds a presented certificate")
+                }
             }
         }
     }
@@ -417,27 +419,42 @@ class CacheTest {
         return digest.digest().toByteString()
     }
 
-    @Test
-    fun `a path-cache hit's verdict and counters equal the miss's, decide's findings and verifierErrors included`() {
-        // A verifier that throws on every call (INVALID plus VerifierError), and a presented candidate whose outer and
-        // TBS AlgorithmIdentifiers differ (AlgorithmIdMismatch): decide findings no other field records.
-        val throwing: (SignatureVerifier) -> SignatureVerifier = { v ->
+    /** A verifier that throws on every verification under one of [spkis], and asks [v] otherwise. */
+    private fun throwingFor(vararg spkis: ByteArray): (SignatureVerifier) -> SignatureVerifier =
+        { v ->
             object : SignatureVerifier by v {
                 override fun verify(
                     sigAlg: ByteArray,
                     spki: ByteArray,
                     message: ByteArray,
                     signature: ByteArray,
-                ): VerifyResult = error("verifier threw")
+                ): VerifyResult =
+                    if (spkis.any { it.contentEquals(spki) }) {
+                        error("verifier threw")
+                    } else {
+                        v.verify(sigAlg, spki, message, signature)
+                    }
             }
         }
+
+    private fun spkiOf(der: ByteArray): ByteArray =
+        assertIs<CertificateParse.Parsed>(CertificateParser.parse(der)).certificate.rawSpki()
+
+    @Test
+    fun `a path-cache hit's verdict and counters equal the miss's, decide's findings and verifierErrors included`() {
+        // A decoy issuer, tried first, whose verification throws (INVALID plus a VerifierError on a branch the walk
+        // left), and a presented candidate whose outer and TBS AlgorithmIdentifiers differ (AlgorithmIdMismatch):
+        // decide findings no other field records. The path is FOUND through the intermediate, so it is cached.
+        val decoy = h.w.cert("Decoy", h.intermediate.subject, h.root.subject, signer = h.root.key)
         val mismatched = TestCert(outerAlgorithm = TestDer.seq(TestDer.oid(WalkerCerts.SHA256_RSA))).der
-        val r = Manager(verifier = throwing)
-        val presented = certificates(h.leaf.der, h.intermediate.der, mismatched)
-        val miss = r.handshake(presented, host = "a.test")
+        val r = Manager(verifier = throwingFor(spkiOf(decoy.der)))
+
+        fun presented() = certificates(h.leaf.der, decoy.der, h.intermediate.der, mismatched)
+        val miss = r.handshake(presented(), host = "a.test")
         val afterMiss = status()
-        val hit = r.handshake(certificates(h.leaf.der, h.intermediate.der, mismatched), host = "b.test")
+        val hit = r.handshake(presented(), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(PathStatus.FOUND, miss.path.status)
         assertTrue(miss.findings.any { it is Finding.VerifierError }, "${miss.findings}")
         assertTrue(miss.findings.any { it is Finding.AlgorithmIdMismatch }, "${miss.findings}")
         assertEquals(miss, hit, "equal but for the timing field")
@@ -451,6 +468,21 @@ class CacheTest {
         assertEquals(afterMiss.noIssuer.mapValues { 2 * it.value }, afterHit.noIssuer)
         assertEquals(afterMiss.chainSources.mapValues { 2 * it.value }, afterHit.chainSources)
         assertEquals(2 * afterMiss.evaluations, afterHit.evaluations)
+    }
+
+    @Test
+    fun `a decision a verifier error left short of FOUND caches neither its path nor its verdict`() {
+        // Every verification under the intermediate's key throws: NO_ISSUER(PLATFORM_ONLY) with a VerifierError, which
+        // DEFAULT allows with no CRLite query. A transient error is not remembered (spec §5.1 step 6).
+        val r = Manager(verifier = throwingFor(spkiOf(h.intermediate.der)))
+        val first = r.handshake()
+        assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
+        assertTrue(first.findings.any { it is Finding.VerifierError })
+        r.handshake()
+        assertEquals(2, r.decides, "decided again: no path-cache entry")
+        assertEquals(0, r.caches.pathCacheHits)
+        assertEquals(0, r.caches.verdictCacheHits, "and no verdict-cache entry")
+        assertEquals(2, events.size)
     }
 
     @Test
@@ -537,6 +569,29 @@ class CacheTest {
         r.handshake(certificates(h.root.der, h.intermediate.der), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
         assertEquals(listOf(listOf(true, false), listOf(true, false)), seen.map { e -> e.map { it.second } })
+    }
+
+    @Test
+    fun `a path-cache hit's exemption reads what the miss's decide read, a certificate read but not parsed included`() {
+        val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
+        // An issuer whose getEncoded() revokt's parser rejects (STRUCTURE) and whose platform canon is built but does
+        // not parse either: decide reads it, through the canon, and drops it, so its bytes as read are the canon.
+        val encoded = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01)
+        val tbs = byteArrayOf(0x30, 0x08, 0x02, 0x01, 0x01, 0x30, 0x03, 0x06, 0x01, 0x00)
+
+        fun issuer() = FakeX509Certificate({ encoded }, tbs = { tbs }, sig = { byteArrayOf(1) })
+        val canon = checkNotNull(PlatformRead.of(issuer())).read
+        check(!canon.contentEquals(encoded)) { "read through the canon" }
+        check(CertificateParser.parse(canon) is CertificateParse.Failed) { "the canon does not parse" }
+        r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "a.test")
+        r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "b.test")
+        assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(2, seen.size)
+        for ((n, entries) in seen.withIndex()) {
+            assertContentEquals(canon, entries[1].first, "the bytes decide read, not getEncoded() ($n)")
+            assertEquals(false, entries[1].second, "dropped, not parsed ($n)")
+        }
     }
 
     @Test

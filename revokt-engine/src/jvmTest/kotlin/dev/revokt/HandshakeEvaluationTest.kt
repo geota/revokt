@@ -124,6 +124,8 @@ class HandshakeEvaluationTest {
         override fun parse(i: Int): CertificateParse = if (i == at) raise(thrown()) else inner.parse(i)
 
         override fun unparsedBytes(i: Int): ByteArray = if (i == at) raise(thrown()) else inner.unparsedBytes(i)
+
+        override fun wasRead(i: Int): Boolean = inner.wasRead(i)
     }
 
     @Test
