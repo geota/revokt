@@ -501,12 +501,23 @@ class RevoktLifecycleTest {
             released.countDown()
             val first = Call("first-start") { revokt.start() }
             assertTrue(decoding.await(30, TimeUnit.SECONDS))
-            val second = Call("second-start") { revokt.start() }
-            // The second waits on STARTING, the lock free while the first decodes.
+            val interrupted = AtomicReference<Boolean?>()
+            val second =
+                Call("second-start") {
+                    try {
+                        revokt.start()
+                    } finally {
+                        interrupted.set(Thread.currentThread().isInterrupted)
+                    }
+                }
+            // The second waits on STARTING, the lock free while the first decodes, uninterruptibly.
+            awaitParked(second.thread)
+            second.thread.interrupt()
             awaitParked(second.thread)
             gate.countDown()
             assertTrue(first.ended() && second.ended())
             assertEquals(1, counting.prepares.get(), "fails=$fails: one decode, never a second")
+            assertEquals(true, interrupted.get(), "the interrupt is kept")
             if (fails) {
                 val e = first.failure.get()
                 assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_UNREADABLE"), "$e")
@@ -641,6 +652,21 @@ class RevoktLifecycleTest {
         assertEquals(0, counting.closes.get(), "the re-entrant close() closed nothing")
     }
 
+    /** A started instance over [ScriptedTrust], under a policy that needs no data, and its engine. */
+    private fun accepting(): Pair<Revokt, StubEngine> {
+        val stub = StubEngine()
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .requiredDatasets(emptySet())
+                .build()
+        val builder = bare().enforcement(Enforcement.OBSERVE).policy(policy)
+        builder.platformTrust = ScriptedTrust()
+        val revokt = builder.open(stub)
+        revokt.start()
+        return revokt to stub
+    }
+
     /**
      * A started instance over [ScriptedTrust] whose handshakes, on [handshake]'s thread, park at [point] until
      * [released]; [drainWaits] and [progress] count down when `close()`'s drain finds a handshake in flight.
@@ -651,16 +677,7 @@ class RevoktLifecycleTest {
         drainWaits: CountDownLatch,
         progress: CountDownLatch,
     ): Triple<Revokt, StubEngine, Call> {
-        val stub = StubEngine()
-        val accepting =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .requiredDatasets(emptySet())
-                .build()
-        val builder = bare().enforcement(Enforcement.OBSERVE).policy(accepting)
-        builder.platformTrust = ScriptedTrust()
-        val revokt = builder.open(stub)
-        revokt.start()
+        val (revokt, stub) = accepting()
         val manager = revokt.trustManager
         revokt.handshakeGate.probe = { p ->
             when {
@@ -727,5 +744,54 @@ class RevoktLifecycleTest {
         assertNull(handshake.failure.get())
         assertEquals(1, revokt.status().unevaluated.getValue(UnevaluatedReason.CLOSED), "it then read CLOSED")
         assertEquals(1, stub.closes)
+    }
+
+    @Test
+    fun `close finishes while handshakes that began after the flip are still in flight`() {
+        // One handshake in flight before close() (parked after step 0) and, once the drain waits for it, another that
+        // begins after the flip and stays in flight (parked at its lifecycle read): a load that never lets the count
+        // reach 0. close() waits for the first only.
+        val drainWaits = CountDownLatch(1)
+        val (revokt, stub) = accepting()
+        val earlyParked = CountDownLatch(1)
+        val earlyRelease = CountDownLatch(1)
+        val lateParked = CountDownLatch(1)
+        val manager = revokt.trustManager
+        revokt.handshakeGate.probe = { p ->
+            val name = Thread.currentThread().name
+            when {
+                p == HandshakeGate.Point.DRAIN_WAITS -> {
+                    drainWaits.countDown()
+                }
+
+                p == HandshakeGate.Point.AFTER_STEP_0 && name == "early" -> {
+                    earlyParked.countDown()
+                    earlyRelease.await()
+                }
+
+                p == HandshakeGate.Point.LIFECYCLE_READ && name == "late" -> {
+                    lateParked.countDown()
+                    released.await()
+                }
+            }
+        }
+        val early = Call("early") { manager.checkServerTrusted(testChain, "UNKNOWN") }
+        assertTrue(earlyParked.await(30, TimeUnit.SECONDS))
+        val closed = CountDownLatch(1)
+        val closer =
+            Call("closer") {
+                revokt.close()
+                closed.countDown()
+            }
+        assertTrue(drainWaits.await(30, TimeUnit.SECONDS), "the drain waits for the early handshake")
+        val late = Call("late") { manager.checkServerTrusted(testChain, "UNKNOWN") }
+        assertTrue(lateParked.await(30, TimeUnit.SECONDS))
+        earlyRelease.countDown()
+        assertTrue(closed.await(30, TimeUnit.SECONDS), "close() returned with the late handshake still in flight")
+        assertTrue(late.thread.isAlive)
+        assertEquals(1, stub.closes)
+        released.countDown()
+        assertTrue(early.ended() && late.ended() && closer.ended())
+        assertNull(late.failure.get(), "the late handshake read CLOSED: the platform verdict alone")
     }
 }

@@ -699,12 +699,14 @@ public class Revokt private constructor(
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
      * as suppressed when their body threw); a second `close()` is then a no-op. Then [status]'s counters other than
      * `unevaluated` are frozen, and [state] is published `CLOSED`, before a second `close()` waiting on this one
-     * returns. Throws [IllegalStateException] on the loader thread and from [start]'s own thread, before doing anything.
+     * returns. Throws [IllegalStateException] on the loader thread, from [start]'s own thread and from a thread holding
+     * the factory lock, before doing anything.
      */
     override fun close() {
         val thread = Thread.currentThread()
         check(thread !== loaderThread) { "close() on the revokt loader thread, which it would wait for (spec §5.1)" }
         checkNotFromStart()
+        check(!lock.isHeldByCurrentThread) { "close() from a thread holding the factory lock (spec §5.1)" }
         val executor: ScheduledExecutorService?
         val first: Boolean
         val pending: CompletableFuture<SyncResult>?

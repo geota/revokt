@@ -225,7 +225,7 @@ class RevoktTrustManagerTest {
         val recorded = assertIs<RecordingTrustManager>(trust.delegate)
         assertEquals(1, recorded.serverChecks.size, "flow step 1 ran once, on the delegate")
         UnevaluatedReason.entries.forEach { assertEquals(0, revokt.unevaluated(it), "$it") }
-        assertEquals(0, revokt.handshakeGate.inFlight.get())
+        assertEquals(0, revokt.handshakeGate.inFlight())
     }
 
     @Test
@@ -240,7 +240,7 @@ class RevoktTrustManagerTest {
         assertEquals(PathReason.PLATFORM_ONLY, verdict.path.reason, "the platform accepted it: PLATFORM_ONLY")
         val cause = assertIs<CertPathValidatorException>(e.cause)
         assertEquals(CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS, cause.reason)
-        assertEquals(0, enforced.handshakeGate.inFlight.get(), "a throwing handshake leaves the in-flight count")
+        assertEquals(0, enforced.handshakeGate.inFlight(), "a throwing handshake leaves the in-flight count")
         // The same verdict through a direct 2-arg call.
         val direct =
             assertFailsWith<RevoktCertificateException> { enforced.trustManager.checkServerTrusted(chain, "UNKNOWN") }
@@ -572,7 +572,7 @@ class RevoktTrustManagerTest {
                 .exempt(
                     Rule.NO_ISSUER,
                     Exemption {
-                        seen += revokt.handshakeGate.inFlight.get()
+                        seen += revokt.handshakeGate.inFlight()
                         true
                     },
                 ).build()
@@ -580,7 +580,7 @@ class RevoktTrustManagerTest {
         revokt.start()
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
         assertEquals(listOf(1), seen)
-        assertEquals(0, revokt.handshakeGate.inFlight.get())
+        assertEquals(0, revokt.handshakeGate.inFlight())
     }
 
     private fun request(): EvaluationRequest =

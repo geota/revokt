@@ -113,28 +113,30 @@ class TrustManagerRegistryTest {
     }
 
     @Test
-    fun `start from a thread holding the factory lock throws`() {
+    fun `start and close from a thread holding the factory lock throw`() {
         // A delegate whose anchors are read under the factory lock (the trust manager's creation in STARTED, when
-        // start() built no index) and call start() back.
-        val thrown = AtomicReference<Throwable?>()
-        lateinit var revokt: Revokt
-        var started = false
-        val trust =
-            ScriptedTrust {
-                if (!started) {
-                    emptyList()
-                } else {
-                    thrown.set(runCatching { revokt.start() }.exceptionOrNull())
-                    listOf(TestPki.ca)
+        // start() built no index) and that calls start() or close() back.
+        val calls: List<Pair<String, (Revokt) -> Unit>> = listOf("start" to { it.start() }, "close" to { it.close() })
+        for ((name, call) in calls) {
+            val thrown = AtomicReference<Throwable?>()
+            lateinit var revokt: Revokt
+            var started = false
+            val trust =
+                ScriptedTrust {
+                    if (started) thrown.set(runCatching { call(revokt) }.exceptionOrNull())
+                    if (started) listOf(TestPki.ca) else emptyList()
                 }
-            }
-        val builder = bare().enforcement(Enforcement.OBSERVE).revocationEngine(StubEngine())
-        builder.platformTrust = trust
-        revokt = builder.build().also { opened += it }
-        revokt.start()
-        started = true
-        assertNotNull(revokt.trustManager.anchors)
-        val e = thrown.get()
-        assertTrue(e is IllegalStateException && "holding the factory lock" in e.message.orEmpty(), "$e")
+            val stub = StubEngine()
+            val builder = bare().enforcement(Enforcement.OBSERVE).revocationEngine(stub)
+            builder.platformTrust = trust
+            revokt = builder.build().also { opened += it }
+            revokt.start()
+            started = true
+            assertNotNull(revokt.trustManager.anchors)
+            val e = thrown.get()
+            assertTrue(e is IllegalStateException && "holding the factory lock" in e.message.orEmpty(), "$name: $e")
+            assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow, "$name: nothing started or closed")
+            assertEquals(0, stub.closes)
+        }
     }
 }

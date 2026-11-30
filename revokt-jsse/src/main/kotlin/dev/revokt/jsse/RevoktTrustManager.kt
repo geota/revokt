@@ -197,7 +197,7 @@ public class RevoktTrustManager internal constructor(
         waits: Boolean,
     ) {
         val gate = owner.handshakeGate
-        gate.enter()
+        val slot = gate.enter()
         try {
             val lifecycle = owner.lifecycleNow
             // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforced and the
@@ -223,7 +223,7 @@ public class RevoktTrustManager internal constructor(
                 evaluate(chain, host, current, shadow)
             }
         } finally {
-            gate.exit()
+            gate.exit(slot)
         }
     }
 
@@ -282,17 +282,23 @@ private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
     }
 
 /**
- * What a `Revokt`'s trust managers share around a handshake: the [inFlight] count that `close()`'s drain waits on (spec
+ * What a `Revokt`'s trust managers share around a handshake: the in-flight count that `close()`'s drain waits on (spec
  * §5.1 `close()`). A handshake [enter]s before it reads the lifecycle and [exit]s in a `finally`, so the drain cannot miss
- * a thread that has passed the check. The counters and the listeners are the runtime's.
+ * a thread that has passed the check. The count has two slots: a handshake counts itself in the current one, and the
+ * drain, after the flip to `CLOSED`, makes the other slot current and waits only for the old one, so the handshakes that
+ * begin after the flip (which read `CLOSED`) never hold `close()`. The counters and the listeners are the runtime's.
  */
 internal class HandshakeGate {
-    val inFlight: AtomicInteger = AtomicInteger()
+    private val slots = arrayOf(AtomicInteger(), AtomicInteger())
+
+    /** The slot a handshake that enters now counts itself in. */
+    @Volatile
+    private var current = 0
 
     private val lock = ReentrantLock()
     private val drained = lock.newCondition()
 
-    /** Set by [drain] before it reads [inFlight], so an [exit] that empties the gate wakes it. */
+    /** Set by [drain] before it reads the old slot, so an [exit] that empties it wakes the drain. */
     @Volatile
     private var draining = false
 
@@ -316,23 +322,32 @@ internal class HandshakeGate {
         probe?.invoke(point)
     }
 
-    fun enter() {
-        inFlight.incrementAndGet()
+    /** The handshakes in flight, in both slots. */
+    fun inFlight(): Int = slots[0].get() + slots[1].get()
+
+    /** Counts a handshake in; returns the slot to [exit] from. */
+    fun enter(): Int {
+        val slot = current
+        slots[slot].incrementAndGet()
+        return slot
     }
 
-    fun exit() {
-        if (inFlight.decrementAndGet() == 0 && draining) lock.withLock { drained.signalAll() }
+    fun exit(slot: Int) {
+        if (slots[slot].decrementAndGet() == 0 && draining) lock.withLock { drained.signalAll() }
     }
 
     /**
-     * Waits, uninterruptibly, until no handshake is in flight (spec §5.1 `close()`, after the flip to `CLOSED` and the
-     * loader's stop); an interrupt is kept on the thread.
+     * Once, after the flip to `CLOSED` and the loader's stop (spec §5.1 `close()`): makes the other slot current, then
+     * waits, uninterruptibly, until no handshake is left in the old one; an interrupt is kept on the thread. A handshake
+     * that reads the old slot after the switch reads `CLOSED` too, since its lifecycle read follows the flip.
      */
     fun drain() {
+        val old = current
+        current = 1 - old
         draining = true
         lock.withLock {
-            if (inFlight.get() > 0) probe(Point.DRAIN_WAITS)
-            while (inFlight.get() > 0) drained.awaitUninterruptibly()
+            if (slots[old].get() > 0) probe(Point.DRAIN_WAITS)
+            while (slots[old].get() > 0) drained.awaitUninterruptibly()
         }
     }
 }
