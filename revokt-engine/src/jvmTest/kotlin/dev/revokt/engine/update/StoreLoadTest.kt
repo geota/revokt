@@ -167,7 +167,7 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
-    fun `prune keeps exactly what the pointer names and their blobs, deleting generation files before blobs`() {
+    fun `data-path (e) prune keeps exactly what the pointer names and its blobs, deleting files before blobs`() {
         val g1 = ownFull(TS)
         val g2 = installed(install(pending(TS + 1)))
         val g3 = installed(install(pending(TS + 2)))
@@ -189,7 +189,7 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
-    fun `prune deletes nothing beside an absent or malformed pointer, or one that does not read back as the install`() {
+    fun `data-path (e) prune deletes nothing beside an absent or malformed pointer, or one not read back`() {
         val g1 = ownFull(TS)
         val g2 = installed(install(pending(TS + 1)))
         val before = storage.names()
@@ -205,7 +205,7 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
-    fun `prune deletes nothing when a generation the pointer names does not read`() {
+    fun `data-path (e) prune deletes nothing when a generation the pointer names does not read`() {
         val g0 = ownFull(TS - 1)
         val g1 = installed(install(pending()))
         val g2 = installed(install(pending(TS + 1)))
@@ -245,7 +245,7 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
-    fun `prune keeps a newer generation file that passes steps 1 and 2, and deletes a newer damaged one`() {
+    fun `data-path (e) prune keeps a newer generation file that passes steps 1 and 2, deletes a newer damaged one`() {
         // An interrupted install's newer generation file (written, never flipped), then an older install over it.
         val newer = ownFull(TS + 10)
         store.point(Pointer(installed(install(pending())).name, null))

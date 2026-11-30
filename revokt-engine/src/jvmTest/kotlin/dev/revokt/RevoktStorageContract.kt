@@ -80,7 +80,7 @@ abstract class RevoktStorageContract {
     }
 
     @Test
-    fun `every method refuses a name that is not a key, the lock included`() {
+    fun `data-path (e) every method refuses a name that is not a key, the lock included`() {
         val rejected =
             listOf(
                 "",

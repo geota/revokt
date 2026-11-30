@@ -6,16 +6,21 @@
 package dev.revokt.engine.seed
 
 import dev.revokt.RevoktInternalApi
+import dev.revokt.WarningCode
 import dev.revokt.engine.store.Pointer
+import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.StoreVersion
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.GenerationLoad
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.update.load
 import dev.revokt.engine.update.stored
+import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -27,7 +32,7 @@ import kotlin.test.assertTrue
  */
 internal class SeedLoaderStoreTest : SeedFixture() {
     @Test
-    fun `updater_json that throws on read fails closed, nothing written`() {
+    fun `data-path (f) updater_json that throws on read fails closed, nothing written`() {
         storage.failRead = { if (it == updaterKey) IOException("disk") else null }
         val before = contents()
         val failed = failed(load(Seed()), "disk")
@@ -60,7 +65,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `a pointer, or a pointed generation file, that throws on read fails closed, nothing written`() {
+    fun `data-path (f) a pointer, or a pointed generation file, that throws on read fails closed, nothing written`() {
         val older = installedAt(ts - hour)
         reset(keepStore = true)
         for (key in listOf(pointerKey, store.generationKey(older))) {
@@ -72,7 +77,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `a malformed pointer with only older generations installs, heals the pointer, and deletes nothing`() {
+    fun `data-path (f) a malformed pointer with only older generations installs, heals the pointer, deletes nothing`() {
         val older = installedAt(ts - hour)
         storage.inner.write(pointerKey, "{".encodeToByteArray())
         reset(keepStore = true)
@@ -85,7 +90,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `beside a malformed pointer the seed's own stored generation is reused as it stands, healing the pointer`() {
+    fun `data-path (f) beside a malformed pointer the seed's own stored generation is reused, healing the pointer`() {
         val own = installedAt(ts)
         storage.inner.write(pointerKey, "{".encodeToByteArray())
         reset(keepStore = true)
@@ -97,7 +102,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `a current with a flipped hex digit is counted once, and the seed's install heals it`() {
+    fun `data-path (e) a current with a flipped hex digit is counted once, and the seed's install heals it`() {
         val own = installedAt(ts)
         flipLiveHex(own)
         assertIs<StoreRead.Found<*>>(store.pointer(), "the pointer still parses")
@@ -108,7 +113,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `beside a malformed pointer the seed's own rotted blob is rewritten from the seed, counted`() {
+    fun `data-path (f) beside a malformed pointer the seed's own rotted blob is rewritten from the seed, counted`() {
         val own = installedAt(ts)
         val blob = "$root/blobs/" + stored(own).blobNames.last()
         storage.inner.write(blob, byteArrayOf(1, 2, 3))
@@ -201,7 +206,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `at a fresh start beside a valid pointer to the seed's own generation, the seed is skipped`() {
+    fun `data-path (e) at a fresh start beside a valid pointer to the seed's own generation, the seed is skipped`() {
         installedAt(ts)
         reset(keepStore = true)
         val before = contents()
@@ -210,7 +215,26 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
-    fun `under a trustworthy pointer to an older live generation the seed installs and prunes nothing`() {
+    @Timeout(60)
+    fun `data-path (e) a non-empty store with a lower version is rebuilt from seed, STORE_MIGRATED, no failure`() {
+        val older = installedAt(ts - hour)
+        storage.inner.write(StoreVersion.KEY, StoreVersion.encode(1))
+        reset(keepStore = true)
+        // This engine's version is a test seam: at 2, the stored 1 is lower.
+        StoreOpen.open(storage, logger, current = 2).use { open ->
+            assertFalse(open.fallback)
+            assertEquals(WarningCode.STORE_MIGRATED, open.warning)
+            assertEquals(setOf(StoreVersion.KEY), storage.inner.names(), "every other key deleted")
+            val load = installed(load(Seed()))
+            assertEquals(0, load.storeFailures)
+            assertEquals(Pointer(load.name, null), (store.pointer() as StoreRead.Found).value)
+            assertIs<StoreRead.Absent>(store.readGeneration(older))
+            assertEquals("2", storage.inner.read(StoreVersion.KEY)?.decodeToString())
+        }
+    }
+
+    @Test
+    fun `data-path (f) under a trustworthy pointer to an older live generation the seed installs and prunes nothing`() {
         val older = installedAt(ts - 2 * hour)
         val previous = installedAt(ts - hour)
         store.point(Pointer(previous, older))

@@ -289,7 +289,7 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `a mutated index_bin or records_json is unreadable`() {
+    fun `data-path (f) a mutated index_bin or records_json is unreadable`() {
         val index = Seed().index().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
         assertUnreadable(load(Seed().apply { this.index = index }), "the shipped index.bin differs")
         val records = Seed().payload().also { it[10] = (it[10] + 1).toByte() }
@@ -305,7 +305,7 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `the header and engine rules, seedFormat 2, an engineFloor above this engine, another dataset or format`() {
+    fun `data-path (f) header and engine rules, seedFormat 2, an engineFloor above it, other dataset or format`() {
         assertUnreadable(load(Seed().apply { header = header + ("seedFormat" to 2) }), "seedFormat 2")
         assertUnreadable(load(Seed().apply { header = header + ("seedFormat" to 0) }), "seedFormat 0")
         assertUnreadable(load(Seed().apply { header = header + ("engineFloor" to 2) }), "engineFloor 2")
@@ -336,7 +336,7 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `a channel mismatch is SEED_CHANNEL_MISMATCH from the header read alone`() {
+    fun `data-path (f) a channel mismatch is SEED_CHANNEL_MISMATCH from the header read alone`() {
         val seed = Seed().apply { header = header + ("channel" to "DEFAULT") }
         val bytes = seed.bytes()
         val counted = Counted { bytes }
@@ -464,7 +464,7 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `a stored SIGNED generation not older than the seed is kept and the seed skipped, with nothing written`() {
+    fun `data-path (f) a stored SIGNED generation not older than the seed is kept, seed skipped, nothing written`() {
         installed(load(Seed()))
         val before = storage.inner.names().associateWith { checkNotNull(storage.inner.read(it)).toList() }
         val skipped = assertIs<SeedLoad.Skipped>(load(Seed()))
@@ -484,7 +484,7 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `an archive over its total cap fails closed, so a source that never ends ends`() {
+    fun `data-path (f) an archive over its total cap fails closed, so a source that never ends ends`() {
         val endless =
             SeedSource.of {
                 object : java.io.InputStream() {

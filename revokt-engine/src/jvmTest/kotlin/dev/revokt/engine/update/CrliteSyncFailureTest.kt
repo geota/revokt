@@ -301,7 +301,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `UNCHANGED against a served generation the pointer does not name re-flips to it with no fetch or publish`() {
+    fun `data-path (e) UNCHANGED against a served generation the pointer does not name re-flips, no fetch`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         sync(server).assert(SyncFailure.STORE_FAILED)
@@ -344,7 +344,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `a served file that does not re-hash is not re-flipped to, so the collection installs and rewrites it`() {
+    fun `data-path (e) a served file that does not re-hash is not re-flipped to, so the collection reinstalls it`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         sync(server).assert(SyncFailure.STORE_FAILED)
@@ -368,7 +368,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `a heal-install beside a pointer that reads is never pruned after, and stays UNCHANGED`() {
+    fun `data-path (e) a heal-install beside a pointer that reads is never pruned after, and stays UNCHANGED`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         val old = assertNotNull(liveName())
@@ -388,7 +388,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `a served generation with a rotted blob is not re-flipped to, so its blob is fetched again and rewritten`() {
+    fun `data-path (e) a served generation with a rotted blob is not re-flipped to, so its blob is fetched again`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         sync(server).assert(SyncFailure.STORE_FAILED)
@@ -407,7 +407,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `an UNCHANGED whose cursor alone is behind the live ts writes it as the install would`() {
+    fun `data-path (e) an UNCHANGED whose cursor alone is behind the live ts writes it as the install would`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         val r = updater()
@@ -421,11 +421,11 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `an UNCHANGED whose watermark alone is behind the live ts writes it as the install would`() =
+    fun `data-path (e) an UNCHANGED whose watermark alone is behind the live ts writes it as the install would`() =
         watermarkBehind(ts - 1)
 
     @Test
-    fun `an UNCHANGED whose watermark alone is absent writes it as the install would`() = watermarkBehind(null)
+    fun `data-path (e) an UNCHANGED with no watermark writes it as the install would`() = watermarkBehind(null)
 
     /**
      * The cursor at the live ts and the watermark at [watermark], behind it: `_since=ts` goes with no `If-None-Match`

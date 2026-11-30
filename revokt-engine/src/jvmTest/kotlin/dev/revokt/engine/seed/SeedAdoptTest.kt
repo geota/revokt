@@ -60,7 +60,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `with no trustworthy pointer a newer generation that re-verifies is adopted, nothing else written`() {
+    fun `data-path (f) with no trustworthy pointer a newer generation that re-verifies is adopted, nothing else`() {
         val newer = installedAt(ts + hour)
         storage.inner.write(pointerKey, "garbage".encodeToByteArray())
         reset(keepStore = true)
@@ -112,7 +112,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `adopt writes updater_json before the flip, so a failed flip is an honest failure and adopts again`() {
+    fun `data-path (f) adopt writes updater_json before the flip, so a failed flip is a failure and adopts again`() {
         val newer = installedAt(ts + hour)
         storage.inner.delete(pointerKey)
         reset(keepStore = true)
@@ -124,7 +124,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `adopt never rolls back below the generation the engine serves, and takes one not older`() {
+    fun `data-path (f) adopt never rolls back below the generation the engine serves, and takes one not older`() {
         val newer = installedAt(ts + hour)
         storage.inner.delete(pointerKey)
         reset(keepStore = true)
@@ -136,7 +136,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `a newer generation whose signature no longer verifies under the seed's leaf is not adopted, counted, kept`() {
+    fun `data-path (f) a newer generation failing under the seed's leaf is not adopted, counted, kept`() {
         val newer = installedAt(ts + hour)
         val forged = variant(newer, signature = ByteArray(96) { 1 }.toByteString())
         storage.inner.delete(store.generationKey(newer))
@@ -159,7 +159,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `a damaged newer file, or one whose blob is gone, is not adopted, counted once, and kept`() {
+    fun `data-path (f) a damaged newer file, or one whose blob is gone, is not adopted, counted once, and kept`() {
         val newer = installedAt(ts + hour)
         val key = store.generationKey(newer)
         storage.inner.write(key, checkNotNull(storage.inner.read(key)).let { it.copyOf(it.size - 1) })
@@ -234,7 +234,7 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `the newest candidate wins, ties broken by name, and an older valid file is not counted`() {
+    fun `data-path (f) the newest candidate wins, ties broken by name, and an older valid file is not counted`() {
         val older = installedAt(ts - hour)
         val newer = installedAt(ts + hour)
         val newest = installedAt(ts + 2 * hour)

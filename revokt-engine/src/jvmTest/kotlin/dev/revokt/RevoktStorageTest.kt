@@ -26,7 +26,7 @@ class RevoktStorageTest : RevoktStorageContract() {
     override val store: StorageBackend = RevoktStorage.inMemory().backend
 
     @Test
-    fun `identity is the instance, and lock holds nothing`() {
+    fun `data-path (e) identity is the instance, and lock holds nothing`() {
         assertSame(store, store.identity())
         assertNotSame(store.identity(), RevoktStorage.inMemory().backend.identity())
         val first = store.lock()
@@ -56,7 +56,7 @@ class RevoktStorageTest : RevoktStorageContract() {
     }
 
     @Test
-    fun `directory does no I O, is not in memory, and carries its options with spec section 3's defaults`() {
+    fun `data-path (e) directory does no I O, is not in memory, and carries its options, spec section 3 defaults`() {
         val dir = Files.createTempDirectory("revokt-storage")
         try {
             val root = dir.resolve("a/store")
