@@ -230,7 +230,7 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 26: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances on that trust
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 26: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
   manager and the next handshake for a previously cached chain misses both caches, `pathCacheHits`
   unchanged; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake is a verdict-cache miss (`generationEpoch`) and a path-cache hit; Android instrumented,
@@ -567,10 +567,14 @@ tests; **live checks** are informational.
     the stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs;
     with two datasets, one success within the interval and one before it → the first sync runs, and with both within it
     the next is at the earlier one + `POLL_INTERVAL` + the jitter; a stored success after now (the clock set back) → the
-    sync runs; `updater.json` absent, malformed, or its read throwing → the sync runs; a restart within the interval
-    with a corrupt `live` generation file → the first sync runs, and the same with `live` failing and `previous`
-    loading; within the interval, a start task whose store read stays unresolved → the re-read runs and its retries
-    follow its failure backoff from 15 min, none skipped; on `inMemory()` every start's first sync runs; within the
+    sync runs; `updater.json` absent, malformed, or its read throwing → the sync runs; a malformed
+    `datasetLastSuccessAtMillis` reads as absent and keeps the watermark; a newer seed installed after the success with
+    no attempt since, then a restart within the interval → the first sync runs and opens the `STALE` gate; a restart
+    within the interval with a corrupt `live` generation file → the first sync runs, and the same with `live` failing
+    and `previous` loading; after that fall back a first sync that fails → the retry 15 min later is due, and after a
+    sync that succeeds the next trigger within the interval is skipped; within the interval, a start task whose store
+    read stays unresolved → the re-read runs and its retries follow its failure backoff from 15 min, none skipped; on
+    `inMemory()` every start's first sync runs; within the
     interval under a persisted `backoffUntilMillis` → no `SKIPPED` result and nothing written (the gate is read before
     the backoff); the explicit bypass: `sync()`, `syncAsync()` and `syncBlocking()` within the interval → each fetches
     and returns its `SyncResult`; an explicit `sync()` within the interval that fails → the scheduled retry 15 min later

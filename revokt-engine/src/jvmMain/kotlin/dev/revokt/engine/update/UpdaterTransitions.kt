@@ -37,6 +37,8 @@ internal class LoadedUpdater(
  * The `updater.json` transition at the end of one sync of one source (spec §6.5, §7.1), over [UpdaterRecord]:
  * - every outcome sets `datasetLastAttemptAtMillis` and the source's `lastAttemptAtMillis` to now ("written at the end
  *   of every sync whatever its outcome");
+ * - `INSTALLED`, `UNCHANGED` and `SKIPPED` with `ROLLBACK_REFUSED`, the syncs that did not fail, also set
+ *   `datasetLastSuccessAtMillis` to now, in that same write (§5.1's due-time gate); `BACKOFF` and `FAILED` leave it;
  * - `INSTALLED` advances the cursor (`lastVerifiedLastModified`) to `<ts>` and `lastVerifiedAtMillis`, after the
  *   pointer flip, in the same write as the install. The watermark is raised to the higher of it and `<ts>`, except
  *   for an install made with no generation loaded (§7.1), which sets it to `<ts>`: an older changeset installed then
@@ -91,8 +93,14 @@ internal object UpdaterTransitions {
             }
         val attempted = (record.sources[sourceId] ?: SourceRecord()).copy(lastAttemptAtMillis = nowMillis)
         val source = source(attempted, outcome, failure, nowMillis, serverBackoffMillis)
+        val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
+        val success = if (succeeded) nowMillis else record.datasetLastSuccessAtMillis
         if (signedTimestampMillis == null) {
-            return record.copy(datasetLastAttemptAtMillis = nowMillis, sources = record.sources + (sourceId to source))
+            return record.copy(
+                datasetLastAttemptAtMillis = nowMillis,
+                datasetLastSuccessAtMillis = success,
+                sources = record.sources + (sourceId to source),
+            )
         }
         val verified = source.copy(lastVerifiedAtMillis = nowMillis)
         val raised = maxOf(record.watermarkMillis ?: Long.MIN_VALUE, signedTimestampMillis)
@@ -100,6 +108,7 @@ internal object UpdaterTransitions {
         return record.copy(
             watermarkMillis = watermark,
             datasetLastAttemptAtMillis = nowMillis,
+            datasetLastSuccessAtMillis = success,
             sources = record.sources + (sourceId to verified.copy(lastVerifiedLastModified = signedTimestampMillis)),
         )
     }
