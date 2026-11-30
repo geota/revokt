@@ -13,6 +13,7 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.engine.runtime.PolicyPair
+import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -48,11 +49,15 @@ import kotlin.concurrent.withLock
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read through the §9.2
- *    read fallback.
+ *    read fallback. Then this instance's caches (§5.1 "Caches"): a verdict cached under (chain hash, host', generation
+ *    epoch, anchor snapshot id, policy epoch, shadow-policy epoch) within `VERDICT_CACHE_TTL` is the verdict, with no
+ *    walk and no event; else a path cached under (chain hash, anchor snapshot id) within `PATH_CACHE_TTL` is decision
+ *    steps 1 to 6.
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
- *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain; then counted on `revokt.status()` under the
- *    enforcement read at step 2 (step 3a), and, while a listener is registered, enqueued as a `RevoktEvent` for the
- *    listeners' executors (step 3b), which never run a listener on this thread.
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, and cached unless it fired `ENGINE_ERROR` or the
+ *    PKIX fallback threw; then counted on `revokt.status()` under the enforcement read at step 2 (step 3a), a cached
+ *    verdict as a computed one, and, on a verdict-cache miss while a listener is registered, enqueued as a
+ *    `RevoktEvent` for the listeners' executors (step 3b), which never run a listener on this thread.
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
  *
  * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
@@ -71,6 +76,13 @@ public class RevoktTrustManager internal constructor(
      */
     @Volatile
     internal var anchors: IndexedSnapshot? = null
+
+    /**
+     * This instance's path and verdict caches (spec §5.1 "Caches"), sized by `caches { }`, which its handshakes and
+     * `Revokt.evaluate` on it share.
+     */
+    internal val caches =
+        TrustManagerCaches(owner.config.pathCacheEntries, owner.config.verdictCacheEntries, owner.config.timeSource)
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
@@ -218,6 +230,7 @@ public class RevoktTrustManager internal constructor(
                 current.enforcement,
                 current.policy,
                 owner.shadowNow,
+                caches,
             )
         } finally {
             gate.exit(slot)
@@ -285,7 +298,7 @@ public class RevoktTrustManager internal constructor(
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
-        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow)
+        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 

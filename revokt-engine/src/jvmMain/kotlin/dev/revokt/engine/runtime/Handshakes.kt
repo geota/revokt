@@ -11,7 +11,12 @@ import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
+import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.evaluate.Evaluated
+import dev.revokt.engine.evaluate.PathKey
+import dev.revokt.engine.evaluate.cacheableDecision
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
@@ -20,6 +25,8 @@ import dev.revokt.engine.walker.PathDetail
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.normalisedHost
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
@@ -29,7 +36,8 @@ import java.security.cert.X509Certificate
  * runtime's generation reference and [policy]'s (policy, policyEpoch) pair, read once each per handshake, with step 6's
  * `PLATFORM_ONLY` promotion; then, when [shadow]'s pair (read once, beside the policy pair) holds a shadow policy, steps
  * 7 and 8 again under it (step 3a); then both verdicts counted on [counters] (step 3a) and, while a listener is
- * registered, their event enqueued on [listeners] (step 3b), carrying the policy pair's epoch. It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
+ * registered, their event enqueued on [listeners] (step 3b), carrying the policy pair's epoch; each through the calling
+ * trust manager's caches ([TrustManagerCaches]). It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
  * ([CrliteRuntime.evaluators]), which counts and emits nothing and runs no shadow (B32). `@RevoktInternalApi`: the JVM
  * binding's plumbing.
  */
@@ -41,6 +49,7 @@ public class Handshakes internal constructor(
     private val clock: () -> Long,
     private val shadow: () -> PolicyPair<RevoktPolicy?>,
     private val policy: () -> PolicyPair<RevoktPolicy>,
+    private val generation: () -> GenerationSnapshot,
 ) {
     /**
      * The verdict for [chain], the presented chain after flow step 1 accepted it, at [host], the host the overload found
@@ -53,7 +62,15 @@ public class Handshakes internal constructor(
      * fatal error propagates. The verdict is final before the shadow runs (step 3a: only after the enforced boundary
      * closed, and not when the verdict carries `EngineError(BOUNDARY)`), and before it is counted and emitted; none of
      * them changes it. Step 4 is the caller's.
+     *
+     * With [caches], the trust manager's (spec §5.1 flow steps 2 and 3a, "Caches"): the verdict cache is read under
+     * ([chain]'s hash, host', the generation epoch, [anchors]' id, [policyPair]'s epoch, [shadowPair]'s epoch), each the
+     * value this handshake evaluates under; a hit is the verdict, counted as a miss is (`pendingAllows` aside, with
+     * `verdictCacheHits`) and never emitted. A miss decides through the path cache under (chain hash, anchor id), then
+     * puts the verdict unless it fired `ENGINE_ERROR` or step 6's `build` threw, a shadow-only `ENGINE_ERROR` stored as
+     * null. Without [caches] nothing is cached.
      */
+    @Suppress("LongParameterList") // The handshake's one read of each input, then its trust manager's caches.
     public fun evaluate(
         chain: Array<out X509Certificate?>?,
         host: String?,
@@ -61,38 +78,88 @@ public class Handshakes internal constructor(
         enforcement: Enforcement,
         policyPair: PolicyPair<RevoktPolicy> = policy(),
         shadowPair: PolicyPair<RevoktPolicy?> = shadow(),
+        caches: TrustManagerCaches? = null,
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
-        // Flow step 2: the (policy, policyEpoch) pair, read once with the enforcement, and the shadow pair beside it.
+        // Flow step 2: one read of the generation reference; the (policy, policyEpoch) pair, read once with the
+        // enforcement, and the shadow pair beside it. The cache keys hold exactly what the evaluation runs under.
+        val gen = generation()
         val enforced = policyPair
         val shadowPolicy = shadowPair.policy
+        val chainHash = certificates.chainSha256().toByteString()
+        val anchorSnapshotId = anchors.snapshot.id
+        val key =
+            VerdictKey(
+                chainHash,
+                normalisedHost(host),
+                gen.generationEpoch,
+                anchorSnapshotId,
+                enforced.epoch,
+                shadowPair.epoch,
+            )
+        caches?.verdict(key)?.let { hit ->
+            // No parse and no event; the counters advance as on a miss, pendingAllows aside (spec §4, §5.1 step 2).
+            counters.apply(hit, enforcement, verdictCacheHit = true)
+            return hit.verdict
+        }
+        // Flow step 2's path key: host' only where decision step 4 would run, which it never does on the JVM. Android's
+        // step 4 (a verified chain, #379) must pass host' here, or a PLATFORM result would be served across hosts.
+        val paths = caches?.pathSlot(PathKey(chainHash, anchorSnapshotId, host = null))
         val evaluated =
-            evaluator.handshake(certificates, host, anchors, enforced.policy.form, shadow = shadowPolicy != null)
+            evaluator.handshake(
+                certificates,
+                host,
+                anchors,
+                enforced.policy.form,
+                shadow = shadowPolicy != null,
+                snapshot = gen,
+                paths = paths,
+            )
         val verdict = evaluated.verdict
-        // Flow step 3a: the shadow after the enforced boundary closed, then the counters, never inside the evaluation.
+        // Flow step 3a: the shadow after the enforced boundary closed, then the cache put and the counters, never inside
+        // the evaluation.
         val shadowVerdict = shadowPolicy?.let { evaluated.shadow(it.form) }
-        counters.apply(Evaluation(verdict, evaluated.decision?.detail, shadowVerdict), enforcement)
-        // Flow step 3b: an event only while a listener is registered, so an unobserved handshake hashes nothing. All of
-        // it under one catch: a throw here (a consumer clock's included) counts listenerFailures and never reaches step 4.
+        val evaluation = Evaluation(verdict, evaluated.decision?.detail, shadowVerdict)
+        if (caches != null && cacheable(evaluated)) {
+            // A shadow-only ENGINE_ERROR is never cached: stored as null, it is counted once, on this miss.
+            val stored = shadowVerdict?.takeUnless { Rule.ENGINE_ERROR in it.rules }
+            caches.verdicts.put(key, Evaluation(verdict, evaluation.detail, stored))
+        }
+        counters.apply(evaluation, enforcement)
+        // Flow step 3b: an event only while a listener is registered (verdict-cache misses only). All of it under one
+        // catch: a throw here (a consumer clock's included) counts listenerFailures and never reaches step 4.
         if (listeners.active) {
-            listeners.guarded { emit(certificates, host, verdict, shadowVerdict, enforcement, enforced.epoch) }
+            listeners.guarded {
+                emit(certificates, chainHash, host, verdict, shadowVerdict, enforcement, enforced.epoch)
+            }
         }
         return verdict
     }
 
     /**
+     * Whether flow step 3a caches [evaluated]'s verdict (spec §5.1, trust-managers.md "Caches"): never an
+     * `ENGINE_ERROR` verdict (fired, whatever its outcome), and never one whose decision is not cacheable
+     * ([cacheableDecision]: step 6's `build` threw, or a verifier error left it short of `FOUND`), so a throw's outcome
+     * is cached nowhere.
+     */
+    private fun cacheable(evaluated: Evaluated): Boolean =
+        Rule.ENGINE_ERROR !in evaluated.verdict.rules && evaluated.decision?.let(::cacheableDecision) != false
+
+    /**
      * Flow step 3b's event for [verdict] and [shadowVerdict] under the pair of [policyEpoch], enqueued on [listeners] at
      * [verdict]'s priority.
      */
+    @Suppress("LongParameterList") // The event's fields.
     private fun emit(
         certificates: PlatformCertificates,
+        chainHash: ByteString,
         host: String?,
         verdict: Verdict,
         shadowVerdict: Verdict?,
         enforcement: Enforcement,
         policyEpoch: Long,
     ) {
-        val chainSha256 = certificates.chainSha256()
+        val chainSha256 = chainHash.toByteArray()
         val leafSerial = certificates.leafSerial()
         val hostPrime = normalisedHost(host)
         val atMillis = clock()
@@ -161,6 +228,8 @@ internal class PlatformCertificates(
     override fun parse(i: Int): CertificateParse = read(i)?.parse ?: CertificateParser.parse(EMPTY)
 
     override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
+
+    override fun wasRead(i: Int): Boolean = reads[i] != null
 
     /**
      * The chain hash (spec §5.1 flow step 2): SHA-256 over `u32be(length) ‖ DER` of each certificate's `getEncoded()`
@@ -239,7 +308,8 @@ public class Evaluators internal constructor(
     clock: () -> Long,
     shadow: () -> PolicyPair<RevoktPolicy?>,
     policy: () -> PolicyPair<RevoktPolicy>,
+    generation: () -> GenerationSnapshot,
 ) {
     public val evaluator: Evaluator = evaluator
-    public val handshakes: Handshakes = Handshakes(evaluator, counters, listeners, clock, shadow, policy)
+    public val handshakes: Handshakes = Handshakes(evaluator, counters, listeners, clock, shadow, policy, generation)
 }

@@ -47,26 +47,32 @@ every loader and refresh task, there under a `tryLock` that skips when the lock 
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
 
 **Caches.** Per trust manager, LRU-bounded at `caches { pathEntries; verdictEntries }` (§4; `PATH_CACHE_ENTRIES`,
-`VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Every TTL is absolute from insertion on the
+`VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Each size is at least 1, with no value that turns
+a cache off: `build()` throws `IllegalArgumentException` below it; Java sets them with `pathCacheEntries(int)` and
+`verdictCacheEntries(int)` (`CacheWiringTest`). Every TTL is absolute from insertion on the
 monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
 
 - **The path cache** holds `Found`, `NotFound`, `Budget` and the fallback's result alike, under flow step 2's
-  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is exactly: `status`, `source`, `noIssuerReason`,
-  `walkerReason`, `parseReason`, `keyabilityClause`, `terminalKind`, `usedFallback`, the step-6 `FallbackReason` (null
-  when no `FallbackNotUsed` was reported), `pathsFound`, the reported path (as (source, index) pairs for a walker
-  entry, and for a `PLATFORM` entry the leaf-issuer SPKI hash, the anchor hash and the path length, since a
-  Conscrypt-completed chain can hold certificates from neither source), `reportedPathSha256s`, `issuerSpkiSha256s`,
-  `candidatesDropped`, `anchorSha256`, the walk's `WalkStats` and `unsupportedOids`, and the leaf's DER, `serial` and
-  `scts`. It holds neither the other presented certificates nor the overload that produced it (the 3-arg retry
-  decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the stored one with `cacheHit = true`
-  and `anchorSnapshotId` from the key, step 7 runs without a parse, `pathCacheHits` advances, and an exemption's
-  `PresentedChain` is rebuilt from the call's live `chain` argument (`CacheTest`; the `Rule` model's [0.3] K6 leaf
-  "on a path-cache hit"). Nothing is cached when `decide` threw or step 6's `build` threw.
+  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result and holds no presented
+  certificate's bytes or parse: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`,
+  `terminalKind`, `usedFallback`, `pathsFound`, `reportedPathSha256s`, `candidatesDropped`, `WalkStats`), the
+  leaf-issuer keys, the leaf's `serial` and `scts`, `decide`'s findings verbatim, and which presented certificates
+  `decide` read (`CacheTest` "a path-cache entry holds no presented certificate bytes"); nor does it record the overload
+  that produced it (the 3-arg retry decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the
+  stored one, the detail's `cacheHit` (the `DEBUG` line) is true and its `anchorSnapshotId` is the key's, step 7 runs
+  without a parse, `pathCacheHits` advances, and an exemption's `PresentedChain` is rebuilt from the call's live
+  `chain` argument, reading the certificates the miss's `decide` read (`CacheTest`; the `Rule` model's [0.3] K6 leaf
+  "on a path-cache hit"). A hit's verdict and counters equal the miss's but for the detail's `cacheHit` and
+  `anchorSnapshotId` and the timing (`CacheTest` "a path-cache hit's verdict and counters equal the miss's"). Nothing
+  is cached, as a path or as a verdict, when `decide` threw, its decision failed the leaf-issuer key check, step 6's
+  `build` threw, or a `Finding.VerifierError` left the decision short of `FOUND`, since a verifier error is not
+  remembered (`CacheTest` "a decision a verifier error left short of FOUND caches neither its path nor its verdict").
 - **The verdict cache** is keyed (`chainHash`, `host'`, `generationEpoch`, `anchorSnapshotId`, `policyEpoch`,
   `shadowPolicyEpoch`), as flow step 2 reads it, and holds the verdict and the shadow verdict as flow step 3a puts
   them. `generationEpoch` is internal: a `Long` incremented on every generation publish and whenever a dataset leaves
   `pending` without a generation at the end of the start task, so a verdict cached as a pending allow is never served
-  once `NO_DATA` should fire (`CacheTest`). A hit emits no event and counts as flow step 2 states.
+  once `NO_DATA` should fire (`CacheTest`). A hit emits no event, writes no `DEBUG` line, and counts as flow step 2
+  states (`CacheTest` "a verdict-cache hit writes no DEBUG line").
 - **The walker-reason trigger.** A walker reason of `NO_CANDIDATE` or `UNANCHORED`, read before any `PLATFORM_ONLY`
   promotion, schedules `refreshAnchors()`, at most once per `ANCHOR_REFRESH_MIN_INTERVAL` and never while a rebuild is
   in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`CacheTest`).

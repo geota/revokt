@@ -35,6 +35,7 @@ import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
@@ -410,7 +411,8 @@ public class Revokt private constructor(
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
      * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
-     * `verdictCacheHits` stays 0 until the verdict cache. `trustManagerCount` is the live trust managers ([trustManager]),
+     * `verdictCacheHits` counts the verdicts served from a trust manager's verdict cache, which every counter but
+     * `pendingAllows` counts as a computed verdict. `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
@@ -1470,6 +1472,12 @@ public class Revokt private constructor(
         internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
             private set
 
+        internal var pathCacheEntries: Int = TrustManagerCaches.DEFAULT_PATH_ENTRIES
+            private set
+
+        internal var verdictCacheEntries: Int = TrustManagerCaches.DEFAULT_VERDICT_ENTRIES
+            private set
+
         internal var pkixFallback: Boolean = true
             private set
 
@@ -1560,6 +1568,22 @@ public class Revokt private constructor(
         public fun maxTrustManagers(count: Int): Builder = apply { maxTrustManagers = count }
 
         /**
+         * The path-cache entries per trust manager (spec §4 `caches { pathEntries }`, §5.1 `PATH_CACHE_ENTRIES`, default
+         * 256); [build] throws below 1.
+         */
+        public fun pathCacheEntries(count: Int): Builder = apply { pathCacheEntries = count }
+
+        /**
+         * The verdict-cache entries per trust manager (spec §4 `caches { verdictEntries }`, §5.1
+         * `VERDICT_CACHE_ENTRIES`, default 1,024); [build] throws below 1.
+         */
+        public fun verdictCacheEntries(count: Int): Builder = apply { verdictCacheEntries = count }
+
+        /** Sizes each trust manager's caches (Kotlin DSL; Java: [pathCacheEntries] and [verdictCacheEntries]). */
+        @JvmSynthetic
+        public fun caches(block: Caches.() -> Unit): Builder = apply { Caches(this).block() }
+
+        /**
          * Whether the PKIX fallback runs when the walker finds no path (spec §5.1 decision step 6); default true. The
          * fallback is load-bearing where `NO_ISSUER` allows, as under [RevoktPolicy.DEFAULT]: [build] throws when it is
          * disabled and the policy's `NO_ISSUER` outcome is `ALLOW`.
@@ -1584,6 +1608,7 @@ public class Revokt private constructor(
          * - the Remote Settings `baseUrl`, or a pinned `attachmentBaseUrl`, is not an `https` URL with a host, no
          *   userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch path accepts;
          * - a download or record cap is below its `RevoktLimits` constant, or `maxTrustManagers` is below 1;
+         * - a cache size (`caches { }`) is below 1;
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
@@ -1650,6 +1675,25 @@ public class Revokt private constructor(
             get() = builder.maxTrustManagers
             set(value) {
                 builder.maxTrustManagers(value)
+            }
+    }
+
+    /** The `caches { }` scope (spec §4): each trust manager's path- and verdict-cache sizes, each at least 1. */
+    public class Caches internal constructor(
+        private val builder: Builder,
+    ) {
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var pathEntries: Int
+            get() = builder.pathCacheEntries
+            set(value) {
+                builder.pathCacheEntries(value)
+            }
+
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var verdictEntries: Int
+            get() = builder.verdictCacheEntries
+            set(value) {
+                builder.verdictCacheEntries(value)
             }
     }
 }

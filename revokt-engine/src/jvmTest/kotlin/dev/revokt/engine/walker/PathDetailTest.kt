@@ -36,6 +36,7 @@ class PathDetailTest {
             listOf(
                 PathDetail(walkerReason = NoIssuerReason.NO_CANDIDATE),
                 PathDetail(keyabilityClause = KeyabilityClause.KEY),
+                PathDetail(cacheHit = true),
                 PathDetail(anchorSnapshotId = 1),
                 PathDetail(usedFallback = true),
                 PathDetail(pathsFound = 1),
@@ -51,10 +52,23 @@ class PathDetailTest {
     @Test
     fun `the DEBUG text names every field in order, the hashes in hex`() {
         assertEquals(
-            "walkerReason=UNANCHORED, keyabilityClause=TIME, terminalKind=ANCHOR, anchorSnapshotId=7, " +
-                "usedFallback=true, pathsFound=1, reportedPathSha256s=[${"03".repeat(32)}], candidatesDropped=1, " +
+            "walkerReason=UNANCHORED, keyabilityClause=TIME, terminalKind=ANCHOR, cacheHit=false, " +
+                "anchorSnapshotId=7, usedFallback=true, pathsFound=1, reportedPathSha256s=[${"03".repeat(
+                    32,
+                )}], candidatesDropped=1, " +
                 "walkStats=WalkStats(verifications=1, candidatesExplored=2)",
             full().toString(),
+        )
+    }
+
+    @Test
+    fun `a path-cache hit sets cacheHit and the key's snapshot id and keeps every other field`() {
+        val hit = full().hit(9)
+        assertEquals(true, hit.cacheHit)
+        assertEquals(9, hit.anchorSnapshotId)
+        assertEquals(
+            full().toString().replace("cacheHit=false, anchorSnapshotId=7", "cacheHit=true, anchorSnapshotId=9"),
+            hit.toString(),
         )
     }
 }
