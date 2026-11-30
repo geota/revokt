@@ -7,6 +7,7 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public static final field Companion Ldev/revokt/jsse/Revokt$Companion;
 	public synthetic fun <init> (Ldev/revokt/jsse/RevoktConfig;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun addListener (Ldev/revokt/RevoktListener;Ljava/util/concurrent/Executor;)V
+	public final synthetic fun awaitReady (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
 	public fun close ()V
 	public final fun getEnforcement ()Ldev/revokt/Enforcement;
@@ -15,6 +16,7 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public final fun getShadowPolicy ()Ldev/revokt/RevoktPolicy;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTrustManager ()Ldev/revokt/jsse/RevoktTrustManager;
+	public final fun readyFuture ()Ljava/util/concurrent/CompletableFuture;
 	public final fun removeListener (Ldev/revokt/RevoktListener;)V
 	public final fun setEnforcement (Ldev/revokt/Enforcement;)V
 	public final fun setPolicy (Ldev/revokt/RevoktPolicy;)V
@@ -100,6 +102,7 @@ public final class dev/revokt/jsse/RevoktDsl {
 }
 
 public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509ExtendedTrustManager {
+	public final synthetic fun awaitReady (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun checkClientTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V
 	public fun checkClientTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/net/Socket;)V
 	public fun checkClientTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljavax/net/ssl/SSLEngine;)V
@@ -109,6 +112,7 @@ public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509Extend
 	public fun checkServerTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljavax/net/ssl/SSLEngine;)V
 	public fun getAcceptedIssuers ()[Ljava/security/cert/X509Certificate;
 	public final fun isSameTrustConfiguration (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun readyFuture ()Ljava/util/concurrent/CompletableFuture;
 	public fun toString ()Ljava/lang/String;
 }
 

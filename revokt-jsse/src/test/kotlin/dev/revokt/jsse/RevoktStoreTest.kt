@@ -149,6 +149,9 @@ class RevoktStoreTest {
         assertFailsWith<StackOverflowError> { revokt.start() }
         assertEquals(1, storage.held, "held while the loader may write")
         assertEquals(1, loaderThreads(revokt).size)
+        // A retry leaves the loader's store alone: it throws, holding the store as before.
+        assertFailsWith<IllegalStateException> { revokt.start() }
+        assertEquals(1, storage.held)
         revokt.close()
         assertEquals(0, storage.held)
         assertEquals(listOf(0), atRelease, "released once the loader is gone")

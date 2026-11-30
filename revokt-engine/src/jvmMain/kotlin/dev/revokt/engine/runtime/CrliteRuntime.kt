@@ -859,6 +859,14 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
+     * Whether the published generation snapshot leaves any dataset `pending` (spec §5.1 "Readiness", §8), whatever the
+     * policy: while it does, the binding's internal readiness future stays incomplete.
+     */
+    public fun anyPending(): Boolean =
+        snapshot.snapshot.datasets.values
+            .any { it.pending }
+
+    /**
      * The [Evaluator] over this runtime's generation reference (spec §4 `revokt.evaluator`): [lifecycle] and [anchors]
      * are the binding's, read once per evaluation; [fallback] is decision step 6's PKIX builder, null under
      * `pkixFallback(false)`.
