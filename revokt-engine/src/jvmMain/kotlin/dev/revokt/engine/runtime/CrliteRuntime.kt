@@ -47,6 +47,7 @@ import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.StoreReset
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.CrliteSync
 import dev.revokt.engine.update.InstallCancelled
@@ -136,20 +137,13 @@ public class CrliteRuntime internal constructor(
     /** What handshakes and the evaluator read (spec §3): before the start task ends, every configured dataset pending. */
     internal val snapshot: SnapshotRef = SnapshotRef(initial(pending = true, epoch = 0))
 
-    private val loader: SeedLoader? =
-        if (seed != null && store != null) {
-            SeedLoader(
-                seed,
-                store,
-                engine,
-                snapshot,
-                verifier,
-                SeedPolicy(pinnedRootSpkis, fetchingSource),
-                logger,
-            )
-        } else {
-            null
-        }
+    private val seedPolicy = SeedPolicy(pinnedRootSpkis, fetchingSource)
+
+    private val loader: SeedLoader? = seedLoader(snapshot)
+
+    /** A seed loader that reads and publishes through [ref]; null when no seed or no store is configured. */
+    private fun seedLoader(ref: SnapshotRef): SeedLoader? =
+        if (seed != null && store != null) SeedLoader(seed, store, engine, ref, verifier, seedPolicy, logger) else null
 
     /** The CRLite updater over [client] (spec §11's 0.2 row), or null when no fetching source serves CRLite. */
     private val updater: CrliteSync? =
@@ -673,6 +667,88 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
+     * `resetState()`'s data side (spec §4), on the loader after any in-flight install; the binding schedules the first
+     * sync after it. In order:
+     * 1. Every key the store lists but `store.version` deleted ([StoreReset]), `updater.json` included, so the rollback
+     *    watermark restarts from the seed's `<ts>`, or from nothing without a seed (§10). A delete that throws stops the
+     *    reset there: nothing is re-run, the published and the engine's generations stay live, one store failure is
+     *    counted and logged, and [ResetEnd.failure] says so.
+     * 2. The start task's store step re-run ([recover]) as a fresh loader runs it, against a private generation
+     *    reference that shows nothing served: the seed-load rule sees no generation loaded, so the seed installs with the
+     *    watermark at its `<ts>` and no `previous`, and the generation the engine serves now, whose files are gone, is
+     *    neither kept nor counted. Meanwhile the published snapshot and the engine's generation stay live, so a handshake
+     *    is never `NO_DATA` while they exist; the engine swaps at `activate`, as any install's does.
+     * 3. What the re-run left: a generation is published onto the real reference with `generationEpoch++` ([swap]);
+     *    none (no seed, or one that does not install) publishes the empty snapshot, `generationEpoch++`, and only then
+     *    clears the engine, so a handshake holding the old snapshot still finds data.
+     *
+     * Anchor snapshots are the binding's and are untouched. A fatal error is returned on [ResetEnd.fatal] once the swap
+     * has run, for the binding to rethrow after it completes the call.
+     */
+    @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
+    public fun reset(nowMillis: () -> Long): ResetEnd {
+        try {
+            StoreReset.deleteAll(active)
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            if (isFatal(t)) return ResetEnd(t, t)
+            counters.storeFailures(1)
+            logger.safeLog(LogLevel.WARN, "resetState(): a delete threw; the live generation is kept", t)
+            return ResetEnd(IllegalStateException("resetState() could not delete the store (the cause is logged)", t))
+        }
+        // The deleted updater.json's copy: no source is failing, and none has verified, until a sync writes one.
+        updaterRecord = null
+        // The re-run is the start task's own, never start()'s synchronous seed.
+        seededSynchronously = false
+        val reloaded = SnapshotRef(initial(pending = false, epoch = snapshot.snapshot.generationEpoch))
+        var fatal: Throwable? = null
+        try {
+            val recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded))
+            storeReadUnresolved = recovery.unresolved
+            if (!recovery.unresolved) unresolvedReReads = 0
+            gate.servedNoLive = !recovery.servedLive
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            // Only a fatal error escapes recover(): fail closed, every sync re-reads first.
+            fatal = t
+            storeReadUnresolved = true
+            gate.servedNoLive = true
+            logger.safeLog(LogLevel.ERROR, "resetState()'s store step threw a fatal error", t)
+        }
+        val swapFatal = guarded("resetState()'s swap threw") { swap(reloaded.snapshot) }
+        reportNoData()
+        return ResetEnd(null, fatal ?: swapFatal)
+    }
+
+    /**
+     * The end of `resetState()`'s re-run (spec §4): each dataset [reloaded] holds a generation for is published onto the
+     * real reference in one write, `generationEpoch++`; when it holds none, the empty snapshot is published
+     * (`generationEpoch++`) and then the engine cleared, in that order.
+     */
+    private fun swap(reloaded: GenerationSnapshot) {
+        val current = snapshot.snapshot
+        val yielded = reloaded.datasets.filterValues { it.generationId != null }
+        if (yielded.isNotEmpty()) {
+            snapshot.publish(
+                GenerationSnapshot(current.generationEpoch + 1, current.datasets + yielded, reloaded.coverageEndMillis),
+            )
+            return
+        }
+        clear()
+        engine.clear()
+    }
+
+    /**
+     * How [reset] ended: [failure] when it did not reset (a delete threw), which fails the call, and a fatal error it
+     * caught ([fatal]), which the binding rethrows once the call is completed.
+     */
+    @RevoktInternalApi
+    public class ResetEnd internal constructor(
+        public val failure: Throwable?,
+        public val fatal: Throwable? = null,
+    )
+
+    /**
      * In the sole-seed configuration, after the start task's store step (not run when `start()` installed the seed): a
      * step that left no generation (spec §4 S bullet: a stored `live` that passes Load's steps 1 and 2 but not 3 or 4
      * beside a seed that does not install, or a store read that threw and stays unresolved) is logged at `ERROR`, naming
@@ -716,12 +792,15 @@ public class CrliteRuntime internal constructor(
      * `activate`), whether the step ended serving the pointer's `live` through the chain (for the due-time gate; a
      * seed install, `previous` or nothing is not), and the start's store failures: the chain's, and each pass's new
      * ones through one fault set ([SeedLoader.load]'s `faults`), so each fault is counted once across passes. A fatal error propagates, for the
-     * start task to rethrow after `pending` is cleared.
+     * start task to rethrow after `pending` is cleared. [ref] is the generation reference the step reads and publishes
+     * through, and [seedLoader] the seed loader over it: the published one, or `resetState()`'s private one ([reset]).
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount", "CyclomaticComplexMethod") // One arm per way a step ends.
     private fun recover(
         clock: () -> Long,
         withSeed: Boolean,
+        ref: SnapshotRef = snapshot,
+        seedLoader: SeedLoader? = loader,
     ): Recovery {
         val store = store ?: return Recovery(unresolved = false, storeFailures = 0, servedLive = false)
         val failed = LinkedHashSet<String>()
@@ -732,7 +811,7 @@ public class CrliteRuntime internal constructor(
 
         fun chain(notBefore: Long? = null): StartChain {
             val before = failed.toSet()
-            return serveChain(store, { nowMillis }, failed, engine, snapshot, fetchingSource, logger, notBefore).also {
+            return serveChain(store, { nowMillis }, failed, engine, ref, fetchingSource, logger, notBefore).also {
                 // A failed generation whose file reads is that one fault: the seed's rewrite of its blobs is not another
                 // (as the sync's heal-install does not count them, #336 review).
                 for (name in failed - before) {
@@ -752,18 +831,18 @@ public class CrliteRuntime internal constructor(
             counters.storeFailures(counted)
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
             // Once, from the generation the step leaves served: a later pass may replace one it served first.
-            noteServedSeed(store.dataset) { nowMillis }
+            noteServedSeed(store.dataset, ref) { nowMillis }
             return Recovery(unresolved, counted, live)
         }
         return try {
-            val seedLoader =
-                loader.takeIf { withSeed }
+            val seeds =
+                seedLoader.takeIf { withSeed }
                     ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
             repeat(store.generationNames().size + 2) {
-                val load = seedLoader.load(nowMillis, failed, setOfNotNull(served), faults)
+                val load = seeds.load(nowMillis, failed, setOfNotNull(served), faults)
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {
@@ -783,7 +862,7 @@ public class CrliteRuntime internal constructor(
                             StartChain.LIVE -> return done(unresolved = false, live = true)
 
                             // Rule (b) still runs for the live that did not load: a newer stored generation wins.
-                            StartChain.PREVIOUS -> served = snapshot.servedFile(store.dataset)
+                            StartChain.PREVIOUS -> served = ref.servedFile(store.dataset)
 
                             StartChain.NONE -> Unit
                         }
@@ -898,9 +977,10 @@ public class CrliteRuntime internal constructor(
      */
     private fun noteServedSeed(
         dataset: Dataset,
+        ref: SnapshotRef,
         nowMillis: () -> Long,
     ) {
-        val served = snapshot.snapshot.datasets[dataset]
+        val served = ref.snapshot.datasets[dataset]
         if (served?.generationId == null) return
         val at = served.sourceTimestampMillis?.takeIf { served.fromSeed } ?: return
         noteSeedAge(at, nowMillis())
