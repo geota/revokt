@@ -91,8 +91,8 @@ internal class StoreLayout(
 
     /**
      * Load's step 3 (spec §6.5) for one blob: the blob of [sha256] read and re-hashed against its key, as the
-     * [GenerationFiles.Checked] value that holds the very array hashed (a [StorageBackend.read] is the caller's own);
-     * null when it is absent or mismatches.
+     * [GenerationFiles.Checked] value that holds the immutable copy hashed, which Load hands to the engine without
+     * copying or hashing it again; null when it is absent or mismatches.
      */
     fun checkedBlob(sha256: ByteString): GenerationFiles.Checked? =
         storage.read(blobKey(sha256))?.let { GenerationFiles.Checked.check(it, sha256) }

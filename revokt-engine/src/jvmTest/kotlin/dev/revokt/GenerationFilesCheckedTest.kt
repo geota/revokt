@@ -53,6 +53,16 @@ class GenerationFilesCheckedTest {
     }
 
     @Test
+    fun `an image holds the copy check hashed, so a later write to the array checked changes nothing`() {
+        val read = full.copyOf()
+        val c = checked(read)
+        read.fill(0)
+        val g = image(mapOf("full" to c, "delta" to checked(delta)))
+        assertContentEquals(full, g.bytes("full"))
+        assertContentEquals(full.toByteString().sha256().toByteArray(), g.sha256("full"))
+    }
+
+    @Test
     fun `a checked image holds each filter under its checked hash, and index_bin under its own`() {
         val g = image(mapOf("full" to checked(full), "delta" to checked(delta)))
         assertEquals(setOf("index.bin", "full", "delta"), g.names)
