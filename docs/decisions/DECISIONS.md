@@ -964,3 +964,26 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   verified path. With it, N2: on Android
   `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
   see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.
+- 2026-11-30 (maintainer, #378): **the Android modules build on AGP 9.5.3 with its built-in Kotlin (B46).** No AGP 8.x
+  applies on the repository's Gradle 9.9.2: Gradle 9.6.0 removed the internal `InternalProblems` API that AGP 8's
+  library plugin uses, and applying AGP 8.13.2, CONTRIBUTING §3's former pin, fails with "a Gradle internal API that was
+  removed in Gradle 9.6.0 … use Gradle 9.5" (Gradle's upgrading guide, `agp_8x_incompatible`). AGP 9.5.3, the newest
+  release (2026-11-25), was chosen over the AGP 9.3 line that Kotlin 2.4 states support for, and was verified to apply
+  and build on Kotlin 2.4.21 and Gradle 9.9.2 (#378: `./gradlew check -Prevokt.ci` with the empty `revokt-android`).
+  The android-library convention uses AGP 9's built-in Kotlin and no `org.jetbrains.kotlin.android`; since the
+  binary-compatibility validator's Android support keys on that plugin, the convention registers the validator's
+  `apiBuild`, `apiCheck` and `apiDump` over the release variant itself. Declined: going back to Gradle 9.5, which
+  reverses the 9.9.2 bump. The consumer floor is unchanged: consumers still need the AGP 8.5.2 or later that Kotlin 2.4
+  requires (spec §3, #388's fixture build). Neither upki nor Firefox builds with Gradle or AGP, so there is no
+  reference to compare.
+- 2026-11-30 (lead, #378, for the maintainer to confirm): **the build and lint classpaths take fixed versions of what
+  AGP 9.5.3 and Android lint pull in with advisories (B47).** OSV-Scanner reads every lockfile, build-logic's and the
+  Android lint tool's included, and AGP 9.5.3 and lint 32.5.3 resolve guava 33.4.0-jre (GHSA-xxph-c9ww-hj94),
+  commons-lang3 3.16.0 (GHSA-j288-q9x7-2f5v), httpclient 4.5.6 on lint's classpath (GHSA-7r82-7xv7-xcpj), jose4j 0.9.5
+  (GHSA-3677-xxcr-wjqv), bcprov 1.80.2 (GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26), bcpkix 1.80.2 (GHSA-wg6q-6289-32hp)
+  and jdom2 2.0.6 (GHSA-2363-cqg2-863c). Each is raised to its fixed version by a dependency constraint, as build-logic
+  already does for detekt's freemarker and the conventions for ktlint's logback: guava 33.7.2-jre, commons-lang3 3.18.0,
+  httpclient 4.5.14, jose4j 0.9.6, bcprov, bcpkix and bcutil 1.87, jdom2 2.0.6.1, each released at least two weeks
+  before. The constraints sit in build-logic's `implementation` (the plugin classpath, which the root buildscript
+  inherits) and on `androidLintTool` from the android-library convention. Declined: `osv-scanner.toml` entries, which
+  CONTRIBUTING §6 keeps for findings with no fix. Neither upki nor Firefox builds with Gradle or AGP.

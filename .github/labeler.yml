@@ -19,6 +19,9 @@
 "area/bc":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bc/**"]
+"area/android":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-android/**"]
 "area/bom":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bom/**"]

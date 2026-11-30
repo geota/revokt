@@ -6,7 +6,11 @@
 
 [versions]
 kotlin = "2.4.21"
-agp = "8.13.2"
+# AGP 9 (DECISIONS.md, 2026-11-30, #378): no AGP 8.x applies on Gradle 9.6 or later, which removed an internal API it
+# uses. Built-in Kotlin; newer than the AGP 9.3 that Kotlin 2.4 states support for, verified on this build.
+agp = "9.5.3"
+# The Android modules (revokt-android, revokt-android-work; #378): compiled against this platform, minSdk 26 (spec §3).
+android-compileSdk = "36"
 detekt = "1.23.8"
 ktlint-gradle = "14.2.0"
 ktlint = "1.8.0"
@@ -28,7 +32,10 @@ okhttp5 = "5.5.1"
 ktor = "3.6.0"
 # revokt-bc (spec §3): its SignatureVerifier runs JcaSignatureVerifier's tables over this provider (#394, B38).
 bcprov = "1.87"
-robolectric = "4.17"
+robolectric = "4.18"
+# Robolectric's android-all for SDK 36, the one level its tests run on (#378): the version Robolectric 4.18's
+# DefaultSdkProvider maps BAKLAVA to, pre-instrumented (i7). Bump the two together.
+robolectric-android-all = "16-robolectric-13921718-2-i7"
 # Oracle 2 of spec §9.2 (test only): the current and the previous minor, both named in gradle/oracle-matrix.properties.
 conscrypt = "2.8.0"
 conscrypt-previous = "2.7.0"
@@ -50,10 +57,12 @@ okhttp5 = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp5" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+robolectric-android-all = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectric-android-all" }
 conscrypt-openjdk-uber = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }
 conscrypt-openjdk-uber-previous = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt-previous" }
 
 # Plugin artifacts consumed by build-logic (convention plugins) and the detekt rule set.
+android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 detekt-gradle-plugin = { module = "io.gitlab.arturbosch.detekt:detekt-gradle-plugin", version.ref = "detekt" }
 detekt-api = { module = "io.gitlab.arturbosch.detekt:detekt-api", version.ref = "detekt" }
