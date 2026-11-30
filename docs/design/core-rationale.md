@@ -156,8 +156,8 @@ lands between the last delivery and the clear would otherwise wait for the next 
 
 | Channel | Full | Resident, 8 deltas | Resident, 52 deltas (measured) | Load, JIT-compiled (emulator, lower bound) | Load, interpreted (emulator, lower bound) |
 |---|---|---|---|---|---|
-| `compat` | 1.57 MB | ~2.5 MB | 8.56 MB (8,558,354 B) | 73 ms cold, 28 ms warm | 190 ms plus seed verification |
-| `default` | 6.0 MB | ~7.8 MB | 18.59 MB (18,593,366 B) | 86 ms cold, 51 ms warm | 332 ms plus seed verification |
+| `compat` | 1.57 MB | ~2.5 MB | 8.56 MB (8,558,354 B) | 66 ms cold, 31 ms warm | 189 ms plus seed verification |
+| `default` | 6.0 MB | ~7.8 MB | 18.59 MB (18,593,366 B) | 82 ms cold, 53 ms warm | 328 ms plus seed verification |
 
 The measured column is the sum of the signed `attachment.size` values per channel in the live
 `cert-revocations` changeset of 2026-11-12 (`timestamp` 1794499022363, 106 records: per channel 1 full and 52 deltas;
@@ -171,10 +171,11 @@ then `prepare`), measured on ART: an API 31 arm64 emulator with 4 cores on an Ap
 each process's 6th to 15th, with the JIT on; interpreted is the median of 24 loads with app code interpreted
 (`-Xusejit:false`). `compat` is the corpus's real full filter beside 52 synthetic deltas of the measured mean size;
 `default` is synthetic, a 6 MB full and 52 deltas of 242 KB: the shapes `StoreLoadTimeTest` measures on HotSpot.
-An emulator on a fast host is a lower bound for the physical API 26 device the core's §6.4 measures
-`AWAIT_DATA_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 168 ms on `compat` and 296 ms on
-`default`, and steps 1 to 4 about 21 and 34 ms, of which re-hashing the generation file and every blob alone takes
-about 11 and 18 ms.
+The store is a directory store on the device's disk, and the host was shared with other work (load average 10 to
+13). An emulator on a fast host is a lower bound for the physical API 26 device the core's §6.4 measures
+`AWAIT_DATA_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 166 ms on `compat` and 293 ms on
+`default`, and steps 1 to 4 about 23 and 36 ms, of which steps 1 to 3 alone (reading and re-hashing the generation
+file and every blob, each filter's one hash) take about 21 and 34 ms.
 
 ## 6.5 Store, persistence and seeds
 
