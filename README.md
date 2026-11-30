@@ -192,7 +192,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 ## Platform support
 
 - **JVM:** 17 or later. The library targets JDK 17 bytecode, and Gradle builds it on JDK 21.
-- **Android** (from 0.3): API 26 or later. Consumers need AGP 8.5.2 or later, as Kotlin 2.4 already requires.
+- **Android** (from 0.3): API 28 or later. Consumers need AGP 8.5.2 or later, as Kotlin 2.4 already requires.
 - **Kotlin:** the spec targets consumers on 2.3 or later; the consumer builds currently test 2.4.
 - **Java:** a first-class consumer. Every member has a Java-friendly form: `java.time`, `CompletableFuture`,
   builders.

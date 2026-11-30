@@ -22,7 +22,7 @@ import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 /**
  * A published JVM-only library (revokt-jsse and the bindings, from 0.2): explicit API, JDK 17 bytecode on 21,
- * animal-sniffer against the API-26 signature (CONTRIBUTING §3), ktlint, detekt, Kover, API dumps, POM and scope
+ * animal-sniffer against the API-28 signature (CONTRIBUTING §3), ktlint, detekt, Kover, API dumps, POM and scope
  * assertions, dependency locking. One `maven` publication of the java component with its sources jar, as the KMP
  * modules publish theirs, so `verifyPomLicenses` has a POM to read.
  */

@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 import kotlin.test.Test as KTest
 
 /**
- * The android-library convention (CONTRIBUTING §3, #378) configures minSdk 26, the catalog's compileSdk, the consumer R8
+ * The android-library convention (CONTRIBUTING §3, #378) configures minSdk 28, the catalog's compileSdk, the consumer R8
  * rules file, lint `NewApi` fatal and Robolectric offline, and wires its gates to `check`. Configuration only, in
  * process (`ProjectBuilder`, with the validator on a root project as in the real build) and with no Android SDK: AGP
  * configures without one, and only resolving a task graph that reaches its compile tasks needs the SDK. In process
@@ -61,10 +61,10 @@ class AndroidLibraryPluginFunctionalTest {
 
     @KTest
     @Timeout(60, unit = TimeUnit.SECONDS)
-    fun `android-library sets minSdk 26, compileSdk 36, the consumer rules, NewApi fatal and Robolectric offline`() {
+    fun `android-library sets minSdk 28, compileSdk 36, the consumer rules, NewApi fatal and Robolectric offline`() {
         withProject { module ->
             val android = module.extensions.getByType(LibraryExtension::class.java)
-            assertEquals(26, android.defaultConfig.minSdk)
+            assertEquals(28, android.defaultConfig.minSdk)
             assertEquals(36, android.compileSdk)
             assertEquals(listOf("consumer-rules.pro"), android.defaultConfig.consumerProguardFiles.map { it.name })
             assertTrue("NewApi" in android.lint.fatal, "NewApi is not fatal: ${android.lint.fatal}")

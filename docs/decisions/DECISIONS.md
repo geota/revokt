@@ -987,3 +987,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   before. The constraints sit in build-logic's `implementation` (the plugin classpath, which the root buildscript
   inherits) and on `androidLintTool` from the android-library convention. Declined: `osv-scanner.toml` entries, which
   CONTRIBUTING §6 keeps for findings with no fix. Neither upki nor Firefox builds with Gradle or AGP.
+- 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B48).** From API 28 the platform enforces
+  its hidden-API restrictions, so a reflective lookup of a platform trust manager's methods cannot be relied on, and
+  `X509TrustManagerExtensions.isSameTrustConfiguration` is public (N2 above uses it), so no pre-28 branch is needed.
+  That means fewer code paths and one less emulator image: the matrix is API 28, 31, 34 and 36. The jvm modules'
+  animal-sniffer check uses `gummy-bears-api-28` 0.16.0, signed by the same Toast Open Source key that #110 trusted for
+  the API-26 signature (CE4B22DFBAE4458F43D3D5D3AD228764EA2E4BE9, a good signature on the Maven Central POM and
+  signature file), and the trust line moves to the new artifact. The consumer floor's AGP is unchanged: the AGP 8.5.2
+  `android-consumer` fixture now builds at minSdk 28. Declined: staying at 26, which keeps the pre-28 paths and the
+  API-26 emulator image.
