@@ -90,6 +90,9 @@ internal sealed interface SeedLoad {
     val storeFailures: Int
     val warnings: List<RevoktWarning>
 
+    /** The `updater.json` record this load wrote at `sync()`'s re-check, or null when it wrote none. */
+    val written: UpdaterRecord? get() = null
+
     /** The source opened no archive: there is no seed. */
     class Absent(
         override val storeFailures: Int = 0,
@@ -128,6 +131,7 @@ internal sealed interface SeedLoad {
         val seedTimestampMillis: Long,
         val storedTimestampMillis: Long,
         override val storeFailures: Int,
+        override val written: UpdaterRecord? = null,
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
@@ -146,6 +150,7 @@ internal sealed interface SeedLoad {
         val timestampMillis: Long,
         override val storeFailures: Int,
         val generationId: String? = null,
+        override val written: UpdaterRecord? = null,
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
@@ -165,6 +170,7 @@ internal sealed interface SeedLoad {
         val generationEpoch: Long,
         val timestampMillis: Long,
         override val storeFailures: Int,
+        override val written: UpdaterRecord? = null,
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
@@ -368,9 +374,12 @@ internal class SeedLoader(
          */
         private val passedOver: Set<String> = if (sync) excluded + setOfNotNull(snapshot.servedFile()) else excluded
 
-        /** [record] as this load writes it: the re-check's attempt recorded (spec §4 `sync`, §8), else unchanged. */
+        /**
+         * [record] as this load writes it: at the re-check, the attempt and the success recorded (spec §4 `sync`, §8,
+         * §5.1's due-time gate; every write of the re-check ends `INSTALLED` or `UNCHANGED`), else unchanged.
+         */
         private fun attempted(record: UpdaterRecord): UpdaterRecord =
-            if (sync) record.copy(datasetLastAttemptAtMillis = now) else record
+            if (sync) record.copy(datasetLastAttemptAtMillis = now, datasetLastSuccessAtMillis = now) else record
 
         private var storeFailures = 0
 
@@ -658,7 +667,7 @@ internal class SeedLoader(
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))
             return flipped(generation, updated, before, activated = true) {
-                SeedLoad.Adopted(name, file.lastModified, storeFailures, id)
+                SeedLoad.Adopted(name, file.lastModified, storeFailures, id, updated.takeIf { sync })
             }
         }
 
@@ -682,7 +691,9 @@ internal class SeedLoader(
             }
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, generation.timestampMillis)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))
-            return flipped(generation, updated, served, activated = false) { SeedLoad.Skipped(ts, kept, storeFailures) }
+            return flipped(generation, updated, served, activated = false) {
+                SeedLoad.Skipped(ts, kept, storeFailures, updated.takeIf { sync })
+            }
         }
 
         /**
@@ -726,8 +737,8 @@ internal class SeedLoader(
             ts: Long,
             kept: Long,
         ): SeedLoad.Skipped {
-            if (sync) stored { store.writeUpdater(attempted(stored.updater), now) }
-            return SeedLoad.Skipped(ts, kept, storeFailures)
+            val written = if (sync) attempted(stored.updater).also { stored { store.writeUpdater(it, now) } } else null
+            return SeedLoad.Skipped(ts, kept, storeFailures, written)
         }
 
         /**
@@ -906,7 +917,14 @@ internal class SeedLoader(
                 is InstallResult.Installed -> {
                     // Only over a pointer that read with every generation it named reading, never after a heal (§6.5).
                     if (sync && result.prunable) store.pruneAfter(result.name, logger) { storeFailures++ }
-                    SeedLoad.Installed(result.name, result.generationId, result.generationEpoch, ts, storeFailures)
+                    SeedLoad.Installed(
+                        result.name,
+                        result.generationId,
+                        result.generationEpoch,
+                        ts,
+                        storeFailures,
+                        updated.takeIf { sync },
+                    )
                 }
 
                 is InstallResult.Failed -> {

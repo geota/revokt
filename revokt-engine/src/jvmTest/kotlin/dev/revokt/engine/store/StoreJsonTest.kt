@@ -186,6 +186,30 @@ class StoreJsonTest {
     }
 
     @Test
+    fun `a malformed datasetLastSuccessAtMillis reads as absent and keeps the rest, the watermark included`() {
+        val good = record.copy(datasetLastSuccessAtMillis = now - 1)
+        val bytes = UpdaterJson.write(good, now)
+        assertEquals(UpdaterRead(good), UpdaterJson.read(bytes, now))
+        for (bad in listOf("\"x\"", "1.5", "[]", "{}", "true", "99999999999999999999")) {
+            val read =
+                assertNotNull(
+                    UpdaterJson.read(
+                        edited(
+                            bytes,
+                            "\"datasetLastSuccessAtMillis\":${now - 1}",
+                            "\"datasetLastSuccessAtMillis\":$bad",
+                        ),
+                        now,
+                    ),
+                    bad,
+                )
+            assertEquals(UpdaterRead(good.copy(datasetLastSuccessAtMillis = null)), read, bad)
+            assertEquals(good.watermarkMillis, read.record.watermarkMillis, bad)
+            assertEquals(0, read.storeFailures, bad)
+        }
+    }
+
+    @Test
     fun `a backoff far in the future is clamped on write and again on read`() {
         val far = record.copy(sources = mapOf("rs" to SourceRecord(backoffUntilMillis = now + 365L * 24 * 3_600_000)))
         val written = UpdaterJson.write(far, now)

@@ -141,9 +141,16 @@ public class Revokt private constructor(
     /**
      * The sync queued or running on the loader (spec §4 `sync`), the start task's first sync included: a `sync()` that
      * arrives while it is set gets its result and queues no sync of its own. Completed by the loader, or exceptionally by
-     * [close]; never handed to a caller, who gets a dependent future. Guarded by [lock].
+     * [close]; never handed to a caller, who gets a dependent future. It completes with null when the due-time gate
+     * skipped it (spec §5.1), which only an automatic sync can be. Guarded by [lock].
      */
-    private var current: CompletableFuture<SyncResult>? = null
+    private var current: CompletableFuture<SyncResult?>? = null
+
+    /**
+     * Whether an explicit `sync()` queued or joined [current], which lifts the due-time gate for it (spec §5.1 "The
+     * due-time gate"). Guarded by [lock].
+     */
+    private var currentExplicit = false
 
     /**
      * The next scheduled sync's timer task, cancelled when a sync reschedules, and its token: a scheduled sync that
@@ -887,7 +894,7 @@ public class Revokt private constructor(
                 }
                 val done = CountDownLatch(1)
                 // The start task's first sync is queued from the flip on: a sync() then joins it (spec §4 `sync`).
-                val first = if (runtime.polls) CompletableFuture<SyncResult>() else null
+                val first = if (runtime.polls) CompletableFuture<SyncResult?>() else null
                 val executor = newLoader()
                 try {
                     executor.execute { startTask(executor, loadSeed, done, first) }
@@ -905,6 +912,7 @@ public class Revokt private constructor(
                 // First, so that close() stops this loader whatever throws below.
                 loader = executor
                 current = first
+                currentExplicit = false
                 loaderOwnsStore = true
                 indexed = evaluatorIndex
                 // Before the flip: a handshake that reads STARTED finds each instance's snapshot.
@@ -993,7 +1001,7 @@ public class Revokt private constructor(
         check(!handshakeGate.heldByCurrentThread()) { "close() from a thread with a handshake in flight (spec §5.1)" }
         val executor: ScheduledExecutorService?
         val first: Boolean
-        val pending: CompletableFuture<SyncResult>?
+        val pending: CompletableFuture<SyncResult?>?
         lock.withLock {
             first = lifecycle != RevoktLifecycle.CLOSED
             if (first) {
@@ -1067,12 +1075,12 @@ public class Revokt private constructor(
     }
 
     /**
-     * Syncs now (spec §4 `sync`, §5.1), ignoring the poll interval, and returns how the sync ended. The sync queues on
-     * the loader behind the start task and any in-flight install; under the source's persisted backoff it ends
-     * `SKIPPED` with `BACKOFF`, fetching nothing. A call that arrives while a sync is queued or running, the start
-     * task's first sync included, gets that sync's [SyncResult] and queues no sync of its own. The next scheduled sync
-     * is rescheduled from this one's outcome, as after a scheduled sync. With no fetching source the result is
-     * `UNCHANGED`.
+     * Syncs now (spec §4 `sync`, §5.1), ignoring the poll interval and the due-time gate, and returns how the sync
+     * ended. The sync queues on the loader behind the start task and any in-flight install; under the source's
+     * persisted backoff it ends `SKIPPED` with `BACKOFF`, fetching nothing. A call that arrives while a sync is queued
+     * or running, the start task's first sync included, gets that sync's [SyncResult], lifting the gate for it, and
+     * queues no sync of its own. The next scheduled sync is rescheduled from this one's outcome, as after a scheduled
+     * sync. With no fetching source the result is `UNCHANGED`.
      *
      * Throws [IllegalStateException] in `CREATED`, after [close], and when [close] runs before the sync ends.
      * Cancelling the caller's coroutine stops its wait, never the sync.
@@ -1080,7 +1088,7 @@ public class Revokt private constructor(
     @JvmSynthetic
     // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
     @Suppress("RedundantSuspendModifier")
-    public suspend fun sync(): SyncResult = dependent(request()).await()
+    public suspend fun sync(): SyncResult = dependent(requestExplicit()).await()
 
     /**
      * [sync] as a future: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader, so
@@ -1088,7 +1096,17 @@ public class Revokt private constructor(
      * another call's future. [close] completes a pending one exceptionally with [IllegalStateException]. Throws
      * [IllegalStateException] at once in `CREATED` and after [close].
      */
-    public fun syncAsync(): CompletableFuture<SyncResult> = dependent(request())
+    public fun syncAsync(): CompletableFuture<SyncResult> = dependent(requestExplicit())
+
+    /**
+     * The gated sync of the WorkManager worker and the foreground observer (spec §5.1 "The due-time gate", §3): as
+     * [syncAsync], with its state checks, joining and completion, but the sync it queues is an automatic trigger, so
+     * it completes with null, fetching and writing nothing, when the last success is younger than `POLL_INTERVAL` − 1 h.
+     * A call that joins a queued or running sync gets that sync's end, null when the gate skipped it. A skip does not
+     * move the in-process schedule. Throws [IllegalStateException] at once in `CREATED` and after [close].
+     */
+    @RevoktInternalApi
+    public fun syncIfDue(): CompletableFuture<SyncResult?> = dependent(request(explicit = false))
 
     /**
      * [sync], blocking the calling thread until the sync ends. Throws [IllegalStateException] in `CREATED`, after
@@ -1100,7 +1118,7 @@ public class Revokt private constructor(
         check(Thread.currentThread() !== loaderThread) {
             "syncBlocking() on the revokt loader thread, which it would wait for (spec §4)"
         }
-        val future = request()
+        val future = requestExplicit()
         return try {
             future.get()
         } catch (e: ExecutionException) {
@@ -1292,13 +1310,13 @@ public class Revokt private constructor(
         executor: ScheduledExecutorService,
         loadSeed: Boolean,
         done: CountDownLatch,
-        first: CompletableFuture<SyncResult>?,
+        first: CompletableFuture<SyncResult?>?,
     ) {
         var end: CrliteRuntime.StartTaskEnd? = null
         var fatal: Throwable? = null
         purgeContextsFromLoader()
         try {
-            end = runtime.startTaskWithSync(loadSeed, ::publish, ::nowMillis)
+            end = runtime.startTaskWithSync(loadSeed, ::publish, { gateHolds(first) }, ::nowMillis)
             fatal = end.fatal
         } catch (e: VirtualMachineError) {
             fatal = e
@@ -1307,7 +1325,7 @@ public class Revokt private constructor(
                 if (runtime.polls) reschedule(executor, end?.nextAtMillis)
             } finally {
                 // start()'s join ends once the task's final state is published, so start() then reads it on state.
-                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal, done::countDown)
+                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal, done::countDown, end?.skipped == true)
             }
         }
         fatal?.let {
@@ -1329,39 +1347,63 @@ public class Revokt private constructor(
         val future =
             lock.withLock {
                 if (token != scheduleToken || lifecycle == RevoktLifecycle.CLOSED) return
-                current ?: CompletableFuture<SyncResult>().also { current = it }
+                current ?: CompletableFuture<SyncResult?>().also {
+                    current = it
+                    currentExplicit = false
+                }
             }
-        runSync(executor, future)
+        runSync(executor, future, scheduled = true)
     }
 
     /**
-     * The sync a `sync()` call queued ([request]); nothing when a sync that started first ran it, or [close] completed
-     * it.
+     * The sync a `sync()` or `syncIfDue()` call queued ([request]); nothing when a sync that started first ran it, or
+     * [close] completed it.
      */
-    private fun explicitSync(
+    private fun queuedSync(
         executor: ScheduledExecutorService,
-        future: CompletableFuture<SyncResult>,
+        future: CompletableFuture<SyncResult?>,
     ) {
         if (lock.withLock { current !== future }) return
-        runSync(executor, future)
+        runSync(executor, future, scheduled = false)
     }
+
+    /**
+     * Whether the due-time gate's skip of [future] stands (spec §5.1): false when an explicit `sync()` queued or joined
+     * it, which lifts the gate; otherwise [future] is detached first, under the lock an explicit call joins under, so a
+     * `sync()` from here on queues a sync of its own.
+     */
+    private fun gateHolds(future: CompletableFuture<SyncResult?>?): Boolean =
+        lock.withLock {
+            if (future != null && current === future) {
+                if (currentExplicit) return false
+                current = null
+            }
+            true
+        }
 
     /**
      * One sync on the loader (spec §5.1, #147), scheduled or explicit, then the next one scheduled from its outcome,
      * [state] published and its result delivered to [future], in `finally`s, so that a fatal error, which the runtime
      * returns and this rethrows last, never ends the schedule; the runtime restores an interrupt it absorbed. A clock
      * that throws before the sync is a logged failure, retried in 15 min, and [future] fails with its throwable (no
-     * sync ran, so there is no result); a fatal error is logged and rethrown.
+     * sync ran, so there is no result); a fatal error is logged and rethrown. The due-time gate is read first, at the
+     * sync's clock read, and lifted when an explicit `sync()` queued or joined [future] ([gateHolds]): a skip runs
+     * nothing and completes [future] with null; a [scheduled] one is rescheduled at the success + `POLL_INTERVAL` plus
+     * the jitter, while a `syncIfDue()` one leaves the schedule as it is.
      */
     private fun runSync(
         executor: ScheduledExecutorService,
-        future: CompletableFuture<SyncResult>,
+        future: CompletableFuture<SyncResult?>,
+        scheduled: Boolean,
     ) {
         var step: CrliteRuntime.SyncStep? = null
         var failure: Throwable? = null
+        var skipUntil: Long? = null
         purgeContextsFromLoader()
         try {
-            step = runtime.syncStep(nowMillis())
+            val now = nowMillis()
+            skipUntil = runtime.skipUntilMillis(now) { gateHolds(future) }
+            if (skipUntil == null) step = runtime.syncStep(now)
         } catch (e: VirtualMachineError) {
             // The loader's task swallows what it throws: this line is the error's only trace.
             runtime.log(LogLevel.ERROR, "the sync task threw a fatal error, rethrown", e)
@@ -1380,9 +1422,13 @@ public class Revokt private constructor(
             failure = t
         } finally {
             try {
-                if (runtime.polls) reschedule(executor, step?.nextAtMillis)
+                when {
+                    !runtime.polls -> Unit
+                    skipUntil == null -> reschedule(executor, step?.nextAtMillis)
+                    scheduled -> reschedule(executor, skipUntil)
+                }
             } finally {
-                publishThenFinish(future, step?.result, failure)
+                publishThenFinish(future, step?.result, failure, skipped = skipUntil != null)
             }
         }
         (step?.fatal ?: failure as? VirtualMachineError)?.let { throw it }
@@ -1392,35 +1438,39 @@ public class Revokt private constructor(
      * A sync's end on the loader: [future] detached, so a `sync()` from here on queues a sync of its own, then [state]
      * published, then [released] and [finish], in a `finally`: a caller of `sync()`, or of `start()` whose join
      * [released] ends, reads the result on [state] once the call returns. Only [state] is published when nothing joined
-     * ([future] null).
+     * ([future] null). A sync the due-time gate [skipped] completes [future] with null.
      */
     private fun publishThenFinish(
-        future: CompletableFuture<SyncResult>?,
+        future: CompletableFuture<SyncResult?>?,
         result: SyncResult?,
         error: Throwable?,
         released: () -> Unit = {},
+        skipped: Boolean = false,
     ) {
         future?.let(::detach)
         try {
             publish()
         } finally {
             released()
-            future?.let { finish(it, result, error) }
+            future?.let { finish(it, result, error, skipped) }
         }
     }
 
     /**
-     * Delivers a sync's [result] to [future], or [error] when no sync ran; first, [future] stops being the sync a
-     * `sync()` call joins. On the loader: [future] is internal, and every caller's future is completed on the I/O
-     * executor ([dependent]).
+     * Delivers a sync's [result] to [future], null when the due-time gate [skipped] it, or [error] when no sync ran;
+     * first, [future] stops being the sync a `sync()` call joins. On the loader: [future] is internal, and every
+     * caller's future is completed on the I/O executor ([dependent]).
      */
     private fun finish(
-        future: CompletableFuture<SyncResult>,
+        future: CompletableFuture<SyncResult?>,
         result: SyncResult?,
         error: Throwable?,
+        skipped: Boolean,
     ) {
         detach(future)
-        if (result != null) {
+        if (skipped && result == null && error == null) {
+            future.complete(null)
+        } else if (result != null) {
             future.complete(result)
         } else {
             future.completeExceptionally(error ?: IllegalStateException("the sync did not run; the cause is logged"))
@@ -1428,30 +1478,48 @@ public class Revokt private constructor(
     }
 
     /** [future] stops being the sync a `sync()` call joins: the sync has ended, and a later call queues its own. */
-    private fun detach(future: CompletableFuture<SyncResult>) {
+    private fun detach(future: CompletableFuture<SyncResult?>) {
         lock.withLock { if (current === future) current = null }
     }
 
     /**
      * The sync a `sync()` call gets (spec §4 `sync`, §5.1): in `STARTED`, the sync queued or running, the start task's
      * first sync included, or else a new one queued on the loader, behind the start task and any in-flight install.
-     * Throws [IllegalStateException] in `CREATED` and `CLOSED`.
+     * An [explicit] call lifts the due-time gate for the sync it queues or joins; `syncIfDue()`'s does not. Throws
+     * [IllegalStateException] in `CREATED` and `CLOSED`.
      */
-    private fun request(): CompletableFuture<SyncResult> =
+    private fun request(explicit: Boolean): CompletableFuture<SyncResult?> =
         lock.withLock {
             when (lifecycle) {
                 RevoktLifecycle.CREATED -> error("sync() before start() (spec §4)")
                 RevoktLifecycle.CLOSED -> error("closed: sync() after close() (spec §4)")
                 RevoktLifecycle.STARTED -> Unit
             }
-            current ?: run {
+            current?.also { if (explicit) currentExplicit = true } ?: run {
                 val executor = checkNotNull(loader) { "no loader in STARTED" }
-                val future = CompletableFuture<SyncResult>()
-                executor.execute { explicitSync(executor, future) }
+                val future = CompletableFuture<SyncResult?>()
+                executor.execute { queuedSync(executor, future) }
                 current = future
+                currentExplicit = explicit
                 future
             }
         }
+
+    /**
+     * An explicit sync's [request]: never gated, so it ends with a [SyncResult] or the internal future's own exception,
+     * passed on unwrapped.
+     */
+    private fun requestExplicit(): CompletableFuture<SyncResult> {
+        val future = CompletableFuture<SyncResult>()
+        request(explicit = true).whenComplete { result, error ->
+            when {
+                error != null -> future.completeExceptionally(error)
+                result == null -> future.completeExceptionally(IllegalStateException("an explicit sync was gated"))
+                else -> future.complete(result)
+            }
+        }
+        return future
+    }
 
     /**
      * A fresh future completed from [inner] on the I/O executor (spec §4: `ioExecutor.execute { future.complete(v) }`),
