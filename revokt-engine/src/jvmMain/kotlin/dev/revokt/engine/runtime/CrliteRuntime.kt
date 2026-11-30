@@ -859,14 +859,12 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * Whether the published generation snapshot leaves a dataset [policy] requires `pending` (spec §5.1 "Readiness",
-     * §8): while it does, the binding's internal readiness future stays incomplete. A required dataset the snapshot
-     * does not hold is not pending.
+     * Whether the published generation snapshot leaves any dataset `pending` (spec §5.1 "Readiness", §8), whatever the
+     * policy: while it does, the binding's internal readiness future stays incomplete.
      */
-    public fun requiredPending(policy: RevoktPolicy): Boolean {
-        val current = snapshot.snapshot
-        return policy.form.requiredDatasets.any { current.datasets[it]?.pending == true }
-    }
+    public fun anyPending(): Boolean =
+        snapshot.snapshot.datasets.values
+            .any { it.pending }
 
     /**
      * The [Evaluator] over this runtime's generation reference (spec §4 `revokt.evaluator`): [lifecycle] and [anchors]

@@ -48,8 +48,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The readiness future and flow step 0 (spec §4 `awaitReady`, `readyFuture`; §5.1 flow step 0, "Readiness", the
@@ -263,6 +266,51 @@ class ReadinessTest {
         assertTrue(handshake.ended())
         assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
         starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest a policy requiring nothing at start, then DEFAULT while the seed is held, still waits`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noneRequired).seed(seed.source).open()
+        val starter = revokt.startInBackground()
+        // start()'s publish under a policy requiring nothing leaves dataReady incomplete: CRLITE is still pending.
+        revokt.policy = RevoktPolicy.DEFAULT
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        held.countDown()
+        assertTrue(handshake.ended())
+        assertNull(handshake.failure.get())
+        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits(), "a wait, then a verdict on the settled snapshot")
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest dataDeadline is written before the flip to STARTED`() {
+        val seen = ArrayList<RevoktLifecycle>()
+        var instance: Revokt? = null
+        val time = TestTimeSource()
+        // A mark whose deadline arithmetic records the lifecycle: dataDeadline = mark + awaitData.
+        val recording =
+            object : TimeSource {
+                override fun markNow(): TimeMark {
+                    val mark = time.markNow()
+                    return object : TimeMark {
+                        override fun elapsedNow(): Duration = mark.elapsedNow()
+
+                        override fun plus(duration: Duration): TimeMark {
+                            instance?.let { seen += it.lifecycleNow }
+                            return mark + duration
+                        }
+                    }
+                }
+            }
+        val revokt =
+            builder(policy = noneRequired)
+                .also { it.timeSource = recording }
+                .open()
+                .also { instance = it }
+        revokt.start()
+        assertEquals(listOf(RevoktLifecycle.CREATED), seen, "a handshake that reads STARTED finds the deadline")
     }
 
     @Test

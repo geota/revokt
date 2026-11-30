@@ -198,7 +198,9 @@ public class Revokt private constructor(
      * its own: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader, so its dependent
      * stages do not run there. Cancelling or completing it touches only this future. [close] completes a pending one
      * exceptionally with `IllegalStateException("closed")`, and one returned after [close] has failed already, unless the
-     * instance was ready before. Allowed in every lifecycle state.
+     * instance was ready before. Allowed in every lifecycle state. Call it once and keep the result: each call adds a
+     * stage to the internal future that stays until it completes, so polling it on an instance that never becomes ready
+     * grows without bound.
      */
     @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
     public fun readyFuture(): CompletableFuture<Void> = dependent(readiness.ready)
@@ -488,8 +490,8 @@ public class Revokt private constructor(
      *    source's backoff after one that did, every wait between 60 s and 24 h.
      *
      * A `start()` that throws leaves the instance `CREATED`, holding nothing, and may be called again; one that throws
-     * after its loader started (only an `Error` can) leaves the store to the loader, and [close] releases it. Then `start()`
-     * publishes [state] and waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future).
+     * after its loader started (only an `Error` can) leaves the store to the loader, and [close] releases it; a `start()`
+     * before that [close] throws [IllegalStateException]. Then `start()` publishes [state] and waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future).
      * It returns nothing: the start diagnostics are on [state] (spec §4), `validate()`'s `WARNING`s then the S
      * diagnostics (`SEED_PAST_REJECT_THRESHOLD` once a seed generation is live, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`,
      * `RULE_FLIPPED_THIS_MINOR`) on `diagnostics`, and the runtime warnings (`STORE_*`, `SEED_UNREADABLE` where it does
@@ -509,6 +511,8 @@ public class Revokt private constructor(
                 RevoktLifecycle.STARTED -> return
                 RevoktLifecycle.CREATED -> Unit
             }
+            // A start() that threw after its loader started (only an Error can) left the store to that loader.
+            check(loader == null) { "start() threw after its loader started: close() it (spec §5.1)" }
             // Every step below may call consumer code (the logger, the trust store, the seed source, the engine), and
             // the lock is re-entrant: a call back into start() or close() from this thread throws instead.
             startThread = Thread.currentThread()
@@ -578,9 +582,10 @@ public class Revokt private constructor(
                     // Before the flip: a handshake that reads STARTED finds the snapshot.
                     manager?.anchors = managerIndex
                     startTaskDone = done
-                    lifecycle = RevoktLifecycle.STARTED
+                    // dataDeadline before the flip (spec §5.1 "Readiness"): a handshake that reads STARTED finds it.
                     flipped = config.timeSource.markNow()
                     readiness.flipped(flipped, executor)
+                    lifecycle = RevoktLifecycle.STARTED
                 }
             } finally {
                 // A start() that throws before its loader runs holds nothing: the store's lock released and its
@@ -751,26 +756,21 @@ public class Revokt private constructor(
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
     private fun publish() {
+        var ready = false
         try {
-            val state =
-                published.updateAndGet {
-                    val current = settings
-                    runtime.state(
-                        lifecycle,
-                        current.enforcement,
-                        current.configuration,
-                        nextSyncAtMillis,
-                        lastNowMillis,
-                        current.policy.policy,
-                    )
-                }
-            // Flow step 0's future once the snapshot the step published leaves no required dataset pending, so a
-            // handshake it wakes reads that snapshot; readyFuture()'s once the state is first ready (spec §5.1, §4).
-            readiness.published(
-                lifecycle == RevoktLifecycle.STARTED,
-                { runtime.requiredPending(settings.policy.policy) },
-                state.ready,
-            )
+            ready =
+                published
+                    .updateAndGet {
+                        val current = settings
+                        runtime.state(
+                            lifecycle,
+                            current.enforcement,
+                            current.configuration,
+                            nextSyncAtMillis,
+                            lastNowMillis,
+                            current.policy.policy,
+                        )
+                    }.ready
             // The listeners get the value the flow holds now: a later publish that raced this one stays last.
             runtime.listeners.publishState { published.value }
         } catch (e: VirtualMachineError) {
@@ -780,6 +780,18 @@ public class Revokt private constructor(
             @Suppress("TooGenericExceptionCaught") t: Throwable,
         ) {
             runtime.log(LogLevel.ERROR, "publishing the state threw", t)
+        }
+        // On its own, so neither it nor the state's publish skips the other: flow step 0's future once the published
+        // snapshot leaves no dataset pending, so a handshake it wakes reads that snapshot, and readyFuture()'s once the
+        // state is first ready (spec §5.1 "Readiness", §4).
+        try {
+            readiness.published(lifecycle == RevoktLifecycle.STARTED && !runtime.anyPending(), ready)
+        } catch (e: VirtualMachineError) {
+            throw e
+        } catch (
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            runtime.log(LogLevel.ERROR, "completing the readiness futures threw", t)
         }
     }
 

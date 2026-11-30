@@ -24,7 +24,7 @@ import kotlin.time.TimeSource
  * instance's monotonic time source, with `awaitData` [awaitDataMillis]; its waits count on [counters].
  *
  * - `dataReady`, which flow step 0 waits on: completed normally, in `STARTED`, by the first publish after a generation
- *   snapshot that leaves no required dataset `pending` was published ([published]; never before, so a handshake it
+ *   snapshot that leaves no dataset `pending` was published ([published]; never before, so a handshake it
  *   wakes reads that snapshot), by the loader at `dataDeadline` ([flipped]), and by `close()` ([closed]); never
  *   exceptionally, and never handed to a caller.
  * - [ready], behind `readyFuture()`: completed once the published state is first `ready`, or exceptionally with
@@ -37,7 +37,7 @@ internal class Readiness(
 ) {
     private val dataReady = CompletableFuture<Unit>()
 
-    /** `dataDeadline` (spec §5.1): the flip to `STARTED` plus `awaitData`; null before the flip. */
+    /** `dataDeadline` (spec §5.1): the flip to `STARTED` plus `awaitData`, written before the flip; null before it. */
     @Volatile
     private var dataDeadline: TimeMark? = null
 
@@ -59,15 +59,15 @@ internal class Readiness(
     }
 
     /**
-     * At each publish: `dataReady` completed in `STARTED` ([started]) once the published snapshot leaves no required
-     * dataset [pending], and [ready] once the published state is [isReady].
+     * At each publish: `dataReady` completed once [dataSettled] (in `STARTED`, the published snapshot leaves no dataset
+     * `pending`, whatever the policy, so a later policy whose `needsData` is true still finds it incomplete while data is
+     * pending), and [ready] once the published state is [isReady].
      */
     fun published(
-        started: Boolean,
-        pending: () -> Boolean,
+        dataSettled: Boolean,
         isReady: Boolean,
     ) {
-        if (started && !pending()) dataReady.complete(Unit)
+        if (dataSettled) dataReady.complete(Unit)
         if (isReady) ready.complete(null)
     }
 
@@ -87,7 +87,8 @@ internal class Readiness(
     @Throws(CertificateException::class)
     fun awaitData(policy: RevoktPolicy) {
         if (!needsData(policy) || dataReady.isDone) return
-        val remaining = -(dataDeadline ?: return).elapsedNow()
+        val deadline = checkNotNull(dataDeadline) { "flow step 0 in STARTED without dataDeadline" }
+        val remaining = -deadline.elapsedNow()
         if (!remaining.isPositive()) return
         val waited = timeSource.markNow()
         var timedOut = false
