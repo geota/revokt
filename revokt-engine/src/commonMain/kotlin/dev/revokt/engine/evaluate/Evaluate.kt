@@ -202,6 +202,7 @@ internal class Answered(
  * `Finding.EngineError(EXEMPTION)`. A caught `InterruptedException` sets the thread's interrupt flag again ([absorb]).
  */
 @OptIn(RevoktInternalApi::class)
+@Suppress("LongParameterList") // The evaluation's inputs, then its seams and the trust manager's path-cache hook.
 internal fun evaluate(
     input: EvaluationInput,
     engine: NamedEngine,

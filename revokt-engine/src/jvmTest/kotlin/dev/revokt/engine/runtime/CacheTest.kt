@@ -96,8 +96,8 @@ class CacheTest {
         verdictEntries: Int = 1_024,
     ) = TrustManagerCaches(pathEntries, verdictEntries, time)
 
-    /** A rig over [honest] whose decisions are counted in [decides]. */
-    private inner class Rig(
+    /** A trust manager's handshakes over [honest] and its own caches, its decisions counted in [decides]. */
+    private inner class Manager(
         engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
         fallback: PathBuilderFallback? = null,
@@ -137,7 +137,7 @@ class CacheTest {
 
     @Test
     fun `a verdict-cache hit returns the cached verdict, counts as a miss does with verdictCacheHits, emits nothing`() {
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         val first = r.handshake()
         val second = r.handshake()
         assertSame(first, second, "the cached verdict")
@@ -155,7 +155,7 @@ class CacheTest {
     @Test
     fun `Rule model ENFORCE with a revoked chain twice within the verdict-cache TTL - two rejects, one event`() {
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
-        val r = Rig(engine)
+        val r = Manager(engine)
         repeat(2) {
             // The trust manager's step 4 throws on each: the verdict is Rejected both times.
             assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(r.handshake()).rule)
@@ -169,7 +169,7 @@ class CacheTest {
 
     @Test
     fun `a verdict-cache entry expires 60 s after insertion and a hit does not extend it`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake()
         time += 30.seconds
         r.handshake()
@@ -186,7 +186,7 @@ class CacheTest {
 
     @Test
     fun `a path-cache entry expires 10 min after insertion and a hit does not extend it`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake(host = "a.test")
         time += 5.minutes
         // Another host: a verdict-cache miss, a path-cache hit on the JVM.
@@ -204,7 +204,7 @@ class CacheTest {
 
     @Test
     fun `pathEntries = 2 - a third distinct chain evicts the least recently used`() {
-        val r = Rig()
+        val r = Manager()
         val cache = caches(pathEntries = 2)
         val a = chain
         val b = certificates(h.leaf.der)
@@ -225,7 +225,7 @@ class CacheTest {
 
     @Test
     fun `verdictEntries = 1 - a second chain evicts the first`() {
-        val r = Rig()
+        val r = Manager()
         val cache = caches(verdictEntries = 1)
         r.handshake(cache = cache)
         r.handshake(certificates(h.leaf.der), cache = cache)
@@ -238,7 +238,7 @@ class CacheTest {
     fun `a generation install misses the verdict cache and hits the path cache`() {
         var answer = CrliteQueryResult.NOT_REVOKED
         val engine = StubEngine { answer }
-        val r = Rig(engine)
+        val r = Manager(engine)
         assertIs<Verdict.Accepted>(r.handshake())
         // The install activates the new data, then publishes its snapshot with generationEpoch + 1.
         answer = CrliteQueryResult.REVOKED
@@ -254,7 +254,7 @@ class CacheTest {
 
     @Test
     fun `the generation the key holds is the one the evaluation read, read once`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake()
         assertEquals(1, r.rig.generationReads, "one read per handshake, shared by the key and the evaluation")
         r.handshake()
@@ -270,7 +270,7 @@ class CacheTest {
                 .requiredDatasets(setOf(Dataset.CRLITE))
                 .rule(Rule.NO_DATA, Outcome.REJECT)
                 .build()
-        val r = Rig(policy = requiring)
+        val r = Manager(policy = requiring)
         r.rig.generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to noGeneration(pending = true)), null)
         val pending = r.handshake()
         assertIs<Verdict.Accepted>(pending, "a pending dataset allows")
@@ -284,7 +284,7 @@ class CacheTest {
 
     @Test
     fun `a policy change misses the verdict cache only`() {
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         assertIs<Verdict.Accepted>(r.handshake())
         r.policyPair = PolicyPair(RevoktPolicy.STRICT, 1)
         assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(r.handshake()).rule)
@@ -299,7 +299,7 @@ class CacheTest {
 
     @Test
     fun `a shadow-policy change misses the verdict cache only`() {
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         r.handshake()
         assertNull(events.last().shadowVerdict)
         r.shadowPair = PolicyPair(RevoktPolicy.STRICT, 1)
@@ -315,7 +315,7 @@ class CacheTest {
 
     @Test
     fun `a verdict-cache hit counts the cached shadow verdict as a miss does`() {
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         r.shadowPair = PolicyPair(RevoktPolicy.STRICT, 1)
         r.handshake()
         r.handshake()
@@ -325,7 +325,7 @@ class CacheTest {
 
     @Test
     fun `the same chain under another host misses the verdict cache and, on the JVM, hits the path cache`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake(host = "Example.COM.")
         r.handshake(host = "example.com")
         assertEquals(1, r.caches.verdictCacheHits, "host' is the key: folded and the trailing dot stripped")
@@ -338,7 +338,7 @@ class CacheTest {
 
     @Test
     fun `another anchor snapshot misses both caches`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake()
         val other = EvaluatorRig.indexed(honest.snapshot, WalkerHarness.SNAPSHOT_ID + 1)
         r.handshakes.evaluate(chain, null, other, Enforcement.ENFORCE, caches = r.caches)
@@ -350,7 +350,7 @@ class CacheTest {
 
     @Test
     fun `another chain misses both caches`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake()
         r.handshake(certificates(h.leaf.der))
         assertEquals(0, r.caches.verdictCacheHits)
@@ -360,7 +360,7 @@ class CacheTest {
 
     @Test
     fun `a path-cache hit reports cacheHit and the key's anchorSnapshotId, counts, and emits one event`() {
-        val r = Rig()
+        val r = Manager()
         r.handshake(host = "a.test")
         assertTrue("cacheHit=false, anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
         val hit = r.handshake(host = "b.test")
@@ -386,7 +386,7 @@ class CacheTest {
                         true
                     },
                 ).build()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = exempting)
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = exempting)
         r.handshake(host = "a.test")
         // A live chain of other certificate objects with the same encodings: the same chain hash.
         r.handshake(certificates(h.leaf.der, h.intermediate.der), host = "b.test")
@@ -402,7 +402,7 @@ class CacheTest {
     @Test
     fun `a path-cache hit's exemption parses only what the miss's decide parsed`() {
         val recorded = ArrayList<List<Pair<ByteArray, Boolean>>>()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(recorded))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(recorded))
         // A presented certificate the parser rejects is dropped by decide, and never parsed on the hit.
         val garbage = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01)
         val presented = certificates(h.leaf.der, garbage, h.intermediate.der)
@@ -437,7 +437,7 @@ class CacheTest {
     @Test
     fun `a path-cache hit on an anchor leaf parses only the leaf, as the miss did`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
         // Decision step 2: the leaf is an anchor by bytes, so decide never reads the other certificate.
         r.handshake(certificates(h.root.der, h.intermediate.der), host = "a.test")
         r.handshake(certificates(h.root.der, h.intermediate.der), host = "b.test")
@@ -448,7 +448,7 @@ class CacheTest {
     @Test
     fun `a path-cache hit's exemption sees each certificate's bytes as read, the read fallback's included`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
         // A JDK-accepted issuer revokt's parser rejects (STRUCTURE): it is read through the platform canon, the bytes
         // the CA signed (spec §9.2), and issues nothing here, so the walk is NO_ISSUER(PLATFORM_ONLY).
         val indefinite =
@@ -480,7 +480,7 @@ class CacheTest {
                 )
             }
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
-        val r = Rig(engine)
+        val r = Manager(engine)
         val k6 = certificates(leaf6.der, h.intermediate.der)
         val miss = r.handshake(k6, host = "a.test")
         val hit = r.handshake(k6, host = "b.test")
@@ -499,7 +499,7 @@ class CacheTest {
     @Test
     fun `a decide that throws caches nothing`() {
         var throwing = true
-        val r = Rig(throwOnDecide = { throwing })
+        val r = Manager(throwOnDecide = { throwing })
         val first = r.handshake()
         assertTrue(Rule.ENGINE_ERROR in first.rules)
         throwing = false
@@ -573,7 +573,7 @@ class CacheTest {
                 ): VerifyResult = VerifyResult.INVALID
             }
         }
-        val r = Rig(fallback = throwing, verifier = refusing)
+        val r = Manager(fallback = throwing, verifier = refusing)
         val first = r.handshake()
         assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
         r.handshake()
@@ -604,7 +604,7 @@ class CacheTest {
                 ): VerifyResult = VerifyResult.INVALID
             }
         }
-        val r = Rig(fallback = failing, verifier = refusing)
+        val r = Manager(fallback = failing, verifier = refusing)
         r.handshake(host = "a.test")
         r.handshake(host = "b.test")
         r.handshake(host = "b.test")
@@ -616,7 +616,7 @@ class CacheTest {
     @Test
     fun `an ENGINE_ERROR verdict is never cached, even where it allows, while its path is`() {
         val engine = StubEngine.always(CrliteQueryResult.ENGINE_ERROR)
-        val r = Rig(engine)
+        val r = Manager(engine)
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first, "DEFAULT allows ENGINE_ERROR")
         assertTrue(Rule.ENGINE_ERROR in first.rules)
@@ -634,7 +634,7 @@ class CacheTest {
                 .newBuilder()
                 .exempt(Rule.NO_SCTS, Exemption { error("shadow exemption threw") })
                 .build()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS))
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         r.shadowPair = PolicyPair(shadow, 1)
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first)
@@ -654,7 +654,7 @@ class CacheTest {
 
     @Test
     fun `the verdict cache does not depend on the enforcement, which the counters apply on each hit`() {
-        val r = Rig(StubEngine.always(CrliteQueryResult.REVOKED))
+        val r = Manager(StubEngine.always(CrliteQueryResult.REVOKED))
         r.handshake(enforcement = Enforcement.OBSERVE)
         r.handshake(enforcement = Enforcement.ENFORCE)
         assertEquals(1, r.caches.verdictCacheHits)
@@ -665,7 +665,7 @@ class CacheTest {
 
     @Test
     fun `without caches nothing is cached`() {
-        val r = Rig()
+        val r = Manager()
         r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE)
         r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE)
         assertEquals(2, r.decides)
@@ -693,7 +693,7 @@ class CacheTest {
 
     @Test
     fun `a generation publish with the same datasets still misses, since the key is the epoch`() {
-        val r = Rig()
+        val r = Manager()
         r.rig.generation = snapshotOf(EPOCH)
         r.handshake()
         r.rig.generation = snapshotOf(EPOCH + 1)
