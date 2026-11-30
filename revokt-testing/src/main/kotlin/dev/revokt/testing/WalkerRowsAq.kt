@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.engine.walker
+package dev.revokt.testing
 
-import dev.revokt.NoIssuerReason
-import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.walker.ExpectedWalk.Companion.found
-import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.testing.SymOids
+import dev.revokt.PathReason
+import dev.revokt.PathStatus
+import dev.revokt.RevoktTestingApi
+import dev.revokt.testing.WalkColumn.Companion.found
+import dev.revokt.testing.WalkColumn.Companion.notFound
 
 /**
  * Row (aq), proposed in #225: an issuer that is not an anchor must be a CA (basicConstraints `cA = TRUE`), as webpki
@@ -16,26 +16,27 @@ import dev.revokt.testing.SymOids
  * verified: it is explored, never verified, and its own signature OID still counts. A non-CA certificate here carries
  * a [FixtureWorld.leafKey], so [FixtureWorld.cert] writes no basicConstraints but the ones a case lists.
  */
-internal object WalkerFixturesAq {
+@RevoktTestingApi
+public object WalkerRowsAq {
     /** basicConstraints values that do not make a CA, each with what it shows. */
     private val notCa: List<Pair<String, List<ByteArray>>> =
         listOf(
             "intermediate without basicConstraints" to emptyList(),
-            "cA omitted (its DEFAULT FALSE)" to listOf(TestDer.basicConstraints(ca = false)),
-            "cA explicitly FALSE" to listOf(bc(TestDer.tlv(0x01, TestDer.bytes(0x00)))),
-            "cA 01, not DER: fails closed" to listOf(bc(TestDer.tlv(0x01, TestDer.bytes(0x01)))),
+            "cA omitted (its DEFAULT FALSE)" to listOf(DerWriter.basicConstraints(ca = false)),
+            "cA explicitly FALSE" to listOf(bc(DerWriter.tlv(0x01, DerWriter.bytes(0x00)))),
+            "cA 01, not DER: fails closed" to listOf(bc(DerWriter.tlv(0x01, DerWriter.bytes(0x01)))),
             "two basicConstraints with cA TRUE: fails closed" to
-                List(2) { TestDer.basicConstraints(ca = true) },
+                List(2) { DerWriter.basicConstraints(ca = true) },
         )
 
     private fun bc(content: ByteArray): ByteArray =
-        TestDer.extension("2.5.29.19", TestDer.seq(content), critical = true)
+        DerWriter.extension("2.5.29.19", DerWriter.seq(content), critical = true)
 
-    fun aq(): List<WalkerFixture> =
+    public fun aq(): List<RecordedFixture> =
         intermediates() + signedByEndEntity() + attacker() + belowLeaf() + anchorWithoutBasicConstraints()
 
     /** leaf → I → R with I not a CA: `ALL_CANDIDATES_INVALID`, no verification. */
-    private fun intermediates(): List<WalkerFixture> =
+    private fun intermediates(): List<RecordedFixture> =
         notCa.map { (variant, extensions) ->
             val w = FixtureWorld()
             val root = w.root("R", "Root")
@@ -54,7 +55,7 @@ internal object WalkerFixturesAq {
                 variant,
                 listOf(leaf, i),
                 listOf(root),
-                notFound(NoIssuerReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1),
+                notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1),
             )
         }
 
@@ -63,7 +64,7 @@ internal object WalkerFixturesAq {
      * own end-entity certificate F under the real root. C verifies the leaf; F is a dead end below it, and no candidate
      * of the leaf. C2 is C with an issuer name F's subject does not match, so F is no candidate at all.
      */
-    private fun signedByEndEntity(): List<WalkerFixture> {
+    private fun signedByEndEntity(): List<RecordedFixture> {
         val honest = Honest()
         val w = honest.w
         val f = w.cert("F", w.name("attacker.example"), honest.root.subject, w.leafKey(), signer = honest.root.key)
@@ -83,7 +84,7 @@ internal object WalkerFixturesAq {
                 presented = listOf(honest.leaf, ca, f),
                 // L/C, then C/F refused by the CA check; C2 has no candidate.
                 walk =
-                    notFound(NoIssuerReason.UNANCHORED).copy(
+                    notFound(PathReason.UNANCHORED).copy(
                         verifications = 1,
                         candidatesExplored = if (ca === c) 2 else 1,
                     ),
@@ -98,7 +99,7 @@ internal object WalkerFixturesAq {
      * walk is `Found` through I alone; without it, `ALL_CANDIDATES_INVALID`. A probe-listed own signature OID on E is
      * still recorded (pkix checks the signature algorithm before basicConstraints).
      */
-    private fun attacker(): List<WalkerFixture> {
+    private fun attacker(): List<RecordedFixture> {
         val honest = Honest()
         val e = honest.endEntity("E")
         val unsupported = honest.endEntity("E2", SymOids.UNSUPPORTED_SIGNATURE)
@@ -115,18 +116,20 @@ internal object WalkerFixturesAq {
                 "end-entity certificate under the real root, intermediate omitted",
                 presented = listOf(honest.leaf, e),
                 walk =
-                    notFound(NoIssuerReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1),
+                    notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1),
             ),
             honest.fixture(
                 "aq",
                 "end-entity certificate with a probe-listed own signature OID",
                 presented = listOf(honest.leaf, unsupported),
                 walk =
-                    notFound(NoIssuerReason.ALL_CANDIDATES_INVALID).copy(
+                    notFound(PathReason.ALL_CANDIDATES_INVALID).copy(
                         unsupportedOids = setOf(SymOids.UNSUPPORTED_SIGNATURE),
                         verifications = 0,
                         candidatesExplored = 1,
                     ),
+                // Step 6 labels a walk without a path that met a probe-listed OID.
+                reason = PathReason.UNSUPPORTED_ALGORITHM,
             ),
         )
     }
@@ -144,7 +147,7 @@ internal object WalkerFixturesAq {
      * leaf → I1 → I2 → R with I2 not a CA: I1 verifies the leaf and I2 is a dead end at I1, so the walk is
      * `UNANCHORED` after one verification.
      */
-    private fun belowLeaf(): List<WalkerFixture> {
+    private fun belowLeaf(): List<RecordedFixture> {
         val w = FixtureWorld()
         val root = w.root("R", "Root")
         val i2 = w.cert("I2", w.name("Intermediate 2"), root.subject, w.leafKey(), signer = root.key)
@@ -156,13 +159,13 @@ internal object WalkerFixturesAq {
                 "non-CA certificate below the leaf's issuer",
                 listOf(leaf, i1, i2),
                 listOf(root),
-                notFound(NoIssuerReason.UNANCHORED).copy(verifications = 1, candidatesExplored = 2),
+                notFound(PathReason.UNANCHORED).copy(verifications = 1, candidatesExplored = 2),
             ),
         )
     }
 
     /** An anchor is never checked, as webpki's `TrustAnchor` has no extensions: a v3 root without them terminates. */
-    private fun anchorWithoutBasicConstraints(): List<WalkerFixture> {
+    private fun anchorWithoutBasicConstraints(): List<RecordedFixture> {
         val w = FixtureWorld()
         val name = w.name("Root")
         val key = w.leafKey()

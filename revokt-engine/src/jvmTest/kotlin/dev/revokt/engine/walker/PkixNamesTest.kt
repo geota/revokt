@@ -16,9 +16,6 @@ import dev.revokt.engine.parse.Span
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.PRINTABLE_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.TELETEX_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.UTF8_STRING
 import dev.revokt.engine.walker.WalkerFixturesAs.dns
 import dev.revokt.engine.walker.WalkerFixturesAs.nameConstraints
 import dev.revokt.engine.walker.WalkerFixturesAs.san
@@ -26,6 +23,11 @@ import dev.revokt.engine.walker.WalkerFixturesAsPkix.dirName
 import dev.revokt.engine.walker.WalkerFixturesAsPkix.email
 import dev.revokt.engine.walker.WalkerFixturesAsPkix.name
 import dev.revokt.engine.walker.WalkerFixturesAsPkix.rdn
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
+import dev.revokt.testing.FixtureWorld.Companion.TELETEX_STRING
+import dev.revokt.testing.FixtureWorld.Companion.UTF8_STRING
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

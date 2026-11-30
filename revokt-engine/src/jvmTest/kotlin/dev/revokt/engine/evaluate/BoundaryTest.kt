@@ -15,9 +15,10 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

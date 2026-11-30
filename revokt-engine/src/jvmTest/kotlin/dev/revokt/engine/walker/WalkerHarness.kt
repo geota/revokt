@@ -17,7 +17,9 @@ import dev.revokt.TerminalKind
 import dev.revokt.VerifyResult
 import dev.revokt.WalkStats
 import dev.revokt.testing.CertId
+import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.KeyId
+import dev.revokt.testing.RecordedFixture
 import dev.revokt.testing.SymOids
 import dev.revokt.testing.SymVerifier
 import okio.ByteString
@@ -31,7 +33,8 @@ import kotlin.test.fail
  * preload | verifier.unsupported | expected Walk | …`. The verifier is the §9.1 [SymVerifier] over [ok];
  * [unsupported] is both its startup probe and the probe the walk reads. [variant] names one of a row's cases (an order,
  * a count). [preload] is M2's column (spec §7.4), empty in every 0.2 row. The other columns (path status,
- * `Finding.Path` fields, verdict) are added by #136 and #140.
+ * `Finding.Path` fields, verdict) are added by #136 and #140. [recorded] is the revokt-testing row it was read from
+ * by [fromRecorded], if any.
  */
 internal class WalkerFixture(
     val id: String,
@@ -42,6 +45,7 @@ internal class WalkerFixture(
     val walk: ExpectedWalk,
     val unsupported: Set<String> = SymOids.UNSUPPORTED,
     val label: (ByteString) -> String = { it.hex().take(8) },
+    val recorded: RecordedFixture? = null,
 ) {
     val preload: List<ByteArray> get() = emptyList()
 

@@ -18,10 +18,13 @@ import dev.revokt.Verdict
 import dev.revokt.and
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.bytesHash
+import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
+import dev.revokt.engine.walker.keyHash
 import dev.revokt.or
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

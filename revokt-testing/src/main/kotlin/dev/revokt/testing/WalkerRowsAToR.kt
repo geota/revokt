@@ -1,34 +1,28 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.engine.walker
+package dev.revokt.testing
 
-import dev.revokt.NoIssuerReason
-import dev.revokt.RevoktLimits
-import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.walker.ExpectedWalk.Companion.budget
-import dev.revokt.engine.walker.ExpectedWalk.Companion.found
-import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.PRINTABLE_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.TELETEX_STRING
-import dev.revokt.testing.ChainGenerator
-import dev.revokt.testing.CrossCertToNonAnchor
-import dev.revokt.testing.SymOids
-import dev.revokt.testing.World
-import okio.ByteString.Companion.decodeHex
+import dev.revokt.PathReason
+import dev.revokt.RevoktTestingApi
+import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
+import dev.revokt.testing.WalkColumn.Companion.budget
+import dev.revokt.testing.WalkColumn.Companion.found
+import dev.revokt.testing.WalkColumn.Companion.notFound
 
 /**
  * The §9 walker fixture table, rows (a) to (r), with their expected Walk column (spec §9 "Walker fixtures", §5.1); rows
- * (s1) to (aj) are [WalkerFixturesS1ToAj]. Each function is one row id; a row with several cases (orders, counts)
- * returns one [WalkerFixture] per case. Counts the spec states are asserted as stated; the other counts are derived by
+ * (s1) to (aj) are [WalkerRowsS1ToAj]. Each function is one row id; a row with several cases (orders, counts)
+ * returns one [RecordedFixture] per case. Counts the spec states are asserted as stated; the other counts are derived by
  * hand from §5.1's pseudocode and written next to the row. (j) and (j2) need the JCA verifier (#140).
  */
-internal object WalkerFixturesAToR {
+@RevoktTestingApi
+public object WalkerRowsAToR {
     /** A private-arc signature OID no fixture verifies under: only an outer `signatureAlgorithm` carries it. */
     private const val OTHER_SIGNATURE = "1.3.6.1.4.1.99999.91.3"
 
     /** (a) A fake issuer under a random key: one `INVALID` exploration, then the honest path. */
-    fun a(): List<WalkerFixture> =
+    public fun a(): List<RecordedFixture> =
         with(Honest()) {
             val fake = w.cert("F", intermediate.subject, w.name("Attacker"))
             listOf(
@@ -46,7 +40,7 @@ internal object WalkerFixturesAToR {
      * (b) An ECDSA-recovered second key: F verifies the leaf but nothing certifies it, so its subtree is a dead end
      * (it has no candidate: I is not related to it).
      */
-    fun b(): List<WalkerFixture> =
+    public fun b(): List<RecordedFixture> =
         with(Honest()) {
             val recovered = w.cert("F", intermediate.subject, w.name("Attacker"))
             w.verifies(leaf, recovered.key)
@@ -64,7 +58,7 @@ internal object WalkerFixturesAToR {
      * (c) An RSA duplicate-signature key, modelled as one more `ok` link (spec §9.1), in a certificate claiming the
      * root as its issuer: the root's key does not verify it.
      */
-    fun c(): List<WalkerFixture> =
+    public fun c(): List<RecordedFixture> =
         with(Honest()) {
             val duplicate = w.cert("D", intermediate.subject, root.subject)
             w.verifies(leaf, duplicate.key)
@@ -82,7 +76,7 @@ internal object WalkerFixturesAToR {
      * (d) A recovered-key fake signed by the real anchor under an unsupported signature OID of its own: the link to the
      * anchor is `UNSUPPORTED`, never trusted, and the fake's own OID counts against that related anchor.
      */
-    fun d(): List<WalkerFixture> =
+    public fun d(): List<RecordedFixture> =
         with(Honest()) {
             val fake =
                 w.cert(
@@ -109,7 +103,7 @@ internal object WalkerFixturesAToR {
         }
 
     /** (e) 8, 16 and 63 distinct-key related junk ahead of the real intermediate: one exploration each. */
-    fun e(): List<WalkerFixture> =
+    public fun e(): List<RecordedFixture> =
         listOf(8, 16, 63).map { n ->
             with(Honest()) {
                 fixture(
@@ -126,7 +120,7 @@ internal object WalkerFixturesAToR {
      * (f) A cross-signed chain with both roots in the snapshot: I under R1, and R1 cross-signed by R2. M1 reports the
      * first path only; the cross-certificate sorts after the store anchor at I and is never reached.
      */
-    fun f(): List<WalkerFixture> {
+    public fun f(): List<RecordedFixture> {
         val w = FixtureWorld()
         val r1 = w.root("R1", "Root 1")
         val r2 = w.root("R2", "Root 2")
@@ -145,21 +139,21 @@ internal object WalkerFixturesAToR {
     }
 
     /** (g) The intermediate omitted: no related candidate at the leaf, with and without the root presented. */
-    fun g(): List<WalkerFixture> =
+    public fun g(): List<RecordedFixture> =
         with(Honest()) {
             listOf(
                 fixture(
                     "g",
                     "leaf only",
                     presented = listOf(leaf),
-                    walk = notFound(NoIssuerReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
+                    walk = notFound(PathReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
                 ),
                 fixture(
                     "g",
                     "root presented",
                     presented = listOf(leaf, root),
                     // The root is not related to the leaf, so it is no candidate.
-                    walk = notFound(NoIssuerReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
+                    walk = notFound(PathReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
                 ),
             )
         }
@@ -168,7 +162,7 @@ internal object WalkerFixturesAToR {
      * (h) A self-signed non-anchor S and an A↔B loop, each entered through a key that verifies the leaf: both are dead
      * ends, and the walk terminates.
      */
-    fun h(): List<WalkerFixture> =
+    public fun h(): List<RecordedFixture> =
         with(Honest()) {
             val self = w.cert("S", intermediate.subject, intermediate.subject).also { w.verifies(it, it.key) }
             w.verifies(leaf, self.key)
@@ -192,18 +186,18 @@ internal object WalkerFixturesAToR {
      * junk, L/I and I/R are the last two explorations and the walk is `Found`; one more junk certificate and I/R would
      * be the 257th, so the walk is `Budget`, with no path.
      */
-    fun i(): List<WalkerFixture> =
-        listOf(RevoktLimits.MAX_EXPLORED - 2, RevoktLimits.MAX_EXPLORED - 1).map { n ->
+    public fun i(): List<RecordedFixture> =
+        listOf(FixtureLimits.MAX_EXPLORED - 2, FixtureLimits.MAX_EXPLORED - 1).map { n ->
             with(Honest()) {
                 fixture(
                     "i",
                     "$n junk",
                     presented = listOf(leaf) + junk(n) + intermediate,
                     walk =
-                        if (n == RevoktLimits.MAX_EXPLORED - 2) {
+                        if (n == FixtureLimits.MAX_EXPLORED - 2) {
                             found(path).copy(verifications = n + 2, candidatesExplored = n + 2)
                         } else {
-                            budget().copy(verifications = n + 1, candidatesExplored = RevoktLimits.MAX_EXPLORED)
+                            budget().copy(verifications = n + 1, candidatesExplored = FixtureLimits.MAX_EXPLORED)
                         },
                 )
             }
@@ -213,7 +207,7 @@ internal object WalkerFixturesAToR {
      * (k) A same-key decoy with a garbage signature first, its issuer name the root's: the store anchor is tried under
      * the decoy's signature, then the leaf reaches I by a memo hit (the decoy has I's key).
      */
-    fun k(): List<WalkerFixture> =
+    public fun k(): List<RecordedFixture> =
         with(Honest()) {
             val decoy = w.cert("D", intermediate.subject, root.subject, intermediate.key)
             listOf(
@@ -231,10 +225,10 @@ internal object WalkerFixturesAToR {
      * L/D, L/I and I/R. The second case adds an EC anchor with the root's name that sorts before the RSA root by
      * bytes hash: the RSA store candidate is still tried first at I (key-family order), so the count is unchanged.
      */
-    fun k2(): List<WalkerFixture> =
+    public fun k2(): List<RecordedFixture> =
         listOf(false, true).map { ecAnchor ->
             with(Honest(rsa = true)) {
-                val decoy = w.cert("D", intermediate.subject, root.subject, w.key(WalkerCerts.EC_KEY, WalkerCerts.P256))
+                val decoy = w.cert("D", intermediate.subject, root.subject, w.key(FixtureOids.EC_KEY, FixtureOids.P256))
                 val snapshot = if (ecAnchor) listOf(root, ecRootBefore(w, root)) else listOf(root)
                 fixture(
                     "k2",
@@ -252,9 +246,9 @@ internal object WalkerFixturesAToR {
         root: FixtureCert,
     ): FixtureCert {
         while (true) {
-            val key = w.key(WalkerCerts.EC_KEY, WalkerCerts.P256)
-            val ec = w.cert("R-EC", root.subject, root.subject, key, signer = key, sigOid = WalkerCerts.ECDSA_SHA256)
-            if (ec.bytesHash < root.bytesHash) return ec
+            val key = w.key(FixtureOids.EC_KEY, FixtureOids.P256)
+            val ec = w.cert("R-EC", root.subject, root.subject, key, signer = key, sigOid = FixtureOids.ECDSA_SHA256)
+            if (ec.bytesHashHex < root.bytesHashHex) return ec
         }
     }
 
@@ -263,7 +257,7 @@ internal object WalkerFixturesAToR {
      * first with T last: X verifies the leaf, T verifies X, and T, self-issued, has no candidate but itself; I is then a
      * memo hit.
      */
-    fun l(): List<WalkerFixture> =
+    public fun l(): List<RecordedFixture> =
         with(Honest()) {
             val retired = w.root("T", "Retired root")
             val cross = w.cert("X", intermediate.subject, retired.subject, intermediate.key, signer = retired.key)
@@ -278,7 +272,7 @@ internal object WalkerFixturesAToR {
         }
 
     /** (m) A sound path, then 62 related junk: the walk stops at the first path, so no junk is explored. */
-    fun m(): List<WalkerFixture> =
+    public fun m(): List<RecordedFixture> =
         with(Honest()) {
             listOf(
                 fixture(
@@ -293,7 +287,7 @@ internal object WalkerFixturesAToR {
      * (n) An unsupported link on a dead branch, and a supported path found: B verifies the leaf, B's own signature OID
      * is unsupported against its related candidate E, and the walk is `Found` with that OID recorded.
      */
-    fun n(): List<WalkerFixture> =
+    public fun n(): List<RecordedFixture> =
         with(Honest()) {
             val dead = w.name("Dead")
             val branch = w.cert("B", intermediate.subject, dead, sigOid = SymOids.UNSUPPORTED_SIGNATURE)
@@ -318,7 +312,7 @@ internal object WalkerFixturesAToR {
      * (o) A second certified key that verifies the leaf, under an unconstrained attacker CA S below the real root (§10
      * residual 15): the first sound path decides, so the presented order picks the one leaf key, as in Firefox.
      */
-    fun o(): List<WalkerFixture> =
+    public fun o(): List<RecordedFixture> =
         with(Honest()) {
             val sub = subCa()
             listOf(
@@ -341,7 +335,7 @@ internal object WalkerFixturesAToR {
      * (p) PrintableString/UTF8String issuer-name mismatches at both links: the raw names differ, the platform's
      * canonical forms match, so I (presented) and R (the store's canonical group) are related.
      */
-    fun p(): List<WalkerFixture> {
+    public fun p(): List<RecordedFixture> {
         val w = FixtureWorld()
         val h =
             Honest(
@@ -359,7 +353,7 @@ internal object WalkerFixturesAToR {
     }
 
     /** (q) A depth-9 bridge, the intermediates presented in order and reversed. */
-    fun q(): List<WalkerFixture> =
+    public fun q(): List<RecordedFixture> =
         listOf(false, true).map { reversed ->
             with(Deep(9)) {
                 w.fixture(
@@ -376,10 +370,10 @@ internal object WalkerFixturesAToR {
      * (r) A TBS/outer signature OID mismatch on the leaf, and a NULL-vs-absent pair: both walk to `Found`. The
      * `AlgorithmIdMismatch` finding is decide's (#124, from `Cert.algorithmIdMismatch`), so the Walk carries none.
      */
-    fun r(): List<WalkerFixture> =
+    public fun r(): List<RecordedFixture> =
         listOf(
-            "OID mismatch" to TestDer.seq(TestDer.oid(OTHER_SIGNATURE)),
-            "NULL vs absent" to TestDer.seq(TestDer.oid(SymOids.SIGNATURE), TestDer.bytes(0x05, 0x00)),
+            "OID mismatch" to DerWriter.seq(DerWriter.oid(OTHER_SIGNATURE)),
+            "NULL vs absent" to DerWriter.seq(DerWriter.oid(SymOids.SIGNATURE), DerWriter.bytes(0x05, 0x00)),
         ).map { (variant, outer) ->
             val w = FixtureWorld()
             val root = w.root("R", "Root")

@@ -13,6 +13,8 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

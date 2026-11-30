@@ -13,11 +13,13 @@ import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.FixtureCert
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.WalkerCerts
+import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
+import dev.revokt.engine.walker.keyHash
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

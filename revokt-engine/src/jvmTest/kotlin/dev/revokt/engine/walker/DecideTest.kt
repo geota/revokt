@@ -18,6 +18,8 @@ import dev.revokt.VerifyResult
 import dev.revokt.WalkStats
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import kotlin.test.Test
 import kotlin.test.assertContentEquals

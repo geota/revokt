@@ -13,11 +13,13 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.TELETEX_STRING
 import dev.revokt.engine.walker.Want.Companion.budget
 import dev.revokt.engine.walker.Want.Companion.fallbackLimit
 import dev.revokt.engine.walker.Want.Companion.found
 import dev.revokt.engine.walker.Want.Companion.noIssuer
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.FixtureWorld.Companion.TELETEX_STRING
+import dev.revokt.testing.Honest
 
 /**
  * The §9 walker fixtures' decision columns, rows (a) to (aj) less (j) and (j2) ([WalkerFixturesJ]), over the rows of

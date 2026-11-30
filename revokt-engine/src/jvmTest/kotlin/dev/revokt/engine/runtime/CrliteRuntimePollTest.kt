@@ -29,9 +29,9 @@ import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.UpdateFixtures
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
-import dev.revokt.engine.walker.FixtureCert
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.Honest
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
 import kotlin.random.Random
