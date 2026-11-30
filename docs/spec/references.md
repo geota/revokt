@@ -191,6 +191,16 @@ Appendix A of the spec: what was verified against live sources and reference cod
       `INVALID` with one bit flipped. A SHA-1 PSS signature is `UNSUPPORTED` over Conscrypt and `INVALID` over the
       JDK's providers, which verify it themselves.
     - **Not probed:** the platform Conscrypt on Android, whose version is the device's.
+  - **bcprov-jdk18on 1.87** under `BcSignatureVerifier` (`revokt-bc`; a provider instance of its own, never installed),
+    on JDK 17, 21, 25 and 27: `unsupportedOids()` is exactly `1.2.840.113549.1.1.15` and `.16`, since BC registers
+    SHA-512/224 and SHA-512/256 with RSA only as `SHA512(224)WITHRSA` and `SHA512(256)WITHRSA`; the brainpool curves,
+    ML-DSA-44/65/87, the 12 SLH-DSA sets and the 18 composites `1.3.6.1.5.5.7.6.37`–`.54` are supported, each `VERIFIED`
+    for a BC-made key and signature and `INVALID` with one bit flipped (`BcSignatureVerifierTest`). BC's composite
+    `KeyPairGenerator` finds its components by the provider name `BC`, so making a composite key needs BC installed;
+    verifying one does not (`BcChainTest`). The brainpool curves pass the probe because its test key is built through
+    the installed providers, whose SunEC `AlgorithmParameters` and `KeyFactory` still know them on those JDKs (SunEC's
+    `Signature` does not); a JDK that dropped them there would make them `UNSUPPORTED` under BC (`BcEcdsaRangeTest`).
+    **Unverified:** whether BC's composite encodings match draft -19.
   - **PSS salt on the JDK** (revision 51, a scratch `jvmTest` at `5d419cc` on 21.0.13, 2048-bit key, SHA-256 and MGF1
     with SHA-256): `RSASSA-PSS` throws `InvalidAlgorithmParameterException` for salts of 2,048 and 2,049 bytes, and
     `ArithmeticException` from 2,147,483,614 up to `Int.MAX_VALUE`. The verifier gives `INVALID` for each.
