@@ -115,7 +115,7 @@ internal class CrliteRuntimeTest : SeedFixture() {
     }
 
     @Test
-    fun `a seed for another channel throws SEED_CHANNEL_MISMATCH in every configuration`() {
+    fun `data-path (f) a seed for another channel throws SEED_CHANNEL_MISMATCH in every configuration`() {
         for (sole in listOf(true, false)) {
             val seed = Seed().apply { header = header + ("channel" to "DEFAULT") }
             val runtime = runtime(source(seed))

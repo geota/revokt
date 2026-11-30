@@ -59,7 +59,7 @@ internal class CrliteHealTest : CrliteSyncFixture() {
         )
 
     @Test
-    fun `a heal flip keeps what the damaged pointer named, and the next install over a valid pointer prunes it`() {
+    fun `data-path (e) a heal flip keeps what the damaged pointer named, the next install over a valid one prunes`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         val g1 = checkNotNull(liveName())

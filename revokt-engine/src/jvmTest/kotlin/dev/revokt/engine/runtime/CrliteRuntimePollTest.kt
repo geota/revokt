@@ -368,7 +368,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
     }
 
     @Test
-    fun `a store read that throws at start, then reads, resolves at the next sync, which loads and polls`() {
+    fun `data-path (e) a store read that throws at start, then reads, resolves at the next sync, which loads, polls`() {
         // #287's comment item 1, the test it asks for.
         installedAt(ts)
         reset(keepStore = true)
@@ -408,7 +408,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
     }
 
     @Test
-    fun `a restart under a persisted backoff after a seed installed opens the STALE gate on SKIPPED BACKOFF`() {
+    fun `data-path (e) a restart under a persisted backoff after a seed install opens the STALE gate on BACKOFF`() {
         // #287's comment item 2, decided as §8 states (B10): a backoffed first sync is a completed attempt.
         store.writeUpdater(
             UpdaterRecord(sources = mapOf(source.sourceId to SourceRecord(backoffUntilMillis = ts + day))),

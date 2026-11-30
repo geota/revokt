@@ -98,7 +98,7 @@ class JvmStorageTest {
     private fun recording(dir: Path) = Recording(dir, SystemFsync(StoragePlatform.of(dir.fileSystem)))
 
     @Test
-    fun `a write forces its temp file, renames it into place, then fsyncs the key's directory, new key or not`() =
+    fun `data-path (e) a write forces its temp file, renames it into place, then fsyncs the key's directory, always`() =
         withDir { dir ->
             val store = DirectoryStorage(dir.resolve("s"))
             store.write("a/x", byteArrayOf(0))
@@ -125,7 +125,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `every directory a write creates is created rwx------ and its parent fsynced, one at a time`() =
+    fun `data-path (e) every directory a write creates is created rwx------ and its parent fsynced, one at a time`() =
         withDir { dir ->
             val fsync = recording(dir)
             val store = DirectoryStorage(dir.resolve("s"), fsync = fsync)
@@ -155,7 +155,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `lock creates the root and fsyncs its parent, then fsyncs every directory under the root after the sweep`() =
+    fun `data-path (e) lock creates the root, fsyncs its parent, then every directory under it after the sweep`() =
         withDir { dir ->
             val plain = DirectoryStorage(dir.resolve("s"))
             plain.write("crlite/compat/blobs/b", byteArrayOf(1))
@@ -226,7 +226,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `the open sweeps every temp file the walk meets after leaving a nested root, and none inside one`() =
+    fun `data-path (e) the open sweeps every temp file the walk meets after leaving a nested root, none inside one`() =
         withDir { dir ->
             // G5: a walk that never pops its nested-root stack skips the sweep of everything after the first nested
             // root it leaves. The nested roots sort before the siblings and are created after them, so a name-ordered
@@ -260,7 +260,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `names lists only keys, never the lock, temp files, other entries or links`() =
+    fun `data-path (e) names lists only keys, never the lock, temp files, other entries or links`() =
         withDir { dir ->
             val store = DirectoryStorage(dir.resolve("s"))
             store.write("a/k", byteArrayOf(1))
@@ -311,7 +311,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `a key file that is a symbolic link is not a key - never listed, never followed, every access throws`() =
+    fun `data-path (e) a key file that is a symbolic link is no key - never listed or followed, every access throws`() =
         withDir { dir ->
             val outside = Files.write(dir.resolve("outside"), byteArrayOf(7))
             val store = DirectoryStorage(dir.resolve("s"))
@@ -334,7 +334,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `a directory segment that is a symbolic link is not followed - its keys are not keys`() =
+    fun `data-path (e) a directory segment that is a symbolic link is not followed - its keys are not keys`() =
         withDir { dir ->
             val outside = Files.createDirectory(dir.resolve("outside"))
             Files.write(outside.resolve("b"), byteArrayOf(7))
@@ -358,7 +358,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `a lock file that is a symbolic link is unreadable and is not followed`() =
+    fun `data-path (e) a lock file that is a symbolic link is unreadable and is not followed`() =
         withDir { dir ->
             val outside = Files.write(dir.resolve("outside"), byteArrayOf(7))
             Files.createDirectory(dir.resolve("s"))
@@ -376,7 +376,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `ownership is checked before the lock file is opened`() =
+    fun `data-path (e) ownership is checked before the lock file is opened`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX permissions")
             val root = Files.createDirectory(dir.resolve("s"))
@@ -402,7 +402,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `a failed file fsync fails the write with the key as it was, a failed directory fsync after the rename`() =
+    fun `data-path (e) a failed file fsync fails the write, key as it was, a directory fsync after the rename`() =
         withDir { dir ->
             val fsync = recording(dir)
             val store = DirectoryStorage(dir.resolve("s"), fsync = fsync)
@@ -442,7 +442,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `ownership on POSIX - group-writable only under OWNER_OR_GROUP, never other-writable, never chmod`() =
+    fun `data-path (e) ownership on POSIX - group-writable only under OWNER_OR_GROUP, never other-writable or chmod`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX permissions")
             val root = Files.createDirectory(dir.resolve("s"))
@@ -483,7 +483,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `ownership on POSIX - a root with the wrong mode never gets a probe written`() =
+    fun `data-path (e) ownership on POSIX - a root with the wrong mode never gets a probe written`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX permissions")
             val root = Files.createDirectory(dir.resolve("s"))
@@ -498,7 +498,7 @@ class JvmStorageTest {
         }
 
     @Test
-    fun `ownership on POSIX - a root owned by another uid than a probe file's is unreadable, and the probe goes`() =
+    fun `data-path (e) ownership on POSIX - a root of another uid than a probe file's is unreadable, probe gone`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX permissions")
             val root = dir.resolve("s")

@@ -203,7 +203,7 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `an index over 1 MiB fails before the generation file is written, and one of exactly 1 MiB installs`() {
+    fun `data-path (e) an index over 1 MiB fails before the generation file is written, exactly 1 MiB installs`() {
         val p = pending()
         val over =
             PendingGeneration(p.file, p.placed, p.index + ByteArray(C2spIndex.MAX_BYTES + 1 - p.index.size), p.format)
@@ -220,7 +220,7 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `a generation file over maxJsonBytes plus 64 KiB is STORE_FAILED before it is written, with a warning`() {
+    fun `data-path (e) a generation file over maxJsonBytes plus 64 KiB is STORE_FAILED before it is written, warned`() {
         val small = StoreLayout(storage, Dataset.CRLITE, CrliteChannel.COMPAT, maxJsonBytes = 1)
         val records = listOf(fullRecord, deltaRecord)
         val json =
@@ -357,7 +357,7 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `a pointed previous that does not read counts a store failure even beside a qualifying live (#249)`() {
+    fun `data-path (e) a pointed previous that does not read counts a store failure beside a qualifying live (#249)`() {
         val g1 = installed(install(pending()))
         val g2 = installed(install(pending(TS + 1)))
         storage.inner.delete(store.generationKey(g1.name))
@@ -379,7 +379,7 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `a pointed generation whose blob is damaged passes steps 1 and 2 but is no previous, counted`() {
+    fun `data-path (e) a pointed generation whose blob is damaged passes steps 1 and 2 but is no previous, counted`() {
         // g1 has its own full, so the next install does not rewrite g1's blob.
         val other = UpdateFixtures.v4(listOf(log(1) to (1_000L to 2_000L)))
         val records = listOf(FilterRecord("f1", "compat", false, 1, "full-1.filter"))
@@ -414,7 +414,7 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `beside a malformed pointer the flip heals it, counted once, with only the served generation as previous`() {
+    fun `data-path (e) beside a malformed pointer the flip heals it, counted once, only the served one as previous`() {
         val g1 = installed(install(pending()))
         storage.inner.write("crlite/compat/current", "{".encodeToByteArray())
         val r = installed(install(pending(TS + 1)))

@@ -51,7 +51,7 @@ class JvmStorageLockTest {
     }
 
     @Test
-    fun `a second lock in this JVM waits its bound and is locked, then succeeds once the first is closed`() =
+    fun `data-path (e) a second lock in this JVM waits its bound and is locked, then succeeds once the first closes`() =
         withDir { dir ->
             val first = DirectoryStorage(dir.resolve("s")).lock()
             val second = DirectoryStorage(dir.resolve("s/../s"))
@@ -92,7 +92,7 @@ class JvmStorageLockTest {
     }
 
     @Test
-    fun `a lock held through another link to the same lock file is locked`() =
+    fun `data-path (e) a lock held through another link to the same lock file is locked`() =
         withDir { dir ->
             DirectoryStorage(dir.resolve("a")).lock().close()
             Files.createDirectory(dir.resolve("b"))
@@ -118,7 +118,7 @@ class JvmStorageLockTest {
         }
 
     @Test
-    fun `a lock released during the wait is taken within one poll`() =
+    fun `data-path (e) a lock released during the wait is taken within one poll`() =
         withDir { dir ->
             val held = DirectoryStorage(dir.resolve("s")).lock()
             val releaser =
@@ -168,7 +168,7 @@ class JvmStorageLockTest {
         }
 
     @Test
-    fun `a FIFO at the lock file is unreadable within the bound, never a hang`() =
+    fun `data-path (e) a FIFO at the lock file is unreadable within the bound, never a hang`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX FIFOs")
             Files.createDirectory(dir.resolve("s"))
@@ -203,7 +203,7 @@ class JvmStorageLockTest {
         }
 
     @Test
-    fun `every directory under the root is checked at open - other-writable, group-writable under STRICT, owner`() =
+    fun `data-path (e) every directory under the root is checked at open - other, group under STRICT, owner`() =
         withDir { dir ->
             Assumptions.assumeTrue(posix, "POSIX permissions")
             val root = dir.resolve("s")
@@ -247,7 +247,7 @@ class JvmStorageLockTest {
         }
 
     @Test
-    fun `another process's lock is held until it exits, and a killed holder leaves no stale lock`() =
+    fun `data-path (e) another process's lock is held until it exits, and a killed holder leaves no stale lock`() =
         withDir { dir ->
             val root = dir.resolve("s")
             for (kill in listOf(false, true)) {
