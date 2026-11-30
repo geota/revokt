@@ -13,6 +13,7 @@ dependencies {
         api(project(":revokt-jsse"))
         api(project(":revokt-okhttp"))
         api(project(":revokt-testing"))
+        api(project(":revokt-bc"))
         api(project(":revokt-clubcard"))
         api("dev.revokt:revokt-clubcard-jvm:${project.version}")
     }

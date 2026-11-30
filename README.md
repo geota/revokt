@@ -187,6 +187,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | `revokt-ktor-*` | JVM | One binding per Ktor engine | 0.3 |
 | `revokt-android`, `revokt-android-work` | Android | Platform trust, storage, lifecycle and WorkManager sync | 0.3 |
 | `revokt-testing` | JVM | `FakeRevokt`, fixtures and the chain generator | 0.3 |
+| `revokt-bc` | JVM | Optional: a BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves | 0.3 |
 
 ## Platform support
 

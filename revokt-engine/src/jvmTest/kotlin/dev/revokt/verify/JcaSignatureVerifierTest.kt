@@ -290,6 +290,8 @@ class JcaSignatureVerifierTest {
                 algId(EC_KEY),
                 algId(EC_KEY, NULL),
                 algId(EC_KEY, TestDer.oid(SECP256K1)),
+                // P-256 itself, written as explicit ECParameters (RFC 3279 §2.3.5) rather than its named-curve OID.
+                algId(EC_KEY, explicitParameters(ec.public as java.security.interfaces.ECPublicKey)),
             )
         for (gap in gaps) {
             assertEquals(
@@ -300,6 +302,34 @@ class JcaSignatureVerifierTest {
         assertEquals(
             VERIFIED,
             verifier.verify(algId(ECDSA_SHA256), spki(algId(EC_KEY, TestDer.oid(P256)), bits), MESSAGE, signature),
+        )
+    }
+
+    /** [key]'s curve as explicit `ECParameters` (RFC 3279 §2.3.5): version 1, a prime field, a and b, G, n and h. */
+    private fun explicitParameters(key: java.security.interfaces.ECPublicKey): ByteArray {
+        val params = key.params
+        val p = (params.curve.field as java.security.spec.ECFieldFp).p
+        val size = (p.bitLength() + 7) / 8
+
+        fun element(v: java.math.BigInteger): ByteArray =
+            v.toByteArray().let { b ->
+                ByteArray(maxOf(0, size - b.size)) +
+                    b.copyOfRange(maxOf(0, b.size - size), b.size)
+            }
+
+        fun int(v: java.math.BigInteger): ByteArray = TestDer.tlv(0x02, v.toByteArray())
+        return TestDer.seq(
+            int(java.math.BigInteger.ONE),
+            TestDer.seq(TestDer.oid("1.2.840.10045.1.1"), int(p)),
+            TestDer.seq(TestDer.tlv(0x04, element(params.curve.a)), TestDer.tlv(0x04, element(params.curve.b))),
+            TestDer.tlv(
+                0x04,
+                TestDer.bytes(0x04),
+                element(params.generator.affineX),
+                element(params.generator.affineY),
+            ),
+            int(params.order),
+            int(java.math.BigInteger.valueOf(params.cofactor.toLong())),
         )
     }
 
