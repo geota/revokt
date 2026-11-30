@@ -511,7 +511,8 @@ class RevoktLifecycleTest {
                         interrupted.set(Thread.currentThread().isInterrupted)
                     }
                 }
-            // The second waits on STARTING, the lock free while the first decodes, uninterruptibly.
+            // The second waits on STARTING, the lock free while the first decodes, uninterruptibly. Parked cannot tell
+            // that wait from one on the lock itself; TrustManagerRegistryTest's reader row shows the lock is free.
             awaitParked(second.thread)
             second.thread.interrupt()
             awaitParked(second.thread)
@@ -794,5 +795,26 @@ class RevoktLifecycleTest {
         released.countDown()
         assertTrue(early.ended() && late.ended() && closer.ended())
         assertNull(late.failure.get(), "the late handshake read CLOSED: the platform verdict alone")
+    }
+
+    @Test
+    fun `close from a thread with a handshake in flight throws instead of waiting for itself`() {
+        // A listener on a direct executor runs on the handshake thread, inside the counted region.
+        val (revokt, stub) = accepting()
+        val thrown = AtomicReference<Throwable?>()
+        revokt.addListener(
+            object : dev.revokt.RevoktListener {
+                override fun onVerdict(event: dev.revokt.RevoktEvent) {
+                    thrown.set(runCatching { revokt.close() }.exceptionOrNull())
+                }
+            },
+        ) { it.run() }
+        revokt.trustManager.checkServerTrusted(testChain, "UNKNOWN")
+        val e = thrown.get()
+        assertTrue(e is IllegalStateException && "handshake in flight" in e.message.orEmpty(), "$e")
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow, "the refused close() did nothing")
+        assertEquals(0, stub.closes)
+        revokt.close()
+        assertEquals(1, stub.closes)
     }
 }

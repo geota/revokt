@@ -881,7 +881,9 @@ refused below the watermark", "while the store read stays unresolved nothing is 
 
 **`close()`** (never on the Android main thread, and never on the loader thread or a thread holding the factory
 lock, where it throws `IllegalStateException` (`TrustManagerRegistryTest` "start and close from a thread holding the
-factory lock throw"); it blocks): take the factory lock **only** to flip the state to `CLOSED`
+factory lock throw"), nor on a thread with a handshake in flight, such as a listener on a direct executor, where it
+throws `IllegalStateException` instead of draining itself (`RevoktLifecycleTest` "close from a thread with a handshake
+in flight throws instead of waiting for itself"); it blocks): take the factory lock **only** to flip the state to `CLOSED`
 (serialised with `start()`'s flip and `trustManager(d)`'s lifecycle read; a `start()` that then sees
 `CLOSED` under the lock throws; a `start()` already past its flip whose loader join observes `CLOSED`
 returns normally) and release it before anything else → stop scheduling (a sync that ends after the flip schedules

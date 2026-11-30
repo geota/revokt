@@ -634,13 +634,27 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
     }
 
     @Test
-    fun `a sole-seed decode cancelled before activate closes the prepared generation and installs nothing`() {
+    fun `a sole-seed decode cancelled before it writes the generation file writes and prepares nothing`() {
         val engine = TestEngine()
-        var activated = false
-        engine.onActivate = { activated = true }
         val runtime = runtime(source(Seed()), engine)
         assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
         runtime.decodeSeed(now) { true }
+        assertEquals(emptyList(), engine.prepared)
+        assertNull(runtime.crlite().generationId)
+        assertNothingInstalled(written = false)
+        assertTrue(recording.messages.none { "unreadable" in it.second }, "a cancel is no seed fault")
+    }
+
+    @Test
+    fun `a sole-seed decode cancelled during prepare closes the prepared generation and installs nothing`() {
+        val engine = TestEngine()
+        var activated = false
+        var cancelled = false
+        engine.onPrepare = { cancelled = true }
+        engine.onActivate = { activated = true }
+        val runtime = runtime(source(Seed()), engine)
+        assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
+        runtime.decodeSeed(now) { cancelled }
         assertEquals(listOf(seedId()), engine.prepared)
         assertEquals(listOf(seedId()), engine.closed, "the prepared generation is closed")
         assertFalse(activated, "never activated")

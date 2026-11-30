@@ -298,6 +298,9 @@ internal class HandshakeGate {
     private val lock = ReentrantLock()
     private val drained = lock.newCondition()
 
+    /** How many handshakes this thread has in flight (nested ones included), so a `close()` from one can refuse. */
+    private val depth: ThreadLocal<IntArray> = ThreadLocal.withInitial { IntArray(1) }
+
     /** Set by [drain] before it reads the old slot, so an [exit] that empties it wakes the drain. */
     @Volatile
     private var draining = false
@@ -325,14 +328,22 @@ internal class HandshakeGate {
     /** The handshakes in flight, in both slots. */
     fun inFlight(): Int = slots[0].get() + slots[1].get()
 
+    /**
+     * Whether the calling thread has a handshake in flight: consumer code a handshake runs (a listener on a direct
+     * executor, the logger, an injected engine or verifier), whose `close()` would wait in [drain] for itself.
+     */
+    fun heldByCurrentThread(): Boolean = depth.get()[0] > 0
+
     /** Counts a handshake in; returns the slot to [exit] from. */
     fun enter(): Int {
+        depth.get()[0]++
         val slot = current
         slots[slot].incrementAndGet()
         return slot
     }
 
     fun exit(slot: Int) {
+        depth.get()[0]--
         if (slots[slot].decrementAndGet() == 0 && draining) lock.withLock { drained.signalAll() }
     }
 

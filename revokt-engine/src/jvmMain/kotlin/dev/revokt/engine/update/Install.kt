@@ -125,9 +125,9 @@ internal sealed interface InstallResult {
  *
  * The publish follows `activate`: a verdict in between carries the new answer under the old epoch, for at most the
  * verdict-cache TTL (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once. [cancelled] is read once, between `prepare` and `activate`: true fails the install with
- * [InstallCancelled], the prepared generation closed and no store failure counted (a `close()` during `start()`'s
- * sole-seed decode, spec §5.1).
+ * two at once. [cancelled] is read before the generation file is written and again between `prepare` and `activate`:
+ * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
+ * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).
  */
 @OptIn(RevoktInternalApi::class)
 @Suppress("LongParameterList") // The install's inputs, and the cancel only the sole-seed decode passes.
@@ -318,6 +318,8 @@ private class Install(
             logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
             return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
         }
+        // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)), seen before anything is written.
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         step = SyncFailure.STORE_FAILED
         val name = store.putGeneration(bytes)
         val files =

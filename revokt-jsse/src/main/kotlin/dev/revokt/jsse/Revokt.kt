@@ -686,14 +686,15 @@ public class Revokt private constructor(
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
      * as suppressed when their body threw); a second `close()` is then a no-op. Then [status]'s counters other than
      * `unevaluated` are frozen, and [state] is published `CLOSED`, before a second `close()` waiting on this one
-     * returns. Throws [IllegalStateException] on the loader thread, from [start]'s own thread and from a thread holding
-     * the factory lock, before doing anything.
+     * returns. Throws [IllegalStateException] on the loader thread, from [start]'s own thread, from a thread holding the
+     * factory lock and from a thread with a handshake in flight (a listener on a direct executor), before doing anything.
      */
     override fun close() {
         val thread = Thread.currentThread()
         check(thread !== loaderThread) { "close() on the revokt loader thread, which it would wait for (spec §5.1)" }
         checkNotFromStart()
         check(!lock.isHeldByCurrentThread) { "close() from a thread holding the factory lock (spec §5.1)" }
+        check(!handshakeGate.heldByCurrentThread()) { "close() from a thread with a handshake in flight (spec §5.1)" }
         val executor: ScheduledExecutorService?
         val first: Boolean
         val pending: CompletableFuture<SyncResult>?
@@ -724,10 +725,14 @@ public class Revokt private constructor(
         readiness.closed()
         var failure: Throwable? = null
         try {
-            executor?.let(::stop)
-            // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none evaluates
-            // after the store is released or the reference cleared (spec §5.1 close()).
-            handshakeGate.drain()
+            try {
+                executor?.let(::stop)
+            } finally {
+                // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none
+                // evaluates after the store is released or the reference cleared, and none overlaps engine.close(),
+                // even when stopping the loader threw (spec §5.1 close()).
+                handshakeGate.drain()
+            }
             // Once the loader has stopped, so nothing writes after (spec §5.1 close()): then the reference is cleared.
             try {
                 runtime.closeStore()
