@@ -26,6 +26,7 @@ import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DueGate
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
+import dev.revokt.engine.update.servedFile
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
@@ -287,6 +288,20 @@ internal class SyncGateTest : SeedFixture() {
         val runtime = runtime(engine = engine)
         syncedRestart(s + hour, runtime)
         assertTrue(engine.prepared.size >= 2, "the live, then the previous: ${engine.prepared}")
+    }
+
+    @Test
+    fun `after a fall back to the previous, the sync that heals the store closes the gate for the next trigger`() {
+        val s = succeeded()
+        val runtime = runtime(engine = refusingLive())
+        val now = s + hour
+        // Within the interval of s, but the store step served the previous: the first sync runs and heals the store.
+        syncedRestart(now, runtime).assert(SyncOutcome.INSTALLED)
+        assertEquals(now, record(now).datasetLastSuccessAtMillis)
+        val live = assertNotNull((diskStore.pointer() as? StoreRead.Found)?.value?.live)
+        assertEquals(live, runtime.snapshot.servedFile(Dataset.CRLITE), "the pointer's live is served again")
+        // The next trigger within the interval of that sync is skipped; the gate drew no jitter before this one.
+        assertEquals(now + interval + jitters[1], runtime.skipUntilMillis(now + hour))
     }
 
     /** An engine that refuses its first `prepare`: the restart's live fails Load's step 4, and the previous loads. */
