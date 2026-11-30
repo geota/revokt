@@ -43,7 +43,10 @@ the JVM's join of the loader task run after the lock is released (`TrustManagerR
 `delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
 are distinct keys. The memo holds each `SSLContext` through a `WeakReference`, so the client's own reference is what
 keeps a context, and the trust managers it holds, live; a client wired by `.revokt(...)` holds its context, not only
-its socket factory (`RevoktOkHttpTest`). Its `ReferenceQueue` is drained on every factory call that takes the lock and on
+its socket factory (`RevoktOkHttpTest`). `OkHttpFetcher`'s self-lockout R (§4 `http`) also refuses a base client
+whose socket factory is that client's, whatever trust manager it is paired with (`OkHttpFetcherBuildTest`). A fetch
+over a base client either R check refuses throws `IOException` before any request, for a fetcher that reached
+`build()` wrapped in another (`OkHttpFetcherTest`). Its `ReferenceQueue` is drained on every factory call that takes the lock and on
 every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
 

@@ -13,7 +13,9 @@
          <ignored-key id="6A65176A0FB1CD0B" reason="Paul King (Groovy): signs groovy-bom 4.0.11's POM only; checked by SHA-256"/>
          <ignored-key id="72FEFD1572EB75E1" reason="Spockframework Robot: signs spock-bom 2.3-groovy-4.0's POM only; checked by SHA-256"/>
          <!-- #374: hamcrest-core 1.3 (2012) is JUnit 4.13.2's dependency, which MockWebServer's okhttp3.mockwebserver API
-              needs; its three files are verified by SHA-256 below instead of trusting one more key. -->
+              needs. Its .asc signatures verify under this key as keyserver.ubuntu.com serves it (uid Tom Denley), but
+              Hamcrest publishes no signing key or fingerprint (RELEASING.md, the GitHub account), so the three files
+              are verified by SHA-256 below instead of trusting the key. -->
          <ignored-key id="A6ADFC93EF34893E" reason="Tom Denley (Hamcrest): signs hamcrest-core and hamcrest-parent 1.3 only; checked by SHA-256"/>
       </ignored-keys>
       <trusted-artifacts>

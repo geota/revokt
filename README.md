@@ -116,7 +116,9 @@ revokt can fetch its own data through your client too: `http = OkHttpFetcher(bas
 and network interceptors see every revokt request, so attach no interceptor that adds credentials to it. On OkHttp 5 an
 application interceptor's per-call overrides (`Interceptor.Chain.withCache`, `withCookieJar`, `withSslSocketFactory`
 and the rest) apply to revokt's requests as well, and keeping them off is yours: revokt rechecks only the hostname, with
-OkHttp's default verifier, and never answers a 401 or 407.
+OkHttp's default verifier, and never answers a 401 or 407. That includes a per-call `withSslSocketFactory` over a revokt
+trust manager, which would put revokt's own fetches behind revokt; `build()` refuses a base client wired with
+`.revokt(...)`, but cannot see a per-call override.
 
 Ktor gets one adapter per engine: OkHttp, CIO, Java and Android. A revoked certificate fails the handshake with a
 `RevoktCertificateException` carrying the `Verdict`: which rule fired, the path revokt verified and the findings

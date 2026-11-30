@@ -68,6 +68,17 @@ class OkHttpFetcherBuildTest {
                     OkHttpClient.Builder().revokt(revokt).build(),
                     OkHttpClient.Builder().revokt(revokt, delegate).build(),
                     OkHttpClient().withRevokt(revokt),
+                    // revokt's socket factory, taken from a wired client, paired with a plain trust manager.
+                    OkHttpClient
+                        .Builder()
+                        .sslSocketFactory(
+                            OkHttpClient
+                                .Builder()
+                                .revokt(revokt, delegate)
+                                .build()
+                                .sslSocketFactory,
+                            delegate,
+                        ).build(),
                     // Any RevoktTrustManager as the base client's trust manager, set by hand.
                     OkHttpClient
                         .Builder()
@@ -78,8 +89,8 @@ class OkHttpFetcherBuildTest {
                 val e = assertFailsWith<IllegalArgumentException> { builder(OkHttpFetcher(base)).build() }
                 assertEquals(
                     "http: OkHttpFetcher's base client is wired with revokt (its x509TrustManager is a " +
-                        "RevoktTrustManager); revokt's own fetches must not run behind a revokt trust manager " +
-                        "(spec §4, §10 \"No self-lockout\")",
+                        "RevoktTrustManager, or its sslSocketFactory is revokt's); revokt's own fetches must not run " +
+                        "behind a revokt trust manager (spec §4, §10 \"No self-lockout\")",
                     e.message,
                 )
             }
