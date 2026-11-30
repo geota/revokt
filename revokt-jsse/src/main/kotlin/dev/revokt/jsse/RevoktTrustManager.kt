@@ -95,7 +95,18 @@ public class RevoktTrustManager internal constructor(
      */
     internal val refresh: AnchorRefresh =
         WeakReference(this).let { self ->
-            AnchorRefresh(owner.config.timeSource) { future -> owner.launchRefresh(self, future) }
+            AnchorRefresh(
+                owner.config.timeSource,
+                object : AnchorRefresh.Launcher {
+                    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(self, future)
+
+                    override fun defer(
+                        delayMillis: Long,
+                        future: CompletableFuture<Void>,
+                        task: Runnable,
+                    ) = owner.deferRefresh(delayMillis, future, task)
+                },
+            )
         }
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
@@ -215,8 +226,9 @@ public class RevoktTrustManager internal constructor(
      * reloaded its trust store: `getAcceptedIssuers()` read again and the new snapshot and its index published as one
      * reference, under a new `anchorSnapshotId`, so both caches miss from the next handshake on. A rebuild starts at
      * most once per `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call
-     * then gets the rebuild in flight, or the last one, already complete. A walk that ends `NO_CANDIDATE` or
-     * `UNANCHORED` schedules one too (trust-managers.md "Caches").
+     * then gets the rebuild in flight, or, within the interval, the one rebuild deferred to its end, which every call
+     * until then shares. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is in flight and the
+     * interval has passed, and otherwise starts nothing (trust-managers.md "Caches").
      *
      * A rebuild that fails (a throwing `getAcceptedIssuers()`, an empty or null anchor set, none that parses) keeps the
      * current snapshot, is logged at `WARN`, counts `TrustManagerStatus.anchorRefreshFailures`, sets

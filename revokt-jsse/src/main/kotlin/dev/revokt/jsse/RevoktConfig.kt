@@ -80,6 +80,9 @@ internal class RevoktConfig(
 
     /** The loader's timer and the schedule's jitter source (#147): internal test seams. */
     val pollTimer: PollTimer = builder.pollTimer
+
+    /** Where a deferred `refreshAnchors()` rebuild waits for the end of its interval: the loader's timer; a test seam. */
+    val refreshTimer: PollTimer = builder.refreshTimer
     val random = builder.random
 
     /**

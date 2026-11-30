@@ -53,6 +53,9 @@ class RefreshAnchorsTest {
     private val time = TestTimeSource()
     private val logged: MutableList<Pair<LogLevel, String>> = Collections.synchronizedList(ArrayList())
 
+    /** The deferred rebuilds' timer tasks and their delays, run when a test chooses. */
+    private val timers: MutableList<Pair<Long, Runnable>> = Collections.synchronizedList(ArrayList())
+
     /** The anchor-set reads, `start()`'s and the rebuilds' alike. */
     private val reads = AtomicInteger()
 
@@ -77,6 +80,7 @@ class RefreshAnchorsTest {
                 .logger(RevoktLogger { level, message, _ -> logged += level to message })
         builder.platformTrust = trust
         builder.timeSource = time
+        builder.refreshTimer = PollTimer { _, delay, task -> null.also { timers += delay to task } }
         return builder.build().also {
             opened += it
             it.start()
@@ -157,20 +161,37 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `a second refreshAnchors() within ANCHOR_REFRESH_MIN_INTERVAL is coalesced, and one after it rebuilds`() {
+    fun `refreshAnchors() calls within ANCHOR_REFRESH_MIN_INTERVAL share one rebuild deferred to its end`() {
         val revokt = started()
         val tm = revokt.trustManager
         val atStart = reads.get()
         tm.refreshAnchors().await()
         val first = tm.statusNow().anchorSnapshotId
-        time += 59.seconds
-        tm.refreshAnchors().await()
-        assertEquals(atStart + 1, reads.get(), "one rebuild: the second was coalesced into it")
-        assertEquals(first, tm.statusNow().anchorSnapshotId)
-        time += 1.seconds
-        tm.refreshAnchors().await()
-        assertEquals(atStart + 2, reads.get())
+        time += 20.seconds
+        val second = tm.refreshAnchors()
+        val third = tm.refreshAnchors()
+        assertEquals(listOf(40_000L), timers.map { it.first }, "one timer, at the interval's end")
+        assertTrue(!second.isDone && !third.isDone)
+        assertEquals(atStart + 1, reads.get(), "nothing rebuilt yet")
+        timers.single().second.run()
+        second.await()
+        third.await()
+        assertEquals(atStart + 2, reads.get(), "one rebuild for both calls")
         assertNotEquals(first, tm.statusNow().anchorSnapshotId)
+    }
+
+    @Test
+    fun `close() fails a deferred rebuild with closed, and its timer rebuilds nothing`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        tm.refreshAnchors().await()
+        val atClose = reads.get()
+        val deferred = tm.refreshAnchors()
+        revokt.close()
+        val e = assertFailsWith<ExecutionException> { deferred.await() }
+        assertEquals("closed", e.cause?.message)
+        timers.single().second.run()
+        assertEquals(atClose, reads.get(), "nothing rebuilt after close()")
     }
 
     @Test

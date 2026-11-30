@@ -859,9 +859,18 @@ class CacheTest {
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private class Launches : AnchorRefresh.Launcher {
         val futures = ArrayList<CompletableFuture<Void>>()
+        val deferred = ArrayList<Pair<Long, Runnable>>()
 
         override fun launch(future: CompletableFuture<Void>) {
             futures += future
+        }
+
+        override fun defer(
+            delayMillis: Long,
+            future: CompletableFuture<Void>,
+            task: Runnable,
+        ) {
+            deferred += delayMillis to task
         }
     }
 
@@ -940,10 +949,21 @@ class CacheTest {
         val r = Manager()
         var refusals = 0
         val refresh =
-            AnchorRefresh(time) {
-                refusals++
-                error("closed")
-            }
+            AnchorRefresh(
+                time,
+                object : AnchorRefresh.Launcher {
+                    override fun launch(future: CompletableFuture<Void>) {
+                        refusals++
+                        error("closed")
+                    }
+
+                    override fun defer(
+                        delayMillis: Long,
+                        future: CompletableFuture<Void>,
+                        task: Runnable,
+                    ) = error("closed")
+                },
+            )
         val verdict =
             r.handshakes.evaluate(
                 chain,
@@ -956,5 +976,31 @@ class CacheTest {
         assertIs<Verdict.Accepted>(verdict)
         r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
         assertEquals(2, refusals, "a refused launch starts no interval")
+    }
+
+    @Test
+    fun `requests within the interval share one deferred rebuild, which joins one the trigger started at its end`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val first = refresh.request()
+        refresh.finish(first, null, null)
+        time += 20.seconds
+        val second = refresh.request()
+        assertSame(second, refresh.request(), "one deferred rebuild, shared")
+        assertEquals(listOf(40_000L), launches.deferred.map { it.first }, "deferred to the interval's end")
+        assertEquals(1, launches.futures.size)
+        // At the interval's end the walker-reason trigger starts one first; the deferred one completes as it does.
+        time += 40.seconds
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, launches.futures.size)
+        launches.deferred
+            .single()
+            .second
+            .run()
+        assertEquals(2, launches.futures.size, "no second rebuild")
+        assertTrue(!second.isDone)
+        refresh.finish(launches.futures.last(), null, null)
+        assertTrue(second.isDone && !second.isCompletedExceptionally)
     }
 }

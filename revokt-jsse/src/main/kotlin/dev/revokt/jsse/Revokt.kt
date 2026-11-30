@@ -640,6 +640,28 @@ public class Revokt private constructor(
     }
 
     /**
+     * Defers a `refreshAnchors()` rebuild (trust-managers.md "Caches"): [task] runs on the loader's timer after
+     * [delayMillis], and [close] fails [future] with `IllegalStateException("closed")` if it comes first, the loader's
+     * stop dropping the timer task. Throws [IllegalStateException] when no loader takes it.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    internal fun deferRefresh(
+        delayMillis: Long,
+        future: CompletableFuture<Void>,
+        task: Runnable,
+    ) {
+        val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
+        refreshes += future
+        future.whenComplete { _, _ -> refreshes -= future }
+        try {
+            config.refreshTimer.schedule(executor, delayMillis, task)
+        } catch (e: RejectedExecutionException) {
+            refreshes -= future
+            throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
+        }
+    }
+
+    /**
      * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
      * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
      * as one reference, on the instance and, for [trustManager], for [evaluator] too. A failed build keeps the current
@@ -1534,6 +1556,9 @@ public class Revokt private constructor(
 
         /** Where the loader waits for its next sync (#147): the loader's own timer; internal, a test seam. */
         internal var pollTimer: PollTimer = PollTimer.LOADER
+
+        /** Where a deferred `refreshAnchors()` rebuild waits (spec trust-managers.md): the loader's timer; a test seam. */
+        internal var refreshTimer: PollTimer = PollTimer.LOADER
 
         /** The sync schedule's jitter source (#147); internal, a test seam. */
         internal var random: Random = Random.Default
