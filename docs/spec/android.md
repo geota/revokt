@@ -5,14 +5,15 @@
 
 Normative: §5.2, the Android binding (`AndroidPlatformTrust` and the Android side of `revokt-android`), which §5.2
 points to, so a citation of §5.2 means this file. Section numbers here are the core's, and flow and decision steps are
-§5.1's. The Robolectric tests run on the JVM; every trust-manager, Conscrypt and StrictMode assertion runs on the
-emulator matrix (test-plan.md, "0.3 Android, OkHttp and Ktor rows").
+§5.1's. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
+runs on the emulator. Every Conscrypt and StrictMode assertion also runs on the emulator matrix (test-plan.md, "0.3
+Android, OkHttp and Ktor rows").
 
 **Platform trust.**
 - The default delegate is the network security config's `RootTrustManager`; `requiresExtendedDelegate()` is false;
-  `pathBuilder` is the platform PKIX `CertPathBuilder`, through `PkixPathBuilderFallback`; `PlatformTrust.canonicalSubject`
-  defaults to `X500Principal.getName(CANONICAL)` (`AndroidPlatformTrustTest`; the fallback on the device,
-  `AndroidTrustManagerDeviceTest`).
+  `pathBuilder` is the platform PKIX `CertPathBuilder`, through `PkixPathBuilderFallback`;
+  `PlatformTrust.canonicalSubject` defaults to `X500Principal.getName(CANONICAL)` (`AndroidPlatformTrustTest`; the
+  fallback on the device, `AndroidTrustManagerDeviceTest`).
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
   `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, authType, host')`, called at decision step 4; its last
   element is the anchor (`AndroidTrustManagerDeviceTest`).
@@ -38,23 +39,26 @@ emulator matrix (test-plan.md, "0.3 Android, OkHttp and Ktor rows").
 **`RevoktTrustManager` on Android.** The final class in `revokt-jsse` declares, on every platform,
 `checkServerTrusted(X509Certificate[], String, String): List<X509Certificate>` and
 `isSameTrustConfiguration(String, String)`, which `X509TrustManagerExtensions` finds by reflection; it does not
-validate `authType` (`AcceptanceMemoTest`).
+validate `authType` (`AcceptanceMemoTest`). It tells an extended delegate from a plain one through `PlatformTrust`
+(§3): `AndroidPlatformTrust.verifiedChain` returns null for a delegate that `X509TrustManagerExtensions(delegate)`
+refuses with `IllegalArgumentException`, a plain one, and the class then takes the 3-arg return from
+`platformTrust.cleanedChain` and every `isSameTrustConfiguration` answer from `platformTrust.isSameTrustConfiguration`
+(`PlainDelegateChainTest`).
 - The 3-arg overload is flow step 1's (§5.1 overload table): the extension call with host', and on a memo hit its
   null-host retry, is both its return value and its step-4 result (`AcceptanceMemoTest`; the device leg in
   `AndroidTrustManagerDeviceTest`).
-- **Over a plain delegate**, which has no extension call, flow step 1 is the delegate's 2-arg call, and the 3-arg
-  overload then returns the path OkHttp's `BasicCertificateChainCleaner.clean` would build, never the presented list
-  (`PlainDelegateChainTest`). The anchors are those of the trust manager's anchor snapshot, the delegate's
-  `getAcceptedIssuers()` (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager
-  has a snapshot. From the leaf, the next certificate is an anchor whose subject is the current certificate's issuer
-  and whose key verifies its signature, else a presented certificate that is so, each used once; names are compared as
-  `X500Principal`s. The path ends at a self-signed anchor, or where no next certificate is found once an anchor is on
-  it. The overload throws `CertificateException` when the path reaches no anchor, or when nine signers do not end it.
-  The path is built in every lifecycle state and under every `Enforcement`, since the return value is flow step 1's
-  (`PlainDelegateChainTest`).
-- `isSameTrustConfiguration(h1, h2)` answers `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)`,
-  never a reflective lookup on the delegate, and `true` over a plain delegate, which has one trust configuration
-  (`AndroidTrustManagerDeviceTest`).
+- **Over a plain delegate**, flow step 1 is the delegate's 2-arg call, and `cleanedChain` then returns the list
+  OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns
+  (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`), its `SSLPeerUnverifiedException`
+  thrown as a `CertificateException`; it never returns the presented list unless that is the path the cleaner builds
+  (`PlainDelegateChainTest`, its differential row against OkHttp). `anchors` are those of the trust manager's anchor
+  snapshot (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager has one, and
+  a throw from that read is a `CertificateException` (`PlainDelegateChainTest`). The path is built in every lifecycle
+  state and under every `Enforcement`, since the return value is flow step 1's (`PlainDelegateChainTest`).
+- `AndroidPlatformTrust.isSameTrustConfiguration(delegate, h1, h2)` answers
+  `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)`, never a reflective lookup on the delegate,
+  and `true` over a plain delegate, which has one trust configuration (`AndroidTrustManagerDeviceTest`;
+  `PlainDelegateChainTest` for the plain delegate).
 - AOSP's `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg
   `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`. It would close the CT gap only with the TLS SCT
   bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it before M3 (§11); the
@@ -65,7 +69,7 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
 `RevoktAndroid.observeLifecycle(provider)` for consumers without WorkManager (`RevoktLifecycleObserverTest`).
 - On the process's `onStart` it takes the instance from the provider, starts a `CREATED` one under the worker's rule
   (§3), and calls `syncIfDue()` without waiting for it (§5.1 "The due-time gate"), so a foreground within
-  `POLL_INTERVAL` of a successful sync fetches nothing, and a later one queues behind the start task and honours
+  `POLL_INTERVAL` − 1 h of a successful sync fetches nothing, and a later one queues behind the start task and honours
   `backoffUntilMillis` (`RevoktLifecycleObserverTest`).
 - A provider or `start()` that throws is logged at `WARN` and the sync skipped; without AndroidX Lifecycle on the
   classpath nothing is registered and nothing throws (`RevoktLifecycleObserverTest`).

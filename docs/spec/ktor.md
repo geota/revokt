@@ -20,15 +20,19 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   instance that `maxTrustManagers` counts (§4) (`RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorCioTest`,
   `RevoktKtorAndroidTest`).
 - Each adds an `engine { }` block that sets the engine's TLS from that trust manager: OkHttp, the client builder's
-  socket factory and trust manager, as §4's `OkHttpClient.Builder.revokt` sets them; Java, `sslContext(revokt.sslContext(delegate))`;
-  Android, each connection's socket factory from `revokt.sslContext(delegate)`, through `sslManager`; CIO,
-  `https { trustManager }`. It replaces what an earlier block set, and a later block replaces it, so the adapter is
-  called last, as §4's OkHttp form is (the same four test classes).
+  socket factory and trust manager, as §4's `OkHttpClient.Builder.revokt` sets them; Java,
+  `sslContext(revokt.sslContext(delegate))`; Android, each connection's socket factory from
+  `revokt.sslContext(delegate)`, through `sslManager`; CIO, `https { trustManager }`. It replaces what an earlier block
+  set, and a later block replaces it, so the adapter is called last, as §4's OkHttp form is (the same four test
+  classes).
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
-flow step 0; the Java engine uses an `SSLEngine` and does not wait; CIO calls the 2-arg `checkServerTrusted`, does not
-wait, negotiates TLS 1.2 only and never runs CT (the same four test classes, each asserting the overload its engine
-reaches).
+flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
+same four test classes, each asserting the overload its engine reaches and whether it waits). The OkHttp engine
+coalesces HTTP/2 connections as §5.1 "HTTP/2 coalescing" states (`RevoktKtorOkHttpTest`).
+
+**The fetcher.** `revokt-ktor-core`'s fetcher over a client wired by any adapter above fails `Revokt.Builder.build()`
+under §4's self-lockout R, since its trust manager is a `RevoktTrustManager` (`KtorHttpFetcherTest`).
 
 **CIO on Android.** On an Android runtime, detected as R `PLATFORM_TRUST_MISMATCH` detects it (§4), CIO is refused at
 wiring, since `RootTrustManager`'s 2-arg overload throws with any `<domain-config>` (§5.2):

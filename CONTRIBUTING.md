@@ -583,7 +583,8 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   images (§11), including the null-host probe, the StrictMode main-thread probe and the API-26 futures
   fixture; triggered by schedule, `workflow_dispatch`, and the `run/android` label on a PR. Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
-  observer only; every trust-manager, parser, Conscrypt and StrictMode assertion is emulator-only.
+  observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
+  runs on the emulator. Every parser, Conscrypt and StrictMode assertion is emulator-only.
 - Minified-build tests (R8 with the shipped consumer rules) and the reproducible-build check (two clean
   builds on different runner images and dates, byte-identical jars), SBOM generation.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
