@@ -14,13 +14,22 @@ import dev.revokt.bc.verify.BcFixtures.algId
 import dev.revokt.bc.verify.BcFixtures.flip
 import dev.revokt.bc.verify.BcFixtures.sign
 import dev.revokt.verify.JcaSignatureVerifier
+import org.bouncycastle.asn1.DERNull
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.asn1.x9.ECNamedCurveTable
+import org.bouncycastle.asn1.x9.X962Parameters
+import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
+import org.bouncycastle.jcajce.provider.config.ConfigurableProvider
 import org.junit.jupiter.api.Timeout
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Security
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -186,7 +195,9 @@ class BcSignatureVerifierTest {
             assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.oid}: the SPKI names the composite OID")
             val signature = sign(case.jcaName, case.pair.private)
             assertEquals(VERIFIED, case.verify(signature = signature), case.oid)
-            assertEquals(INVALID, case.verify(signature = flip(signature)), case.oid)
+            // The last byte falls in the traditional component, the first in the ML-DSA one: both must verify.
+            assertEquals(INVALID, case.verify(signature = flip(signature)), "${case.oid}, traditional part")
+            assertEquals(INVALID, case.verify(signature = flip(signature, 0)), "${case.oid}, ML-DSA part")
             assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.oid)
             assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.oid)
         }
@@ -207,6 +218,80 @@ class BcSignatureVerifierTest {
             assertEquals(INVALID, case.verify(signature = signature), case.jcaName)
             assertTrue(case.oid !in verifier.unsupportedOids(), case.oid)
         }
+    }
+
+    @Test
+    fun `verifier key-OID gaps are INVALID although BouncyCastle verifies them`() {
+        // Spec §3's tables name the curves; an id-ecPublicKey SPKI on any other curve, or with no named curve, is
+        // INVALID. BouncyCastle decodes and verifies the first three itself, so the verifier's own key check decides.
+        val k1 = BcFixtures.ec("secp256k1")
+        val p256 = BcFixtures.ec("secp256r1")
+        val point = SubjectPublicKeyInfo.getInstance(p256.public.encoded).publicKeyData.bytes
+        val explicit = X962Parameters(ECNamedCurveTable.getByName("secp256r1"))
+        val ecKey = X9ObjectIdentifiers.id_ecPublicKey
+        val p256Signature = sign("SHA256withECDSA", p256.private)
+        val cases =
+            listOf(
+                Triple("secp256k1", k1.public.encoded, sign("SHA256withECDSA", k1.private)),
+                Triple(
+                    "P-256 as explicit ECParameters",
+                    spki(AlgorithmIdentifier(ecKey, explicit), point),
+                    p256Signature,
+                ),
+                Triple("NULL parameters", spki(AlgorithmIdentifier(ecKey, DERNull.INSTANCE), point), p256Signature),
+            )
+        // NULL parameters (implicitlyCA, RFC 3279 §2.3.5) decode under BouncyCastle only with an implicit curve
+        // configured, process-wide or per thread; this thread's is set to P-256 for the loop and cleared after it.
+        val config = BC as ConfigurableProvider
+        config.setParameter(ConfigurableProvider.THREAD_LOCAL_EC_IMPLICITLY_CA, (p256.public as ECPublicKey).params)
+        try {
+            for ((what, key, signature) in cases) {
+                assertTrue(rawBcVerifies(key, signature), "$what: BouncyCastle verifies it")
+                assertEquals(INVALID, verifier.verify(algId(BcFixtures.ECDSA_SHA256), key, MESSAGE, signature), what)
+            }
+        } finally {
+            config.setParameter(ConfigurableProvider.THREAD_LOCAL_EC_IMPLICITLY_CA, null)
+        }
+        val nullKey = cases.last().second
+        assertFalse(
+            runCatching { rawBcVerifies(nullKey, p256Signature) }.getOrDefault(false),
+            "NULL, no implicit curve",
+        )
+        assertEquals(INVALID, verifier.verify(algId(BcFixtures.ECDSA_SHA256), nullKey, MESSAGE, p256Signature), "NULL")
+        // Absent parameters: BouncyCastle refuses the key itself (no X962Parameters), so the result is INVALID either way.
+        val absent = spki(AlgorithmIdentifier(ecKey), point)
+        assertFalse(
+            runCatching { rawBcVerifies(absent, p256Signature) }.getOrDefault(false),
+            "absent: BouncyCastle refuses it",
+        )
+        assertEquals(INVALID, verifier.verify(algId(BcFixtures.ECDSA_SHA256), absent, MESSAGE, p256Signature), "absent")
+        // The named P-256 key with the same point and signature verifies.
+        assertEquals(
+            VERIFIED,
+            verifier.verify(algId(BcFixtures.ECDSA_SHA256), p256.public.encoded, MESSAGE, p256Signature),
+        )
+    }
+
+    private fun spki(
+        algorithm: AlgorithmIdentifier,
+        point: ByteArray,
+    ): ByteArray = SubjectPublicKeyInfo(algorithm, point).encoded
+
+    /** Whether BouncyCastle alone decodes [spki] and verifies [signature] over [MESSAGE] with SHA-256 ECDSA. */
+    private fun rawBcVerifies(
+        spki: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
+        val key =
+            java.security.KeyFactory
+                .getInstance(
+                    "EC",
+                    BC,
+                ).generatePublic(java.security.spec.X509EncodedKeySpec(spki))
+        val s = java.security.Signature.getInstance("SHA256withECDSA", BC)
+        s.initVerify(key)
+        s.update(MESSAGE)
+        return s.verify(signature)
     }
 
     @Test

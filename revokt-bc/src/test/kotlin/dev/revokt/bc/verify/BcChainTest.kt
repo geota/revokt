@@ -14,6 +14,7 @@ import dev.revokt.bc.verify.BcFixtures.bytes
 import dev.revokt.bc.verify.BcFixtures.seq
 import dev.revokt.bc.verify.BcFixtures.tlv
 import dev.revokt.verify.JcaSignatureVerifier
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 import java.math.BigInteger
 import java.security.KeyFactory
@@ -214,7 +215,7 @@ class BcChainTest {
 
     @Test
     fun `verifier a JDK-made ML-DSA chain verifies under BouncyCastle`() {
-        if (!jdkHasMlDsa) return
+        assumeTrue(jdkHasMlDsa, "the test JDK has no ML-DSA")
         // Keys and signatures from the JDK's own ML-DSA (JDK 24, backported in 17.0.21 and 21.0.13; spec Appendix A).
         val jdkSigner = { set: Int ->
             val pair = KeyPairGenerator.getInstance("ML-DSA-$set").generateKeyPair()
