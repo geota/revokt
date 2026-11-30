@@ -59,6 +59,7 @@ import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -980,7 +981,7 @@ class CacheTest {
     }
 
     @Test
-    fun `requests within the interval share one deferred rebuild, which joins one the trigger started at its end`() {
+    fun `requests within the interval share one deferred rebuild, and the trigger drops its request meanwhile`() {
         val r = Manager()
         val launches = Launches()
         val refresh = AnchorRefresh(time, launches)
@@ -990,18 +991,73 @@ class CacheTest {
         val second = refresh.request()
         assertSame(second, refresh.request(), "one deferred rebuild, shared")
         assertEquals(listOf(40_000L), launches.deferred.map { it.first }, "deferred to the interval's end")
-        assertEquals(1, launches.futures.size)
-        // At the interval's end the walker-reason trigger starts one first; the deferred one completes as it does.
+        // At the interval's end, before the timer runs: the trigger leaves the start to the deferred rebuild.
         time += 40.seconds
         r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
-        assertEquals(2, launches.futures.size)
+        assertEquals(1, launches.futures.size, "the trigger dropped its request")
         launches.deferred
             .single()
             .second
             .run()
-        assertEquals(2, launches.futures.size, "no second rebuild")
-        assertTrue(!second.isDone)
-        refresh.finish(launches.futures.last(), null, null)
-        assertTrue(second.isDone && !second.isCompletedExceptionally)
+        assertSame(second, launches.futures.last(), "the timer started the deferred rebuild")
+    }
+
+    @Test
+    fun `a request while a rebuild is in flight gets a deferred one, at the later of its end and the interval's`() {
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val first = refresh.request()
+        val second = refresh.request()
+        assertTrue(second !== first, "not the rebuild in flight, which may have read the store before this request")
+        assertSame(second, refresh.request())
+        assertEquals(emptyList(), launches.deferred, "no timer while the first is in flight")
+        time += 15.seconds
+        refresh.finish(first, null, null)
+        assertEquals(listOf(45_000L), launches.deferred.map { it.first }, "the interval ends after the first did")
+        // A rebuild that outlives the interval: the deferred one starts as soon as it ends.
+        launches.deferred
+            .single()
+            .second
+            .run()
+        val third = refresh.request()
+        time += 70.seconds
+        refresh.finish(second, null, null)
+        assertEquals(0L, launches.deferred.last().first)
+        launches.deferred
+            .last()
+            .second
+            .run()
+        assertSame(third, launches.futures.last())
+    }
+
+    @Test
+    fun `a deferred rebuild whose timer finds the launcher closed fails with closed`() {
+        val deferred = ArrayList<Runnable>()
+        val refresh =
+            AnchorRefresh(
+                time,
+                object : AnchorRefresh.Launcher {
+                    var closed = false
+
+                    override fun launch(future: CompletableFuture<Void>) {
+                        check(!closed) { "closed: no loader to rebuild the anchor snapshot on" }
+                        closed = true
+                    }
+
+                    override fun defer(
+                        delayMillis: Long,
+                        future: CompletableFuture<Void>,
+                        task: Runnable,
+                    ) {
+                        deferred += task
+                    }
+                },
+            )
+        val first = refresh.request()
+        refresh.finish(first, null, null)
+        val second = refresh.request()
+        deferred.single().run()
+        val e = assertFailsWith<java.util.concurrent.ExecutionException> { second.get() }
+        assertEquals("closed", e.cause?.message)
     }
 }

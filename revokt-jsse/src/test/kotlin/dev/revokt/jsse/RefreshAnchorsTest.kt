@@ -71,7 +71,14 @@ class RefreshAnchorsTest {
         opened.forEach { it.close() }
     }
 
-    private fun started(): Revokt {
+    /** [TestPki]'s CA and another certificate: a changed anchor set. */
+    private val changed: () -> List<X509Certificate> = { listOf(TestPki.ca, TestPki.wrongHost.certificate) }
+
+    /**
+     * A started instance; with [immediate], a deferred rebuild's timer runs at once on the loader instead of waiting
+     * for the test.
+     */
+    private fun started(immediate: Boolean = false): Revokt {
         val builder =
             bare()
                 .enforcement(Enforcement.OBSERVE)
@@ -80,7 +87,12 @@ class RefreshAnchorsTest {
                 .logger(RevoktLogger { level, message, _ -> logged += level to message })
         builder.platformTrust = trust
         builder.timeSource = time
-        builder.refreshTimer = PollTimer { _, delay, task -> null.also { timers += delay to task } }
+        builder.refreshTimer =
+            PollTimer { loader, delay, task ->
+                timers += delay to task
+                if (immediate) loader.execute(task)
+                null
+            }
         return builder.build().also {
             opened += it
             it.start()
@@ -108,7 +120,7 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `data-path (h) refreshAnchors() succeeds - the id advances and a cached chain misses both caches`() {
+    fun `data-path (h) refreshAnchors() after the anchor set changed - the id advances, both caches miss`() {
         val revokt = started()
         val tm = revokt.trustManager
         tm.checkServerTrusted(testChain, "UNKNOWN")
@@ -117,10 +129,11 @@ class RefreshAnchorsTest {
         assertEquals(1, before.verdictCacheHits)
         assertEquals(0, before.pathCacheHits)
         assertEquals(1, before.anchorCount)
+        store = changed
         tm.refreshAnchors().await()
         val after = tm.statusNow()
-        assertNotEquals(before.anchorSnapshotId, after.anchorSnapshotId, "the new snapshot has a new id")
-        assertTrue(checkNotNull(after.anchorSnapshotId) > checkNotNull(before.anchorSnapshotId))
+        assertTrue(checkNotNull(after.anchorSnapshotId) > checkNotNull(before.anchorSnapshotId), "a new id")
+        assertEquals(2, after.anchorCount)
         tm.checkServerTrusted(testChain, "UNKNOWN")
         val next = tm.statusNow()
         assertEquals(1, next.verdictCacheHits, "a verdict-cache miss")
@@ -138,6 +151,22 @@ class RefreshAnchorsTest {
                 .build(),
         )
         assertTrue("anchorSnapshotId=${after.anchorSnapshotId}" in logged.last { it.first == LogLevel.DEBUG }.second)
+    }
+
+    @Test
+    fun `refreshAnchors() over an unchanged anchor set keeps the snapshot and its id, and the caches keep hitting`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        tm.checkServerTrusted(testChain, "UNKNOWN")
+        val before = tm.statusNow()
+        val atStart = reads.get()
+        tm.refreshAnchors().await()
+        assertEquals(atStart + 1, reads.get(), "the store was read")
+        val after = tm.statusNow()
+        assertEquals(before.anchorSnapshotId, after.anchorSnapshotId)
+        assertEquals(0, after.anchorRefreshFailures)
+        tm.checkServerTrusted(testChain, "UNKNOWN")
+        assertEquals(1, tm.statusNow().verdictCacheHits, "a verdict-cache hit")
     }
 
     @Test
@@ -173,6 +202,7 @@ class RefreshAnchorsTest {
         assertEquals(listOf(40_000L), timers.map { it.first }, "one timer, at the interval's end")
         assertTrue(!second.isDone && !third.isDone)
         assertEquals(atStart + 1, reads.get(), "nothing rebuilt yet")
+        store = changed
         timers.single().second.run()
         second.await()
         third.await()
@@ -195,28 +225,34 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `refreshAnchors() while a rebuild is in flight joins it and starts none`() {
+    fun `refreshAnchors() while a rebuild is in flight gets a deferred rebuild, which reads the store again`() {
         val revokt = started()
         val tm = revokt.trustManager
         val atStart = reads.get()
         val reading = CountDownLatch(1)
         val release = heldOnLoader(reading)
         val first = tm.refreshAnchors()
-        assertTrue(reading.await(30, TimeUnit.SECONDS))
-        // Past the interval, but the first is still in flight.
-        time += 61.seconds
+        assertTrue(reading.await(30, TimeUnit.SECONDS), "the first rebuild has read the store")
+        // The app reloads its store now: the rebuild in flight read it before, so this call must not get that one.
         val second = tm.refreshAnchors()
+        val third = tm.refreshAnchors()
+        store = changed
         release.countDown()
         first.await()
+        assertTrue(!second.isDone && !third.isDone)
+        assertEquals(listOf(60_000L), timers.map { it.first }, "timed once the first ended, at the interval's end")
+        timers.single().second.run()
         second.await()
-        assertEquals(atStart + 1, reads.get(), "one rebuild")
+        third.await()
+        assertEquals(atStart + 2, reads.get(), "one more rebuild for both calls")
+        assertEquals(2, tm.statusNow().anchorCount, "the deferred rebuild read the reloaded store")
     }
 
     @Test
     fun `an UNANCHORED walk schedules one rebuild, which picks up the delegate's new anchors`() {
         // The snapshot holds an unrelated certificate; the platform trusts the CA, so the walk ends UNANCHORED.
         store = { listOf(TestPki.wrongHost.certificate) }
-        val revokt = started()
+        val revokt = started(immediate = true)
         val tm = revokt.trustManager
         val before = checkNotNull(tm.statusNow().anchorSnapshotId)
         val atStart = reads.get()
@@ -225,12 +261,12 @@ class RefreshAnchorsTest {
         tm.checkServerTrusted(testChain, "UNKNOWN")
         val debug = logged.last { it.first == LogLevel.DEBUG }.second
         assertTrue("walkerReason=UNANCHORED" in debug && "(${PathReason.PLATFORM_ONLY})" in debug, debug)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while (tm.statusNow().anchorSnapshotId == before) {
-            check(System.nanoTime() < deadline) { "no rebuild was scheduled" }
-            Thread.onSpinWait()
-        }
-        assertEquals(atStart + 1, reads.get())
+        // A call now gets a deferred rebuild behind the trigger's (its timer runs at once), so awaiting it also waits
+        // for the trigger's rebuild to end; without the trigger's, the call would start one itself and set no timer.
+        tm.refreshAnchors().await()
+        assertEquals(1, timers.size, "the call was deferred: the trigger had started a rebuild")
+        assertEquals(atStart + 2, reads.get())
+        assertNotEquals(before, tm.statusNow().anchorSnapshotId)
         tm.checkServerTrusted(testChain, "UNKNOWN")
         assertTrue(": ${PathStatus.FOUND}:" in logged.last { it.first == LogLevel.DEBUG }.second)
         assertEquals(0, tm.statusNow().verdictCacheHits, "the new snapshot id missed the verdict cache")

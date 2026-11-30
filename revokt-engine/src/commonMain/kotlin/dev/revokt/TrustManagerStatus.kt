@@ -16,10 +16,13 @@ public class TrustManagerStatus private constructor(
     // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
     // fields are added (the class is growable).
 
-    /** The anchors in the current anchor snapshot, as `getAcceptedIssuers()` returned them, duplicates included. */
+    /**
+     * The anchors in the current anchor snapshot: `getAcceptedIssuers()`'s, duplicates and anchors the parser rejects
+     * included, less any whose `getEncoded()` threw.
+     */
     public val anchorCount: Int = builder.anchorCount
 
-    /** The current anchor snapshot's id, which keys both caches; it advances on every successful `refreshAnchors()`. */
+    /** The current anchor snapshot's id, which keys both caches; a `refreshAnchors()` that finds new anchors advances it. */
     public val anchorSnapshotId: Long? = builder.anchorSnapshotId
 
     /** How long ago the current anchor snapshot was built, on the wall clock. A timing field. */

@@ -664,17 +664,20 @@ public class Revokt private constructor(
     /**
      * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
      * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
-     * as one reference, on the instance and, for [trustManager], for [evaluator] too. A failed build keeps the current
-     * snapshot, is logged at `WARN` and counted on the instance's status; after [close] nothing is published. The
-     * [sslContext] memo's queue is drained first, as on every loader task.
+     * as one reference, on the instance and, for [trustManager], for [evaluator] too, unless its `sha256` equals the
+     * current one's: then the current snapshot and its id stay, so the caches are not flushed. A failed build keeps the
+     * current snapshot, is logged at `WARN` and counted on the instance's status. A build that ends once [close] has
+     * flipped the lifecycle publishes nothing; one that read `STARTED` just before the flip may still publish, which
+     * nothing reads: handshakes in `CLOSED` stop at flow step 1, and [close] clears [indexed] only after the loader
+     * stopped. The [sslContext] memo's queue is drained first, as on every loader task.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private fun refreshTask(
         manager: WeakReference<RevoktTrustManager>,
         future: CompletableFuture<Void>,
     ) {
-        purgeContextsFromLoader()
         try {
+            purgeContextsFromLoader()
             val tm = manager.get()
             if (tm == null) {
                 future.completeExceptionally(IllegalStateException("the trust manager was collected"))
@@ -711,6 +714,15 @@ public class Revokt private constructor(
             // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
             if (built == null || lifecycle != RevoktLifecycle.STARTED) {
                 refresh.finish(future, IllegalStateException("closed"), null)
+                return
+            }
+            // The same anchor set: the current snapshot and id stay, so the caches keep their entries.
+            if (tm.anchors
+                    ?.snapshot
+                    ?.sha256
+                    ?.contentEquals(built.snapshot.sha256) == true
+            ) {
+                refresh.finish(future, null, null)
                 return
             }
             // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.

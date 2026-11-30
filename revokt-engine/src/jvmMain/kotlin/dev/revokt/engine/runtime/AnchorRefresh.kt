@@ -23,10 +23,9 @@ import kotlin.time.TimeSource
  * When one trust manager rebuilds its anchor snapshot (spec §4 `refreshAnchors`, §5.1 "Anchor snapshot", the
  * walker-reason trigger of trust-managers.md "Caches"), and what its failed rebuilds left on its status. A rebuild
  * starts at most once per `ANCHOR_REFRESH_MIN_INTERVAL` on [timeSource], the monotonic `TimeSource`, and never while
- * another of this trust manager's is in flight: [request] joins the one in flight, or within the interval one rebuild
- * deferred to the interval's end; [trigger] starts nothing then. The rebuild itself is [launcher]'s, on the loader, and
- * ends with [finish]. `@RevoktInternalApi`: the JVM binding's
- * plumbing.
+ * another of this trust manager's is in flight: [request] then gets one deferred rebuild, shared, which starts at the
+ * later of the in-flight rebuild's end and the interval's end; [trigger] starts nothing then. The rebuild itself is
+ * [launcher]'s, on the loader, and ends with [finish]. `@RevoktInternalApi`: the JVM binding's plumbing.
  */
 @RevoktInternalApi
 public class AnchorRefresh(
@@ -66,14 +65,16 @@ public class AnchorRefresh(
     /**
      * The walker-reason trigger (trust-managers.md "Caches"): a flow step 3 result whose walker reason, the walk's own,
      * read before any `PLATFORM_ONLY` promotion ([PathDetail.walkerReason]), is `NO_CANDIDATE` or `UNANCHORED` starts a
-     * rebuild, unless one is in flight or one started within `ANCHOR_REFRESH_MIN_INTERVAL`. It never throws a non-fatal
-     * error: the triggering verdict stands whatever the launch does.
+     * rebuild, unless one is in flight or deferred, or one started within `ANCHOR_REFRESH_MIN_INTERVAL`: then it drops
+     * its request. It never throws a non-fatal error: the triggering verdict stands whatever the launch does.
      */
     internal fun trigger(detail: PathDetail?) {
         val reason = detail?.walkerReason
         if (reason != NoIssuerReason.NO_CANDIDATE && reason != NoIssuerReason.UNANCHORED) return
         try {
-            synchronized(lock) { if (inFlight == null && windowOpen()) start(CompletableFuture()) }
+            synchronized(lock) {
+                if (inFlight == null && deferred == null && windowOpen()) start(CompletableFuture())
+            }
         } catch (
             // A launcher that cannot start one (the loader stopped): nothing to schedule, the verdict stands.
             @Suppress("TooGenericExceptionCaught", "SwallowedException") t: Throwable,
@@ -83,82 +84,97 @@ public class AnchorRefresh(
     }
 
     /**
-     * `refreshAnchors()` (spec §4, trust-managers.md "Caches"): the rebuild in flight when there is one; else a new one,
-     * when none started within `ANCHOR_REFRESH_MIN_INTERVAL`; else the one rebuild deferred to the interval's end, which
-     * every request until then shares. A launcher that cannot start or defer one throws here.
+     * `refreshAnchors()` (spec §4, trust-managers.md "Caches"): a new rebuild when none is in flight or deferred and
+     * none started within `ANCHOR_REFRESH_MIN_INTERVAL`; else the one deferred rebuild, which every request until it
+     * starts shares, and which starts at the later of the in-flight rebuild's end and the interval's end, so a rebuild
+     * that may have read the store before this request never answers it. A launcher that cannot start or defer one
+     * throws here.
      */
     public fun request(): CompletableFuture<Void> =
         synchronized(lock) {
-            inFlight ?: deferred ?: if (windowOpen()) start(CompletableFuture()) else defer()
+            deferred ?: if (inFlight == null && windowOpen()) start(CompletableFuture()) else defer()
         }
 
-    /** The rebuild deferred to the interval's end, until it starts; under [lock]. */
+    /** The deferred rebuild, until it starts; under [lock]. */
     private var deferred: CompletableFuture<Void>? = null
 
-    /** A rebuild deferred to the end of the interval; under [lock]. A launcher that throws leaves nothing deferred. */
+    /** Whether [deferred]'s timer is set; until then it waits for the rebuild in flight to [finish]. Under [lock]. */
+    private var deferredTimed = false
+
+    /** A deferred rebuild; its timer set now when nothing is in flight. Under [lock]; a launcher that throws defers none. */
     private fun defer(): CompletableFuture<Void> {
         val future = CompletableFuture<Void>()
-        val elapsed = checkNotNull(lastStart).elapsedNow().inWholeMilliseconds
-        val delay = (RevoktLimits.ANCHOR_REFRESH_MIN_INTERVAL - elapsed).coerceAtLeast(0)
-        launcher.defer(delay, future) { fire(future) }
+        if (inFlight == null) time(future)
         deferred = future
         return future
     }
 
+    /** Sets [future]'s timer at the end of the interval since the last start; under [lock]. */
+    private fun time(future: CompletableFuture<Void>) {
+        val elapsed = checkNotNull(lastStart).elapsedNow().inWholeMilliseconds
+        val delay = (RevoktLimits.ANCHOR_REFRESH_MIN_INTERVAL - elapsed).coerceAtLeast(0)
+        launcher.defer(delay, future) { fire(future) }
+        deferredTimed = true
+    }
+
     /**
-     * The deferred rebuild's timer, at the interval's end: [future]'s rebuild starts, or, when one started meanwhile (the
-     * walker-reason trigger, at the same instant), [future] completes as that one does. A launcher that cannot start it
-     * fails [future].
+     * The deferred rebuild's timer: [future]'s rebuild starts. A launcher that cannot start it (closed) fails [future]
+     * with `IllegalStateException("closed")`.
      */
     private fun fire(future: CompletableFuture<Void>) {
         val failure =
             synchronized(lock) {
                 if (deferred !== future) return
                 deferred = null
-                val running = inFlight
-                if (running != null) {
-                    running.whenComplete { _, e ->
-                        if (e ==
-                            null
-                        ) {
-                            future.complete(null)
-                        } else {
-                            future.completeExceptionally(e)
-                        }
-                    }
-                    return
-                }
+                deferredTimed = false
                 try {
                     start(future)
                     null
                 } catch (
-                    // A launcher that cannot start it (closed): the deferred future fails with its throw.
+                    // The launcher refuses only once the binding closed.
                     @Suppress("TooGenericExceptionCaught") t: Throwable,
                 ) {
                     if (isFatal(t)) throw t
-                    t
+                    IllegalStateException("closed", t)
                 }
             }
         failure?.let(future::completeExceptionally)
     }
 
     /**
-     * Ends [future]'s rebuild: no longer in flight, and, when [failedAtMillis] is set (a rebuild that threw, which kept
-     * the snapshot), counted on [status]; then [future] completed, normally when [failure] is null, so a caller that
-     * joins it reads the status the rebuild left.
+     * Ends [future]'s rebuild: no longer in flight, the deferred rebuild's timer set if it waited for this one, and, when
+     * [failedAtMillis] is set (a rebuild that threw, which kept the snapshot), counted on [status]; then [future]
+     * completed, normally when [failure] is null, so a caller that joins it reads the status the rebuild left.
      */
     public fun finish(
         future: CompletableFuture<Void>,
         failure: Throwable?,
         failedAtMillis: Long?,
     ) {
+        var untimed: Pair<CompletableFuture<Void>, Throwable>? = null
         synchronized(lock) {
-            if (inFlight === future) inFlight = null
+            if (inFlight === future) {
+                inFlight = null
+                val waiting = deferred
+                if (waiting != null && !deferredTimed) {
+                    try {
+                        time(waiting)
+                    } catch (
+                        // The launcher refuses only once the binding closed: the deferred rebuild fails "closed".
+                        @Suppress("TooGenericExceptionCaught") t: Throwable,
+                    ) {
+                        if (isFatal(t)) throw t
+                        deferred = null
+                        untimed = waiting to IllegalStateException("closed", t)
+                    }
+                }
+            }
             if (failedAtMillis != null) {
                 failures.incrementAndGet()
                 lastFailedAtMillis = failedAtMillis
             }
         }
+        untimed?.let { (waiting, closed) -> waiting.completeExceptionally(closed) }
         if (failure == null) future.complete(null) else future.completeExceptionally(failure)
     }
 

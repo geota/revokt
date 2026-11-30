@@ -90,25 +90,12 @@ public class RevoktTrustManager internal constructor(
 
     /**
      * When this instance rebuilds its anchor snapshot (spec §4 [refreshAnchors], trust-managers.md "Caches"), and its
-     * failed rebuilds. Its launcher holds this instance through a [WeakReference] only, as the loader task it queues
-     * does, so a queued or running rebuild never keeps a dropped client's instance live.
+     * failed rebuilds. Its launcher ([RefreshLauncher], a top-level class, so it has no outer reference) holds this
+     * instance through a [WeakReference] only, as the loader task and the deferred rebuild's timer task do, so a queued,
+     * deferred or running rebuild never keeps a dropped client's instance live.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal val refresh: AnchorRefresh =
-        WeakReference(this).let { self ->
-            AnchorRefresh(
-                owner.config.timeSource,
-                object : AnchorRefresh.Launcher {
-                    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(self, future)
-
-                    override fun defer(
-                        delayMillis: Long,
-                        future: CompletableFuture<Void>,
-                        task: Runnable,
-                    ) = owner.deferRefresh(delayMillis, future, task)
-                },
-            )
-        }
+        AnchorRefresh(owner.config.timeSource, RefreshLauncher(owner, WeakReference(this)))
 
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
@@ -224,12 +211,13 @@ public class RevoktTrustManager internal constructor(
 
     /**
      * Rebuilds this instance's anchor snapshot on the loader (spec §4, §5.1 "Anchor snapshot"), for a delegate that
-     * reloaded its trust store: `getAcceptedIssuers()` read again and the new snapshot and its index published as one
-     * reference, under a new `anchorSnapshotId`, so both caches miss from the next handshake on. A rebuild starts at
-     * most once per `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call
-     * then gets the rebuild in flight, or, within the interval, the one rebuild deferred to its end, which every call
-     * until then shares. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is in flight and the
-     * interval has passed, and otherwise starts nothing (trust-managers.md "Caches").
+     * reloaded its trust store: `getAcceptedIssuers()` read again and, when the anchor set changed, the new snapshot and
+     * its index published as one reference under a new `anchorSnapshotId`, so both caches miss from the next handshake
+     * on; an unchanged set keeps the snapshot and its id. A rebuild starts at most once per
+     * `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call then gets the
+     * one deferred rebuild, which every call until it starts shares, and which starts at the later of the in-flight
+     * rebuild's end and the interval's end. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is
+     * in flight or deferred and the interval has passed, and otherwise starts nothing (trust-managers.md "Caches").
      *
      * A rebuild that fails (a throwing `getAcceptedIssuers()`, an empty or null anchor set, none that parses) keeps the
      * current snapshot, is logged at `WARN`, counts `TrustManagerStatus.anchorRefreshFailures`, sets
@@ -392,6 +380,24 @@ public class RevoktTrustManager internal constructor(
         ) {
             null
         }
+}
+
+/**
+ * A trust manager's [AnchorRefresh.Launcher] (spec trust-managers.md): rebuilds on [owner]'s loader, reaching the
+ * trust manager only through [manager]. Top-level, so it holds no reference to the trust manager it serves.
+ */
+@Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+private class RefreshLauncher(
+    private val owner: Revokt,
+    private val manager: WeakReference<RevoktTrustManager>,
+) : AnchorRefresh.Launcher {
+    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, future)
+
+    override fun defer(
+        delayMillis: Long,
+        future: CompletableFuture<Void>,
+        task: Runnable,
+    ) = owner.deferRefresh(delayMillis, future, task)
 }
 
 /** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */
