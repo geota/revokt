@@ -3,15 +3,8 @@
 
 package dev.revokt.testing
 
-import dev.revokt.RevoktLimits
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
-import dev.revokt.engine.parse.CertificateParse
-import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.ParsedCertificate
-import dev.revokt.engine.walker.isFatal
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -44,16 +37,19 @@ import javax.security.auth.x500.X500Principal
  *   chains.
  * - A candidate that is not an anchor must be a CA: the JDK reads its basicConstraints with `cA = TRUE`
  *   (`X509Certificate.getBasicConstraints() >= 0`; a certificate the JDK cannot parse is not one). The JDK, not
- *   revokt's extension reader, so the oracle checks the walker's [dev.revokt.engine.walker.Cert.isCa] rather than
- *   sharing it. #237's other issuer rules (`pathLenConstraint`, keyUsage, extKeyUsage, nameConstraints) are not
- *   modelled: the generator writes none of those extensions, and `pathLenConstraint` and nameConstraints depend on
- *   the path below a certificate, which this distance computation does not track. Fixtures (ar) and (as) cover them.
+ *   revokt's extension reader, so the oracle checks the walker's CA test rather than sharing it. #237's other
+ *   issuer rules (`pathLenConstraint`, keyUsage, extKeyUsage, nameConstraints) are not modelled: the generator writes
+ *   none of those extensions, and `pathLenConstraint` and nameConstraints depend on the path below a certificate,
+ *   which this distance computation does not track. Fixtures (ar) and (as) cover them.
  * - A link is verified only when [verifier] answers `VERIFIED`; a throw counts as not verified, as §5.1 treats a
  *   verifier throw as `INVALID` "for any verifier" (P7 runs a throwing verifier). It catches what the walker catches:
- *   every throwable but a fatal one (§5.5, [isFatal]), so an [Error] such as `AssertionError` or
- *   `StackOverflowError` is a failed link here too (#159).
- * - Exact-byte duplicates are one certificate. A certificate revokt's parser rejects is no candidate; an unparseable
- *   leaf has no keys. A leaf that is an anchor by bytes returns its own key (decision step 2).
+ *   every throwable but a fatal one (§5.5: a `VirtualMachineError` other than `StackOverflowError`), so an [Error]
+ *   such as `AssertionError` or `StackOverflowError` is a failed link here too (#159).
+ * - Exact-byte duplicates are one certificate. A certificate the kit's own DER reader rejects is no candidate (the
+ *   kit is built from revokt's public API only, spec §3, so it does not share revokt's parser); an unparseable leaf
+ *   has no keys. That reader matches revokt's candidacy on the generator's plain DER only ([CertSlice] lists where
+ *   they differ), so the walk is an oracle for generated worlds, not for arbitrary malformed certificates. A leaf
+ *   that is an anchor by bytes returns its own key (decision step 2).
  *
  * Key families (§5.1 `CandidateIndex.related()`) only order candidates, so they do not change the result and are not
  * modelled.
@@ -65,16 +61,16 @@ import javax.security.auth.x500.X500Principal
  * [canonicalSubject] exists for relatedness tests only; the fuzzer runs both walkers with the platform canonicaliser
  * (§9.1).
  */
-internal class ReferenceWalker(
+public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
 ) {
-    private val anchors: Map<ByteString, Node> = anchors.mapNotNull { node(it) }.associateBy { it.bytesHash }
+    private val anchors: Map<String, Node> = anchors.mapNotNull { node(it) }.associateBy { it.bytesHash }
 
-    fun walk(presented: List<ByteArray>): Set<String> = walk(presented, byName = false)
+    public fun walk(presented: List<ByteArray>): Set<String> = walk(presented, byName = false)
 
-    fun walkByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true)
+    public fun walkByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true)
 
     private fun walk(
         presented: List<ByteArray>,
@@ -82,15 +78,15 @@ internal class ReferenceWalker(
     ): Set<String> {
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
-        if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash.hex())
-        return Search(presented, leaf, byName).issuers.map { it.spkiHash.hex() }.toSet()
+        if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
+        return Search(presented, leaf, byName).issuers.map { it.spkiHash }.toSet()
     }
 
     /**
      * A shortest sound path of [presented] as DER, leaf (its presented bytes) first and an anchor last, or null when
      * [walk] finds no key or the leaf is itself an anchor (decision step 2, which needs no path).
      */
-    fun path(presented: List<ByteArray>): List<ByteArray>? {
+    public fun path(presented: List<ByteArray>): List<ByteArray>? {
         if (presented.isEmpty()) return null
         val leaf = node(presented[0]) ?: return null
         if (leaf.bytesHash in anchors) return null
@@ -113,17 +109,17 @@ internal class ReferenceWalker(
         byName: Boolean,
     ) {
         val graph: Graph
-        val distances: Map<ByteString, Int>
+        val distances: Map<String, Int>
         val issuers: List<Node>
 
         init {
-            val others = LinkedHashMap<ByteString, Node>()
+            val others = LinkedHashMap<String, Node>()
             for (der in presented.drop(1)) {
                 val n = node(der) ?: continue
                 if (n.bytesHash != leaf.bytesHash) others.putIfAbsent(n.bytesHash, anchors[n.bytesHash] ?: n)
             }
             graph = Graph(others.values.toList(), leaf, byName)
-            val maxDistance = RevoktLimits.MAX_DEPTH - 1 // [leaf, candidate, …, anchor] holds distance + 2 certificates
+            val maxDistance = MAX_DEPTH - 1 // [leaf, candidate, …, anchor] holds distance + 2 certificates
             val verified = graph.candidates(leaf).filter { graph.verified(leaf, it) }
             distances = graph.distances(verified)
             issuers = verified.filter { (distances[it.bytesHash] ?: Int.MAX_VALUE) <= maxDistance }
@@ -133,8 +129,8 @@ internal class ReferenceWalker(
         fun nearest(nodes: List<Node>): Node? =
             nodes.minWithOrNull(
                 compareBy<Node> { distances.getValue(it.bytesHash) }
-                    .thenBy { it.spkiHash.hex() }
-                    .thenBy { it.bytesHash.hex() },
+                    .thenBy { it.spkiHash }
+                    .thenBy { it.bytesHash },
             )
     }
 
@@ -147,8 +143,8 @@ internal class ReferenceWalker(
         private val leaf: Node,
         private val byName: Boolean,
     ) {
-        private val memo = HashMap<Pair<ByteString, ByteString>, Boolean>()
-        private val edges = HashMap<ByteString, List<Node>>()
+        private val memo = HashMap<Pair<String, String>, Boolean>()
+        private val edges = HashMap<String, List<Node>>()
 
         fun candidates(child: Node): List<Node> {
             val store = anchors.values.filter { a -> presented.none { p -> p.bytesHash == a.bytesHash } }
@@ -160,7 +156,8 @@ internal class ReferenceWalker(
             }
         }
 
-        @Suppress("TooGenericExceptionCaught") // the walker's catch: every throwable but a fatal one (§5.5)
+        // The walker's catch: every throwable but a fatal one, a VirtualMachineError other than StackOverflowError (§5.5).
+        @Suppress("TooGenericExceptionCaught")
         fun verified(
             child: Node,
             candidate: Node,
@@ -169,8 +166,11 @@ internal class ReferenceWalker(
                 try {
                     verifier.verify(child.tbsSigAlg, candidate.spki, child.tbs, child.signature) ==
                         VerifyResult.VERIFIED
-                } catch (t: Throwable) {
-                    if (isFatal(t)) throw t
+                } catch (_: StackOverflowError) {
+                    false
+                } catch (e: VirtualMachineError) {
+                    throw e
+                } catch (_: Throwable) {
                     false
                 }
             }
@@ -181,19 +181,19 @@ internal class ReferenceWalker(
             }
 
         /** Each certificate reachable from [start]'s distance (in links) to an anchor; unreachable ones are absent. */
-        fun distances(start: List<Node>): Map<ByteString, Int> {
-            val reachable = LinkedHashMap<ByteString, Node>()
+        fun distances(start: List<Node>): Map<String, Int> {
+            val reachable = LinkedHashMap<String, Node>()
             val queue = ArrayDeque(start)
             while (queue.isNotEmpty()) {
                 val n = queue.removeFirst()
                 if (reachable.putIfAbsent(n.bytesHash, n) != null || n.bytesHash in anchors) continue
                 queue.addAll(issuers(n))
             }
-            val children = HashMap<ByteString, MutableList<Node>>()
+            val children = HashMap<String, MutableList<Node>>()
             for (n in reachable.values) {
                 if (n.bytesHash !in anchors) issuers(n).forEach { children.getOrPut(it.bytesHash) { ArrayList() } += n }
             }
-            val distance = HashMap<ByteString, Int>()
+            val distance = HashMap<String, Int>()
             val frontier = ArrayDeque(reachable.values.filter { it.bytesHash in anchors })
             frontier.forEach { distance[it.bytesHash] = 0 }
             while (frontier.isNotEmpty()) {
@@ -209,8 +209,7 @@ internal class ReferenceWalker(
         }
     }
 
-    private fun node(der: ByteArray): Node? =
-        (CertificateParser.parse(der) as? CertificateParse.Parsed)?.let { Node(der, it.certificate, ::canonical) }
+    private fun node(der: ByteArray): Node? = CertSlice.of(der)?.let { Node(der, it, ::canonical) }
 
     private fun canonical(name: ByteArray): String? =
         try {
@@ -219,32 +218,26 @@ internal class ReferenceWalker(
             null
         }
 
-    /** One parsed certificate and the fields the walk reads, sliced by revokt's parser. */
+    /** One parsed certificate and the fields the walk reads, sliced by the kit's [CertSlice]. */
     private class Node(
         val der: ByteArray,
-        p: ParsedCertificate,
+        p: CertSlice,
         canonical: (ByteArray) -> String?,
     ) {
-        val tbs: ByteArray = p.tbsBytes
-        val tbsSigAlg: ByteArray = p.tbs.signature.bytes(p.tbsBytes)
-        val signature: ByteArray = p.envelope.signature
-        val spki: ByteArray = p.rawSpki()
-        val bytesHash: ByteString = der.toByteString().sha256()
-        val spkiHash: ByteString = spki.toByteString().sha256()
+        val tbs: ByteArray = p.tbs
+        val tbsSigAlg: ByteArray = p.tbsSigAlg
+        val signature: ByteArray = p.signature
+        val spki: ByteArray = p.spki
+        val bytesHash: String = sha256(der).hex()
+        val spkiHash: String = sha256(spki).hex()
         val isCa: Boolean = jdkIsCa(der)
-        private val spkiRaw = spki.toByteString()
-        private val subjectRaw = p.rawSubject().toByteString()
-        private val issuerRaw = p.rawIssuer().toByteString()
-        private val subjectCanonical = canonical(p.rawSubject())
-        private val issuerCanonical = canonical(p.rawIssuer())
-        private val ski =
-            p.fields.ski
-                ?.bytes(p.tbsBytes)
-                ?.toByteString()
-        private val akiKeyId =
-            p.fields.akiKeyId
-                ?.bytes(p.tbsBytes)
-                ?.toByteString()
+        private val spkiRaw = spki.hex()
+        private val subjectRaw = p.subject.hex()
+        private val issuerRaw = p.issuer.hex()
+        private val subjectCanonical = canonical(p.subject)
+        private val issuerCanonical = canonical(p.issuer)
+        private val ski = p.ski?.hex()
+        private val akiKeyId = p.akiKeyId?.hex()
 
         fun isRelatedTo(
             child: Node,
@@ -258,7 +251,10 @@ internal class ReferenceWalker(
         fun repeats(other: Node): Boolean = subjectRaw == other.subjectRaw && spkiRaw == other.spkiRaw
     }
 
-    companion object {
+    public companion object {
+        /** Spec §5.1 Limits `MAX_DEPTH`: a path holds at most `MAX_DEPTH + 1` certificates including the terminal. */
+        internal const val MAX_DEPTH: Int = 16
+
         /** The JDK's reading of [der]'s basicConstraints: `cA = TRUE`; false when absent or the JDK rejects [der]. */
         private fun jdkIsCa(der: ByteArray): Boolean =
             try {
@@ -269,7 +265,8 @@ internal class ReferenceWalker(
             }
 
         /** Spec §3's JVM and Android canonicaliser: `X500Principal(der).getName(CANONICAL)`, null when it fails. */
-        fun platformCanonicalSubject(name: ByteArray): String? =
+        @JvmStatic
+        public fun platformCanonicalSubject(name: ByteArray): String? =
             try {
                 X500Principal(name).getName(X500Principal.CANONICAL)
             } catch (_: IllegalArgumentException) {

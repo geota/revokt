@@ -13,6 +13,9 @@
 "area/okhttp":
   - changed-files:
       - any-glob-to-any-file: ["revokt-okhttp/**"]
+"area/testing":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-testing/**"]
 "area/bom":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bom/**"]
