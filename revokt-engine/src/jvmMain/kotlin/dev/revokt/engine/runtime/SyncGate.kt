@@ -7,8 +7,6 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncOutcome
-import dev.revokt.SyncResult
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
@@ -40,8 +38,10 @@ internal class SyncGate(
     /**
      * Null when a trigger at [nowMillis] is due, else when the schedule syncs next, `s + POLL_INTERVAL` plus the jitter
      * ([DueGate]). Due while [servedNoLive], when no dataset is stored here, and when `datasetLastSuccessAtMillis`
-     * (§6.5) is absent, unreadable (a malformed `updater.json`, or a read that throws, which is logged and counts
-     * nothing: the sync that follows reads the file again) or after [nowMillis]. When the gate would skip, [holds]
+     * (§6.5) is absent, unreadable (a malformed value or `updater.json`, or a read that throws, which is logged and
+     * counts nothing: the sync that follows reads the file again), after [nowMillis], or before
+     * `seedInstalledAtMillis`: a seed installed since the last success waits for a sync attempt to open its §8 `STALE`
+     * gate, which a skip would hold shut until the next interval. When the gate would skip, [holds]
      * decides, and only a skip that holds draws the jitter. Read before the backoff check, writes nothing, and applies
      * to the seed re-check as to a fetching sync. A fatal error propagates.
      */
@@ -63,26 +63,20 @@ internal class SyncGate(
             } ?: return null
         // One dataset is synced here; with more, each one's success joins this list.
         val s = DueGate.earliest(listOf(record.datasetLastSuccessAtMillis))
+        val seedInstalled = record.seedInstalledAtMillis
+        if (s == null || (seedInstalled != null && seedInstalled > s)) return null
         if (!DueGate.skips(s, nowMillis) || !holds()) return null
         return DueGate.nextAtMillis(checkNotNull(s), random)
     }
 
     /**
      * Clears [servedNoLive] once a sync has written `datasetLastSuccessAtMillis` at [nowMillis]: [written] is the
-     * `updater.json` a fetching sync wrote (null: none), [result] the seed re-check's, which writes it on `INSTALLED`
-     * and `UNCHANGED`.
+     * `updater.json` the sync wrote, a fetching sync's or the seed re-check's (null: none).
      */
     fun noteSuccess(
         nowMillis: Long,
         written: UpdaterRecord?,
-        result: SyncResult? = null,
     ) {
-        val wrote =
-            if (result == null) {
-                written?.datasetLastSuccessAtMillis == nowMillis
-            } else {
-                result.outcome == SyncOutcome.INSTALLED || result.outcome == SyncOutcome.UNCHANGED
-            }
-        if (wrote) servedNoLive = false
+        if (written?.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
     }
 }

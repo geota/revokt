@@ -88,10 +88,25 @@ internal object UpdaterJson {
                     watermarkMillis = f.optLong("watermarkMillis"),
                     seedInstalledAtMillis = f.optLong("seedInstalledAtMillis"),
                     datasetLastAttemptAtMillis = f.optLong("datasetLastAttemptAtMillis"),
-                    datasetLastSuccessAtMillis = f.optLong("datasetLastSuccessAtMillis"),
+                    datasetLastSuccessAtMillis = advisoryLong(f, "datasetLastSuccessAtMillis"),
                     sources = sources,
                 )
             UpdaterRead(record, dropped, sourcesMalformed = f.presentNotObject("sources"))
+        }
+
+    /**
+     * The advisory dataset-level member [key] (§5.1's due-time gate reads `datasetLastSuccessAtMillis`), or null when it
+     * is absent or malformed: a bad scheduling hint leaves a trigger due and never makes the file malformed, which
+     * would cost the rollback watermark (§10).
+     */
+    private fun advisoryLong(
+        f: StoreFields,
+        key: String,
+    ): Long? =
+        try {
+            f.optLong(key)
+        } catch (ignored: MalformedStoreFileException) {
+            null
         }
 
     /** The source entry [value], or null when it does not decode. */

@@ -615,7 +615,7 @@ public class CrliteRuntime internal constructor(
             } else {
                 val load = loader.load(nowMillis, sync = true)
                 val result = SeedRecheck(counters, logger).result(load, nowMillis)
-                gate.noteSuccess(nowMillis, null, result)
+                gate.noteSuccess(nowMillis, load.written)
                 SyncStep(result, null, null)
             }
         } catch (t: Throwable) {

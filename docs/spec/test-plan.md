@@ -567,10 +567,14 @@ tests; **live checks** are informational.
     the stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs;
     with two datasets, one success within the interval and one before it → the first sync runs, and with both within it
     the next is at the earlier one + `POLL_INTERVAL` + the jitter; a stored success after now (the clock set back) → the
-    sync runs; `updater.json` absent, malformed, or its read throwing → the sync runs; a restart within the interval
-    with a corrupt `live` generation file → the first sync runs, and the same with `live` failing and `previous`
-    loading; within the interval, a start task whose store read stays unresolved → the re-read runs and its retries
-    follow its failure backoff from 15 min, none skipped; on `inMemory()` every start's first sync runs; within the
+    sync runs; `updater.json` absent, malformed, or its read throwing → the sync runs; a malformed
+    `datasetLastSuccessAtMillis` reads as absent and keeps the watermark; a newer seed installed after the success with
+    no attempt since, then a restart within the interval → the first sync runs and opens the `STALE` gate; a restart
+    within the interval with a corrupt `live` generation file → the first sync runs, and the same with `live` failing
+    and `previous` loading; after that fall back a first sync that fails → the retry 15 min later is due, and after a
+    sync that succeeds the next trigger within the interval is skipped; within the interval, a start task whose store
+    read stays unresolved → the re-read runs and its retries follow its failure backoff from 15 min, none skipped; on
+    `inMemory()` every start's first sync runs; within the
     interval under a persisted `backoffUntilMillis` → no `SKIPPED` result and nothing written (the gate is read before
     the backoff); the explicit bypass: `sync()`, `syncAsync()` and `syncBlocking()` within the interval → each fetches
     and returns its `SyncResult`; an explicit `sync()` within the interval that fails → the scheduled retry 15 min later

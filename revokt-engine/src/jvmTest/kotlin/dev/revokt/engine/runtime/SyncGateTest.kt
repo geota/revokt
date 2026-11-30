@@ -49,6 +49,8 @@ import kotlin.test.assertTrue
  * joining, `syncIfDue()`) are revokt-jsse's `SyncGateTest`; the two-dataset rows run on [DueGate], since one dataset
  * is synced today.
  */
+private const val MINUTE = 60_000L
+
 @Timeout(60)
 internal class SyncGateTest : SeedFixture() {
     private val seedRandom = 7
@@ -302,6 +304,36 @@ internal class SyncGateTest : SeedFixture() {
         assertEquals(live, runtime.snapshot.servedFile(Dataset.CRLITE), "the pointer's live is served again")
         // The next trigger within the interval of that sync is skipped; the gate drew no jitter before this one.
         assertEquals(now + interval + jitters[1], runtime.skipUntilMillis(now + hour))
+    }
+
+    @Test
+    fun `after a fall back to the previous, a failed first sync leaves the next trigger due until a success`() {
+        val s = succeeded()
+        val runtime = runtime(engine = refusingLive())
+        val now = s + hour
+        server.overrides[monitor] = { response(503) }
+        assertEquals(SyncOutcome.FAILED, syncedRestart(now, runtime).outcome)
+        // The store still serves the previous: the retry 15 min later is due, though s is within the interval.
+        assertNull(runtime.skipUntilMillis(now + 15 * MINUTE))
+        server.overrides.clear()
+        val at = now + 16 * MINUTE
+        runtime.syncStep(at).result.assert(SyncOutcome.INSTALLED)
+        // The INSTALLED sync drew the first jitter, so this skip draws the second.
+        assertEquals(at + interval + jitters[1], runtime.skipUntilMillis(at + hour))
+    }
+
+    @Test
+    fun `a restart within the interval after a newer seed installed with no sync since runs the first sync`() {
+        val s = succeeded()
+        val newer = Seed(ts = ts + 3 * hour).bytes()
+        // An earlier process installed a newer seed and stopped before its first sync recorded an attempt.
+        runtime(seed = Counted { newer }.source, fetching = false).start(s + hour)
+        assertEquals(s + hour, record(s + hour).seedInstalledAtMillis)
+        assertEquals(s, record(s + hour).datasetLastSuccessAtMillis)
+        // This process serves that seed's generation as its live, with the STALE gate shut until an attempt.
+        val runtime = runtime(seed = Counted { newer }.source)
+        syncedRestart(s + 2 * hour, runtime)
+        assertTrue(assertNotNull(runtime.snapshot.snapshot.datasets[Dataset.CRLITE]).staleGateOpen)
     }
 
     /** An engine that refuses its first `prepare`: the restart's live fails Load's step 4, and the previous loads. */
