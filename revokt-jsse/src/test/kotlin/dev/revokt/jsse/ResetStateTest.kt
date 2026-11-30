@@ -19,17 +19,21 @@ import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktState
+import dev.revokt.RevoktStorage
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SyncOutcome
 import dev.revokt.Verdict
+import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.TestPki
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -105,10 +109,23 @@ class ResetStateTest {
         val requests = AtomicInteger()
 
         @Volatile var polled = CountDownLatch(1)
+        val polls = AtomicInteger()
+
+        /** When set, the next monitor request counts down [entered] and waits on it. */
+        @Volatile var hold: CountDownLatch? = null
+        val entered = CountDownLatch(1)
 
         override fun fetch(request: FetchRequest): FetchResponse {
             requests.incrementAndGet()
-            if ("monitor/collections/changes" in request.url) polled.countDown()
+            if ("monitor/collections/changes" in request.url) {
+                polls.incrementAndGet()
+                polled.countDown()
+                hold?.let {
+                    hold = null
+                    entered.countDown()
+                    it.await(30, TimeUnit.SECONDS)
+                }
+            }
             // The recording has the whole collection only: a `_since` request at the seed's <ts> gets it as served,
             // the same records at the same <ts>, so the sync is UNCHANGED.
             val url = request.url.replace(Regex("&_since=[0-9]+"), "")
@@ -130,6 +147,7 @@ class ResetStateTest {
         fetcher: HttpFetcher = CountingFetcher(),
         root: Path = dir.resolve("store"),
         engine: CountingEngine = CountingEngine(),
+        storage: RevoktStorage = JvmStorage.directory(root),
     ): Revokt =
         Revokt
             .builder()
@@ -138,7 +156,7 @@ class ResetStateTest {
             .remoteSettings(TestSeed.remoteSettings)
             .http(fetcher)
             .enforcement(Enforcement.OBSERVE)
-            .storage(JvmStorage.directory(root))
+            .storage(storage)
             .ioExecutor(io)
             .revocationEngine(engine)
             .also {
@@ -255,6 +273,71 @@ class ResetStateTest {
         fetcher.polled = CountDownLatch(1)
         revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the reset's first sync ran, with no sync() call")
+    }
+
+    @Test
+    fun `a sync arriving after the reset joins its queued first sync`() {
+        val fetcher = CountingFetcher()
+        val revokt = seeded(fetcher = fetcher).started()
+        assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the start task's first sync")
+        val held = CountDownLatch(1).also { holds += it }
+        fetcher.hold = held
+        val polls = fetcher.polls.get()
+        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        // The reset completed with its first sync queued; the sync() below finds it queued or running, never ended.
+        val joined = revokt.syncAsync()
+        assertTrue(fetcher.entered.await(30, TimeUnit.SECONDS), "the first sync ran")
+        held.countDown()
+        assertEquals(SyncOutcome.UNCHANGED, joined.get(30, TimeUnit.SECONDS).outcome)
+        assertEquals(polls + 1, fetcher.polls.get(), "one sync: the call joined the reset's first sync")
+    }
+
+    /** A map store whose deletes of keys matching [failDelete] throw: `RevoktStorage.of`'s contract, no key checks. */
+    private class FailingDeletes(
+        val failDelete: (String) -> Boolean,
+    ) : StorageBackend {
+        private val files = ConcurrentHashMap<String, ByteArray>()
+
+        @Volatile var failing = false
+
+        override fun read(name: String): ByteArray? = files[name]?.copyOf()
+
+        override fun write(
+            name: String,
+            bytes: ByteArray,
+        ) {
+            files[name] = bytes.copyOf()
+        }
+
+        override fun delete(name: String) {
+            if (failing && failDelete(name)) throw IOException("the disk refused $name")
+            files.remove(name)
+        }
+
+        override fun names(): Set<String> = files.keys.toSet()
+
+        override fun lock(): AutoCloseable = AutoCloseable { }
+    }
+
+    @Test
+    fun `a delete that throws mid-reset fails the call, keeps the live generation, and still queues the first sync`() {
+        val backend = FailingDeletes { "/blobs/" in it }
+        val fetcher = CountingFetcher()
+        val revokt = seeded(fetcher = fetcher, storage = RevoktStorage.of(backend)).started()
+        assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the start task's first sync")
+        val seedId = revokt.crliteId()
+        val failures = revokt.status().storeFailures
+        backend.failing = true
+        fetcher.polled = CountDownLatch(1)
+        val e = assertFailsWith<ExecutionException> { revokt.resetStateAsync().get(30, TimeUnit.SECONDS) }
+        assertIs<IOException>(assertIs<IllegalStateException>(e.cause).cause)
+        assertEquals(seedId, revokt.crliteId(), "the live generation is kept")
+        val verdict = revokt.evaluate(chain)
+        assertTrue(Rule.NO_DATA !in revokt.crlite(verdict).rules)
+        assertEquals(failures + 1, revokt.status().storeFailures)
+        assertTrue(backend.names().none { it.endsWith("/current") }, "the pointer went before the blobs")
+        assertTrue(backend.names().contains("store.version"))
+        assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the first sync is queued all the same")
     }
 
     @Test

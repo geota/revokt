@@ -668,7 +668,8 @@ public class CrliteRuntime internal constructor(
      * sync after it. In order:
      * 1. Every key the store lists but `store.version` deleted ([deleteForReset]), `updater.json` included, so the
      *    rollback watermark restarts from the seed's `<ts>`, or from nothing without a seed (§10). A delete that throws
-     *    stops the reset there: nothing is re-run and the published and the engine's generations stay live.
+     *    stops the reset there: nothing is re-run and the published and the engine's generations stay live, while the
+     *    due-time gate finds the first sync due, as after a store step that served no `live`.
      * 2. The start task's store step re-run ([recover]) as a fresh loader runs it, against a private generation
      *    reference that shows nothing served: the seed-load rule sees no generation loaded, so the seed installs with the
      *    watermark at its `<ts>` and no `previous`, and the generation the engine serves now, whose files are gone, is
@@ -681,7 +682,11 @@ public class CrliteRuntime internal constructor(
      * has run, for the binding to rethrow after it completes the call; a fatal re-run leaves the store read unresolved.
      */
     public fun reset(nowMillis: () -> Long): ResetEnd {
-        deleteForReset(active, counters, logger)?.let { return it }
+        deleteForReset(active, counters, logger)?.let {
+            // The store no longer holds what is served: the first sync is due, so it heals the store.
+            gate.servedNoLive = true
+            return it
+        }
         // The deleted updater.json's copy: no source is failing, and none has verified, until a sync writes one.
         updaterRecord = null
         // The re-run is the start task's own, never start()'s synchronous seed.

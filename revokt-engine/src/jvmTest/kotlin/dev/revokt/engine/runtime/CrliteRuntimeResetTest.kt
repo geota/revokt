@@ -230,6 +230,9 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertEquals(failures + 1, runtime.storeFailures())
         assertTrue(store.generationNames().isEmpty(), "generation files go before blobs")
         assertIs<StoreRead.Absent>(store.pointer())
+        // updater.json, deleted last, is still there with the success, yet the first sync is due: it heals the store.
+        assertNotNull(updater(now + minute).datasetLastSuccessAtMillis)
+        assertNull(runtime.skipUntilMillis(now + 2 * minute))
     }
 
     @Test
