@@ -1,0 +1,6 @@
+public final class dev/revokt/bc/verify/BcSignatureVerifier : dev/revokt/SignatureVerifier {
+	public fun <init> ()V
+	public fun unsupportedOids ()Ljava/util/Set;
+	public fun verify ([B[B[B[B)Ldev/revokt/VerifyResult;
+}
+

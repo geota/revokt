@@ -197,7 +197,7 @@ Robolectric `android-all` jars cached and `robolectric.offline=true`; runner ima
     `object`/`enum`/`annotation`/`fun interface`, declarations annotated with either opt-in marker, and a
     configured `allowedClasses` FQN list (the §4 service types: `KotlinRevocationEngine`, `JvmPlatformTrust`,
     `AndroidPlatformTrust`, `JcaSignatureVerifier`, `PkixPathBuilderFallback`, the `HttpFetcher`
-    implementations, `RevoktSyncWorker`, `SymVerifier`, `ReferenceWalker`). No type resolution, so it runs on commonMain.
+    implementations, `RevoktSyncWorker`, `SymVerifier`, `ReferenceWalker`, `BcSignatureVerifier`). No type resolution, so it runs on commonMain.
   - `NoDataOrValueClassOnPublicSurface` on published modules (§4).
   - `ClubcardPortRules` in `…clubcard.port`: no `inline fun`, no `const val` (§3.1 item 5).
   - `ForbiddenImport` in a dedicated `detektCommonMain` task that the kmp-library plugin registers over
@@ -636,7 +636,7 @@ ADR-0006). Done means merged.
 | Formatting | ktlint | `check` | yes | live |
 | Complexity, forbidden APIs, custom rules | detekt + `revokt-detekt-rules` | `check` | yes | live |
 | commonMain purity | detekt `detektCommonMain` (fast) and the `linuxX64` compile under `-Prevokt.purityGate` (authoritative) | `check`; `ci-extras` | yes | live |
-| API-26 safety of jvm modules | animal-sniffer `gummy-bears-api-26` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp` and `revokt-testing` |
+| API-26 safety of jvm modules | animal-sniffer `gummy-bears-api-26` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-testing` and `revokt-bc` |
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |

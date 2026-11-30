@@ -26,6 +26,8 @@ pitest-junit5 = "1.2.3"
 okhttp = "4.12.1"
 okhttp5 = "5.5.1"
 ktor = "3.6.0"
+# revokt-bc (spec §3): its SignatureVerifier runs JcaSignatureVerifier's tables over this provider (#394, B38).
+bcprov = "1.87"
 robolectric = "4.17"
 # Oracle 2 of spec §9.2 (test only): the current and the previous minor, both named in gradle/oracle-matrix.properties.
 conscrypt = "2.8.0"
@@ -45,6 +47,7 @@ pitest-junit5-plugin = { module = "org.pitest:pitest-junit5-plugin", version.ref
 gummy-bears-api26 = { module = "com.toasttab.android:gummy-bears-api-26", version.ref = "gummy-bears" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp5 = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp5" }
+bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 conscrypt-openjdk-uber = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }

@@ -1,0 +1,422 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.bc.verify
+
+import dev.revokt.VerifyResult.INVALID
+import dev.revokt.VerifyResult.UNSUPPORTED
+import dev.revokt.VerifyResult.VERIFIED
+import dev.revokt.bc.verify.BcFixtures.BC
+import dev.revokt.bc.verify.BcFixtures.COMPOSITE
+import dev.revokt.bc.verify.BcFixtures.MESSAGE
+import dev.revokt.bc.verify.BcFixtures.NULL
+import dev.revokt.bc.verify.BcFixtures.algId
+import dev.revokt.bc.verify.BcFixtures.flip
+import dev.revokt.bc.verify.BcFixtures.sign
+import dev.revokt.verify.JcaSignatureVerifier
+import org.junit.jupiter.api.Timeout
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Security
+import java.security.spec.ECGenParameterSpec
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Spec §3 "Verifier contract" and §9's verifier row under BouncyCastle (`revokt-bc`, #394): [BcSignatureVerifier] runs
+ * `JcaSignatureVerifier`'s tables, probe and classification over bcprov. Every key and signature is made by a real
+ * provider (BouncyCastle, or the JDK's where the row compares the two); none is constructed to pass.
+ */
+@Timeout(60)
+class BcSignatureVerifierTest {
+    private val verifier = BcSignatureVerifier()
+
+    /** One signature OID with the key that signs under it and BouncyCastle's JCA name for it. */
+    private class Case(
+        val oid: String,
+        val jcaName: String,
+        val pair: KeyPair,
+        val parameters: ByteArray? = null,
+    )
+
+    private val rsa = BcFixtures.rsa()
+
+    private val classical: List<Case> =
+        listOf(
+            Case("${BcFixtures.PKCS1}.14", "SHA224withRSA", rsa, NULL),
+            Case("${BcFixtures.PKCS1}.11", "SHA256withRSA", rsa, NULL),
+            Case("${BcFixtures.PKCS1}.12", "SHA384withRSA", rsa, NULL),
+            Case("${BcFixtures.PKCS1}.13", "SHA512withRSA", rsa, NULL),
+            Case("${BcFixtures.PKCS1}.11", "SHA256withRSA", rsa),
+            Case("1.2.840.10045.4.3.1", "SHA224withECDSA", BcFixtures.ec("secp224r1")),
+            Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", BcFixtures.ec("secp256r1")),
+            Case(BcFixtures.ECDSA_SHA384, "SHA384withECDSA", BcFixtures.ec("secp384r1")),
+            Case(BcFixtures.ECDSA_SHA512, "SHA512withECDSA", BcFixtures.ec("secp521r1")),
+            Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", BcFixtures.ec("brainpoolP256r1")),
+            Case(BcFixtures.ECDSA_SHA384, "SHA384withECDSA", BcFixtures.ec("brainpoolP384r1")),
+            Case(BcFixtures.ECDSA_SHA512, "SHA512withECDSA", BcFixtures.ec("brainpoolP512r1")),
+            Case(BcFixtures.ED25519, "Ed25519", BcFixtures.pair("Ed25519")),
+            Case(BcFixtures.ED448, "Ed448", BcFixtures.pair("Ed448")),
+        )
+
+    private val mlDsa: List<Case> =
+        listOf(
+            Case(BcFixtures.ML_DSA_44, "ML-DSA-44", BcFixtures.pair("ML-DSA-44")),
+            Case(BcFixtures.ML_DSA_65, "ML-DSA-65", BcFixtures.pair("ML-DSA-65")),
+            Case(BcFixtures.ML_DSA_87, "ML-DSA-87", BcFixtures.pair("ML-DSA-87")),
+        )
+
+    private fun slhDsa(): List<Case> = BcFixtures.SLH_DSA.map { (oid, name) -> Case(oid, name, BcFixtures.pair(name)) }
+
+    private fun composite(): List<Case> = COMPOSITE.map { Case(it, it, BcFixtures.composite(it)) }
+
+    private fun Case.verify(
+        message: ByteArray = MESSAGE,
+        signature: ByteArray = sign(jcaName, pair.private),
+        key: ByteArray = pair.public.encoded,
+        with: dev.revokt.SignatureVerifier = verifier,
+    ) = with.verify(algId(oid, parameters), key, message, signature)
+
+    @Test
+    fun `verifier probe under BouncyCastle 1_87 lists only the SHA-512 truncated RSA names`() {
+        // bcprov registers SHA-512/224 and SHA-512/256 with RSA as SHA512(224)WITHRSA and SHA512(256)WITHRSA, not
+        // under the standard names the table looks up (spec §3 "From OID to JCA service"). Everything else in the
+        // tables, the brainpool curves, ML-DSA, the 12 SLH-DSA sets and the 18 composites included, is supported.
+        assertEquals(setOf(BcFixtures.SHA512_224_RSA, BcFixtures.SHA512_256_RSA), verifier.unsupportedOids())
+    }
+
+    @Test
+    fun `verifier the SHA-512 truncated RSA signatures are UNSUPPORTED under BouncyCastle`() {
+        val sunRsaSign = Security.getProvider("SunRsaSign")
+        for ((oid, name) in listOf(
+            BcFixtures.SHA512_224_RSA to "SHA512/224withRSA",
+            BcFixtures.SHA512_256_RSA to "SHA512/256withRSA",
+        )) {
+            val case = Case(oid, name, rsa, NULL)
+            val signature = sign(name, rsa.private, provider = sunRsaSign)
+            assertEquals(VERIFIED, case.verify(signature = signature, with = JcaSignatureVerifier()), "$name, the JDK")
+            assertEquals(UNSUPPORTED, case.verify(signature = signature), name)
+        }
+    }
+
+    @Test
+    fun `verifier every listed classical algorithm verifies BouncyCastle's signature`() {
+        for (case in classical) {
+            assertEquals(VERIFIED, case.verify(), case.jcaName)
+            assertEquals(INVALID, case.verify(signature = flip(sign(case.jcaName, case.pair.private))), case.jcaName)
+            assertEquals(INVALID, case.verify(message = flip(MESSAGE)), "${case.jcaName}, another message")
+        }
+    }
+
+    @Test
+    fun `verifier BouncyCastle agrees with the JDK's providers on the JDK's own signatures`() {
+        // Keys and signatures from SunRsaSign and SunEC on the curves the JDK still signs on.
+        val jdk = JcaSignatureVerifier()
+        val pairs =
+            listOf(
+                Triple(BcFixtures.SHA256_RSA, "SHA256withRSA", jdkPair("RSA") { initialize(2048) }),
+                Triple(
+                    BcFixtures.ECDSA_SHA256,
+                    "SHA256withECDSA",
+                    jdkPair("EC") { initialize(ECGenParameterSpec("secp256r1")) },
+                ),
+                Triple(
+                    BcFixtures.ECDSA_SHA384,
+                    "SHA384withECDSA",
+                    jdkPair("EC") { initialize(ECGenParameterSpec("secp384r1")) },
+                ),
+                Triple(BcFixtures.ED25519, "Ed25519", jdkPair("Ed25519") {}),
+                Triple(BcFixtures.ED448, "Ed448", jdkPair("Ed448") {}),
+            )
+        for ((oid, name, pair) in pairs) {
+            val parameters = if (oid == BcFixtures.SHA256_RSA) NULL else null
+            val jdkSignature = sign(name, pair.private, provider = jdkProvider(name))
+            val case = Case(oid, name, pair, parameters)
+            assertEquals(VERIFIED, case.verify(signature = jdkSignature), "$name, the JDK's signature under BC")
+            assertEquals(VERIFIED, case.verify(with = jdk), "$name, BC's signature under the JDK")
+            assertEquals(INVALID, case.verify(signature = flip(jdkSignature)), name)
+        }
+    }
+
+    private fun jdkPair(
+        algorithm: String,
+        init: KeyPairGenerator.() -> Unit,
+    ): KeyPair = KeyPairGenerator.getInstance(algorithm).apply(init).generateKeyPair()
+
+    /** The JDK's provider for [name]: the first installed one, which is never BouncyCastle (it is not installed). */
+    private fun jdkProvider(name: String) =
+        java.security.Signature
+            .getInstance(name)
+            .provider
+
+    @Test
+    fun `verifier ML-DSA-44, 65 and 87 verify BouncyCastle's signatures`() {
+        for (case in mlDsa) {
+            assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.jcaName}: the SPKI names RFC 9881's OID")
+            assertEquals(VERIFIED, case.verify(), case.jcaName)
+            assertEquals(INVALID, case.verify(signature = flip(sign(case.jcaName, case.pair.private))), case.jcaName)
+            assertEquals(INVALID, case.verify(message = flip(MESSAGE)), case.jcaName)
+        }
+        // A key of one parameter set cannot have made another's signature, whatever the bytes.
+        val (l44, l65) = mlDsa
+        assertEquals(
+            INVALID,
+            l65.verify(signature = sign("ML-DSA-44", l44.pair.private), key = l44.pair.public.encoded),
+        )
+    }
+
+    @Test
+    fun `verifier the 12 SLH-DSA sets verify BouncyCastle's signatures`() {
+        for (case in slhDsa()) {
+            assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.jcaName}: the SPKI names its OID")
+            val signature = sign(case.jcaName, case.pair.private)
+            assertEquals(VERIFIED, case.verify(signature = signature), case.jcaName)
+            assertEquals(INVALID, case.verify(signature = flip(signature)), case.jcaName)
+            assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.jcaName)
+            // Unsupported under the JDK's providers (spec Appendix A: no JDK registers SLH-DSA).
+            assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.jcaName)
+        }
+    }
+
+    @Test
+    fun `verifier the 18 composite ML-DSA OIDs verify BouncyCastle's signatures`() {
+        for (case in composite()) {
+            assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.oid}: the SPKI names the composite OID")
+            val signature = sign(case.jcaName, case.pair.private)
+            assertEquals(VERIFIED, case.verify(signature = signature), case.oid)
+            assertEquals(INVALID, case.verify(signature = flip(signature)), case.oid)
+            assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.oid)
+            assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.oid)
+        }
+    }
+
+    @Test
+    fun `verifier signature OIDs outside the table are INVALID even when BouncyCastle would verify them`() {
+        // sha1WithRSAEncryption and ecdsa-with-SHA1: BouncyCastle verifies both, the tables have neither (spec §3).
+        val ec = BcFixtures.ec("brainpoolP256r1")
+        val cases =
+            listOf(
+                Case(BcFixtures.SHA1_RSA, "SHA1withRSA", rsa, NULL),
+                Case(BcFixtures.ECDSA_SHA1, "SHA1withECDSA", ec),
+            )
+        for (case in cases) {
+            val signature = sign(case.jcaName, case.pair.private)
+            assertTrue(verifies(case.jcaName, case.pair, signature), "${case.jcaName}: BouncyCastle verifies it")
+            assertEquals(INVALID, case.verify(signature = signature), case.jcaName)
+            assertTrue(case.oid !in verifier.unsupportedOids(), case.oid)
+        }
+    }
+
+    @Test
+    fun `verifier a key that cannot have made the signature is INVALID`() {
+        val ec = BcFixtures.ec("brainpoolP256r1")
+        val ed = BcFixtures.pair("Ed25519")
+        val mlDsa44 = BcFixtures.pair("ML-DSA-44")
+        val pssKey = BcFixtures.pair("RSASSA-PSS", size = 2048)
+        assertEquals(BcFixtures.PSS, oidOf(pssKey.public.encoded), "BouncyCastle's RSASSA-PSS key names id-RSASSA-PSS")
+        val cases =
+            listOf(
+                // An EC key under an RSA OID, and an RSA key under an ECDSA OID.
+                Triple(Case(BcFixtures.SHA256_RSA, "SHA256withRSA", rsa, NULL), ec, "EC key, RSA OID"),
+                Triple(Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", ec), rsa, "RSA key, ECDSA OID"),
+                // An id-RSASSA-PSS key signs PSS only (RFC 4055 §1.2).
+                Triple(Case(BcFixtures.SHA256_RSA, "SHA256withRSA", pssKey, NULL), pssKey, "PSS key, PKCS#1 OID"),
+                // EdDSA and ML-DSA: the key OID is the signature OID.
+                Triple(Case(BcFixtures.ED25519, "Ed25519", ed), BcFixtures.pair("Ed448"), "Ed448 key, Ed25519 OID"),
+                Triple(Case(BcFixtures.ML_DSA_65, "ML-DSA-44", mlDsa44), mlDsa44, "ML-DSA-44 key, ML-DSA-65 OID"),
+                Triple(Case(COMPOSITE[2], "ML-DSA-44", mlDsa44), mlDsa44, "ML-DSA-44 key, composite OID"),
+            )
+        for ((case, keyPair, what) in cases) {
+            val signature = runCatching { sign(case.jcaName, case.pair.private) }.getOrDefault(ByteArray(64) { 1 })
+            assertEquals(INVALID, case.verify(signature = signature, key = keyPair.public.encoded), what)
+        }
+    }
+
+    @Test
+    fun `verifier parameters other than absent or NULL outside PSS are INVALID`() {
+        val ec = BcFixtures.ec("brainpoolP256r1")
+        val signature = sign("SHA256withECDSA", ec.private)
+        val ecdsa = Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", ec)
+        assertEquals(VERIFIED, ecdsa.verify(signature = signature))
+        assertEquals(VERIFIED, Case(ecdsa.oid, ecdsa.jcaName, ec, NULL).verify(signature = signature), "NULL")
+        for (parameters in listOf(
+            BcFixtures.oid(BcFixtures.BRAINPOOL_P256),
+            BcFixtures.integer(java.math.BigInteger.ONE),
+        )) {
+            assertEquals(INVALID, Case(ecdsa.oid, ecdsa.jcaName, ec, parameters).verify(signature = signature))
+        }
+        val ml = mlDsa.first()
+        val mlSignature = sign(ml.jcaName, ml.pair.private)
+        assertEquals(INVALID, Case(ml.oid, ml.jcaName, ml.pair, BcFixtures.oid(ml.oid)).verify(signature = mlSignature))
+    }
+
+    @Test
+    fun `verifier PSS parameters under BouncyCastle`() {
+        val pss = {
+            hash: String?,
+            mgf: String?,
+            salt: Int?,
+            ->
+            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, BcFixtures.pssParams(hash, mgf, salt))
+        }
+        val sha = mapOf(BcFixtures.SHA256 to "SHA-256", BcFixtures.SHA384 to "SHA-384", BcFixtures.SHA512 to "SHA-512")
+        // SHA-2 message and MGF1 hashes, explicit: VERIFIED, for BouncyCastle's and the rsaEncryption key.
+        for ((oid, name) in sha) {
+            val salt = name.substringAfter('-').toInt() / 8
+            val signature = sign("RSASSA-PSS", rsa.private, params = BcFixtures.pssSpec(name, name, salt))
+            assertEquals(VERIFIED, pss(oid, oid, salt).verify(signature = signature), name)
+            assertEquals(INVALID, pss(oid, oid, salt).verify(signature = flip(signature)), name)
+        }
+        // Each INVALID whatever the provider would answer (spec §3 "id-RSASSA-PSS parameters"), each signature
+        // really made under the parameters it names: BouncyCastle signs the SHA-1 ones, and SunRsaSign the SHA-256
+        // ones under MGF1 with SHA-1, a mix BouncyCastle refuses to sign but the JDK verifies (spec §9's row).
+        val sha1 = BcFixtures.pssSpec("SHA-1", "SHA-1", 20)
+        val mixed = BcFixtures.pssSpec("SHA-256", "SHA-1", 32)
+        val sunRsaSign = Security.getProvider("SunRsaSign")
+        val cases =
+            listOf(
+                Triple(pss(BcFixtures.SHA1, BcFixtures.SHA1, 20), sha1 to BC, "SHA-1 message and MGF1 hashes"),
+                Triple(pss(null, null, null), sha1 to BC, "the all-default parameters (SHA-1)"),
+                Triple(
+                    pss(BcFixtures.SHA256, BcFixtures.SHA1, 32),
+                    mixed to sunRsaSign,
+                    "SHA-256 under MGF1 with SHA-1",
+                ),
+                Triple(pss(BcFixtures.SHA256, null, 32), mixed to sunRsaSign, "SHA-256 with the default MGF1 (SHA-1)"),
+            )
+        for ((case, made, what) in cases) {
+            val (spec, provider) = made
+            val signature = sign("RSASSA-PSS", rsa.private, params = spec, provider = provider)
+            assertTrue(verifies("RSASSA-PSS", rsa, signature, spec, provider), "$what: ${provider.name} verifies it")
+            assertEquals(INVALID, case.verify(signature = signature), what)
+        }
+        val sha256 = sign("RSASSA-PSS", rsa.private, params = BcFixtures.pssSpec("SHA-256", "SHA-256", 32))
+        val otherMgf =
+            Case(
+                BcFixtures.PSS,
+                "RSASSA-PSS",
+                rsa,
+                BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, mgf = "${BcFixtures.PKCS1}.9"),
+            )
+        assertEquals(INVALID, otherMgf.verify(signature = sha256), "a mask generation function other than id-mgf1")
+        assertEquals(INVALID, Case(BcFixtures.PSS, "RSASSA-PSS", rsa).verify(signature = sha256), "absent parameters")
+        assertEquals(
+            INVALID,
+            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, NULL).verify(signature = sha256),
+            "NULL parameters",
+        )
+        assertEquals(
+            INVALID,
+            pss(BcFixtures.SHA256, BcFixtures.SHA256, 2_049).verify(signature = sha256),
+            "salt over 2,048",
+        )
+        val trailer = { field: Int ->
+            val params = BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, trailer = field)
+            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, params)
+        }
+        assertEquals(VERIFIED, trailer(1).verify(signature = sha256), "trailerField 1, written out")
+        assertEquals(INVALID, trailer(2).verify(signature = sha256), "trailerField 2")
+        // BouncyCastle's id-RSASSA-PSS key verifies a PSS signature (RFC 4055 §1.2).
+        val pssKey = BcFixtures.pair("RSASSA-PSS", size = 2048)
+        val pssSignature = sign("RSASSA-PSS", pssKey.private, params = BcFixtures.pssSpec("SHA-384", "SHA-384", 48))
+        val onPssKey =
+            Case(BcFixtures.PSS, "RSASSA-PSS", pssKey, BcFixtures.pssParams(BcFixtures.SHA384, BcFixtures.SHA384, 48))
+        assertEquals(VERIFIED, onPssKey.verify(signature = pssSignature))
+    }
+
+    @Test
+    fun `verifier an off-curve brainpool point is INVALID`() {
+        for (curve in BcFixtures.BRAINPOOL) {
+            val pair = BcFixtures.ec(curve)
+            val encoded = pair.public.encoded
+            // The last byte of the uncompressed point's y: the point leaves the curve, the SPKI stays well formed.
+            val offCurve = flip(encoded)
+            val case = Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", pair)
+            assertEquals(INVALID, case.verify(key = offCurve), curve)
+        }
+    }
+
+    @Test
+    fun `verifier malformed inputs are INVALID and never throw`() {
+        val ec = BcFixtures.ec("brainpoolP256r1")
+        val ml = BcFixtures.pair("ML-DSA-44")
+        val slh = BcFixtures.pair("SLH-DSA-SHA2-128f")
+        val composite = BcFixtures.composite(COMPOSITE[2])
+        val junk =
+            listOf(ByteArray(0), ByteArray(1), ByteArray(64) { 0x30 }, BcFixtures.seq(), BcFixtures.bytes(0x30, 0x80))
+        val keys =
+            listOf(
+                BcFixtures.ECDSA_SHA256 to ec.public.encoded,
+                BcFixtures.ML_DSA_44 to ml.public.encoded,
+                BcFixtures.SLH_DSA.first { it.second == "SLH-DSA-SHA2-128f" }.first to slh.public.encoded,
+                COMPOSITE[2] to composite.public.encoded,
+                BcFixtures.SHA256_RSA to rsa.public.encoded,
+            )
+        for ((oid, key) in keys) {
+            val sigAlg = algId(oid, if (oid == BcFixtures.SHA256_RSA) NULL else null)
+            for (signature in junk) {
+                assertEquals(
+                    INVALID,
+                    verifier.verify(sigAlg, key, MESSAGE, signature),
+                    "$oid sig ${signature.size}",
+                )
+            }
+            // The key's bits truncated or replaced, inside a well-formed SPKI of the same algorithm.
+            val algorithm = algorithmOf(key)
+            for (bits in listOf(ByteArray(0), ByteArray(1), ByteArray(31) { 7 }, key.copyOf(key.size / 2))) {
+                val spki = BcFixtures.spki(algorithm, bits)
+                assertEquals(
+                    INVALID,
+                    verifier.verify(sigAlg, spki, MESSAGE, ByteArray(64) { 1 }),
+                    "$oid key ${bits.size}",
+                )
+            }
+            for (spki in junk) {
+                assertEquals(
+                    INVALID,
+                    verifier.verify(sigAlg, spki, MESSAGE, ByteArray(64)),
+                    "$oid spki ${spki.size}",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `verifier BouncyCastle is never installed and the global provider list is unchanged`() {
+        val before = Security.getProviders().map { it.name to it.versionStr }
+        val fresh = BcSignatureVerifier()
+        val ml = mlDsa.first()
+        assertEquals(VERIFIED, ml.verify(with = fresh))
+        assertEquals(INVALID, fresh.verify(algId(ml.oid), ml.pair.public.encoded, MESSAGE, ByteArray(1)))
+        assertEquals(before, Security.getProviders().map { it.name to it.versionStr }, "the provider list is unchanged")
+        assertNull(Security.getProvider(BC.name), "building or using the verifier installs no provider")
+    }
+
+    private fun verifies(
+        name: String,
+        pair: KeyPair,
+        signature: ByteArray,
+        spec: java.security.spec.AlgorithmParameterSpec? = null,
+        provider: java.security.Provider = BC,
+    ): Boolean {
+        val s = java.security.Signature.getInstance(name, provider)
+        s.initVerify(pair.public)
+        spec?.let { s.setParameter(it) }
+        s.update(MESSAGE)
+        return s.verify(signature)
+    }
+
+    /** The DER `AlgorithmIdentifier` of the SPKI [spki], read through BouncyCastle's ASN.1 parser. */
+    private fun algorithmOf(spki: ByteArray): ByteArray =
+        org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+            .getInstance(spki)
+            .algorithm.encoded
+
+    /** The algorithm OID of the DER SPKI [spki], read through BouncyCastle's ASN.1 parser. */
+    private fun oidOf(spki: ByteArray): String =
+        org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+            .getInstance(spki)
+            .algorithm.algorithm.id
+}

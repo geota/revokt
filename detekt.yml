@@ -29,6 +29,7 @@ revokt:
       - 'dev.revokt.android.work.RevoktSyncWorker'
       - 'dev.revokt.testing.SymVerifier'
       - 'dev.revokt.testing.ReferenceWalker'
+      - 'dev.revokt.bc.verify.BcSignatureVerifier'
   NoDataOrValueClassOnPublicSurface:
     active: true
     excludes: ['**/test/**', '**/jvmTest/**', '**/commonTest/**']

@@ -243,13 +243,14 @@ tests; **live checks** are informational.
   parameters included; a SHA-256 message hash with MGF1 over SHA-1, which the JDK verifies; a mask generation
   function other than `id-mgf1`; each `UNSUPPORTED` instead under a provider without `id-RSASSA-PSS`); raw-to-DER
   edge cases; an off-curve point
-  on a supported OID → `INVALID`; [0.2, #172] ECDSA range (revision 54), on P-256, P-384 and P-521 (the brainpool cases under BC
-  were dropped in revision 56 with #175: the check reads n from the key's curve, and BC's path is tested with
-  `revokt-bc`): r or s of 0, of n and of n + 1 → `INVALID` before `Signature` is
+  on a supported OID → `INVALID`; [0.2, #172] ECDSA range (revision 54), on P-256, P-384 and P-521, and [0.3, #394] under BC in `revokt-bc` on brainpoolP256r1, P384r1 and P512r1
+  (`BcEcdsaRangeTest`): r or s of 0, of n and of n + 1 → `INVALID` before `Signature` is
   called; an ECDSA signature on a curve the probe marks unsupported → `UNSUPPORTED`, whatever its r and s; r = s = 0, the CVE-2022-21449 form, → `INVALID` against a stub provider that answers `VERIFIED` to every
   signature, so the row tests revokt's check and not the JDK's; an `ECDSA-Sig-Value` with trailing bytes, a negative
   INTEGER, a redundant leading `00`, a non-minimal length or a missing s → `INVALID`; a key whose curve order cannot be
-  read → `INVALID`; a valid signature rewritten to its high s (n − s) → `VERIFIED`; a throwing provider → `INVALID` plus `VerifierError`; PQ chain matrix.
+  read → `INVALID`; a valid signature rewritten to its high s (n − s) → `VERIFIED`; a throwing provider → `INVALID` plus `VerifierError`; PQ chain matrix. [0.3, #394] Under BC (`revokt-bc`): the
+  probe, PSS parameters, key-OID gaps, an off-curve point, the ECDSA rows without a stub provider, and the PQ chain
+  matrix with SLH-DSA, composite and brainpool links (`BcSignatureVerifierTest`, `BcEcdsaRangeTest`, `BcChainTest`).
 - **Parser corpus** and the §9.2 differential parser oracle; **Android instrumented** (API 26, 31,
   34, 36) including the PKIX fallback (the jvmMain `PkixPathBuilderFallback` through ojluni, JVM-tested in 0.2), the
   null-host extension-call probe, the default file system listing the `unix` attribute view (so `JvmStorage`'s

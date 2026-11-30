@@ -16,6 +16,9 @@
 "area/testing":
   - changed-files:
       - any-glob-to-any-file: ["revokt-testing/**"]
+"area/bc":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-bc/**"]
 "area/bom":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bom/**"]
