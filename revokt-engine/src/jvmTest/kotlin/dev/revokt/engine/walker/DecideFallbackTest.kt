@@ -18,7 +18,10 @@ import dev.revokt.WalkStats
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.budget
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.TELETEX_STRING
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.FixtureWorld.Companion.TELETEX_STRING
+import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test

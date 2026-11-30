@@ -26,6 +26,36 @@ public final class dev/revokt/testing/KeyId$Companion {
 	public final fun of ([B)Ldev/revokt/testing/KeyId;
 }
 
+public final class dev/revokt/testing/RecordedFixture {
+	public static final field Companion Ldev/revokt/testing/RecordedFixture$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabels ()Ljava/util/Map;
+	public final fun getLinks ()Ljava/util/Set;
+	public final fun getPathReason ()Ldev/revokt/PathReason;
+	public final fun getPathStatus ()Ldev/revokt/PathStatus;
+	public final fun getPreload ()Ljava/util/List;
+	public final fun getPresented ()Ljava/util/List;
+	public final fun getSnapshot ()Ljava/util/List;
+	public final fun getUnsupported ()Ljava/util/Set;
+	public final fun getVariant ()Ljava/lang/String;
+	public final fun getWalk ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun label ([B)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+	public final fun verifier ()Ldev/revokt/testing/SymVerifier;
+}
+
+public final class dev/revokt/testing/RecordedFixture$Companion {
+}
+
+public final class dev/revokt/testing/RecordedFixtures {
+	public static final field INSTANCE Ldev/revokt/testing/RecordedFixtures;
+	public final fun all ()Ljava/util/List;
+	public final fun getIds ()Ljava/util/List;
+	public final fun row (Ljava/lang/String;)Ljava/util/List;
+}
+
 public final class dev/revokt/testing/ReferenceWalker {
 	public static final field Companion Ldev/revokt/testing/ReferenceWalker$Companion;
 	public fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Lkotlin/jvm/functions/Function1;)V

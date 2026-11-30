@@ -7,7 +7,8 @@ import dev.revokt.RevoktLimits
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.walker.FixtureWorld
+import dev.revokt.engine.walker.keyHash
+import dev.revokt.testing.FixtureWorld
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals

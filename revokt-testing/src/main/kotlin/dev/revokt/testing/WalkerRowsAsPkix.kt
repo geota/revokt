@@ -1,17 +1,18 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.engine.walker
+package dev.revokt.testing
 
-import dev.revokt.NoIssuerReason
-import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.walker.ExpectedWalk.Companion.found
-import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.PRINTABLE_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.UTF8_STRING
-import dev.revokt.engine.walker.WalkerFixturesAs.dns
-import dev.revokt.engine.walker.WalkerFixturesAs.nameConstraints
-import dev.revokt.engine.walker.WalkerFixturesAs.san
+import dev.revokt.PathReason
+import dev.revokt.PathStatus
+import dev.revokt.RevoktTestingApi
+import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
+import dev.revokt.testing.FixtureWorld.Companion.UTF8_STRING
+import dev.revokt.testing.WalkColumn.Companion.found
+import dev.revokt.testing.WalkColumn.Companion.notFound
+import dev.revokt.testing.WalkerRowsAs.dns
+import dev.revokt.testing.WalkerRowsAs.nameConstraints
+import dev.revokt.testing.WalkerRowsAs.san
 
 /**
  * Row (as), the forms that follow mozilla::pkix (`pkixnames.cpp` at Firefox `cac25a6`): directoryName subtrees
@@ -19,30 +20,32 @@ import dev.revokt.engine.walker.WalkerFixturesAs.san
  * without a subjectAltName, the subject's emailAddress attributes, and the CN-ID of a serverAuth leaf whose
  * subjectAltName holds no dNSName or iPAddress. leaf → I → R with the constraints on I unless a case says otherwise.
  */
-internal object WalkerFixturesAsPkix {
+@RevoktTestingApi
+public object WalkerRowsAsPkix {
     private const val CN = "2.5.4.3"
     private const val O = "2.5.4.10"
     private const val EMAIL = "1.2.840.113549.1.9.1"
     private const val IA5_STRING = 0x16
     private const val BMP_STRING = 0x1e
 
-    fun rdn(
+    public fun rdn(
         oid: String,
         value: String,
         tag: Int = UTF8_STRING,
-    ): ByteArray = TestDer.tlv(0x31, TestDer.seq(TestDer.oid(oid), TestDer.tlv(tag, TestDer.ascii(value))))
+    ): ByteArray = DerWriter.tlv(0x31, DerWriter.seq(DerWriter.oid(oid), DerWriter.tlv(tag, DerWriter.ascii(value))))
 
-    fun name(vararg rdns: ByteArray): ByteArray = TestDer.seq(*rdns)
+    public fun name(vararg rdns: ByteArray): ByteArray = DerWriter.seq(*rdns)
 
-    fun dirName(vararg rdns: ByteArray): ByteArray = TestDer.tlv(0xa4, name(*rdns))
+    public fun dirName(vararg rdns: ByteArray): ByteArray = DerWriter.tlv(0xa4, name(*rdns))
 
-    fun email(address: String): ByteArray = TestDer.tlv(0x81, TestDer.ascii(address))
+    public fun email(address: String): ByteArray = DerWriter.tlv(0x81, DerWriter.ascii(address))
 
-    fun ip(vararg b: Int): ByteArray = TestDer.tlv(0x87, TestDer.bytes(*b))
+    public fun ip(vararg b: Int): ByteArray = DerWriter.tlv(0x87, DerWriter.bytes(*b))
 
     private val leafCn = rdn(CN, "leaf.example")
 
-    fun all(): List<WalkerFixture> = directoryName() + rfc822Name() + emailFallback() + commonName() + anchorDn()
+    public fun all(): List<RecordedFixture> =
+        directoryName() + rfc822Name() + emailFallback() + commonName() + anchorDn()
 
     /** One case: the leaf's [leafExtensions] and [leafSubject], I's nameConstraints [nc], and whether I is accepted. */
     private class Case(
@@ -51,9 +54,11 @@ internal object WalkerFixturesAsPkix {
         val passes: Boolean,
         val leafExtensions: List<ByteArray> = listOf(san(dns("leaf.example"))),
         val leafSubject: ByteArray? = null,
+        /** The leaf is outside §9.2's keyability profile, so the decision cuts it at step 3 (`PRODUCER_UNKEYABLE`). */
+        val unkeyable: Boolean = false,
     )
 
-    private fun fixtures(cases: List<Case>): List<WalkerFixture> =
+    private fun fixtures(cases: List<Case>): List<RecordedFixture> =
         cases.map { c ->
             val h =
                 Honest(
@@ -61,21 +66,24 @@ internal object WalkerFixturesAsPkix {
                     intermediateExtensions = listOf(c.nc),
                     leafSubject = c.leafSubject,
                 )
+            val walk =
+                if (c.passes) {
+                    found(h.path).copy(verifications = 2, candidatesExplored = 2)
+                } else {
+                    notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
+                }
             h.fixture(
                 "as",
                 c.variant,
                 presented = listOf(h.leaf, h.intermediate),
-                walk =
-                    if (c.passes) {
-                        found(h.path).copy(verifications = 2, candidatesExplored = 2)
-                    } else {
-                        notFound(NoIssuerReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
-                    },
+                walk = walk,
+                status = if (c.unkeyable) PathStatus.PARSE_FAILED else RecordedFixture.statusOf(walk),
+                reason = if (c.unkeyable) PathReason.PRODUCER_UNKEYABLE else RecordedFixture.reasonOf(walk),
             )
         }
 
     /** The leaf's subject is `CN=leaf.example`, a UTF8String; a permitted Name must be a prefix of it, AVA by AVA. */
-    private fun directoryName(): List<WalkerFixture> =
+    private fun directoryName(): List<RecordedFixture> =
         fixtures(
             listOf(
                 Case("permitted directoryName, the leaf's subject", nameConstraints(listOf(dirName(leafCn))), true),
@@ -111,12 +119,13 @@ internal object WalkerFixturesAsPkix {
                     nameConstraints(listOf(dirName(leafCn))),
                     false,
                     leafExtensions = listOf(san(dns("leaf.example"), dirName(rdn(CN, "other.example")))),
+                    unkeyable = true,
                 ),
             ),
         )
 
     /** The leaf's subjectAltName holds `leaf.example` and the mailbox `user@mail.example`. */
-    private fun rfc822Name(): List<WalkerFixture> {
+    private fun rfc822Name(): List<RecordedFixture> {
         val mailbox = listOf(san(dns("leaf.example"), email("user@mail.example")))
         return fixtures(
             listOf(
@@ -157,7 +166,7 @@ internal object WalkerFixturesAsPkix {
     }
 
     /** No subjectAltName: the subject's emailAddress attributes are the rfc822Names (its CN-ID binds no rfc822Name). */
-    private fun emailFallback(): List<WalkerFixture> {
+    private fun emailFallback(): List<RecordedFixture> {
         fun subject(tag: Int) = name(leafCn, rdn(EMAIL, "user@mail.example", tag))
         return fixtures(
             listOf(
@@ -193,7 +202,7 @@ internal object WalkerFixturesAsPkix {
     }
 
     /** A serverAuth leaf whose subjectAltName has no dNSName or iPAddress presents its last CN as a CN-ID. */
-    private fun commonName(): List<WalkerFixture> {
+    private fun commonName(): List<RecordedFixture> {
         val other = nameConstraints(listOf(dns("other.example")))
         return fixtures(
             listOf(
@@ -238,7 +247,14 @@ internal object WalkerFixturesAsPkix {
                     emptyList(),
                     name(leafCn, rdn(CN, "other.example")),
                 ),
-                Case("a BMPString CN is no CN-ID", other, true, emptyList(), name(rdn(CN, "leaf.example", BMP_STRING))),
+                Case(
+                    "a BMPString CN is no CN-ID",
+                    other,
+                    true,
+                    emptyList(),
+                    name(rdn(CN, "leaf.example", BMP_STRING)),
+                    unkeyable = true,
+                ),
                 Case("a CN that is no host name", other, true, emptyList(), name(rdn(CN, "Leaf Server"))),
             ),
         )
@@ -248,7 +264,7 @@ internal object WalkerFixturesAsPkix {
      * An anchor R permitting the Name `O=Example` binds I and the leaf below it: both inside → `Found`; the leaf or I
      * outside → `UNANCHORED` after the leaf's link.
      */
-    private fun anchorDn(): List<WalkerFixture> =
+    private fun anchorDn(): List<RecordedFixture> =
         listOf(
             Triple("an anchor's directoryName, both inside", "Example", "Example"),
             Triple("an anchor's directoryName, the leaf outside", "Other", "Example"),
@@ -285,7 +301,7 @@ internal object WalkerFixturesAsPkix {
                 if (passes) {
                     found(listOf(leaf, i, root)).copy(verifications = 2, candidatesExplored = 2)
                 } else {
-                    notFound(NoIssuerReason.UNANCHORED).copy(verifications = 1, candidatesExplored = 2)
+                    notFound(PathReason.UNANCHORED).copy(verifications = 1, candidatesExplored = 2)
                 },
             )
         }

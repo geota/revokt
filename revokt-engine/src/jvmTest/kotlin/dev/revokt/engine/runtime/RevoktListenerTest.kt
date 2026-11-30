@@ -24,7 +24,8 @@ import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import org.junit.jupiter.api.Timeout
 import java.security.MessageDigest
 import java.util.Collections

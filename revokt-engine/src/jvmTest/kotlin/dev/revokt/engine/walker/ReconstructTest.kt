@@ -12,8 +12,11 @@ import dev.revokt.VerifyResult
 import dev.revokt.engine.walker.ExpectedWalk.Companion.budget
 import dev.revokt.engine.walker.ExpectedWalk.Companion.found
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
-import dev.revokt.engine.walker.FixtureWorld.Companion.PRINTABLE_STRING
-import dev.revokt.engine.walker.Honest
+import dev.revokt.testing.Deep
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
+import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import dev.revokt.testing.SymVerifier
 import okio.ByteString

@@ -8,11 +8,11 @@ package dev.revokt
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import kotlin.test.Test
 import kotlin.test.assertEquals

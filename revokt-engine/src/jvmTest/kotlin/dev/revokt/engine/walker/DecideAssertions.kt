@@ -23,6 +23,7 @@ import dev.revokt.VerifyResult
 import dev.revokt.WalkStats
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.TestDer
+import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.SymOids
 import okio.ByteString
 import okio.ByteString.Companion.toByteString

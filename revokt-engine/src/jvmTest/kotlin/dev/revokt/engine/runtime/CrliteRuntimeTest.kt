@@ -23,9 +23,9 @@ import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.seed.SeedFixture
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
-import dev.revokt.engine.walker.FixtureCert
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.Honest
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
