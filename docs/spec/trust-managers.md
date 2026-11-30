@@ -8,10 +8,13 @@ this file. Section numbers here are the core's, and flow and decision steps are 
 
 **Trust managers per delegate.** `trustManager(d)` and `sslContext(d, km)` create, look up and count instances under
 one lock, the factory lock: drain the `ReferenceQueue`, purge the entries whose trust-manager reference has cleared,
-count the live referents, and either return the instance whose delegate is `=== d` or create one. Before the cap
-throws, every entry whose `WeakReference.get()` is null is evicted, whether or not the `ReferenceQueue` has delivered
-it, and `IllegalStateException("<n> live trust managers; close clients or reuse delegates")` is thrown only when the
-live referents still reach `maxTrustManagers` (fixture (h) "`limits { maxTrustManagers = 2 }`";
+count the live referents, and either return the instance whose delegate is `=== d` or create one. Once it exists,
+the default delegate's instance (`revokt.trustManager`, and `trustManager(d)` for that delegate) is returned without
+the lock, and that read drains neither queue (`TrustManagerRegistryTest` "the same delegate twice is one instance,
+counted once, and an equal delegate is another"). Before the cap throws, every entry whose `WeakReference.get()` is
+null is evicted, whether or not the `ReferenceQueue` has delivered it, and
+`IllegalStateException("<n> live trust managers; close clients or reuse delegates")` is thrown only when the live
+referents still reach `maxTrustManagers` (fixture (h) "`limits { maxTrustManagers = 2 }`";
 `TrustManagerRegistryTest`). The `ReferenceQueue` is registered on the trust-manager reference
 (`TrustManagerRegistryTest`). Loader and refresh tasks hold a `WeakReference` to the trust manager, `get()` it on each
 run and reach the delegate through it, so no task keeps a dropped client's instance live (`TrustManagerRegistryTest`).
@@ -39,7 +42,7 @@ the JVM's join of the loader task run after the lock is released (`TrustManagerR
 `sslContext(delegate, keyManagers)` is memoised by bucket on identity hashes and matched by
 `delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
 are distinct keys. The memo holds each `SSLContext` through a `WeakReference`, so the client's own reference is what
-keeps a context, and the trust managers it holds, live. Its `ReferenceQueue` is drained on every factory call and on
+keeps a context, and the trust managers it holds, live. Its `ReferenceQueue` is drained on every factory call that takes the lock and on
 every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
 

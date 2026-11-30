@@ -30,6 +30,7 @@ import dev.revokt.SeedSource
 import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
+import dev.revokt.Verdict
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
@@ -46,6 +47,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.future.await
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -58,6 +61,8 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.KeyManager
+import javax.net.ssl.SSLContext
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
@@ -405,9 +410,10 @@ public class Revokt private constructor(
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
      * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
-     * `verdictCacheHits` stays 0 until the verdict cache.
+     * `verdictCacheHits` stays 0 until the verdict cache. `trustManagerCount` is the live trust managers ([trustManager]),
+     * read without the factory lock.
      */
-    public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
+    public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
 
     /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
     internal val lifecycleNow: RevoktLifecycle
@@ -418,48 +424,150 @@ public class Revokt private constructor(
 
     /**
      * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
-     * [lock], read without it.
+     * [lock], read without it. It also sits in [registry], where it counts toward the cap, and is held strongly here,
+     * so it is the same instance for the life of the instance.
      */
     @Volatile
     private var defaultTrustManager: RevoktTrustManager? = null
 
-    /** The thread building [trustManager]'s anchor snapshot under [lock], so a delegate calling back throws. */
+    /** The trust managers per delegate (spec §5.1 "Trust managers per delegate"), under [lock]. */
+    internal val registry = TrustManagerRegistry(config.maxTrustManagers)
+
+    /** The [sslContext] memo (spec trust-managers.md), under [lock]; emptied by [close]. */
+    internal val contexts = SslContextMemo()
+
+    /** The thread building a trust manager's anchor snapshot under [lock], so a delegate calling back throws. */
     private var factoryThread: Thread? = null
 
     /**
      * The single trust manager over the platform's default delegate, captured at `build()` (spec §4
-     * `revokt.trustManager`, §5.1): created on the first read, under the factory lock, and the same instance afterwards.
-     * Wire it as an `SSLContext`'s only trust manager: `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`.
-     *
-     * - **In `STARTED`** the instance gets its anchor snapshot here, before it is returned: the one [start] built over the
-     *   same delegate, else one built now. A throwing `getAcceptedIssuers()`, an empty or null anchor set, a null anchor
-     *   or no anchor that parses throws [IllegalStateException], and nothing is kept: the next read tries again.
-     * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
-     *   the store is touched, and throws [IllegalStateException] when it cannot: so a seed-only configuration over an
-     *   empty default trust store starts, unless this property was read before [start]. Until then it runs step 1 only.
-     * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
-     *
-     * A default delegate that is not an `X509ExtendedTrustManager` throws [IllegalArgumentException] on the JVM, where
-     * fronting it would drop SunJSSE's algorithm constraints and endpoint identification (spec §5.3). A delegate whose
-     * `getAcceptedIssuers()` reads this property again from inside the build throws [IllegalStateException].
+     * `revokt.trustManager`, §5.1): `trustManager(delegate)` for that delegate, created on the first read and the same
+     * instance afterwards. Wire it as an `SSLContext`'s only trust manager:
+     * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
      */
     public val trustManager: RevoktTrustManager
-        get() = defaultTrustManager ?: lock.withLock { defaultTrustManager ?: createTrustManager() }
+        get() = defaultTrustManager ?: lock.withLock { trustManagerLocked(config.defaultDelegate) }
 
-    /** [trustManager]'s creation, under [lock]: checked, given its snapshot in `STARTED`, then memoised. */
-    private fun createTrustManager(): RevoktTrustManager {
+    /**
+     * The trust manager over [delegate] (spec §4 `trustManager(delegate)`, §5.1 "Trust managers per delegate"): one
+     * instance per delegate, matched by identity (`===`), so the same delegate always gets the same instance and only
+     * distinct delegates create further ones; the default delegate's is [trustManager]. Creation, lookup and the cap run
+     * under the factory lock, the one [start] takes. Each instance is held weakly: one whose clients are dropped is
+     * collected, and stops counting toward the cap.
+     *
+     * - **In `STARTED`** a new instance gets its anchor snapshot before it is returned and registered: the one [start]
+     *   built over the same delegate, else one built now. A throwing `getAcceptedIssuers()`, an empty or null anchor
+     *   set, a null anchor or no anchor that parses throws [IllegalStateException], and nothing is registered or
+     *   memoised: the next call builds again.
+     * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
+     *   the store is touched, and throws [IllegalStateException] when it cannot. Until then it runs step 1 only.
+     * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
+     *
+     * A new instance while `limits { maxTrustManagers }` live ones exist throws
+     * `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`; the instances whose clients
+     * were dropped and collected are evicted first. A [delegate] that is not an `X509ExtendedTrustManager` throws
+     * [IllegalArgumentException] on the JVM, where fronting it would drop SunJSSE's algorithm constraints and endpoint
+     * identification (spec §5.3). A delegate whose `getAcceptedIssuers()` calls back here for a delegate with no
+     * instance yet throws `IllegalStateException("re-entrant trustManager() from a delegate")`.
+     */
+    public fun trustManager(delegate: X509TrustManager): RevoktTrustManager =
+        if (delegate === config.defaultDelegate) trustManager else lock.withLock { trustManagerLocked(delegate) }
+
+    /**
+     * An `SSLContext` (`TLS`, the default provider) whose only trust manager is `trustManager(delegate)` (spec §4
+     * `sslContext`), with [keyManagers] for client authentication; a null [delegate] is the default delegate, so
+     * [trustManager]. Memoised: the same delegate and the same key managers (the same array length, and `===` at every
+     * index; `null` and an empty array are distinct) return the same context while a client holds it, since the memo
+     * holds each context weakly. [close] drops every context, and a context created after it is not memoised. A
+     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing.
+     */
+    @JvmOverloads
+    public fun sslContext(
+        delegate: X509TrustManager? = null,
+        keyManagers: Array<KeyManager>? = null,
+    ): SSLContext =
+        lock.withLock {
+            val resolved = delegate ?: config.defaultDelegate
+            purgeLocked()
+            contexts.find(resolved, keyManagers)?.let { return it }
+            val manager = trustManagerLocked(resolved)
+            val context = SSLContext.getInstance("TLS")
+            context.init(keyManagers, arrayOf(manager), null)
+            if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
+            context
+        }
+
+    /**
+     * Evaluates [chain] as a handshake on `trustManager(delegate)` would, outside any handshake (spec §4
+     * `Revokt.evaluate`): flow step 1 always runs, as the delegate's 2-arg `checkServerTrusted(chain, "UNKNOWN")`
+     * (SunJSSE's own TLS 1.3 authType: a signature-capable key-usage check, and no endpoint identification, there being
+     * no peer), and a reject there propagates the delegate's [CertificateException] unchanged, with no verdict. Then
+     * flow steps 2 to 3b over that trust manager's snapshot: [host] is used for host' only; the verdict is counted on
+     * [status], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
+     * thrown. It never waits for data. A null [delegate] is the default delegate, so [trustManager]; another delegate
+     * uses, and if needed creates (counting toward `maxTrustManagers`), its registry instance, as [trustManager] does,
+     * with that method's throws, which come before step 1. The registry holds its instances weakly, so a caller that
+     * evaluates repeatedly with a [delegate] holds `trustManager(delegate)` while it does; otherwise each call may
+     * rebuild the instance and its anchor snapshot. [evaluator] shares nothing with it but the engine.
+     *
+     * Outside `STARTED` and under `Enforcement.OFF` there is no verdict: once step 1 returned, the call counts
+     * `unevaluated[reason]` as a handshake does and throws [IllegalStateException].
+     */
+    @Throws(CertificateException::class)
+    @JvmOverloads
+    public fun evaluate(
+        chain: List<X509Certificate>,
+        host: String? = null,
+        delegate: X509TrustManager? = null,
+    ): Verdict = (if (delegate == null) trustManager else trustManager(delegate)).evaluateDirect(chain, host)
+
+    /**
+     * `trustManager(delegate)` under [lock] (spec trust-managers.md): the queues drained and cleared entries purged, then
+     * the `===` instance, else a new one, checked, capped, given its snapshot in `STARTED` and only then registered.
+     */
+    private fun trustManagerLocked(delegate: X509TrustManager): RevoktTrustManager {
+        purgeLocked()
+        registry.find(delegate)?.let { return it }
         check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
-        val delegate = config.defaultDelegate
         require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
-            "the default delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
+            "the delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
                 "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
         }
+        registry.checkCap()
         val manager = RevoktTrustManager(this, delegate)
+        val isDefault = delegate === config.defaultDelegate
         if (lifecycle == RevoktLifecycle.STARTED) {
-            manager.anchors = indexed ?: trustManagerAnchors(delegate).also { indexed = it }
+            manager.anchors =
+                if (isDefault) {
+                    indexed ?: trustManagerAnchors(
+                        delegate,
+                    ).also { indexed = it }
+                } else {
+                    trustManagerAnchors(delegate)
+                }
         }
-        defaultTrustManager = manager
+        registry.register(manager)
+        if (isDefault) defaultTrustManager = manager
         return manager
+    }
+
+    /** Both factory queues drained (spec trust-managers.md: on every factory call), under [lock]. */
+    private fun purgeLocked() {
+        registry.purge()
+        contexts.purge()
+    }
+
+    /**
+     * The [sslContext] memo's queue drained on a loader task (spec trust-managers.md), under a `tryLock` that skips when
+     * the factory lock is contended, so the loader never blocks on it.
+     */
+    private fun purgeContextsFromLoader() {
+        if (!lock.tryLock()) return
+        try {
+            contexts.purge()
+        } finally {
+            lock.unlock()
+        }
     }
 
     /**
@@ -578,26 +686,25 @@ public class Revokt private constructor(
                     settings = Settings(enforcement, current.policy, warnings)
                     soleSeed(current)
                 }
-            // The trust manager read before start() gets its snapshot first, before the registry and the store
-            // lock: one it cannot get throws here, holding nothing (spec §5.1 "Anchor snapshot"). Without one, a
-            // default trust store that yields none leaves the evaluator without an index (§11's 0.2 row).
-            val early = defaultTrustManager
+            // The trust managers created before start() get their snapshots first, before the registry and the store
+            // lock: one it cannot get throws here, holding nothing, and the snapshots built for the others are dropped
+            // (spec §5.1 "Anchor snapshot"). Without the default one, a default trust store that yields none leaves
+            // the evaluator without an index (§11's 0.2 row).
+            val snapshots = LinkedHashMap<RevoktTrustManager, IndexedSnapshot>()
+            snapshotsLocked(snapshots, null)
             val index =
-                if (early != null) {
-                    trustManagerAnchors(early.platformDelegate)
-                } else {
-                    runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
-                }
+                defaultTrustManager?.let(snapshots::get)
+                    ?: runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
             // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
             runtime.openStore()
             val step = runtime.startSeedHeader(soleSeed)
             if (step == CrliteRuntime.SeedStep.DECODE) decodeUnlocked()
             val loadSeed = step == CrliteRuntime.SeedStep.LOADER
-            // A trust manager first read during the steps above (consumer code on this thread, or any thread during
+            // A trust manager first created during the steps above (consumer code on this thread, or any thread during
             // the decode) saw CREATED and has no snapshot: it gets one before the flip, or start() throws (spec §5.1
-            // lifecycle).
-            val manager = defaultTrustManager
-            val managerIndex = manager?.let { index ?: trustManagerAnchors(it.platformDelegate) }
+            // lifecycle). The default delegate's reuses the evaluator's index when there is one.
+            snapshotsLocked(snapshots, index)
+            val evaluatorIndex = index ?: defaultTrustManager?.let(snapshots::get)
             // From here to the flip under the setters' lock: a setter that completed during the steps above, in
             // another thread, is seen here, and one after the flip validates in STARTED.
             return synchronized(setterLock) {
@@ -626,9 +733,9 @@ public class Revokt private constructor(
                 loader = executor
                 current = first
                 loaderOwnsStore = true
-                indexed = index ?: managerIndex
-                // Before the flip: a handshake that reads STARTED finds the snapshot.
-                manager?.anchors = managerIndex
+                indexed = evaluatorIndex
+                // Before the flip: a handshake that reads STARTED finds each instance's snapshot.
+                for ((manager, snapshot) in snapshots) manager.anchors = snapshot
                 startTaskDone = done
                 // dataDeadline before the flip (spec §5.1 "Readiness"): a handshake that reads STARTED finds it.
                 val flipped = config.timeSource.markNow()
@@ -639,6 +746,22 @@ public class Revokt private constructor(
         } finally {
             // After the flip the loader may be writing, so close() releases the store once it has stopped.
             if (!loaderOwnsStore) releaseStore()
+        }
+    }
+
+    /**
+     * [start]'s snapshots, under [lock]: one per live trust manager that [snapshots] does not hold yet, in creation order,
+     * the default delegate's being [defaultIndex] when there is one (spec §5.1 "Anchor snapshot"). The first that cannot
+     * be built throws [IllegalStateException]; none is set on its instance here, only at the flip.
+     */
+    private fun snapshotsLocked(
+        snapshots: MutableMap<RevoktTrustManager, IndexedSnapshot>,
+        defaultIndex: IndexedSnapshot?,
+    ) {
+        for (manager in registry.live()) {
+            if (manager in snapshots) continue
+            val reused = if (manager === defaultTrustManager) defaultIndex else null
+            snapshots[manager] = reused ?: trustManagerAnchors(manager.platformDelegate)
         }
     }
 
@@ -703,6 +826,8 @@ public class Revokt private constructor(
             if (first) {
                 lifecycle = RevoktLifecycle.CLOSED
                 closing = thread
+                // Every memoised context dropped; one created after this is not memoised (spec trust-managers.md).
+                contexts.clear()
             }
             // STARTING (spec §5.1 lifecycle): start() has released the lock around its seed decode. Cancel it and wait,
             // unconditionally, until the decoding thread has taken the lock again and left, so that no store lock this
@@ -995,6 +1120,7 @@ public class Revokt private constructor(
     ) {
         var end: CrliteRuntime.StartTaskEnd? = null
         var fatal: Throwable? = null
+        purgeContextsFromLoader()
         try {
             end = runtime.startTaskWithSync(loadSeed, ::publish, ::nowMillis)
             fatal = end.fatal
@@ -1057,6 +1183,7 @@ public class Revokt private constructor(
     ) {
         var step: CrliteRuntime.SyncStep? = null
         var failure: Throwable? = null
+        purgeContextsFromLoader()
         try {
             step = runtime.syncStep(nowMillis())
         } catch (e: VirtualMachineError) {
@@ -1340,6 +1467,8 @@ public class Revokt private constructor(
             private set
         internal var maxChangesetRecords: Int = RevoktLimits.MAX_CHANGESET_RECORDS
             private set
+        internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
+            private set
 
         internal var pkixFallback: Boolean = true
             private set
@@ -1424,6 +1553,13 @@ public class Revokt private constructor(
         public fun maxChangesetRecords(records: Int): Builder = apply { maxChangesetRecords = records }
 
         /**
+         * The cap on live trust managers (spec §5.1 `MAX_TRUST_MANAGERS`, default 16), overridable in both directions:
+         * [build] throws below 1. It counts delegates, the default one's [Revokt.trustManager] included once read: at
+         * 1, that instance leaves no slot for another delegate.
+         */
+        public fun maxTrustManagers(count: Int): Builder = apply { maxTrustManagers = count }
+
+        /**
          * Whether the PKIX fallback runs when the walker finds no path (spec §5.1 decision step 6); default true. The
          * fallback is load-bearing where `NO_ISSUER` allows, as under [RevoktPolicy.DEFAULT]: [build] throws when it is
          * disabled and the policy's `NO_ISSUER` outcome is `ALLOW`.
@@ -1434,7 +1570,10 @@ public class Revokt private constructor(
         @JvmSynthetic
         public fun sources(block: Sources.() -> Unit): Builder = apply { Sources(this).block() }
 
-        /** Raises the download and record caps (Kotlin DSL; Java: [maxFilterBytes] and the other cap methods). */
+        /**
+         * Raises the download and record caps and sets the trust-manager cap (Kotlin DSL; Java: [maxFilterBytes] and the
+         * other cap methods).
+         */
         @JvmSynthetic
         public fun limits(block: Limits.() -> Unit): Builder = apply { Limits(this).block() }
 
@@ -1444,7 +1583,7 @@ public class Revokt private constructor(
          *   (`CHANNEL_UNSET`);
          * - the Remote Settings `baseUrl`, or a pinned `attachmentBaseUrl`, is not an `https` URL with a host, no
          *   userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch path accepts;
-         * - a download or record cap is below its `RevoktLimits` constant;
+         * - a download or record cap is below its `RevoktLimits` constant, or `maxTrustManagers` is below 1;
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
@@ -1471,7 +1610,10 @@ public class Revokt private constructor(
         }
     }
 
-    /** The `limits { }` scope (spec §4): the download and record caps, each raisable only. */
+    /**
+     * The `limits { }` scope (spec §4): the download and record caps, each raisable only, and [maxTrustManagers], in
+     * both directions.
+     */
     public class Limits internal constructor(
         private val builder: Builder,
     ) {
@@ -1501,6 +1643,13 @@ public class Revokt private constructor(
             get() = builder.maxChangesetRecords
             set(value) {
                 builder.maxChangesetRecords(value)
+            }
+
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var maxTrustManagers: Int
+            get() = builder.maxTrustManagers
+            set(value) {
+                builder.maxTrustManagers(value)
             }
     }
 }

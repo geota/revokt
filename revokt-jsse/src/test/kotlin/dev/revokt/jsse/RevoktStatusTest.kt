@@ -15,7 +15,9 @@ import dev.revokt.PathStatus
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktCertificateException
+import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStatus
 import dev.revokt.Rule
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.Timeout
 import java.net.Socket
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.X509ExtendedTrustManager
@@ -334,9 +337,17 @@ class RevoktStatusTest {
     }
 
     @Test
-    fun `Evaluator evaluate advances no counter`() {
+    fun `Evaluator evaluate advances no counter and emits nothing, while Revokt evaluate counts and emits`() {
         val revokt = refusing(Enforcement.ENFORCE).open()
         revokt.start()
+        val events = LinkedBlockingQueue<RevoktEvent>()
+        revokt.addListener(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) {
+                    events += event
+                }
+            },
+        ) { it.run() }
         val before = revokt.status()
         revokt.evaluator.evaluate(
             EvaluationRequest
@@ -345,6 +356,13 @@ class RevoktStatusTest {
                 .build(),
         )
         assertEquals(before, revokt.status())
+        assertTrue(events.isEmpty())
+        // Revokt.evaluate counts and emits as a handshake does (spec §4), and returns the reject.
+        revokt.evaluate(chain.toList())
+        val after = revokt.status()
+        assertEquals(before.evaluations + 1, after.evaluations)
+        assertEquals(1, after.rejects.getValue(Rule.NO_ISSUER))
+        assertEquals(1, events.size)
     }
 
     @Test
