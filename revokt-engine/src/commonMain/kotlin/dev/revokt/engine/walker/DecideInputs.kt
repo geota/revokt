@@ -21,9 +21,14 @@ internal class DecideInputs(
     val crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     val fallback: PathBuilderFallback?,
 ) {
-    /** The context of one decision at [nowMillis], with or without step 6's `PLATFORM_ONLY` promotion. */
+    /**
+     * The context of one decision at [nowMillis], with or without step 6's `PLATFORM_ONLY` promotion, and with decision
+     * step 4 when [stepFour] is set.
+     */
     fun at(
         nowMillis: Long,
         platformOnly: Boolean,
-    ): DecideContext = DecideContext(verifier, probe, crossCallMemo, fallback, nowMillis, platformOnly)
+        stepFour: StepFour? = null,
+    ): DecideContext =
+        DecideContext(verifier, probe, crossCallMemo, fallback, nowMillis, platformOnly, stepFour = stepFour)
 }

@@ -6,7 +6,8 @@ package dev.revokt.jsse
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
-import dev.revokt.RevoktInternalApi
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import javax.net.ssl.TrustManagerFactory
@@ -23,13 +24,16 @@ import javax.net.ssl.X509TrustManager
  * - [requiresExtendedDelegate] is true: SunJSSE applies algorithm constraints and endpoint identification only to an
  *   `X509ExtendedTrustManager`, so fronting a plain one would drop them.
  * - [verifiedChain] is null: the JDK's trust manager exposes no verified path; every chain is `RECONSTRUCTED`.
+ * - [cleanedChain], the 3-arg overload's return, is the presented chain as a list (spec §5.1 overload table): OkHttp
+ *   cleans it itself on the JVM.
+ * - [isSameTrustConfiguration] is the delegate's public `boolean isSameTrustConfiguration(String, String)` when it
+ *   declares one, else true, as `X509TrustManagerExtensions` answers for such a delegate (`RevoktTrustManagerTest`).
  * - [pathBuilder] is one [PkixPathBuilderFallback], `CertPathBuilder("PKIX")` over the snapshot's anchors.
  * - [anchors] is the delegate's `getAcceptedIssuers()`; a null array is the empty set.
  * - `canonicalSubject` is the interface default, `X500Principal.getName(CANONICAL)`.
  *
- * `@RevoktInternalApi` in 0.2: `Revokt` wires it itself and has no public `platformTrust(…)` member yet.
+ * The default `platformTrust` off Android (spec §4).
  */
-@RevoktInternalApi
 public class JvmPlatformTrust : PlatformTrust {
     private val delegate: X509ExtendedTrustManager by lazy {
         val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
@@ -52,6 +56,43 @@ public class JvmPlatformTrust : PlatformTrust {
         host: String?,
     ): List<X509Certificate>? = null
 
+    override fun cleanedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate> = chain.toList()
+
+    /**
+     * The delegate's answer when it declares the method, as Android's `RootTrustManager` does, else true. A method this
+     * code cannot invoke, and a checked exception from it, throw an unchecked `IllegalStateException` (Android's
+     * `X509TrustManagerExtensions` wraps them in a `RuntimeException`); the delegate's own unchecked throw propagates
+     * unchanged.
+     */
+    override fun isSameTrustConfiguration(
+        delegate: X509TrustManager,
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean {
+        // No such public method: one trust configuration, X509TrustManagerExtensions' default.
+        val method = sameTrustConfigurationMethod(delegate) ?: return true
+        val failure: Throwable =
+            try {
+                return method.invoke(delegate, hostname1, hostname2) as Boolean
+            } catch (e: IllegalAccessException) {
+                // A public method on a class this code cannot access: unchecked, as X509TrustManagerExtensions throws.
+                IllegalStateException("isSameTrustConfiguration is not accessible on ${delegate.javaClass.name}", e)
+            } catch (e: InvocationTargetException) {
+                // The delegate's own unchecked throw propagates as it is; a checked one is wrapped, as Android does.
+                val cause = e.cause
+                if (cause is RuntimeException || cause is Error) {
+                    cause
+                } else {
+                    IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
+                }
+            }
+        throw failure
+    }
+
     override fun pathBuilder(): PathBuilderFallback = fallback
 
     override fun anchors(delegate: X509TrustManager): List<X509Certificate> {
@@ -59,3 +100,11 @@ public class JvmPlatformTrust : PlatformTrust {
         return issuers?.toList().orEmpty()
     }
 }
+
+/** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */
+private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
+    delegate.javaClass.methods.firstOrNull {
+        it.name == "isSameTrustConfiguration" &&
+            it.returnType == Boolean::class.javaPrimitiveType &&
+            it.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java))
+    }

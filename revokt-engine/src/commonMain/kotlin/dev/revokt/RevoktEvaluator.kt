@@ -18,7 +18,9 @@ import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.PresentedCertificates
+import dev.revokt.engine.walker.StepFour
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.decideVerified
 import dev.revokt.engine.walker.verifiedAnchorSnapshotId
@@ -91,7 +93,8 @@ internal class RevoktEvaluator(
      * [snapshot] is the caller's one read of the generation reference, the one its verdict-cache key holds (by default
      * one read here). [paths] is the trust manager's path cache under this handshake's key (spec §5.1 flow step 2): a
      * hit is the decision, with no walk and no parse; a miss decides and stores the decision unless decide or step 6's
-     * `build` threw.
+     * `build` threw. [platform] is decision step 4's platform call (Android); it runs only when host' is known, and
+     * without it step 4 does not run.
      */
     @Suppress("LongParameterList") // The handshake's one read of each input, then its path-cache slot.
     fun handshake(
@@ -102,8 +105,10 @@ internal class RevoktEvaluator(
         shadow: Boolean = false,
         snapshot: GenerationSnapshot = generation(),
         paths: PathSlot? = null,
+        platform: PlatformPaths? = null,
     ): Evaluated {
-        val input = EvaluationInput(certificates, normalisedHost(host), snapshot, form)
+        val hostPrime = normalisedHost(host)
+        val input = EvaluationInput(certificates, hostPrime, snapshot, form)
         return run(
             Route.TRUST_MANAGER,
             input,
@@ -112,6 +117,7 @@ internal class RevoktEvaluator(
             nowMillis = null,
             keepAnswers = shadow,
             paths = paths,
+            stepFour = if (platform != null && hostPrime != null) StepFour(hostPrime, platform) else null,
         )
     }
 
@@ -127,6 +133,7 @@ internal class RevoktEvaluator(
         nowMillis: Long?,
         keepAnswers: Boolean = false,
         paths: PathSlot? = null,
+        stepFour: StepFour? = null,
     ): Evaluated {
         var hit = false
         val evaluated =
@@ -143,7 +150,7 @@ internal class RevoktEvaluator(
                                 input.certificates,
                                 indexed.index,
                                 indexed.snapshot,
-                                walk.at(now, platformOnly = route.platformOnly),
+                                walk.at(now, platformOnly = route.platformOnly, stepFour = stepFour),
                             )
                     }
                 },

@@ -12,7 +12,6 @@ import okio.ByteString.Companion.toByteString
  * and `ByteArray` getters return fresh copies. The snapshot also keeps the platform's own encodings of the anchors
  * (`getEncoded()`), which the PKIX fallback re-parses (§5.1 "PKIX fallback contract").
  */
-@RevoktInternalApi
 public class AnchorSnapshot private constructor(
     builder: Builder,
 ) {

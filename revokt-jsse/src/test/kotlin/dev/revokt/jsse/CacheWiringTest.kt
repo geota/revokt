@@ -72,6 +72,18 @@ class CacheWiringTest {
             host: String?,
         ): List<X509Certificate>? = null
 
+        override fun cleanedChain(
+            delegate: X509TrustManager,
+            chain: Array<X509Certificate>,
+            host: String?,
+        ): List<X509Certificate> = chain.toList()
+
+        override fun isSameTrustConfiguration(
+            delegate: X509TrustManager,
+            hostname1: String?,
+            hostname2: String?,
+        ): Boolean = true
+
         override fun pathBuilder(): PathBuilderFallback = fallback
 
         override fun anchors(delegate: X509TrustManager): List<X509Certificate> = listOf(TestPki.ca)

@@ -3,17 +3,17 @@
 
 package dev.revokt
 
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.X509TrustManager
 
 /**
- * What revokt needs from a platform's TLS stack (spec §3, §5.3): the default trust manager, its trust anchors, the PKIX
- * fallback and the name equality the walker relates certificates by. The JVM's is `JvmPlatformTrust` (revokt-jsse);
- * Android's is `AndroidPlatformTrust` (0.3). Both are final. `@RevoktInternalApi` in 0.2 (spec §3.1 item 4): the
- * binding wires `JvmPlatformTrust()` itself, and the type goes public with its first consumer outside revokt-engine and
- * revokt-jsse, the 0.3 Android binding.
+ * What revokt needs from a platform's TLS stack (spec §3, §5.2, §5.3): the default trust manager, its trust anchors, the
+ * verified chain decision step 4 takes, the 3-arg overload's return, the PKIX fallback and the name equality the walker
+ * relates certificates by. The JVM's is `JvmPlatformTrust` (revokt-jsse); Android's is `AndroidPlatformTrust`
+ * (revokt-android). Both are final. Public from 0.3, with its first consumer outside revokt-engine and revokt-jsse, the
+ * Android binding (spec §3).
  */
-@RevoktInternalApi
 public interface PlatformTrust {
     /** The platform's default trust manager, the delegate a `Revokt` captures at `build()`. */
     public fun defaultDelegate(): X509TrustManager
@@ -25,14 +25,38 @@ public interface PlatformTrust {
     public fun requiresExtendedDelegate(): Boolean
 
     /**
-     * The path [delegate] verified for [chain] and [host] (decision step 4, Android); null when this binding has none
-     * to offer. A throw is a decision step 4 failure.
+     * The path [delegate] verified for [chain] and [host], leaf first and anchor last (decision step 4, Android, and the
+     * 3-arg overload's flow step 1); null when this binding has none to offer, or none for this delegate. A throw is a
+     * decision step 4 failure.
      */
     public fun verifiedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,
         host: String?,
     ): List<X509Certificate>?
+
+    /**
+     * The 3-arg overload's return where [verifiedChain] is null (spec §5.1 overload table): on the JVM the presented
+     * chain; on Android over a plain delegate the path OkHttp's `BasicCertificateChainCleaner` builds, or a
+     * `CertificateException` (`android.md`, `PlainDelegateChainTest`).
+     */
+    @Throws(CertificateException::class)
+    public fun cleanedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate>
+
+    /**
+     * Whether [delegate] treats [hostname1] and [hostname2] under one trust configuration: `RevoktTrustManager`'s
+     * `isSameTrustConfiguration` answer (spec §3; on the JVM the delegate's public method of that name, else true;
+     * Android: `android.md`).
+     */
+    public fun isSameTrustConfiguration(
+        delegate: X509TrustManager,
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean
 
     /** Decision step 6's PKIX fallback (spec §5.1 "PKIX fallback contract"). */
     public fun pathBuilder(): PathBuilderFallback

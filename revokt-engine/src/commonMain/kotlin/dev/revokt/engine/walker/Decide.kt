@@ -64,6 +64,8 @@ internal class PathDecision(
  *   the walker-only harness and `Evaluator.evaluate`, where the walker's reason is reported directly.
  * - [requiredEku] is the purpose an issuer's extKeyUsage must list when it has one (#237): `SERVER_AUTH` unless the
  *   binding checks a client certificate.
+ * - [stepFour] is decision step 4's platform call at host' (Android, host' known); null everywhere else, so step 4 does
+ *   not run.
  */
 internal class DecideContext(
     val verifier: SignatureVerifier,
@@ -73,6 +75,22 @@ internal class DecideContext(
     val nowMillis: Long,
     val platformOnly: Boolean,
     val requiredEku: RequiredEku = RequiredEku.SERVER_AUTH,
+    val stepFour: StepFour? = null,
+)
+
+/**
+ * Decision step 4's platform call (spec §5.1, `android.md` "Verified chain"): the path the platform verified for the
+ * presented chain at [host], leaf first and anchor last, as DER; null when the platform has none to offer for this
+ * delegate (a plain delegate, a binding with no verified chain). A throw is a step-4 failure.
+ */
+internal fun interface PlatformPaths {
+    fun verified(host: String?): List<ByteArray?>?
+}
+
+/** Decision step 4 for one handshake: [paths] at host' [host], which is never null (step 4 needs a host). */
+internal class StepFour(
+    val host: String,
+    val paths: PlatformPaths,
 )
 
 /**
@@ -89,6 +107,12 @@ internal class DecideContext(
  *   the parser rejects, or whose read throws (anything but a fatal error), is dropped and counted in
  *   `candidatesDropped`, as webpki skips a candidate whose parse fails. A throw reading the leaf propagates, to the
  *   caller's catch boundary. `producerKeyable` gates the leaf only.
+ * - **Step 4** (Android, host' known, [DecideContext.stepFour]): the platform's verified path at host' is
+ *   `FOUND(PLATFORM)`; on a throw the null-host retry (the §5.2 CT gap); a path that is empty, holds a null or does
+ *   not start with the presented leaf's bytes counts as a throw, since its leaf-issuer key would not be the presented
+ *   leaf's. A null (no verified chain for this delegate), or a retry that fails too, goes on to step 5. Its leaf-issuer
+ *   key is the path's second certificate's SPKI hash, or the leaf's own for a one-certificate path (as step 2); an
+ *   unparseable second certificate leaves no key, the boundary's `ENGINE_ERROR` in `evaluate`, as for a verified path.
  * - **Step 5:** [reconstruct]; a `Found` is final.
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
@@ -128,6 +152,20 @@ internal fun decideWalkerHarness(
     snapshot: AnchorSnapshot,
     context: DecideContext,
 ): PathDecision = Decider(ByteChain(chain), index, snapshot, context).run(presentedCut = false)
+
+/** One decision step 4 call's outcome. */
+private sealed interface PlatformCall {
+    /** A usable path, leaf first: its first certificate is the presented leaf's bytes. */
+    class Verified(
+        val ders: List<ByteArray>,
+    ) : PlatformCall
+
+    /** The platform has no verified chain for this delegate. */
+    object Unavailable : PlatformCall
+
+    /** The call threw, or returned a path step 4 cannot use. */
+    object Failed : PlatformCall
+}
 
 /** Step 6's PKIX fallback, as decide uses it. */
 private sealed interface Fallback {
@@ -170,6 +208,7 @@ private class Decider(
         if (index.isAnchorBytes(leaf)) return anchorLeaf(leaf)
         leaf.keyabilityClause?.let { return parseFailed(ParseReason.PRODUCER_UNKEYABLE, it) }
         if (presentedCut && overPresented()) return presentedCut(leaf)
+        context.stepFour?.let { step -> platform(step, leaf)?.let { return it } }
         val walk =
             reconstruct(
                 presented(leaf),
@@ -186,6 +225,61 @@ private class Decider(
             is Walk.Budget -> budget(walk, leaf)
         }
     }
+
+    /**
+     * Step 4: the platform's verified path at host', else, after a failed call, at no host; null when neither gives a
+     * usable path, or the platform has none for this delegate (no retry then: nothing failed).
+     */
+    private fun platform(
+        step: StepFour,
+        leaf: Cert,
+    ): PathDecision? {
+        val path =
+            when (val first = platformCall { step.paths.verified(step.host) }) {
+                is PlatformCall.Verified -> first
+                PlatformCall.Unavailable -> return null
+                PlatformCall.Failed -> platformCall { step.paths.verified(null) } as? PlatformCall.Verified ?: return null
+            }
+        val ders = path.ders
+        val key =
+            if (ders.size == 1) {
+                leaf.spkiHash
+            } else {
+                (CertificateParser.parse(ders[1]) as? CertificateParse.Parsed)
+                    ?.certificate
+                    ?.rawSpki()
+                    ?.toByteString()
+                    ?.sha256()
+            }
+        return result(
+            base(PathStatus.FOUND).apply {
+                source = ChainSource.PLATFORM
+                pathsFound = 1
+            },
+            keys = listOfNotNull(key),
+            reported = ders.map { it.toByteString().sha256() },
+            leaf = leaf,
+        )
+    }
+
+    /**
+     * One step-4 call: its path when usable, `Unavailable` for a null, `Failed` for a throw (anything but a fatal error,
+     * an interrupt kept) or a path that is empty, holds a null, or does not start with the presented leaf's bytes.
+     */
+    @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+    private inline fun platformCall(call: () -> List<ByteArray?>?): PlatformCall =
+        try {
+            val result = call()
+            when {
+                result == null -> PlatformCall.Unavailable
+                result.isEmpty() || result.any { it == null } -> PlatformCall.Failed
+                !checkNotNull(result[0]).contentEquals(chain.bytes(0)) -> PlatformCall.Failed
+                else -> PlatformCall.Verified(result.map { checkNotNull(it) })
+            }
+        } catch (t: Throwable) {
+            absorb(t)
+            PlatformCall.Failed
+        }
 
     /**
      * Step 3's cut, over the encodings as presented, before any issuer is parsed or dropped (`MAX_PRESENTED` bounds
@@ -489,7 +583,7 @@ private class Decider(
             Finding.Path
                 .Builder()
                 .status(draft.status)
-                .source(ChainSource.RECONSTRUCTED)
+                .source(draft.source)
                 .reason(draft.reason)
                 .issuerSpkiSha256s(keys.map { it.toByteArray() })
                 .anchorSha256(reported.lastOrNull()?.toByteArray())
@@ -524,6 +618,7 @@ private class Decider(
 private class Draft(
     var status: PathStatus,
 ) {
+    var source: ChainSource = ChainSource.RECONSTRUCTED
     var reason: PathReason? = null
     var walkerReason: NoIssuerReason? = null
     var keyabilityClause: KeyabilityClause? = null

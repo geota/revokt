@@ -91,8 +91,13 @@ class RevoktTrustManagerTest {
     private class TestTrust(
         val delegate: X509TrustManager = TestPki.recordingTrustManager(),
         var anchors: () -> List<X509Certificate> = { delegate.acceptedIssuers.toList() },
+        /** What `verifiedChain` answers: null, the JVM's, unless a test sets it. */
+        var verified: (X509TrustManager, Array<X509Certificate>, String?) -> List<X509Certificate>? = { _, _, _ -> null },
     ) : PlatformTrust {
         private val fallback = PkixPathBuilderFallback()
+
+        /** The JVM's answers for the 3-arg return and the trust-configuration question. */
+        private val jvm = JvmPlatformTrust()
 
         override fun defaultDelegate(): X509TrustManager = delegate
 
@@ -102,7 +107,19 @@ class RevoktTrustManagerTest {
             delegate: X509TrustManager,
             chain: Array<X509Certificate>,
             host: String?,
-        ): List<X509Certificate>? = null
+        ): List<X509Certificate>? = verified(delegate, chain, host)
+
+        override fun cleanedChain(
+            delegate: X509TrustManager,
+            chain: Array<X509Certificate>,
+            host: String?,
+        ): List<X509Certificate> = jvm.cleanedChain(delegate, chain, host)
+
+        override fun isSameTrustConfiguration(
+            delegate: X509TrustManager,
+            hostname1: String?,
+            hostname2: String?,
+        ): Boolean = jvm.isSameTrustConfiguration(delegate, hostname1, hostname2)
 
         override fun pathBuilder(): PathBuilderFallback = fallback
 

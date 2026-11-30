@@ -66,4 +66,22 @@ public enum class DiagnosticCode {
      * local source was found unreadable: an `ERROR`, so the enforcement and policy setters refuse the change.
      */
     NO_DATA_AT_FLIP,
+
+    /**
+     * `NO_ISSUER` rejects on `AndroidPlatformTrust` with no `NO_ISSUER` exemption: a `WARNING` citing the §5.2 gap, where a
+     * chain the walker cannot complete is `NO_ISSUER(PLATFORM_ONLY)`.
+     */
+    STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION,
+
+    /**
+     * An Android runtime with a `platformTrust` that is not `AndroidPlatformTrust`: `Revokt.Builder.build()` throws,
+     * naming this code in its message. No [PolicyDiagnostic] carries it.
+     */
+    PLATFORM_TRUST_MISMATCH,
+
+    /**
+     * `AndroidPlatformTrust` with no explicit `storage`: `Revokt.Builder.build()` throws, naming this code in its message.
+     * No [PolicyDiagnostic] carries it.
+     */
+    STORAGE_UNSET,
 }

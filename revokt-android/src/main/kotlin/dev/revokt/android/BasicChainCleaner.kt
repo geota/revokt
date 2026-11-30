@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2016 Square, Inc.
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.android
+
+import java.security.GeneralSecurityException
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.ArrayDeque
+import java.util.Deque
+import javax.security.auth.x500.X500Principal
+
+/**
+ * The path OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns
+ * (spec `android.md` "Over a plain delegate", DECISIONS B45): a port of `okhttp3/internal/tls/BasicCertificateChainCleaner.kt`
+ * and `BasicTrustRootIndex.kt` at tag `parent-4.12.0` (identical at `parent-4.12.1`), Copyright 2016 Square, Inc.,
+ * Apache-2.0, so a plain delegate's 3-arg return is the path OkHttp builds without revokt. The only changes: the
+ * cleaner's `SSLPeerUnverifiedException` is a [CertificateException] (with the same message), an empty chain is one
+ * too (OkHttp's `removeFirst()` throws `NoSuchElementException`), and the unused host argument is dropped.
+ * `PlainDelegateChainTest` runs it against OkHttp's own classes.
+ *
+ * Starting from the leaf, each step takes an anchor that signed the last certificate, by issuer name and signature, and
+ * appends it unless the chain is that one anchor; a self-signed anchor ends the path. Without one, it takes the first
+ * remaining presented certificate that signed the last certificate (issuer DN equal to its subject DN, and the
+ * signature verifying). A path that met an anchor ends when no presented certificate continues it; one that met none
+ * throws. At most [MAX_SIGNERS] steps run.
+ */
+internal class BasicChainCleaner(
+    anchors: List<X509Certificate>,
+) {
+    /** `BasicTrustRootIndex`: the anchors by subject, each set in the anchors' order, duplicates (by `equals`) once. */
+    private val subjectToCaCerts: Map<X500Principal, Set<X509Certificate>> =
+        LinkedHashMap<X500Principal, MutableSet<X509Certificate>>().apply {
+            for (caCert in anchors) getOrPut(caCert.subjectX500Principal) { LinkedHashSet() }.add(caCert)
+        }
+
+    /** `BasicCertificateChainCleaner.clean`. */
+    @Throws(CertificateException::class)
+    fun clean(chain: List<X509Certificate>): List<X509Certificate> {
+        if (chain.isEmpty()) throw CertificateException("Certificate chain is empty")
+        val queue: Deque<X509Certificate> = ArrayDeque(chain)
+        val result = mutableListOf<X509Certificate>()
+        result.add(queue.removeFirst())
+        var foundTrustedCertificate = false
+
+        followIssuerChain@
+        for (c in 0 until MAX_SIGNERS) {
+            val toVerify = result[result.size - 1]
+
+            // If this cert has been signed by a trusted cert, use that. Add the trusted certificate to the end of the
+            // chain unless it's already present (the first certificate in the chain is itself a trusted CA).
+            val trustedCert = findByIssuerAndSignature(toVerify)
+            if (trustedCert != null) {
+                if (result.size > 1 || toVerify != trustedCert) {
+                    result.add(trustedCert)
+                }
+                if (verifySignature(trustedCert, trustedCert)) {
+                    return result // The self-signed cert is a root CA. We're done.
+                }
+                foundTrustedCertificate = true
+                continue
+            }
+
+            // Search for the certificate in the chain that signed this certificate. This is typically the next element
+            // in the chain, but it could be any element.
+            val i = queue.iterator()
+            while (i.hasNext()) {
+                val signingCert = i.next()
+                if (verifySignature(toVerify, signingCert)) {
+                    i.remove()
+                    result.add(signingCert)
+                    continue@followIssuerChain
+                }
+            }
+
+            // We've reached the end of the chain. If any cert in the chain is trusted, we're done.
+            if (foundTrustedCertificate) {
+                return result
+            }
+
+            // The last link isn't trusted. Fail.
+            throw CertificateException("Failed to find a trusted cert that signed $toVerify")
+        }
+
+        throw CertificateException("Certificate chain too long: $result")
+    }
+
+    /** `BasicTrustRootIndex.findByIssuerAndSignature`: the first anchor under [cert]'s issuer whose key verifies it. */
+    private fun findByIssuerAndSignature(cert: X509Certificate): X509Certificate? {
+        val issuer = cert.issuerX500Principal
+        val subjectCaCerts = subjectToCaCerts[issuer] ?: return null
+        return subjectCaCerts.firstOrNull {
+            try {
+                cert.verify(it.publicKey)
+                true
+            } catch (
+                // OkHttp catches every Exception here.
+                @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
+            ) {
+                false
+            }
+        }
+    }
+
+    /** `verifySignature`: [toVerify]'s issuer DN equals [signingCert]'s subject DN, and its key verifies [toVerify]. */
+    @Suppress("DEPRECATION") // getIssuerDN and getSubjectDN, as OkHttp 4.12 compares them.
+    private fun verifySignature(
+        toVerify: X509Certificate,
+        signingCert: X509Certificate,
+    ): Boolean {
+        if (toVerify.issuerDN != signingCert.subjectDN) {
+            return false
+        }
+        return try {
+            toVerify.verify(signingCert.publicKey)
+            true
+        } catch (
+            // OkHttp catches GeneralSecurityException only: anything else propagates.
+            @Suppress("SwallowedException") verifyFailed: GeneralSecurityException,
+        ) {
+            false
+        }
+    }
+
+    private companion object {
+        /** OkHttp's `MAX_SIGNERS`. */
+        const val MAX_SIGNERS = 9
+    }
+}

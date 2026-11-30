@@ -11,6 +11,7 @@ import org.gradle.api.internal.project.ProjectInternal
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.junit.JUnitOptions
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Timeout
 import java.io.File
@@ -72,6 +73,7 @@ class AndroidLibraryPluginFunctionalTest {
             val unitTests = module.tasks.withType(Test::class.java).toList()
             assertEquals(listOf("testDebugUnitTest"), unitTests.map { it.name })
             for (t in unitTests) {
+                assertTrue(t.options is JUnitOptions, "${t.name} does not run on JUnit 4, Robolectric's runner: ${t.options}")
                 assertEquals("true", t.systemProperties["robolectric.offline"], t.name)
                 val dir = t.jvmArgumentProviders.flatMap { it.asArguments() }.single { it.startsWith("-Drobolectric.dependency.dir=") }
                 assertTrue(dir.endsWith("/build/robolectric/android-all"), dir)

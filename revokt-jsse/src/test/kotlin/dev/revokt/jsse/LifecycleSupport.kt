@@ -49,6 +49,18 @@ internal class FakePlatformTrust(
         host: String?,
     ): List<X509Certificate>? = null
 
+    override fun cleanedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate> = chain.toList()
+
+    override fun isSameTrustConfiguration(
+        delegate: X509TrustManager,
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean = true
+
     override fun pathBuilder(): PathBuilderFallback =
         object : PathBuilderFallback {
             override fun build(
@@ -80,6 +92,18 @@ internal class ScriptedTrust(
         chain: Array<X509Certificate>,
         host: String?,
     ): List<X509Certificate>? = null
+
+    override fun cleanedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate> = chain.toList()
+
+    override fun isSameTrustConfiguration(
+        delegate: X509TrustManager,
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean = true
 
     override fun pathBuilder(): PathBuilderFallback = fallback
 
