@@ -42,9 +42,15 @@ the JVM's join of the loader task run after the lock is released (`TrustManagerR
 `sslContext(delegate, keyManagers)` is memoised by bucket on identity hashes and matched by
 `delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
 are distinct keys. The memo holds each `SSLContext` through a `WeakReference`, so the client's own reference is what
-keeps a context, and the trust managers it holds, live. Its `ReferenceQueue` is drained on every factory call that takes the lock and on
+keeps a context, and the trust managers it holds, live; a client wired by `.revokt(...)` holds its context, not only
+its socket factory (`RevoktOkHttpTest`). The memo's `ReferenceQueue` is drained on every factory call that takes the lock and on
 every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
+
+**The fetcher over a wired client.** `OkHttpFetcher`'s self-lockout R (§4 `http`) also refuses a base client whose
+socket factory is a `.revokt(...)` client's, whatever trust manager it is paired with (`OkHttpFetcherBuildTest`). A
+fetch over a base client either R check refuses throws `IOException` before any request, for a fetcher that reached
+`build()` wrapped in another (`OkHttpFetcherTest`).
 
 **Caches.** Per trust manager, LRU-bounded at `caches { pathEntries; verdictEntries }` (§4; `PATH_CACHE_ENTRIES`,
 `VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Each size is at least 1, with no value that turns
