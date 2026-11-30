@@ -559,12 +559,14 @@ tests; **live checks** are informational.
     setter call; either setter in `CREATED` and in `CLOSED` succeeds.
   - `SyncGateTest` (§5.1 "The due-time gate", §6.5 `datasetLastSuccessAtMillis`; a fake clock, a fixed random source and
     `JvmStorage`): `INSTALLED`, `UNCHANGED` and `SKIPPED` with `ROLLBACK_REFUSED` write `datasetLastSuccessAtMillis` at
-    the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF`, `FAILED`
-    and a seed re-check with no fetching source leave it; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the start
-    task runs no sync, nothing fetched or written, `pending` cleared, `lastSync == null` and `nextSyncAtMillis` the
-    stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs; with
-    two datasets, one success within the interval and one before it → the first sync runs, and with both within it the
-    next is at the earlier one + `POLL_INTERVAL` + the jitter; a stored success after now (the clock set back) → the
+    the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF` and
+    `FAILED` leave it; with no fetching source, a seed re-check that ends `INSTALLED` or `UNCHANGED` writes it beside
+    the attempt in one `updater.json` write, and a worker's or observer's re-check within the interval is skipped, the
+    seed archive not opened; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the
+    start task runs no sync, nothing fetched or written, `pending` cleared, `lastSync == null` and `nextSyncAtMillis`
+    the stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs;
+    with two datasets, one success within the interval and one before it → the first sync runs, and with both within it
+    the next is at the earlier one + `POLL_INTERVAL` + the jitter; a stored success after now (the clock set back) → the
     sync runs; `updater.json` absent, malformed, or its read throwing → the sync runs; a restart within the interval
     with a corrupt `live` generation file → the first sync runs, and the same with `live` failing and `previous`
     loading; within the interval, a start task whose store read stays unresolved → the re-read runs and its retries
