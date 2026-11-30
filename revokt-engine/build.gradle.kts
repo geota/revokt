@@ -25,8 +25,12 @@ kotlin {
             implementation(libs.junit.jupiter)
             implementation(libs.jazzer.junit)
             implementation(libs.conscrypt.openjdk.uber)
+            // The walker test kit (spec §3 revokt-testing, #391), without a second copy of this module's own jar.
+            implementation(project(":revokt-testing")) { exclude(group = "dev.revokt", module = "revokt-engine") }
             runtimeOnly(libs.junit.platform.launcher)
         }
+        // The kit's generator and mutations are @RevoktTestingApi; every test here may use them.
+        jvmTest { languageSettings.optIn("dev.revokt.RevoktTestingApi") }
     }
 }
 

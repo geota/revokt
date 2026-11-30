@@ -12,6 +12,7 @@ import dev.revokt.testing.SymKey
 import dev.revokt.testing.SymOids
 import dev.revokt.testing.SymVerifier
 import okio.ByteString
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 
 /** One certificate of a [FixtureWorld]: its [label] (for messages), DER, raw subject name and key. */
@@ -23,7 +24,7 @@ internal class FixtureCert(
     val key: SymKey,
 ) {
     val bytesHash: ByteString = der.toByteString().sha256()
-    val keyHash: ByteString get() = key.id.sha256
+    val keyHash: ByteString get() = key.id.hex.decodeHex()
 
     override fun toString(): String = label
 }
