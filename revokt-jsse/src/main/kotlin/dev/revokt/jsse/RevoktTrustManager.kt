@@ -29,9 +29,10 @@ import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
 
 /**
- * revokt's trust manager (spec §4 `revokt.trustManager`, §5.1 flow), over one platform delegate. Obtain it from
- * [Revokt.trustManager] and wire it as the only trust manager of an `SSLContext`:
- * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`.
+ * revokt's trust manager (spec §4 `revokt.trustManager`, `trustManager(delegate)`, §5.1 flow), over one platform
+ * delegate. Obtain it from [Revokt.trustManager] or `Revokt.trustManager(delegate)` and wire it as the only trust
+ * manager of an `SSLContext`: `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take
+ * `Revokt.sslContext`.
  *
  * Every `checkServerTrusted` overload runs, in order (§5.1 flow):
  * 1. **The platform call**, authoritative: the delegate's overload of the same shape (the 3-arg host overload and a
@@ -186,6 +187,44 @@ public class RevoktTrustManager internal constructor(
     override fun toString(): String = "RevoktTrustManager(delegate=${delegate.javaClass.name})"
 
     /**
+     * `Revokt.evaluate` on this instance (spec §4): flow step 1 as the delegate's 2-arg call with authType `UNKNOWN`,
+     * whose throw propagates unchanged, then, in `STARTED` and not under `OFF`, flow steps 2 to 3b with no wait, and
+     * the verdict returned, never thrown. Otherwise `unevaluated[reason]` is counted, as for a handshake, and
+     * [IllegalStateException] thrown: there is no verdict. In flight on the handshake gate, as a handshake is.
+     */
+    @Throws(CertificateException::class)
+    internal fun evaluateDirect(
+        chain: List<X509Certificate>,
+        host: String?,
+    ): Verdict {
+        val certificates = chain.toTypedArray()
+        delegate.checkServerTrusted(certificates, "UNKNOWN")
+        val gate = owner.handshakeGate
+        val slot = gate.enter()
+        try {
+            val lifecycle = owner.lifecycleNow
+            val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
+            val skipped = skipped(lifecycle, settings?.enforcement)
+            if (skipped != null) {
+                owner.counters.unevaluated(skipped)
+                error("no verdict: the platform accepted the chain, and revokt is $skipped")
+            }
+            val current = checkNotNull(settings)
+            val index = checkNotNull(anchors) { "a trust manager in STARTED without an anchor snapshot" }
+            return owner.handshakes.evaluate(
+                certificates,
+                host,
+                index,
+                current.enforcement,
+                current.policy,
+                owner.shadowNow,
+            )
+        } finally {
+            gate.exit(slot)
+        }
+    }
+
+    /**
      * Flow steps 0 and 2 to 4 (spec §5.1), once flow step 1 returned; step 0 only on an overload that [waits]. The
      * handshake counts itself in flight before it reads the lifecycle, and out in a `finally`, so `close()`'s drain
      * cannot miss it, a handshake waiting at step 0 included. Outside `STARTED` and under `OFF` it returns at once and
@@ -203,14 +242,7 @@ public class RevoktTrustManager internal constructor(
             // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforced and the
             // evaluation (spec §4).
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
-            val enforcement = settings?.enforcement
-            val skipped =
-                when {
-                    lifecycle == RevoktLifecycle.CREATED -> UnevaluatedReason.NOT_STARTED
-                    lifecycle == RevoktLifecycle.CLOSED -> UnevaluatedReason.CLOSED
-                    enforcement == Enforcement.OFF -> UnevaluatedReason.OFF
-                    else -> null
-                }
+            val skipped = skipped(lifecycle, settings?.enforcement)
             if (skipped != null) {
                 owner.counters.unevaluated(skipped)
             } else {
@@ -226,6 +258,18 @@ public class RevoktTrustManager internal constructor(
             gate.exit(slot)
         }
     }
+
+    /** Why a call that passed flow step 1 stops there (spec §5.1): `CREATED`, `CLOSED` or `OFF`; null in `STARTED`. */
+    private fun skipped(
+        lifecycle: RevoktLifecycle,
+        enforcement: Enforcement?,
+    ): UnevaluatedReason? =
+        when {
+            lifecycle == RevoktLifecycle.CREATED -> UnevaluatedReason.NOT_STARTED
+            lifecycle == RevoktLifecycle.CLOSED -> UnevaluatedReason.CLOSED
+            enforcement == Enforcement.OFF -> UnevaluatedReason.OFF
+            else -> null
+        }
 
     /**
      * Flow steps 2 to 4 in `STARTED` under [settings]' enforcement, `ENFORCE` or `OBSERVE`, its policy pair and the
