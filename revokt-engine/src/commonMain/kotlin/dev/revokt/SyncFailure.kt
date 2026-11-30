@@ -85,4 +85,10 @@ public enum class SyncFailure(
 
     /** Any other throwable the sync caught, an `OutOfMemoryError` included (§6.5: "every loader task catches `Throwable`"). */
     INTERNAL_ERROR(SyncOutcome.FAILED),
+
+    /**
+     * With no fetching source, `sync()`'s seed re-check (§4 `sync`): the seed opens no archive or does not load, as
+     * `SEED_UNREADABLE` at `start()` (§6.5); nothing was written and the live generation stays.
+     */
+    SEED_UNREADABLE(SyncOutcome.FAILED),
 }

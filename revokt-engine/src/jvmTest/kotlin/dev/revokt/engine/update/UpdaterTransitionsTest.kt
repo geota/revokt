@@ -204,8 +204,9 @@ class UpdaterTransitionsTest {
 
     @Test
     fun `every failure before 222 keeps its outcome class, failure count and backoff under its new code`() {
-        // Every code is in the table, so a new code needs its row (and a reading of what it was before, if anything).
-        assertEquals(SyncFailure.entries.toSet(), before222.map { it.third }.toSet())
+        // Every code is in the table, so a new code needs its row (and a reading of what it was before, if anything),
+        // except the air-gapped seed re-check's, which no sync had before and which has no source entry (#363).
+        assertEquals(SyncFailure.entries.toSet() - SyncFailure.SEED_UNREADABLE, before222.map { it.third }.toSet())
         val waiting = record.copy(sources = mapOf(RS to verified.copy(backoffUntilMillis = now + hour)))
         for ((old, oldOutcome, code) in before222) {
             // SKIPPED is exactly what the Android worker maps to success before and after (§5.2).
