@@ -84,13 +84,12 @@ Scope changes to keys already trusted:
   artifacts are now signed with our new signing key", linking this fingerprint on `keyserver.ubuntu.com`), and by
   `gpg --verify` of the Maven Central `.asc` signatures for the `okhttp` 4.12.1 jar, `.module` and `.pom`, the `okhttp`
   5.5.1 `.module` and `.pom`, and the `okhttp-jvm` 5.5.1 jar and `.module`.
-- `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` (Bouncy Castle, above) also trusts the POMs of `bc-jdk18on-bom`,
-  `bcprov-jdk18on`, `bcpkix-jdk18on` and `bcutil-jdk18on` 1.80.2, which AGP 9.5.3 and Android lint declare, and
-  `bcpkix-jdk18on` and `bcutil-jdk18on` 1.87, the versions B47's constraints resolve on the build and lint classpaths (#378). Checked by `gpg --verify` of the Maven Central `.asc` signatures for each jar and `.pom`, against the key from
+- `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` (Bouncy Castle, above) also trusts `bc-jdk18on-bom` 1.80.2, the platform
+  whose metadata Android lint's classpath still reads, and `bcpkix-jdk18on` and `bcutil-jdk18on` 1.87, the versions B47's constraints resolve on the build and lint classpaths (#378). Checked by `gpg --verify` of the Maven Central `.asc` signatures for each jar and `.pom`, against the key from
   `bc_maven_public_key.asc` on `downloads.bouncycastle.org/java/`.
 - `2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB` (uid "Gary David Gregory (Code signing key) `<ggregory@apache.org>`";
   already trusted for `commons-io`, `commons-lang3` 3.18.0 and `commons-text` 1.14.0) also trusts `commons-codec`
-  1.17.1, `commons-compress` 1.27.1, `commons-lang3` 3.16.0 and `commons-parent` 69, 71 and 72, from AGP 9.5.3's and
+  1.17.1, `commons-compress` 1.27.1 and `commons-parent` 69, 71 and 72, from AGP 9.5.3's and
   detekt's classpaths (#378). Checked against the Apache Commons `KEYS` file (`downloads.apache.org/commons/KEYS`), which
   lists this key with the same fingerprint, and by `gpg --verify` of the Maven Central `.asc` signatures for each of those
   jars and `.pom` files.

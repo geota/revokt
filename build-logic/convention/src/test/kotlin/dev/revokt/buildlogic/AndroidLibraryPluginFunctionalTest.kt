@@ -3,136 +3,101 @@
 
 package dev.revokt.buildlogic
 
-import org.gradle.testkit.runner.GradleRunner
-import org.gradle.testkit.runner.TaskOutcome
+import com.android.build.api.dsl.LibraryExtension
+import org.gradle.api.GradleException
+import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.internal.project.ProjectInternal
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.TaskCollection
+import org.gradle.api.tasks.testing.Test
+import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.Test as KTest
 
 /**
- * TestKit (CONTRIBUTING §3, #378): the android-library convention configures minSdk 26, the catalog's compileSdk, the
- * consumer R8 rules file, lint `NewApi` fatal and Robolectric offline, and wires its gates to `check`. Configuration
- * only, with no Android SDK in the environment and offline, as `./gradlew check` runs (CONTRIBUTING §6).
+ * The android-library convention (CONTRIBUTING §3, #378) configures minSdk 26, the catalog's compileSdk, the consumer R8
+ * rules file, lint `NewApi` fatal and Robolectric offline, and wires its gates to `check`. Configuration only, in
+ * process (`ProjectBuilder`, with the validator on a root project as in the real build) and with no Android SDK: AGP
+ * configures without one, and only resolving a task graph that reaches its compile tasks needs the SDK. In process
+ * rather than through a TestKit daemon, which loads AGP's classpath too slowly on a shared CI runner for the 60 s limit.
  */
 class AndroidLibraryPluginFunctionalTest {
-    /** A root on the API-dump validator, as the real root is, and one `revokt-android` on the convention. */
-    private fun project(dependency: String = ""): File {
+    private fun withProject(dependency: Pair<String, String>? = null, body: (Project) -> Unit) {
         val dir = Files.createTempDirectory("revokt-android").toFile()
-        File(dir, "settings.gradle.kts").writeText(
-            """
-            dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-            rootProject.name = "probe"
-            include(":revokt-android")
-            """.trimIndent(),
-        )
-        File(dir, "build.gradle.kts").writeText(
-            """
-            plugins { id("org.jetbrains.kotlinx.binary-compatibility-validator") }
-            """.trimIndent(),
-        )
-        File(dir, "detekt.yml").writeText("build:\n  maxIssues: 0\n")
-        File(dir, "gradle.properties").writeText("org.gradle.java.installations.auto-download=false\n")
-        File(dir, "revokt-android").mkdirs()
-        File(dir, "revokt-android/consumer-rules.pro").writeText("# probe\n")
-        File(dir, "revokt-android/build.gradle.kts").writeText(
-            """
-            plugins { id("revokt.android-library") }
-            group = "dev.revokt"
-            android { namespace = "dev.revokt.android" }
-            dependencies { $dependency }
-
-            // Read after AGP has registered the variants' tasks. Declared dependencies only: resolving a task graph that
-            // reaches AGP's compile tasks needs the SDK.
-            fun names(o: Any?): List<String> = when (o) {
-                is Task -> listOf(o.name)
-                is TaskCollection<*> -> o.map { it.name }
-                is Provider<*> -> names(o.get())
-                is Iterable<*> -> o.flatMap { names(it) }
-                is String -> listOf(o)
-                else -> emptyList()
-            }
-            tasks.register("probe") {
-                val lib = android
-                val unitTests = tasks.withType<Test>()
-                val check = tasks.named("check")
-                doLast {
-                    println("check=" + check.get().dependsOn.flatMap { names(it) }.toSortedSet())
-                    println("minSdk=" + lib.defaultConfig.minSdk)
-                    println("compileSdk=" + lib.compileSdk)
-                    println("consumerRules=" + lib.defaultConfig.consumerProguardFiles.map { it.name })
-                    println("fatal=" + lib.lint.fatal.sorted())
-                    println("abortOnError=" + lib.lint.abortOnError)
-                    for (t in unitTests.sortedBy { it.name }) {
-                        val args = t.jvmArgumentProviders.flatMap { it.asArguments() }
-                        println(t.name + " offline=" + t.systemProperties["robolectric.offline"] +
-                            " dir=" + args.single { it.startsWith("-Drobolectric.dependency.dir=") }.substringAfterLast("/build/") +
-                            " dependsOnSync=" + t.dependsOn.flatMap { names(it) }.contains("syncRobolectricAndroidAll"))
-                    }
-                }
-            }
-            """.trimIndent(),
-        )
-        return dir
+        try {
+            File(dir, "detekt.yml").writeText("build:\n  maxIssues: 0\n")
+            val root = ProjectBuilder.builder().withProjectDir(dir).withName("probe").build()
+            val moduleDir = File(dir, "revokt-android").apply { mkdirs() }
+            File(moduleDir, "consumer-rules.pro").writeText("# probe\n")
+            val module = ProjectBuilder.builder().withParent(root).withName("revokt-android").withProjectDir(moduleDir).build()
+            root.pluginManager.apply("org.jetbrains.kotlinx.binary-compatibility-validator")
+            module.pluginManager.apply(AndroidLibraryPlugin::class.java)
+            module.extensions.getByType(LibraryExtension::class.java).namespace = "dev.revokt.android"
+            dependency?.let { (configuration, notation) -> module.dependencies.add(configuration, notation) }
+            // AGP creates the variants and their tasks in afterEvaluate.
+            (module as ProjectInternal).evaluate()
+            body(module)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
-    /** No Android SDK reachable: the environment without ANDROID_HOME and ANDROID_SDK_ROOT, and no local.properties. */
-    private fun runner(dir: File, vararg args: String): GradleRunner =
-        GradleRunner.create()
-            .withProjectDir(dir)
-            .withPluginClasspath()
-            .withEnvironment(System.getenv().filterKeys { it != "ANDROID_HOME" && it != "ANDROID_SDK_ROOT" })
-            .withArguments(*args, "--offline", "--stacktrace", "--no-configuration-cache")
+    /** Task names of declared dependencies, without resolving a task graph. */
+    private fun names(o: Any?): List<String> = when (o) {
+        is Task -> listOf(o.name)
+        is TaskCollection<*> -> o.map { it.name }
+        is Provider<*> -> names(o.get())
+        is Iterable<*> -> o.flatMap { names(it) }
+        is String -> listOf(o)
+        else -> emptyList()
+    }
 
-    @Test
+    @KTest
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun `android-library sets minSdk 26, compileSdk 36, the consumer rules, NewApi fatal and Robolectric offline`() {
-        val dir = project()
-        try {
-            val out = runner(dir, ":revokt-android:probe", "-q").build().output
-            for (line in listOf(
-                "minSdk=26",
-                "compileSdk=36",
-                "consumerRules=[consumer-rules.pro]",
-                "abortOnError=true",
-                "testDebugUnitTest offline=true dir=robolectric/android-all dependsOnSync=true",
-            )) {
-                assertTrue(out.lines().contains(line), "missing `$line` in:\n$out")
+        withProject { module ->
+            val android = module.extensions.getByType(LibraryExtension::class.java)
+            assertEquals(26, android.defaultConfig.minSdk)
+            assertEquals(36, android.compileSdk)
+            assertEquals(listOf("consumer-rules.pro"), android.defaultConfig.consumerProguardFiles.map { it.name })
+            assertTrue("NewApi" in android.lint.fatal, "NewApi is not fatal: ${android.lint.fatal}")
+            assertTrue(android.lint.abortOnError)
+            val unitTests = module.tasks.withType(Test::class.java).toList()
+            assertEquals(listOf("testDebugUnitTest"), unitTests.map { it.name })
+            for (t in unitTests) {
+                assertEquals("true", t.systemProperties["robolectric.offline"], t.name)
+                val dir = t.jvmArgumentProviders.flatMap { it.asArguments() }.single { it.startsWith("-Drobolectric.dependency.dir=") }
+                assertTrue(dir.endsWith("/build/robolectric/android-all"), dir)
+                assertTrue("syncRobolectricAndroidAll" in t.dependsOn.flatMap { names(it) }, "${t.name} does not depend on the android-all sync")
             }
-            assertTrue(out.lines().any { it.startsWith("fatal=") && "NewApi" in it }, "NewApi is not fatal:\n$out")
-        } finally {
-            dir.deleteRecursively()
         }
     }
 
-    @Test
+    @KTest
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun `android-library wires lint, the unit tests, the API check, detekt, ktlint, the POM licence check and the scope check to check`() {
-        val dir = project()
-        try {
-            val out = runner(dir, ":revokt-android:probe", "-q").build().output
-            val check = out.lines().single { it.startsWith("check=") }
+        withProject { module ->
+            val check = module.tasks.getByName("check").dependsOn.flatMap { names(it) }.toSortedSet()
             for (task in listOf("lint", "test", "apiCheck", "detekt", "ktlintMainSourceSetCheck", "verifyPomLicenses", "verifyDependencyScopes")) {
-                assertTrue(Regex("""[\[ ]$task[,\]]""").containsMatchIn(check), "check does not depend on $task: $check")
+                assertTrue(task in check, "check does not depend on $task: $check")
             }
-        } finally {
-            dir.deleteRecursively()
         }
     }
 
-    @Test
+    @KTest
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun `android-library's verifyDependencyScopes refuses OkHttp outside revokt-okhttp`() {
-        val dir = project("""api("com.squareup.okhttp3:okhttp:4.12.1")""")
-        try {
-            val result = runner(dir, ":revokt-android:verifyDependencyScopes").buildAndFail()
-            assertEquals(TaskOutcome.FAILED, result.task(":revokt-android:verifyDependencyScopes")?.outcome, result.output)
-            assertTrue(result.output.contains("that client belongs only in revokt-okhttp*"), result.output)
-        } finally {
-            dir.deleteRecursively()
+        withProject("api" to "com.squareup.okhttp3:okhttp:4.12.1") { module ->
+            val task = module.tasks.getByName("verifyDependencyScopes") as VerifyDependencyScopesTask
+            val failure = assertFailsWith<GradleException> { task.verify() }
+            assertTrue(failure.message.orEmpty().contains("that client belongs only in revokt-okhttp*"), failure.message)
         }
     }
 }
