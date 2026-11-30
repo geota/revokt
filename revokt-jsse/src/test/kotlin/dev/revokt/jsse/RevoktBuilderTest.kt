@@ -72,6 +72,8 @@ class RevoktBuilderTest {
         assertEquals(RevoktLimits.MAX_JSON_BYTES, config.maxJsonBytes)
         assertEquals(RevoktLimits.MAX_X5U_BYTES, config.maxX5uBytes)
         assertEquals(RevoktLimits.MAX_CHANGESET_RECORDS, config.maxChangesetRecords)
+        assertEquals(MAX_TRUST_MANAGERS, config.maxTrustManagers)
+        assertEquals(16, MAX_TRUST_MANAGERS, "spec §5.1 limits table")
         assertTrue(config.pkixFallback)
         assertIs<JvmPlatformTrust>(config.platformTrust)
         assertSame(config.platformTrust.defaultDelegate(), config.defaultDelegate)
@@ -484,6 +486,29 @@ class RevoktBuilderTest {
             assertRefused(name, set(bare(), floor - 1))
             assertRefused(name, set(bare(), 0))
         }
+    }
+
+    @Test
+    fun `maxTrustManagers builds in both directions down to 1, and below 1 throws`() {
+        for (n in listOf(1, 2, MAX_TRUST_MANAGERS - 1, MAX_TRUST_MANAGERS + 1, 1_000)) {
+            assertEquals(
+                n,
+                bare()
+                    .maxTrustManagers(n)
+                    .build()
+                    .config.maxTrustManagers,
+            )
+            assertEquals(
+                n,
+                bare()
+                    .limits { maxTrustManagers = n }
+                    .build()
+                    .config.maxTrustManagers,
+            )
+        }
+        assertRefused("maxTrustManagers", bare().maxTrustManagers(0))
+        assertRefused("maxTrustManagers", bare().maxTrustManagers(-1))
+        assertRefused("maxTrustManagers", bare().limits { maxTrustManagers = 0 })
     }
 
     @Test

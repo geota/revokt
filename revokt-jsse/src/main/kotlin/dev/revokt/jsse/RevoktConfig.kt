@@ -73,6 +73,7 @@ internal class RevoktConfig(
     val maxJsonBytes = builder.maxJsonBytes
     val maxX5uBytes = builder.maxX5uBytes
     val maxChangesetRecords = builder.maxChangesetRecords
+    val maxTrustManagers = builder.maxTrustManagers
     val pkixFallback = builder.pkixFallback
 
     /** The loader's timer and the schedule's jitter source (#147): internal test seams. */
@@ -150,6 +151,9 @@ private fun requireBuildable(builder: Revokt.Builder) {
     requireCap("maxJsonBytes", builder.maxJsonBytes, RevoktLimits.MAX_JSON_BYTES)
     requireCap("maxX5uBytes", builder.maxX5uBytes, RevoktLimits.MAX_X5U_BYTES)
     requireCap("maxChangesetRecords", builder.maxChangesetRecords.toLong(), RevoktLimits.MAX_CHANGESET_RECORDS.toLong())
+    require(builder.maxTrustManagers >= 1) {
+        "maxTrustManagers is ${builder.maxTrustManagers}: at least one trust manager must fit (spec §4 `limits { }`)"
+    }
     fallbackRefusal(builder.pkixFallback, builder.policy)?.let { throw IllegalArgumentException(it) }
     // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.
     (builder.http as? CheckedHttpFetcher)?.requireBuildable()
