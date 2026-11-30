@@ -77,8 +77,8 @@ public object WalkerRowsAsPkix {
                 c.variant,
                 presented = listOf(h.leaf, h.intermediate),
                 walk = walk,
-                status = if (c.unkeyable) PathStatus.PARSE_FAILED else RecordedFixture.statusOf(walk),
-                reason = if (c.unkeyable) PathReason.PRODUCER_UNKEYABLE else RecordedFixture.reasonOf(walk),
+                status = if (c.unkeyable) PathStatus.PARSE_FAILED else WalkColumn.statusOf(walk),
+                reason = if (c.unkeyable) PathReason.PRODUCER_UNKEYABLE else WalkColumn.reasonOf(walk),
             )
         }
 

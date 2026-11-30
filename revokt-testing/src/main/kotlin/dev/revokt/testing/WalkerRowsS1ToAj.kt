@@ -403,8 +403,8 @@ private fun generated(
         links = world.ok,
         labels = emptyMap(),
         walk = column.render(),
-        pathStatus = RecordedFixture.statusOf(column),
-        pathReason = RecordedFixture.reasonOf(column),
+        pathStatus = WalkColumn.statusOf(column),
+        pathReason = WalkColumn.reasonOf(column),
     )
 }
 

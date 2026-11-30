@@ -19,13 +19,13 @@ import dev.revokt.RevoktTestingApi
  * ```
  * column  = head *(" " field)
  * head    = "Found" ["(" label *("→" label) ")"] / "NotFound(" reason ")" / "Budget"
- * field   = "leafKey=" 64hex / "unsupportedOids=[" [oid *("," oid)] "]" / "verifications=" n
+ * field   = "leafKey=" 64hex / "unsupportedOids=[" oid *("," oid) "]" / "verifications=" n
  *         / "maxVerifications=" n / "candidatesExplored=" n
  * ```
  *
- * Fields appear at most once, in that order, `unsupportedOids` only when not empty and with its OIDs sorted; a label
- * is any non-empty text without a space, comma, `→`, `(` or `)`. [parse] accepts exactly what [render] writes, so a
- * typo in a recorded string fails loudly instead of dropping a check.
+ * Fields appear at most once, in that order, `leafKey` only on `Found`, `unsupportedOids` only when not empty and with
+ * its OIDs sorted; a label is any non-empty text without a space, comma, `→`, `(` or `)`. [parse] accepts exactly what
+ * [render] writes, so a typo in a recorded string fails loudly instead of dropping a check.
  */
 @RevoktTestingApi
 public data class WalkColumn(
@@ -41,6 +41,7 @@ public data class WalkColumn(
     init {
         require(kind == Kind.FOUND || path == null) { "only Found has a path" }
         require(kind == Kind.NOT_FOUND || reason == null) { "only NotFound has a reason" }
+        require(kind == Kind.FOUND || leafKey == null) { "only Found has a leaf key" }
         require(kind != Kind.NOT_FOUND || reason?.status == PathStatus.NO_ISSUER) { "NotFound has a NO_ISSUER reason" }
         path?.let { p ->
             require(p.isNotEmpty()) { "a path has at least one certificate" }
@@ -91,6 +92,22 @@ public data class WalkColumn(
         public fun notFound(reason: PathReason): WalkColumn = WalkColumn(Kind.NOT_FOUND, reason = reason)
 
         public fun budget(): WalkColumn = WalkColumn(Kind.BUDGET)
+
+        /** The `PathStatus` [walk] implies with the fallback disabled: a row states its own when it differs. */
+        public fun statusOf(walk: WalkColumn): PathStatus =
+            when (walk.kind) {
+                Kind.FOUND -> PathStatus.FOUND
+                Kind.NOT_FOUND -> PathStatus.NO_ISSUER
+                Kind.BUDGET -> PathStatus.PATH_BUDGET_EXCEEDED
+            }
+
+        /** The `PathReason` [walk] implies with the fallback disabled: a row states its own when it differs. */
+        public fun reasonOf(walk: WalkColumn): PathReason? =
+            when (walk.kind) {
+                Kind.FOUND -> null
+                Kind.NOT_FOUND -> walk.reason
+                Kind.BUDGET -> PathReason.EXPLORATION_BUDGET
+            }
 
         /** The column [text] writes; [IllegalArgumentException] unless [text] is exactly what [render] writes. */
         public fun parse(text: String): WalkColumn {

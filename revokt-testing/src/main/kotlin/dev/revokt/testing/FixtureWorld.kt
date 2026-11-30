@@ -205,7 +205,7 @@ public class FixtureWorld {
     /**
      * One recorded row of this world: [presented] and [snapshot] as DER, this world's links and labels, and the
      * expected [walk]. [status] and [reason] are the row's `PathStatus` and `PathReason` in the walker-only harness
-     * with the fallback disabled; by default the ones [walk] implies ([RecordedFixture.statusOf]).
+     * with the fallback disabled; by default the ones [walk] implies ([WalkColumn.statusOf]).
      */
     public fun fixture(
         id: String,
@@ -213,8 +213,8 @@ public class FixtureWorld {
         presented: List<FixtureCert>,
         snapshot: List<FixtureCert>,
         walk: WalkColumn,
-        status: PathStatus = RecordedFixture.statusOf(walk),
-        reason: PathReason? = RecordedFixture.reasonOf(walk),
+        status: PathStatus = WalkColumn.statusOf(walk),
+        reason: PathReason? = WalkColumn.reasonOf(walk),
     ): RecordedFixture =
         RecordedFixture(
             id = id,

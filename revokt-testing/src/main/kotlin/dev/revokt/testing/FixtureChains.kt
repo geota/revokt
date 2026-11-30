@@ -59,8 +59,8 @@ public class Honest(
         presented: List<FixtureCert>,
         walk: WalkColumn,
         snapshot: List<FixtureCert> = listOf(root),
-        status: PathStatus = RecordedFixture.statusOf(walk),
-        reason: PathReason? = RecordedFixture.reasonOf(walk),
+        status: PathStatus = WalkColumn.statusOf(walk),
+        reason: PathReason? = WalkColumn.reasonOf(walk),
     ): RecordedFixture = w.fixture(id, variant, presented, snapshot, walk, status, reason)
 
     /** (o)'s attacker CA: a second key that verifies the leaf, named like the intermediate, certified by the root. */

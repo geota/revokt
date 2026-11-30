@@ -111,4 +111,98 @@ class RecordedFixturesTest {
             f.pathReason?.let { assertEquals(f.pathStatus, it.status, "$f") }
         }
     }
+
+    @Test
+    fun `a record's labels name only its own certificates, so row (r)'s path resolves to the presented leaf`() {
+        for (f in RecordedFixtures.all()) {
+            val row = (f.presented + f.snapshot).map { sha256(it).hex() }.toSet()
+            assertTrue(row.containsAll(f.labels.keys), "$f labels a certificate outside the row")
+        }
+        // withOuterAlgorithm labels its re-signed copy L too; the original leaf is in the world, not in the row.
+        for (r in RecordedFixtures.row("r")) {
+            val labelledL = r.labels.filterValues { it == "L" }.keys
+            assertEquals(setOf(sha256(r.presented[0]).hex()), labelledL, "$r")
+        }
+        val w = Chain()
+        val outside = w.world.cert("X", w.world.name("Outside"), w.root.subject, signer = w.root.key)
+        val r = w.record(listOf(w.leaf, w.i), listOf(w.root), listOf("L", "I", "R"))
+        assertEquals(setOf("L", "I", "R"), r.labels.values.toSet())
+        assertTrue(outside.bytesHashHex !in r.labels)
+        assertTrue(outside.bytesHashHex in w.world.labelsByHash)
+    }
+
+    @Test
+    fun `a record requires every path label to name exactly one of its own certificates`() {
+        val w = Chain()
+        val outside = w.world.cert("X", w.world.name("Outside"), w.root.subject, signer = w.root.key)
+        val twin = w.world.withOuterAlgorithm(w.leaf, DerWriter.seq(DerWriter.oid(SymOids.SIGNATURE), NULL))
+        val rejected =
+            listOf(
+                "outside the row" to { w.record(listOf(w.leaf, w.i), listOf(w.root), listOf("L", "I", "X")) },
+                "a typo" to { w.record(listOf(w.leaf, w.i), listOf(w.root), listOf("L", "J", "R")) },
+                "one label for three" to { w.record(listOf(w.leaf, w.i), listOf(w.root), listOf("L->I->R")) },
+                "two certificates labelled L" to {
+                    w.record(listOf(w.leaf, twin, w.i), listOf(w.root), listOf("L", "I", "R"))
+                },
+            )
+        for ((case, build) in rejected) assertFailsWith<IllegalArgumentException>(case) { build() }
+        assertTrue(outside.bytesHashHex in w.world.labelsByHash)
+
+        // The same certificate presented and in the snapshot is one certificate.
+        w.record(listOf(w.leaf, w.i, w.root), listOf(w.root), listOf("L", "I", "R"))
+        // An unlabelled certificate is named by its first 8 hex digits, as label() names it.
+        val chain = listOf(w.leaf, w.i, w.root)
+        val byHash = WalkColumn(WalkColumn.Kind.FOUND, chain.map { it.bytesHashHex.take(8) }).render()
+        unlabelled(chain.take(2), chain.drop(2), byHash, w.world.ok)
+        assertFailsWith<IllegalArgumentException> { unlabelled(chain.take(2), chain.drop(2), "Found(L)", w.world.ok) }
+    }
+
+    @Test
+    fun `only a Found column carries a leaf key`() {
+        val key = "ab".repeat(32)
+        assertFailsWith<IllegalArgumentException> { WalkColumn(WalkColumn.Kind.BUDGET, leafKey = key) }
+        assertFailsWith<IllegalArgumentException> {
+            WalkColumn(WalkColumn.Kind.NOT_FOUND, leafKey = key, reason = PathReason.UNANCHORED)
+        }
+        assertFailsWith<IllegalArgumentException> { WalkColumn.parse("Budget leafKey=$key") }
+        assertFailsWith<IllegalArgumentException> { WalkColumn.parse("NotFound(UNANCHORED) leafKey=$key") }
+        assertEquals(key, WalkColumn.parse("Found leafKey=$key").leafKey)
+        assertEquals(key, WalkColumn.parse("Found(L→I) leafKey=$key").leafKey)
+    }
+
+    /** A leaf, intermediate and root, recorded with a Found column over [path]. */
+    private class Chain {
+        val world = FixtureWorld()
+        val root = world.root("R", "Root")
+        val i = world.cert("I", world.name("Intermediate"), root.subject, signer = root.key)
+        val leaf = world.cert("L", world.name("leaf.example"), i.subject, signer = i.key, key = world.leafKey())
+
+        fun record(
+            presented: List<FixtureCert>,
+            snapshot: List<FixtureCert>,
+            path: List<String>,
+        ): RecordedFixture = world.fixture("t", "", presented, snapshot, WalkColumn(WalkColumn.Kind.FOUND, path))
+    }
+
+    private fun unlabelled(
+        presented: List<FixtureCert>,
+        snapshot: List<FixtureCert>,
+        walk: String,
+        links: Set<Pair<CertId, KeyId>>,
+    ): RecordedFixture =
+        RecordedFixture(
+            id = "t",
+            variant = "",
+            presented = presented.map { it.der },
+            snapshot = snapshot.map { it.der },
+            links = links,
+            labels = emptyMap(),
+            walk = walk,
+            pathStatus = PathStatus.FOUND,
+            pathReason = null,
+        )
+
+    private companion object {
+        val NULL: ByteArray = DerWriter.bytes(0x05, 0x00)
+    }
 }
