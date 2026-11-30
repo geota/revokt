@@ -9,6 +9,9 @@ val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse
 
 kotlin {
     jvmToolchain(21)
+    // A use of an opt-in API without the opt-in is a warning; here it fails the build, so the compile proves which
+    // surface needs none (#391).
+    compilerOptions { allWarningsAsErrors.set(true) }
 }
 
 dependencies {

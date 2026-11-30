@@ -20,14 +20,19 @@ fun main() {
     println("kotlin-consumer: ok")
 }
 
-/** revokt-testing (spec §3): SymVerifier and the reference walker without opt-ins, the generator behind its marker. */
-@OptIn(RevoktTestingApi::class)
+/** revokt-testing (spec §3): SymVerifier and the reference walker are public, so this compiles without an opt-in. */
 private fun testKit() {
     val tbs = byteArrayOf(1)
     val spki = byteArrayOf(2)
     val verifier = SymVerifier(setOf(CertId.of(tbs) to KeyId.of(spki)), emptySet())
     check(verifier.verify(byteArrayOf(), spki, tbs, byteArrayOf()) == VerifyResult.VERIFIED) { "SymVerifier link" }
     check(ReferenceWalker(emptyList(), verifier).walk(emptyList()).isEmpty()) { "an empty chain has no keys" }
+    generatedWorld()
+}
+
+/** The §9.1 generator is `@RevoktTestingApi`: a consumer opts in. */
+@OptIn(RevoktTestingApi::class)
+private fun generatedWorld() {
     val world = ChainGenerator.generate(seed = 1)
     val keys = ReferenceWalker(world.anchors, world.verifier()).walk(world.presented)
     check(keys == setOf(world.honestKey)) { "the reference walker misses the honest key: $keys" }

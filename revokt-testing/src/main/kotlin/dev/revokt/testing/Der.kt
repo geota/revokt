@@ -13,13 +13,15 @@ import java.security.MessageDigest
 internal object DerWriter {
     private const val SHORT_FORM_LIMIT = 0x80
 
-    fun length(n: Int): ByteArray =
-        when {
+    fun length(n: Int): ByteArray {
+        require(n in 0 until 0x1000000) { "DER length $n is outside the writer's three-octet form" }
+        return when {
             n < SHORT_FORM_LIMIT -> byteArrayOf(n.toByte())
             n < 0x100 -> byteArrayOf(0x81.toByte(), n.toByte())
             n < 0x10000 -> byteArrayOf(0x82.toByte(), (n shr 8).toByte(), n.toByte())
             else -> byteArrayOf(0x83.toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte())
         }
+    }
 
     fun tlv(
         tag: Int,
@@ -194,4 +196,15 @@ internal object Der {
 
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
-internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+
+/** Lowercase hex, by nibble lookup: the walker builds several of these per certificate on the fuzzer's hot path. */
+internal fun ByteArray.hex(): String {
+    val out = CharArray(size * 2)
+    for (i in indices) {
+        val b = this[i].toInt() and 0xff
+        out[2 * i] = HEX_DIGITS[b ushr 4]
+        out[2 * i + 1] = HEX_DIGITS[b and 0x0f]
+    }
+    return String(out)
+}

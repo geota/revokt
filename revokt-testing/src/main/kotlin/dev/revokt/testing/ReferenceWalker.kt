@@ -47,7 +47,9 @@ import javax.security.auth.x500.X500Principal
  *   such as `AssertionError` or `StackOverflowError` is a failed link here too (#159).
  * - Exact-byte duplicates are one certificate. A certificate the kit's own DER reader rejects is no candidate (the
  *   kit is built from revokt's public API only, spec §3, so it does not share revokt's parser); an unparseable leaf
- *   has no keys. A leaf that is an anchor by bytes returns its own key (decision step 2).
+ *   has no keys. That reader matches revokt's candidacy on the generator's plain DER only ([CertSlice] lists where
+ *   they differ), so the walk is an oracle for generated worlds, not for arbitrary malformed certificates. A leaf
+ *   that is an anchor by bytes returns its own key (decision step 2).
  *
  * Key families (§5.1 `CandidateIndex.related()`) only order candidates, so they do not change the result and are not
  * modelled.

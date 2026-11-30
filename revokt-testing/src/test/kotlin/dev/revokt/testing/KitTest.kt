@@ -13,6 +13,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The kit's own DER reader and writer (spec §3: built from revokt's public API only), checked against the JDK's
@@ -22,11 +23,16 @@ import kotlin.test.assertNull
 @OptIn(RevoktTestingApi::class)
 @Timeout(60)
 class KitTest {
+    private companion object {
+        const val KEY_IDENTIFIER = 0x80
+    }
+
     private fun jdk(der: ByteArray): X509Certificate =
         CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
 
     @Test
-    fun `CertSlice reads the fields the JDK reads from every generated certificate`() {
+    fun `CertSlice reads the fields the JDK reads from every generated certificate, AKI and TBS signature included`() {
+        var akis = 0
         for (seed in 0L until 20) {
             val world = ChainGenerator.generate(seed, listOf(Recover(0, 0), Stuff(3, related = true)))
             for (spec in world.specs) {
@@ -40,8 +46,27 @@ class KitTest {
                 val ski = x509.getExtensionValue(Der.SUBJECT_KEY_IDENTIFIER)
                 assertEquals(ski != null, slice.ski != null)
                 if (ski != null) assertContentEquals(spec.key.keyIdentifier, slice.ski)
+                // The JDK's extnValue is the OCTET STRING around the AuthorityKeyIdentifier SEQUENCE.
+                val aki =
+                    x509.getExtensionValue(Der.AUTHORITY_KEY_IDENTIFIER)?.let { ext ->
+                        val octets = DerReader(ext, 0, ext.size).read(Der.OCTET_STRING).children()
+                        octets
+                            .read(Der.SEQUENCE)
+                            .children()
+                            .read(KEY_IDENTIFIER)
+                            .content()
+                    }
+                assertEquals(aki != null, slice.akiKeyId != null)
+                if (aki != null) {
+                    akis++
+                    assertContentEquals(aki, slice.akiKeyId)
+                    assertContentEquals(checkNotNull(spec.signer).keyIdentifier, slice.akiKeyId)
+                }
+                assertEquals(x509.sigAlgOID, SymVerifier.algorithmOid(slice.tbsSigAlg)?.first)
+                assertContentEquals(DerWriter.seq(DerWriter.oid(spec.sigOid)), slice.tbsSigAlg)
             }
         }
+        assertTrue(akis > 0, "no generated certificate carried an AKI")
     }
 
     @Test

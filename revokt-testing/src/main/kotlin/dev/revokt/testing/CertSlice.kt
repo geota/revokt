@@ -10,6 +10,11 @@ package dev.revokt.testing
  * it, and in the TBS an optional `[0]` version, the serial, the `signature` AlgorithmIdentifier, issuer, validity,
  * subject and SPKI, then the optional `[1]` and `[2]` unique ids in either form and the `[3]` extensions; anything after
  * those is ignored. [of] is null for an input that does not fit, or one over the 256 KiB certificate cap of spec §5.1.
+ *
+ * It matches revokt's candidacy on the plain DER the §9.1 generator writes, and only there. Elsewhere the two differ:
+ * a BER or indefinite-length envelope (revokt reads it the JDK's way and re-encodes it, this rejects it), a validity
+ * that is not two UTCTime or GeneralizedTime elements, or a critical BOOLEAN of more than one octet (revokt rejects
+ * both, this reads them). A fixture with such certificates must not assume the oracle agrees with revokt's parser.
  */
 internal class CertSlice private constructor(
     val tbs: ByteArray,
