@@ -46,6 +46,7 @@ import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.FilterRead
 import dev.revokt.engine.update.IndexBuild
+import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.InstallResult
 import dev.revokt.engine.update.PendingGeneration
 import dev.revokt.engine.update.PlacedFilter
@@ -260,14 +261,16 @@ internal class SeedLoader(
      * passes over without counting them (the generation the engine already serves, #336). [faults] is the start's one
      * set of the store faults already counted, by key (`current`, `updater.json`, a generation file or blob name),
      * shared across the start's passes: this load counts in [SeedLoad.storeFailures] only the faults it adds to it, so
-     * the start's passes add up to each fault once.
+     * the start's passes add up to each fault once. [cancelled] is the install's ([install]): read between `prepare` and
+     * `activate`, true ends the load as [SeedLoad.Failed], not activated and not logged (spec §5.1 outcome (i)).
      */
     fun load(
         nowMillis: Long,
         unloadable: Set<String> = emptySet(),
         excluded: Set<String> = emptySet(),
         faults: MutableSet<String> = HashSet(),
-    ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults).run()
+        cancelled: () -> Boolean = { false },
+    ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults, cancelled).run()
 
     /** What the header read gave: the archive and its header's `filterFormat`, or the load's end. */
     private sealed interface HeaderRead {
@@ -337,6 +340,7 @@ internal class SeedLoader(
         private val unloadable: Set<String>,
         private val excluded: Set<String>,
         private val faults: MutableSet<String>,
+        private val cancelled: () -> Boolean,
     ) {
         private var storeFailures = 0
 
@@ -751,7 +755,7 @@ internal class SeedLoader(
                     counted = counted + unloadable,
                 )
             installing = true
-            val result = install(pending, engine, store, snapshot, publication, updated, logger)
+            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled)
             storeFailures += result.storeFailures
             return when (result) {
                 is InstallResult.Installed -> {
@@ -760,7 +764,9 @@ internal class SeedLoader(
 
                 is InstallResult.Failed -> {
                     val detail = "the install failed: $result"
-                    if (!result.activated && result.failure != SyncFailure.STORE_FAILED) {
+                    // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not activated, not logged.
+                    val cancel = result.cause is InstallCancelled
+                    if (!result.activated && result.failure != SyncFailure.STORE_FAILED && !cancel) {
                         unreadable(detail, result.cause, storeFailures)
                     } else {
                         SeedLoad.Failed(

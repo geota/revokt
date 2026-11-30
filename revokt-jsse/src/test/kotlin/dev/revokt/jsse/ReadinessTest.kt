@@ -14,6 +14,7 @@ import dev.revokt.Outcome
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
@@ -444,6 +445,38 @@ class ReadinessTest {
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get(), "the wait ends without an exception, and OBSERVE returns")
         assertEquals(false, handshake.interrupted.get())
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest a step-0 waiter under ENFORCE that close wakes is drained before the counters freeze`() {
+        // Started under OBSERVE (so the seed loads on the loader, held pending), then ENFORCE while pending, which is
+        // accepted: the sole-seed configuration, built directly, would load the seed inside start() instead.
+        val (seed, _) = heldSeed()
+        val revokt = builder().seed(seed.source).open()
+        assertEquals(Outcome.REJECT, RevoktPolicy.DEFAULT.outcome(Rule.NO_DATA))
+        val starter = revokt.startInBackground()
+        revokt.enforcement = Enforcement.ENFORCE
+        // Once close() has woken it, the waiter parks after step 0 until close() is in its drain (or, without a drain,
+        // has returned). The loader has stopped by then, and its start task, interrupted, ended by clearing pending.
+        val drained = CountDownLatch(1)
+        revokt.handshakeGate.probe = { point ->
+            when (point) {
+                HandshakeGate.Point.DRAIN_WAITS -> drained.countDown()
+                HandshakeGate.Point.AFTER_STEP_0 -> drained.await(30, TimeUnit.SECONDS)
+                HandshakeGate.Point.LIFECYCLE_READ -> Unit
+            }
+        }
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        revokt.close()
+        drained.countDown()
+        assertTrue(handshake.ended())
+        // No data and no longer pending: NO_DATA rejects, fail-closed, whatever the order.
+        val e = handshake.failure.get()
+        assertTrue(e is RevoktCertificateException && e.verdict?.rule == Rule.NO_DATA, "$e")
+        // Drained, so counted before close() froze the counters.
+        assertEquals(1, revokt.status().rejects.getValue(Rule.NO_DATA))
         starter.join()
     }
 

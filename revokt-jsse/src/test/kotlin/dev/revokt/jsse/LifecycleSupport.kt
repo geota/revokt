@@ -7,13 +7,16 @@ package dev.revokt.jsse
 
 import dev.revokt.AnchorSnapshot
 import dev.revokt.PathBuilderFallback
+import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
+import dev.revokt.jsse.fetch.TestPki
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import javax.net.ssl.X509TrustManager
 
@@ -56,6 +59,47 @@ internal class FakePlatformTrust(
         }
 
     override fun anchors(delegate: X509TrustManager): List<X509Certificate> = delegate.acceptedIssuers.toList()
+}
+
+/**
+ * A platform trust over [TestPki]'s recording delegate, which accepts [TestPki]'s chain, whose anchor set is [anchors]
+ * (the trust store's state under test, read on each snapshot build).
+ */
+internal class ScriptedTrust(
+    @Volatile var anchors: () -> List<X509Certificate> = { listOf(TestPki.ca) },
+) : PlatformTrust {
+    private val delegate: X509TrustManager = TestPki.recordingTrustManager()
+    private val fallback = PkixPathBuilderFallback()
+
+    override fun defaultDelegate(): X509TrustManager = delegate
+
+    override fun requiresExtendedDelegate(): Boolean = true
+
+    override fun verifiedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate>? = null
+
+    override fun pathBuilder(): PathBuilderFallback = fallback
+
+    override fun anchors(delegate: X509TrustManager): List<X509Certificate> = anchors()
+}
+
+/** [TestPki]'s chain, which [ScriptedTrust]'s delegate accepts. */
+internal val testChain: Array<X509Certificate> get() = arrayOf(TestPki.loopback.certificate, TestPki.ca)
+
+/**
+ * Waits, within a bound, until [t] is parked in a wait (a lock's condition, a latch): the state a thread reaches only
+ * once it is inside the call under test.
+ */
+internal fun awaitParked(t: Thread) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (t.state != Thread.State.WAITING && t.state != Thread.State.TIMED_WAITING) {
+        check(t.isAlive) { "${t.name} returned without waiting" }
+        check(System.nanoTime() < deadline) { "${t.name} did not wait" }
+        Thread.onSpinWait()
+    }
 }
 
 /**
