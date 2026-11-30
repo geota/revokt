@@ -13,6 +13,9 @@
 "area/okhttp":
   - changed-files:
       - any-glob-to-any-file: ["revokt-okhttp/**"]
+"area/ktor":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-ktor-*/**"]
 "area/testing":
   - changed-files:
       - any-glob-to-any-file: ["revokt-testing/**"]
