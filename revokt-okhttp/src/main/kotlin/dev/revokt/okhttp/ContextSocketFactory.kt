@@ -3,7 +3,6 @@
 
 package dev.revokt.okhttp
 
-import java.io.InputStream
 import java.net.InetAddress
 import java.net.Socket
 import javax.net.ssl.SSLContext
@@ -14,7 +13,8 @@ import javax.net.ssl.SSLSocketFactory
  * memoises each context through a `WeakReference`, OkHttp keeps only the client's `SSLSocketFactory`, and SunJSSE's
  * factory references the context's SPI rather than the `SSLContext`; a client holding the bare factory would let the
  * memo entry die, and the next `sslContext(delegate)` would build a new context with its own TLS session cache. Every
- * method is the context's factory's, so the sockets are the context's own.
+ * `SocketFactory` method is the context's factory's, so the sockets are the context's own; the server-side
+ * `createSocket(Socket, InputStream, Boolean)`, which API 26 does not have, keeps `SSLSocketFactory`'s default.
  */
 internal class ContextSocketFactory(
     val context: SSLContext,
@@ -33,12 +33,6 @@ internal class ContextSocketFactory(
         port: Int,
         autoClose: Boolean,
     ): Socket = factory.createSocket(s, host, port, autoClose)
-
-    override fun createSocket(
-        s: Socket?,
-        consumed: InputStream?,
-        autoClose: Boolean,
-    ): Socket = factory.createSocket(s, consumed, autoClose)
 
     override fun createSocket(
         host: String?,
