@@ -16,6 +16,9 @@ dependencies {
     api(project(":revokt-jsse"))
     api(libs.ktor.client.core)
 
+    // Test only, never on a published classpath (#375): Ktor's MockEngine, and CIO as the real engine.
+    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.ktor.client.cio)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

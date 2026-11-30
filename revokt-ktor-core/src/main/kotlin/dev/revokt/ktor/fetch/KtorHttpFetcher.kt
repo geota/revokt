@@ -8,6 +8,7 @@
 
 package dev.revokt.ktor
 
+import dev.revokt.DiagnosticCode
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
@@ -63,9 +64,13 @@ import java.net.SocketTimeoutException
  * cache configured inside the engine (OkHttp's `config { }` or `preconfigured`, Java's `config { }`, the JVM defaults
  * Android's `HttpURLConnection` reads) applies to revokt's requests too, since ktor-client-core cannot see into it.
  */
-public class KtorHttpFetcher(
+public class KtorHttpFetcher internal constructor(
     client: HttpClient,
+    private val isAndroid: () -> Boolean,
 ) : CheckedHttpFetcher {
+    /** A fetcher over [client]'s engine. */
+    public constructor(client: HttpClient) : this(client, ::isAndroidRuntime)
+
     private val base = client
 
     // The consumer's engine under a client of the fetcher's own: no consumer plugin, no redirect, no transformers.
@@ -135,10 +140,10 @@ public class KtorHttpFetcher(
                     "\"No self-lockout\")"
             }
 
-            base.engine.javaClass.name == CIO_ENGINE && isAndroidRuntime() -> {
-                "CIO_ON_ANDROID: KtorHttpFetcher's client runs Ktor's CIO engine on Android, whose 2-arg " +
-                    "checkServerTrusted fails with any network security config domain-config; use the OkHttp or " +
-                    "Android engine (spec §4, §5.4)"
+            base.engine.javaClass.name == CIO_ENGINE && isAndroid() -> {
+                "${DiagnosticCode.CIO_ON_ANDROID}: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
+                    "whose 2-arg checkServerTrusted fails with any network security config domain-config; use the " +
+                    "OkHttp or Android engine (spec §4, §5.4)"
             }
 
             else -> {
