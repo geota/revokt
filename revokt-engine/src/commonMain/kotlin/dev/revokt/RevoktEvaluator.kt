@@ -148,7 +148,7 @@ internal class RevoktEvaluator(
                     }
                 },
                 keepAnswers = keepAnswers,
-                decided = { if (!hit) paths?.store(it) },
+                decided = { if (!hit) paths?.store(it, input.certificates) },
             )
         val verdict = evaluated.verdict
         val detail =

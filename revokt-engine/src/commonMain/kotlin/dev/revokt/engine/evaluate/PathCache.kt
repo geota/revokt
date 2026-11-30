@@ -77,9 +77,10 @@ internal class PathKey(
 
 /**
  * A path-cache entry (spec trust-managers.md "Caches"): what decision steps 1 to 6 returned, without the presented
- * certificates' parses, so it holds none of the presented certificates; [serial] and [scts] are the leaf's, so a hit
- * queries step 7 without a parse. [parsed] records which presented certificates decide parsed, so an exemption on a
- * hit parses exactly those, from the live chain, as the miss's exemption saw them.
+ * certificates' parses, so it holds no presented certificate but the leaf: [leafDer] is the leaf's bytes as decide read
+ * them, and [serial] and [scts] are the leaf's, so a hit queries step 7 without a parse. [findings] are decide's,
+ * verbatim. [parsed] records which presented certificates decide parsed, so an exemption on a hit parses exactly
+ * those, from the live chain, as the miss's exemption saw them.
  */
 internal class PathEntry private constructor(
     val path: Finding.Path,
@@ -88,6 +89,7 @@ internal class PathEntry private constructor(
     val serial: ByteArray?,
     val scts: List<CrliteSct>,
     val findings: List<Finding>,
+    val leafDer: ByteArray,
     private val parsed: BooleanArray,
 ) {
     /**
@@ -110,7 +112,11 @@ internal class PathEntry private constructor(
         )
 
     companion object {
-        fun of(decision: PathDecision): PathEntry =
+        /** The entry for [decision], which decide returned for [chain]; [chain]'s leaf was read by decide. */
+        fun of(
+            decision: PathDecision,
+            chain: PresentedCertificates,
+        ): PathEntry =
             PathEntry(
                 decision.path,
                 decision.detail,
@@ -118,6 +124,7 @@ internal class PathEntry private constructor(
                 decision.serial,
                 decision.scts,
                 decision.findings,
+                chain.unparsedBytes(0),
                 BooleanArray(decision.parses.size) { decision.parses[it] != null },
             )
     }
@@ -158,8 +165,11 @@ internal class PathSlot(
     /** The cached decision for the live [chain], or null on a miss. */
     fun lookup(chain: PresentedCertificates): PathDecision? = cache[key]?.decision(chain, key)?.also { onHit() }
 
-    /** Caches [decision], which decide returned for this key, unless its step 6 `build` threw. */
-    fun store(decision: PathDecision) {
-        if (!decision.buildThrew) cache.put(key, PathEntry.of(decision))
+    /** Caches [decision], which decide returned for the live [chain] under this key, unless its step 6 `build` threw. */
+    fun store(
+        decision: PathDecision,
+        chain: PresentedCertificates,
+    ) {
+        if (!decision.buildThrew) cache.put(key, PathEntry.of(decision, chain))
     }
 }

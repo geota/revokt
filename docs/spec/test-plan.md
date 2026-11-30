@@ -543,8 +543,9 @@ tests; **live checks** are informational.
     hits the path cache; a cached pending allow is not served once `NO_DATA` should fire; a path-cache entry holds the
     leaf's DER and none of the other presented certificates; a path-cache hit (a verdict-cache miss) reports
     `cacheHit = true` and the key's `anchorSnapshotId`, advances `pathCacheHits`, emits one event, and rebuilds an
-    exemption's `PresentedChain` from the live chain; a verdict-cache hit advances `verdictCacheHits` and the counters
-    as a miss does and emits no event; a `decide` or `build` that throws caches nothing; a walker
+    exemption's `PresentedChain` from the live chain; a path-cache hit's verdict and counters equal the miss's,
+    `decide`'s findings and `verifierErrors` included; a verdict-cache hit advances `verdictCacheHits` and the counters
+    as a miss does and emits no event and no `DEBUG` line; a `decide` or `build` that throws caches nothing; a walker
     reason of `UNANCHORED` schedules one `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and
     the triggering verdict stands.
   - `ShadowPolicyTest`: a throwing shadow exemption → not exempt plus a shadow-only `EngineError`, the enforced verdict

@@ -12,6 +12,7 @@ import dev.revokt.Enforcement
 import dev.revokt.EvaluatorRig
 import dev.revokt.Exemption
 import dev.revokt.FakeX509Certificate
+import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
 import dev.revokt.LogLevel
 import dev.revokt.Outcome
@@ -29,20 +30,27 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
 import dev.revokt.engine.evaluate.EPOCH
+import dev.revokt.engine.evaluate.PathEntry
+import dev.revokt.engine.evaluate.PathKey
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.PlatformRead
+import dev.revokt.engine.parse.TestCert
+import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.PathDecision
+import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
 import dev.revokt.testing.Honest
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import kotlin.test.Test
@@ -369,6 +377,92 @@ class CacheTest {
         assertEquals(2, events.size, "a path-cache hit is a verdict-cache miss: it emits its event")
         assertEquals(PathStatus.FOUND, hit.path.status)
         assertEquals(1, r.decides)
+    }
+
+    @Test
+    fun `a path-cache entry holds the leaf's DER and none of the other presented certificates`() {
+        val r = Manager()
+        r.handshake()
+        val key = PathKey(chainHashOf(h.leaf.der, h.intermediate.der), WalkerHarness.SNAPSHOT_ID, host = null)
+        val entry = checkNotNull(r.caches.paths[key])
+        assertContentEquals(h.leaf.der, entry.leafDer)
+        // Every value the entry holds, one level into its lists: none is (or holds) the intermediate's encoding.
+        val intermediate = h.intermediate.der.toByteString()
+        for (field in PathEntry::class.java.declaredFields) {
+            field.isAccessible = true
+            val values = (field.get(entry) as? List<*>) ?: listOf(field.get(entry))
+            for (v in values) {
+                val bytes =
+                    when (v) {
+                        is ByteArray -> v.toByteString()
+                        is ByteString -> v
+                        else -> null
+                    }
+                assertTrue(bytes == null || bytes.indexOf(intermediate) < 0, "${field.name} holds the intermediate")
+            }
+        }
+    }
+
+    private fun chainHashOf(vararg ders: ByteArray): ByteString {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        for (der in ders) {
+            digest.update(
+                java.nio.ByteBuffer
+                    .allocate(4)
+                    .putInt(der.size)
+                    .array(),
+            )
+            digest.update(der)
+        }
+        return digest.digest().toByteString()
+    }
+
+    @Test
+    fun `a path-cache hit's verdict and counters equal the miss's, decide's findings and verifierErrors included`() {
+        // A verifier that throws on every call (INVALID plus VerifierError), and a presented candidate whose outer and
+        // TBS AlgorithmIdentifiers differ (AlgorithmIdMismatch): decide findings no other field records.
+        val throwing: (SignatureVerifier) -> SignatureVerifier = { v ->
+            object : SignatureVerifier by v {
+                override fun verify(
+                    sigAlg: ByteArray,
+                    spki: ByteArray,
+                    message: ByteArray,
+                    signature: ByteArray,
+                ): VerifyResult = error("verifier threw")
+            }
+        }
+        val mismatched = TestCert(outerAlgorithm = TestDer.seq(TestDer.oid(WalkerCerts.SHA256_RSA))).der
+        val r = Manager(verifier = throwing)
+        val presented = certificates(h.leaf.der, h.intermediate.der, mismatched)
+        val miss = r.handshake(presented, host = "a.test")
+        val afterMiss = status()
+        val hit = r.handshake(certificates(h.leaf.der, h.intermediate.der, mismatched), host = "b.test")
+        assertEquals(1, r.caches.pathCacheHits)
+        assertTrue(miss.findings.any { it is Finding.VerifierError }, "${miss.findings}")
+        assertTrue(miss.findings.any { it is Finding.AlgorithmIdMismatch }, "${miss.findings}")
+        assertEquals(miss, hit, "equal but for the timing field")
+        assertEquals(miss.findings, hit.findings)
+        val afterHit = status()
+        assertTrue(afterMiss.verifierErrors > 0)
+        assertEquals(2 * afterMiss.verifierErrors, afterHit.verifierErrors)
+        assertEquals(2 * afterMiss.candidatesDropped, afterHit.candidatesDropped)
+        assertEquals(2 * afterMiss.fallbackUsed, afterHit.fallbackUsed)
+        assertEquals(afterMiss.fired.mapValues { 2 * it.value }, afterHit.fired)
+        assertEquals(afterMiss.noIssuer.mapValues { 2 * it.value }, afterHit.noIssuer)
+        assertEquals(afterMiss.chainSources.mapValues { 2 * it.value }, afterHit.chainSources)
+        assertEquals(2 * afterMiss.evaluations, afterHit.evaluations)
+    }
+
+    @Test
+    fun `a verdict-cache hit writes no DEBUG line, and a path-cache hit writes one`() {
+        val r = Manager()
+        r.handshake()
+        val lines = r.rig.logged.count { it.first == LogLevel.DEBUG }
+        r.handshake()
+        assertEquals(1, r.caches.verdictCacheHits)
+        assertEquals(lines, r.rig.logged.count { it.first == LogLevel.DEBUG }, "no evaluation ran")
+        r.handshake(host = "other.test")
+        assertEquals(lines + 1, r.rig.logged.count { it.first == LogLevel.DEBUG })
     }
 
     @Test
