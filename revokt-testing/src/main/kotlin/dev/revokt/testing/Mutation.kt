@@ -3,7 +3,7 @@
 
 package dev.revokt.testing
 
-import dev.revokt.RevoktLimits
+import dev.revokt.RevoktTestingApi
 
 /**
  * One §9.1 mutation of a [WorldModel]: named (its class), with every free choice an explicit selector, so a mutation
@@ -12,13 +12,15 @@ import dev.revokt.RevoktLimits
  * Attacker certificates are inserted right after the leaf, ahead of every honest issuer the server sends; [Permute]
  * reorders them. [ChainGenerator.generate] applies every [WorldMutation] before any [AttackerMutation].
  */
-internal sealed interface Mutation {
+@RevoktTestingApi
+public sealed interface Mutation {
     /** Applies this mutation; false when it does not apply and the world is unchanged. */
-    fun applyTo(model: WorldModel): Boolean
+    public fun applyTo(model: WorldModel): Boolean
 
-    val name: String get() = this::class.simpleName.orEmpty()
+    public val name: String get() = this::class.simpleName.orEmpty()
 
-    companion object {
+    @RevoktTestingApi
+    public companion object {
         private val kinds: List<(SplitMix64) -> Mutation> =
             listOf(
                 { r -> NameEncoding(r.nextInt()) },
@@ -38,15 +40,17 @@ internal sealed interface Mutation {
             )
 
         /** A random mutation drawn from [rng], every kind equally likely. */
-        fun random(rng: SplitMix64): Mutation = kinds[rng.nextInt(kinds.size)](rng)
+        public fun random(rng: SplitMix64): Mutation = kinds[rng.nextInt(kinds.size)](rng)
     }
 }
 
 /** The world mutations of §9.1: honest-world variation, not an attack. Each targets an honest leaf or intermediate. */
-internal sealed interface WorldMutation : Mutation
+@RevoktTestingApi
+public sealed interface WorldMutation : Mutation
 
 /** The attacker mutations of §9.1: certificates and links a server can add without any honest CA's key. */
-internal sealed interface AttackerMutation : Mutation
+@RevoktTestingApi
+public sealed interface AttackerMutation : Mutation
 
 private fun <T> List<T>.pick(selector: Int): T = this[selector.mod(size)]
 
@@ -55,8 +59,9 @@ private fun <T> List<T>.pick(selector: Int): T = this[selector.mod(size)]
  * PrintableString): its raw bytes no longer equal the issuer's subject, its `X500Principal` canonical form still does.
  * The issuer re-signs the certificate.
  */
-internal data class NameEncoding(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class NameEncoding(
+    public val target: Int = 0,
 ) : WorldMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(target)
@@ -71,8 +76,9 @@ internal data class NameEncoding(
  * fixture (r)) is not generated: the JDK's `CertificateFactory` rejects it ("Signature algorithm mismatch"), and every
  * generated certificate must parse there.
  */
-internal data class AlgMismatch(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class AlgMismatch(
+    public val target: Int = 0,
 ) : WorldMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(target)
@@ -86,8 +92,9 @@ internal data class AlgMismatch(
  * `signatureAlgorithm`. Its link stays in [World.ok]: only the probe stops it. Never an anchor, whose self-signature is
  * never verified.
  */
-internal data class UnsupportedOwnSig(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class UnsupportedOwnSig(
+    public val target: Int = 0,
 ) : WorldMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(target)
@@ -97,8 +104,9 @@ internal data class UnsupportedOwnSig(
 }
 
 /** Removes an honest intermediate ([target]) from the presented chain; does not apply at depth 0. */
-internal data class DropIntermediate(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class DropIntermediate(
+    public val target: Int = 0,
 ) : WorldMutation {
     override fun applyTo(model: WorldModel): Boolean {
         if (model.depth == 0) return false
@@ -113,9 +121,10 @@ internal data class DropIntermediate(
  * anchor (`CertifiedBy(anchor)`, an attacker-owned sub-CA under a real anchor, selected modulo the snapshot); otherwise
  * it names a fresh attacker issuer and carries a signature no key verifies.
  */
-internal data class Recover(
-    val child: Int = 0,
-    val certifiedBy: Int? = null,
+@RevoktTestingApi
+public data class Recover(
+    public val child: Int = 0,
+    public val certifiedBy: Int? = null,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(child)
@@ -133,10 +142,11 @@ internal data class Recover(
  * offers as a candidate (#226 removed the unrelated loop). Anyone can obtain an end-entity certificate under a real
  * anchor, so the key is never a leaf-issuer key: the result is unchanged.
  */
-internal data class EndEntityIssuer(
-    val child: Int = 0,
-    val certifiedBy: Int = 0,
-    val unrelated: Boolean = false,
+@RevoktTestingApi
+public data class EndEntityIssuer(
+    public val child: Int = 0,
+    public val certifiedBy: Int = 0,
+    public val unrelated: Boolean = false,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(child)
@@ -152,8 +162,9 @@ internal data class EndEntityIssuer(
  * A decoy carrying an honest issuer's ([target], an intermediate or the honest anchor) subject and key, its issuer name
  * the honest anchor's, under a signature no key verifies (walker fixture (k)): it verifies the child and is a dead end.
  */
-internal data class SameKeyDecoy(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class SameKeyDecoy(
+    public val target: Int = 0,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val t = model.honestIssuers.pick(target)
@@ -166,8 +177,9 @@ internal data class SameKeyDecoy(
  * A cross-certificate of an honest issuer ([target]: its subject and key) issued by a retired root that is not in the
  * snapshot (walker fixture (l)); the retired root's self-signed certificate is presented last.
  */
-internal data class CrossCertToNonAnchor(
-    val target: Int = 0,
+@RevoktTestingApi
+public data class CrossCertToNonAnchor(
+    public val target: Int = 0,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val t = model.honestIssuers.pick(target)
@@ -185,10 +197,11 @@ internal data class CrossCertToNonAnchor(
  * exploration. [related] gives them the issuer name of an honest leaf or intermediate ([at], the leaf by default) as
  * their subject, so they are related candidates of that node; otherwise each has a fresh, unrelated name.
  */
-internal data class Stuff(
-    val n: Int,
-    val related: Boolean,
-    val at: Int = 0,
+@RevoktTestingApi
+public data class Stuff(
+    public val n: Int,
+    public val related: Boolean,
+    public val at: Int = 0,
 ) : AttackerMutation {
     init {
         require(n in 0..MAX) { "Stuff(n ≤ $MAX), got $n" }
@@ -202,12 +215,13 @@ internal data class Stuff(
                 val subject = if (related) c.issuer else model.freshName("Junk")
                 model.issue(subject, model.freshName("Junk issuer"), model.freshKey(), null)
             }
-        model.insertAfterLeaf(*junk.toTypedArray())
+        model.insertAfterLeaf(junk)
         return true
     }
 
-    companion object {
-        const val MAX: Int = 300
+    @RevoktTestingApi
+    public companion object {
+        public const val MAX: Int = 300
     }
 }
 
@@ -216,8 +230,9 @@ internal data class Stuff(
  * intermediate ([child]), under a recovered key that verifies the child: a walker that took any self-signed
  * certificate for a terminal would gain its key.
  */
-internal data class SelfSignedNonAnchor(
-    val child: Int = 0,
+@RevoktTestingApi
+public data class SelfSignedNonAnchor(
+    public val child: Int = 0,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(child)
@@ -231,8 +246,9 @@ internal data class SelfSignedNonAnchor(
  * An A↔B loop entered from an honest leaf or intermediate ([child]): A carries a recovered key that verifies the child
  * and the child's issuer name, and is signed by B; B is signed by A and names the child's issuer as its issuer.
  */
-internal data class Loop(
-    val child: Int = 0,
+@RevoktTestingApi
+public data class Loop(
+    public val child: Int = 0,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.honestChildren.pick(child)
@@ -245,8 +261,9 @@ internal data class Loop(
 }
 
 /** Shuffles every presented certificate after the leaf (Fisher–Yates over [SplitMix64] from [seed]); the leaf stays. */
-internal data class Permute(
-    val seed: Long,
+@RevoktTestingApi
+public data class Permute(
+    public val seed: Long,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val tail = model.presented.subList(1, model.presented.size)
@@ -262,9 +279,10 @@ internal data class Permute(
  * Presents an exact-byte copy of a presented certificate ([source]) again, at position 1 + [position] modulo the
  * chain's size (never in the leaf's place).
  */
-internal data class Duplicate(
-    val source: Int = 0,
-    val position: Int = 0,
+@RevoktTestingApi
+public data class Duplicate(
+    public val source: Int = 0,
+    public val position: Int = 0,
 ) : AttackerMutation {
     override fun applyTo(model: WorldModel): Boolean {
         val c = model.presented.pick(source)
@@ -279,9 +297,10 @@ internal data class Duplicate(
  * descend into it; each is signed by the next, and the last is self-signed and not in the snapshot. A branch longer
  * than `MAX_DEPTH` is also a depth dead end.
  */
-internal data class DepthPad(
-    val at: Int = 0,
-    val length: Int = RevoktLimits.MAX_DEPTH + 1,
+@RevoktTestingApi
+public data class DepthPad(
+    public val at: Int = 0,
+    public val length: Int = ReferenceWalker.MAX_DEPTH + 1,
 ) : AttackerMutation {
     init {
         require(length in 1..MAX) { "DepthPad length in 1..$MAX, got $length" }
@@ -296,11 +315,12 @@ internal data class DepthPad(
                 val last = it == length - 1
                 model.issue(subjects[it], subjects[if (last) it else it + 1], keys[it], keys[if (last) it else it + 1])
             }
-        model.insertAfterLeaf(*pad.toTypedArray())
+        model.insertAfterLeaf(pad)
         return true
     }
 
-    companion object {
-        const val MAX: Int = 32
+    @RevoktTestingApi
+    public companion object {
+        public const val MAX: Int = 32
     }
 }

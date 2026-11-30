@@ -210,7 +210,7 @@ class ChainGeneratorTest {
                 val digest = okio.Buffer()
                 (world.presented + world.anchors).forEach { digest.write(it) }
                 world.ok
-                    .map { (c, k) -> c.sha256.hex() + k.sha256.hex() }
+                    .map { (c, k) -> c.hex + k.hex }
                     .sorted()
                     .forEach { digest.writeUtf8(it) }
                 digest.writeUtf8(world.mutations.toString())

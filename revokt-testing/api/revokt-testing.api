@@ -1,0 +1,52 @@
+public final class dev/revokt/testing/CertId {
+	public static final field Companion Ldev/revokt/testing/CertId$Companion;
+	public synthetic fun <init> ([BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of ([B)Ldev/revokt/testing/CertId;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/testing/CertId$Companion {
+	public final fun of ([B)Ldev/revokt/testing/CertId;
+}
+
+public final class dev/revokt/testing/KeyId {
+	public static final field Companion Ldev/revokt/testing/KeyId$Companion;
+	public synthetic fun <init> ([BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of ([B)Ldev/revokt/testing/KeyId;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/testing/KeyId$Companion {
+	public final fun of ([B)Ldev/revokt/testing/KeyId;
+}
+
+public final class dev/revokt/testing/ReferenceWalker {
+	public static final field Companion Ldev/revokt/testing/ReferenceWalker$Companion;
+	public fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun path (Ljava/util/List;)Ljava/util/List;
+	public static final fun platformCanonicalSubject ([B)Ljava/lang/String;
+	public final fun walk (Ljava/util/List;)Ljava/util/Set;
+	public final fun walkByName (Ljava/util/List;)Ljava/util/Set;
+}
+
+public final class dev/revokt/testing/ReferenceWalker$Companion {
+	public final fun platformCanonicalSubject ([B)Ljava/lang/String;
+}
+
+public final class dev/revokt/testing/SymVerifier : dev/revokt/SignatureVerifier {
+	public static final field Companion Ldev/revokt/testing/SymVerifier$Companion;
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;)V
+	public fun unsupportedOids ()Ljava/util/Set;
+	public fun verify ([B[B[B[B)Ldev/revokt/VerifyResult;
+}
+
+public final class dev/revokt/testing/SymVerifier$Companion {
+}
+

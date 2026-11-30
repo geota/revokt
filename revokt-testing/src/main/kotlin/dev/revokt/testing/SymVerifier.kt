@@ -3,33 +3,49 @@
 
 package dev.revokt.testing
 
+import dev.revokt.RevoktTestingApi
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
-import dev.revokt.engine.parse.DerException
-import dev.revokt.engine.parse.DerReader
-import dev.revokt.engine.parse.HeaderSite
-import dev.revokt.engine.parse.Oid
-import dev.revokt.engine.parse.ParseContext
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 
 /** A certificate's identity for [SymVerifier]: SHA-256 of its TBS, the verified message (spec §9.1). */
-@JvmInline
-internal value class CertId(
-    val sha256: ByteString,
+public class CertId private constructor(
+    private val sha256: ByteArray,
 ) {
-    companion object {
-        fun of(tbs: ByteArray): CertId = CertId(tbs.toByteString().sha256())
+    /** The lowercase-hex SHA-256 of the TBS. */
+    public val hex: String get() = sha256.hex()
+
+    override fun equals(other: Any?): Boolean = other is CertId && sha256.contentEquals(other.sha256)
+
+    override fun hashCode(): Int = sha256.contentHashCode()
+
+    override fun toString(): String = "CertId($hex)"
+
+    public companion object {
+        /** The identity of the certificate whose DER TBS is [tbs]. */
+        @JvmStatic
+        public fun of(tbs: ByteArray): CertId = CertId(sha256(tbs))
     }
 }
 
 /** A key's identity for [SymVerifier]: SHA-256 of its `SubjectPublicKeyInfo` TLV (spec §9.1). */
-@JvmInline
-internal value class KeyId(
-    val sha256: ByteString,
+public class KeyId private constructor(
+    private val sha256: ByteArray,
 ) {
-    companion object {
-        fun of(spki: ByteArray): KeyId = KeyId(spki.toByteString().sha256())
+    /** The lowercase-hex SHA-256 of the SPKI, the reference walker's leaf-issuer key form. */
+    public val hex: String get() = sha256.hex()
+
+    internal fun bytes(): ByteArray = sha256.copyOf()
+
+    override fun equals(other: Any?): Boolean = other is KeyId && sha256.contentEquals(other.sha256)
+
+    override fun hashCode(): Int = sha256.contentHashCode()
+
+    override fun toString(): String = "KeyId($hex)"
+
+    public companion object {
+        /** The identity of the key whose DER `SubjectPublicKeyInfo` is [spki]. */
+        @JvmStatic
+        public fun of(spki: ByteArray): KeyId = KeyId(sha256(spki))
     }
 }
 
@@ -41,7 +57,7 @@ internal value class KeyId(
  * [VerifyResult.UNSUPPORTED], checked before [ok]. An input that is not an `AlgorithmIdentifier` or an SPKI carries no
  * OID and is looked up in [ok] as it is; the verifier never throws.
  */
-internal class SymVerifier(
+public class SymVerifier(
     private val ok: Set<Pair<CertId, KeyId>>,
     private val unsupported: Set<String>,
 ) : SignatureVerifier {
@@ -51,6 +67,7 @@ internal class SymVerifier(
         message: ByteArray,
         signature: ByteArray,
     ): VerifyResult {
+        @OptIn(RevoktTestingApi::class)
         val oids = listOfNotNull(algorithmOid(sigAlg)?.first) + spkiOids(spki)
         if (oids.any { it in unsupported }) return VerifyResult.UNSUPPORTED
         return if (CertId.of(message) to KeyId.of(spki) in ok) VerifyResult.VERIFIED else VerifyResult.INVALID
@@ -58,33 +75,33 @@ internal class SymVerifier(
 
     override fun unsupportedOids(): Set<String> = unsupported
 
-    companion object {
-        private const val SEQUENCE = 0x30
-        private const val OBJECT_IDENTIFIER = 0x06
-        private const val BIT_STRING = 0x03
-
+    public companion object {
         /** The key OID and, when the parameters are an OID, the curve OID of an SPKI TLV; empty when it is not one. */
-        fun spkiOids(spki: ByteArray): List<String> =
+        @RevoktTestingApi
+        @JvmStatic
+        public fun spkiOids(spki: ByteArray): List<String> =
             read(spki) { r ->
-                val outer = r.child(r.read(SEQUENCE, HeaderSite.SPKI))
+                val outer = r.read(Der.SEQUENCE).children()
                 r.requireEnd("SubjectPublicKeyInfo")
-                val algorithm = outer.readAny(HeaderSite.SPKI)
-                outer.read(BIT_STRING, HeaderSite.SPKI)
+                val algorithm = outer.readAny()
+                outer.read(Der.BIT_STRING)
                 outer.requireEnd("SubjectPublicKeyInfo")
-                if (algorithm.tag != SEQUENCE) return@read null
-                algorithmOid(spki.copyOfRange(algorithm.tlv.start, algorithm.tlv.end))?.toList()?.filterNotNull()
+                if (algorithm.tag != Der.SEQUENCE) return@read null
+                algorithmOid(algorithm.tlv())?.toList()?.filterNotNull()
             } ?: emptyList()
 
         /** An `AlgorithmIdentifier` TLV's OID and its parameters' OID if they are one; null for any other input. */
-        fun algorithmOid(der: ByteArray): Pair<String?, String?>? =
+        @RevoktTestingApi
+        @JvmStatic
+        public fun algorithmOid(der: ByteArray): Pair<String?, String?>? =
             read(der) { r ->
-                val a = r.child(r.read(SEQUENCE, HeaderSite.TBS_SIGNATURE))
+                val a = r.read(Der.SEQUENCE).children()
                 r.requireEnd("AlgorithmIdentifier")
-                val oid = a.read(OBJECT_IDENTIFIER, HeaderSite.TBS_SIGNATURE)
-                val parameters = if (a.hasMore()) a.readAny(HeaderSite.TBS_SIGNATURE) else null
+                val oid = a.read(Der.OBJECT_IDENTIFIER)
+                val parameters = if (a.hasMore()) a.readAny() else null
                 a.requireEnd("AlgorithmIdentifier")
-                Oid.dotted(der, oid.content) to
-                    parameters?.takeIf { it.tag == OBJECT_IDENTIFIER }?.let { Oid.dotted(der, it.content) }
+                Der.dotted(oid.content()) to
+                    parameters?.takeIf { it.tag == Der.OBJECT_IDENTIFIER }?.let { Der.dotted(it.content()) }
             }
 
         private fun <T> read(
@@ -92,8 +109,8 @@ internal class SymVerifier(
             block: (DerReader) -> T?,
         ): T? =
             try {
-                block(DerReader(der, 0, der.size, ParseContext()))
-            } catch (_: DerException) {
+                block(DerReader(der, 0, der.size))
+            } catch (_: DerFormatException) {
                 null
             }
     }
