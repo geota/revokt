@@ -28,6 +28,7 @@ revokt:
       - 'dev.revokt.ktor.KtorHttpFetcher'
       - 'dev.revokt.android.work.RevoktSyncWorker'
       - 'dev.revokt.testing.SymVerifier'
+      - 'dev.revokt.testing.ReferenceWalker'
   NoDataOrValueClassOnPublicSurface:
     active: true
     excludes: ['**/test/**', '**/jvmTest/**', '**/commonTest/**']
