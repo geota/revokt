@@ -84,9 +84,9 @@ Scope changes to keys already trusted:
   artifacts are now signed with our new signing key", linking this fingerprint on `keyserver.ubuntu.com`), and by
   `gpg --verify` of the Maven Central `.asc` signatures for the `okhttp` 4.12.1 jar, `.module` and `.pom`, the `okhttp`
   5.5.1 `.module` and `.pom`, and the `okhttp-jvm` 5.5.1 jar and `.module`.
-- `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` (Bouncy Castle, above) also trusts `bc-jdk18on-bom`, `bcprov-jdk18on`,
-  `bcpkix-jdk18on` and `bcutil-jdk18on` 1.80.2, whose POMs AGP 9.5.3 and Android lint declare, and `bcpkix-jdk18on` and
-  `bcutil-jdk18on` 1.87, the versions B47's constraints resolve on the build and lint classpaths (#378). Checked by `gpg --verify` of the Maven Central `.asc` signatures for each jar and `.pom`, against the key from
+- `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` (Bouncy Castle, above) also trusts the POMs of `bc-jdk18on-bom`,
+  `bcprov-jdk18on`, `bcpkix-jdk18on` and `bcutil-jdk18on` 1.80.2, which AGP 9.5.3 and Android lint declare, and
+  `bcpkix-jdk18on` and `bcutil-jdk18on` 1.87, the versions B47's constraints resolve on the build and lint classpaths (#378). Checked by `gpg --verify` of the Maven Central `.asc` signatures for each jar and `.pom`, against the key from
   `bc_maven_public_key.asc` on `downloads.bouncycastle.org/java/`.
 - `2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB` (uid "Gary David Gregory (Code signing key) `<ggregory@apache.org>`";
   already trusted for `commons-io`, `commons-lang3` 3.18.0 and `commons-text` 1.14.0) also trusts `commons-codec`
@@ -95,14 +95,53 @@ Scope changes to keys already trusted:
   lists this key with the same fingerprint, and by `gpg --verify` of the Maven Central `.asc` signatures for each of those
   jars and `.pom` files.
 
-Keys ignored, with their artifacts verified by SHA-256 only (#378): the Android Gradle plugin, Android lint and their
-dependencies are signed by 36 keys (Google's Android key `0E225917414670F4442C250DFD533C07C264648F` for
-`com.android.*` and `androidx.databinding`, and individual maintainers' keys for the rest) whose fingerprints no
-publisher source that was checked lists: `developer.android.com/build/dependency-verification` names none. Each is an
-`<ignored-key>` in `verification-metadata.xml`, so Gradle checks those artifacts against the recorded SHA-256 instead of
-failing on an untrusted signature. `com.google.auto.value` 1.6.2, signed by the key trusted for `com.google.code.gson`
-(`C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7`), ignores that key for its own artifacts only. The aapt2 binary jars, which AGP
-resolves in a detached configuration for the host (`-osx` and `-linux`), carry SHA-256s taken from `dl.google.com`.
+Keys added for AGP 9.5.3, Android lint and their dependencies (#378). Each fingerprint is the one AndroidX trusts in
+its `gradle/verification-metadata.xml` (`android.googlesource.com/platform/frameworks/support`, `androidx-main` at
+`a35398a`), the Apache ones also as listed in an Apache project's `KEYS` file, and each key verified, by `gpg --verify` of
+the repository's `.asc`, every file of this build that it signs (the AGP 9.5.3 jar and `.pom` among Google's). Each is
+trusted for the groups of the files it was checked against. Unsigned files (`bundletool`, `jetifier-*`, `kxml2`,
+`javax.inject`, `oss-parent` 7, the host's aapt2 jars from `dl.google.com`) are verified by SHA-256 only. The key trusted
+for `com.google.code.gson` (`C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7`, which AndroidX trusts for `com.google.auto.value`
+too) also trusts `com.google.auto.value`, after `gpg --verify` of its three 1.6.2 files.
+
+| Key | Owner (export uid) | Trusted for | Checked against |
+|---|---|---|---|
+| `04543577D6A9CC626239C50C7ECBD740FF06AEB5` | (no uid in the export) | `com.sun.istack`, `com.sun.xml.bind`, `com.sun.xml.bind.mvn`, `com.sun.xml.fastinfoset`, `org.glassfish.jaxb`, `org.jvnet.staxex` | AndroidX `verification-metadata.xml`; `gpg --verify` of 17 file(s) |
+| `0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5` | (no uid in the export) | `org.apache.httpcomponents` | Apache HttpComponents and Commons `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 12 file(s) |
+| `0CC641C3A62453AB390066C4A41F13C999945293` | (no uid in the export) | `commons-logging` | Apache Commons `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `0E225917414670F4442C250DFD533C07C264648F` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey (2025-01-07, expires 2028-01-07) of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.databinding`, `com.android` and its subgroups | Google's published key `dl.google.com/linux/linux_signing_key.pub`, which carries this subkey; AndroidX `verification-metadata.xml`; the AGP 9.5.3 `.pom` too; `gpg --verify` of 93 file(s) |
+| `190D5A957FF22273E601F7A7C92C5FEC70161C62` | (no uid in the export) | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `19BEAB2D799C020F17C69126B16698A4ADF4D638` | (no uid in the export) | `org.checkerframework` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `1A55F091AD28C07F831FA44D7905DE25C78AD456` | Protobuf Release `<protobuf@googlegroups.com>` | `com.google.protobuf` | AndroidX `verification-metadata.xml`; `gpg --verify` of 6 file(s) |
+| `1D0A8B5E77C678A7C724445ABF984B4145EA13F7` | Egor Andreevici `<egor@squareup.com>` | `com.squareup` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `3051D45031E13516A6E8FAFF280D66A55F5316C5` | Brian Campbell (key for signing maven artifacts) `<brian.d.campbell@gmail.com>` | `org.bitbucket.b_c` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) (made before the key expired) |
+| `31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C` | Michael Schierl (Maven Project Release Key) `<schierlm@users.sourceforge.net>` | `com.googlecode.juniversalchardet` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `41CD49B4EF5876F9E9F691DABAC30622339994C4` | (no uid in the export) | `org.jspecify` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `44FBDBBC1A00FE414F1C1873586654072EAD6677` | (no uid in the export) | `org.sonatype.oss` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `475F3B8E59E6E63AA78067482C7B12F2A511E325` | (no uid in the export) | `org.slf4j` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `4BF79B8259007B566D2FCE82296CD27F60EED12C` | Charles Lee `<ckl@google.com>` | `com.google.crypto.tink` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `4F8FEC6785F611D9A712EA2734918B7D3969D2F5` | Brad Corso `<bcorso@google.com>` | `com.google.dagger` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD` | Paul Holser `<pholser@alumni.rice.edu>` | `net.sf.jopt-simple` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `5897253BEA3046AEEA95A067E93671C7272B7B3F` | (no uid in the export) | `org.jdom` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `694621A7227D8D5289699830ABE9F3126BB741C1` | Colin Decker `<cgdecker@google.com>` | `com.google.guava`, `com.google.jimfs` | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `6DD3B8C64EF75253BEB2C53AD908A43FB7EC07AC` | (no uid in the export) | `com.sun.activation`, `jakarta.activation` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E` | David P. Baker `<dpb@google.com>` | `com.google.auto` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E` | TensorFlow Authors `<tensorflow-sonatype-authors@google.com>` | `org.tensorflow` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `7616EB882DAF57A11477AAF559A252FB1199D873` | Tagir Valeev `<lany@ngs.ru>` | `com.google.code.findbugs` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `78DF98EF7F95578FD545B9A159A7C2A1BD98C013` | Jason Hunter `<jhunter@servlets.com>` | `org.jdom` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896` | Eddie Aftandilian `<eaftan@google.com>` | `com.google.errorprone` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `84789D24DF77A32433CE1F079EB80E92EB2135B1` | Slawomir Jaranowski `<s.jaranowski@gmail.com>` | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `90EE19787A7BCF6FD37A1E9180C08B1C29100955` | Jake Wharton `<jakewharton@gmail.com>` | `com.squareup` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `AA70C7C433D501636392EC02153E7A3C2B4E5118` | (no uid in the export) | `org.eclipse.ee4j` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `BCC135FC7ED8214F823D73E97FE9900F412D622E` | (no uid in the export) | `com.google.flatbuffers` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE` | Christopher Povirk `<cpovirk@google.com>` | `com.google.guava`, `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 11 file(s) |
+| `C3259D20DAEC4ACE6D57CC83340B090F727518D8` | Thomas Ball `<tball@google.com>` | `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `D6F1BC78607808EC8E9F69437A8860944FAD5F62` | Sebastian Bazley (ASF CODE SIGNING KEY) `<sebb@apache.org>` | `org.apache.commons` | Apache Commons `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `EB1B3DE71713C9EC2E87CC26EE92349AD86DE446` | Thomas Ball `<tball@google.com>` | `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) (made before the key expired) |
+| `F254B35617DC255D9344BCFA873A8E86B4372146` | (no uid in the export) | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A` | Herve Boutemy `<hboutemy@apache.org>` | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD` | (no uid in the export) | `net.java.dev.jna` | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `FC411CD3CB7DCB0ABC9801058118B3BCDB1A5000` | Eclipse Project for JAXB `<jaxb-dev@eclipse.org>` | `jakarta.xml.bind` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
 
 ## State of signature verification
 

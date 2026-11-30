@@ -12,44 +12,6 @@
               are verified by SHA-256 below instead of trusting two more keys. -->
          <ignored-key id="6A65176A0FB1CD0B" reason="Paul King (Groovy): signs groovy-bom 4.0.11's POM only; checked by SHA-256"/>
          <ignored-key id="72FEFD1572EB75E1" reason="Spockframework Robot: signs spock-bom 2.3-groovy-4.0's POM only; checked by SHA-256"/>
-         <!-- #378: these keys sign the Android Gradle plugin, Android lint and their dependencies. No publisher
-              source for their fingerprints was found, so they are not trusted; those artifacts are verified by SHA-256. -->
-         <ignored-key id="04543577D6A9CC626239C50C7ECBD740FF06AEB5" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="0CC641C3A62453AB390066C4A41F13C999945293" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="0E225917414670F4442C250DFD533C07C264648F" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="190D5A957FF22273E601F7A7C92C5FEC70161C62" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="19BEAB2D799C020F17C69126B16698A4ADF4D638" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="1A55F091AD28C07F831FA44D7905DE25C78AD456" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="1D0A8B5E77C678A7C724445ABF984B4145EA13F7" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="3051D45031E13516A6E8FAFF280D66A55F5316C5" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="41CD49B4EF5876F9E9F691DABAC30622339994C4" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="44FBDBBC1A00FE414F1C1873586654072EAD6677" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="475F3B8E59E6E63AA78067482C7B12F2A511E325" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="4BF79B8259007B566D2FCE82296CD27F60EED12C" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="4F8FEC6785F611D9A712EA2734918B7D3969D2F5" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="5897253BEA3046AEEA95A067E93671C7272B7B3F" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="694621A7227D8D5289699830ABE9F3126BB741C1" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="6DD3B8C64EF75253BEB2C53AD908A43FB7EC07AC" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="7616EB882DAF57A11477AAF559A252FB1199D873" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="78DF98EF7F95578FD545B9A159A7C2A1BD98C013" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="84789D24DF77A32433CE1F079EB80E92EB2135B1" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="90EE19787A7BCF6FD37A1E9180C08B1C29100955" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="AA70C7C433D501636392EC02153E7A3C2B4E5118" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="BCC135FC7ED8214F823D73E97FE9900F412D622E" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="C3259D20DAEC4ACE6D57CC83340B090F727518D8" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="D6F1BC78607808EC8E9F69437A8860944FAD5F62" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="F254B35617DC255D9344BCFA873A8E86B4372146" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
-         <ignored-key id="FC411CD3CB7DCB0ABC9801058118B3BCDB1A5000" reason="#378: signs AGP 9.5.3 / lint dependencies; fingerprint not published by its owner; checked by SHA-256"/>
       </ignored-keys>
       <trusted-artifacts>
          <trust file=".*-javadoc[.]jar" regex="true"/>
@@ -57,7 +19,21 @@
       </trusted-artifacts>
       <trusted-keys>
          <trusted-key id="03C123038C20AAE9E286C857479D601F3A7B5C1A" group="com.github.ajalt.clikt"/>
+         <trusted-key id="04543577D6A9CC626239C50C7ECBD740FF06AEB5">
+            <trusting group="com.sun.istack"/>
+            <trusting group="com.sun.xml.bind"/>
+            <trusting group="com.sun.xml.bind.mvn"/>
+            <trusting group="com.sun.xml.fastinfoset"/>
+            <trusting group="org.glassfish.jaxb"/>
+            <trusting group="org.jvnet.staxex"/>
+         </trusted-key>
+         <trusted-key id="0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5" group="org.apache.httpcomponents"/>
          <trusted-key id="09939C73246B4BA7444CAA453D002DBC5EA9615F" group="dev.drewhamilton.poko"/>
+         <trusted-key id="0CC641C3A62453AB390066C4A41F13C999945293" group="commons-logging"/>
+         <trusted-key id="0E225917414670F4442C250DFD533C07C264648F">
+            <trusting group="androidx.databinding"/>
+            <trusting group="^com[.]android($|([.].*))" regex="true"/>
+         </trusted-key>
          <trusted-key id="10F3C7A02ECA55E502BADCF3991EFB94DB91127D" group="org.ow2" name="ow2" version="1.5.1"/>
          <trusted-key id="120D6F34E627ED3A772EBBFE55C7E5E701832382" group="org.snakeyaml" name="snakeyaml-engine" version="2.7"/>
          <trusted-key id="13AC2213964ABE1D1C147C0E1939A2520BAB1D90">
@@ -70,6 +46,10 @@
             <trusting group="org.pitest" name="pitest-junit5-plugin"/>
             <trusting group="org.pitest" name="pitest-parent"/>
          </trusted-key>
+         <trusted-key id="190D5A957FF22273E601F7A7C92C5FEC70161C62" group="org.apache"/>
+         <trusted-key id="19BEAB2D799C020F17C69126B16698A4ADF4D638" group="org.checkerframework"/>
+         <trusted-key id="1A55F091AD28C07F831FA44D7905DE25C78AD456" group="com.google.protobuf"/>
+         <trusted-key id="1D0A8B5E77C678A7C724445ABF984B4145EA13F7" group="com.squareup"/>
          <trusted-key id="1D85469D8559C2E1DF5F925131D2D79DF7E85DD3" group="org.jcommander" name="jcommander" version="1.85"/>
          <trusted-key id="2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB">
             <trusting group="commons-codec" name="commons-codec" version="1.17.1"/>
@@ -84,12 +64,21 @@
          </trusted-key>
          <trusted-key id="2E3A1AFFE42B5F53AF19F780BCF4173966770193" group="org.jetbrains" name="annotations" version="13.0"/>
          <trusted-key id="2E92113263FC31C74CCBAAB20E91C2DE43B72BB1" group="org.ec4j.core"/>
+         <trusted-key id="3051D45031E13516A6E8FAFF280D66A55F5316C5" group="org.bitbucket.b_c"/>
+         <trusted-key id="31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C" group="com.googlecode.juniversalchardet"/>
          <trusted-key id="32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA" group="org.codehaus.mojo"/>
          <trusted-key id="33FD4BFD33554634053D73C0C2148900BCD3C2AF" group="^org[.]jetbrains($|([.].*))" regex="true"/>
          <trusted-key id="3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC" group="org.conscrypt" name="conscrypt-openjdk-uber" version="2.8.0"/>
+         <trusted-key id="41CD49B4EF5876F9E9F691DABAC30622339994C4" group="org.jspecify"/>
+         <trusted-key id="44FBDBBC1A00FE414F1C1873586654072EAD6677" group="org.sonatype.oss"/>
+         <trusted-key id="475F3B8E59E6E63AA78067482C7B12F2A511E325" group="org.slf4j"/>
          <trusted-key id="47EB6836245D2D40E89DFB4136D4E9618F3ADAB5" group="io.github.oshai"/>
          <trusted-key id="49CF4E3B2996BE658A57DD39655CCC51B9BD2C38" group="org.conscrypt" name="conscrypt-openjdk-uber" version="2.7.0"/>
+         <trusted-key id="4BF79B8259007B566D2FCE82296CD27F60EED12C" group="com.google.crypto.tink"/>
+         <trusted-key id="4F8FEC6785F611D9A712EA2734918B7D3969D2F5" group="com.google.dagger"/>
+         <trusted-key id="517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD" group="net.sf.jopt-simple"/>
          <trusted-key id="5767F9CDE920750621875079A40E24B5B408DBD5" group="org.robolectric" name="android-all-instrumented" version="16-robolectric-13921718-2-i7"/>
+         <trusted-key id="5897253BEA3046AEEA95A067E93671C7272B7B3F" group="org.jdom"/>
          <trusted-key id="5DD80B0DDCCBE005F0A47FD66751E1A6E2001B8D">
             <trusting group="com.squareup.okhttp3" name="okhttp"/>
             <trusting group="com.squareup.okhttp3" name="okhttp-jvm"/>
@@ -100,33 +89,64 @@
             <trusting group="ch.qos.logback"/>
             <trusting group="org.slf4j"/>
          </trusted-key>
+         <trusted-key id="694621A7227D8D5289699830ABE9F3126BB741C1">
+            <trusting group="com.google.guava"/>
+            <trusting group="com.google.jimfs"/>
+         </trusted-key>
+         <trusted-key id="6DD3B8C64EF75253BEB2C53AD908A43FB7EC07AC">
+            <trusting group="com.sun.activation"/>
+            <trusting group="jakarta.activation"/>
+         </trusted-key>
          <trusted-key id="6E2D52AC41DA43F5DF0D7CBE7C50F4E33EFAF274" group="ru.vyarus" name="gradle-animalsniffer-plugin" version="2.0.1"/>
          <trusted-key id="6F538074CCEBF35F28AF9B066A0975F8B1127B83" group="org.jetbrains.kotlin"/>
+         <trusted-key id="6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E" group="com.google.auto"/>
+         <trusted-key id="7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E" group="org.tensorflow"/>
+         <trusted-key id="7616EB882DAF57A11477AAF559A252FB1199D873" group="com.google.code.findbugs"/>
+         <trusted-key id="78DF98EF7F95578FD545B9A159A7C2A1BD98C013" group="org.jdom"/>
          <trusted-key id="7B121B76A7ED6CE6E60AD51784E913A8E3A748C0">
             <trusting group="org.bouncycastle" name="bc-jdk18on-bom" version="1.80.2"/>
-            <trusting group="org.bouncycastle" name="bcpkix-jdk18on" version="1.80.2"/>
+            <trusting group="org.bouncycastle" name="bcpkix-jdk18on" version="1.80.2" file="bcpkix-jdk18on-1.80.2.pom"/>
             <trusting group="org.bouncycastle" name="bcpkix-jdk18on" version="1.87"/>
-            <trusting group="org.bouncycastle" name="bcprov-jdk18on" version="1.80.2"/>
+            <trusting group="org.bouncycastle" name="bcprov-jdk18on" version="1.80.2" file="bcprov-jdk18on-1.80.2.pom"/>
             <trusting group="org.bouncycastle" name="bcprov-jdk18on" version="1.87"/>
-            <trusting group="org.bouncycastle" name="bcutil-jdk18on" version="1.80.2"/>
+            <trusting group="org.bouncycastle" name="bcutil-jdk18on" version="1.80.2" file="bcutil-jdk18on-1.80.2.pom"/>
             <trusting group="org.bouncycastle" name="bcutil-jdk18on" version="1.87"/>
          </trusted-key>
+         <trusted-key id="7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896" group="com.google.errorprone"/>
+         <trusted-key id="84789D24DF77A32433CE1F079EB80E92EB2135B1" group="org.apache"/>
          <trusted-key id="8569C95CADC508B09FE90F3002216ED811210DAA" group="io.github.detekt.sarif4k"/>
          <trusted-key id="8756C4F765C9AC3CB6B85D62379CE192D401AB61">
             <trusting group="org.jetbrains" name="annotations" version="16.0.2"/>
             <trusting group="org.jetbrains.intellij.deps" name="trove4j" version="1.0.20200330"/>
          </trusted-key>
          <trusted-key id="8E3A02905A1AE67E7B0F9ACD3967D4EDA591B991" group="org.jetbrains.kotlinx" name="kotlinx-html-jvm" version="0.8.1"/>
+         <trusted-key id="90EE19787A7BCF6FD37A1E9180C08B1C29100955" group="com.squareup"/>
          <trusted-key id="A5BD02B93E7A40482EB1D66A5F69AD087600B22C" group="org.ow2.asm"/>
+         <trusted-key id="AA70C7C433D501636392EC02153E7A3C2B4E5118" group="org.eclipse.ee4j"/>
          <trusted-key id="ADBC987D1A7B91DB6B0AAA81995EFBF4A3D20BEB" group="com.pinterest.ktlint"/>
+         <trusted-key id="BCC135FC7ED8214F823D73E97FE9900F412D622E" group="com.google.flatbuffers"/>
+         <trusted-key id="BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE">
+            <trusting group="com.google.guava"/>
+            <trusting group="com.google.j2objc"/>
+         </trusted-key>
          <trusted-key id="C0612048F3393B80B22639B4F067A2FD751AE3E4" group="io.github.davidburstrom.contester" name="contester-breakpoint" version="0.2.0"/>
-         <trusted-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7" group="com.google.code.gson"/>
+         <trusted-key id="C3259D20DAEC4ACE6D57CC83340B090F727518D8" group="com.google.j2objc"/>
+         <trusted-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7">
+            <trusting group="com.google.auto.value"/>
+            <trusting group="com.google.code.gson"/>
+         </trusted-key>
          <trusted-key id="CE4B22DFBAE4458F43D3D5D3AD228764EA2E4BE9" group="com.toasttab.android" name="gummy-bears-api-26" version="0.16.0"/>
          <trusted-key id="D233B6C6E7EDC0866D486C166054D87C226DFDC2" group="com.code-intelligence"/>
          <trusted-key id="D477D51812E692011DB11E66A6EA2E2BF22E0543" group="io.github.java-diff-utils"/>
+         <trusted-key id="D6F1BC78607808EC8E9F69437A8860944FAD5F62" group="org.apache.commons"/>
          <trusted-key id="E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB" group="org.jetbrains.kotlinx"/>
+         <trusted-key id="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446" group="com.google.j2objc"/>
          <trusted-key id="EE0CA873074092F806F59B65D364ABAA39A47320" group="com.google.errorprone"/>
+         <trusted-key id="F254B35617DC255D9344BCFA873A8E86B4372146" group="org.apache"/>
          <trusted-key id="F3FF33E96F18AA62DD580F9651FBF517CE6D6B80" group="org.gradle.kotlin" name="gradle-kotlin-dsl-plugins" version="6.7.13"/>
+         <trusted-key id="FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A" group="org.apache"/>
+         <trusted-key id="FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD" group="net.java.dev.jna"/>
+         <trusted-key id="FC411CD3CB7DCB0ABC9801058118B3BCDB1A5000" group="jakarta.xml.bind"/>
          <trusted-key id="FF6E2C001948C5F2F38B0CC385911F425EC61B51">
             <trusting group="org.apiguardian"/>
             <trusting group="org.opentest4j"/>
@@ -592,23 +612,14 @@
       </component>
       <component group="com.google.auto.value" name="auto-value-annotations" version="1.6.2">
          <artifact name="auto-value-annotations-1.6.2.jar">
-            <ignored-keys>
-               <ignored-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7" reason="#378: trusted for com.google.code.gson only; checked by SHA-256"/>
-            </ignored-keys>
             <sha256 value="b48b04ddba40e8ac33bf036f06fc43995fc5084bd94bdaace807ce27d3bea3fb" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="auto-value-annotations-1.6.2.pom">
-            <ignored-keys>
-               <ignored-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7" reason="#378: trusted for com.google.code.gson only; checked by SHA-256"/>
-            </ignored-keys>
             <sha256 value="1c76cd462fc96e7aa96dc70ce82f0d54063d6df16db35c9c7d9cc0d1a99d3fff" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.google.auto.value" name="auto-value-parent" version="1.6.2">
          <artifact name="auto-value-parent-1.6.2.pom">
-            <ignored-keys>
-               <ignored-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7" reason="#378: trusted for com.google.code.gson only; checked by SHA-256"/>
-            </ignored-keys>
             <sha256 value="27b640c82179f5cff62009c0b72033d9bc60f60e9902a66802274b7fe37fc81c" origin="Generated by Gradle"/>
          </artifact>
       </component>
