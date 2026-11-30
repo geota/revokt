@@ -84,7 +84,7 @@ internal class StoreCrashTest : SeedFixture() {
     private fun blobKey(r: Rec): String = store.blobKey(r.body.toByteString().sha256())
 
     @Test
-    fun `row 1 - a stop after some blob writes leaves the old live, and the retry fetches only the rest`() {
+    fun `data-path (e) row 1 - a stop after some blob writes leaves the old live, the retry fetches only the rest`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         val first = liveName()
@@ -116,7 +116,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 3 - a stop after the generation file leaves it whole and unnamed, and the retry only flips`() {
+    fun `data-path (e) row 3 - a stop after the generation file leaves it whole and unnamed, the retry only flips`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         val first = liveName()
@@ -145,7 +145,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 3 - a newer changeset leaves the interrupted file to the next prune, never an orphan loop (#205)`() {
+    fun `data-path (e) row 3 - a newer changeset leaves the interrupted file to the next prune, no loop (#205)`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         second(server)
@@ -162,7 +162,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 4 - a stop after the flip leaves the new generation pointed, and UNCHANGED repairs updater_json`() {
+    fun `data-path (e) row 4 - a stop after the flip leaves the new one pointed, UNCHANGED repairs updater_json`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         second(server)
@@ -200,7 +200,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 4 - after a restart the chain serves the new pointed generation, and UNCHANGED catches updater_json up`() {
+    fun `data-path (e) row 4 - after a restart the chain serves the new pointed one, UNCHANGED fixes updater_json`() {
         val server = Server()
         sync(server).assert(SyncOutcome.INSTALLED)
         second(server)
@@ -234,7 +234,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 5 - a stop among prune's deletes leaves the new generation, and the next prune deletes the rest`() {
+    fun `data-path (e) row 5 - a stop among prune's deletes leaves the new one, the next prune deletes the rest`() {
         val server = Server()
         serve(server, ts, full, delta, d2)
         sync(server).assert(SyncOutcome.INSTALLED)
@@ -256,7 +256,7 @@ internal class StoreCrashTest : SeedFixture() {
     }
 
     @Test
-    fun `row 5 - a lost generation-file delete beside a landed blob delete is never adopted, and counts once`() {
+    fun `data-path (e) row 5 - a lost file delete beside a landed blob delete is never adopted, counted once`() {
         val server = Server()
         serve(server, ts, full, delta, d2)
         sync(server).assert(SyncOutcome.INSTALLED)

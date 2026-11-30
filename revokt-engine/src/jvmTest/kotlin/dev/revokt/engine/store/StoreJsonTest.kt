@@ -43,7 +43,7 @@ class StoreJsonTest {
     }
 
     @Test
-    fun `a pointer with an unknown or a duplicate member reads as nothing (#246)`() {
+    fun `data-path (e) a pointer with an unknown or a duplicate member reads as nothing (#246)`() {
         val live = "b".repeat(64)
         val previous = "a".repeat(64)
         for (bad in listOf(

@@ -93,7 +93,7 @@ class GenerationFileTest {
     }
 
     @Test
-    fun `an unknown, missing or wrong member is malformed`() {
+    fun `data-path (e) an unknown, missing or wrong member is malformed`() {
         val bytes = GenerationFileJson.write(Generations.sync())
         assertNull(read(edited(bytes, "\"signature\"", "\"collection\":\"x\",\"signature\"")), "unknown member")
         for (member in listOf("channel", "dataset", "freshness", "generationVersion", "records", "signature")) {
@@ -111,7 +111,7 @@ class GenerationFileTest {
     }
 
     @Test
-    fun `only canonical bytes read, so whitespace, key order and a duplicate key are malformed`() {
+    fun `data-path (e) only canonical bytes read, so whitespace, key order and a duplicate key are malformed`() {
         val bytes = GenerationFileJson.write(Generations.sync())
         assertNull(read(edited(bytes, "{\"channel\"", "{ \"channel\"")), "whitespace")
         assertNull(
@@ -201,7 +201,7 @@ class GenerationFileTest {
     }
 
     @Test
-    fun `a file is re-hashed against its name, so damage that still parses is no generation`() {
+    fun `data-path (e) a file is re-hashed against its name, so damage that still parses is no generation`() {
         val bytes = GenerationFileJson.write(Generations.sync())
         val name = GenerationFileJson.name(bytes)
         assertNotNull(GenerationFileJson.read(bytes, name, cap))

@@ -221,7 +221,7 @@ class RecordsAndAttachmentsTest {
     }
 
     @Test
-    fun `more than MAX_CHANGESET_RECORDS after channel filtering is FAILED before any body fetch`() {
+    fun `data-path (e) more than MAX_CHANGESET_RECORDS after channel filtering is FAILED before any body fetch`() {
         val cap = RevoktLimits.MAX_CHANGESET_RECORDS
         val defaults = List(cap) { record(id = "d$it") }
         val compats = List(cap + 1) { record(id = "c$it", channel = "compat") }
@@ -294,7 +294,7 @@ class RecordsAndAttachmentsTest {
     }
 
     @Test
-    fun `a signed size above MAX_FILTER_BYTES is FAILED with CAP_NEAR_LIMIT before any fetch`() {
+    fun `data-path (e) a signed size above MAX_FILTER_BYTES is FAILED with CAP_NEAR_LIMIT before any fetch`() {
         val fetcher = ScriptedFetcher { response(200, body) }
         val failed =
             client(fetcher)

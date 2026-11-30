@@ -20,6 +20,9 @@ import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreKeys
 import dev.revokt.engine.store.StoreLockedException
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Timeout
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
@@ -107,7 +110,7 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
         recording.messages.any { it.first == LogLevel.WARN && it.second.startsWith("$code: ") }
 
     @Test
-    fun `the seed installs into the directory under the lock, and a restart serves it from there`() =
+    fun `data-path (e) the seed installs into the directory under the lock, and a restart serves it from there`() =
         withRoot { root ->
             val first = runtime(DirectoryStorage(root))
             first.start()
@@ -133,7 +136,7 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
         }
 
     @Test
-    fun `a newer layout runs in memory, where the seed installs, and the directory is untouched and unlocked`() =
+    fun `data-path (e) a newer layout runs in memory, where the seed installs, the directory untouched and unlocked`() =
         withRoot { root ->
             Files.createDirectories(root.resolve("crlite/compat"))
             Files.write(root.resolve("store.version"), "2".encodeToByteArray())
@@ -152,7 +155,7 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
         }
 
     @Test
-    fun `a lock another holder has runs in memory with STORE_LOCKED, never tried again`() =
+    fun `data-path (e) a lock another holder has runs in memory with STORE_LOCKED, never tried again`() =
         withRoot { root ->
             val runtime = runtime(DirectoryStorage(root, lockWaitMillis = 0))
             DirectoryStorage(root).lock().use { runtime.start() }
@@ -174,7 +177,7 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
         }
 
     @Test
-    fun `closeStore releases the lock and the registry, so a start retried opens the store again`() =
+    fun `data-path (e) closeStore releases the lock and the registry, so a start retried opens the store again`() =
         withRoot { root ->
             val runtime = runtime(DirectoryStorage(root, lockWaitMillis = 0))
             runtime.openStore()
@@ -190,5 +193,48 @@ internal class CrliteRuntimeStoreTest : SeedFixture() {
             runtime.closeStore()
             other.openStore()
             other.closeStore()
+        }
+
+    @Test
+    @Timeout(60)
+    fun `data-path (e) an empty directory starts with no store failure, and the seed installs into it`() =
+        withRoot { root ->
+            Files.createDirectories(root)
+            val runtime = runtime(DirectoryStorage(root))
+            runtime.start()
+            assertFalse(runtime.storageFallback)
+            assertEquals(emptyList(), runtime.state().warnings)
+            assertFalse(recording.messages.any { "store failures" in it.second }, "${recording.messages}")
+            assertEquals("$ts/${delta.id}", runtime.crlite().generationId)
+            assertEquals("1", tree(root)["store.version"]?.toByteArray()?.decodeToString())
+            runtime.closeStore()
+        }
+
+    @Test
+    @Timeout(60)
+    fun `data-path (e) an instance on the ownership fallback stays in memory after its directory is chowned`() =
+        withRoot { root ->
+            Assumptions.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"), "POSIX")
+            // Before the chown a probe file's uid is not the directories' uid; after it, every uid is the same.
+            var chowned = false
+            val owner = { p: Path -> if (chowned || DirectoryStorage.TEMP.matches(p.fileName.toString())) 1 else 0 }
+            val runtime = runtime(DirectoryStorage(root, owner = owner))
+            runtime.start()
+            assertTrue(runtime.storageFallback)
+            assertTrue(warned(WarningCode.STORE_UNREADABLE), "${recording.messages}")
+            assertEquals("$ts/${delta.id}", runtime.crlite().generationId, "the seed is live, in memory")
+            chowned = true
+            // A start retried keeps the in-memory store for the life of the instance.
+            runtime.openStore()
+            assertTrue(runtime.storageFallback)
+            assertTrue(runtime.state().storageFallback)
+            assertEquals(emptyMap(), tree(root), "nothing written")
+            runtime.closeStore()
+            // A new instance, as after the process restarts, owns the directory.
+            val restarted = runtime(DirectoryStorage(root, owner = owner))
+            restarted.start()
+            assertFalse(restarted.storageFallback)
+            assertTrue("store.version" in tree(root))
+            restarted.closeStore()
         }
 }

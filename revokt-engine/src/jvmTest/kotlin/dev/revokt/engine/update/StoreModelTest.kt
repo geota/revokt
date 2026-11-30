@@ -11,7 +11,7 @@ import kotlin.test.Test
  */
 internal class StoreModelTest {
     @Test
-    fun `the store, install and sync keep the model's invariants under faults, stops and damage`() {
+    fun `data-path (e) the store, install and sync keep the model's invariants under faults, stops and damage`() {
         val model = StoreModel()
         // `./gradlew :revokt-engine:jvmTest --tests '*StoreModelTest' -Drevokt.storeModel.seed=<n>` replays one seed.
         val seeds = System.getProperty("revokt.storeModel.seed")?.toLong()?.let { it..it } ?: 1L..SEEDS

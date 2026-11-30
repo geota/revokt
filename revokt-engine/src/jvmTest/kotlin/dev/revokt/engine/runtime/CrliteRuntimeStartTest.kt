@@ -100,7 +100,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
     }
 
     @Test
-    fun `a trustworthy live not older than the seed is loaded, and the seed is never decoded`() {
+    fun `data-path (f) a trustworthy live not older than the seed is loaded, and the seed is never decoded`() {
         val name = installedAt(ts)
         reset(keepStore = true)
         val before = contents()
@@ -142,6 +142,23 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertEquals(pointer, store.pointer())
         assertTrue(live in store.generationNames(), "the unloadable live is never deleted")
         assertFalse(runtime.storeReadUnresolved)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `data-path (e) power loss after the flip leaves a zero-length filter, so start falls to previous, counted`() {
+        val previous = installedAt(ts)
+        // The flip landed, but the live's own filter blob did not: power loss left it as a zero-length file.
+        val live = withExtra(ts + hour)
+        storage.inner.write(store.blobKey(extra.body.toByteString().sha256()), ByteArray(0))
+        reset(keepStore = true)
+        recording.messages.clear()
+        val runtime = runtime(source(Seed(ts = ts - hour)))
+        start(runtime)
+        assertEquals(previous, runtime.crlite().generationFile)
+        assertEquals("$ts/${delta.id}", runtime.crlite().generationId, "previous, not the older seed")
+        assertEquals(listOf("the start task counted 1 store failures"), counted(), "the zero-length filter, once")
+        assertTrue(live in store.generationNames(), "the unloadable live is never deleted")
     }
 
     @Test
@@ -410,7 +427,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
     }
 
     @Test
-    fun `a current with a flipped hex digit at start warns nothing of an unreadable store, and the start heals it`() {
+    fun `data-path (e) a current with a flipped hex digit at start warns no unreadable store, the start heals it`() {
         val own = installedAt(ts)
         flipLiveHex(own)
         reset(keepStore = true)

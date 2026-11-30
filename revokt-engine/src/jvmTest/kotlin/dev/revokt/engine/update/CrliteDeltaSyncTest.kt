@@ -21,6 +21,7 @@ import dev.revokt.engine.update.UpdateFixtures.log
 import dev.revokt.engine.verify.ContentSignature
 import dev.revokt.engine.verify.ContentSignatureFailure
 import okio.ByteString.Companion.toByteString
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -180,7 +181,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
     }
 
     @Test
-    fun `a sync that fails after writing some bodies deletes nothing, and the retry fetches only the rest`() {
+    fun `data-path (e) a sync failing after writing some bodies deletes nothing, the retry fetching only the rest`() {
         val server = installedFirst()
         next(server, listOf(full2, delta2))
         server.overrides[attachments + delta2.location] = { response(404) }
@@ -192,6 +193,32 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         server.fetcher.requests.clear()
         sync(server, now = ts2 + 2 * hour).assert(SyncOutcome.INSTALLED)
         assertEquals(listOf(attachments + delta2.location), server.attachmentRequests())
+    }
+
+    @Test
+    @Timeout(60)
+    fun `data-path (e) two syncs whose prepare throws keep live and previous, count 2, a third reuses each blob`() {
+        val server = installedFirst()
+        server.ts = ts + 100
+        sync(server, now = ts + 2 * hour).assert(SyncOutcome.INSTALLED)
+        val live = assertNotNull(liveName())
+        val pointer = Pointer(live, name1)
+        assertEquals(StoreRead.Found(pointer), store.pointer())
+        next(server, listOf(full2, delta2))
+        val throwing = UpdateFixtures.TestEngine().apply { onPrepare = { error("prepare") } }
+        val before = storage.names()
+        val failures =
+            listOf(ts2 + hour, ts2 + 3 * hour).sumOf { now ->
+                sync(server, now = now, engine = throwing).assert(SyncFailure.ENGINE_FAILED).storeFailures
+            }
+        assertEquals(2, failures, "each sync-time prepare throw counts a store failure")
+        assertTrue(storage.names().containsAll(before), "nothing deleted")
+        assertEquals(StoreRead.Found(pointer), store.pointer())
+        loaded(live)
+        loaded(name1)
+        server.fetcher.requests.clear()
+        sync(server, now = ts2 + 6 * hour).assert(SyncOutcome.INSTALLED)
+        assertEquals(emptyList(), server.attachmentRequests(), "every blob the failed syncs wrote is reused")
     }
 
     @Test

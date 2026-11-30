@@ -75,7 +75,7 @@ internal class CrliteDeltaBaseTest : CrliteDeltaFixture() {
     }
 
     @Test
-    fun `#236 - a malformed pointer and a fresh loader re-serve the same ts, which installs the same file and heals`() {
+    fun `data-path (e) #236 - a malformed pointer and a fresh loader re-serve the same ts, installing the same file`() {
         val server = installedFirst()
         malformPointer()
         freshLoader()
@@ -91,7 +91,7 @@ internal class CrliteDeltaBaseTest : CrliteDeltaFixture() {
     }
 
     @Test
-    fun `#236 - a running loader re-serving the same ts beside a malformed pointer re-flips, with no previous`() {
+    fun `data-path (e) #236 - a running loader re-serving one ts beside a malformed pointer re-flips, no previous`() {
         val server = installedFirst()
         malformPointer()
         server.fetcher.requests.clear()
@@ -169,7 +169,7 @@ internal class CrliteDeltaBaseTest : CrliteDeltaFixture() {
     }
 
     @Test
-    fun `#256 - a heal flip deletes nothing, and the next install over the healed pointer prunes`() {
+    fun `data-path (e) #256 - a heal flip deletes nothing, and the next install over the healed pointer prunes`() {
         val server = installedFirst()
         // Another binary's generation file under its own name, and a stray blob: both unnamed.
         val stray = store.blobKey(okio.ByteString.of(1, 2, 3).sha256())

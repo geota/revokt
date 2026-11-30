@@ -100,7 +100,7 @@ class StoreLayoutTest {
     }
 
     @Test
-    fun `Load step 1 tells an absent file from one that does not read, re-hash and channel included`() {
+    fun `data-path (e) Load step 1 tells an absent file from one that does not read, re-hash and channel included`() {
         val bytes = GenerationFileJson.write(Generations.sync())
         val name = layout.putGeneration(bytes)
         assertIs<StoreRead.Found<GenerationFile>>(layout.readGeneration(name))
