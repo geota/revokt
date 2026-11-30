@@ -78,9 +78,7 @@ import kotlin.time.TimeSource
  * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
  * [state] publishes what changed, and [status] counts the verdicts.
  */
-// One member per spec §4 `Revokt` member, and one per loader step of §5.1 it drives; the lifecycle (#367) took it
-// past the size limit, and splitting the facade is its own change.
-@Suppress("TooManyFunctions", "LargeClass")
+@Suppress("TooManyFunctions", "LargeClass") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
     internal val config: RevoktConfig,
 ) : AutoCloseable {
