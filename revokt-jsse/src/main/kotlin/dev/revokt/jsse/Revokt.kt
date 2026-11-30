@@ -1008,8 +1008,7 @@ public class Revokt private constructor(
         check(!handshakeGate.heldByCurrentThread()) { "close() from a thread with a handshake in flight (spec §5.1)" }
         val executor: ScheduledExecutorService?
         val first: Boolean
-        val pending: CompletableFuture<SyncResult?>?
-        val pendingReset: CompletableFuture<*>?
+        val pending: List<CompletableFuture<*>>
         lock.withLock {
             first = lifecycle != RevoktLifecycle.CLOSED
             if (first) {
@@ -1025,10 +1024,7 @@ public class Revokt private constructor(
             executor = loader
             loader = null
             if (first) startTaskDone?.countDown()
-            pending = if (first) current else null
-            if (first) current = null
-            pendingReset = if (first) currentReset else null
-            if (first) currentReset = null
+            pending = if (first) takePendingLocked() else emptyList()
         }
         if (!first) {
             // The closing thread itself (an engine's close() calling back) returns at once: it cannot wait for itself.
@@ -1036,8 +1032,7 @@ public class Revokt private constructor(
             return
         }
         // Before the loader is cancelled (spec §5.1 close()): a sync that then ends at the interrupt completes nothing.
-        pending?.completeExceptionally(IllegalStateException("closed"))
-        pendingReset?.completeExceptionally(IllegalStateException("closed"))
+        pending.forEach { it.completeExceptionally(IllegalStateException("closed")) }
         // Then the readiness futures: a handshake waiting at flow step 0 proceeds, and readyFuture() fails (spec §5.1).
         readiness.closed()
         var failure: Throwable? = null
@@ -1084,6 +1079,13 @@ public class Revokt private constructor(
         }
         failure?.let { throw it }
     }
+
+    /** [close]'s pending calls, under [lock]: the sync and the reset queued or running, each detached. */
+    private fun takePendingLocked(): List<CompletableFuture<*>> =
+        listOfNotNull(current, currentReset).also {
+            current = null
+            currentReset = null
+        }
 
     /**
      * Syncs now (spec §4 `sync`, §5.1), ignoring the poll interval and the due-time gate, and returns how the sync
@@ -1233,19 +1235,47 @@ public class Revokt private constructor(
             try {
                 if (runtime.polls) queueFirstSync(executor)
             } finally {
-                lock.withLock { if (currentReset === future) currentReset = null }
-                try {
-                    publish()
-                } finally {
-                    val failure = end?.failure ?: fatal ?: IllegalStateException("the reset did not end; the cause is logged")
-                    if (end != null && end.failure == null) future.complete(null) else future.completeExceptionally(failure)
-                }
+                finishReset(future, end, fatal)
             }
         }
         fatal?.let {
             // The loader's task swallows what it throws: this line is the error's only trace.
             runtime.log(LogLevel.ERROR, "the reset task threw a fatal error, rethrown", it)
             throw it
+        }
+    }
+
+    /**
+     * A reset's end on the loader: [future] detached, so a `resetState()` from here on queues a reset of its own, then
+     * [state] published, then [future] completed, in a `finally`: normally when the runtime reset ([end] with no
+     * failure), else with the failure, or the [fatal] error, or an `IllegalStateException` when the reset never ended.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    private fun finishReset(
+        future: CompletableFuture<Void>,
+        end: CrliteRuntime.ResetEnd?,
+        fatal: Throwable?,
+    ) {
+        lock.withLock { if (currentReset === future) currentReset = null }
+        try {
+            publish()
+        } finally {
+            val failure = end?.failure ?: fatal
+            when {
+                end != null && end.failure == null -> {
+                    future.complete(null)
+                }
+
+                failure != null -> {
+                    future.completeExceptionally(failure)
+                }
+
+                else -> {
+                    future.completeExceptionally(
+                        IllegalStateException("the reset did not end; the cause is logged"),
+                    )
+                }
+            }
         }
     }
 

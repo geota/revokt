@@ -198,7 +198,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     }
 
     @Test
-    fun `a seed that no longer opens leaves no generation, so the empty snapshot is published and the engine cleared`() {
+    fun `a seed that no longer opens yields no generation - the empty snapshot, then the engine cleared`() {
         var bytes: ByteArray? = Seed().bytes()
         val engine = Clearing()
         val runtime = started(SeedSource.of { bytes?.inputStream() }, engine)

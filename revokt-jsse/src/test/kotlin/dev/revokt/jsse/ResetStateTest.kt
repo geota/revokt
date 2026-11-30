@@ -15,8 +15,8 @@ import dev.revokt.JvmStorage
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
-import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktEvent
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktState
 import dev.revokt.RevoktTestingApi
@@ -65,7 +65,12 @@ class ResetStateTest {
     private val holds = ArrayList<CountDownLatch>()
     private val ioThreads = AtomicInteger()
     private val io: ExecutorService =
-        Executors.newCachedThreadPool { Thread(it, "reset-io-${ioThreads.incrementAndGet()}").apply { isDaemon = true } }
+        Executors.newCachedThreadPool {
+            Thread(
+                it,
+                "reset-io-${ioThreads.incrementAndGet()}",
+            ).apply { isDaemon = true }
+        }
 
     @AfterTest
     fun closeAll() {
@@ -152,7 +157,13 @@ class ResetStateTest {
 
     @Test
     fun `CREATED throws, for every form, and so does CLOSED`() {
-        val revokt = bare().enforcement(Enforcement.OBSERVE).revocationEngine(StubEngine()).build().also { opened += it }
+        val revokt =
+            bare()
+                .enforcement(
+                    Enforcement.OBSERVE,
+                ).revocationEngine(StubEngine())
+                .build()
+                .also { opened += it }
         assertFailsWith<IllegalStateException> { revokt.resetStateAsync() }
         assertFailsWith<IllegalStateException> { revokt.resetStateBlocking() }
         assertFailsWith<IllegalStateException> { runBlocking { revokt.resetState() } }
@@ -234,7 +245,11 @@ class ResetStateTest {
         val fetcher = CountingFetcher()
         val revokt = seeded(fetcher = fetcher).started()
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the start task's first sync")
-        assertEquals(SyncOutcome.UNCHANGED, revokt.state.value.lastSync?.outcome)
+        assertEquals(
+            SyncOutcome.UNCHANGED,
+            revokt.state.value.lastSync
+                ?.outcome,
+        )
         // The start task's first sync succeeded just now: an automatic trigger is skipped.
         assertNull(revokt.syncIfDue().get(30, TimeUnit.SECONDS))
         fetcher.polled = CountDownLatch(1)
@@ -271,13 +286,18 @@ class ResetStateTest {
         val suspending = AtomicReference<Throwable?>()
         val waiters =
             listOf(
-                thread(name = "reset-blocking") { blocking.set(runCatching { revokt.resetStateBlocking() }.exceptionOrNull()) },
+                thread(
+                    name = "reset-blocking",
+                ) { blocking.set(runCatching { revokt.resetStateBlocking() }.exceptionOrNull()) },
                 thread(name = "reset-suspend") {
                     suspending.set(runCatching { runBlocking { revokt.resetState() } }.exceptionOrNull())
                 },
             )
         // Both joined the held reset before close() runs: each is queued on the one pending future.
-        while (waiters.any { it.state != Thread.State.WAITING && it.state != Thread.State.TIMED_WAITING }) Thread.onSpinWait()
+        while (waiters.any { it.state != Thread.State.WAITING && it.state != Thread.State.TIMED_WAITING }) {
+            Thread
+                .onSpinWait()
+        }
         val closer = thread(name = "reset-close") { revokt.close() }
         val e = assertFailsWith<ExecutionException> { async.get(30, TimeUnit.SECONDS) }
         assertEquals("closed", assertIs<IllegalStateException>(e.cause).message)
