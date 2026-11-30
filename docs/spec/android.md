@@ -42,6 +42,16 @@ validate `authType` (`AcceptanceMemoTest`).
 - The 3-arg overload is flow step 1's (§5.1 overload table): the extension call with host', and on a memo hit its
   null-host retry, is both its return value and its step-4 result (`AcceptanceMemoTest`; the device leg in
   `AndroidTrustManagerDeviceTest`).
+- **Over a plain delegate**, which has no extension call, flow step 1 is the delegate's 2-arg call, and the 3-arg
+  overload then returns the path OkHttp's `BasicCertificateChainCleaner.clean` would build, never the presented list
+  (`PlainDelegateChainTest`). The anchors are those of the trust manager's anchor snapshot, the delegate's
+  `getAcceptedIssuers()` (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager
+  has a snapshot. From the leaf, the next certificate is an anchor whose subject is the current certificate's issuer
+  and whose key verifies its signature, else a presented certificate that is so, each used once; names are compared as
+  `X500Principal`s. The path ends at a self-signed anchor, or where no next certificate is found once an anchor is on
+  it. The overload throws `CertificateException` when the path reaches no anchor, or when nine signers do not end it.
+  The path is built in every lifecycle state and under every `Enforcement`, since the return value is flow step 1's
+  (`PlainDelegateChainTest`).
 - `isSameTrustConfiguration(h1, h2)` answers `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)`,
   never a reflective lookup on the delegate, and `true` over a plain delegate, which has one trust configuration
   (`AndroidTrustManagerDeviceTest`).

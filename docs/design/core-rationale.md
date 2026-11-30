@@ -167,6 +167,17 @@ caller asked. A stored time after `now` leaves the trigger due so that a clock s
 delegate may not see `RootTrustManager.isSameTrustConfiguration` under Android's hidden-API restrictions; if it did not,
 the method would answer `true`, and OkHttp would coalesce hosts whose network security configs differ.
 
+**The 3-arg overload over a plain delegate.** Because `RevoktTrustManager` declares the 3-arg method,
+`X509TrustManagerExtensions` wraps it, and OkHttp's `AndroidPlatform.buildCertificateChainCleaner` picks
+`AndroidCertificateChainCleaner` (OkHttp 4.12, `okhttp3/internal/platform/android/AndroidCertificateChainCleaner.kt`,
+`buildIfSupported`) over `BasicCertificateChainCleaner`, whose `CertificatePinner` input is then whatever the 3-arg call
+returns. A plain delegate without revokt has no such method, so OkHttp builds the path itself with
+`BasicCertificateChainCleaner.clean` (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt:48-96`) over a
+`BasicTrustRootIndex` of `getAcceptedIssuers()` (`Platform.kt:159-163`). Returning that same path keeps the widely
+deployed behaviour and fails closed. Returning the presented list would have left a pin bypass: a server could add a
+certificate carrying the pinned key to a valid chain, and the pin check would pass on it. Throwing would have failed
+every pinned call, and every read of `Handshake.peerCertificates`, on a plain delegate.
+
 **The 5-arg `checkServerTrusted`.** It would close the CT gap only with the TLS SCT bytes, which app code cannot read
 from a platform Conscrypt session, so 0.3 only records, per image, whether it is public; using it waits for M3's CT
 layer.

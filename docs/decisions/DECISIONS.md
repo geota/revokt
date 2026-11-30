@@ -910,3 +910,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     or `SyncFailure` is added.
   - **Joining.** An explicit call that joins a queued automatic sync lifts the gate for it, so the caller always gets
     a sync that ran.
+- 2026-11-30 (lead, #373, the N3 note on the issue; for the maintainer to confirm): **over a plain delegate on Android,
+  the 3-arg overload returns the path OkHttp's `BasicCertificateChainCleaner` would build (B45).** After flow step 1
+  (the delegate's 2-arg call), it builds the path from the leaf to an anchor of the delegate's `getAcceptedIssuers()`,
+  issuer by subject name and then signature, as `BasicCertificateChainCleaner.clean` does
+  (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt:48-96`, OkHttp 4.12), throws `CertificateException` when no
+  path reaches an anchor, and never returns the presented list (spec `android.md`, `PlainDelegateChainTest`). Declaring
+  the 3-arg method makes OkHttp pick `AndroidCertificateChainCleaner` (`AndroidCertificateChainCleaner.kt`,
+  `buildIfSupported`); without revokt a plain delegate gets the Basic cleaner, so this keeps the deployed behaviour.
+  Declined: (a) throwing, whose residual is that every pinned call and every `Handshake.peerCertificates` read fails on
+  a plain delegate; (b) returning the presented list, whose residual is a pin bypass, a pinned key carried by an extra
+  presented certificate passing `CertificatePinner`. Neither reference has a counterpart: upki's verifier returns
+  webpki's one verified path, and Firefox has no platform chain cleaner. With it, N2: on Android
+  `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
+  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.

@@ -555,13 +555,14 @@ tests; **live checks** are informational.
     setter call; either setter in `CREATED` and in `CLOSED` succeeds.
   - `SyncGateTest` (§5.1 "The due-time gate", §6.5 `datasetLastSuccessAtMillis`; a fake clock, a fixed random source
     and `JvmStorage`): `INSTALLED` and `UNCHANGED` write `datasetLastSuccessAtMillis` at the sync's clock read, in the
-    write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` (`BACKOFF`, `ROLLBACK_REFUSED`) and `FAILED` leave it; a
-    restart within `POLL_INTERVAL` of a successful sync → the start task runs no sync, nothing fetched or written,
+    write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` (`BACKOFF`, `ROLLBACK_REFUSED`) and `FAILED` leave it; the
+    start task's skip: a restart within `POLL_INTERVAL` of a successful sync → the start task runs no sync, nothing fetched or written,
     `pending` cleared, `lastSync == null` and `nextSyncAtMillis` the stored success + `POLL_INTERVAL` + the jitter; a
     restart `POLL_INTERVAL` after it → the first sync runs; a stored success after now (the clock set back) → the sync
     runs; `updater.json` absent, malformed, or its read throwing → the sync runs; on `inMemory()` every start's first
     sync runs; within the interval under a persisted `backoffUntilMillis` → no `SKIPPED` result and nothing written (the
-    gate is read before the backoff); an explicit `sync()` within the interval → fetches, and when it fails the
+    gate is read before the backoff); the explicit bypass: `sync()`, `syncAsync()` and `syncBlocking()` within the
+    interval → each fetches and returns its `SyncResult`; an explicit `sync()` within the interval that fails → the
     scheduled retry 15 min later is skipped, nothing fetched or written, and rescheduled at the success +
     `POLL_INTERVAL` + the jitter; an explicit `sync()` while a scheduled sync that is not due is queued → that sync
     runs, one fetch, and its `SyncResult` is returned; `syncIfDue()` within the interval → completes with `null`, no
@@ -603,13 +604,23 @@ tests; **live checks** are informational.
     null-host retry; no retry for a chain and host no socket or engine overload accepted); a memo hit takes the retry
     after a throw; the memo is written in `CREATED`, in `CLOSED` and under `OFF`, and never by a 3-arg call or
     `Revokt.evaluate`; an `authType` of `"x"` reaches the delegate unvalidated.
-  - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; a second
-    `onStart` within `POLL_INTERVAL` of that successful sync fetches nothing; a `CREATED` instance is started first; a
+  - `PlainDelegateChainTest` [Robolectric; `AndroidPlatformTrust` over a plain `X509TrustManager`] (§5.2 "Over a plain
+    delegate"): a presented leaf and intermediate under an accepted root → the 3-arg call returns leaf, intermediate,
+    root; presented out of order, or with an unrelated certificate among them → the same path, the unrelated one left
+    out; a presented chain that also carries a self-signed certificate holding another key under the root's name → the
+    path ends at the accepted root, never that certificate; a leaf whose issuer chain reaches no accepted issuer →
+    `CertificateException`; ten signers with no anchor → `CertificateException`; an accepted self-signed leaf → that
+    leaf alone; before `start()` and under `OFF` → the same path; the result is never the presented list unless it is
+    that path.
+  - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; the gate's
+    skip: a second `onStart` within `POLL_INTERVAL` of that successful sync fetches nothing, writes nothing and leaves
+    `lastSync` unchanged; a `CREATED` instance is started first; a
     provider or a `start()` that throws is logged at `WARN` and no sync runs; without AndroidX Lifecycle on the
     classpath nothing is registered and nothing throws; `RevoktWork.uninstall` removes the observer `install`
     registered.
   - `RevoktSyncWorkerTest` [Robolectric; `WorkManagerTestInitHelper`] (§3 `revokt-android-work`): `INSTALLED`,
-    `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry, a sync the gate skipped → success with nothing fetched;
+    `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry; the gate's skip: a worker run within `POLL_INTERVAL` of a successful sync → `syncIfDue()`
+    completes with `null`, `Result.success()`, nothing fetched or written;
     one unique work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider →
     failure and the work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry,
     except `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the
@@ -618,7 +629,8 @@ tests; **live checks** are informational.
   - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
     with and without a `<domain-config>`; the CT-gap path; a host whose `<domain-config>` declares its own
     `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most
-    one event per connection and verdict-cache TTL window); `isSameTrustConfiguration` through
+    one event per connection and verdict-cache TTL window); an OkHttp `CertificatePinner` over a plain delegate pins
+    against the path §5.2 builds, so a pin matching only an extra presented certificate fails the call; `isSameTrustConfiguration` through
     `X509TrustManagerExtensions`, and `true` over a plain delegate; the 2-arg overload throws its flow step 1 with a
     `<domain-config>`; the 5-arg `checkServerTrusted` recorded per image as present and public or not, and never
     called.
