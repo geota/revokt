@@ -11,10 +11,11 @@ import dev.revokt.engine.runtime.PlatformCertificates
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.WalkerFixturesS1ToAj
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

@@ -11,6 +11,8 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.found
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

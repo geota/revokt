@@ -20,7 +20,8 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import kotlin.test.Test

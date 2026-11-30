@@ -8,9 +8,10 @@ package dev.revokt
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.Honest
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

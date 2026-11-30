@@ -9,12 +9,14 @@ import dev.revokt.VerifyResult
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.walker.FixtureWorld.Companion.PRINTABLE_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.TELETEX_STRING
-import dev.revokt.engine.walker.FixtureWorld.Companion.UTF8_STRING
 import dev.revokt.testing.CertId
 import dev.revokt.testing.ChainGenerator
 import dev.revokt.testing.CrossCertToNonAnchor
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
+import dev.revokt.testing.FixtureWorld.Companion.TELETEX_STRING
+import dev.revokt.testing.FixtureWorld.Companion.UTF8_STRING
 import dev.revokt.testing.KeyId
 import dev.revokt.testing.Mutation
 import dev.revokt.testing.ReferenceWalker

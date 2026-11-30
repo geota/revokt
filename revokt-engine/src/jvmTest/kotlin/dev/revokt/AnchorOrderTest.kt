@@ -8,11 +8,12 @@ package dev.revokt
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.FixtureCert
-import dev.revokt.engine.walker.FixtureWorld
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureWorld
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
