@@ -14,9 +14,12 @@ import javax.net.ssl.X509TrustManager
 
 /**
  * Wires revokt into this builder (spec §4): its TLS becomes `revokt.sslContext(delegate)`, whose only trust manager is
- * `revokt.trustManager(delegate)`, and that trust manager is the client's `x509TrustManager`, so OkHttp's
- * `CertificatePinner` and `Handshake.peerCertificates` clean the chain over the same trust manager that verified it.
- * Java: `RevoktOkHttp.install(builder, revokt)` and `RevoktOkHttp.install(builder, revokt, delegate)`.
+ * `revokt.trustManager(delegate)`, and that trust manager is the client's `x509TrustManager`. On the JVM, OkHttp's
+ * `CertificatePinner` and `Handshake.peerCertificates` then clean the chain over the same trust manager that verified
+ * it (`BasicCertificateChainCleaner` over its accepted issuers). On Android OkHttp's cleaner calls the trust manager's
+ * 3-arg `checkServerTrusted`, which returns the presented list until https://github.com/geota/revokt/issues/431 lands
+ * (spec android.md), so a pin there can match an extra presented certificate. Java:
+ * `RevoktOkHttp.install(builder, revokt)` and `RevoktOkHttp.install(builder, revokt, delegate)`.
  *
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
  *   delegate, so every client wired without one shares that instance and counts once toward `maxTrustManagers`; only
@@ -29,6 +32,9 @@ import javax.net.ssl.X509TrustManager
  *   trust-managers.md: the memo holds each context weakly).
  * - **Key managers.** The context has none: a client certificate set by an earlier `sslSocketFactory(...)` is
  *   replaced too.
+ * - **Connection pools.** Each call wires a socket factory of its own, and OkHttp pools connections per socket factory,
+ *   so clients wired by separate calls never share a pooled connection (they share TLS sessions through the context).
+ *   Wire once, then derive clients with `newBuilder()`.
  */
 @JvmName("install")
 @JvmOverloads
@@ -51,7 +57,21 @@ public fun OkHttpClient.Builder.revokt(
 public fun OkHttpClient.withRevokt(revokt: Revokt): OkHttpClient = newBuilder().revokt(revokt).build()
 
 /**
- * This client's `x509TrustManager` when it is revokt's, else null (spec §4), for a startup assertion that no later
- * `sslSocketFactory(...)` replaced the wiring.
+ * This client's `x509TrustManager` when it is revokt's and its `sslSocketFactory` is the one [revokt] wired, else null
+ * (spec §4), for a startup assertion that no later `sslSocketFactory(...)` replaced the wiring. It fails closed: a
+ * client whose factory was replaced while its revokt trust manager was kept answers null, and so does one whose
+ * factory is the consumer's own wrapper around the wired one, even where that wrapper still delegates to revokt's.
  */
-public fun OkHttpClient.revoktTrustManager(): RevoktTrustManager? = x509TrustManager as? RevoktTrustManager
+public fun OkHttpClient.revoktTrustManager(): RevoktTrustManager? {
+    val manager = x509TrustManager as? RevoktTrustManager ?: return null
+    val factory =
+        try {
+            sslSocketFactory
+        } catch (
+            @Suppress("SwallowedException") e: IllegalStateException,
+        ) {
+            // A cleartext-only client, whose getter throws: no TLS, so no revokt.
+            return null
+        }
+    return manager.takeIf { factory is ContextSocketFactory }
+}

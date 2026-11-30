@@ -118,7 +118,10 @@ application interceptor's per-call overrides (`Interceptor.Chain.withCache`, `wi
 and the rest) apply to revokt's requests as well, and keeping them off is yours: revokt rechecks only the hostname, with
 OkHttp's default verifier, and never answers a 401 or 407. That includes a per-call `withSslSocketFactory` over a revokt
 trust manager, which would put revokt's own fetches behind revokt; `build()` refuses a base client wired with
-`.revokt(...)`, but cannot see a per-call override.
+`.revokt(...)`, but cannot see a per-call override. Nor can it tell a socket factory or trust manager not made by the
+binding, whose context or delegate chain holds a `RevoktTrustManager` (a bare `sslContext(...)` factory, a consumer
+`SSLContext` over `revokt.trustManager`, or a wrapper around either), paired with a plain trust manager, from the
+platform's: keep revokt out of the fetcher's client.
 
 Ktor gets one adapter per engine: OkHttp, CIO, Java and Android. A revoked certificate fails the handshake with a
 `RevoktCertificateException` carrying the `Verdict`: which rule fired, the path revokt verified and the findings

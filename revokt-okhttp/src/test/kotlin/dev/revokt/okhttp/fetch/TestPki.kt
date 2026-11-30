@@ -176,14 +176,8 @@ internal object TestPki {
         moreDns: List<String> = emptyList(),
     ): Leaf {
         val keys = ecKeys()
-        val first =
-            if (sanIp !=
-                null
-            ) {
-                Der.tlv(0x87, sanIp)
-            } else {
-                Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
-            }
+        val ip = sanIp?.let { Der.tlv(0x87, it) }
+        val first = ip ?: Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
         val san = moreDns.fold(first) { names, dns -> names + Der.tlv(0x82, dns.encodeToByteArray()) }
         return Leaf(
             keys,

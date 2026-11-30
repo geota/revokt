@@ -33,12 +33,14 @@ import java.io.IOException
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.net.InetAddress
+import java.net.Socket
 import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -197,6 +199,68 @@ class RevoktOkHttpTest {
         UnevaluatedReason.entries.forEach { assertEquals(0L, revokt.status().unevaluated.getValue(it), "$it") }
         // withRevokt is the terminal form: it wires the client another module configured.
         assertSame(revokt.trustManager, replaced.withRevokt(revokt).revoktTrustManager())
+    }
+
+    @Test
+    fun `revoktTrustManager is null once the socket factory is not the wired one, a consumer wrapper included`() {
+        val revokt = builder().started()
+        val wired = OkHttpClient.Builder().revokt(revokt, delegate()).build()
+        val manager = assertNotNull(wired.revoktTrustManager())
+        assertNotNull(wired.newBuilder().build().revoktTrustManager(), "a newBuilder() copy keeps the wiring")
+        // The factory replaced, revokt's trust manager kept: no handshake runs revokt, so the assertion fails closed.
+        val plain = TestPki.recordingTrustManager()
+        val replaced = wired.newBuilder().sslSocketFactory(TestPki.clientContext(plain).socketFactory, manager).build()
+        assertSame(manager, replaced.x509TrustManager)
+        assertNull(replaced.revoktTrustManager())
+        // A consumer wrapper around the wired factory, even one that delegates every socket to it.
+        val wrapper = Wrapping(wired.sslSocketFactory)
+        assertNull(
+            wired
+                .newBuilder()
+                .sslSocketFactory(wrapper, manager)
+                .build()
+                .revoktTrustManager(),
+        )
+    }
+
+    /** A consumer's socket factory that hands every call to [inner]. */
+    private class Wrapping(
+        private val inner: SSLSocketFactory,
+    ) : SSLSocketFactory() {
+        override fun getDefaultCipherSuites(): Array<String> = inner.defaultCipherSuites
+
+        override fun getSupportedCipherSuites(): Array<String> = inner.supportedCipherSuites
+
+        override fun createSocket(
+            s: Socket?,
+            host: String?,
+            port: Int,
+            autoClose: Boolean,
+        ): Socket = inner.createSocket(s, host, port, autoClose)
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+        ): Socket = inner.createSocket(host, port)
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+            localHost: InetAddress?,
+            localPort: Int,
+        ): Socket = inner.createSocket(host, port, localHost, localPort)
+
+        override fun createSocket(
+            host: InetAddress?,
+            port: Int,
+        ): Socket = inner.createSocket(host, port)
+
+        override fun createSocket(
+            address: InetAddress?,
+            port: Int,
+            localAddress: InetAddress?,
+            localPort: Int,
+        ): Socket = inner.createSocket(address, port, localAddress, localPort)
     }
 
     @Test
