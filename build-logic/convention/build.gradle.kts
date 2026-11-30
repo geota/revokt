@@ -31,6 +31,15 @@ dependencies {
     constraints {
         // detekt's HTML reporter pulls freemarker 2.3.32 (GHSA-27j2-h3m2-8237); every build-classpath consumer takes the fix.
         implementation("org.freemarker:freemarker:2.3.35") { because("GHSA-27j2-h3m2-8237; detekt 1.23.8 declares 2.3.32") }
+        // AGP 9.5.3 pulls these onto the build classpath at versions with advisories (#378; DECISIONS.md B47, a lead
+        // decision for the maintainer to confirm). AndroidLibraryPlugin raises the same ones on Android lint's own classpath.
+        implementation("com.google.guava:guava:33.7.2-jre") { because("GHSA-xxph-c9ww-hj94; AGP 9.5.3 declares 33.4.0-jre") }
+        implementation("org.apache.commons:commons-lang3:3.18.0") { because("GHSA-j288-q9x7-2f5v; AGP 9.5.3 resolves 3.16.0") }
+        implementation("org.bitbucket.b_c:jose4j:0.9.6") { because("GHSA-3677-xxcr-wjqv; AGP 9.5.3 declares 0.9.5") }
+        implementation("org.jdom:jdom2:2.0.6.1") { because("GHSA-2363-cqg2-863c; AGP 9.5.3 declares 2.0.6") }
+        implementation("org.bouncycastle:bcprov-jdk18on:1.87") { because("GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26; AGP 9.5.3 declares 1.80.2") }
+        implementation("org.bouncycastle:bcpkix-jdk18on:1.87") { because("GHSA-wg6q-6289-32hp; AGP 9.5.3 declares 1.80.2") }
+        implementation("org.bouncycastle:bcutil-jdk18on:1.87") { because("keeps bcutil aligned with bcprov and bcpkix") }
     }
     implementation(libs.kotlin.gradle.plugin)
     implementation(libs.detekt.gradle.plugin)

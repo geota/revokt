@@ -97,6 +97,9 @@ class AndroidLibraryPlugin : Plugin<Project> {
             constraints {
                 add("ktlint", "ch.qos.logback:logback-core:1.5.34") { because("GHSA-jhq6-gfmj-v8fx, GHSA-p47f-322f-whfh, GHSA-qqpg-mvqg-649v") }
                 add("ktlint", "ch.qos.logback:logback-classic:1.5.34") { because("keeps logback-classic aligned with logback-core") }
+                // Android lint's tool classpath at versions with advisories (#378, DECISIONS.md B47); build-logic raises
+                // the same ones on the build classpath.
+                for ((module, reason) in LINT_CONSTRAINTS) add(ANDROID_LINT_TOOL, module) { because(reason) }
             }
         }
 
@@ -201,6 +204,15 @@ class AndroidLibraryPlugin : Plugin<Project> {
     }
 
     private companion object {
+        const val ANDROID_LINT_TOOL = "androidLintTool"
+        val LINT_CONSTRAINTS = listOf(
+            "com.google.guava:guava:33.7.2-jre" to "GHSA-xxph-c9ww-hj94; lint 32.5.3 declares 33.4.0-jre",
+            "org.apache.commons:commons-lang3:3.18.0" to "GHSA-j288-q9x7-2f5v; lint 32.5.3 resolves 3.16.0",
+            "org.apache.httpcomponents:httpclient:4.5.14" to "GHSA-7r82-7xv7-xcpj; lint 32.5.3 declares 4.5.6",
+            "org.bouncycastle:bcprov-jdk18on:1.87" to "GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26; lint 32.5.3 declares 1.80.2",
+            "org.bouncycastle:bcpkix-jdk18on:1.87" to "GHSA-wg6q-6289-32hp; lint 32.5.3 declares 1.80.2",
+            "org.bouncycastle:bcutil-jdk18on:1.87" to "keeps bcutil aligned with bcprov and bcpkix",
+        )
         const val BCV_RUNTIME = "bcv-rt-jvm-cp"
         const val CONSUMER_RULES = "consumer-rules.pro"
         const val PUBLISHED_VARIANT = "release"
