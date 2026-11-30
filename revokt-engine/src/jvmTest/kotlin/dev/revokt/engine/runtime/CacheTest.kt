@@ -55,6 +55,7 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -73,7 +74,8 @@ import kotlin.time.TestTimeSource
  * flow steps 2, 3a and 3b, "Caches" in trust-managers.md, §4 `RevoktStatus.verdictCacheHits`): the `CacheTest` row of
  * test-plan.md §9 and the `Rule` model's [0.3] cache items, on a fake `TimeSource`. Each key component, each TTL and
  * each no-cache rule has a test that fails when it is dropped. The `caches { }` member and the wiring into
- * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger comes with `refreshAnchors()`.
+ * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger is tested here over
+ * [AnchorRefresh] with recorded launches, and `refreshAnchors()` itself in `RefreshAnchorsTest` (revokt-jsse).
  */
 @Timeout(60)
 @Suppress("LargeClass") // The test plan's one CacheTest row, which the spec cites by test name.
@@ -851,5 +853,107 @@ class CacheTest {
         assertEquals(0, r.caches.verdictCacheHits)
         r.handshake()
         assertEquals(1, r.caches.verdictCacheHits)
+    }
+
+    /** An [AnchorRefresh] launcher that records each rebuild it is asked to start and runs none. */
+    private class Launches : AnchorRefresh.Launcher {
+        val futures = ArrayList<CompletableFuture<Void>>()
+
+        override fun launch(future: CompletableFuture<Void>) {
+            futures += future
+        }
+    }
+
+    /** A snapshot of one root that the honest chain does not chain to: its walks end `UNANCHORED` or `NO_CANDIDATE`. */
+    private val unanchored =
+        EvaluatorRig.indexed(
+            listOf(h.w.root("X", "Other root").der),
+            WalkerHarness.SNAPSHOT_ID + 7,
+        )
+
+    @Test
+    fun `a walker reason of UNANCHORED schedules one refreshAnchors(), a second within the interval none`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        val untriggered = r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = caches())
+        val first =
+            r.handshakes.evaluate(
+                chain,
+                null,
+                unanchored,
+                Enforcement.ENFORCE,
+                caches = r.caches,
+                refresh = refresh,
+            )
+        // Read before the promotion: the reported reason is PLATFORM_ONLY, the walker's own UNANCHORED.
+        assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
+        assertTrue("walkerReason=UNANCHORED" in r.lastDebug(), r.lastDebug())
+        assertEquals(1, launches.futures.size, "one rebuild scheduled")
+        assertEquals(untriggered.rules, first.rules, "the triggering verdict stands")
+        assertEquals(untriggered.path.status, first.path.status)
+        assertIs<Verdict.Accepted>(first)
+        refresh.finish(launches.futures.single(), null, null)
+        // A verdict-cache hit, then a path-cache hit once the verdict expired, both within the interval: none.
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        time += 59.seconds
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size, "a second within ANCHOR_REFRESH_MIN_INTERVAL schedules none")
+        time += 1.seconds
+        r.handshakes.evaluate(chain, "c.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, launches.futures.size, "one once the interval has passed")
+        assertEquals(2, r.decides, "every call after the first two was a cache hit, and each triggered")
+    }
+
+    @Test
+    fun `a walker reason of NO_CANDIDATE schedules one rebuild, and a FOUND walk none`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(0, launches.futures.size, "FOUND")
+        val leafOnly = certificates(h.leaf.der)
+        r.handshakes.evaluate(leafOnly, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertTrue("walkerReason=NO_CANDIDATE" in r.lastDebug(), r.lastDebug())
+        assertEquals(1, launches.futures.size)
+    }
+
+    @Test
+    fun `the walker-reason trigger never starts a rebuild while one is in flight`() {
+        val r = Manager()
+        val launches = Launches()
+        val refresh = AnchorRefresh(time, launches)
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size)
+        // The rebuild outlives the interval: still none while it is in flight.
+        time += 61.seconds
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(1, launches.futures.size, "in flight")
+        refresh.finish(launches.futures.single(), IllegalStateException("rebuild failed"), 5L)
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, launches.futures.size, "the failed rebuild ended; the interval had passed")
+    }
+
+    @Test
+    fun `a launcher that cannot start a rebuild leaves the verdict standing and nothing in flight`() {
+        val r = Manager()
+        var refusals = 0
+        val refresh =
+            AnchorRefresh(time) {
+                refusals++
+                error("closed")
+            }
+        val verdict =
+            r.handshakes.evaluate(
+                chain,
+                null,
+                unanchored,
+                Enforcement.ENFORCE,
+                caches = r.caches,
+                refresh = refresh,
+            )
+        assertIs<Verdict.Accepted>(verdict)
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        assertEquals(2, refusals, "a refused launch starts no interval")
     }
 }

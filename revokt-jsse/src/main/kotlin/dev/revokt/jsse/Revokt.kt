@@ -48,10 +48,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.future.await
+import java.lang.ref.WeakReference
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -115,8 +117,18 @@ public class Revokt private constructor(
     @Volatile
     private var startThread: Thread? = null
 
-    /** The loader (spec §5.1): one daemon thread, created by [start], which also runs the sync schedule; guarded by [lock]. */
+    /**
+     * The loader (spec §5.1): one daemon thread, created by [start], which also runs the sync schedule; written under
+     * [lock], and read without it only by [launchRefresh], which a handshake thread runs and so never takes the lock.
+     */
+    @Volatile
     private var loader: ScheduledExecutorService? = null
+
+    /**
+     * The `refreshAnchors()` rebuilds queued or running on the loader ([launchRefresh]), so [close] fails the ones the
+     * loader's stop dropped. Each holds no trust manager: a queued rebuild never keeps one live.
+     */
+    private val refreshes: MutableSet<CompletableFuture<Void>> = ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var loaderThread: Thread? = null
@@ -417,6 +429,9 @@ public class Revokt private constructor(
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
 
+    /** The lifecycle as it is, for a read outside a handshake (`RevoktTrustManager.status()`). */
+    internal val lifecycleState: RevoktLifecycle get() = lifecycle
+
     /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
     internal val lifecycleNow: RevoktLifecycle
         get() {
@@ -583,6 +598,101 @@ public class Revokt private constructor(
             return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
         } finally {
             factoryThread = null
+        }
+    }
+
+    /**
+     * `manager.refreshAnchors()` (spec §4): in `STARTED`, [manager]'s rebuild in flight, a new one, or within the
+     * interval the last one ([AnchorRefresh][dev.revokt.engine.runtime.AnchorRefresh]), as a future completed on the I/O
+     * executor. Throws [IllegalStateException] in `CREATED` and `CLOSED`.
+     */
+    internal fun refreshAnchors(manager: RevoktTrustManager): CompletableFuture<Void> {
+        when (lifecycle) {
+            RevoktLifecycle.CREATED -> error("refreshAnchors() before start() (spec §4)")
+            RevoktLifecycle.CLOSED -> error("closed: refreshAnchors() after close() (spec §5.1)")
+            RevoktLifecycle.STARTED -> Unit
+        }
+        return dependent(manager.refresh.request())
+    }
+
+    /**
+     * Queues one anchor-snapshot rebuild on the loader (spec §5.1 "Anchor snapshot"), holding the trust manager only
+     * through [manager], a [WeakReference] (trust-managers.md), so neither the task nor [future] keeps it live. Throws
+     * [IllegalStateException] when no loader takes it: before `start()` or once [close] stopped it.
+     */
+    internal fun launchRefresh(
+        manager: WeakReference<RevoktTrustManager>,
+        future: CompletableFuture<Void>,
+    ) {
+        val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
+        // Before the task is queued, so close(), which sweeps this set after the loader stopped, sees every task the
+        // stop dropped; a task queued after the stop is refused below.
+        refreshes += future
+        try {
+            executor.execute { refreshTask(manager, future) }
+        } catch (e: RejectedExecutionException) {
+            refreshes -= future
+            throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
+        }
+    }
+
+    /**
+     * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
+     * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
+     * as one reference, on the instance and, for [trustManager], for [evaluator] too. A failed build keeps the current
+     * snapshot, is logged at `WARN` and counted on the instance's status; after [close] nothing is published. The
+     * [sslContext] memo's queue is drained first, as on every loader task.
+     */
+    private fun refreshTask(
+        manager: WeakReference<RevoktTrustManager>,
+        future: CompletableFuture<Void>,
+    ) {
+        purgeContextsFromLoader()
+        try {
+            val tm = manager.get()
+            if (tm == null) {
+                future.completeExceptionally(IllegalStateException("the trust manager was collected"))
+                return
+            }
+            val refresh = tm.refresh
+            val built =
+                try {
+                    if (lifecycle != RevoktLifecycle.STARTED) {
+                        null
+                    } else {
+                        AnchorSnapshots.build(config.platformTrust, tm.platformDelegate, nowMillis())
+                    }
+                } catch (e: VirtualMachineError) {
+                    refresh.finish(future, e, null)
+                    throw e
+                } catch (
+                    // AnchorSnapshots.build throws IllegalStateException for every non-fatal failure; anything else
+                    // (a fault of revokt's own) keeps the snapshot all the same.
+                    @Suppress("TooGenericExceptionCaught") t: Throwable,
+                ) {
+                    if (lifecycle != RevoktLifecycle.STARTED) {
+                        null
+                    } else {
+                        runtime.log(
+                            LogLevel.WARN,
+                            "anchor snapshot rebuild failed; the snapshot is kept (spec §5.1)",
+                            t,
+                        )
+                        refresh.finish(future, t, nowMillis())
+                        return
+                    }
+                }
+            // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
+            if (built == null || lifecycle != RevoktLifecycle.STARTED) {
+                refresh.finish(future, IllegalStateException("closed"), null)
+                return
+            }
+            // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
+            tm.anchors = built
+            if (tm === defaultTrustManager) indexed = built
+            refresh.finish(future, null, null)
+        } finally {
+            refreshes -= future
         }
     }
 
@@ -859,6 +969,9 @@ public class Revokt private constructor(
                 // evaluates after the store is released or the reference cleared, and none overlaps engine.close(),
                 // even when stopping the loader threw (spec §5.1 close()).
                 handshakeGate.drain()
+                // The rebuilds the loader's stop dropped never run: their futures fail as a pending sync's does.
+                refreshes.forEach { it.completeExceptionally(IllegalStateException("closed")) }
+                refreshes.clear()
             }
             // Once the loader has stopped, so nothing writes after (spec §5.1 close()): then the reference is cleared.
             try {

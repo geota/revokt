@@ -217,6 +217,40 @@ class TrustManagerRegistryTest {
         }
     }
 
+    /** A trust manager over [delegate] with a rebuild requested; only the returned reference reaches the instance. */
+    private fun droppedWithRefresh(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+    ): Pair<WeakReference<RevoktTrustManager>, CompletableFuture<Void>> =
+        revokt.trustManager(delegate).let { WeakReference(it) to it.refreshAnchors() }
+
+    @Test
+    fun `a rebuild queued on the loader holds its trust manager weakly - a dropped one is collected`() {
+        val revokt = registryRevokt()
+        val reading = CountDownLatch(1)
+        // A rebuild of another instance holds the loader, so the dropped one's rebuild stays queued behind it.
+        val holder =
+            revokt.trustManager(
+                ScriptedDelegate({
+                    if (Thread.currentThread().name.startsWith("revokt-loader")) {
+                        reading.countDown()
+                        release.await(30, TimeUnit.SECONDS)
+                    }
+                    arrayOf(TestPki.ca)
+                }),
+            )
+        val holding = holder.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS))
+        val (ref, queued) = droppedWithRefresh(revokt, ScriptedDelegate())
+        collect(ref)
+        release.countDown()
+        holding.get(30, TimeUnit.SECONDS)
+        // The queued task get()s its reference, finds it cleared, and rebuilds nothing.
+        val e = assertFailsWith<java.util.concurrent.ExecutionException> { queued.get(30, TimeUnit.SECONDS) }
+        assertTrue(e.cause is IllegalStateException, "${e.cause}")
+        Reference.reachabilityFence(holder)
+    }
+
     @Test
     fun `the same delegate twice is one instance, counted once, and an equal delegate is another`() {
         val revokt = registryRevokt()
