@@ -211,6 +211,27 @@ class RefreshAnchorsTest {
     }
 
     @Test
+    fun `close() fails a rebuild deferred behind one the loader's stop drops`() {
+        val revokt = started()
+        val holder = revokt.trustManager(TestPki.recordingTrustManager())
+        val tm = revokt.trustManager
+        val reading = CountDownLatch(1)
+        heldOnLoader(reading)
+        // The holder's rebuild holds the loader, so tm's rebuild stays queued, and tm's second call is deferred
+        // behind it: only close()'s sweep of the registered futures can end that one once the stop drops the first.
+        holder.refreshAnchors()
+        assertTrue(reading.await(30, TimeUnit.SECONDS))
+        val queued = tm.refreshAnchors()
+        val deferred = tm.refreshAnchors()
+        thread(name = "refresh-close-deferred") { revokt.close() }.join(30_000)
+        for (future in listOf(queued, deferred)) {
+            val e = assertFailsWith<ExecutionException> { future.await() }
+            assertEquals("closed", e.cause?.message)
+        }
+        assertEquals(emptyList(), timers, "the deferred rebuild waited for the queued one; no timer was set")
+    }
+
+    @Test
     fun `close() fails a deferred rebuild with closed, and its timer rebuilds nothing`() {
         val revokt = started()
         val tm = revokt.trustManager

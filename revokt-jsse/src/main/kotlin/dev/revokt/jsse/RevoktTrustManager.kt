@@ -393,11 +393,12 @@ private class RefreshLauncher(
 ) : AnchorRefresh.Launcher {
     override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, future)
 
+    override fun track(future: CompletableFuture<Void>) = owner.trackRefresh(future)
+
     override fun defer(
         delayMillis: Long,
-        future: CompletableFuture<Void>,
         task: Runnable,
-    ) = owner.deferRefresh(delayMillis, future, task)
+    ) = owner.deferRefresh(delayMillis, task)
 }
 
 /** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */

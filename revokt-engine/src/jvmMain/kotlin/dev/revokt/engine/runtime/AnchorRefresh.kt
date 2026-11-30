@@ -39,12 +39,14 @@ public class AnchorRefresh(
         public fun launch(future: CompletableFuture<Void>)
 
         /**
-         * Runs [task] after [delayMillis] on the loader's timer, for the deferred rebuild [future] (which the binding
-         * fails with `IllegalStateException("closed")` when it closes first); throws when it cannot (closed).
+         * Registers the deferred rebuild [future] the moment it is created, so the binding fails it with
+         * `IllegalStateException("closed")` when it closes first, whatever it waits for; throws when it is closed.
          */
+        public fun track(future: CompletableFuture<Void>)
+
+        /** Runs [task] after [delayMillis] on the loader's timer; throws when it cannot (closed). */
         public fun defer(
             delayMillis: Long,
-            future: CompletableFuture<Void>,
             task: Runnable,
         )
     }
@@ -104,7 +106,18 @@ public class AnchorRefresh(
     /** A deferred rebuild; its timer set now when nothing is in flight. Under [lock]; a launcher that throws defers none. */
     private fun defer(): CompletableFuture<Void> {
         val future = CompletableFuture<Void>()
-        if (inFlight == null) time(future)
+        launcher.track(future)
+        if (inFlight == null) {
+            try {
+                time(future)
+            } catch (
+                // Closed between the two calls: the tracked future ends here, and the caller gets the throw.
+                @Suppress("TooGenericExceptionCaught") t: Throwable,
+            ) {
+                future.completeExceptionally(IllegalStateException("closed", t))
+                throw t
+            }
+        }
         deferred = future
         return future
     }
@@ -113,7 +126,7 @@ public class AnchorRefresh(
     private fun time(future: CompletableFuture<Void>) {
         val elapsed = checkNotNull(lastStart).elapsedNow().inWholeMilliseconds
         val delay = (RevoktLimits.ANCHOR_REFRESH_MIN_INTERVAL - elapsed).coerceAtLeast(0)
-        launcher.defer(delay, future) { fire(future) }
+        launcher.defer(delay) { fire(future) }
         deferredTimed = true
     }
 

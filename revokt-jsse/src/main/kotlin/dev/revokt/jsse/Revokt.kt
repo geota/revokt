@@ -640,23 +640,35 @@ public class Revokt private constructor(
     }
 
     /**
-     * Defers a `refreshAnchors()` rebuild (trust-managers.md "Caches"): [task] runs on the loader's timer after
-     * [delayMillis], and [close] fails [future] with `IllegalStateException("closed")` if it comes first, the loader's
-     * stop dropping the timer task. Throws [IllegalStateException] when no loader takes it.
+     * Registers a deferred `refreshAnchors()` rebuild's [future] the moment it is created (trust-managers.md "Caches"),
+     * so [close] fails it with `IllegalStateException("closed")` whatever it is waiting for: its timer, or a rebuild in
+     * flight that the loader's stop may drop. Throws [IllegalStateException] once [close] has cleared the loader.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
+    internal fun trackRefresh(future: CompletableFuture<Void>) {
+        // Added first, then the loader read: close() clears the loader before it sweeps this set, so a future added
+        // after the sweep finds no loader here and is refused.
+        refreshes += future
+        if (loader == null) {
+            refreshes -= future
+            error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
+        }
+        future.whenComplete { _, _ -> refreshes -= future }
+    }
+
+    /**
+     * Sets a deferred rebuild's timer (trust-managers.md "Caches"): [task] runs on the loader's timer after
+     * [delayMillis]; the loader's stop drops it, and [close] fails the future [trackRefresh] registered. Throws
+     * [IllegalStateException] when no loader takes it.
+     */
     internal fun deferRefresh(
         delayMillis: Long,
-        future: CompletableFuture<Void>,
         task: Runnable,
     ) {
         val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
-        refreshes += future
-        future.whenComplete { _, _ -> refreshes -= future }
         try {
             config.refreshTimer.schedule(executor, delayMillis, task)
         } catch (e: RejectedExecutionException) {
-            refreshes -= future
             throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
         }
     }
@@ -676,14 +688,16 @@ public class Revokt private constructor(
         manager: WeakReference<RevoktTrustManager>,
         future: CompletableFuture<Void>,
     ) {
+        val tm = manager.get()
+        // How the rebuild ends, settled in the finally on every exit path: "closed" unless a step below says otherwise.
+        var outcome: Throwable? = IllegalStateException("closed")
+        var failedAtMillis: Long? = null
         try {
-            purgeContextsFromLoader()
-            val tm = manager.get()
             if (tm == null) {
-                future.completeExceptionally(IllegalStateException("the trust manager was collected"))
+                outcome = IllegalStateException("the trust manager was collected")
                 return
             }
-            val refresh = tm.refresh
+            purgeContextsFromLoader()
             val built =
                 try {
                     if (lifecycle != RevoktLifecycle.STARTED) {
@@ -692,45 +706,50 @@ public class Revokt private constructor(
                         AnchorSnapshots.build(config.platformTrust, tm.platformDelegate, nowMillis())
                     }
                 } catch (e: VirtualMachineError) {
-                    refresh.finish(future, e, null)
                     throw e
                 } catch (
                     // AnchorSnapshots.build throws IllegalStateException for every non-fatal failure; anything else
                     // (a fault of revokt's own) keeps the snapshot all the same.
                     @Suppress("TooGenericExceptionCaught") t: Throwable,
                 ) {
-                    if (lifecycle != RevoktLifecycle.STARTED) {
-                        null
-                    } else {
+                    // A build that close() interrupted is not a failure: it ends "closed".
+                    if (lifecycle == RevoktLifecycle.STARTED) {
                         runtime.log(
                             LogLevel.WARN,
                             "anchor snapshot rebuild failed; the snapshot is kept (spec §5.1)",
                             t,
                         )
-                        refresh.finish(future, t, nowMillis())
-                        return
+                        outcome = t
+                        failedAtMillis = nowMillis()
                     }
+                    return
                 }
             // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
-            if (built == null || lifecycle != RevoktLifecycle.STARTED) {
-                refresh.finish(future, IllegalStateException("closed"), null)
-                return
-            }
+            if (built == null || lifecycle != RevoktLifecycle.STARTED) return
             // The same anchor set: the current snapshot and id stay, so the caches keep their entries.
             if (tm.anchors
                     ?.snapshot
                     ?.sha256
-                    ?.contentEquals(built.snapshot.sha256) == true
+                    ?.contentEquals(built.snapshot.sha256) != true
             ) {
-                refresh.finish(future, null, null)
-                return
+                // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
+                tm.anchors = built
+                if (tm === defaultTrustManager) indexed = built
             }
-            // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
-            tm.anchors = built
-            if (tm === defaultTrustManager) indexed = built
-            refresh.finish(future, null, null)
+            outcome = null
+        } catch (
+            // A fault of revokt's own (the memo purge included): the future still ends, with it.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            outcome = t
+            throw t
         } finally {
             refreshes -= future
+            if (tm == null) {
+                future.completeExceptionally(checkNotNull(outcome))
+            } else {
+                tm.refresh.finish(future, outcome, failedAtMillis)
+            }
         }
     }
 

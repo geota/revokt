@@ -866,9 +866,14 @@ class CacheTest {
             futures += future
         }
 
+        val tracked = ArrayList<CompletableFuture<Void>>()
+
+        override fun track(future: CompletableFuture<Void>) {
+            tracked += future
+        }
+
         override fun defer(
             delayMillis: Long,
-            future: CompletableFuture<Void>,
             task: Runnable,
         ) {
             deferred += delayMillis to task
@@ -959,9 +964,10 @@ class CacheTest {
                         error("closed")
                     }
 
+                    override fun track(future: CompletableFuture<Void>) = error("closed")
+
                     override fun defer(
                         delayMillis: Long,
-                        future: CompletableFuture<Void>,
                         task: Runnable,
                     ) = error("closed")
                 },
@@ -1010,6 +1016,7 @@ class CacheTest {
         val second = refresh.request()
         assertTrue(second !== first, "not the rebuild in flight, which may have read the store before this request")
         assertSame(second, refresh.request())
+        assertEquals(listOf(second), launches.tracked, "registered with the binding the moment it was created")
         assertEquals(emptyList(), launches.deferred, "no timer while the first is in flight")
         time += 15.seconds
         refresh.finish(first, null, null)
@@ -1045,9 +1052,10 @@ class CacheTest {
                         closed = true
                     }
 
+                    override fun track(future: CompletableFuture<Void>) = Unit
+
                     override fun defer(
                         delayMillis: Long,
-                        future: CompletableFuture<Void>,
                         task: Runnable,
                     ) {
                         deferred += task
