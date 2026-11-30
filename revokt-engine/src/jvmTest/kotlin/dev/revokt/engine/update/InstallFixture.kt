@@ -31,12 +31,15 @@ internal open class InstallFixture {
         var failRead: (String) -> Throwable? = { null }
         var failNames: () -> Throwable? = { null }
         var onWrite: (String) -> Unit = {}
+
+        /** Runs after each read with its key, once the bytes it returns have been read. */
+        var onRead: (String) -> Unit = {}
         val writes = mutableListOf<String>()
         val deletes = mutableListOf<String>()
 
         override fun read(name: String): ByteArray? {
             failRead(name)?.let { throw it }
-            return inner.read(name)
+            return inner.read(name).also { onRead(name) }
         }
 
         override fun names(): Set<String> {

@@ -22,10 +22,12 @@ import dev.revokt.engine.update.UpdateFixtures.deltaRecord
 import dev.revokt.engine.update.UpdateFixtures.fullRecord
 import dev.revokt.engine.update.UpdateFixtures.log
 import okio.ByteString.Companion.toByteString
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -95,6 +97,41 @@ internal class StoreLoadTest : InstallFixture() {
         val file = storage.inner.read(key)!!
         storage.inner.write(key, file.copyOf(file.size - 1))
         assertEquals(false, assertIs<GenerationLoad.Failed>(store.load(r.name)).absent)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `step 4 holds the very bytes step 3 re-hashed, under that hash, and a blob changed after step 3 is refused`() {
+        val p = pending()
+        val r = installed(install(p))
+        val body = UpdateFixtures.bodies.getValue(deltaRecord.filename)
+        val sha256 = body.toByteString().sha256()
+        val key = store.blobKey(sha256)
+        val rotted = body.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+        // The blob is rewritten the moment step 3 has read it: this load holds the bytes it hashed, under their hash.
+        storage.onRead = { if (it == key) storage.inner.write(key, rotted) }
+        val loaded = assertIs<GenerationLoad.Loaded>(store.load(r.name)).value
+        storage.onRead = {}
+        val name = p.placed.single { it.record.id == deltaRecord.id }.name
+        assertContentEquals(body, loaded.files.bytes(name))
+        assertContentEquals(sha256.toByteArray(), loaded.files.sha256(name))
+        assertContentEquals(
+            p.index
+                .toByteString()
+                .sha256()
+                .toByteArray(),
+            loaded.files.sha256(StoreLayout.INDEX),
+        )
+        // The changed blob reaches no engine: every later load re-hashes it, and refuses it.
+        assertEquals(false, assertIs<GenerationLoad.Failed>(store.load(r.name)).absent)
+        val generation = assertIs<StoreRead.Found<StoredGeneration>>(store.stored(r.name)).value
+        assertNull(store.loadFiles(generation))
+        // Nor does a hash carry over from an earlier step 3 (Install's blobsMatch): the load re-hashes what it reads.
+        storage.inner.write(key, body)
+        assertTrue(store.blobsMatch(generation))
+        storage.inner.write(key, rotted)
+        assertNull(store.loadFiles(generation))
+        assertNull(store.loadFiles(generation, read = FilterRead.COVERAGE))
     }
 
     /**

@@ -13,17 +13,28 @@ import okio.ByteString.Companion.toByteString
  * any C2SP reader accepts it. A `RevocationEngine` receives it whatever its source; [format] is the only
  * engine-specific property. Construction validates the image: `index.bin` must parse and must not name itself, and
  * the names must be exactly `index.bin` and the filters it names. The constructor is internal; tests and fakes build
- * one with the internal [Builder], or from disk with `JvmGenerationFiles.fromDirectory`.
+ * one with the internal [Builder], or from disk with `JvmGenerationFiles.fromDirectory`. Each of those copies every file
+ * and hashes it; only the store's Load ([ofChecked]) hands over filters it has just hashed, as [Checked] values.
  */
 @RevoktInternalApi
-public class GenerationFiles internal constructor(
+public class GenerationFiles private constructor(
     public val generationId: String,
     public val dataset: Dataset,
     public val format: FilterFormat,
-    files: Map<String, ByteArray>,
+    /** Owned: every array is a copy made here or a [Checked] one handed over, and nothing else holds it. */
+    private val files: Map<String, ByteArray>,
+    /** The SHA-256 of each file in [files] that was hashed as a [Checked] value, by name; never `index.bin`'s. */
+    checked: Map<String, ByteString>,
     public val sourceTimestampMillis: Long,
 ) {
-    private val files: Map<String, ByteArray> = files.mapValues { it.value.copyOf() }
+    /** A generation over copies of [files], every one hashed here. */
+    internal constructor(
+        generationId: String,
+        dataset: Dataset,
+        format: FilterFormat,
+        files: Map<String, ByteArray>,
+        sourceTimestampMillis: Long,
+    ) : this(generationId, dataset, format, files.mapValues { it.value.copyOf() }, emptyMap(), sourceTimestampMillis)
 
     init {
         require(generationId.isNotEmpty()) { "generationId is empty" }
@@ -36,8 +47,12 @@ public class GenerationFiles internal constructor(
         require(extra.isEmpty()) { "the generation holds ${extra.sorted()}, which $INDEX does not name" }
     }
 
-    /** The SHA-256 of each file's content, computed once, after the image is validated. */
-    private val hashes: Map<String, ByteString> = this.files.mapValues { it.value.toByteString().sha256() }
+    /**
+     * The SHA-256 of each file's content, computed once, after the image is validated: a [Checked] file's is the hash it
+     * was checked against, which its bytes were just hashed to; every other file, `index.bin` always, is hashed here.
+     */
+    private val hashes: Map<String, ByteString> =
+        this.files.mapValues { (name, bytes) -> checked[name] ?: bytes.toByteString().sha256() }
 
     /** `index.bin` and the filter files it names; read-only. */
     public val names: Set<String> = buildSet { addAll(this@GenerationFiles.files.keys) }
@@ -107,9 +122,53 @@ public class GenerationFiles internal constructor(
             )
     }
 
+    /**
+     * A file's [bytes] together with the SHA-256 they hash to, made only by [check], which hashes them: Load's step 3
+     * (spec §6.5) for one blob. The array is handed over: whoever checks it keeps no other reference that could write
+     * to it, and the only code that reads it before [ofChecked] takes it is step 4's index build, which never writes.
+     */
+    internal class Checked private constructor(
+        val bytes: ByteArray,
+        val sha256: ByteString,
+    ) {
+        internal companion object {
+            /** [bytes] as a [Checked] value when they hash to [sha256]; null when they do not. */
+            fun check(
+                bytes: ByteArray,
+                sha256: ByteString,
+            ): Checked? = if (bytes.toByteString().sha256() == sha256) Checked(bytes, sha256) else null
+        }
+    }
+
     internal companion object {
         private const val INDEX = "index.bin"
         private const val HASH_PREFIX = 12
+
+        /**
+         * Load's step 4 (spec §6.5): the image of [index], copied and hashed here, and the [filters] by name, each taken
+         * as it was checked, with no copy and no second hash. Validated as the constructor validates every image.
+         */
+        fun ofChecked(
+            generationId: String,
+            dataset: Dataset,
+            format: FilterFormat,
+            index: ByteArray,
+            filters: Map<String, Checked>,
+            sourceTimestampMillis: Long,
+        ): GenerationFiles {
+            require(INDEX !in filters) { "$INDEX is built, never a checked filter" }
+            val files = LinkedHashMap<String, ByteArray>(filters.size + 1)
+            files[INDEX] = index.copyOf()
+            for ((name, file) in filters) files[name] = file.bytes
+            return GenerationFiles(
+                generationId,
+                dataset,
+                format,
+                files,
+                filters.mapValues { it.value.sha256 },
+                sourceTimestampMillis,
+            )
+        }
 
         /** The filter names [index] lists; a malformed index is an [IllegalArgumentException]. */
         fun filenamesIn(index: ByteArray): Set<String> =

@@ -116,7 +116,8 @@ internal fun StoreLayout.blobsMatch(generation: StoredGeneration): Boolean =
 /**
  * Load's steps 3 and 4 for [generation]: each placed filter's blob read and re-hashed against its record, then
  * `index.bin` rebuilt with [buildIndex], each filter read as [read] says, and the [GenerationFiles] built under the
- * derived names; null when a blob is missing or does not re-hash, a filter does not read (decode, or its coverage, per
+ * derived names from the very arrays step 3 hashed, with those hashes ([GenerationFiles.ofChecked]), so no filter is
+ * copied or hashed twice; null when a blob is missing or does not re-hash, a filter does not read (decode, or its coverage, per
  * [read]), or the index is refused. The adopt scan reads each filter whole ([FilterRead.WHOLE], the default), since it
  * writes `updater.json` and flips the pointer before anything is prepared; [load] reads coverage alone.
  *
@@ -131,8 +132,8 @@ internal fun StoreLayout.loadFiles(
     read: FilterRead = FilterRead.WHOLE,
 ): LoadedGeneration? {
     require((index == null) == (format == null)) { "the index and the format are given together" }
-    val bodies = LinkedHashMap<String, ByteArray>()
-    for (p in generation.placed) bodies[p.record.id] = readBlob(generation.sha256(p)) ?: return null
+    val bodies = LinkedHashMap<String, GenerationFiles.Checked>()
+    for (p in generation.placed) bodies[p.record.id] = checkedBlob(generation.sha256(p)) ?: return null
     val built =
         index
             ?: when (
@@ -141,7 +142,7 @@ internal fun StoreLayout.loadFiles(
                         generation.placed.map { it.record },
                         channel,
                         read,
-                    ) { bodies.getValue(it.id) }
+                    ) { bodies.getValue(it.id).bytes }
             ) {
                 is IndexBuild.Built -> build.index
                 is IndexBuild.Refused -> return null
@@ -149,16 +150,22 @@ internal fun StoreLayout.loadFiles(
     val full = generation.placed.first { it.full }
     val encoding =
         format ?: try {
-            ClubcardFilters.encodingOf(bodies.getValue(full.record.id)).toFilterFormat()
+            ClubcardFilters.encodingOf(bodies.getValue(full.record.id).bytes).toFilterFormat()
         } catch (ignored: ClubcardFormatException) {
             return null
         }
-    val files = LinkedHashMap<String, ByteArray>()
-    files[StoreLayout.INDEX] = built
-    for (p in generation.placed) files[p.name] = bodies.getValue(p.record.id)
+    val filters = LinkedHashMap<String, GenerationFiles.Checked>()
+    for (p in generation.placed) filters[p.name] = bodies.getValue(p.record.id)
     val image =
         try {
-            GenerationFiles(generation.generationId, dataset, encoding, files, generation.timestampMillis)
+            GenerationFiles.ofChecked(
+                generation.generationId,
+                dataset,
+                encoding,
+                built,
+                filters,
+                generation.timestampMillis,
+            )
         } catch (ignored: IllegalArgumentException) {
             return null
         }

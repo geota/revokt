@@ -7,6 +7,7 @@ package dev.revokt.engine.store
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
+import dev.revokt.GenerationFiles
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import okio.ByteString
@@ -86,8 +87,15 @@ internal class StoreLayout(
     }
 
     /** The blob of [sha256], re-hashed against its key: its bytes on a match, null when it is absent or mismatches. */
-    fun readBlob(sha256: ByteString): ByteArray? =
-        storage.read(blobKey(sha256))?.takeIf { it.toByteString().sha256() == sha256 }
+    fun readBlob(sha256: ByteString): ByteArray? = checkedBlob(sha256)?.bytes
+
+    /**
+     * Load's step 3 (spec §6.5) for one blob: the blob of [sha256] read and re-hashed against its key, as the
+     * [GenerationFiles.Checked] value that holds the very array hashed (a [StorageBackend.read] is the caller's own);
+     * null when it is absent or mismatches.
+     */
+    fun checkedBlob(sha256: ByteString): GenerationFiles.Checked? =
+        storage.read(blobKey(sha256))?.let { GenerationFiles.Checked.check(it, sha256) }
 
     /**
      * Stores [bytes] under the key of their SHA-256, unless that key already holds them: an existing blob is re-hashed
