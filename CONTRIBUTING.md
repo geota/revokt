@@ -13,9 +13,10 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
 
 1. **The spec** is normative, in these files: `docs/spec/revokt-spec.md`, the core (the behaviour of the current
    milestone and what the next one builds on); `docs/spec/test-plan.md` (§9: the CI tiers, the fixture rows,
-   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and four
+   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and six
    companions the core points to, each a self-contained block of one section: `docs/spec/name-constraints.md`
    (§5.1's nameConstraints rule), `docs/spec/trust-managers.md` (§5.1's trust managers per delegate and their caches),
+   `docs/spec/android.md` (§5.2's Android binding), `docs/spec/ktor.md` (§5.4's Ktor adapters),
    `docs/spec/seed-archive.md` (§6.5's seed archive and writer) and
    `docs/spec/x5u-chain.md` (§7.1's x5u chain). Beside them,
    `docs/spec/references.md` is the verification log (Appendix A), `docs/spec/CHANGELOG.md` holds the "Changes in
@@ -30,7 +31,7 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    with signature lines thousands of characters long, so a line count measures wrapping more than content; words
    rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
    left the core at about 37,300 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
-   pass brings the core back under it. Every other rule of this paragraph binds the four
+   pass brings the core back under it. Every other rule of this paragraph binds the six
    companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
    no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
    them out, and they are no loophole: text moves to one only as a self-contained normative block that a core
@@ -582,7 +583,8 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   images (§11), including the null-host probe, the StrictMode main-thread probe and the API-26 futures
   fixture; triggered by schedule, `workflow_dispatch`, and the `run/android` label on a PR. Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
-  observer only; every trust-manager, parser, Conscrypt and StrictMode assertion is emulator-only.
+  observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
+  runs on the emulator. Every parser, Conscrypt and StrictMode assertion is emulator-only.
 - Minified-build tests (R8 with the shipped consumer rules) and the reproducible-build check (two clean
   builds on different runner images and dates, byte-identical jars), SBOM generation.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
