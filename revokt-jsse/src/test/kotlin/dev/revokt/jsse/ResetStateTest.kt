@@ -356,7 +356,7 @@ class ResetStateTest {
     }
 
     @Test
-    fun `a reset over a synced generation swaps it for the seed, and a handshake during it still sees the synced one`() {
+    fun `a reset swaps a synced generation for the seed, and a handshake during it still sees the synced one`() {
         val root = dir.resolve("synced")
         // A first instance with no seed syncs the fixture's collection into the store: a generation not from the seed.
         val first = seeded(root = root, source = SeedSource.none())
