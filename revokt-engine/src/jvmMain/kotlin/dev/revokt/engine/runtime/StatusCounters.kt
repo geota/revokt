@@ -33,11 +33,13 @@ import java.util.concurrent.atomic.LongAdder
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
  * - [droppedEvent], [droppedRejectedEvent] and [listenerFailure] count the listener ring's drops and the listeners'
  *   throws ([Listeners], spec §5.1 "Listeners" and flow step 3b).
+ * - [readinessWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingAllows` per dataset
+ *   a verdict found pending.
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
  *
- * The counters whose producers come in later issues (`verdictCacheHits`, the readiness counters and `pendingAllows`)
- * are declared on [RevoktStatus] and stay 0 here until then.
+ * `verdictCacheHits`, whose producer comes with the verdict cache, is declared on [RevoktStatus] and stays 0 here until
+ * then.
  */
 @RevoktInternalApi
 public class StatusCounters internal constructor() {
@@ -59,6 +61,10 @@ public class StatusCounters internal constructor() {
     private val droppedEvents = LongAdder()
     private val droppedRejectedEvents = LongAdder()
     private val listenerFailures = LongAdder()
+    private val readinessWaits = LongAdder()
+    private val readinessTimeouts = LongAdder()
+    private val readinessWaitNanos = LongAdder()
+    private val pendingAllows = AtomicLongArray(DATASETS.size)
 
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
     private val frozen = AtomicReference<RevoktStatus?>(null)
@@ -111,11 +117,16 @@ public class StatusCounters internal constructor() {
         }
     }
 
-    /** `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set. */
+    /**
+     * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `pendingAllows`
+     * per data state that was pending, so the verdict was computed without that dataset's data (spec §4 `RevoktStatus`).
+     * Every applied verdict is a verdict-cache miss until the verdict cache exists, which applies hits without it.
+     */
     private fun dataStates(verdict: Verdict) {
         for ((dataset, state) in verdict.dataStates) {
             if (Rule.NO_DATA in state.rules) noData.incrementAndGet(dataset.ordinal)
             if (state.stale) stale.incrementAndGet(dataset.ordinal)
+            if (state.pending) pendingAllows.incrementAndGet(dataset.ordinal)
         }
     }
 
@@ -142,6 +153,19 @@ public class StatusCounters internal constructor() {
     /** A listener's throw, or its executor's (spec §5.1 flow step 3b and "Listeners"). */
     internal fun listenerFailure() {
         listenerFailures.increment()
+    }
+
+    /**
+     * One flow step 0 wait (spec §5.1 "Readiness"): a handshake that found the data not ready and waited [nanos] on the
+     * readiness future, until it completed, until `dataDeadline` ([timedOut]), or until an interrupt.
+     */
+    public fun readinessWait(
+        nanos: Long,
+        timedOut: Boolean,
+    ) {
+        readinessWaits.increment()
+        if (timedOut) readinessTimeouts.increment()
+        readinessWaitNanos.add(nanos.coerceAtLeast(0))
     }
 
     /** The store faults counted so far. */
@@ -182,6 +206,10 @@ public class StatusCounters internal constructor() {
             b.droppedEvents = droppedEvents.sum()
             b.droppedRejectedEvents = droppedRejectedEvents.sum()
             b.listenerFailures = listenerFailures.sum()
+            b.readinessWaits = readinessWaits.sum()
+            b.readinessTimeouts = readinessTimeouts.sum()
+            b.readinessWaitNanosTotal = readinessWaitNanos.sum()
+            b.pendingAllows = DATASETS.associateWith { pendingAllows.get(it.ordinal) }
         }
 
     private companion object {

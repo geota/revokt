@@ -1,0 +1,507 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.jsse
+
+import dev.revokt.Dataset
+import dev.revokt.Enforcement
+import dev.revokt.FetchRequest
+import dev.revokt.FetchResponse
+import dev.revokt.HttpFetcher
+import dev.revokt.Outcome
+import dev.revokt.PathBuilderFallback
+import dev.revokt.PkixPathBuilderFallback
+import dev.revokt.PlatformTrust
+import dev.revokt.RevoktEvent
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktListener
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktStatus
+import dev.revokt.Rule
+import dev.revokt.UnevaluatedReason
+import dev.revokt.jsse.fetch.TestPki
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Timeout
+import java.net.Socket
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
+
+/**
+ * The readiness future and flow step 0 (spec §4 `awaitReady`, `readyFuture`; §5.1 flow step 0, "Readiness", the
+ * overload table): the `ReadinessTest` row of `test-plan.md` and the readiness rows of data-path fixture (h). No
+ * revokt-jsse test installs data, so "the data is ready" here is the start task's end, which clears `pending`, and
+ * `ready` is a policy that requires no dataset.
+ */
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class ReadinessTest {
+    private val opened = ArrayList<Revokt>()
+
+    /** Latches the tests hold the loader on, released after each test so close() never waits on them. */
+    private val holds = ArrayList<CountDownLatch>()
+
+    @AfterTest
+    fun closeAll() {
+        holds.forEach { it.countDown() }
+        opened.forEach { it.close() }
+    }
+
+    /** The platform trust under test: the recording delegate, whose anchors are the test CA. */
+    private class TestTrust : PlatformTrust {
+        private val delegate: X509TrustManager = TestPki.recordingTrustManager()
+        private val fallback = PkixPathBuilderFallback()
+
+        override fun defaultDelegate(): X509TrustManager = delegate
+
+        override fun requiresExtendedDelegate(): Boolean = true
+
+        override fun verifiedChain(
+            delegate: X509TrustManager,
+            chain: Array<X509Certificate>,
+            host: String?,
+        ): List<X509Certificate>? = null
+
+        override fun pathBuilder(): PathBuilderFallback = fallback
+
+        override fun anchors(delegate: X509TrustManager): List<X509Certificate> = listOf(TestPki.ca)
+    }
+
+    private val chain: Array<X509Certificate> = arrayOf(TestPki.loopback.certificate, TestPki.ca)
+
+    /** No required dataset: `needsData` is false and `ready` is true once started. */
+    private val noneRequired: RevoktPolicy =
+        RevoktPolicy.DEFAULT
+            .newBuilder()
+            .requiredDatasets(emptySet())
+            .build()
+
+    /**
+     * `needsData` through `NO_ISSUER` (spec §5.1 flow step 0), with `NO_DATA` allowed, so `ENFORCE` is not the sole-seed
+     * configuration and the seed loads on the loader.
+     */
+    private val noIssuerRejects: RevoktPolicy =
+        RevoktPolicy.DEFAULT
+            .newBuilder()
+            .rule(Rule.NO_DATA, Outcome.ALLOW)
+            .rule(Rule.NO_ISSUER, Outcome.REJECT)
+            .build()
+
+    /** A seed whose load on the loader waits for a hold this test releases, then is unreadable (header only). */
+    private fun heldSeed(): Pair<ScriptedSeed, CountDownLatch> {
+        val held = CountDownLatch(1).also { holds += it }
+        val seed =
+            ScriptedSeed({ headerSeed() }) {
+                if (Thread.currentThread().name.startsWith("revokt-loader")) held.await(30, TimeUnit.SECONDS)
+            }
+        return seed to held
+    }
+
+    private fun builder(
+        enforcement: Enforcement = Enforcement.OBSERVE,
+        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        awaitDataMillis: Long = 30_000,
+    ): Revokt.Builder =
+        bare().enforcement(enforcement).policy(policy).awaitDataMillis(awaitDataMillis).also {
+            it.platformTrust = TestTrust()
+            it.revocationEngine(StubEngine())
+        }
+
+    private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
+
+    /**
+     * [start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is `STARTED`,
+     * so a handshake on the caller's thread runs during that join.
+     */
+    private fun Revokt.startInBackground(): Thread {
+        val starter = thread(name = "readiness-start") { start() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (lifecycleNow != RevoktLifecycle.STARTED) {
+            check(System.nanoTime() < deadline) { "start() did not flip" }
+            Thread.sleep(1)
+        }
+        return starter
+    }
+
+    /** The waiting `Socket` overload, with no socket (the delegate accepts null). */
+    private fun Revokt.socketCheck() = trustManager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
+
+    /** [block] on its own thread, with what it threw and whether its interrupt flag was set when it returned. */
+    private class Handshake(
+        block: () -> Unit,
+    ) {
+        val failure = AtomicReference<Throwable?>()
+        val interrupted = AtomicReference<Boolean?>()
+        val thread: Thread =
+            thread(name = "readiness-handshake") {
+                try {
+                    block()
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") t: Throwable,
+                ) {
+                    failure.set(t)
+                }
+                interrupted.set(Thread.currentThread().isInterrupted)
+            }
+
+        /** Joins the thread within a bound; true once it has returned. */
+        fun ended(): Boolean {
+            thread.join(10_000)
+            return !thread.isAlive
+        }
+    }
+
+    /** Waits until [t] blocks in a wait (step 0's `get`), within a bound. */
+    private fun awaitBlocked(t: Thread) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (t.state != Thread.State.TIMED_WAITING && t.state != Thread.State.WAITING) {
+            check(t.isAlive) { "the handshake returned without waiting" }
+            check(System.nanoTime() < deadline) { "the handshake did not wait" }
+            Thread.sleep(1)
+        }
+    }
+
+    private fun RevoktStatus.waits() = Triple(readinessWaits, readinessTimeouts, pendingAllows.getValue(Dataset.CRLITE))
+
+    @Test
+    fun `ReadinessTest no wait under OFF or with needsData false`() {
+        val cases =
+            listOf(
+                Enforcement.OFF to RevoktPolicy.DEFAULT,
+                Enforcement.OBSERVE to noneRequired,
+                Enforcement.OBSERVE to
+                    RevoktPolicy.DEFAULT
+                        .newBuilder()
+                        .rule(Rule.NO_DATA, Outcome.ALLOW)
+                        .build(),
+            )
+        for ((enforcement, policy) in cases) {
+            val (seed, held) = heldSeed()
+            val revokt = builder(enforcement, policy).seed(seed.source).open()
+            val starter = revokt.startInBackground()
+            // The start task holds the seed: the data is pending, and a wait under needsData would last 30 s.
+            revokt.socketCheck()
+            revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", "localhost")
+            val status = revokt.status()
+            assertEquals(0, status.readinessWaits, "$enforcement $policy")
+            if (enforcement == Enforcement.OFF) {
+                assertEquals(2, status.unevaluated.getValue(UnevaluatedReason.OFF))
+            } else {
+                assertEquals(2, status.evaluations)
+            }
+            held.countDown()
+            starter.join()
+        }
+    }
+
+    @Test
+    fun `ReadinessTest under needsData a socket handshake waits until the start task ends, OBSERVE as ENFORCE`() {
+        // needsData through NO_ISSUER under both enforcements, and through NO_DATA (DEFAULT; OBSERVE, since ENFORCE
+        // would load the seed inside start()).
+        val cases =
+            listOf(
+                Enforcement.ENFORCE to noIssuerRejects,
+                Enforcement.OBSERVE to noIssuerRejects,
+                Enforcement.OBSERVE to RevoktPolicy.DEFAULT,
+            )
+        for ((enforcement, policy) in cases) {
+            val (seed, held) = heldSeed()
+            val revokt = builder(enforcement, policy).seed(seed.source).open()
+            val starter = revokt.startInBackground()
+            val handshake = Handshake { revokt.socketCheck() }
+            awaitBlocked(handshake.thread)
+            assertEquals(0, revokt.status().evaluations, "$enforcement: no verdict while it waits")
+            held.countDown()
+            assertTrue(handshake.ended())
+            assertNull(handshake.failure.get(), "$enforcement: accepted")
+            val status = revokt.status()
+            assertEquals(1, status.evaluations)
+            // The verdict reads the snapshot that ended pending (spec §5.1 "Readiness"): not pending-allowed.
+            assertEquals(Triple(1L, 0L, 0L), status.waits(), "$enforcement")
+            assertTrue(status.readinessWaitNanosTotal > 0)
+            // Once the data is ready, a handshake does not wait.
+            revokt.socketCheck()
+            assertEquals(1, revokt.status().readinessWaits)
+            starter.join()
+        }
+    }
+
+    @Test
+    fun `ReadinessTest a policy requiring nothing in CREATED, replaced before start, leaves step 0 waiting for data`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        // In CREATED each setter publishes; the readiness future is STARTED's, so neither completes it.
+        revokt.policy = noneRequired
+        revokt.policy = noIssuerRejects
+        val starter = revokt.startInBackground()
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        held.countDown()
+        assertTrue(handshake.ended())
+        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest a waiting handshake evaluates under the policy and shadow pairs it read at step 0`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val events = java.util.Collections.synchronizedList(ArrayList<RevoktEvent>())
+        revokt.addListener(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) {
+                    events += event
+                }
+            },
+        ) { task -> task.run() }
+        val starter = revokt.startInBackground()
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        // Both setters publish while the handshake waits: it keeps the pairs it read before the wait.
+        revokt.policy = noIssuerRejects
+        revokt.shadowPolicy = RevoktPolicy.STRICT
+        held.countDown()
+        assertTrue(handshake.ended())
+        assertNull(handshake.failure.get())
+        val event = events.single()
+        assertEquals(0, event.policyEpoch, "the policy pair read at step 0")
+        assertNull(event.shadowVerdict, "the shadow pair read beside it, unset then")
+        // The next handshake reads the new pairs.
+        revokt.socketCheck()
+        assertEquals(1, events.last().policyEpoch)
+        assertNotNull(events.last().shadowVerdict)
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest the 3-arg host overload waits as the socket overload does`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val starter = revokt.startInBackground()
+        val handshake = Handshake { revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", "localhost") }
+        awaitBlocked(handshake.thread)
+        held.countDown()
+        assertTrue(handshake.ended())
+        assertNull(handshake.failure.get())
+        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest the SSLEngine and 2-arg overloads never wait, and pendingAllows counts their verdicts`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val starter = revokt.startInBackground()
+        revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
+        revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
+        val status = revokt.status()
+        assertEquals(2, status.evaluations)
+        assertEquals(Triple(0L, 0L, 2L), status.waits(), "no wait, two verdicts while CRLITE was pending")
+        held.countDown()
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest with no seed and the first sync's fetch held on the loader it proceeds at dataDeadline`() {
+        val feed = HeldFeed().also { holds += it.release }
+        val revokt =
+            builder(policy = noIssuerRejects, awaitDataMillis = 2_000)
+                .remoteSettings(remoteSettings())
+                .http(feed)
+                .also { it.pollTimer = PollTimer { _, _, _ -> null } }
+                .open()
+        val starter = revokt.startInBackground()
+        assertTrue(feed.entered.await(10, TimeUnit.SECONDS))
+        val started = System.nanoTime()
+        revokt.socketCheck()
+        val waited = System.nanoTime() - started
+        val status = revokt.status()
+        assertEquals(Triple(1L, 1L, 1L), status.waits(), "a timeout, then a verdict while CRLITE was pending")
+        assertTrue(waited < TimeUnit.SECONDS.toNanos(10), "bounded by dataDeadline, not the held fetch")
+        // The start() join ended at dataDeadline too, with the fetch still held.
+        starter.join(10_000)
+        assertFalse(starter.isAlive)
+        assertTrue(feed.release.count > 0, "the fetch is still held")
+    }
+
+    @Test
+    fun `ReadinessTest a handshake after dataDeadline does not wait`() {
+        val time = TestTimeSource()
+        val (seed, held) = heldSeed()
+        val revokt =
+            builder(policy = noIssuerRejects)
+                .seed(seed.source)
+                .also { it.timeSource = time }
+                .open()
+        val starter = revokt.startInBackground()
+        time += 30_000.milliseconds
+        revokt.socketCheck()
+        assertEquals(Triple(0L, 0L, 1L), revokt.status().waits(), "no wait; a pending-allowed verdict")
+        held.countDown()
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest an interrupted handshake thread gets CertificateException(interrupted) with no verdict`() {
+        val (seed, held) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val starter = revokt.startInBackground()
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        handshake.thread.interrupt()
+        assertTrue(handshake.ended())
+        val e = assertIs<CertificateException>(handshake.failure.get())
+        assertEquals("interrupted", e.message)
+        assertEquals(true, handshake.interrupted.get(), "the interrupt flag is restored")
+        val status = revokt.status()
+        assertEquals(0, status.evaluations, "no verdict")
+        assertEquals(1, status.readinessWaits)
+        assertEquals(0, status.readinessTimeouts)
+        held.countDown()
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest a handshake waiting at step 0 when close runs proceeds without an exception from the wait`() {
+        val (seed, _) = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val starter = revokt.startInBackground()
+        val handshake = Handshake { revokt.socketCheck() }
+        awaitBlocked(handshake.thread)
+        // close() completes the readiness future before it stops the loader, which interrupts the held seed.
+        revokt.close()
+        assertTrue(handshake.ended())
+        assertNull(handshake.failure.get(), "the wait ends without an exception, and OBSERVE returns")
+        assertEquals(false, handshake.interrupted.get())
+        starter.join()
+    }
+
+    @Test
+    fun `ReadinessTest a consumer cancel on one readyFuture leaves another pending`() {
+        val revokt = builder(policy = noneRequired).open()
+        val first = revokt.readyFuture()
+        val second = revokt.readyFuture()
+        assertTrue(first.cancel(true))
+        assertFalse(second.isDone, "not ready in CREATED")
+        revokt.start()
+        assertNull(second.get(10, TimeUnit.SECONDS), "ready once started under a policy that requires nothing")
+        assertTrue(first.isCancelled)
+        // A fresh future per call: one taken after ready is complete at once (on the I/O executor).
+        assertNull(revokt.readyFuture().get(10, TimeUnit.SECONDS))
+        assertNull(revokt.trustManager.readyFuture().get(10, TimeUnit.SECONDS))
+        runBlocking { withTimeout(10_000) { revokt.awaitReady() } }
+    }
+
+    @Test
+    fun `ReadinessTest readyFuture completes on the I-O executor, never on the loader`() {
+        val revokt = builder(policy = noneRequired).open()
+        val on = CompletableFuture<Thread>()
+        revokt.readyFuture().thenRun { on.complete(Thread.currentThread()) }
+        revokt.start()
+        val thread = on.get(10, TimeUnit.SECONDS)
+        assertFalse(thread.name.startsWith("revokt-loader"), thread.name)
+    }
+
+    @Test
+    fun `data-path (h) close before ready fails readyFuture with an ISE and awaitReady with CancellationException`() {
+        for (started in listOf(false, true)) {
+            val (seed, held) = heldSeed()
+            val revokt = builder().seed(seed.source).awaitDataMillis(0).open()
+            val pending = revokt.readyFuture()
+            val viaTrustManager = revokt.trustManager.readyFuture()
+            if (started) revokt.start()
+            assertFalse(pending.isDone, "not ready: DEFAULT requires CRLITE, which the held seed has not loaded")
+            revokt.close()
+            for (future in listOf(pending, viaTrustManager, revokt.readyFuture())) {
+                val e = assertFailsWith<ExecutionException> { future.get(10, TimeUnit.SECONDS) }
+                val cause = assertIs<IllegalStateException>(e.cause)
+                assertEquals("closed", cause.message)
+            }
+            assertFailsWith<CancellationException> { runBlocking { revokt.awaitReady() } }
+            assertFailsWith<CancellationException> { runBlocking { revokt.trustManager.awaitReady() } }
+            held.countDown()
+        }
+    }
+
+    @Test
+    fun `data-path (h) a readyFuture that completed before close stays completed`() {
+        val revokt = builder(policy = noneRequired).open()
+        val future = revokt.readyFuture()
+        revokt.start()
+        assertNull(future.get(10, TimeUnit.SECONDS))
+        revokt.close()
+        assertNull(revokt.readyFuture().get(10, TimeUnit.SECONDS), "ready first: close() fails nothing")
+    }
+
+    @Test
+    fun `data-path (h) a trust manager made before start has its snapshot then, and waits what remains of awaitData`() {
+        val time = TestTimeSource()
+        val (seed, held) = heldSeed()
+        val revokt =
+            builder(policy = noIssuerRejects, awaitDataMillis = 400)
+                .seed(seed.source)
+                .also { it.timeSource = time }
+                .open()
+        val manager = revokt.trustManager
+        assertNull(manager.anchors, "no snapshot in CREATED")
+        // start() joins the held start task up to awaitData from the flip (real time here: the fake source stands still).
+        revokt.start()
+        assertNotNull(manager.anchors, "the snapshot is in place when start() returns")
+        assertSame(manager, revokt.trustManager)
+        // Half of awaitData has passed on the instance's time source: the handshake waits the rest, then proceeds.
+        time += 200.milliseconds
+        val started = System.nanoTime()
+        manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
+        val waited = System.nanoTime() - started
+        assertEquals(Triple(1L, 1L, 1L), revokt.status().waits(), "a wait for data only, ended by dataDeadline")
+        assertTrue(waited >= TimeUnit.MILLISECONDS.toNanos(150), "waited what remained: $waited ns")
+        // Under a policy without needsData the same instance does not wait.
+        revokt.policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.NO_DATA, Outcome.ALLOW)
+                .build()
+        manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
+        assertEquals(1, revokt.status().readinessWaits)
+        held.countDown()
+    }
+
+    /** A fetcher whose requests wait for [release], counting down [entered] first, then answer 503. */
+    private class HeldFeed : HttpFetcher {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun fetch(request: FetchRequest): FetchResponse {
+            entered.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            return FetchResponse
+                .Builder()
+                .status(503)
+                .body(ByteArray(0))
+                .build()
+        }
+    }
+}

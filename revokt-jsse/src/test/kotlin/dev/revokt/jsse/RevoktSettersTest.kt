@@ -30,6 +30,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -43,6 +44,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -50,7 +52,7 @@ import kotlin.test.assertTrue
  * `revokt.enforcement` and `revokt.policy` replaced at runtime (spec §4 `enforcement`, `policy`, V `NO_DATA_AT_FLIP`,
  * "Under `Enforcement.OFF`"; §5.1 flow step 2, the policy pair): the `RevoktSettersTest` row of `test-plan.md`. The
  * refused flip after the start task found the sole seed unreadable is the trust-manager invariants row
- * (`RevoktTrustManagerTest`). `awaitReady()` comes with the readiness future (#366); its row is there.
+ * (`RevoktTrustManagerTest`).
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class RevoktSettersTest {
@@ -150,15 +152,21 @@ class RevoktSettersTest {
     }
 
     @Test
-    fun `RevoktSettersTest a policy change that empties requiredDatasets makes ready true`() {
+    fun `RevoktSettersTest a policy change emptying requiredDatasets makes ready true and completes awaitReady()`() {
         val revokt = builder().seed(ScriptedSeed({ headerSeed() }).source).open()
         revokt.start()
         // A header-only seed installs nothing: DEFAULT requires CRLITE, so not ready.
         val before = revokt.awaitState { s -> s.dataStates.values.none { it.pending } }
         assertFalse(before.ready)
+        val waiting = revokt.readyFuture()
+        val suspended = CompletableFuture.supplyAsync { runBlocking { withTimeout(10_000) { revokt.awaitReady() } } }
+        assertFalse(waiting.isDone)
         revokt.policy = noneRequired
         assertSame(noneRequired, revokt.policy)
         assertTrue(revokt.state.value.ready, "recomputed and published by the setter")
+        // awaitReady() must not hang after a change that empties requiredDatasets (spec §4 `policy`).
+        assertNull(waiting.get(10, TimeUnit.SECONDS))
+        suspended.get(10, TimeUnit.SECONDS)
         // NO_REQUIRED_DATASETS, a function of the pair, is copied in by the setter and leaves with a pair without it.
         assertTrue(
             revokt.state.value.diagnostics

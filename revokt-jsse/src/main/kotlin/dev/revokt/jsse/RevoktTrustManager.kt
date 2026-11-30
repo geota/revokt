@@ -9,14 +9,17 @@ import dev.revokt.Enforcement
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktPolicy
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
+import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
@@ -34,6 +37,11 @@ import javax.net.ssl.X509TrustManager
  *    else runs, so a chain the platform rejected is never accepted. In `CREATED`, after `close()` and under
  *    `Enforcement.OFF` the call returns here (`unevaluated[NOT_STARTED]`, `[CLOSED]`, `[OFF]`), so a client that
  *    outlives `close()` keeps working on the platform verdict alone.
+ * 0. **Readiness**, on the waiting overloads only (the `Socket` and the 3-arg host overloads, §5.1 overload table),
+ *    after step 1: under `needsData` (a required dataset, and `NO_DATA` or `NO_ISSUER` rejecting, from the policy pair
+ *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `awaitData`
+ *    (`Readiness.awaitData`); an interrupt throws `CertificateException("interrupted")` with no verdict. The `SSLEngine`
+ *    and 2-arg overloads never wait: a dataset still `pending` does not fire `NO_DATA`.
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read through the §9.2
@@ -69,7 +77,7 @@ public class RevoktTrustManager internal constructor(
         authType: String?,
     ) {
         delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, null)
+        afterPlatform(chain, null, waits = false)
     }
 
     override fun checkServerTrusted(
@@ -79,7 +87,7 @@ public class RevoktTrustManager internal constructor(
     ) {
         val e = extended
         if (e != null) e.checkServerTrusted(chain, authType, socket) else delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost })
+        afterPlatform(chain, peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost }, waits = true)
     }
 
     override fun checkServerTrusted(
@@ -89,7 +97,7 @@ public class RevoktTrustManager internal constructor(
     ) {
         val e = extended
         if (e != null) e.checkServerTrusted(chain, authType, engine) else delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, peerHost { engine?.peerHost })
+        afterPlatform(chain, peerHost { engine?.peerHost }, waits = false)
     }
 
     /**
@@ -104,7 +112,7 @@ public class RevoktTrustManager internal constructor(
         host: String?,
     ): List<X509Certificate> {
         delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, host)
+        afterPlatform(chain, host, waits = true)
         return chain?.toList().orEmpty()
     }
 
@@ -165,16 +173,26 @@ public class RevoktTrustManager internal constructor(
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = delegate.acceptedIssuers
 
+    /** The owning [Revokt]'s [Revokt.readyFuture] (spec §4), for a binding that holds only the trust manager. */
+    @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
+    public fun readyFuture(): CompletableFuture<Void> = owner.readyFuture()
+
+    /** The owning [Revokt]'s [Revokt.awaitReady] (spec §4), for a binding that holds only the trust manager. */
+    @JvmSynthetic
+    public suspend fun awaitReady(): Unit = owner.awaitReady()
+
     override fun toString(): String = "RevoktTrustManager(delegate=${delegate.javaClass.name})"
 
     /**
-     * Flow steps 2 to 4 (spec §5.1), once flow step 1 returned. The handshake counts itself in flight before it reads
-     * the lifecycle, and out in a `finally`, so `close()`'s drain cannot miss it. Outside `STARTED` and under `OFF` it
-     * returns at once and counts `unevaluated[reason]`.
+     * Flow steps 0 and 2 to 4 (spec §5.1), once flow step 1 returned; step 0 only on an overload that [waits]. The
+     * handshake counts itself in flight before it reads the lifecycle, and out in a `finally`, so `close()`'s drain
+     * cannot miss it, a handshake waiting at step 0 included. Outside `STARTED` and under `OFF` it returns at once and
+     * counts `unevaluated[reason]`.
      */
     private fun afterPlatform(
         chain: Array<out X509Certificate>?,
         host: String?,
+        waits: Boolean,
     ) {
         val gate = owner.handshakeGate
         gate.inFlight.incrementAndGet()
@@ -191,29 +209,36 @@ public class RevoktTrustManager internal constructor(
                     enforcement == Enforcement.OFF -> UnevaluatedReason.OFF
                     else -> null
                 }
-            if (skipped !=
-                null
-            ) {
+            if (skipped != null) {
                 owner.counters.unevaluated(skipped)
             } else {
-                evaluate(chain, host, checkNotNull(settings))
+                val current = checkNotNull(settings)
+                // The shadow pair, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).
+                val shadow = owner.shadowNow
+                // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
+                if (waits) owner.readiness.awaitData(current.policy.policy)
+                evaluate(chain, host, current, shadow)
             }
         } finally {
             gate.inFlight.decrementAndGet()
         }
     }
 
-    /** Flow steps 2 to 4 in `STARTED` under [settings]' enforcement, `ENFORCE` or `OBSERVE`, and its policy pair. */
+    /**
+     * Flow steps 2 to 4 in `STARTED` under [settings]' enforcement, `ENFORCE` or `OBSERVE`, its policy pair and the
+     * [shadow] pair read beside it.
+     */
     private fun evaluate(
         chain: Array<out X509Certificate>?,
         host: String?,
         settings: Settings,
+        shadow: PolicyPair<RevoktPolicy?>,
     ) {
         val enforcement = settings.enforcement
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
-        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy)
+        val verdict = owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow)
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 

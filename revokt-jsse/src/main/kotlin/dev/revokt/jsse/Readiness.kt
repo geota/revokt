@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.jsse
+
+import dev.revokt.Outcome
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
+import dev.revokt.Rule
+import dev.revokt.engine.runtime.StatusCounters
+import java.security.cert.CertificateException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/**
+ * One [Revokt]'s two readiness futures (spec §4 `readyFuture`, §5.1 "Readiness", flow step 0), on [timeSource], the
+ * instance's monotonic time source, with `awaitData` [awaitDataMillis]; its waits count on [counters].
+ *
+ * - `dataReady`, which flow step 0 waits on: completed normally, in `STARTED`, by the first publish after a generation
+ *   snapshot that leaves no required dataset `pending` was published ([published]; never before, so a handshake it
+ *   wakes reads that snapshot), by the loader at `dataDeadline` ([flipped]), and by `close()` ([closed]); never
+ *   exceptionally, and never handed to a caller.
+ * - [ready], behind `readyFuture()`: completed once the published state is first `ready`, or exceptionally with
+ *   `IllegalStateException("closed")` by `close()`. Never handed to a caller either, who gets a dependent future.
+ */
+internal class Readiness(
+    private val timeSource: TimeSource,
+    private val awaitDataMillis: Long,
+    private val counters: StatusCounters,
+) {
+    private val dataReady = CompletableFuture<Unit>()
+
+    /** `dataDeadline` (spec §5.1): the flip to `STARTED` plus `awaitData`; null before the flip. */
+    @Volatile
+    private var dataDeadline: TimeMark? = null
+
+    // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid")
+    val ready: CompletableFuture<Void> = CompletableFuture()
+
+    /**
+     * At the flip to `STARTED`, marked [at] (spec §5.1 lifecycle: `dataDeadline` is measured from it): the deadline set,
+     * and the loader's completion of `dataReady` scheduled at it on [loader]'s monotonic timer. Each handshake's own
+     * bound ends its wait whatever the loader is running then.
+     */
+    fun flipped(
+        at: TimeMark,
+        loader: ScheduledExecutorService,
+    ) {
+        dataDeadline = at + awaitDataMillis.milliseconds
+        loader.schedule({ dataReady.complete(Unit) }, awaitDataMillis, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * At each publish: `dataReady` completed in `STARTED` ([started]) once the published snapshot leaves no required
+     * dataset [pending], and [ready] once the published state is [isReady].
+     */
+    fun published(
+        started: Boolean,
+        pending: () -> Boolean,
+        isReady: Boolean,
+    ) {
+        if (started && !pending()) dataReady.complete(Unit)
+        if (isReady) ready.complete(null)
+    }
+
+    /** At `close()`, before the loader stops (spec §5.1): a waiting handshake proceeds, and a pending [ready] fails. */
+    fun closed() {
+        dataReady.complete(Unit)
+        ready.completeExceptionally(IllegalStateException("closed"))
+    }
+
+    /**
+     * Flow step 0 (spec §5.1 "Readiness"), on a waiting overload once step 1 returned, in `STARTED` and not under `OFF`,
+     * under [policy], the handshake's one read of the policy pair: under [needsData], while `dataReady` is incomplete and
+     * `dataDeadline` is ahead, a wait on `dataReady` for at most what remains of it. A timeout proceeds. An interrupt
+     * restores the thread's flag and throws `CertificateException("interrupted")`, with no verdict. Each wait counts
+     * `readinessWaits` and its time, and a timeout `readinessTimeouts`.
+     */
+    @Throws(CertificateException::class)
+    fun awaitData(policy: RevoktPolicy) {
+        if (!needsData(policy) || dataReady.isDone) return
+        val remaining = -(dataDeadline ?: return).elapsedNow()
+        if (!remaining.isPositive()) return
+        val waited = timeSource.markNow()
+        var timedOut = false
+        try {
+            dataReady.get(remaining.inWholeNanoseconds, TimeUnit.NANOSECONDS)
+        } catch (
+            // dataDeadline: the handshake proceeds.
+            @Suppress("SwallowedException") e: TimeoutException,
+        ) {
+            timedOut = true
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CertificateException("interrupted", e)
+        } finally {
+            counters.readinessWait(waited.elapsedNow().inWholeNanoseconds, timedOut)
+        }
+    }
+
+    /** Flow step 0's `needsData` (spec §5.1) for [policy]: a required dataset, and `NO_DATA` or `NO_ISSUER` rejecting. */
+    private fun needsData(policy: RevoktPolicy): Boolean =
+        policy.requiredDatasets.isNotEmpty() &&
+            (policy.outcome(Rule.NO_DATA) == Outcome.REJECT || policy.outcome(Rule.NO_ISSUER) == Outcome.REJECT)
+}

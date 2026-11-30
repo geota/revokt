@@ -44,8 +44,9 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.future.await
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -188,6 +189,37 @@ public class Revokt private constructor(
     @Volatile
     private var closing: Thread? = null
     private val closed = CountDownLatch(1)
+
+    /** The readiness futures and flow step 0 (spec §4 `readyFuture`, §5.1 "Readiness"). */
+    internal val readiness = Readiness(config.timeSource, config.awaitDataMillis, runtime.counters)
+
+    /**
+     * A future that completes once `RevoktState.ready` first becomes true (spec §4 `readyFuture`), with no deadline of
+     * its own: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader, so its dependent
+     * stages do not run there. Cancelling or completing it touches only this future. [close] completes a pending one
+     * exceptionally with `IllegalStateException("closed")`, and one returned after [close] has failed already, unless the
+     * instance was ready before. Allowed in every lifecycle state.
+     */
+    @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
+    public fun readyFuture(): CompletableFuture<Void> = dependent(readiness.ready)
+
+    /**
+     * Suspends until `RevoktState.ready` first becomes true (spec §4 `awaitReady`), with no deadline of its own; throws
+     * [CancellationException] when [close] runs first, or ran before. Cancelling the caller's coroutine stops its wait
+     * only.
+     */
+    @JvmSynthetic
+    // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
+    @Suppress("RedundantSuspendModifier")
+    public suspend fun awaitReady() {
+        val future = readyFuture()
+        try {
+            future.await()
+        } catch (e: IllegalStateException) {
+            // The one exceptional completion is close()'s (spec §4: the suspend form throws CancellationException).
+            throw CancellationException("closed").apply { initCause(e) }
+        }
+    }
 
     /**
      * Evaluates outside any trust manager (spec §4 `revokt.evaluator`) over the anchor index [start] built and the
@@ -338,6 +370,9 @@ public class Revokt private constructor(
     /** The epoch of [shadowPolicy] (spec §4 `shadowPolicyEpoch`): 0 at `build()`, one more per setter call. */
     internal val shadowPolicyEpoch: Long get() = shadow.epoch
 
+    /** What a handshake reads, once, beside [settingsNow]: the (shadowPolicy, shadowPolicyEpoch) pair (spec §4). */
+    internal val shadowNow: PolicyPair<RevoktPolicy?> get() = shadow
+
     /** Logs [policy]'s own diagnostics under `OBSERVE` at `WARN` (spec §4 `shadowPolicy`; [validateShadow]). */
     private fun warnShadow(policy: RevoktPolicy?) {
         if (policy == null) return
@@ -360,7 +395,9 @@ public class Revokt private constructor(
      * reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
-     * `verdictCacheHits`, the readiness counters and `pendingAllows` stay 0 until the features that produce them.
+     * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
+     * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
+     * `verdictCacheHits` stays 0 until the verdict cache.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = if (defaultTrustManager != null) 1 else 0)
 
@@ -543,6 +580,7 @@ public class Revokt private constructor(
                     startTaskDone = done
                     lifecycle = RevoktLifecycle.STARTED
                     flipped = config.timeSource.markNow()
+                    readiness.flipped(flipped, executor)
                 }
             } finally {
                 // A start() that throws before its loader runs holds nothing: the store's lock released and its
@@ -560,8 +598,9 @@ public class Revokt private constructor(
      * Closes the instance (spec §5.1 `close()`); it blocks. Idempotent: a second `close()` returns once the first has
      * finished. In order: the flip to `CLOSED` (under the start lock, so a `close()` racing [start] waits for its
      * synchronous part); a pending [sync], [syncAsync] or [syncBlocking] call failed with
-     * `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader thread's exit awaited, without a
-     * deadline, so the engine is never closed while it prepares or activates a generation and no loader thread outlives
+     * `IllegalStateException("closed")`; the readiness futures completed, so a handshake waiting at flow step 0
+     * proceeds and a pending [readyFuture] fails with `IllegalStateException("closed")`; the loader cancelled, and an
+     * in-flight install and the loader thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation and no loader thread outlives
      * `close()`; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
@@ -596,6 +635,8 @@ public class Revokt private constructor(
         }
         // Before the loader is cancelled (spec §5.1 close()): a sync that then ends at the interrupt completes nothing.
         pending?.completeExceptionally(IllegalStateException("closed"))
+        // Then the readiness futures: a handshake waiting at flow step 0 proceeds, and readyFuture() fails (spec §5.1).
+        readiness.closed()
         var failure: Throwable? = null
         try {
             executor?.let(::stop)
@@ -705,23 +746,31 @@ public class Revokt private constructor(
     /**
      * Publishes [state] (spec §4) from what the runtime and this instance hold now, the published (enforcement, policy)
      * pair included; in `CREATED` only a setter calls it. The ages and the time-based conditions are at the last clock reading ([lastNowMillis], the
-     * step's own: a publish reads no clock of its own). Never under the start lock: [update] recomputes until no other
+     * step's own: a publish reads no clock of its own). Never under the start lock: [updateAndGet] recomputes until no other
      * publish raced it, so a state computed earlier never replaces a later one, and a collector that runs inline holds
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
     private fun publish() {
         try {
-            published.update {
-                val current = settings
-                runtime.state(
-                    lifecycle,
-                    current.enforcement,
-                    current.configuration,
-                    nextSyncAtMillis,
-                    lastNowMillis,
-                    current.policy.policy,
-                )
-            }
+            val state =
+                published.updateAndGet {
+                    val current = settings
+                    runtime.state(
+                        lifecycle,
+                        current.enforcement,
+                        current.configuration,
+                        nextSyncAtMillis,
+                        lastNowMillis,
+                        current.policy.policy,
+                    )
+                }
+            // Flow step 0's future once the snapshot the step published leaves no required dataset pending, so a
+            // handshake it wakes reads that snapshot; readyFuture()'s once the state is first ready (spec §5.1, §4).
+            readiness.published(
+                lifecycle == RevoktLifecycle.STARTED,
+                { runtime.requiredPending(settings.policy.policy) },
+                state.ready,
+            )
             // The listeners get the value the flow holds now: a later publish that raced this one stays last.
             runtime.listeners.publishState { published.value }
         } catch (e: VirtualMachineError) {
@@ -1005,8 +1054,8 @@ public class Revokt private constructor(
      * A fresh future completed from [inner] on the I/O executor (spec §4: `ioExecutor.execute { future.complete(v) }`),
      * so its dependent stages never run on the loader, and a caller's `cancel()` or `complete()` touches only its own.
      */
-    private fun dependent(inner: CompletableFuture<SyncResult>): CompletableFuture<SyncResult> {
-        val future = CompletableFuture<SyncResult>()
+    private fun <T> dependent(inner: CompletableFuture<T>): CompletableFuture<T> {
+        val future = CompletableFuture<T>()
         inner.whenComplete { result, error ->
             onIo { if (error == null) future.complete(result) else future.completeExceptionally(error) }
         }
