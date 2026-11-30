@@ -76,6 +76,7 @@ import kotlin.time.TestTimeSource
  * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger comes with `refreshAnchors()`.
  */
 @Timeout(60)
+@Suppress("LargeClass") // The test plan's one CacheTest row, which the spec cites by test name.
 class CacheTest {
     private val counters = StatusCounters()
     private val listeners = Listeners(counters)
@@ -388,20 +389,20 @@ class CacheTest {
         val key = PathKey(chainHashOf(h.leaf.der, h.intermediate.der), WalkerHarness.SNAPSHOT_ID, host = null)
         val entry = checkNotNull(r.caches.paths[key])
         // Every value the entry holds, one level into its lists: none is, or holds, a presented certificate's encoding.
-        for (der in listOf(h.leaf.der, h.intermediate.der).map { it.toByteString() }) {
-            for (field in PathEntry::class.java.declaredFields) {
+        val held =
+            PathEntry::class.java.declaredFields.flatMap { field ->
                 field.isAccessible = true
-                val values = (field.get(entry) as? List<*>) ?: listOf(field.get(entry))
-                for (v in values) {
-                    val bytes =
-                        when (v) {
-                            is ByteArray -> v.toByteString()
-                            is ByteString -> v
-                            else -> null
-                        }
-                    assertTrue(bytes == null || bytes.indexOf(der) < 0, "${field.name} holds a presented certificate")
+                val value = field.get(entry)
+                ((value as? List<*>) ?: listOf(value)).mapNotNull {
+                    when (it) {
+                        is ByteArray -> field.name to it.toByteString()
+                        is ByteString -> field.name to it
+                        else -> null
+                    }
                 }
             }
+        for (der in listOf(h.leaf.der, h.intermediate.der).map { it.toByteString() }) {
+            for ((name, bytes) in held) assertTrue(bytes.indexOf(der) < 0, "$name holds a presented certificate")
         }
     }
 
