@@ -344,12 +344,12 @@ private fun exempt(
             .mapNotNull { fired -> policy.exemption(fired.rule)?.let { fired.rule to it } }
     var chain: PresentedChain? = null
     for ((rule, exemption) in running) {
-        // The parses first: a path-cache hit reads them from the live chain now, so the bytes below are those read.
         val presented =
-            chain ?: decision.parses
-                .toList()
-                .let { parses -> chainOf(input.presented, parses) }
-                .also { chain = it }
+            chain ?: run {
+                // The parses first: a path-cache hit reads them from the live chain now, so the bytes are those read.
+                val parses = decision.parses.toList()
+                chainOf(input.presented, parses)
+            }.also { chain = it }
         val context =
             ExemptionContext
                 .Builder()

@@ -35,7 +35,8 @@ import java.security.cert.X509Certificate
  * runtime's generation reference and [policy]'s (policy, policyEpoch) pair, read once each per handshake, with step 6's
  * `PLATFORM_ONLY` promotion; then, when [shadow]'s pair (read once, beside the policy pair) holds a shadow policy, steps
  * 7 and 8 again under it (step 3a); then both verdicts counted on [counters] (step 3a) and, while a listener is
- * registered, their event enqueued on [listeners] (step 3b), carrying the policy pair's epoch. It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
+ * registered, their event enqueued on [listeners] (step 3b), carrying the policy pair's epoch; each through the calling
+ * trust manager's caches ([TrustManagerCaches]). It shares the engine, the walk inputs and the cross-call memo with [Evaluator.evaluate]
  * ([CrliteRuntime.evaluators]), which counts and emits nothing and runs no shadow (B32). `@RevoktInternalApi`: the JVM
  * binding's plumbing.
  */
@@ -60,6 +61,13 @@ public class Handshakes internal constructor(
      * fatal error propagates. The verdict is final before the shadow runs (step 3a: only after the enforced boundary
      * closed, and not when the verdict carries `EngineError(BOUNDARY)`), and before it is counted and emitted; none of
      * them changes it. Step 4 is the caller's.
+     *
+     * With [caches], the trust manager's (spec §5.1 flow steps 2 and 3a, "Caches"): the verdict cache is read under
+     * ([chain]'s hash, host', the generation epoch, [anchors]' id, [policyPair]'s epoch, [shadowPair]'s epoch), each the
+     * value this handshake evaluates under; a hit is the verdict, counted as a miss is (`pendingAllows` aside, with
+     * `verdictCacheHits`) and never emitted. A miss decides through the path cache under (chain hash, anchor id), then
+     * puts the verdict unless it fired `ENGINE_ERROR` or step 6's `build` threw, a shadow-only `ENGINE_ERROR` stored as
+     * null. Without [caches] nothing is cached.
      */
     @Suppress("LongParameterList") // The handshake's one read of each input, then its trust manager's caches.
     public fun evaluate(

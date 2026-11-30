@@ -171,16 +171,18 @@ class CacheWiringTest {
             builder()
                 .caches {
                     pathEntries = 1
-                    verdictEntries = 1
+                    verdictEntries = 2
                 }.open()
         revokt.start()
         val tm = revokt.trustManager
         tm.checkServerTrusted(chain, "UNKNOWN", "a.test")
-        tm.checkServerTrusted(leafOnly, "UNKNOWN", "b.test")
+        tm.checkServerTrusted(leafOnly, "UNKNOWN", "b.test") // the one path entry is now the leaf's
         tm.checkServerTrusted(chain, "UNKNOWN", "a.test")
+        assertEquals(1, tm.caches.verdictCacheHits, "two verdict entries: both handshakes' are held")
         tm.checkServerTrusted(chain, "UNKNOWN", "c.test")
-        assertEquals(0, tm.caches.verdictCacheHits, "one verdict entry: the second chain evicted the first")
-        assertEquals(1, tm.caches.pathCacheHits, "one path entry: c.test hit the entry a.test's miss put back")
+        assertEquals(0, tm.caches.pathCacheHits, "one path entry: the leaf's evicted the chain's")
+        tm.checkServerTrusted(chain, "UNKNOWN", "d.test")
+        assertEquals(1, tm.caches.pathCacheHits, "c.test's miss put the chain's back")
     }
 
     @Test

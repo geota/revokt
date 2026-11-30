@@ -410,7 +410,8 @@ public class Revokt private constructor(
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
      * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
-     * `verdictCacheHits` stays 0 until the verdict cache. `trustManagerCount` is the live trust managers ([trustManager]),
+     * `verdictCacheHits` counts the verdicts served from a trust manager's verdict cache, which every counter but
+     * `pendingAllows` counts as a computed verdict. `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())

@@ -26,8 +26,8 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
 /**
  * The single [Evaluator] (spec §4 `revokt.evaluator`, §11's 0.2 row): decision steps 1 to 8 over one candidate index,
  * outside any trust manager, so with no step 1 to fall back to, no step 4 and no `PLATFORM_ONLY` promotion (the
- * walker's reason is reported directly). It shares no path or verdict cache with the trust managers and keeps none of
- * its own, emits no event and counts nothing (§4, B32; caches, events and counters are 0.3).
+ * walker's reason is reported directly). [evaluate] shares no path or verdict cache with the trust managers and keeps
+ * none of its own, emits no event and counts nothing (§4, B32).
  *
  * - **Before any boundary** (§4, §5.5): [lifecycle] outside `STARTED`, and [anchors] with no index yet (a start over an
  *   empty or throwing default trust store), throw `IllegalStateException`.

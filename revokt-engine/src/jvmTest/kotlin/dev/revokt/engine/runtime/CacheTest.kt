@@ -18,6 +18,7 @@ import dev.revokt.Outcome
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
+import dev.revokt.PkixPki
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
@@ -33,6 +34,8 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.PlatformRead
+import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.PathDecision
@@ -398,27 +401,70 @@ class CacheTest {
 
     @Test
     fun `a path-cache hit's exemption parses only what the miss's decide parsed`() {
-        val seen = ArrayList<List<Boolean>>()
-        val exempting =
-            RevoktPolicy.STRICT
-                .newBuilder()
-                .requiredDatasets(emptySet())
-                .exempt(
-                    Rule.NO_SCTS,
-                    Exemption { context ->
-                        val c = checkNotNull(context.chain)
-                        seen += List(c.size) { c.parsed(it) }
-                        true
-                    },
-                ).build()
-        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = exempting)
+        val recorded = ArrayList<List<Pair<ByteArray, Boolean>>>()
+        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(recorded))
         // A presented certificate the parser rejects is dropped by decide, and never parsed on the hit.
         val garbage = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01)
         val presented = certificates(h.leaf.der, garbage, h.intermediate.der)
         r.handshake(presented, host = "a.test")
         r.handshake(certificates(h.leaf.der, garbage, h.intermediate.der), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(listOf(listOf(true, false, true), listOf(true, false, true)), seen)
+        assertEquals(
+            listOf(listOf(true, false, true), listOf(true, false, true)),
+            recorded.map { e ->
+                e.map { it.second }
+            },
+        )
+    }
+
+    /** A policy that rejects [rule] and exempts it, recording what each exemption's `PresentedChain` held. */
+    private fun recordingExemption(
+        seen: MutableList<List<Pair<ByteArray, Boolean>>>,
+        rule: Rule = Rule.NO_SCTS,
+    ): RevoktPolicy =
+        RevoktPolicy.STRICT
+            .newBuilder()
+            .requiredDatasets(emptySet())
+            .exempt(
+                rule,
+                Exemption { context ->
+                    val c = checkNotNull(context.chain)
+                    seen += List(c.size) { c.der(it) to c.parsed(it) }
+                    true
+                },
+            ).build()
+
+    @Test
+    fun `a path-cache hit on an anchor leaf parses only the leaf, as the miss did`() {
+        val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
+        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
+        // Decision step 2: the leaf is an anchor by bytes, so decide never reads the other certificate.
+        r.handshake(certificates(h.root.der, h.intermediate.der), host = "a.test")
+        r.handshake(certificates(h.root.der, h.intermediate.der), host = "b.test")
+        assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(listOf(listOf(true, false), listOf(true, false)), seen.map { e -> e.map { it.second } })
+    }
+
+    @Test
+    fun `a path-cache hit's exemption sees each certificate's bytes as read, the read fallback's included`() {
+        val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
+        val r = Rig(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
+        // A JDK-accepted issuer revokt's parser rejects (STRUCTURE): it is read through the platform canon, the bytes
+        // the CA signed (spec §9.2), and issues nothing here, so the walk is NO_ISSUER(PLATFORM_ONLY).
+        val indefinite =
+            ProducerCorpus.inputs.first { it.name == "envelope/letsencrypt.org-1/tbs-indefinite-serial-81" }.der
+        val canon = checkNotNull(PlatformRead.of(PkixPki.x509(indefinite))).read
+        check(!canon.contentEquals(indefinite)) { "read through the canon" }
+
+        fun presented() = arrayOf(FakeX509Certificate({ h.leaf.der }), PkixPki.x509(indefinite))
+        r.handshake(presented(), host = "a.test")
+        r.handshake(presented(), host = "b.test")
+        assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(2, seen.size)
+        for ((n, entries) in seen.withIndex()) {
+            assertContentEquals(canon, entries[1].first, "the canon, not the presented encoding ($n)")
+            assertTrue(entries[1].second)
+        }
     }
 
     @Test
