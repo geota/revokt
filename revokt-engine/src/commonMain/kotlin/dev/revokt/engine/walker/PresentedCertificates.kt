@@ -33,6 +33,12 @@ internal interface PresentedCertificates {
      * not parse what the cut left unparsed.
      */
     fun unparsedBytes(i: Int): ByteArray
+
+    /**
+     * Whether certificate [i] has been read ([bytes] or [parse] taken), so [unparsedBytes] returns the bytes read: what a
+     * path-cache hit reads again from the live chain, so its exemption sees the bytes the miss's saw.
+     */
+    fun wasRead(i: Int): Boolean
 }
 
 /** A presented chain already in bytes, leaf first: each certificate's encoding is its bytes as read. */
@@ -40,15 +46,20 @@ internal class ByteChain(
     private val chain: List<ByteArray>,
 ) : PresentedCertificates {
     private val parses = arrayOfNulls<CertificateParse>(chain.size)
+    private val read = BooleanArray(chain.size)
 
     override val size: Int get() = chain.size
 
     override fun encodedSize(i: Int): Long = chain[i].size.toLong()
 
-    override fun bytes(i: Int): ByteArray = chain[i]
+    override fun bytes(i: Int): ByteArray = chain[i].also { read[i] = true }
 
-    override fun parse(i: Int): CertificateParse =
-        parses[i] ?: CertificateParser.parse(chain[i]).also { parses[i] = it }
+    override fun parse(i: Int): CertificateParse {
+        read[i] = true
+        return parses[i] ?: CertificateParser.parse(chain[i]).also { parses[i] = it }
+    }
 
     override fun unparsedBytes(i: Int): ByteArray = chain[i]
+
+    override fun wasRead(i: Int): Boolean = read[i]
 }

@@ -18,7 +18,8 @@ import okio.ByteString
  *   promotion; [keyabilityClause]: the first failing §9.2 clause of a `PRODUCER_UNKEYABLE` leaf.
  * - [reportedPathSha256s]: the reported path's DER hashes, leaf to terminal (the walker's path, else the fallback
  *   path), and [terminalKind], null when it is empty.
- * - [anchorSnapshotId]: the `AnchorSnapshot` the decision read, 0 when none was consulted.
+ * - [cacheHit]: whether the decision came from the trust manager's path cache (spec §5.1 "Caches", [hit]);
+ *   [anchorSnapshotId]: the `AnchorSnapshot` the decision read, 0 when none was consulted.
  * - [usedFallback], [pathsFound] (1 when the decision found a path: step 2, the walk, or the fallback after a walk
  *   `NotFound`; else 0), [candidatesDropped] (presented certificates the parser rejected, or whose read threw) and [walkStats].
  */
@@ -32,9 +33,24 @@ internal class PathDetail(
     val reportedPathSha256s: List<ByteString> = emptyList(),
     val candidatesDropped: Int = 0,
     val walkStats: WalkStats = WalkStats(0, 0),
+    val cacheHit: Boolean = false,
 ) {
     /** The reported path's terminal: every M1 terminal is an anchor; M2's preload-only terminal will need its own. */
     val terminalKind: TerminalKind? get() = if (reportedPathSha256s.isEmpty()) null else TerminalKind.ANCHOR
+
+    /** This detail as a path-cache hit reports it: [cacheHit] set and [anchorSnapshotId] the cache key's [id]. */
+    fun hit(id: Long): PathDetail =
+        PathDetail(
+            walkerReason = walkerReason,
+            keyabilityClause = keyabilityClause,
+            cacheHit = true,
+            anchorSnapshotId = id,
+            usedFallback = usedFallback,
+            pathsFound = pathsFound,
+            reportedPathSha256s = reportedPathSha256s,
+            candidatesDropped = candidatesDropped,
+            walkStats = walkStats,
+        )
 
     /** Every field, named, in declaration order: equality, hashing and [toString] (the `DEBUG` line) read this list. */
     private fun fields(): List<Pair<String, Any?>> =
@@ -42,6 +58,7 @@ internal class PathDetail(
             "walkerReason" to walkerReason,
             "keyabilityClause" to keyabilityClause,
             "terminalKind" to terminalKind,
+            "cacheHit" to cacheHit,
             "anchorSnapshotId" to anchorSnapshotId,
             "usedFallback" to usedFallback,
             "pathsFound" to pathsFound,

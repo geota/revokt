@@ -37,9 +37,7 @@ import java.util.concurrent.atomic.LongAdder
  *   a verdict found pending.
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
- *
- * `verdictCacheHits`, whose producer comes with the verdict cache, is declared on [RevoktStatus] and stays 0 here until
- * then.
+ * - [apply] with `verdictCacheHit` counts a verdict-cache hit (`verdictCacheHits`), every trust manager's.
  */
 @RevoktInternalApi
 public class StatusCounters internal constructor() {
@@ -56,6 +54,7 @@ public class StatusCounters internal constructor() {
     private val fallbackUsed = LongAdder()
     private val verifierErrors = LongAdder()
     private val candidatesDropped = LongAdder()
+    private val verdictCacheHits = LongAdder()
     private val storeFailures = AtomicLong()
     private val unevaluated = AtomicLongArray(UNEVALUATED.size)
     private val droppedEvents = LongAdder()
@@ -71,14 +70,17 @@ public class StatusCounters internal constructor() {
 
     /**
      * Counts [evaluation]'s verdict and its shadow verdict, applied under [enforcement] (spec §5.1 flow step 3a); `OFF`
-     * never gets here.
+     * never gets here. A [verdictCacheHit] counts `verdictCacheHits` and every counter a miss counts but
+     * `pendingAllows`, which counts verdicts computed (spec §4 `RevoktStatus`, §5.1 flow step 2).
      */
     public fun apply(
         evaluation: Evaluation,
         enforcement: Enforcement,
+        verdictCacheHit: Boolean = false,
     ) {
         val verdict = evaluation.verdict
         evaluations.increment()
+        if (verdictCacheHit) verdictCacheHits.increment()
         verdict.rule?.let {
             when (enforcement) {
                 Enforcement.ENFORCE -> rejects.incrementAndGet(it.ordinal)
@@ -95,7 +97,7 @@ public class StatusCounters internal constructor() {
         }
         verdict.rules.forEach { fired.incrementAndGet(it.ordinal) }
         findings(verdict)
-        dataStates(verdict)
+        dataStates(verdict, computed = !verdictCacheHit)
         // noIssuer and parseFailed, by the reported reason: a path of that status always fires its rule, so each sums
         // to its fired count. One array over every PathReason; RevoktStatus keeps each map to its status's reasons.
         verdict.path.reason?.let { reasons.incrementAndGet(it.ordinal) }
@@ -119,14 +121,17 @@ public class StatusCounters internal constructor() {
 
     /**
      * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `pendingAllows`
-     * per data state that was pending, so the verdict was computed without that dataset's data (spec §4 `RevoktStatus`).
-     * Every applied verdict is a verdict-cache miss until the verdict cache exists, which applies hits without it.
+     * per data state that was pending, so the verdict was [computed] without that dataset's data (spec §4
+     * `RevoktStatus`: verdict-cache misses only).
      */
-    private fun dataStates(verdict: Verdict) {
+    private fun dataStates(
+        verdict: Verdict,
+        computed: Boolean,
+    ) {
         for ((dataset, state) in verdict.dataStates) {
             if (Rule.NO_DATA in state.rules) noData.incrementAndGet(dataset.ordinal)
             if (state.stale) stale.incrementAndGet(dataset.ordinal)
-            if (state.pending) pendingAllows.incrementAndGet(dataset.ordinal)
+            if (state.pending && computed) pendingAllows.incrementAndGet(dataset.ordinal)
         }
     }
 
@@ -202,6 +207,7 @@ public class StatusCounters internal constructor() {
             b.fallbackUsed = fallbackUsed.sum()
             b.verifierErrors = verifierErrors.sum()
             b.candidatesDropped = candidatesDropped.sum()
+            b.verdictCacheHits = verdictCacheHits.sum()
             b.storeFailures = storeFailures.get()
             b.droppedEvents = droppedEvents.sum()
             b.droppedRejectedEvents = droppedRejectedEvents.sum()

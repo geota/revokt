@@ -905,7 +905,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   so after a failure the triggers stay due and the failure backoff (§7.1) paces them.
   Readings taken by the builder in specifying it:
   - **Where the success is stored.** A new dataset-level `updater.json` member, `datasetLastSuccessAtMillis`, written
-    with `datasetLastAttemptAtMillis` by every `INSTALLED` or `UNCHANGED` sync (§6.5). No stored value fitted:
+    with `datasetLastAttemptAtMillis` by every `INSTALLED` or `UNCHANGED` sync of a fetching source (§6.5), so a seed re-check (#363) writes only its attempt. No stored value fitted:
     `lastVerifiedAtMillis` advances only on an install, so production's polls, which end `UNCHANGED`, would never
     close the gate, and the attempt times also move on `SKIPPED` and `FAILED`. It is internal store state, on no
     public type. An absent or unreadable value, and a time after `now`, leave a trigger due.

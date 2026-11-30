@@ -542,11 +542,13 @@ tests; **live checks** are informational.
     60 s after, a hit extending neither; `caches { pathEntries = 2 }` → a third distinct chain evicts the least
     recently used; a generation install misses the verdict cache and hits the path cache; a policy or shadow-policy
     change misses the verdict cache only; the same chain under another host misses the verdict cache and, on the JVM,
-    hits the path cache; a cached pending allow is not served once `NO_DATA` should fire; a path-cache entry holds the
-    leaf's DER and none of the other presented certificates; a path-cache hit (a verdict-cache miss) reports
+    hits the path cache; a cached pending allow is not served once `NO_DATA` should fire; a path-cache entry holds no
+    presented certificate bytes; a decision a verifier error left short of `FOUND` caches neither its path nor its
+    verdict; a path-cache hit's exemption reads what the miss's `decide` read; a path-cache hit (a verdict-cache miss) reports
     `cacheHit = true` and the key's `anchorSnapshotId`, advances `pathCacheHits`, emits one event, and rebuilds an
-    exemption's `PresentedChain` from the live chain; a verdict-cache hit advances `verdictCacheHits` and the counters
-    as a miss does and emits no event; a `decide` or `build` that throws caches nothing; a walker
+    exemption's `PresentedChain` from the live chain; a path-cache hit's verdict and counters equal the miss's,
+    `decide`'s findings and `verifierErrors` included; a verdict-cache hit advances `verdictCacheHits` and the counters
+    as a miss does and emits no event and no `DEBUG` line; a `decide` or `build` that throws caches nothing; a walker
     reason of `UNANCHORED` schedules one `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and
     the triggering verdict stands.
   - `ShadowPolicyTest`: a throwing shadow exemption → not exempt plus a shadow-only `EngineError`, the enforced verdict
@@ -557,8 +559,8 @@ tests; **live checks** are informational.
     setter call; either setter in `CREATED` and in `CLOSED` succeeds.
   - `SyncGateTest` (§5.1 "The due-time gate", §6.5 `datasetLastSuccessAtMillis`; a fake clock, a fixed random source and
     `JvmStorage`): `INSTALLED`, `UNCHANGED` and `SKIPPED` with `ROLLBACK_REFUSED` write `datasetLastSuccessAtMillis` at
-    the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF` and
-    `FAILED` leave it; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the start
+    the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF`, `FAILED`
+    and a seed re-check with no fetching source leave it; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the start
     task runs no sync, nothing fetched or written, `pending` cleared, `lastSync == null` and `nextSyncAtMillis` the
     stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs; with
     two datasets, one success within the interval and one before it → the first sync runs, and with both within it the

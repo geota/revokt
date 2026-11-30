@@ -365,7 +365,8 @@ class ReadinessTest {
         val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
         val starter = revokt.startInBackground()
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
-        revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
+        // The leaf alone, another chain hash, so a verdict-cache miss: pendingAllows counts verdicts computed (spec §4).
+        revokt.trustManager.checkServerTrusted(arrayOf(chain[0]), "UNKNOWN", null as SSLEngine?)
         val status = revokt.status()
         assertEquals(2, status.evaluations)
         assertEquals(Triple(0L, 0L, 2L), status.waits(), "no wait, two verdicts while CRLITE was pending")

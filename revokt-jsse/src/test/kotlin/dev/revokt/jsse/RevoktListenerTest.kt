@@ -122,7 +122,15 @@ class RevoktListenerTest {
             }.build()
             .also { opened += it }
 
-    private fun Revokt.check() = trustManager.checkServerTrusted(chain, "UNKNOWN")
+    private var hosts = 0
+
+    /**
+     * One handshake of [chain], each at a host of its own, so each is a verdict-cache miss and emits its event (a hit
+     * emits none, spec §5.1 flow step 3b).
+     */
+    private fun Revokt.check() {
+        trustManager.checkServerTrusted(chain, "UNKNOWN", "h${hosts++}.test")
+    }
 
     private fun thread(): ExecutorService = Executors.newSingleThreadExecutor().also { executors += it }
 
@@ -352,7 +360,7 @@ class RevoktListenerTest {
         observed.start()
         val watcher = Recording(1)
         observed.addListener(watcher, thread())
-        observed.check()
+        observed.trustManager.checkServerTrusted(chain, "UNKNOWN")
         watcher.received.awaitOrFail()
         val o = watcher.events.single()
         assertIs<Verdict.Rejected>(o.verdict)

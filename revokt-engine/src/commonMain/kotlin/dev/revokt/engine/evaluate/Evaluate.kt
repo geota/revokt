@@ -191,6 +191,9 @@ internal class Answered(
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
  * - **[keepAnswers]:** keeps step 7's answers on the result for [Evaluated.shadow], for a handshake with a shadow policy
  *   set; otherwise nothing is kept.
+ * - **[decided]:** given the decision once [decide] returned and it passed the keys check, inside the boundary and
+ *   before step 7: the trust manager's path-cache put (spec §5.1 flow step 2), so a decision that threw, or failed the
+ *   check, is never cached.
  *
  * The boundary catches every throwable but a fatal one ([isFatal]: every `VirtualMachineError` except
  * `StackOverflowError`, rethrown) and adds `ENGINE_ERROR` with a `Finding.EngineError(BOUNDARY)` to the rules fired so
@@ -199,6 +202,7 @@ internal class Answered(
  * `Finding.EngineError(EXEMPTION)`. A caught `InterruptedException` sets the thread's interrupt flag again ([absorb]).
  */
 @OptIn(RevoktInternalApi::class)
+@Suppress("LongParameterList") // The evaluation's inputs, then its seams and the trust manager's path-cache hook.
 internal fun evaluate(
     input: EvaluationInput,
     engine: NamedEngine,
@@ -207,6 +211,7 @@ internal fun evaluate(
     timeSource: TimeSource = TimeSource.Monotonic,
     chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain = PresentedChain::of,
     keepAnswers: Boolean = false,
+    decided: (PathDecision) -> Unit = {},
 ): Evaluated {
     val start = timeSource.markNow()
     val acc = Accumulator(engine.name)
@@ -221,6 +226,7 @@ internal fun evaluate(
             check(decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED)) {
                 "a $status decision with no leaf-issuer key: no keys is never a clean answer"
             }
+            decided(decision)
             queryCrlite(decision, input.snapshot, published, engine.engine, acc)
         }
     }
@@ -340,7 +346,11 @@ private fun exempt(
     var chain: PresentedChain? = null
     for ((rule, exemption) in running) {
         val presented =
-            chain ?: chainOf(input.presented, decision.parses).also { chain = it }
+            chain ?: run {
+                // The parses first: a path-cache hit reads them from the live chain now, so the bytes are those read.
+                val parses = decision.parses.toList()
+                chainOf(input.presented, parses)
+            }.also { chain = it }
         val context =
             ExemptionContext
                 .Builder()
