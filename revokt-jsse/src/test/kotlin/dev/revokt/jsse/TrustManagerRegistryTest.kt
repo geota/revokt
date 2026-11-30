@@ -460,9 +460,16 @@ class TrustManagerRegistryTest {
         val revokt = registryRevokt()
         val d = ScriptedDelegate()
         val ref = WeakReference(revokt.sslContext(d))
+        assertEquals(1, revokt.contexts.size())
         collect(ref)
+        // The cleared entry is purged by a later factory call, once the queue has delivered it.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (revokt.contexts.size() != 0) {
+            if (System.nanoTime() > deadline) fail("the collected context's entry was never purged")
+            revokt.trustManager(d)
+        }
         assertNotNull(revokt.sslContext(d))
-        assertTrue(revokt.contexts.size() >= 1)
+        assertEquals(1, revokt.contexts.size())
         revokt.close()
         assertEquals(0, revokt.contexts.size(), "close() drops every context")
         assertNotSame(revokt.sslContext(d), revokt.sslContext(d), "created after close(): not memoised")

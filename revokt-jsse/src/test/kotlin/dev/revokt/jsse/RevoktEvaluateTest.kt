@@ -6,7 +6,6 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
-import dev.revokt.EvaluationRequest
 import dev.revokt.Outcome
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
@@ -40,7 +39,7 @@ import kotlin.test.assertTrue
  * `Revokt.evaluate(chain, host, delegate)` (spec §4; §5.1 flow steps 1 to 3b): step 1 always runs as the delegate's
  * 2-arg call with authType `UNKNOWN`, and a reject there propagates unchanged with no verdict; then the registry
  * instance for the delegate evaluates as a handshake does (counted, emitted, shadowed), never waiting, and the verdict
- * is returned, never thrown. `Evaluator.evaluate` counts and emits nothing.
+ * is returned, never thrown. That `Evaluator.evaluate` counts and emits nothing beside it is `RevoktStatusTest`'s row.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class RevoktEvaluateTest {
@@ -162,25 +161,6 @@ class RevoktEvaluateTest {
         assertEquals("1 live trust managers; close clients or reuse delegates", e.message)
         assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, first), "the same delegate: the same instance")
         assertEquals(2, revokt.status().evaluations)
-    }
-
-    @Test
-    fun `Evaluator evaluate counts and emits nothing, while Revokt evaluate counts and emits`() {
-        val revokt = rejectingRevokt()
-        val events = LinkedBlockingQueue<RevoktEvent>()
-        revokt.addListener(collecting(events)) { it.run() }
-        val before = revokt.status()
-        revokt.evaluator.evaluate(
-            EvaluationRequest
-                .Builder()
-                .presented(chain.map { it.encoded })
-                .build(),
-        )
-        assertEquals(before, revokt.status())
-        assertTrue(events.isEmpty())
-        revokt.evaluate(chain)
-        assertEquals(before.evaluations + 1, revokt.status().evaluations)
-        assertNotNull(events.poll(10, TimeUnit.SECONDS))
     }
 
     @Test

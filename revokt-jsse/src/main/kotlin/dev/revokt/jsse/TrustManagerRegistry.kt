@@ -65,15 +65,14 @@ internal class TrustManagerRegistry(
         entries.firstNotNullOfOrNull { ref -> ref.get()?.takeIf { it.platformDelegate === delegate } }
 
     /**
-     * The cap (spec §5.1 `MAX_TRUST_MANAGERS`), before a new instance is created: when the live referents reach [max],
-     * every entry whose reference has cleared is evicted, delivered by the queue or not, and only when the live ones
-     * still reach it does this throw [IllegalStateException].
+     * The cap (spec §5.1 `MAX_TRUST_MANAGERS`), before a new instance is created, once [purge] ran: when the entries
+     * reach [max], every entry whose reference has cleared is evicted, whether or not the queue has delivered it, and
+     * only when the live ones still reach it does this throw [IllegalStateException].
      */
     fun checkCap() {
-        if (entries.count { it.get() != null } < max) return
+        if (entries.size < max) return
         if (entries.removeIf { it.get() == null }) publish()
-        val live = entries.count { it.get() != null }
-        check(live < max) { "$live live trust managers; close clients or reuse delegates" }
+        check(entries.size < max) { "${entries.size} live trust managers; close clients or reuse delegates" }
     }
 
     /** Registers [manager], once its creation succeeded: against the cap and the queue. */
@@ -97,8 +96,8 @@ internal class TrustManagerRegistry(
 }
 
 /**
- * The `sslContext(delegate, keyManagers)` memo (spec trust-managers.md): bucketed on identity hashes and matched by
- * identity, `null` and an empty key-manager array being distinct keys. Each context is held through a [WeakReference],
+ * The `sslContext(delegate, keyManagers)` memo (spec trust-managers.md): bucketed on the delegate's identity hash and
+ * matched by identity, the delegate and each key manager, `null` and an empty key-manager array being distinct keys. Each context is held through a [WeakReference],
  * so the client's own reference keeps a context, and the trust manager it holds, live. Every call is made under the
  * factory lock.
  */
@@ -129,7 +128,7 @@ internal class SslContextMemo {
         delegate: X509TrustManager,
         keyManagers: Array<KeyManager>?,
     ): SSLContext? =
-        buckets[hash(delegate, keyManagers)]
+        buckets[hash(delegate)]
             ?.firstOrNull { it.delegate === delegate && sameKeyManagers(keyManagers, it.keyManagers) }
             ?.context
             ?.get()
@@ -141,7 +140,7 @@ internal class SslContextMemo {
         context: SSLContext,
     ) {
         buckets
-            .getOrPut(hash(delegate, keyManagers)) { ArrayList(1) }
+            .getOrPut(hash(delegate)) { ArrayList(1) }
             .add(Entry(delegate, keyManagers?.copyOf(), WeakReference(context, queue)))
     }
 
@@ -154,16 +153,8 @@ internal class SslContextMemo {
     /** The entries held, cleared ones not yet purged included: what a test reads. */
     fun size(): Int = buckets.values.sumOf { it.size }
 
-    private fun hash(
-        delegate: X509TrustManager,
-        keyManagers: Array<KeyManager>?,
-    ): Int {
-        var h = System.identityHashCode(delegate)
-        // -1 for null, so null and an empty array land in different buckets as a rule (they never match anyway).
-        h = h * HASH_PRIME + (keyManagers?.size ?: -1)
-        keyManagers?.forEach { h = h * HASH_PRIME + System.identityHashCode(it) }
-        return h
-    }
+    /** The bucket: the delegate's identity hash. The match, not the bucket, tells key-manager arrays apart. */
+    private fun hash(delegate: X509TrustManager): Int = System.identityHashCode(delegate)
 
     private fun sameKeyManagers(
         a: Array<KeyManager>?,
@@ -171,9 +162,5 @@ internal class SslContextMemo {
     ): Boolean {
         if (a == null || b == null) return a == null && b == null
         return a.size == b.size && a.indices.all { a[it] === b[it] }
-    }
-
-    private companion object {
-        const val HASH_PRIME = 31
     }
 }
