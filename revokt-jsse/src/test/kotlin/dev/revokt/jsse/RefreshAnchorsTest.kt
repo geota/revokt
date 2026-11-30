@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 @file:OptIn(RevoktInternalApi::class)
+@file:Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
 
 package dev.revokt.jsse
 
@@ -227,7 +228,7 @@ class RefreshAnchorsTest {
         revokt.close()
         assertNull(tm.status())
         val e = assertFailsWith<IllegalStateException> { tm.refreshAnchors() }
-        assertTrue("closed" in e.message.orEmpty(), e.message)
+        assertEquals("closed: refreshAnchors() after close() (spec §5.1)", e.message, "refresh is disabled")
     }
 
     @Test

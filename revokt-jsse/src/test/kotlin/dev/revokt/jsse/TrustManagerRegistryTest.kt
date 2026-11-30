@@ -218,6 +218,7 @@ class TrustManagerRegistryTest {
     }
 
     /** A trust manager over [delegate] with a rebuild requested; only the returned reference reaches the instance. */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private fun droppedWithRefresh(
         revokt: Revokt,
         delegate: X509TrustManager,

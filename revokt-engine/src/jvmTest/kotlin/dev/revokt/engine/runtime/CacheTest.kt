@@ -856,6 +856,7 @@ class CacheTest {
     }
 
     /** An [AnchorRefresh] launcher that records each rebuild it is asked to start and runs none. */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private class Launches : AnchorRefresh.Launcher {
         val futures = ArrayList<CompletableFuture<Void>>()
 

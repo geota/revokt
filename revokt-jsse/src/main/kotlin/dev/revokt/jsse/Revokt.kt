@@ -128,6 +128,7 @@ public class Revokt private constructor(
      * The `refreshAnchors()` rebuilds queued or running on the loader ([launchRefresh]), so [close] fails the ones the
      * loader's stop dropped. Each holds no trust manager: a queued rebuild never keeps one live.
      */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private val refreshes: MutableSet<CompletableFuture<Void>> = ConcurrentHashMap.newKeySet()
 
     @Volatile
@@ -606,6 +607,7 @@ public class Revokt private constructor(
      * interval the last one ([AnchorRefresh][dev.revokt.engine.runtime.AnchorRefresh]), as a future completed on the I/O
      * executor. Throws [IllegalStateException] in `CREATED` and `CLOSED`.
      */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal fun refreshAnchors(manager: RevoktTrustManager): CompletableFuture<Void> {
         when (lifecycle) {
             RevoktLifecycle.CREATED -> error("refreshAnchors() before start() (spec §4)")
@@ -620,6 +622,7 @@ public class Revokt private constructor(
      * through [manager], a [WeakReference] (trust-managers.md), so neither the task nor [future] keeps it live. Throws
      * [IllegalStateException] when no loader takes it: before `start()` or once [close] stopped it.
      */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal fun launchRefresh(
         manager: WeakReference<RevoktTrustManager>,
         future: CompletableFuture<Void>,
@@ -643,6 +646,7 @@ public class Revokt private constructor(
      * snapshot, is logged at `WARN` and counted on the instance's status; after [close] nothing is published. The
      * [sslContext] memo's queue is drained first, as on every loader task.
      */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private fun refreshTask(
         manager: WeakReference<RevoktTrustManager>,
         future: CompletableFuture<Void>,
