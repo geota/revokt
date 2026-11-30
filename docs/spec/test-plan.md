@@ -183,7 +183,7 @@ tests; **live checks** are informational.
   other channel, with a `generationVersion` too new, truncated, or with one byte flipped inside `records` that still
   parses → no generation, counted once; a generation file over the configured `maxJsonBytes` + 64 KiB at the write →
   `FAILED` with `STORE_FAILED`, nothing written; a first store read of the start task that throws, then one that reads →
-  the stored generation loads and polling resumes; a restart under a persisted backoff after a newer seed installed →
+  the stored generation loads and polling resumes; a restart under a persisted backoff, with no successful sync within `POLL_INTERVAL`, after a newer seed installed →
   the first sync is `SKIPPED` with `BACKOFF` and opens the seed's `STALE` gate; a `current` with an unknown or a duplicate member, or with a hex digit flipped in `live` or `previous` → malformed, or
   naming an absent key, so nothing under `generations/` or `blobs/` is deleted: a fresh loader's heal flip beside a
   malformed one prunes nothing, while the next install over the healed pointer prunes; a pointed generation whose file
@@ -553,6 +553,94 @@ tests; **live checks** are informational.
   - `RevoktSettersTest`: a flip to `ENFORCE` while `pending` is accepted; a policy change that empties
     `requiredDatasets` makes `ready` true and completes `awaitReady()`; the next event's `policyEpoch` advances after a
     setter call; either setter in `CREATED` and in `CLOSED` succeeds.
+  - `SyncGateTest` (§5.1 "The due-time gate", §6.5 `datasetLastSuccessAtMillis`; a fake clock, a fixed random source
+    and `JvmStorage`): `INSTALLED` and `UNCHANGED` write `datasetLastSuccessAtMillis` at the sync's clock read, in the
+    write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` (`BACKOFF`, `ROLLBACK_REFUSED`) and `FAILED` leave it; a
+    restart within `POLL_INTERVAL` of a successful sync → the start task runs no sync, nothing fetched or written,
+    `pending` cleared, `lastSync == null` and `nextSyncAtMillis` the stored success + `POLL_INTERVAL` + the jitter; a
+    restart `POLL_INTERVAL` after it → the first sync runs; a stored success after now (the clock set back) → the sync
+    runs; `updater.json` absent, malformed, or its read throwing → the sync runs; on `inMemory()` every start's first
+    sync runs; within the interval under a persisted `backoffUntilMillis` → no `SKIPPED` result and nothing written (the
+    gate is read before the backoff); an explicit `sync()` within the interval → fetches, and when it fails the
+    scheduled retry 15 min later is skipped, nothing fetched or written, and rescheduled at the success +
+    `POLL_INTERVAL` + the jitter; an explicit `sync()` while a scheduled sync that is not due is queued → that sync
+    runs, one fetch, and its `SyncResult` is returned; `syncIfDue()` within the interval → completes with `null`, no
+    fetch, no `updater.json` write, `lastSync` unchanged; after it → the sync's `SyncResult`; while an explicit sync
+    runs → that sync's `SyncResult`; in `CREATED` and after `close()` → `IllegalStateException`.
+- **0.3 Android, OkHttp and Ktor rows** (0.3 gates; each group is one test class, its tier in brackets: JVM,
+  Robolectric, or the emulator matrix on API 26, 31, 34 and 36; CONTRIBUTING §6 puts every trust-manager, parser,
+  Conscrypt and StrictMode assertion on the emulator):
+  - `RevoktOkHttpTest` [JVM; `MockWebServer`, `okhttp-tls` `HeldCertificate`] (§4 OkHttp lines, §5.1 "HTTP/2
+    coalescing"): a revoked leaf under `ENFORCE` fails the call with `RevoktCertificateException` in the cause chain;
+    under `OBSERVE` the call succeeds with one event; a later `sslSocketFactory(...)` replaces revokt (`evaluations`
+    stays 0) and `revoktTrustManager()` is null; two clients over the default delegate count once; an HTTP/2 request
+    to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
+    `host` the first host's).
+  - `KtorHttpFetcherTest` [JVM; Ktor's `MockEngine` and a real engine] (§4 `http`): the (g) fetcher rows on this
+    fetcher: a 401 or 407 → `FAILED` with `httpStatus` set; a Remote Settings 3xx → `FAILED`; a gzip body inflating
+    past its cap → `FAILED` before the cap is exceeded.
+  - `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorCioTest`, `RevoktKtorAndroidTest` [JVM; one class per
+    adapter module, each running these rows] (§5.4): a revoked leaf fails a request under `ENFORCE`; a null delegate →
+    `revokt.trustManager`, `trustManagerCount` unchanged; an explicit delegate → one further instance; a TLS
+    configuration set in an earlier `engine { }` block is replaced, and one set in a later block replaces revokt's
+    (`evaluations` stays 0); the overload the engine reaches is the socket overload for OkHttp and Android, the
+    `SSLEngine` overload for Java and the 2-arg overload for CIO.
+  - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`
+    and leaves the engine config unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
+    `IllegalArgumentException` naming `CIO_ON_ANDROID`, and over an OkHttp-engine client → builds; on the JVM both
+    the adapter and `build()` succeed.
+  - `AndroidPlatformTrustTest` [Robolectric] (§4 `platformTrust`, R and V codes, §5.2): `platformTrust` is
+    auto-detected as `AndroidPlatformTrust`, with `requiresExtendedDelegate()` false and the default
+    `canonicalSubject`; a `JvmPlatformTrust` → R `PLATFORM_TRUST_MISMATCH`; no `storage` → R `STORAGE_UNSET`; `STRICT`
+    with no `NO_ISSUER` exemption → V `STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION` as a `WARNING`, and none with one.
+  - `AndroidStorageTest` [Robolectric] (§3 `AndroidStorage`, §6.5): `noBackup` and `deviceProtected` open their
+    directories; a higher `store.version` → rebuilt from the seed with `STORE_NEWER_LAYOUT` ((e)).
+  - `AndroidHttpDefaultTest` [Robolectric] (§4 `http`, `logger`): the default `http` is `OkHttpFetcher` with
+    `revokt-okhttp` on the classpath and `AndroidHttpFetcher` without it; the default logger is
+    `RevoktAndroid.logger()`.
+  - `AcceptanceMemoTest` [JVM; a fake `X509TrustManagerExtensions` delegate] (§5.1 flow steps 1 and 2, §5.2): the
+    trust-manager invariants' 3-arg rows (at most two platform validations per 3-arg call, the second only the
+    null-host retry; no retry for a chain and host no socket or engine overload accepted); a memo hit takes the retry
+    after a throw; the memo is written in `CREATED`, in `CLOSED` and under `OFF`, and never by a 3-arg call or
+    `Revokt.evaluate`; an `authType` of `"x"` reaches the delegate unvalidated.
+  - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; a second
+    `onStart` within `POLL_INTERVAL` of that successful sync fetches nothing; a `CREATED` instance is started first; a
+    provider or a `start()` that throws is logged at `WARN` and no sync runs; without AndroidX Lifecycle on the
+    classpath nothing is registered and nothing throws; `RevoktWork.uninstall` removes the observer `install`
+    registered.
+  - `RevoktSyncWorkerTest` [Robolectric; `WorkManagerTestInitHelper`] (§3 `revokt-android-work`): `INSTALLED`,
+    `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry, a sync the gate skipped → success with nothing fetched;
+    one unique work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider →
+    failure and the work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry,
+    except `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the
+    work and removes the provider; on an instance running on the in-memory fallback the worker's sync installs in
+    memory.
+  - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
+    with and without a `<domain-config>`; the CT-gap path; a host whose `<domain-config>` declares its own
+    `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most
+    one event per connection and verdict-cache TTL window); `isSameTrustConfiguration` through
+    `X509TrustManagerExtensions`, and `true` over a plain delegate; the 2-arg overload throws its flow step 1 with a
+    `<domain-config>`; the 5-arg `checkServerTrusted` recorded per image as present and public or not, and never
+    called.
+  - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under
+    `StrictMode.detectDiskReads().penaltyDeath()` on a cold process, after a trust-store change and with a Conscrypt
+    `TrustManagerImpl` over `AndroidCAStore` as delegate; (h)'s custom-delegate rows.
+  - `AndroidFetcherDeviceTest` [emulator] ((g)): on `AndroidHttpFetcher`, a 401 or 407 → `FAILED` with `httpStatus`
+    set, and a certificate lacking the host's SAN → `FAILED`.
+  - `AndroidFuturesApi26Test` [emulator, API 26] ((h)): `close()` with a pending `readyFuture()`, a pending
+    `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`.
+  - `CertificateFactoryReplayTest` [emulator] (§9.2): the corpus replay against the platform `CertificateFactory`,
+    disagreements recorded per image in the oracle's format; the issuer store read back from the device; the default
+    file system lists the `unix` attribute view.
+  - `MinifiedConsumerTest` [emulator; a minified release build with the shipped consumer rules] (§3, §5.2 "Consumer
+    R8 rules"): each kept member (`AndroidPlatformTrust`, `RevoktTrustManager`'s two extension methods,
+    `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor, `RevoktAndroid.logger()`, the lifecycle
+    observer) resolves by
+    reflection, and one handshake runs through revokt.
+  - `consumers/android-consumer` [its own build, AGP 8.5.2, minSdk 26] (§11): dexes the published artifacts with lint
+    `NewApi` fatal.
+  - `AwaitDataBenchmark` [a physical ARM device at API 26, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
+    measured including the `start()` anchor build.
 
 ### 9.1 Fuzzing requirement
 

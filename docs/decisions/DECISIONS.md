@@ -872,3 +872,41 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   direct executor runs listener code on the handshake thread. Neither reference has a bounded event ring or consumer
   callbacks to compare: upki has no event stream (B33), and how Firefox's telemetry drops events was not checked
   (#355 entry).
+- 2026-11-29 (maintainer, #373, D12): **the 5-arg `checkServerTrusted` is probed and recorded only (B42).** AOSP's
+  `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg `checkServerTrusted(chain, ocspData, tlsSctData,
+  authType, host)`. In 0.3 the emulator matrix records, per image, whether it is public (`AndroidTrustManagerDeviceTest`,
+  spec `android.md`), and revokt does not call it: it would close the §5.2 CT gap only with the TLS SCT bytes, which app
+  code cannot read from a platform Conscrypt session. There is no behaviour change until M3's CT layer. Neither
+  reference has a counterpart, since neither calls Android's platform trust manager: upki's check is a rustls
+  `ServerCertVerifier` over webpki, and Firefox, GeckoView on Android included, verifies with NSS's mozilla::pkix.
+- 2026-11-30 (maintainer, #373, D10): **the Ktor binding is one extension per engine config, and CIO is refused on
+  Android at wiring (B43).** `HttpClientConfig<XConfig>.revokt(revokt, delegate = null)` for the OkHttp, Java, CIO and
+  Android engines (spec `ktor.md`), mirroring §4's `OkHttpClient.Builder.revokt`; there is no Ktor plugin, since a
+  client plugin cannot reach the engine's TLS configuration. On Android the CIO adapter throws `IllegalStateException`,
+  and `revokt-ktor-core`'s fetcher over a CIO engine fails `build()` with the new R code `CIO_ON_ANDROID`, because CIO
+  calls the 2-arg `checkServerTrusted`, which `RootTrustManager` throws on with any `<domain-config>`, never runs CT,
+  and negotiates TLS 1.2 only. The code is listed in §4's R bullets and joins `DiagnosticCode` when its producer is
+  built, as `PLATFORM_TRUST_MISMATCH` and `STORAGE_UNSET` will; `validate()` returns no R code, so its order is
+  unchanged. Neither reference has a Ktor binding: upki plugs in as the client's verifier (`rustls-upki`'s
+  `ServerCertVerifier`), the closest shape to a per-engine extension, and Firefox fetches through its own network
+  stack.
+- 2026-11-30 (maintainer, #373, D11): **one due-time gate for every automatic sync trigger (B44).** The in-process
+  schedule, the start task's first sync, the WorkManager worker and the foreground lifecycle observer each skip when
+  the last successful sync is younger than `POLL_INTERVAL` (6 h); an explicit `sync()` always runs (spec §5.1 "The
+  due-time gate"). The 0.3 plan had kept both schedulers ("overlap with the worker is harmless"); since production
+  answers `If-None-Match` with a 200 and no `ETag` (#319), every extra poll was a real changeset fetch. Firefox polls on
+  one 24 h timer (`services.settings.poll_interval`) plus Push broadcasts, never two schedulers (#147), and upki leaves
+  scheduling to its packager; the gate keeps revokt at one poll per interval however many triggers an app wires.
+  Readings taken by the builder in specifying it:
+  - **Where the success is stored.** A new dataset-level `updater.json` member, `datasetLastSuccessAtMillis`, written
+    with `datasetLastAttemptAtMillis` by every `INSTALLED` or `UNCHANGED` sync (§6.5). No stored value fitted:
+    `lastVerifiedAtMillis` advances only on an install, so production's polls, which end `UNCHANGED`, would never
+    close the gate, and the attempt times also move on `SKIPPED` and `FAILED`. It is internal store state, on no
+    public type. An absent or unreadable value, and a time after `now`, leave a trigger due.
+  - **What a skipped trigger returns.** Nothing observable: no fetch, no `updater.json` write, no `SyncResult`, and
+    `lastSync` unchanged. The schedule waits until the success + `POLL_INTERVAL` + the jitter, the start task clears
+    `pending` without a sync, and the worker and the observer call the internal `Revokt.syncIfDue()`
+    (`@RevoktInternalApi`), which completes with `null`; the worker maps that to `Result.success()`. No `SyncOutcome`
+    or `SyncFailure` is added.
+  - **Joining.** An explicit call that joins a queued automatic sync lifts the gate for it, so the caller always gets
+    a sync that ran.
