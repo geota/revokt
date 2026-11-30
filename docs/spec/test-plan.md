@@ -244,7 +244,10 @@ tests; **live checks** are informational.
   watermark at the seed's `<ts>`, no store failure counted; during the reset the old generation stays published and
   served, and a handshake is never `NO_DATA`; no local source yielding a generation → the empty snapshot published,
   then `engine.clear()`; a delete that throws → nothing re-run, the live generation kept, one store failure, the call
-  failed, and the first sync still queued; the first sync runs with no `sync()` call although a success was just
+  failed, and the first sync still queued and due; a delete that throws at a generation file → the pointer already
+  gone; a re-run whose seed write throws, one `close()` interrupts and one that throws a fatal error → nothing swapped,
+  the engine never cleared, the call failed (the fatal error itself); a reset over a stored synced generation → a
+  handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
   recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
   `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's

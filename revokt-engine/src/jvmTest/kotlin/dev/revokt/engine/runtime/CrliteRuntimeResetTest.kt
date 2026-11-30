@@ -35,6 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -233,6 +234,85 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         // updater.json, deleted last, is still there with the success, yet the first sync is due: it heals the store.
         assertNotNull(updater(now + minute).datasetLastSuccessAtMillis)
         assertNull(runtime.skipUntilMillis(now + 2 * minute))
+    }
+
+    @Test
+    fun `a delete that throws at a generation file leaves the pointer already deleted`() {
+        val runtime = started(seedSource().source)
+        storage.failDelete = { name -> if ("/generations/" in name) IOException("the disk refused") else null }
+        assertNotNull(runtime.reset { now + minute }.failure)
+        assertIs<StoreRead.Absent>(store.pointer(), "the pointer goes before any generation file")
+        assertTrue(store.generationNames().isNotEmpty())
+        assertEquals(syncedId, runtime.crlite().generationId)
+    }
+
+    /** [runtime]'s published generation, epoch and engine as before a reset that must keep them, after it. */
+    private fun assertKept(
+        runtime: CrliteRuntime,
+        engine: Clearing,
+        epoch: Long,
+    ) {
+        assertEquals(syncedId, runtime.crlite().generationId)
+        assertEquals(epoch, runtime.epoch())
+        assertEquals(syncedId, engine.inner.live)
+        assertEquals(emptyList<DatasetGeneration?>(), engine.clears)
+        assertTrue(Rule.NO_DATA !in evaluate(runtime).rules)
+        assertFalse(runtime.storeReadUnresolved, "the live generation is loaded: a sync applies the floor beside it")
+        assertNull(runtime.skipUntilMillis(now + 2 * minute), "the first sync is due, to heal the store")
+    }
+
+    @Test
+    fun `a re-run whose seed write throws swaps nothing - the live generation kept, the call failed with the cause`() {
+        val engine = Clearing()
+        val runtime = started(seedSource().source, engine)
+        val before = runtime.epoch()
+        storage.failWrite = { name -> if ("/blobs/" in name) IOException("disk full") else null }
+        val end = runtime.reset { now + minute }
+        assertIs<IOException>(assertIs<IllegalStateException>(end.failure).cause)
+        assertNull(end.fatal)
+        assertKept(runtime, engine, before)
+    }
+
+    @Test
+    fun `a re-run that close() interrupts swaps nothing - the engine is never cleared under in-flight handshakes`() {
+        val bytes = Seed().bytes()
+        var interrupt = false
+        val engine = Clearing()
+        // close()'s interrupt lands during the re-run's seed step, which then opens no archive.
+        val seed =
+            SeedSource.of {
+                if (interrupt) Thread.currentThread().interrupt()
+                bytes.inputStream().takeUnless { interrupt }
+            }
+        val runtime = started(seed, engine)
+        val before = runtime.epoch()
+        interrupt = true
+        val end =
+            try {
+                runtime.reset { now + minute }
+            } finally {
+                assertTrue(Thread.interrupted(), "the interrupt is kept for the loader's stop")
+            }
+        assertIs<IllegalStateException>(end.failure)
+        assertNull(end.fatal)
+        assertKept(runtime, engine, before)
+    }
+
+    @Test
+    fun `a fatal error in the re-run fails the call with it and swaps nothing`() {
+        var bytes: ByteArray? = Seed().bytes()
+        val engine = Clearing()
+        val runtime = started(SeedSource.of { bytes?.inputStream() }, engine)
+        val before = runtime.epoch()
+        // With no seed to open, the re-run's chain reads the pointer, which throws a fatal error.
+        bytes = null
+        val oom = OutOfMemoryError("test")
+        storage.failRead = { name -> if (name == pointerKey) oom else null }
+        val end = runtime.reset { now + minute }
+        storage.failRead = { null }
+        assertSame(oom, end.failure)
+        assertSame(oom, end.fatal)
+        assertKept(runtime, engine, before)
     }
 
     @Test

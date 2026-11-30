@@ -54,6 +54,23 @@ internal fun deleteForReset(
     }
 
 /**
+ * `resetState()`'s end when its re-run yielded nothing and did not resolve: logged at `WARN` with [cause], and the call
+ * failed with [fatal], else with an `IllegalStateException` over [cause]; the live generation is kept.
+ */
+internal fun reloadFailed(
+    logger: RevoktLogger,
+    cause: Throwable?,
+    fatal: Throwable?,
+): ResetEnd {
+    logger.safeLog(LogLevel.WARN, "resetState(): the reload did not resolve; the live generation is kept", cause)
+    val failure = IllegalStateException("resetState() could not reload the store (the cause is logged)", cause)
+    return ResetEnd(fatal ?: failure, fatal)
+}
+
+/** Whether this snapshot holds a generation for any dataset: what `resetState()`'s re-run yielded. */
+internal fun GenerationSnapshot.yieldsGeneration(): Boolean = datasets.values.any { it.generationId != null }
+
+/**
  * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: each dataset [reloaded] holds a
  * generation for is published in one write, `generationEpoch++`; when it holds none, [clear] publishes the empty
  * snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old snapshot still

@@ -675,33 +675,45 @@ public class CrliteRuntime internal constructor(
      *    watermark at its `<ts>` and no `previous`, and the generation the engine serves now, whose files are gone, is
      *    neither kept nor counted. Meanwhile the published snapshot and the engine's generation stay live, so a handshake
      *    is never `NO_DATA` while they exist; the engine swaps at `activate`, as any install's does.
-     * 3. What the re-run left is published ([swapIn]): a generation with `generationEpoch++`; none (no seed, or one that
-     *    does not install) the empty snapshot, `generationEpoch++`, and only then the engine cleared.
+     * 3. What the re-run left is published ([swapIn]): a generation with `generationEpoch++`; when it resolved with none
+     *    (no seed, or one that does not open or load), the empty snapshot, `generationEpoch++`, and only then the engine
+     *    cleared. A re-run that yielded nothing and did not resolve (a store fault, `close()`'s interrupt, a fatal error)
+     *    swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]).
      *
-     * Anchor snapshots are the binding's and are untouched. A fatal error is returned on [ResetEnd.fatal] once the swap
-     * has run, for the binding to rethrow after it completes the call; a fatal re-run leaves the store read unresolved.
+     * Anchor snapshots are the binding's and are untouched. A fatal error fails the call and is returned on
+     * [ResetEnd.fatal], for the binding to rethrow after it completes the call.
      */
     public fun reset(nowMillis: () -> Long): ResetEnd {
-        deleteForReset(active, counters, logger)?.let {
-            // The store no longer holds what is served: the first sync is due, so it heals the store.
-            gate.servedNoLive = true
-            return it
-        }
+        deleteForReset(active, counters, logger)?.let { return keptLive(it) }
         // The deleted updater.json's copy: no source is failing, and none has verified, until a sync writes one.
         updaterRecord = null
         // The re-run is the start task's own, never start()'s synchronous seed.
         seededSynchronously = false
         val reloaded = SnapshotRef(emptySnapshot(crlite, pending = false, epoch = snapshot.snapshot.generationEpoch))
-        // Only a fatal error escapes recover(): fail closed, every sync re-reads first.
+        var recovery: Recovery? = null
+        // Only a fatal error escapes recover().
         val fatal =
             guarded("resetState()'s store step threw") {
-                settle(recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded)))
+                recovery =
+                    recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded))
             }
-        if (fatal != null) settle(Recovery(unresolved = true, storeFailures = 0, servedLive = false))
+        // Resolved: no fatal error, no interrupt (close()), and the store step settled, with or without a generation.
+        val resolved = recovery?.unresolved == false && !Thread.currentThread().isInterrupted
+        val kept = !resolved && !reloaded.snapshot.yieldsGeneration()
+        if (kept) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
+        recovery?.let(::settle)
         val swapFatal = guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, ::clear) }
         reportNoData()
-        return ResetEnd(null, fatal ?: swapFatal)
+        return ResetEnd(fatal, fatal ?: swapFatal)
     }
+
+    /**
+     * A reset that swapped nothing ([reset]: a delete threw, or the re-run yielded nothing and did not resolve) ends as
+     * [end]: the published and the engine's generations stay live. That generation is loaded, so a sync applies the
+     * floor beside it: the store read is not left unresolved (a re-read would keep it under rule (b), its files gone),
+     * and the first sync is due, to heal the store.
+     */
+    private fun keptLive(end: ResetEnd): ResetEnd = end.also { settle(Recovery(false, 0, servedLive = false)) }
 
     /**
      * In the sole-seed configuration, after the start task's store step (not run when `start()` installed the seed): a
@@ -778,6 +790,7 @@ public class CrliteRuntime internal constructor(
         fun done(
             unresolved: Boolean,
             live: Boolean = false,
+            cause: Throwable? = null,
         ): Recovery {
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
@@ -787,7 +800,7 @@ public class CrliteRuntime internal constructor(
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
             // Once, from the generation the step leaves served: a later pass may replace one it served first.
             noteServedSeed(store.dataset, ref) { nowMillis }
-            return Recovery(unresolved, counted, live)
+            return Recovery(unresolved, counted, live, cause)
         }
         return try {
             val seeds =
@@ -801,7 +814,7 @@ public class CrliteRuntime internal constructor(
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {
-                        return done(loaded(load))
+                        return done(loaded(load), cause = (load as? SeedLoad.Failed)?.cause)
                     }
 
                     is SeedLoad.Absent, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
@@ -837,19 +850,9 @@ public class CrliteRuntime internal constructor(
             restoreInterrupt(t)
             if (isFatal(t)) throw t
             logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
-            done(unresolved = true)
+            done(unresolved = true, cause = t)
         }
     }
-
-    /**
-     * How [recover] ended: whether the store read stays unresolved, the store failures it counted, each once, and
-     * whether it served the pointer's `live` ([servedLive]).
-     */
-    private class Recovery(
-        val unresolved: Boolean,
-        val storeFailures: Int,
-        val servedLive: Boolean,
-    )
 
     /** Logs [run]'s result, which [state] also carries as `lastSync`: `FAILED` is the sync's own log line. */
     private fun report(run: SyncRun) {

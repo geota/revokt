@@ -15,6 +15,7 @@ import dev.revokt.JvmStorage
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
+import dev.revokt.RevocationEngine
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
@@ -22,6 +23,7 @@ import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
+import dev.revokt.SeedSource
 import dev.revokt.SyncOutcome
 import dev.revokt.Verdict
 import dev.revokt.engine.store.StorageBackend
@@ -146,13 +148,14 @@ class ResetStateTest {
         seed: ScriptedSeed = ScriptedSeed({ TestSeed.bytes }),
         fetcher: HttpFetcher = CountingFetcher(),
         root: Path = dir.resolve("store"),
-        engine: CountingEngine = CountingEngine(),
+        engine: RevocationEngine = CountingEngine(),
         storage: RevoktStorage = JvmStorage.directory(root),
+        source: SeedSource = seed.source,
     ): Revokt =
         Revokt
             .builder()
             .channel(CrliteChannel.COMPAT)
-            .seed(seed.source)
+            .seed(source)
             .remoteSettings(TestSeed.remoteSettings)
             .http(fetcher)
             .enforcement(Enforcement.OBSERVE)
@@ -338,6 +341,60 @@ class ResetStateTest {
         assertTrue(backend.names().none { it.endsWith("/current") }, "the pointer went before the blobs")
         assertTrue(backend.names().contains("store.version"))
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the first sync is queued all the same")
+    }
+
+    /** An engine whose `clear()` calls are counted. */
+    private class ClearCounting(
+        val inner: CountingEngine = CountingEngine(),
+    ) : RevocationEngine by inner {
+        val clears = AtomicInteger()
+
+        override fun clear() {
+            clears.incrementAndGet()
+            inner.clear()
+        }
+    }
+
+    @Test
+    fun `a reset over a synced generation swaps it for the seed, and a handshake during it still sees the synced one`() {
+        val root = dir.resolve("synced")
+        // A first instance with no seed syncs the fixture's collection into the store: a generation not from the seed.
+        val first = seeded(root = root, source = SeedSource.none())
+        first.start()
+        first.readyFuture().get(30, TimeUnit.SECONDS)
+        first.close()
+        val held = HeldSeed()
+        val revokt = seeded(held.seed, root = root).started()
+        val before = revokt.crlite(revokt.evaluate(chain))
+        assertFalse(before.fromSeed, "the stored synced generation is served")
+        held.armed = true
+        val reset = revokt.resetStateAsync()
+        held.awaitEntered()
+        val during = AtomicReference<Verdict>()
+        thread(name = "reset-handshake") { during.set(revokt.evaluate(chain)) }.join(30_000)
+        held.held.countDown()
+        reset.get(30, TimeUnit.SECONDS)
+        val inFlight = revokt.crlite(assertNotNull(during.get()))
+        assertFalse(inFlight.fromSeed, "the synced generation stays published during the reset")
+        val after = revokt.crlite(revokt.evaluate(chain))
+        assertTrue(after.fromSeed, "the seed is served once the reset swapped")
+        assertTrue(listOf(before, inFlight, after).none { Rule.NO_DATA in it.rules })
+    }
+
+    @Test
+    fun `close() interrupting the re-run swaps nothing, so the engine is never cleared before close() drains`() {
+        val held = HeldSeed()
+        val engine = ClearCounting()
+        val revokt = seeded(held.seed, engine = engine).started()
+        held.armed = true
+        val reset = revokt.resetStateAsync()
+        held.awaitEntered()
+        // close() fails the call, then interrupts the loader, which is waiting in the re-run's seed open.
+        revokt.close()
+        val e = assertFailsWith<ExecutionException> { reset.get(30, TimeUnit.SECONDS) }
+        assertEquals("closed", assertIs<IllegalStateException>(e.cause).message)
+        assertEquals(0, engine.clears.get(), "the interrupted re-run did not clear the engine")
+        assertEquals(1, engine.inner.closes.get())
     }
 
     @Test
