@@ -944,6 +944,7 @@ class CacheTest {
         assertEquals(2, launches.futures.size, "the failed rebuild ended; the interval had passed")
     }
 
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     @Test
     fun `a launcher that cannot start a rebuild leaves the verdict standing and nothing in flight`() {
         val r = Manager()

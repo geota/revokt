@@ -93,6 +93,7 @@ public class RevoktTrustManager internal constructor(
      * failed rebuilds. Its launcher holds this instance through a [WeakReference] only, as the loader task it queues
      * does, so a queued or running rebuild never keeps a dropped client's instance live.
      */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     internal val refresh: AnchorRefresh =
         WeakReference(this).let { self ->
             AnchorRefresh(
