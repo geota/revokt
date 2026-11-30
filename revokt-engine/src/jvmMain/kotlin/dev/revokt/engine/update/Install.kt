@@ -130,6 +130,7 @@ internal sealed interface InstallResult {
  * sole-seed decode, spec §5.1).
  */
 @OptIn(RevoktInternalApi::class)
+@Suppress("LongParameterList") // The install's inputs, and the cancel only the sole-seed decode passes.
 internal fun install(
     generation: PendingGeneration,
     engine: RevocationEngine,

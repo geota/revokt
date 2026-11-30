@@ -322,6 +322,7 @@ public class CrliteRuntime internal constructor(
      * What `start()` does with the seed (spec §4 S bullet, §5.1): [NONE] when there is none to load, [LOADER] when the
      * loader's start task loads it, [DECODE] when `start()` verifies and installs it on its own thread ([decodeSeed]).
      */
+    @RevoktInternalApi
     public enum class SeedStep { NONE, LOADER, DECODE }
 
     /**

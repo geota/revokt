@@ -45,6 +45,7 @@ import kotlin.test.assertTrue
  * separate thread, so a `close()` that waits uninterruptibly fails its test instead of hanging the run.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+@Suppress("LargeClass") // The lifecycle's rows in one place: start, close, the STARTING racers and the drain.
 class RevoktLifecycleTest {
     private val engine = StubEngine()
     private val released = CountDownLatch(1)
@@ -496,7 +497,7 @@ class RevoktLifecycleTest {
             val (revokt, counting) =
                 heldDecode(decoding, prepare = {
                     gate.await()
-                    if (fails) throw IllegalStateException("prepare")
+                    check(!fails) { "prepare" }
                 })
             released.countDown()
             val first = Call("first-start") { revokt.start() }
