@@ -316,6 +316,18 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     }
 
     @Test
+    fun `a reset that resolves resolves a store read the start task left unresolved`() {
+        val runtime = runtime(seedSource().source)
+        storage.failRead = { name -> if (name == pointerKey) IOException("the first read") else null }
+        runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = now)) { now }
+        assertTrue(runtime.storeReadUnresolved)
+        storage.failRead = { null }
+        assertNull(runtime.reset { now + minute }.failure)
+        assertEquals(seedId, runtime.crlite().generationId)
+        assertFalse(runtime.storeReadUnresolved)
+    }
+
+    @Test
     fun `after a reset the due-time gate finds the next trigger due, although a success was just recorded`() {
         val runtime = started(seedSource().source)
         assertNotNull(runtime.skipUntilMillis(now + minute), "a success a minute ago skips an automatic trigger")
