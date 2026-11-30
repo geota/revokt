@@ -147,7 +147,11 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertEquals(listOf(name), store.generationNames().toList())
         assertEquals(Pointer(name, null), assertIs<StoreRead.Found<Pointer>>(store.pointer()).value)
         // The watermark restarts from the seed's <ts> (§10), and the deleted served file counts nothing.
-        assertEquals(ts, updater(now + minute).watermarkMillis)
+        val record = updater(now + minute)
+        assertEquals(ts, record.watermarkMillis)
+        // updater.json was deleted, not carried over: no cursor, no source entry and no success survive.
+        assertEquals(emptyMap(), record.sources)
+        assertNull(record.datasetLastSuccessAtMillis)
         assertEquals(failures, runtime.storeFailures())
         assertFalse(runtime.storeReadUnresolved)
     }
