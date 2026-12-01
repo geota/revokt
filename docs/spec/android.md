@@ -15,8 +15,12 @@ Android, OkHttp and Ktor rows").
   `PlatformTrust.canonicalSubject` defaults to `X500Principal.getName(CANONICAL)` (`AndroidPlatformTrustTest`; the
   fallback on the device, `AndroidTrustManagerDeviceTest`).
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
-  `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, authType, host')`, called at decision step 4; its last
-  element is the anchor (`AndroidTrustManagerDeviceTest`).
+  `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, "UNKNOWN", host')`, called at decision step 4; its last
+  element is the anchor (`AndroidTrustManagerDeviceTest`). The authType is `UNKNOWN`, as `Revokt.evaluate` passes: the
+  overload's own authType already reached the delegate at flow step 1, and Conscrypt only refuses an empty one. A list
+  that is empty, holds a null or does not start with the presented leaf's bytes is a failed step 4, as a throw is (the
+  null-host retry, then step 5); otherwise the path is read as `Evaluator.evaluate` reads a verified path, its
+  leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`).
 - **The CT gap** (Conscrypt): `checkCT` runs only when `host != null && isCTVerificationRequired(host)`, and the
   hostname-only call passes no TLS SCT data. Under Android 16's CT enforcement, a chain that passed flow step 1 on SCTs
   from the TLS extension can therefore throw at decision step 4; the flow then takes the null-host retry and, if that
@@ -48,17 +52,19 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   null-host retry, is both its return value and its step-4 result (`AcceptanceMemoTest`; the device leg in
   `AndroidTrustManagerDeviceTest`).
 - **Over a plain delegate**, flow step 1 is the delegate's 2-arg call, and `cleanedChain` then returns the list
-  OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns
-  (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`), its `SSLPeerUnverifiedException`
-  thrown as a `CertificateException`; it never returns the presented list unless that is the path the cleaner builds
-  (`PlainDelegateChainTest`, its differential row against OkHttp). `anchors` are those of the trust manager's anchor
+  OkHttp's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns as of OkHttp 5, with
+  its basic-constraints check (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`, 5.5.1),
+  its `SSLPeerUnverifiedException` thrown as a `CertificateException`; it never returns the presented list unless that
+  is the path the cleaner builds (`PlainDelegateChainTest`, its differential rows against OkHttp 5.5.1, and against 4.12
+  for every chain whose signers are CAs). `anchors` are those of the trust manager's anchor
   snapshot (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager has one, and
   a throw from that read is a `CertificateException` (`PlainDelegateChainTest`). The path is built in every lifecycle
   state and under every `Enforcement`, since the return value is flow step 1's (`PlainDelegateChainTest`).
 - `AndroidPlatformTrust.isSameTrustConfiguration(delegate, h1, h2)` answers
   `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)`, never a reflective lookup on the delegate,
-  and `true` over a plain delegate, which has one trust configuration (`AndroidTrustManagerDeviceTest`;
-  `PlainDelegateChainTest` for the plain delegate).
+  and `false` where `X509TrustManagerExtensions` refuses the delegate (a plain delegate), so nothing is shared across
+  hosts on a configuration revokt cannot read (`AndroidTrustManagerDeviceTest`; `PlainDelegateChainTest` for the plain
+  delegate).
 - AOSP's `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg
   `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`. It would close the CT gap only with the TLS SCT
   bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it before M3 (§11); the

@@ -22,6 +22,7 @@ import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.normalisedHost
@@ -73,6 +74,11 @@ public class Handshakes internal constructor(
      * With [refresh], the trust manager's (trust-managers.md "Caches", the walker-reason trigger): once the verdict is
      * final, counted and emitted, a walker reason of `NO_CANDIDATE` or `UNANCHORED` on the decision's detail, a cached
      * one's included, schedules an anchor-snapshot rebuild; the verdict stands.
+     *
+     * With [platform], decision step 4 (spec §5.1, Android): when host' is known, the platform's verified chain at host'
+     * (then, after a throw, at no host) is the path, `source = PLATFORM`, and the path-cache key carries host', so a
+     * `PLATFORM` result is never served for another host. Without it (the JVM) step 4 does not run and the key carries no
+     * host.
      */
     @Suppress("LongParameterList") // The handshake's one read of each input, then its trust manager's caches.
     public fun evaluate(
@@ -84,6 +90,7 @@ public class Handshakes internal constructor(
         shadowPair: PolicyPair<RevoktPolicy?> = shadow(),
         caches: TrustManagerCaches? = null,
         refresh: AnchorRefresh? = null,
+        platform: PlatformChain? = null,
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
         // Flow step 2: one read of the generation reference; the (policy, policyEpoch) pair, read once with the
@@ -93,10 +100,11 @@ public class Handshakes internal constructor(
         val shadowPolicy = shadowPair.policy
         val chainHash = certificates.chainSha256().toByteString()
         val anchorSnapshotId = anchors.snapshot.id
+        val hostPrime = normalisedHost(host)
         val key =
             VerdictKey(
                 chainHash,
-                normalisedHost(host),
+                hostPrime,
                 gen.generationEpoch,
                 anchorSnapshotId,
                 enforced.epoch,
@@ -108,9 +116,12 @@ public class Handshakes internal constructor(
             refresh?.trigger(hit.detail)
             return hit.verdict
         }
-        // Flow step 2's path key: host' only where decision step 4 would run, which it never does on the JVM. Android's
-        // step 4 (a verified chain, #379) must pass host' here, or a PLATFORM result would be served across hosts.
-        val paths = caches?.pathSlot(PathKey(chainHash, anchorSnapshotId, host = null))
+        // Flow step 2's path key: host' only where decision step 4 would run (Android, host' known), so a PLATFORM result
+        // is never served for another host; on the JVM step 4 never runs and the key carries no host.
+        val paths =
+            caches?.pathSlot(
+                PathKey(chainHash, anchorSnapshotId, host = hostPrime?.takeIf { platform != null }),
+            )
         val evaluated =
             evaluator.handshake(
                 certificates,
@@ -120,6 +131,7 @@ public class Handshakes internal constructor(
                 shadow = shadowPolicy != null,
                 snapshot = gen,
                 paths = paths,
+                platform = platform?.let(::platformPaths),
             )
         val verdict = evaluated.verdict
         // Flow step 3a: the shadow after the enforced boundary closed, then the cache put and the counters, never inside
@@ -142,6 +154,13 @@ public class Handshakes internal constructor(
         refresh?.trigger(evaluation.detail)
         return verdict
     }
+
+    /**
+     * host' of [host] (spec §5.1 flow step 2: ASCII-folded, one trailing dot stripped, empty as none), for a trust
+     * manager's 3-arg overload, which calls the platform with host' before [evaluate] runs. Apply it once, to the host as
+     * given: [evaluate] normalises the host it is handed itself.
+     */
+    public fun hostPrime(host: String?): String? = normalisedHost(host)
 
     /**
      * Whether flow step 3a caches [evaluated]'s verdict (spec §5.1, trust-managers.md "Caches"): never an
@@ -186,6 +205,24 @@ public class Handshakes internal constructor(
         }
     }
 }
+
+/**
+ * Decision step 4's platform call for one handshake (spec §5.1, `android.md` "Verified chain"): the trust manager's
+ * `platformTrust.verifiedChain(delegate, chain, host)`, or the list its 3-arg overload's flow step 1 already returned.
+ * Null when the platform has no verified chain for the delegate; a throw is a step-4 failure. `@RevoktInternalApi`: the
+ * JVM binding's plumbing.
+ */
+@RevoktInternalApi
+public fun interface PlatformChain {
+    public fun verifiedChain(host: String?): List<X509Certificate?>?
+}
+
+/**
+ * [platform] as decide calls it: each certificate's `getEncoded()`; a null, or a null encoding, is kept as a null, which
+ * step 4 counts as a failed call, and a throw from `getEncoded()` is a failed call too.
+ */
+private fun platformPaths(platform: PlatformChain): PlatformPaths =
+    PlatformPaths { host -> platform.verifiedChain(host)?.map { it?.encoded } }
 
 /**
  * One handshake's [verdict] (spec §5.1 flow step 3), the decision's [detail], which carries the counters `Verdict`

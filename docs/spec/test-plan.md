@@ -669,10 +669,12 @@ tests; **live checks** are informational.
   - `PlainDelegateChainTest` [Robolectric; `AndroidPlatformTrust` over a plain `X509TrustManager`; the test depends on
     OkHttp 4.12] (§3 `PlatformTrust`, §5.2 "Over a plain delegate"): differential: for §9.1-generated chains, with
     presented certificates reordered, duplicated or unrelated, anchors that are intermediates, and two anchors that sign
-    each other, the 3-arg return equals the list `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
-    .clean(chain, host)` returns, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there);
+    each other, the 3-arg return equals the list OkHttp 5.5.1's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
+    .clean(chain, host)` returns, and OkHttp 4.12's where no presented signer is an end entity, or both throw (a
+    `CertificateException` here, `SSLPeerUnverifiedException` there); a presented end-entity certificate that signs the
+    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it);
     `verifiedChain` over a plain delegate → null, and over an extended one (a fake declaring the 3-arg method) → its
-    list; `isSameTrustConfiguration` over a plain delegate → `true`; a `getAcceptedIssuers()` that throws at a call
+    list; `isSameTrustConfiguration` over a plain delegate → `false`; a `getAcceptedIssuers()` that throws at a call
     before the snapshot → `CertificateException`; an accepted anchor that is not self-signed → the path ends at it; a
     presented leaf and intermediate under an accepted root → the 3-arg call returns leaf, intermediate, root; presented
     out of order, or with an unrelated certificate among them → the same path, the unrelated one left out; a presented
@@ -680,7 +682,18 @@ tests; **live checks** are informational.
     accepted root, never that certificate; a leaf whose issuer chain reaches no accepted issuer →
     `CertificateException`; ten signers with no anchor → `CertificateException`; an accepted self-signed leaf → that
     leaf alone; before `start()` and under `OFF` → the same path; the result is never the presented list unless it is
-    that path.
+    that path. Append-the-pin (#431): a trusted chain plus an appended certificate whose key an OkHttp
+    `CertificatePinner` pins, over `RevoktTrustManager` and a plain delegate, through OkHttp 4.12's
+    `AndroidCertificateChainCleaner` → the pinner refuses (it accepts the presented list, the bypass); a pin on the path
+    passes. Over an extended delegate the 3-arg call returns the delegate's verified list, asked once at host' with no
+    2-arg call, and its throw propagates; the engine overload over it takes that chain at decision step 4
+    (`source = PLATFORM`), a plain delegate's walks (`RECONSTRUCTED`).
+  - `StepFourTest` [JVM; a fake platform call] (§5.1 decision step 4, flow step 2's `pathKey`): the platform's chain at
+    host' is the path, `PLATFORM`, keyed by its second certificate (a one-certificate chain by the leaf), with no walk;
+    a throw takes the null-host retry; a retry that throws too, or a null (no retry), walks; a chain that is empty,
+    holds a null or does not start with the presented leaf counts as a throw; an unparseable second certificate gives
+    no key, `ENGINE_ERROR`; no host or no platform call → no step 4; with step 4 the path-cache key carries host', so a
+    second host misses and asks the platform again, and without it a second host hits.
   - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; the gate's skip:
     a second `onStart` within `POLL_INTERVAL` − 1 h of that successful sync fetches nothing, writes nothing and leaves
     `lastSync` unchanged; an `onStart` during the start task, with no success within the interval → its sync queues
@@ -700,7 +713,7 @@ tests; **live checks** are informational.
     `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most one
     event per connection and verdict-cache TTL window); an OkHttp `CertificatePinner` over a plain delegate pins against
     the path §5.2 builds, so a pin matching only an extra presented certificate fails the call;
-    `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `true` over a plain delegate; the 2-arg
+    `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `false` over a plain delegate; the 2-arg
     overload throws its flow step 1 with a `<domain-config>`; the 5-arg `checkServerTrusted` recorded per image as
     present and public or not, and never called.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under

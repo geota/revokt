@@ -86,11 +86,17 @@ internal class RevoktConfig(
     val random = builder.random
 
     /**
-     * The platform trust (spec §3, §5.3): `JvmPlatformTrust()`, with no builder member in 0.2 (the §4 `platformTrust`
-     * member is [0.3]). Its default delegate is captured here, at `build()` (§4), before the engine is registered.
+     * The platform trust (spec §3, §4, §5.2, §5.3): the builder's, else the auto-detected one. Its default delegate is
+     * captured here, at `build()` (§4), before the engine is registered.
      */
     val platformTrust: PlatformTrust = builder.platformTrust
     val defaultDelegate: X509TrustManager = platformTrust.defaultDelegate()
+
+    /**
+     * Whether this is an Android runtime (spec §4 R `PLATFORM_TRUST_MISMATCH`), where `build()` has already required
+     * `AndroidPlatformTrust`: decision step 4 runs there (§5.1), and the path-cache key carries host'.
+     */
+    val androidRuntime: Boolean = AndroidRuntime.isAndroid
 
     /** Decision step 6's PKIX builder: `platformTrust.pathBuilder()`, or null with `pkixFallback(false)`, never called. */
     val pathBuilder: PathBuilderFallback? = if (pkixFallback) platformTrust.pathBuilder() else null
@@ -148,6 +154,7 @@ private fun requireBuildable(builder: Revokt.Builder) {
             "SeedSource.bundled() included) and no channel is: set channel(CrliteChannel.COMPAT) or DEFAULT, or " +
             "configure seed(SeedSource.none()) and no remote settings (spec §4)"
     }
+    requirePlatformTrust(builder)
     builder.remoteSettings?.let { source ->
         requireSourceUrl("remoteSettings.baseUrl", source.baseUrl)
         source.attachmentBaseUrl?.let { requireSourceUrl("remoteSettings.attachmentBaseUrl", it) }
@@ -166,6 +173,26 @@ private fun requireBuildable(builder: Revokt.Builder) {
     fallbackRefusal(builder.pkixFallback, builder.policy)?.let { throw IllegalArgumentException(it) }
     // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.
     (builder.http as? CheckedHttpFetcher)?.requireBuildable()
+}
+
+/**
+ * The R checks on the platform trust (spec §4): on an Android runtime any `platformTrust` but `AndroidPlatformTrust` is
+ * `PLATFORM_TRUST_MISMATCH`, and `AndroidPlatformTrust` with no explicit `storage` is `STORAGE_UNSET`, an explicit
+ * `inMemory()` included in "explicit" (the default in-memory store would silently age the seed, §3).
+ */
+private fun requirePlatformTrust(builder: Revokt.Builder) {
+    val trust = builder.platformTrust
+    val android = AndroidRuntime.isAndroidPlatformTrust(trust)
+    require(android || !AndroidRuntime.isAndroid) {
+        "${DiagnosticCode.PLATFORM_TRUST_MISMATCH}: this is an Android runtime and platformTrust is " +
+            "${trust.javaClass.name}: use AndroidPlatformTrust() from revokt-android, the default when " +
+            "revokt-android is on the class path (spec §4)"
+    }
+    require(!android || builder.storage != null) {
+        "${DiagnosticCode.STORAGE_UNSET}: AndroidPlatformTrust with no storage: set storage = " +
+            "AndroidStorage.noBackup(context, name) or deviceProtected(context, name), or RevoktStorage.inMemory() " +
+            "explicitly (spec §3, §4)"
+    }
 }
 
 /**

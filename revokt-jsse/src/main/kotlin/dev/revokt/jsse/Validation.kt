@@ -42,6 +42,7 @@ internal fun validateConfiguration(
         formatUnsupported(config, enforcement) +
         noFetchingSource(config, policy) +
         noDataAtFlip(policy, enforcement, started) +
+        strictOnAndroid(config, policy) +
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 
@@ -58,6 +59,7 @@ internal fun validateShadow(
     noDataRejectsWithoutLocalData(config, policy, Enforcement.OBSERVE) +
         noRequiredDatasets(config, policy) +
         noFetchingSource(config, policy) +
+        strictOnAndroid(config, policy) +
         validatePolicy(policy, Enforcement.OBSERVE)
 
 private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> =
@@ -122,6 +124,35 @@ private fun noDataAtFlip(
             )
         }
 }
+
+/**
+ * `STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION` (spec §4, §5.2): on `AndroidPlatformTrust`, a policy that rejects
+ * `NO_ISSUER` with no exemption registered on it, a `WARNING` under every enforcement. A chain the walker cannot complete
+ * there (an omitted intermediate the platform completes, a cross-certificate it caches) is `NO_ISSUER(PLATFORM_ONLY)`
+ * until M2's preload, and that policy rejects it.
+ */
+private fun strictOnAndroid(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> =
+    if (
+        AndroidRuntime.isAndroidPlatformTrust(config.platformTrust) &&
+        policy.outcome(Rule.NO_ISSUER) == Outcome.REJECT &&
+        policy.exemption(Rule.NO_ISSUER) == null
+    ) {
+        listOf(
+            diagnostic(
+                DiagnosticCode.STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION,
+                Severity.WARNING,
+                null,
+                "NO_ISSUER rejects on AndroidPlatformTrust with no NO_ISSUER exemption: a chain whose intermediate " +
+                    "the platform completes and revokt cannot (spec §5.2) is NO_ISSUER(PLATFORM_ONLY) and is " +
+                    "rejected; exempt NO_ISSUER for the hosts that need it (hostSuffixIn(…) and platformOnly(), §8)",
+            ),
+        )
+    } else {
+        emptyList()
+    }
 
 /** Whether this warning is the start task's finding that [dataset]'s local source is unreadable. */
 private fun RevoktWarning.unreadableSourceOf(dataset: Dataset): Boolean =

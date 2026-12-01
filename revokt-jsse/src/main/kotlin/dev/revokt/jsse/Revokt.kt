@@ -1851,8 +1851,21 @@ public class Revokt private constructor(
         @get:JvmSynthetic @set:JvmSynthetic
         public var storage: RevoktStorage? = null
 
-        /** The platform trust (spec §3, §5.3): `JvmPlatformTrust()`; internal, a test seam (the §4 member is [0.3]). */
-        internal var platformTrust: PlatformTrust = JvmPlatformTrust()
+        private var trust: PlatformTrust? = null
+
+        /**
+         * The platform's TLS stack as revokt reads it (spec §3, §4, §5.2, §5.3). Default: auto-detected at the first read
+         * or at [build], `AndroidPlatformTrust()` on an Android runtime (`android.os.Build` resolving with
+         * `Build.VERSION.SDK_INT > 0`), else `JvmPlatformTrust()`. On an Android runtime [build] throws
+         * `IllegalArgumentException` naming `PLATFORM_TRUST_MISMATCH` for any other, the default included when
+         * revokt-android is not on the class path, and `STORAGE_UNSET` when [storage] is not set.
+         */
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var platformTrust: PlatformTrust
+            get() = trust ?: AndroidRuntime.detect().also { trust = it }
+            set(value) {
+                trust = value
+            }
 
         @get:JvmSynthetic @set:JvmSynthetic
         public var logger: RevoktLogger = RevoktLoggers.jul()
@@ -1917,6 +1930,9 @@ public class Revokt private constructor(
 
         /** Where the instance keeps its store (Kotlin: the `storage` property); see it for the rules. */
         public fun storage(storage: RevoktStorage): Builder = apply { this.storage = storage }
+
+        /** The platform trust (Kotlin: the `platformTrust` property); see it for the default and the rules. */
+        public fun platformTrust(platformTrust: PlatformTrust): Builder = apply { this.platformTrust = platformTrust }
 
         /**
          * Injects the revocation engine (spec §3.2 "Seam"), which the built `Revokt` then owns and closes. An instance
