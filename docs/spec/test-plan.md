@@ -650,7 +650,18 @@ tests; **live checks** are informational.
     accepted root, never that certificate; a leaf whose issuer chain reaches no accepted issuer →
     `CertificateException`; ten signers with no anchor → `CertificateException`; an accepted self-signed leaf → that
     leaf alone; before `start()` and under `OFF` → the same path; the result is never the presented list unless it is
-    that path.
+    that path. Append-the-pin (#431): a trusted chain plus an appended certificate whose key an OkHttp
+    `CertificatePinner` pins, over `RevoktTrustManager` and a plain delegate, through OkHttp 4.12's
+    `AndroidCertificateChainCleaner` → the pinner refuses (it accepts the presented list, the bypass); a pin on the path
+    passes. Over an extended delegate the 3-arg call returns the delegate's verified list, asked once at host' with no
+    2-arg call, and its throw propagates; the engine overload over it takes that chain at decision step 4
+    (`source = PLATFORM`), a plain delegate's walks (`RECONSTRUCTED`).
+  - `StepFourTest` [JVM; a fake platform call] (§5.1 decision step 4, flow step 2's `pathKey`): the platform's chain at
+    host' is the path, `PLATFORM`, keyed by its second certificate (a one-certificate chain by the leaf), with no walk;
+    a throw takes the null-host retry; a retry that throws too, or a null (no retry), walks; a chain that is empty,
+    holds a null or does not start with the presented leaf counts as a throw; an unparseable second certificate gives
+    no key, `ENGINE_ERROR`; no host or no platform call → no step 4; with step 4 the path-cache key carries host', so a
+    second host misses and asks the platform again, and without it a second host hits.
   - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; the gate's skip:
     a second `onStart` within `POLL_INTERVAL` − 1 h of that successful sync fetches nothing, writes nothing and leaves
     `lastSync` unchanged; an `onStart` during the start task, with no success within the interval → its sync queues

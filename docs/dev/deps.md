@@ -151,3 +151,27 @@ component is checksum-verified regardless. Raising PGP coverage (re-running with
 reaches the key servers and checking the JetBrains, JUnit, detekt and Kover fingerprints upstream) is a `kind/chore`
 issue on the 0.1 critical path, not a silent gap. The checksums stay beside the signatures, as the fallback when a
 signature file cannot be fetched.
+
+Keys added for Robolectric 4.18, JUnit 4 and their dependencies on revokt-android's unit-test classpaths (#379). Each
+fingerprint is the one AndroidX trusts in its `gradle/verification-metadata.xml` (`android.googlesource.com/platform/frameworks/support`,
+`androidx-main` at `350a9be`), with the key server's uid beside it, and each key verified, by `gpg --verify` of the
+Maven Central (or Google Maven) `.asc` against the key fetched from `keyserver.ubuntu.com`, every file of this build
+that it signs; each file's SHA-256 matches the one recorded. Sonatype's two keys, which sign only the parent POMs
+`oss-parent` 4 and `jvnet-parent` 3, are ignored and those POMs verified by SHA-256, as #215 does for the BOM POMs.
+
+| Key | Owner (key server uid) | Trusted for | Checked against |
+|---|---|---|---|
+| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC` | Igor Sereda `<sereda@gmail.com>` | `com.almworks.sqlite4java` 1.0.392 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC` | Andrey Somov (SnakeYAML) `<public.somov@gmail.com>` | `org.yaml:snakeyaml` 2.7 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `4DB1A49729B053CAF015CEE9A6ADFC93EF34893E` | Tom Denley (scarytom) `<t.denley@cantab.net>` | `org.hamcrest` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `4F7E32D440EF90A83011A8FC6425559C47CC79C4` | java_re `<GF_RELEASE_WW@oracle.com>` | `javax.annotation:javax.annotation-api` 1.3.2 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C` | Jens Nyman `<jnyman@google.com>` | `com.google.testparameterinjector` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `E52F07877A5805F9AF4AB0ACD46C5610D06E7001` | ICU Release Robot `<icu-robot@unicode.org>` | `com.ibm.icu:icu4j` 79.1 | ICU's `KEYS` (`github.com/unicode-org/icu`, `main`); AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `DBD744ACE7ADE6AA50DD591F66B50994442D2D40` | Square Clippy `<opensource@squareup.com>` | `com.squareup.okio` 3.6.0 (OkHttp 4.12's okio, on the test compile classpath) | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+
+Scope changes to keys already trusted (#379): `5767F9CDE920750621875079A40E24B5B408DBD5` (Robolectric, above) now trusts
+the `org.robolectric` group, after `gpg --verify` of the 26 Robolectric 4.18 and `nativeruntime-dist-compat` 1.0.20 files;
+`FF6E2C001948C5F2F38B0CC385911F425EC61B51` (JUnit) also trusts `junit:junit` 4.13.2, after `gpg --verify` of its jar and
+`.pom`. Robolectric's `bcprov-jdk18on` 1.86 is raised to the catalog's 1.87 by a constraint in revokt-android (B47's
+advisories).
