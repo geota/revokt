@@ -3,14 +3,12 @@
 
 package dev.revokt.android
 
+import android.annotation.SuppressLint
 import android.net.http.X509TrustManagerExtensions
-import android.os.Build
 import android.os.StrictMode
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -31,10 +29,11 @@ import javax.net.ssl.X509TrustManager
  *   `IllegalArgumentException`. The authType is [AUTH_TYPE], `UNKNOWN`, as `Revokt.evaluate` passes (spec §4: Conscrypt
  *   only requires a non-empty authType).
  * - [cleanedChain], the 3-arg overload's return over a plain delegate, is the path OkHttp 4.12's
- *   `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` builds over the delegate's anchors,
- *   its failure a [CertificateException], as is a throw reading the anchors (B45).
- * - [isSameTrustConfiguration] is `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)` from API 28,
- *   never a reflective lookup there; true over a plain delegate, which has one trust configuration.
+ *   `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` builds over [delegate]'s anchors
+ *   (`RevoktTrustManager` passes a view answering its anchor snapshot's, once it has one), its failure a
+ *   [CertificateException], as is a throw reading the anchors (B45).
+ * - [isSameTrustConfiguration] is `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)` (API 28, the
+ *   minSdk), never a reflective lookup; true over a plain delegate, which has one trust configuration.
  * - [pathBuilder] is one [PkixPathBuilderFallback], the platform's PKIX `CertPathBuilder` through ojluni.
  * - [anchors] is the delegate's `getAcceptedIssuers()` (a null array the empty set), read under
  *   `StrictMode.allowThreadDiskReads()` whatever the delegate and the thread, the previous policy restored in a
@@ -82,6 +81,9 @@ public class AndroidPlatformTrust : PlatformTrust {
         return BasicChainCleaner(anchors).clean(chain.toList())
     }
 
+    // minSdk is 28 from #435 (the maintainer, 2026-11-30): X509TrustManagerExtensions.isSameTrustConfiguration is API 28.
+    // Until that convention change lands here, lint still checks against minSdk 26.
+    @SuppressLint("NewApi")
     override fun isSameTrustConfiguration(
         delegate: X509TrustManager,
         hostname1: String?,
@@ -89,11 +91,7 @@ public class AndroidPlatformTrust : PlatformTrust {
     ): Boolean {
         // A plain delegate has one trust configuration.
         val extensions = extensionsOf(delegate) ?: return true
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            extensions.isSameTrustConfiguration(hostname1, hostname2)
-        } else {
-            delegateSameTrustConfiguration(delegate, hostname1, hostname2)
-        }
+        return extensions.isSameTrustConfiguration(hostname1, hostname2)
     }
 
     override fun pathBuilder(): PathBuilderFallback = fallback
@@ -125,40 +123,5 @@ public class AndroidPlatformTrust : PlatformTrust {
             ) {
                 null
             }
-
-        /**
-         * Below API 28, where `X509TrustManagerExtensions.isSameTrustConfiguration` is not public: the delegate's own
-         * public `isSameTrustConfiguration(String, String)` (`RootTrustManager` declares it from API 24, and the
-         * hidden-API restrictions start at API 28), else true; its unchecked throw propagates, and a checked one or an
-         * inaccessible method is an unchecked `IllegalStateException`, as `X509TrustManagerExtensions` wraps them.
-         */
-        fun delegateSameTrustConfiguration(
-            delegate: X509TrustManager,
-            hostname1: String?,
-            hostname2: String?,
-        ): Boolean {
-            val method: Method =
-                delegate.javaClass.methods.firstOrNull {
-                    it.name == "isSameTrustConfiguration" &&
-                        it.returnType == Boolean::class.javaPrimitiveType &&
-                        it.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java))
-                } ?: return true
-            val failure: Throwable =
-                try {
-                    return method.invoke(delegate, hostname1, hostname2) as Boolean
-                } catch (e: IllegalAccessException) {
-                    IllegalStateException("isSameTrustConfiguration is not accessible on ${delegate.javaClass.name}", e)
-                } catch (e: InvocationTargetException) {
-                    val cause = e.cause
-                    if (cause is RuntimeException ||
-                        cause is Error
-                    ) {
-                        cause
-                    } else {
-                        IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
-                    }
-                }
-            throw failure
-        }
     }
 }

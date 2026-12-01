@@ -17,6 +17,7 @@ import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.PlatformChain
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.ref.WeakReference
 import java.net.Socket
@@ -98,6 +99,9 @@ public class RevoktTrustManager internal constructor(
             AnchorRefresh(owner.config.timeSource, launcher).also { launcher.refresh = it }
         }
 
+    /** Where the 3-arg return over a plain delegate takes its anchors from (`android.md` "Over a plain delegate"). */
+    private val cleaning = CleaningAnchors()
+
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
 
@@ -150,7 +154,8 @@ public class RevoktTrustManager internal constructor(
      * - **Where `verifiedChain` is null** (the JVM, an Android plain delegate), flow step 1 is the delegate's 2-arg call,
      *   host' comes from [host], and the return is `platformTrust.cleanedChain(…)`: the presented chain on the JVM,
      *   where OkHttp cleans it itself, and on Android the path OkHttp's `BasicCertificateChainCleaner` builds, or a
-     *   `CertificateException`.
+     *   `CertificateException`. Its anchors are this instance's anchor snapshot's, through a view of the delegate whose
+     *   `getAcceptedIssuers()` answers them; before the instance has a snapshot, the delegate's own, read at the call.
      *
      * Either way the return value is flow step 1's: a throw propagates unchanged and nothing else runs, and the path is
      * built in every lifecycle state and under every `Enforcement` (`PlainDelegateChainTest`). [authType] reaches the
@@ -173,7 +178,7 @@ public class RevoktTrustManager internal constructor(
             platform = PlatformChain { stepHost -> verified.takeIf { stepHost != null } }
         } else {
             delegate.checkServerTrusted(chain, authType)
-            result = trust.cleanedChain(delegate, certificates, host)
+            result = trust.cleanedChain(cleaning.delegate(anchors, delegate), certificates, host)
             platform = PlatformChain { null }
         }
         afterPlatform(chain, host, waits = true, platform = platform.takeIf { owner.config.androidRuntime })
@@ -537,4 +542,46 @@ internal class HandshakeGate {
             while (slots[old].get() > 0) drained.awaitUninterruptibly()
         }
     }
+}
+
+/**
+ * The delegate `cleanedChain` reads its anchors from (`android.md` "Over a plain delegate"): a view whose
+ * `getAcceptedIssuers()` answers the anchor snapshot's anchors once the trust manager has a snapshot, else the delegate
+ * itself, read at the call. The snapshot's certificates are parsed once per snapshot.
+ */
+private class CleaningAnchors {
+    @Volatile
+    private var parsed: Pair<IndexedSnapshot, Array<X509Certificate>>? = null
+
+    fun delegate(
+        snapshot: IndexedSnapshot?,
+        delegate: X509TrustManager,
+    ): X509TrustManager {
+        if (snapshot == null) return delegate
+        val certificates =
+            parsed?.takeIf { it.first === snapshot }?.second
+                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = snapshot to it }
+        return SnapshotAnchors(delegate, certificates)
+    }
+}
+
+/**
+ * [delegate] with [anchors], an anchor snapshot's, as its accepted issuers: what `cleanedChain` cleans against once a
+ * trust manager has a snapshot. Every check delegates unchanged.
+ */
+private class SnapshotAnchors(
+    private val delegate: X509TrustManager,
+    private val anchors: Array<X509Certificate>,
+) : X509TrustManager {
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = delegate.checkServerTrusted(chain, authType)
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = delegate.checkClientTrusted(chain, authType)
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = anchors.copyOf()
 }

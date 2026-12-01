@@ -119,23 +119,30 @@ class StepFourTest {
         assertTrue(rig.verifications > 0)
     }
 
+    /** [path] at host' is unusable: the null-host retry runs, and with no usable retry step 5 walks. */
+    private fun assertCountsAsAThrow(path: List<X509Certificate?>) {
+        val verdict = handshake(platform = platform { path })
+        assertEquals(listOf("peer.example", null), asked, "$path: retried, as after a throw")
+        assertEquals(ChainSource.RECONSTRUCTED, verdict.path.source, "$path: never the platform path")
+    }
+
     @Test
-    fun `a path that does not start with the presented leaf, is empty or holds a null counts as a throw`() {
-        val unusable =
-            listOf(
-                certificates(h.intermediate.der, h.root.der).toList(),
-                emptyList(),
-                listOf(verifiedPath[0], null, verifiedPath[2]),
-            )
-        for (path in unusable) {
-            asked.clear()
-            val verdict = handshake(platform = platform { path }, chain = certificates(h.leaf.der, h.intermediate.der))
-            assertEquals(listOf("peer.example", null), asked, "$path: retried, as after a throw")
-            assertEquals(ChainSource.RECONSTRUCTED, verdict.path.source, "$path: never the platform path")
-            caches = TrustManagerCaches(256, 1_024, time)
-        }
-        // The retry's own usable path is taken.
-        asked.clear()
+    fun `a verified chain that does not start with the presented leaf counts as a throw`() {
+        assertCountsAsAThrow(certificates(h.intermediate.der, h.root.der).toList())
+    }
+
+    @Test
+    fun `an empty verified chain counts as a throw`() {
+        assertCountsAsAThrow(emptyList())
+    }
+
+    @Test
+    fun `a verified chain holding a null counts as a throw`() {
+        assertCountsAsAThrow(listOf(verifiedPath[0], null, verifiedPath[2]))
+    }
+
+    @Test
+    fun `after an unusable chain at host' the retry's usable chain is the path`() {
         val retried = handshake(platform = platform { host -> if (host != null) emptyList() else verifiedPath })
         assertEquals(ChainSource.PLATFORM, retried.path.source)
     }

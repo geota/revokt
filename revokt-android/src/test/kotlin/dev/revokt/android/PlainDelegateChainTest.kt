@@ -269,6 +269,18 @@ class PlainDelegateChainTest {
         )
     }
 
+    @Test
+    fun `differential - a presented non-CA certificate that signs the leaf is followed, as OkHttp 4_12 follows it`() {
+        // OkHttp 4.12's verifySignature compares the issuer and subject DNs and the signature only; the basicConstraints
+        // check (minIntermediates) arrived in OkHttp 5. revokt matches 4.12, the cleaner android.md names.
+        val endEntity = pki.issue("Intermediate", root, ca = false)
+        assertEquals(-1, endEntity.x509.basicConstraints)
+        val leafOfEndEntity = pki.issue("leaf.example", endEntity, ca = false)
+        val presented = listOf(leafOfEndEntity.x509, endEntity.x509)
+        val path = assertSameAsOkHttp(listOf(root.x509), presented, "non-CA signer")
+        assertEquals(listOf(leafOfEndEntity.x509, endEntity.x509, root.x509), path)
+    }
+
     // --- The platform trust's rows ------------------------------------------------------------------------------------
 
     @Test
@@ -325,6 +337,35 @@ class PlainDelegateChainTest {
         val other = pki.root("Other")
         val stray = pki.issue("stray.example", other, ca = false)
         assertThrows(CertificateException::class.java) { manager.checkServerTrusted(chain(stray), "RSA", HOST) }
+    }
+
+    @Test
+    fun `once the trust manager has a snapshot, the path is cleaned against the snapshot's anchors`() {
+        val revokt = builder().open().also { it.start() }
+        val delegate = plain(root)
+        val manager = revokt.trustManager(delegate)
+        val expected = listOf(leaf.x509, intermediate.x509, root.x509)
+        // The delegate's trust store changes after the snapshot: the snapshot's root still ends the path.
+        delegate.anchors = { arrayOf(unrelated.x509) }
+        assertEquals(expected, manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST))
+        // A getAcceptedIssuers that throws once a snapshot exists is not read.
+        delegate.anchors = { throw IllegalStateException("the trust store is gone") }
+        assertEquals(expected, manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST))
+    }
+
+    @Test
+    fun `before the snapshot the delegate's anchors are read at the call`() {
+        val revokt = builder().open()
+        val delegate = plain(unrelated)
+        val manager = revokt.trustManager(delegate)
+        assertThrows(
+            CertificateException::class.java,
+        ) { manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST) }
+        delegate.anchors = { arrayOf(root.x509) }
+        assertEquals(
+            listOf(leaf.x509, intermediate.x509, root.x509),
+            manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST),
+        )
     }
 
     @Test

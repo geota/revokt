@@ -15,8 +15,12 @@ Android, OkHttp and Ktor rows").
   `PlatformTrust.canonicalSubject` defaults to `X500Principal.getName(CANONICAL)` (`AndroidPlatformTrustTest`; the
   fallback on the device, `AndroidTrustManagerDeviceTest`).
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
-  `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, authType, host')`, called at decision step 4; its last
-  element is the anchor (`AndroidTrustManagerDeviceTest`).
+  `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, "UNKNOWN", host')`, called at decision step 4; its last
+  element is the anchor (`AndroidTrustManagerDeviceTest`). The authType is `UNKNOWN`, as `Revokt.evaluate` passes: the
+  overload's own authType already reached the delegate at flow step 1, and Conscrypt only refuses an empty one. A list
+  that is empty, holds a null or does not start with the presented leaf's bytes is a failed step 4, as a throw is (the
+  null-host retry, then step 5); otherwise the path is read as `Evaluator.evaluate` reads a verified path, its
+  leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`).
 - **The CT gap** (Conscrypt): `checkCT` runs only when `host != null && isCTVerificationRequired(host)`, and the
   hostname-only call passes no TLS SCT data. Under Android 16's CT enforcement, a chain that passed flow step 1 on SCTs
   from the TLS extension can therefore throw at decision step 4; the flow then takes the null-host retry and, if that
