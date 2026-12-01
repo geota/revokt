@@ -1787,6 +1787,17 @@ public class Revokt private constructor(
     }
 
     /**
+     * Supplies the instance a background trigger syncs (spec §4 `Revokt.Provider`): the §5.2 lifecycle observer
+     * (`RevoktAndroid.observeLifecycle`) and the WorkManager worker call [revokt] at each run. It may return a `CREATED`
+     * instance, which the trigger starts itself, or a `STARTED` one; a direct `sync()` in `CREATED` or after [close]
+     * throws [IllegalStateException].
+     */
+    public fun interface Provider {
+        /** The instance to sync, `CREATED` or `STARTED`. */
+        public fun revokt(): Revokt
+    }
+
+    /**
      * The configuration surface of spec §4. Every method returns this builder; arguments are checked when [build] runs,
      * except a negative duration, which throws [IllegalArgumentException] at once.
      *
