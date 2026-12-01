@@ -968,7 +968,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   pins against the chain mozilla::pkix built, never the presented list. upki's verifier likewise works on webpki's one
   verified path. With it, N2: on Android
   `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
-  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.
+  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate (`false` from
+  #379, B59).
 - 2026-11-30 (maintainer, #378): **the Android modules build on AGP 9.5.3 with its built-in Kotlin (B46).** No AGP 8.x
   applies on the repository's Gradle 9.9.2: Gradle 9.6.0 removed the internal `InternalProblems` API that AGP 8's
   library plugin uses, and applying AGP 8.13.2, CONTRIBUTING §3's former pin, fails with "a Gradle internal API that was
@@ -1064,3 +1065,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   revokt-android takes `junit:junit` 4.13.2 (and hamcrest-core 1.3) as `testImplementation`, since Robolectric 4.18 does
   not bring it, reusing #374's verification entries. Declined: junit-vintage-engine on the JUnit Platform, a further
   dependency that pulls the same JUnit 4. Neither reference builds with Gradle.
+- 2026-11-30 (lead, #379, PR #437 push review; for the maintainer to confirm): **`AndroidPlatformTrust
+  .isSameTrustConfiguration` fails closed (B59).** Where `X509TrustManagerExtensions` cannot wrap the delegate (a plain
+  delegate), it answers `false`, not the `true` B45's N2 gave, so a consumer that coalesces or shares results by trust
+  configuration never does so across hosts on a configuration revokt cannot read (`android.md`, `PlainDelegateChainTest`).
+  The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
+  itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
+  has a counterpart, since neither calls Android's platform trust manager.
