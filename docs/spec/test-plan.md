@@ -637,10 +637,15 @@ tests; **live checks** are informational.
     configuration set in an earlier `engine { }` block is replaced, and one set in a later block replaces revokt's
     (`evaluations` stays 0); the overload the engine reaches is the socket overload for OkHttp and Android, the
     `SSLEngine` overload for Java and the 2-arg overload for CIO; under `needsData` with the start task held, a request
-    through the OkHttp or Android engine waits at flow step 0 until the start task installs, and one through the Java or
+    through the OkHttp or Android engine waits at flow step 0 until the start task ends, and one through the Java or
     CIO engine does not wait; `KtorHttpFetcher` over the adapter's client → `build()` throws `IllegalArgumentException`
-    (§4 self-lockout R); `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
-    not re-evaluated.
+    (§4 self-lockout R), also once a later block replaced the TLS, and a fetch over it, wrapped, throws `IOException`
+    before any request; a delegate `trustManager(delegate)` refuses throws and leaves the config unchanged; the client
+    holds its `SSLContext`, so `sslContext(delegate)` returns that context after a collection while the client lives
+    (trust-managers.md); `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
+    not re-evaluated. As in `RevoktOkHttpTest`, `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf;
+    the held start task is its first sync's fetch, held and then failed, since no adapter test installs data (as in
+    `ReadinessTest`); the null-delegate row sets the JVM's default trust store to the test CA.
   - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`
     and leaves the engine config unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
     `IllegalArgumentException` naming `CIO_ON_ANDROID`, and over an OkHttp-engine client → builds; on the JVM both
