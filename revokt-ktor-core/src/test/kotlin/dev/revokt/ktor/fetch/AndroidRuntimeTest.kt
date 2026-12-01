@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.ktor.fetch
 
+import dev.revokt.RevoktInternalApi
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
