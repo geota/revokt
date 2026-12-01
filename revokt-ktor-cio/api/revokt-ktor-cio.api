@@ -1,0 +1,5 @@
+public final class dev/revokt/ktor/cio/RevoktKtorCio {
+	public static final fun revokt (Lio/ktor/client/HttpClientConfig;Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;)V
+	public static synthetic fun revokt$default (Lio/ktor/client/HttpClientConfig;Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;ILjava/lang/Object;)V
+}
+

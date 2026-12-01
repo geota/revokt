@@ -35,6 +35,8 @@ include(":revokt-okhttp")
 include(":revokt-ktor-core")
 include(":revokt-ktor-java")
 include(":revokt-ktor-okhttp")
+include(":revokt-ktor-cio")
+include(":revokt-ktor-android")
 include(":revokt-testing")
 include(":revokt-bom")
 
