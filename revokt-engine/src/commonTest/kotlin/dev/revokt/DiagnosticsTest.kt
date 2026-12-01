@@ -69,7 +69,6 @@ class DiagnosticsTest {
         // Spec §4, `enum class DiagnosticCode` and `enum class WarningCode`, in their order: each lists only the codes
         // the engine produces. Growable: a new code is appended here and there together.
         val diagnostics =
-            
             "EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, " +
                 "EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, " +
                 "NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, " +
