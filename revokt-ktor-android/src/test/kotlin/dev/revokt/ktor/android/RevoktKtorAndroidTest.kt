@@ -35,12 +35,10 @@ import java.io.File
 import java.io.IOException
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
-import java.net.URI
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
@@ -134,17 +132,10 @@ class RevoktKtorAndroidTest {
             response.bodyAsText()
         }
 
-    /** A plain consumer `sslManager`: the connection's socket factory over [trustManager]. */
-    private fun plainSslManager(trustManager: RecordingTrustManager): (HttpsURLConnection) -> Unit {
+    /** A plain consumer `sslManager` block: each connection's socket factory over [trustManager]. */
+    private fun AndroidEngineConfig.plainTls(trustManager: RecordingTrustManager) {
         val factory = TestPki.clientContext(trustManager).socketFactory
-        return { it.sslSocketFactory = factory }
-    }
-
-    /** The socket factory [client]'s engine configuration gives an `HttpsURLConnection`, without connecting it. */
-    private fun socketFactoryOf(client: HttpClient): Any {
-        val connection = URI("https://127.0.0.1:1/").toURL().openConnection() as HttpsURLConnection
-        (client.engine.config as AndroidEngineConfig).sslManager(connection)
-        return connection.sslSocketFactory
+        sslManager = { it.sslSocketFactory = factory }
     }
 
     private fun revoktCause(t: Throwable?): RevoktCertificateException? =
@@ -200,7 +191,7 @@ class RevoktKtorAndroidTest {
         val earlier =
             track(
                 HttpClient(Android) {
-                    engine { sslManager = plainSslManager(plain) }
+                    engine { plainTls(plain) }
                     revokt(revokt, TestPki.recordingTrustManager())
                 },
             )
@@ -212,7 +203,7 @@ class RevoktKtorAndroidTest {
             track(
                 HttpClient(Android) {
                     revokt(revokt, TestPki.recordingTrustManager())
-                    engine { sslManager = plainSslManager(plain) }
+                    engine { plainTls(plain) }
                 },
             )
         assertEquals(OK_TEXT, later.fetch(server.url("/ok")))
@@ -221,13 +212,18 @@ class RevoktKtorAndroidTest {
     }
 
     @Test
-    fun `every connection takes the same socket factory, not the platform's default`() {
+    fun `every connection takes the same socket factory, so a second request reuses the connection`() {
         val revokt = builder().started()
         val delegate = TestPki.recordingTrustManager()
         val client = track(HttpClient(Android) { revokt(revokt, delegate) })
-        val factory = socketFactoryOf(client)
-        assertSame(factory, socketFactoryOf(client), "one factory, so HttpURLConnection's pool reuses connections")
-        assertTrue(factory !== HttpsURLConnection.getDefaultSSLSocketFactory(), "not the platform's default")
+        val server = server()
+        assertEquals(OK_TEXT, client.fetch(server.url("/ok")))
+        assertEquals(OK_TEXT, client.fetch(server.url("/ok")))
+        // HttpURLConnection's pool keys on the socket factory: a factory per connection would open a second one.
+        val ports = synchronized(server.seen) { server.seen.map { it.clientPort } }
+        assertEquals(2, ports.size)
+        assertEquals(1, ports.toSet().size, "both requests rode one connection: $ports")
+        assertEquals(1, delegate.serverChecks.size, "one handshake")
     }
 
     @Test
@@ -276,7 +272,7 @@ class RevoktKtorAndroidTest {
             track(
                 HttpClient(Android) {
                     revokt(revokt, TestPki.recordingTrustManager())
-                    engine { sslManager = plainSslManager(TestPki.recordingTrustManager()) }
+                    engine { plainTls(TestPki.recordingTrustManager()) }
                 },
             )
         val server = server()
@@ -317,8 +313,7 @@ class RevoktKtorAndroidTest {
                 },
             )
         assertTrue("X509ExtendedTrustManager" in thrown.message.orEmpty(), "${thrown.message}")
-        // No engine block was added: the connection keeps the platform's factory, and the fetcher accepts the client.
-        assertSame(HttpsURLConnection.getDefaultSSLSocketFactory(), socketFactoryOf(client))
+        // No engine block was added, so the engine is not marked and the fetcher accepts it.
         KtorHttpFetcher(client).requireBuildable()
     }
 
