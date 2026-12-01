@@ -172,6 +172,58 @@ class HostVerifierTest {
     }
 
     @Test
+    fun `host verifier differential edge patterns and IP literals against OkHttp 5_5_1`() {
+        val pairs =
+            listOf(
+                "a.*.b" to "*.*.b",
+                "a.b.c" to "*.*.c",
+                "x.y" to "x*.y",
+                "ab.c" to "a*.c",
+                "a.b" to "*a.b",
+                "a.b.." to "a.b.",
+                "a.b." to "*.b..",
+                "b.a" to "*.a.",
+                "a" to "*.",
+                "a." to "*",
+                "*.a" to "*.a",
+                "a.b" to ".b",
+                "a.b" to "",
+            )
+        for ((host, pattern) in pairs) {
+            assertEquals(
+                "$host ~ $pattern",
+                OkHttp5.verifyHostname(host, pattern),
+                HostVerifier.verifyHostname(host, pattern),
+            )
+        }
+        val ips =
+            listOf(
+                "::ffff:01.2.3.4",
+                "1::01.2.3.4",
+                "1::1.2.3.04",
+                "1:0:1:1:1:1:1:1",
+                "1:0:0:1:0:0:1:1",
+                "0:0:1:0:0:1:0:0",
+                "1:0:0:0:1:0:0:0",
+                "1::2:3:4:5:6:7",
+                "::ffff:1.2.3.4",
+                "::1.2.3.4.5",
+                "::1.2.3",
+                "::256.1.1.1",
+                "1:2:3:4:5:6:7:8:9",
+                "12345::1",
+                "[1::2]",
+                ":",
+                "::",
+                "1.2.3.4",
+            )
+        for (ip in ips) {
+            assertEquals(ip, OkHttp5.canParseAsIpAddress(ip), ip.canParseAsIpAddress())
+            if (ip.canParseAsIpAddress()) assertEquals(ip, OkHttp5.toCanonicalHost(ip), ip.toCanonicalIp())
+        }
+    }
+
+    @Test
     fun `host verifier the OkHttp 5 leg runs OkHttp 5`() {
         assertEquals(System.getProperty("revokt.okhttp5Version"), OkHttp5.version())
     }
