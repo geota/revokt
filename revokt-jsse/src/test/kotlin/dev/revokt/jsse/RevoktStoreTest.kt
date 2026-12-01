@@ -116,7 +116,7 @@ class RevoktStoreTest {
         Thread.getAllStackTraces().keys.filter { it.name == "revokt-loader-${revokt.config.sequence}" }
 
     @Test
-    fun `start locks before the seed's header, and close releases after the loader and before the engine`() {
+    fun `data-path (e) start locks before the seed's header, close releases after the loader and before the engine`() {
         val storage = Tracked("a")
         val engine = StubEngine()
         val revokt = build(storage, engine = engine)
@@ -137,7 +137,7 @@ class RevoktStoreTest {
     }
 
     @Test
-    fun `a start that throws once its loader runs leaves the store to the loader, and close releases it after`() {
+    fun `data-path (e) a start that throws once its loader runs leaves the store to it, close releases it after`() {
         val storage = Tracked("e")
         val throwing =
             object : TimeSource {
@@ -158,7 +158,7 @@ class RevoktStoreTest {
     }
 
     @Test
-    fun `a start that throws after the store step releases it, and a retry takes it again`() {
+    fun `data-path (e) a start that throws after the store step releases it, and a retry takes it again`() {
         val storage = Tracked("b")
         val revokt = build(storage, ScriptedSeed({ headerSeed(channel = "DEFAULT") }))
         repeat(2) {
@@ -173,7 +173,7 @@ class RevoktStoreTest {
     }
 
     @Test
-    fun `a second instance on one store throws from start and takes no lock, then starts once the first closes`() {
+    fun `data-path (e) a second instance on one store throws at start, takes no lock, starts once the first closes`() {
         val first = build(Tracked("c"))
         first.start()
         val storage = Tracked("c")
@@ -245,7 +245,7 @@ class RevoktStoreTest {
             .also { if (storage != null) it.storage(storage) }
 
     @Test
-    fun `an explicit inMemory is registered on its instance, so a second start on it throws until the first closes`() {
+    fun `data-path (e) an explicit inMemory is registered, so a second start on it throws until the first closes`() {
         val storage = RevoktStorage.inMemory()
         val first = builder(storage).build().also { opened += it }
         val second = builder(storage).build().also { opened += it }
@@ -259,7 +259,7 @@ class RevoktStoreTest {
     }
 
     @Test
-    fun `the default store is fresh at each build, so two builds from one builder both start`() {
+    fun `data-path (e) the default store is fresh at each build, so two builds from one builder both start`() {
         val builder = builder(null)
         val first = builder.build().also { opened += it }
         val second = builder.build().also { opened += it }
@@ -270,7 +270,7 @@ class RevoktStoreTest {
     }
 
     @Test
-    fun `a directory store is created and locked at start, and released at close`() {
+    fun `data-path (e) a directory store is created and locked at start, and released at close`() {
         val dir = Files.createTempDirectory("revokt-store")
         try {
             val root = dir.resolve("revokt")

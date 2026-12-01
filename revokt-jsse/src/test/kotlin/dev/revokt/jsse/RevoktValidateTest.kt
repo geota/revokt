@@ -198,7 +198,7 @@ class RevoktValidateTest {
     }
 
     @Test
-    fun `IN_MEMORY_STORE_WITH_FETCHING_SOURCE fires for the default and an explicit inMemory, never for a directory`() {
+    fun `data-path (e) IN_MEMORY_STORE_WITH_FETCHING_SOURCE fires for the default and an explicit inMemory only`() {
         val dir = Files.createTempDirectory("revokt-validate")
         try {
             for (enforcement in Enforcement.entries) {

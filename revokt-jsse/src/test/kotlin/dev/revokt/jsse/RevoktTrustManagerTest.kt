@@ -532,13 +532,13 @@ class RevoktTrustManagerTest {
             object : StorageBackend {
                 private val files = HashMap<String, ByteArray>()
 
-                override fun read(name: String): ByteArray? = files[name]
+                override fun read(name: String): ByteArray? = files[name]?.copyOf()
 
                 override fun write(
                     name: String,
                     bytes: ByteArray,
                 ) {
-                    files[name] = bytes
+                    files[name] = bytes.copyOf()
                 }
 
                 override fun delete(name: String) {
