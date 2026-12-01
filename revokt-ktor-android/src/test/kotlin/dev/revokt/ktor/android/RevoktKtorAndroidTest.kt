@@ -227,6 +227,36 @@ class RevoktKtorAndroidTest {
     }
 
     @Test
+    fun `a wired client never rides a plain client's pooled connection, nor a plain client a wired one's`() {
+        val revokt = builder().started()
+        val server = server()
+        val plain = TestPki.recordingTrustManager()
+        val plainClient = track(HttpClient(Android) { engine { plainTls(plain) } })
+        val wired = track(HttpClient(Android) { revokt(revokt, TestPki.recordingTrustManager()) })
+        // Plain first: its connection sits in HttpURLConnection's pool when the wired client asks the same host.
+        assertEquals(OK_TEXT, plainClient.fetch(server.url("/ok")))
+        assertEquals(OK_TEXT, wired.fetch(server.url("/ok")))
+        assertEquals(1L, revokt.status().evaluations, "the wired client handshook, and revokt evaluated it")
+        // Then plain again over a pool holding both: it rides its own connection, never the wired one.
+        assertEquals(OK_TEXT, plainClient.fetch(server.url("/ok")))
+        val ports = synchronized(server.seen) { server.seen.map { it.clientPort } }
+        assertEquals(3, ports.size)
+        assertTrue(ports[1] != ports[0], "the wired request opened a connection of its own: $ports")
+        assertEquals(ports[0], ports[2], "the plain client reused its own connection, not the wired one: $ports")
+        assertEquals(1, plain.serverChecks.size, "one plain handshake")
+        assertEquals(1L, revokt.status().evaluations)
+    }
+
+    @Test
+    fun `the connection keeps HttpsURLConnection's hostname check, so a certificate for another host fails`() {
+        val revokt = builder().started()
+        val server = track(LoopbackHttps(TestPki.wrongHost, mapOf("/ok" to respond(200, OK))))
+        val client = track(HttpClient(Android) { revokt(revokt, TestPki.recordingTrustManager()) })
+        assertFailsWith<IOException> { client.fetch(server.url("/ok")) }
+        assertEquals(0, server.hits("/ok"), "nothing is sent to the wrong host")
+    }
+
+    @Test
     fun `the engine reaches the socket overload`() {
         val revokt = builder().started()
         val delegate = TestPki.recordingTrustManager()

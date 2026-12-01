@@ -150,6 +150,17 @@ class RevoktKtorCioTest {
     }
 
     @Test
+    fun `the engine keeps ktor-network-tls's hostname check, so a certificate for another host fails`() {
+        val revokt = builder().started()
+        val server = track(LoopbackHttps(TestPki.wrongHost, mapOf("/ok" to respond(200, OK))))
+        val delegate = TestPki.recordingTrustManager()
+        val client = track(HttpClient(CIO) { revokt(revokt, delegate) })
+        assertFails { client.fetch(server.url("/ok")) }
+        assertEquals(1, delegate.serverChecks.size, "the chain itself was trusted; the host check refused it")
+        assertEquals(0, server.hits("/ok"), "nothing is sent to the wrong host")
+    }
+
+    @Test
     fun `a null delegate is revokt's trustManager and adds no trust manager`(
         @TempDir dir: File,
     ) {
