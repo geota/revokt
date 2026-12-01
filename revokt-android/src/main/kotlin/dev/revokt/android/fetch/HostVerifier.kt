@@ -101,7 +101,7 @@ internal object HostVerifier : HostnameVerifier {
      * @param pattern domain name pattern from certificate. May be a wildcard pattern such as `*.android.com`.
      */
     @Suppress("ReturnCount", "CyclomaticComplexMethod") // OkHttp's structure, kept for the differential.
-    private fun verifyHostname(
+    internal fun verifyHostname(
         hostname: String?,
         pattern: String?,
     ): Boolean {
