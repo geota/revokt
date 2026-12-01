@@ -512,6 +512,48 @@ class PlainDelegateChainTest {
     }
 
     @Test
+    fun `over an extended delegate an engine overload's acceptance lets the 3-arg call retry at no host, two calls`() {
+        // The §5.2 CT gap: the extension call refuses at a host and accepts at none (AcceptanceMemoTest's Android leg).
+        val verified = listOf(leaf.x509, intermediate.x509, root.x509)
+        val delegate =
+            ExtendedDelegate({ host -> if (host != null) throw CertificateException("CT") else verified }, chain(root))
+        val events = Collections.synchronizedList(ArrayList<RevoktEvent>())
+        val revokt = builder().open().also { it.start() }
+        revokt.addListener(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) {
+                    events += event
+                }
+            },
+        ) { it.run() }
+        val manager = revokt.trustManager(delegate)
+        val presented = chain(leaf, intermediate)
+        // A direct 3-arg call before any acceptance: one extension call, and its throw.
+        assertThrows(CertificateException::class.java) { manager.checkServerTrusted(presented, "RSA", HOST) }
+        assertEquals(listOf("three:UNKNOWN:leaf.example"), delegate.calls)
+        delegate.calls.clear()
+        val engine =
+            SSLContext
+                .getInstance("TLS")
+                .apply { init(null, null, null) }
+                .createSSLEngine("Leaf.Example.", 443)
+        manager.checkServerTrusted(presented, "RSA", engine)
+        // Flow step 1, then decision step 4 and its own null-host retry.
+        assertEquals(listOf("two", "three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
+        delegate.calls.clear()
+        assertSame(verified, manager.checkServerTrusted(presented, "RSA", HOST))
+        // Two platform validations, the second the null-host retry; decision step 4 asks nothing more.
+        assertEquals(listOf("three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
+        assertEquals(1, events.size)
+        assertEquals(
+            ChainSource.PLATFORM,
+            events
+                .single()
+                .verdict.path.source,
+        )
+    }
+
+    @Test
     fun `isSameTrustConfiguration through RevoktTrustManager answers through the platform trust`() {
         val revokt = builder().open().also { it.start() }
         assertEquals(false, revokt.trustManager(plain(root)).isSameTrustConfiguration("a.example", "b.example"))
