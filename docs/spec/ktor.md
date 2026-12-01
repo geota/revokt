@@ -25,6 +25,13 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   `revokt.sslContext(delegate)`, through `sslManager`; CIO, `https { trustManager }`. It replaces what an earlier block
   set, and a later block replaces it, so the adapter is called last, as §4's OkHttp form is (the same four test
   classes).
+- Each takes `revokt.sslContext(delegate)` before it adds the block, so a delegate that `trustManager(delegate)`
+  refuses throws there and leaves the config unchanged, and the block holds that context until the engine's client
+  holds it: the client keeps its `SSLContext` for as long as it lives, as §4's OkHttp form does (trust-managers.md; the
+  same four test classes). The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)` in the
+  engine's `config { }`, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
+  OkHttp, since the engine brings its own) and the engine's client is a `.revokt(...)` client, which pins clean over
+  (`RevoktKtorOkHttpTest`).
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
