@@ -33,6 +33,8 @@ include(":revokt-engine")
 include(":revokt-jsse")
 include(":revokt-okhttp")
 include(":revokt-ktor-core")
+include(":revokt-ktor-java")
+include(":revokt-ktor-okhttp")
 include(":revokt-testing")
 include(":revokt-bom")
 

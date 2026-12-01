@@ -1093,6 +1093,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
   itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
   has a counterpart, since neither calls Android's platform trust manager.
+- 2026-11-30 (lead, #376; for the maintainer to confirm): **the Ktor OkHttp adapter wires the engine with the OkHttp
+  binding (B63).** `revokt-ktor-okhttp`'s `engine { }` block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)`
+  in the engine's `config { }`, so the engine's clients hold their `SSLContext` through revokt-okhttp's
+  `ContextSocketFactory`, their `x509TrustManager` is revokt's (pins clean over it), and the class-name checks that
+  `OkHttpFetcher` and `KtorHttpFetcher` read recognise them; the module depends on `revokt-okhttp` (`implementation`),
+  beyond §3's "`revokt-ktor-core`, that engine", with revokt-okhttp's OkHttp 4.12 excluded: the engine's POM names
+  `okhttp-jvm` 5.x, a different artifact id with the same classes, so a Maven consumer would otherwise get both jars.
+  `verifyPublishedOkHttp` asserts the exclusion in the published POM and module metadata, and the tests run on the
+  engine's OkHttp. §3's row names `revokt-okhttp` at the next cut (the core is frozen until then; ktor.md carries it).
+  Declined: a copy of the context-holding socket factory in the adapter, two copies of TLS wiring that the checks would
+  not recognise. Neither reference has an OkHttp or Ktor binding (B54); upki's client integrations build on its one
+  shared verifier crate, `rustls-upki`, rather than re-implementing it, the closest analogue.
+
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher` verifies the host with a port of
   OkHttp's `OkHostnameVerifier` (B64).** Android's `HttpsURLConnection` has no host match of its own: it asks the
   connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`

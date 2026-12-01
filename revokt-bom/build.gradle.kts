@@ -13,6 +13,8 @@ dependencies {
         api(project(":revokt-jsse"))
         api(project(":revokt-okhttp"))
         api(project(":revokt-ktor-core"))
+        api(project(":revokt-ktor-java"))
+        api(project(":revokt-ktor-okhttp"))
         api(project(":revokt-testing"))
         api(project(":revokt-bc"))
         // Included in settings only under -Prevokt.ci (CONTRIBUTING §6), so named by coordinates, as the -jvm artifacts are.
