@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The Android binding (spec §3 module table, §5.2 and docs/spec/android.md): AndroidPlatformTrust (#379); storage, the
-// fetcher, the logger and the lifecycle observer follow (#380 and later).
+// fetcher and the logger (#380), and the lifecycle observer (#382).
 plugins {
     id("revokt.android-library")
 }
@@ -14,6 +14,11 @@ android {
 dependencies {
     // Spec §3 "Dependency scopes": revokt-jsse is api in every binding (its types cross the builder signatures).
     api(project(":revokt-jsse"))
+    // Spec §3 "Dependency scopes": AndroidX Lifecycle is compileOnly with a Class.forName guard, for the §5.2 lifecycle
+    // observer (#382); an app without it registers nothing. The unit tests run with it, and testDebugUnitTestNoLifecycle
+    // without it.
+    compileOnly(libs.androidx.lifecycle.process)
+    testImplementation(libs.androidx.lifecycle.process)
 
     // Robolectric's JUnit 4 runner for the pure path-building and detection tests (CONTRIBUTING §6), and JUnit 4
     // itself, which Robolectric 4.18 does not bring (DECISIONS B61).
