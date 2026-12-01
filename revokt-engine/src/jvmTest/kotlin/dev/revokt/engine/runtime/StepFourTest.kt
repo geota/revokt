@@ -50,7 +50,7 @@ class StepFourTest {
     private val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED))
     private val handshakes = rig.handshakes(counters, listeners)
     private val time = TestTimeSource()
-    private var caches = TrustManagerCaches(256, 1_024, time)
+    private val caches = TrustManagerCaches(256, 1_024, time)
     private val presented: Array<X509Certificate> = certificates(h.leaf.der, h.intermediate.der)
     private val verifiedPath: List<X509Certificate> = certificates(h.leaf.der, h.intermediate.der, h.root.der).toList()
 
