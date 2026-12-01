@@ -40,13 +40,8 @@ public object HttpsUrlConnectionFetch {
     ): FetchResponse {
         val url = URI(request.url)
         // https only: an http URL would open a plain HttpURLConnection.
-        if (!"https".equals(
-                url.scheme,
-                ignoreCase = true,
-            )
-        ) {
-            throw IOException("$fetcher fetches https only, got ${url.scheme}")
-        }
+        val https = url.scheme.equals("https", ignoreCase = true)
+        if (!https) throw IOException("$fetcher fetches https only, got ${url.scheme}")
         throwIfInterrupted()
         val connection = url.toURL().openConnection() as HttpsURLConnection
         try {
