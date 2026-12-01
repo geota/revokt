@@ -11,8 +11,7 @@ import javax.net.ssl.SSLSocketFactory
 
 /**
  * The platform's [delegate], refusing, with an `SSLException` that closes the socket, any socket that is not an
- * `SSLSocket` or, when [refusePresetIdentification], that already carries an endpoint identification algorithm (the
- * JDK fetcher; see below). A handshake runs on the delegate's sockets,
+ * `SSLSocket` or that already carries an endpoint identification algorithm. A handshake runs on the delegate's sockets,
  * its trust manager and nothing else (spec §3 `HttpFetcher`). With the algorithm unset, `HttpsURLConnection` checks the
  * host against the session's peer certificate after every handshake, full or resumed (see [RefusingHostnameVerifier]);
  * with it preset, `HttpsURLConnection` would skip that check and leave the name to the provider, which may resume a
@@ -22,7 +21,6 @@ import javax.net.ssl.SSLSocketFactory
  */
 internal class TlsOnlySocketFactory(
     private val delegate: SSLSocketFactory,
-    private val refusePresetIdentification: Boolean,
 ) : SSLSocketFactory() {
     override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
 
@@ -67,7 +65,6 @@ internal class TlsOnlySocketFactory(
             socket.close()
             throw SSLException("the default SSLSocketFactory made a socket that is not an SSLSocket")
         }
-        if (!refusePresetIdentification) return socket
         val preset = socket.sslParameters.endpointIdentificationAlgorithm
         if (!preset.isNullOrEmpty()) {
             socket.close()

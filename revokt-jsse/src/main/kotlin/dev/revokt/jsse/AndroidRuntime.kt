@@ -62,10 +62,12 @@ internal object AndroidRuntime {
     fun detect(): PlatformTrust = (if (isAndroid) loadAndroidPlatformTrust() else null) ?: JvmPlatformTrust()
 
     /**
-     * The default `logger` (spec §3 `RevoktLogger`): `RevoktAndroid.logger()` when revokt-android resolves by class name,
-     * else `RevoktLoggers.jul()`. Looked up once per class loader; `logger()` returns one instance.
+     * The default `logger` (spec §3 `RevoktLogger`, `android.md` "The logger"): `RevoktAndroid.logger()` on an Android
+     * runtime where revokt-android resolves by class name, else `RevoktLoggers.jul()`, so a JVM with revokt-android on
+     * its class path over `android.jar` stubs keeps JUL. Looked up once per class loader; `logger()` returns one
+     * instance.
      */
-    fun defaultLogger(): RevoktLogger = androidLogger ?: RevoktLoggers.jul()
+    fun defaultLogger(): RevoktLogger = (if (isAndroid) androidLogger else null) ?: RevoktLoggers.jul()
 
     private val androidLogger: RevoktLogger? by lazy {
         @Suppress("SwallowedException") // revokt-android absent, or its logger unusable: the JVM default.

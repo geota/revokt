@@ -15,8 +15,8 @@ import javax.net.ssl.SSLSocketFactory
 /**
  * One fetch over an `HttpsURLConnection` (spec §3 `HttpFetcher` and `FetchResponse`, §4 `http`): the part
  * `JdkHttpFetcher` and revokt-android's `AndroidHttpFetcher` share, so both keep the same guards. https only; the
- * platform's [socketFactory], read once the connection is open, behind [TlsOnlySocketFactory]; the per-connection
- * [hostnameVerifier]; no redirect followed, no response cache; [FetchRequest.timeoutMillis] as the connect and read
+ * platform's [socketFactory], read once the connection is open, behind [TlsOnlySocketFactory], which refuses a plain
+ * socket and one with endpoint identification already set; the per-connection [hostnameVerifier]; no redirect followed, no response cache; [FetchRequest.timeoutMillis] as the connect and read
  * timeout; the request's headers, then `Accept-Encoding: gzip` and `Connection: close`; a body read under
  * [FetchRequest.maxBodyBytes] after inflating, and any `Content-Encoding` but gzip refused; an interrupt seen before
  * connecting or between body reads throws `InterruptedIOException`; the connection is always disconnected.
@@ -26,15 +26,11 @@ import javax.net.ssl.SSLSocketFactory
  */
 @RevoktInternalApi
 public object HttpsUrlConnectionFetch {
-    /**
-     * Fetches [request] as [fetcher] (named in its errors, never the URL). [refusePresetIdentification] makes the socket
-     * factory refuse a socket whose endpoint identification algorithm is already set (see [TlsOnlySocketFactory]).
-     */
+    /** Fetches [request] as [fetcher], named in its errors (never the URL). */
     public fun fetch(
         request: FetchRequest,
         fetcher: String,
         socketFactory: () -> SSLSocketFactory,
-        refusePresetIdentification: Boolean,
         hostnameVerifier: HostnameVerifier,
         configure: (HttpsURLConnection) -> Unit,
     ): FetchResponse {
@@ -45,7 +41,7 @@ public object HttpsUrlConnectionFetch {
         throwIfInterrupted()
         val connection = url.toURL().openConnection() as HttpsURLConnection
         try {
-            connection.sslSocketFactory = TlsOnlySocketFactory(socketFactory(), refusePresetIdentification)
+            connection.sslSocketFactory = TlsOnlySocketFactory(socketFactory())
             connection.hostnameVerifier = hostnameVerifier
             connection.instanceFollowRedirects = false
             connection.useCaches = false

@@ -57,7 +57,6 @@ public class JdkHttpFetcher internal constructor(
             request,
             "JdkHttpFetcher",
             socketFactory,
-            refusePresetIdentification = true,
             hostnameVerifier = RefusingHostnameVerifier,
             configure = ::proxyOnly,
         )

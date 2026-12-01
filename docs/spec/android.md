@@ -107,15 +107,21 @@ disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator
   no per-connection switch (AOSP `external/okhttp` `AuthenticatorAdapter`), so in an app that sets a default
   authenticator a trusted intercepting proxy can elicit those credentials once; with none set, a 401 is returned with
   its status, `FAILED` with `httpStatus` set (`AndroidHttpFetcherTest`; `AndroidFetcherDeviceTest`).
-- **A 407 has no status.** Android's `HttpsURLConnection` throws on a 407: `ProtocolException` from the origin (AOSP
-  `external/okhttp` `HttpEngine.followUpRequest`) and `IOException` for a proxy's `CONNECT` that the default
-  authenticator does not answer (`RealConnection.createTunnel`), so the sync is `FAILED` with no `httpStatus`, and never
-  succeeds (`AndroidHttpFetcherTest`; `AndroidFetcherDeviceTest`).
+- **A 407 has no status with no proxy configured.** With no HTTP proxy on the route, Android's `HttpsURLConnection`
+  throws on a 407 from the origin (`ProtocolException`, AOSP `external/okhttp` `HttpEngine.followUpRequest`), so the
+  sync is `FAILED` with no `httpStatus`. Through a proxy, a 407 to the `CONNECT` that the default authenticator does not
+  answer throws `IOException` (`RealConnection.createTunnel`), `FAILED` with no `httpStatus`, and a 407 from inside the
+  tunnel is returned, `FAILED` with `httpStatus` 407. None ever succeeds (`AndroidHttpFetcherTest`;
+  `AndroidFetcherDeviceTest`, with and without a proxy).
 
-**The logger.** `RevoktAndroid.logger()` logs each level at its `android.util.Log` priority (`DEBUG`, `INFO`, `WARN`,
-`ERROR`) under tag `revokt`, only where `Log.isLoggable("revokt", priority)`, so `DEBUG` is hidden at Android's default
-`INFO` level, Android's convention and the counterpart of `RevoktLoggers.jul()` under JUL's default `INFO` level;
-`setprop log.tag.revokt DEBUG` shows it. A cause's stack trace follows the message (`RevoktAndroidLoggerTest`).
+**The logger.** The default logger is `RevoktAndroid.logger()` on an Android runtime (§4's `android.os.Build` probe)
+where `revokt-android` resolves by class name, else `RevoktLoggers.jul()`, so a JVM with `revokt-android` over
+`android.jar` stubs keeps JUL (`AndroidHttpDefaultTest`, `DefaultLoggerJvmTest`). `RevoktAndroid.logger()` logs each
+level at its `android.util.Log` priority (`DEBUG`, `INFO`, `WARN`, `ERROR`) under tag `revokt`, only where
+`Log.isLoggable("revokt", priority)`, so `DEBUG` is hidden at Android's default `INFO` level, Android's convention and
+the counterpart of `RevoktLoggers.jul()` under JUL's default `INFO` level; `setprop log.tag.revokt DEBUG` shows it. A
+cause's stack trace follows the message, or its `toString()` where `Log.getStackTraceString` returns nothing, as it does
+for a chain holding an `UnknownHostException` (`RevoktAndroidLoggerTest`).
 
 **Consumer R8 rules** (shipped in `revokt-android`): they keep `AndroidPlatformTrust` (`revokt-jsse` detects it by
 name), `RevoktTrustManager`'s two methods above, `RevoktAndroid.logger()`, the constructors the default `http` is

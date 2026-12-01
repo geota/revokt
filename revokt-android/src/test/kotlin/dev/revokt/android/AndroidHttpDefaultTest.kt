@@ -57,6 +57,20 @@ class AndroidHttpDefaultTest {
     }
 
     @Test
+    fun `default http a platformTrust change after a read chooses the default again, an explicit fetcher stays`() {
+        val builder = builder()
+        val android = builder.http
+        assertEquals(if (okHttpLeg) OKHTTP_FETCHER else AndroidHttpFetcher::class.java.name, android.javaClass.name)
+        builder.platformTrust(JvmPlatformTrust())
+        assertEquals(JdkHttpFetcher::class.java, builder.http.javaClass)
+        builder.platformTrust(AndroidPlatformTrust())
+        assertEquals(android.javaClass, builder.http.javaClass)
+        val mine = HttpFetcher { FetchResponse.of(304, emptyMap(), ByteArray(0)) }
+        builder.http(mine).platformTrust(JvmPlatformTrust())
+        assertSame(mine, builder.http)
+    }
+
+    @Test
     fun `default http an explicit fetcher is kept`() {
         val mine = HttpFetcher { FetchResponse.of(304, emptyMap(), ByteArray(0)) }
         val builder = builder().http(mine)

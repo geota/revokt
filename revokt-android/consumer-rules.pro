@@ -21,13 +21,16 @@
 }
 
 # revokt-jsse's builder creates the default http by name (spec §4 http): OkHttpFetcher over a fresh OkHttpClient() where
-# revokt-okhttp resolves, else AndroidHttpFetcher. A keep for a class the app does not have is ignored.
+# revokt-okhttp resolves, else AndroidHttpFetcher. OkHttpFetcher's constructor is kept unconditionally, since the
+# lookup may be its only use (a keep for a class the app does not have is ignored); OkHttpClient() only where
+# OkHttpFetcher is in the app, so an app with OkHttp and without revokt-okhttp keeps nothing of OkHttp's.
 -keep class dev.revokt.android.AndroidHttpFetcher {
     public <init>();
 }
 -keep class dev.revokt.okhttp.OkHttpFetcher {
     public <init>(okhttp3.OkHttpClient);
 }
+-if class dev.revokt.okhttp.OkHttpFetcher
 -keep class okhttp3.OkHttpClient {
     public <init>();
 }

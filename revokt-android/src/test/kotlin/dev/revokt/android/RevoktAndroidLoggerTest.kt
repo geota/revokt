@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
+import java.net.UnknownHostException
 import org.junit.Rule as JUnitRule
 
 /** `RevoktAndroid.logger()` (spec §3 `RevoktLogger`): `android.util.Log`, tag `revokt`, under Android's level gate. */
@@ -65,5 +66,14 @@ class RevoktAndroidLoggerTest {
         RevoktAndroid.logger().log(LogLevel.WARN, "STORE_LOCKED: held", IOException("busy"))
         val message = lines().single().third
         assertTrue(message, message.startsWith("STORE_LOCKED: held\njava.io.IOException: busy"))
+    }
+
+    @Test
+    fun `logger a cause whose stack trace Android elides is logged as its toString`() {
+        ShadowLog.setLoggable("revokt", Log.INFO)
+        val cause = IOException("fetch failed", UnknownHostException("firefox.settings.services.mozilla.com"))
+        assertEquals("", Log.getStackTraceString(cause))
+        RevoktAndroid.logger().log(LogLevel.WARN, "sync failed", cause)
+        assertEquals("sync failed\n$cause", lines().single().third)
     }
 }

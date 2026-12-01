@@ -50,7 +50,6 @@ public class AndroidHttpFetcher internal constructor(
             request,
             "AndroidHttpFetcher",
             socketFactory,
-            refusePresetIdentification = true,
             hostnameVerifier = HostVerifier,
         ) {}
 

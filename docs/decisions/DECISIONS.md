@@ -1141,14 +1141,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   lookup that throws there is `STORE_UNREADABLE` (`android.md`, `AndroidStorageTest`, `StoreOpenTest`), through an
   internal `JvmStorage.deferred(…)`. Declined: reading it under `StrictMode.allowThreadDiskWrites()`, which hides the
   I/O rather than moving it. Neither reference has a counterpart.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **on `AndroidHttpFetcher` a 407 is `FAILED` with no
-  `httpStatus` (B69).** Android's `HttpsURLConnection` cannot return a 407: from the origin it throws
-  `ProtocolException` (AOSP `external/okhttp` `HttpEngine.followUpRequest`), and from a proxy's `CONNECT` that the
-  default authenticator does not answer, `IOException` (`RealConnection.createTunnel`). The test-plan rows say so
-  (`AndroidFetcherDeviceTest`). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **on `AndroidHttpFetcher` with no proxy configured a 407 is
+  `FAILED` with no `httpStatus` (B69).** With no HTTP proxy on the route, Android's `HttpsURLConnection` throws
+  `ProtocolException` on an origin's 407 (AOSP `external/okhttp` `HttpEngine.followUpRequest`); through a proxy, a 407
+  to the `CONNECT` the default authenticator does not answer throws `IOException` (`RealConnection.createTunnel`), and a
+  407 from inside the tunnel is returned with its status. Each is `FAILED` and none a success; the test-plan rows say
+  so (`AndroidFetcherDeviceTest`, with and without a proxy). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
   synthesising a 407 response from those exceptions' messages, which are not API.
-- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`RevoktAndroid.logger()` logs where
-  `Log.isLoggable("revokt", priority)` (B70).** Android's convention: a tag logs `INFO` and above unless
+- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`RevoktAndroid.logger()` is the default only
+  on an Android runtime, and logs where `Log.isLoggable("revokt", priority)` (B70).** §3 makes it the default when
+  revokt-android resolves by class name; it is so only where §4's `android.os.Build` probe also passes, so a JVM with
+  revokt-android over `android.jar` stubs, whose `Log` would swallow every line, keeps JUL (`DefaultLoggerJvmTest`). Android's convention: a tag logs `INFO` and above unless
   `log.tag.revokt` says otherwise, so `DEBUG`, one line per evaluation, is hidden by default, as it is under
   `RevoktLoggers.jul()` at JUL's default `INFO` level (`android.md`, `RevoktAndroidLoggerTest`). Firefox for Android
   gates its logs by build and pref; upki leaves the level to the `log` crate's logger. Declined: `Log.println` at every

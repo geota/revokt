@@ -1865,6 +1865,8 @@ public class Revokt private constructor(
             get() = trust ?: AndroidRuntime.detect().also { trust = it }
             set(value) {
                 trust = value
+                // A default http chosen for the previous platform trust is chosen again; an explicit one stays.
+                if (!explicitHttp) fetcher = null
             }
 
         private var log: RevoktLogger? = null
@@ -1904,9 +1906,12 @@ public class Revokt private constructor(
 
         private var fetcher: HttpFetcher? = null
 
+        /** Whether [http] was set, so a [platformTrust] change keeps it. */
+        private var explicitHttp = false
+
         /**
          * The transport every fetching source fetches through (spec §3 `HttpFetcher`, §4 `http`). Default: chosen at the
-         * first read or at [build] from [platformTrust]; with `AndroidPlatformTrust`, `OkHttpFetcher` over a fresh
+         * first read or at [build] from [platformTrust], and again after a [platformTrust] change; with `AndroidPlatformTrust`, `OkHttpFetcher` over a fresh
          * `OkHttpClient()` when revokt-okhttp resolves by class name, else `AndroidHttpFetcher()` from revokt-android;
          * otherwise `JdkHttpFetcher()`.
          */
@@ -1915,6 +1920,7 @@ public class Revokt private constructor(
             get() = fetcher ?: AndroidRuntime.defaultHttp(platformTrust).also { fetcher = it }
             set(value) {
                 fetcher = value
+                explicitHttp = true
             }
 
         internal var maxFilterBytes: Long = RevoktLimits.MAX_FILTER_BYTES
