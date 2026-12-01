@@ -106,6 +106,12 @@ Scope changes to keys already trusted:
   `ktor-client-mock`, `ktor-client-cio`, `ktor-client-okhttp` and `ktor-client-okhttp-jvm` `.module`s, whose SHA-256s
   match the ones recorded (and `okhttp-jvm` 5.5.0's jar and `.module` and `okhttp` 5.5.0's `.module` under
   `5DD80B0D…`).
+  #376 adds `ktor-client-java` 3.6.0 (`revokt-ktor-java`'s engine, `api` there) under the same `io.ktor` trust, and
+  its `kotlinx-coroutines-jdk8` 1.11.0 under the existing `org.jetbrains.kotlinx` trust (`E7DC75FC…3D5839A2262CBBFB`):
+  no trust change. `gpg --verify` of the Maven Central `.asc` signatures, with each key as `keyserver.ubuntu.com` serves
+  it, printed "Good signature from Ktor Release" for the `ktor-client-java-jvm` jar and `.module` and the
+  `ktor-client-java` `.module`, and "Good signature from Kotlin Libraries Release" for the `kotlinx-coroutines-jdk8` jar
+  and `.module`; each SHA-256 recorded equals `shasum -a 256` of the file.
   #377 adds `ktor-client-android` 3.6.0 (`revokt-ktor-android`'s engine, `api` there) under the same `io.ktor` trust, and
   makes `ktor-client-cio` `revokt-ktor-cio`'s `api` engine: no trust change. `gpg --verify` of the Maven Central `.asc`
   signatures, with the key as `keyserver.ubuntu.com` serves it, printed "Good signature from Ktor Release" for the
