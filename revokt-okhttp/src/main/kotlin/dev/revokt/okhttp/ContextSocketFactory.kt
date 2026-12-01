@@ -14,7 +14,7 @@ import javax.net.ssl.SSLSocketFactory
  * factory references the context's SPI rather than the `SSLContext`; a client holding the bare factory would let the
  * memo entry die, and the next `sslContext(delegate)` would build a new context with its own TLS session cache. Every
  * `SocketFactory` method is the context's factory's, so the sockets are the context's own; the server-side
- * `createSocket(Socket, InputStream, Boolean)`, which API 26 does not have, keeps `SSLSocketFactory`'s default.
+ * `createSocket(Socket, InputStream, Boolean)`, which API 28 does not have, keeps `SSLSocketFactory`'s default.
  */
 internal class ContextSocketFactory(
     val context: SSLContext,

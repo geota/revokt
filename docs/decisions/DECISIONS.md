@@ -955,7 +955,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   the type public: `verifiedChain` returns null for a delegate `X509TrustManagerExtensions` refuses, `cleanedChain`
   gives the 3-arg return then (the presented list on the JVM), and `isSameTrustConfiguration` lives on `PlatformTrust`
   (spec §3, §5.1 overload table). The anchors are the trust manager's anchor snapshot's, and `getAcceptedIssuers()` read
-  at the call only before it has one (B53, `android.md`). Declaring
+  at the call only before it has one (B54, `android.md`). Declaring
   the 3-arg method makes OkHttp pick `AndroidCertificateChainCleaner` (`AndroidCertificateChainCleaner.kt`,
   `buildIfSupported`); without revokt a plain delegate gets the Basic cleaner, so this keeps the deployed behaviour.
   Declined: (a) throwing, whose residual is that every pinned call and every `Handshake.peerCertificates` read fails on
@@ -1018,8 +1018,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   replaced while revokt's trust manager was kept, which runs no revokt check, fails the startup assertion it exists
   for. The cost: a consumer wrapper around the wired factory answers null even where it still delegates to revokt's
   (test-plan.md `RevoktOkHttpTest`). No reference has an OkHttp binding.
+- 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B53).** From API 28 the platform enforces
+  its hidden-API restrictions, so a reflective lookup of a platform trust manager's methods cannot be relied on, and
+  `X509TrustManagerExtensions.isSameTrustConfiguration` is public (N2 above uses it), so no pre-28 branch is needed.
+  That means fewer code paths and one less emulator image: the matrix is API 28, 31, 34 and 36. The jvm modules'
+  animal-sniffer check uses `gummy-bears-api-28` 0.16.0, signed by the same Toast Open Source key that #110 trusted for
+  the API-26 signature (CE4B22DFBAE4458F43D3D5D3AD228764EA2E4BE9, a good signature on the Maven Central POM and
+  signature file), and the trust line moves to the new artifact. The consumer floor's AGP is unchanged: the AGP 8.5.2
+  `android-consumer` fixture now builds at minSdk 28. Declined: staying at 26, which keeps the pre-28 paths and the
+  API-26 emulator image.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **a plain delegate's 3-arg return is cleaned
-  against the anchor snapshot (B53).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
+  against the anchor snapshot (B54).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
   `RevoktTrustManager` passes a view of the delegate whose `getAcceptedIssuers()` answers its anchor snapshot's anchors
   (their platform encodings), and the delegate itself before it has a snapshot, as `android.md` states; the §3
   signature is unchanged (`PlainDelegateChainTest`). upki's verifier takes its roots once, when it is built (a rustls
@@ -1027,19 +1036,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   at each verification and checks pins against the chain mozilla::pkix built. Declined: a live read at every call,
   which the signature alone suggests and which diverges from the walker's anchors after a trust-store change.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`AndroidPlatformTrust.verifiedChain` passes the
-  authType `UNKNOWN` (B54).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
+  authType `UNKNOWN` (B55).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
   delegate at flow step 1, and Conscrypt's `TrustManagerImpl` only refuses an empty one, so the extension call passes
   `UNKNOWN`, as `Revokt.evaluate` does (§4; `android.md`). #381's `AcceptanceMemoTest` row ("an authType of `x` reaches
   the delegate unvalidated") therefore holds for the 2-arg call, not the extension call. Neither reference has an
   authType: webpki checks key usage by role (`KeyUsage::server_auth`), and mozilla::pkix by EKU and KU per role.
   Declined: an authType parameter on `PlatformTrust.verifiedChain`, a core §3 change.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`
-  reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B55).** It warns on `AndroidPlatformTrust` when the policy rejects
+  reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B56).** It warns on `AndroidPlatformTrust` when the policy rejects
   `NO_ISSUER` and has no exemption registered on it, whatever preset it derives from, since that is when the §5.2 gap
   rejects (`AndroidPlatformTrustTest`). Declined: "derives from the `STRICT` preset", which misses `DEFAULT` with
   `NO_ISSUER` raised to `REJECT` and warns for `STRICT` with it lowered. Neither reference has a counterpart.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **an unusable step-4 chain is a failed step 4
-  (B56).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
+  (B57).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
   as a throw at decision step 4: the null-host retry, then step 5. Otherwise the path is read as a verified path is
   (`decideVerified`): the second certificate's key, the leaf's own for one certificate, and no key (the boundary's
   `ENGINE_ERROR`) when the second does not parse (`android.md`, `StepFourTest`). Used as it is, a list not starting with

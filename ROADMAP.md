@@ -101,7 +101,7 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
   readiness future.
 - **Operability:** `OBSERVE` events, `status()` and `state`, to measure a policy before enforcing it.
 - **Android:**
-  - an instrumented test suite on API 26, 31, 34 and 36;
+  - an instrumented test suite on API 28, 31, 34 and 36;
   - WorkManager periodic sync;
   - a Baseline Profile;
   - a consumer build with AGP 8.5.2.
