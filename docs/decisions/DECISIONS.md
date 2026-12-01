@@ -1098,7 +1098,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   the Robolectric class lives in revokt-android's test source set, which takes `revokt-ktor-cio` and Ktor's OkHttp
   engine as `testImplementation`; the engine's OkHttp 5 is excluded there, so `PlainDelegateChainTest` keeps OkHttp
   4.12, and the "OkHttp-engine client builds" row only builds a client and runs `build()`'s checks, which touch no
-  OkHttp class. The JVM half runs in `RevoktKtorCioTest` with the probe injected (test-plan.md). The CIO adapter reads
+  OkHttp class: `preconfigured` is null, the engine's client cache and prototype are lazy, and `close()` touches no
+  client when none was made. That is the sharp edge: the engine is compiled against OkHttp 5 and runs here on 4.12, so
+  a later fetcher check that reads OkHttp members fails this row with a linkage error, loudly, never silently passing;
+  such a change moves the row to an OkHttp 5 classpath. The JVM half runs in `RevoktKtorCioTest` with the probe injected (test-plan.md). The CIO adapter reads
   `revokt-ktor-core`'s Android probe (`@RevoktInternalApi`), so the adapter and the fetcher detect Android alike.
   Declined: Robolectric in a JVM module (a second Robolectric setup outside the convention), and a test-only Android
   module. Neither reference has a Ktor binding or a Robolectric tier (B54).

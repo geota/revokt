@@ -27,7 +27,9 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   classes).
 - The Android adapter gives every connection of a client the same socket factory and leaves the connection's
   hostname verifier as it is; `HttpURLConnection`'s pool keys on the factory, so it reuses the client's connections and
-  never a plain client's (`RevoktKtorAndroidTest`).
+  never a plain client's, and a certificate for another host still fails (`RevoktKtorAndroidTest`). The engine runs
+  `requestConfig` after `sslManager` on every connection, so a `requestConfig` that sets the socket factory or hostname
+  verifier replaces revokt's TLS whatever the block order; the mark stays, so the fetcher still refuses that client.
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the

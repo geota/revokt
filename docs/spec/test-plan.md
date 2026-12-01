@@ -643,8 +643,10 @@ tests; **live checks** are informational.
     not re-evaluated; `RevoktKtorCioTest` also: with the probe answering Android the adapter throws
     `IllegalStateException` naming `CIO_ON_ANDROID`, with `trustManagerCount` unchanged, no trust manager set and the
     engine not marked, and on the JVM the adapter wires and the fetcher over a plain CIO client builds
-    (`KtorCioRefusalTest`'s JVM half); `RevoktKtorAndroidTest` also: every connection of a client takes the same socket
-    factory, not the platform's default.
+    (`KtorCioRefusalTest`'s JVM half), and a certificate for another host fails after the delegate trusted the chain;
+    `RevoktKtorAndroidTest` also: every connection of a client takes the same socket factory, so a second request rides
+    the first one's connection; a wired client's request never rides a plain client's pooled connection, nor the
+    reverse; a certificate for another host fails.
   - `KtorCioRefusalTest` [Robolectric; in revokt-android's unit tests, the Robolectric tier] (§4 R `CIO_ON_ANDROID`,
     §5.4): the CIO adapter throws `IllegalStateException` naming `CIO_ON_ANDROID` and leaves the engine config and
     `trustManagerCount` unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →

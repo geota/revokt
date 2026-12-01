@@ -28,7 +28,9 @@ import javax.net.ssl.X509TrustManager
  *   `revokt.trustManager(delegate)`, a further instance (spec §4). A delegate `trustManager(delegate)` refuses throws
  *   here, as it does there, and the config is left unchanged.
  * - **Call it last.** It adds an `engine { }` block that sets `sslManager`: it replaces one an earlier block set, and a
- *   later block's `sslManager` replaces revokt's.
+ *   later block's `sslManager` replaces revokt's. The engine runs `requestConfig` after `sslManager` on every
+ *   connection, so a `requestConfig` that sets the socket factory or hostname verifier replaces revokt's TLS whatever
+ *   the block order; the mark still makes `KtorHttpFetcher` refuse such a client.
  * - **Waits for data.** The engine handshakes on a socket, whose `checkServerTrusted` overload waits at flow step 0 for
  *   the first data under a policy that needs it (spec §5.1 overload table, "Readiness").
  * - **The `SSLContext`.** The client holds the context for as long as it lives, so `revokt.sslContext(delegate)`
