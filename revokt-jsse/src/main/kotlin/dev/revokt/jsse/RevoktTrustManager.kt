@@ -14,12 +14,12 @@ import dev.revokt.TrustManagerStatus
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.engine.runtime.AnchorRefresh
+import dev.revokt.engine.runtime.PlatformChain
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.ref.WeakReference
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -99,6 +99,9 @@ public class RevoktTrustManager internal constructor(
             AnchorRefresh(owner.config.timeSource, launcher).also { launcher.refresh = it }
         }
 
+    /** Where the 3-arg return over a plain delegate takes its anchors from (`android.md` "Over a plain delegate"). */
+    private val cleaning = CleaningAnchors()
+
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
 
@@ -117,7 +120,12 @@ public class RevoktTrustManager internal constructor(
     ) {
         val e = extended
         if (e != null) e.checkServerTrusted(chain, authType, socket) else delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost }, waits = true)
+        afterPlatform(
+            chain,
+            peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost },
+            waits = true,
+            platform = stepFour(owner.config, delegate, chain),
+        )
     }
 
     override fun checkServerTrusted(
@@ -127,13 +135,31 @@ public class RevoktTrustManager internal constructor(
     ) {
         val e = extended
         if (e != null) e.checkServerTrusted(chain, authType, engine) else delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, peerHost { engine?.peerHost }, waits = false)
+        afterPlatform(
+            chain,
+            peerHost { engine?.peerHost },
+            waits = false,
+            platform = stepFour(owner.config, delegate, chain),
+        )
     }
 
     /**
-     * The 3-arg host overload (spec §5.1 overload table, `android.md`), which `X509TrustManagerExtensions` duck-types
-     * on Android. On the JVM, where the platform offers no verified chain (`verifiedChain` is null, §5.3), step 1 is
-     * the delegate's 2-arg call, host' comes from [host], and the return value is the presented chain as a list.
+     * The 3-arg host overload (spec §5.1 overload table, `android.md` "`RevoktTrustManager` on Android"), which
+     * `X509TrustManagerExtensions` duck-types on Android, so OkHttp's `AndroidCertificateChainCleaner` calls it. Its
+     * return is what OkHttp's `CertificatePinner` and `Handshake.peerCertificates` read, so it is always a path the
+     * platform or the cleaner built, never the presented list as such (B45):
+     * - **Flow step 1** is `platformTrust.verifiedChain(delegate, chain, host')`, the platform's verified chain (on Android
+     *   over an extended delegate, `X509TrustManagerExtensions`' 3-arg call): that list is the return value, and decision
+     *   step 4's result, so no second platform validation runs.
+     * - **Where `verifiedChain` is null** (the JVM, an Android plain delegate), flow step 1 is the delegate's 2-arg call,
+     *   host' comes from [host], and the return is `platformTrust.cleanedChain(…)`: the presented chain on the JVM,
+     *   where OkHttp cleans it itself, and on Android the path OkHttp's `BasicCertificateChainCleaner` builds, or a
+     *   `CertificateException`. Its anchors are this instance's anchor snapshot's, through a view of the delegate whose
+     *   `getAcceptedIssuers()` answers them; before the instance has a snapshot, the delegate's own, read at the call.
+     *
+     * Either way the return value is flow step 1's: a throw propagates unchanged and nothing else runs, and the path is
+     * built in every lifecycle state and under every `Enforcement` (`PlainDelegateChainTest`). [authType] reaches the
+     * delegate's 2-arg call unvalidated.
      */
     @Throws(CertificateException::class)
     public fun checkServerTrusted(
@@ -141,42 +167,34 @@ public class RevoktTrustManager internal constructor(
         authType: String?,
         host: String?,
     ): List<X509Certificate> {
-        delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, host, waits = true)
-        return chain?.toList().orEmpty()
+        val certificates = certificatesOf(chain)
+        val trust = owner.config.platformTrust
+        val verified = trust.verifiedChain(delegate, certificates, owner.handshakes.hostPrime(host))
+        val result: List<X509Certificate>
+        val platform: PlatformChain
+        if (verified != null) {
+            result = verified
+            // Decision step 4's result is this call's: no second validation, and no null-host retry (#381).
+            platform = PlatformChain { stepHost -> verified.takeIf { stepHost != null } }
+        } else {
+            delegate.checkServerTrusted(chain, authType)
+            result = trust.cleanedChain(cleaning.delegate(anchors, delegate), certificates, host)
+            platform = PlatformChain { null }
+        }
+        afterPlatform(chain, host, waits = true, platform = platform.takeIf { owner.config.androidRuntime })
+        return result
     }
 
     /**
      * Whether [hostname1] and [hostname2] share one trust configuration (`X509TrustManagerExtensions`, which OkHttp asks
-     * before it coalesces HTTP/2 connections): the delegate's answer when it declares this method, as Android's
-     * `RootTrustManager` does, else true, as `X509TrustManagerExtensions` answers for such a delegate. revokt adds no
-     * per-host configuration of its own. A method this code cannot invoke, and a checked exception from it, throw an
-     * unchecked `IllegalStateException` (Android's `X509TrustManagerExtensions` wraps them in a `RuntimeException`);
-     * the delegate's own unchecked throw propagates unchanged.
+     * before it coalesces HTTP/2 connections): `platformTrust.isSameTrustConfiguration(delegate, …)` (spec §3). On the
+     * JVM that is the delegate's answer when it declares this method, else true; on Android, `android.md`. revokt adds
+     * no per-host configuration of its own.
      */
     public fun isSameTrustConfiguration(
         hostname1: String?,
         hostname2: String?,
-    ): Boolean {
-        // No such public method: one trust configuration, X509TrustManagerExtensions' default.
-        val method = sameTrustConfigurationMethod(delegate) ?: return true
-        val failure: Throwable =
-            try {
-                return method.invoke(delegate, hostname1, hostname2) as Boolean
-            } catch (e: IllegalAccessException) {
-                // A public method on a class this code cannot access: unchecked, as X509TrustManagerExtensions throws.
-                IllegalStateException("isSameTrustConfiguration is not accessible on ${delegate.javaClass.name}", e)
-            } catch (e: InvocationTargetException) {
-                // The delegate's own unchecked throw propagates as it is; a checked one is wrapped, as Android does.
-                val cause = e.cause
-                if (cause is RuntimeException || cause is Error) {
-                    cause
-                } else {
-                    IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
-                }
-            }
-        throw failure
-    }
+    ): Boolean = owner.config.platformTrust.isSameTrustConfiguration(delegate, hostname1, hostname2)
 
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
@@ -263,6 +281,7 @@ public class RevoktTrustManager internal constructor(
     ): Verdict {
         val certificates = chain.toTypedArray()
         delegate.checkServerTrusted(certificates, "UNKNOWN")
+        val platform = stepFour(owner.config, delegate, certificates)
         val gate = owner.handshakeGate
         val slot = gate.enter()
         try {
@@ -284,6 +303,7 @@ public class RevoktTrustManager internal constructor(
                 owner.shadowNow,
                 caches,
                 refresh,
+                platform,
             )
         } finally {
             gate.exit(slot)
@@ -300,6 +320,7 @@ public class RevoktTrustManager internal constructor(
         chain: Array<out X509Certificate>?,
         host: String?,
         waits: Boolean,
+        platform: PlatformChain? = null,
     ) {
         val gate = owner.handshakeGate
         val slot = gate.enter()
@@ -318,7 +339,7 @@ public class RevoktTrustManager internal constructor(
                 // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
                 if (waits) owner.readiness.awaitData(current.policy.policy)
                 gate.probe(HandshakeGate.Point.AFTER_STEP_0)
-                evaluate(chain, host, current, shadow)
+                evaluate(chain, host, current, shadow, platform)
             }
         } finally {
             gate.exit(slot)
@@ -346,13 +367,24 @@ public class RevoktTrustManager internal constructor(
         host: String?,
         settings: Settings,
         shadow: PolicyPair<RevoktPolicy?>,
+        platform: PlatformChain?,
     ) {
         val enforcement = settings.enforcement
         // In STARTED this instance has its snapshot: start() set it before the flip, or creation in STARTED did.
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
         val verdict =
-            owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches, refresh)
+            owner.handshakes.evaluate(
+                chain,
+                host,
+                index,
+                enforcement,
+                settings.policy,
+                shadow,
+                caches,
+                refresh,
+                platform,
+            )
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
@@ -408,13 +440,27 @@ private class RefreshLauncher(
     ) = owner.deferRefresh(delayMillis, task)
 }
 
-/** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */
-private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =
-    delegate.javaClass.methods.firstOrNull {
-        it.name == "isSameTrustConfiguration" &&
-            it.returnType == Boolean::class.javaPrimitiveType &&
-            it.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java))
-    }
+/**
+ * Decision step 4's platform call for [chain] (spec §5.1, Android): `platformTrust.verifiedChain(delegate, chain,
+ * host')`, at host' and then, after a throw, at no host; null off Android, where step 4 does not run.
+ */
+private fun stepFour(
+    config: RevoktConfig,
+    delegate: X509TrustManager,
+    chain: Array<out X509Certificate>?,
+): PlatformChain? {
+    if (!config.androidRuntime) return null
+    val certificates = certificatesOf(chain)
+    val trust = config.platformTrust
+    return PlatformChain { host -> trust.verifiedChain(delegate, certificates, host) }
+}
+
+/**
+ * [chain] as `PlatformTrust` takes it: a copy, so a platform call cannot change the caller's array; an absent chain is
+ * empty. Elements stay as the caller passed them (flow step 1 has already refused a chain the platform cannot read).
+ */
+private fun certificatesOf(chain: Array<out X509Certificate>?): Array<X509Certificate> =
+    chain?.let { c -> Array(c.size) { c[it] } } ?: emptyArray()
 
 /**
  * What a `Revokt`'s trust managers share around a handshake: the in-flight count that `close()`'s drain waits on (spec
@@ -496,4 +542,46 @@ internal class HandshakeGate {
             while (slots[old].get() > 0) drained.awaitUninterruptibly()
         }
     }
+}
+
+/**
+ * The delegate `cleanedChain` reads its anchors from (`android.md` "Over a plain delegate"): a view whose
+ * `getAcceptedIssuers()` answers the anchor snapshot's anchors once the trust manager has a snapshot, else the delegate
+ * itself, read at the call. The snapshot's certificates are parsed once per snapshot.
+ */
+private class CleaningAnchors {
+    @Volatile
+    private var parsed: Pair<IndexedSnapshot, Array<X509Certificate>>? = null
+
+    fun delegate(
+        snapshot: IndexedSnapshot?,
+        delegate: X509TrustManager,
+    ): X509TrustManager {
+        if (snapshot == null) return delegate
+        val certificates =
+            parsed?.takeIf { it.first === snapshot }?.second
+                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = snapshot to it }
+        return SnapshotAnchors(delegate, certificates)
+    }
+}
+
+/**
+ * [delegate] with [anchors], an anchor snapshot's, as its accepted issuers: what `cleanedChain` cleans against once a
+ * trust manager has a snapshot. Every check delegates unchanged.
+ */
+private class SnapshotAnchors(
+    private val delegate: X509TrustManager,
+    private val anchors: Array<X509Certificate>,
+) : X509TrustManager {
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = delegate.checkServerTrusted(chain, authType)
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = delegate.checkClientTrusted(chain, authType)
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = anchors.copyOf()
 }

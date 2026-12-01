@@ -954,7 +954,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   class tells a plain delegate from an extended one through two new `PlatformTrust` members, settled before #379 makes
   the type public: `verifiedChain` returns null for a delegate `X509TrustManagerExtensions` refuses, `cleanedChain`
   gives the 3-arg return then (the presented list on the JVM), and `isSameTrustConfiguration` lives on `PlatformTrust`
-  (spec §3, §5.1 overload table). Declaring
+  (spec §3, §5.1 overload table). The anchors are the trust manager's anchor snapshot's, and `getAcceptedIssuers()` read
+  at the call only before it has one (B57, `android.md`). Amended at #379 (lead, PR #437 review N1): the list is the
+  cleaner's as of OkHttp 5, with its basic-constraints check (square/okhttp#6921: a signer whose `basicConstraints` is
+  below the intermediates beneath it is not followed), so the cleaner matches the strictest OkHttp and a presented
+  end-entity certificate never signs the leaf into the path; OkHttp 4.12 follows it, and is the differential only for
+  chains whose signers are CAs. Declaring
   the 3-arg method makes OkHttp pick `AndroidCertificateChainCleaner` (`AndroidCertificateChainCleaner.kt`,
   `buildIfSupported`); without revokt a plain delegate gets the Basic cleaner, so this keeps the deployed behaviour.
   Declined: (a) throwing, whose residual is that every pinned call and every `Handshake.peerCertificates` read fails on
@@ -963,7 +968,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   pins against the chain mozilla::pkix built, never the presented list. upki's verifier likewise works on webpki's one
   verified path. With it, N2: on Android
   `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
-  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate.
+  see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate (`false` from
+  #379, B62).
 - 2026-11-30 (maintainer, #378): **the Android modules build on AGP 9.5.3 with its built-in Kotlin (B46).** No AGP 8.x
   applies on the repository's Gradle 9.9.2: Gradle 9.6.0 removed the internal `InternalProblems` API that AGP 8's
   library plugin uses, and applying AGP 8.13.2, CONTRIBUTING §3's former pin, fails with "a Gradle internal API that was
@@ -1017,7 +1023,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   replaced while revokt's trust manager was kept, which runs no revokt check, fails the startup assertion it exists
   for. The cost: a consumer wrapper around the wired factory answers null even where it still delegates to revokt's
   (test-plan.md `RevoktOkHttpTest`). No reference has an OkHttp binding.
-
 - 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B53).** From API 28 the platform enforces
   its hidden-API restrictions, so a reflective lookup of a platform trust manager's methods cannot be relied on, and
   `X509TrustManagerExtensions.isSameTrustConfiguration` is public (N2 above uses it), so no pre-28 branch is needed.
@@ -1048,3 +1053,43 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   are read by reflection, from the independent review of PR #436. A revokt trust manager wired by hand into an
   engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired
   client → `build()` throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B54).
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **a plain delegate's 3-arg return is cleaned
+  against the anchor snapshot (B57).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
+  `RevoktTrustManager` passes a view of the delegate whose `getAcceptedIssuers()` answers its anchor snapshot's anchors
+  (their platform encodings), and the delegate itself before it has a snapshot, as `android.md` states; the §3
+  signature is unchanged (`PlainDelegateChainTest`). upki's verifier takes its roots once, when it is built (a rustls
+  `WebPkiServerVerifier` over an `Arc<RootCertStore>`), which is a snapshot; Firefox reads the NSS certificate database
+  at each verification and checks pins against the chain mozilla::pkix built. Declined: a live read at every call,
+  which the signature alone suggests and which diverges from the walker's anchors after a trust-store change.
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`AndroidPlatformTrust.verifiedChain` passes the
+  authType `UNKNOWN` (B58).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
+  delegate at flow step 1, and Conscrypt's `TrustManagerImpl` only refuses an empty one, so the extension call passes
+  `UNKNOWN`, as `Revokt.evaluate` does (§4; `android.md`). #381's `AcceptanceMemoTest` row ("an authType of `x` reaches
+  the delegate unvalidated") therefore holds for the 2-arg call, not the extension call. Neither reference has an
+  authType: webpki checks key usage by role (`KeyUsage::server_auth`), and mozilla::pkix by EKU and KU per role.
+  Declined: an authType parameter on `PlatformTrust.verifiedChain`, a core §3 change.
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`
+  reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B59).** It warns on `AndroidPlatformTrust` when the policy rejects
+  `NO_ISSUER` and has no exemption registered on it, whatever preset it derives from, since that is when the §5.2 gap
+  rejects (`AndroidPlatformTrustTest`). Declined: "derives from the `STRICT` preset", which misses `DEFAULT` with
+  `NO_ISSUER` raised to `REJECT` and warns for `STRICT` with it lowered. Neither reference has a counterpart.
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **an unusable step-4 chain is a failed step 4
+  (B60).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
+  as a throw at decision step 4: the null-host retry, then step 5. Otherwise the path is read as a verified path is
+  (`decideVerified`): the second certificate's key, the leaf's own for one certificate, and no key (the boundary's
+  `ENGINE_ERROR`) when the second does not parse (`android.md`, `StepFourTest`). Used as it is, a list not starting with
+  the leaf would pair the presented leaf's serial with another chain's issuer key. webpki and mozilla::pkix build the
+  path from the end-entity, so theirs always starts with it.
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **the Android unit tests run on JUnit 4, with no
+  junit-vintage-engine (B61).** Robolectric's runner is JUnit 4's, so the android-library convention sets `useJUnit()` on
+  the unit-test tasks and each Robolectric test class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s;
+  revokt-android takes `junit:junit` 4.13.2 (and hamcrest-core 1.3) as `testImplementation`, since Robolectric 4.18 does
+  not bring it, reusing #374's verification entries. Declined: junit-vintage-engine on the JUnit Platform, a further
+  dependency that pulls the same JUnit 4. Neither reference builds with Gradle.
+- 2026-11-30 (lead, #379, PR #437 push review; for the maintainer to confirm): **`AndroidPlatformTrust
+  .isSameTrustConfiguration` fails closed (B62).** Where `X509TrustManagerExtensions` cannot wrap the delegate (a plain
+  delegate), it answers `false`, not the `true` B45's N2 gave, so a consumer that coalesces or shares results by trust
+  configuration never does so across hosts on a configuration revokt cannot read (`android.md`, `PlainDelegateChainTest`).
+  The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
+  itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
+  has a counterpart, since neither calls Android's platform trust manager.

@@ -10,6 +10,9 @@ import dev.revokt.engine.parse.PlatformRead
 import okio.Buffer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import java.io.ByteArrayInputStream
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Objects
 import java.util.concurrent.atomic.AtomicLong
@@ -68,6 +71,25 @@ public object AnchorSnapshots {
                 .createdMillis(nowMillis)
                 .build()
         return IndexedSnapshot(snapshot, index)
+    }
+
+    /**
+     * [snapshot]'s anchors as certificates, from the platform's own encodings (`getEncoded()`), in the snapshot's order:
+     * the anchors a plain delegate's 3-arg return is cleaned against once the trust manager has a snapshot (`android.md`
+     * "Over a plain delegate"). An encoding `CertificateFactory` rejects is left out.
+     */
+    public fun certificates(snapshot: AnchorSnapshot): List<X509Certificate> {
+        val factory = CertificateFactory.getInstance("X.509")
+        return snapshot.platformEncodings.mapNotNull { der ->
+            try {
+                factory.generateCertificate(ByteArrayInputStream(der.toByteArray())) as? X509Certificate
+            } catch (
+                // The snapshot kept an anchor the platform's factory cannot read again: it cleans nothing.
+                @Suppress("SwallowedException") e: CertificateException,
+            ) {
+                null
+            }
+        }
     }
 
     /** SHA-256 of the distinct [ders], sorted as unsigned bytes and concatenated. */

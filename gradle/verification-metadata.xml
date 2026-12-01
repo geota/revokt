@@ -12,6 +12,10 @@
               are verified by SHA-256 below instead of trusting two more keys. -->
          <ignored-key id="6A65176A0FB1CD0B" reason="Paul King (Groovy): signs groovy-bom 4.0.11's POM only; checked by SHA-256"/>
          <ignored-key id="72FEFD1572EB75E1" reason="Spockframework Robot: signs spock-bom 2.3-groovy-4.0's POM only; checked by SHA-256"/>
+         <!-- #379: Sonatype's keys sign only the two parent POMs Robolectric's dependencies inherit, checked by SHA-256
+              below, as #215 does for the BOM POMs. -->
+         <ignored-key id="0374CF2E8DD1BDFD" reason="Sonatype release key: signs oss-parent 4's POM only; checked by SHA-256"/>
+         <ignored-key id="571A5291E827E1C7" reason="Central sync with maven.java.net: signs jvnet-parent 3's POM only; checked by SHA-256"/>
          <!-- #374: hamcrest-core 1.3 (2012) is JUnit 4.13.2's dependency, which MockWebServer's okhttp3.mockwebserver API
               needs. Its .asc signatures verify under this key as keyserver.ubuntu.com serves it (uid Tom Denley), but
               Hamcrest publishes no signing key or fingerprint (RELEASING.md, the GitHub account), so the three files
@@ -39,6 +43,7 @@
             <trusting group="androidx.databinding"/>
             <trusting group="^com[.]android($|([.].*))" regex="true"/>
          </trusted-key>
+         <trusted-key id="0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42" group="^androidx[.]test($|([.].*))" regex="true"/>
          <trusted-key id="10F3C7A02ECA55E502BADCF3991EFB94DB91127D" group="org.ow2" name="ow2" version="1.5.1"/>
          <trusted-key id="120D6F34E627ED3A772EBBFE55C7E5E701832382" group="org.snakeyaml" name="snakeyaml-engine" version="2.7"/>
          <trusted-key id="13AC2213964ABE1D1C147C0E1939A2520BAB1D90">
@@ -56,6 +61,7 @@
          <trusted-key id="1A55F091AD28C07F831FA44D7905DE25C78AD456" group="com.google.protobuf"/>
          <trusted-key id="1D0A8B5E77C678A7C724445ABF984B4145EA13F7" group="com.squareup"/>
          <trusted-key id="1D85469D8559C2E1DF5F925131D2D79DF7E85DD3" group="org.jcommander" name="jcommander" version="1.85"/>
+         <trusted-key id="2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC" group="com.almworks.sqlite4java" name="sqlite4java" version="1.0.392"/>
          <trusted-key id="2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB">
             <trusting group="commons-codec" name="commons-codec" version="1.17.1"/>
             <trusting group="commons-io"/>
@@ -68,6 +74,7 @@
          </trusted-key>
          <trusted-key id="2E3A1AFFE42B5F53AF19F780BCF4173966770193" group="org.jetbrains" name="annotations" version="13.0"/>
          <trusted-key id="2E92113263FC31C74CCBAAB20E91C2DE43B72BB1" group="org.ec4j.core"/>
+         <trusted-key id="2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC" group="org.yaml" name="snakeyaml" version="2.7"/>
          <trusted-key id="3051D45031E13516A6E8FAFF280D66A55F5316C5" group="org.bitbucket.b_c"/>
          <trusted-key id="31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C" group="com.googlecode.juniversalchardet"/>
          <trusted-key id="32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA" group="org.codehaus.mojo"/>
@@ -79,9 +86,10 @@
          <trusted-key id="47EB6836245D2D40E89DFB4136D4E9618F3ADAB5" group="io.github.oshai"/>
          <trusted-key id="49CF4E3B2996BE658A57DD39655CCC51B9BD2C38" group="org.conscrypt" name="conscrypt-openjdk-uber" version="2.7.0"/>
          <trusted-key id="4BF79B8259007B566D2FCE82296CD27F60EED12C" group="com.google.crypto.tink"/>
+         <trusted-key id="4F7E32D440EF90A83011A8FC6425559C47CC79C4" group="javax.annotation" name="javax.annotation-api" version="1.3.2"/>
          <trusted-key id="4F8FEC6785F611D9A712EA2734918B7D3969D2F5" group="com.google.dagger"/>
          <trusted-key id="517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD" group="net.sf.jopt-simple"/>
-         <trusted-key id="5767F9CDE920750621875079A40E24B5B408DBD5" group="org.robolectric" name="android-all-instrumented" version="16-robolectric-13921718-2-i7"/>
+         <trusted-key id="5767F9CDE920750621875079A40E24B5B408DBD5" group="org.robolectric"/>
          <trusted-key id="5897253BEA3046AEEA95A067E93671C7272B7B3F" group="org.jdom"/>
          <trusted-key id="5DD80B0DDCCBE005F0A47FD66751E1A6E2001B8D">
             <trusting group="com.squareup.okhttp3" name="mockwebserver"/>
@@ -95,6 +103,7 @@
             <trusting group="ch.qos.logback"/>
             <trusting group="org.slf4j"/>
          </trusted-key>
+         <trusted-key id="638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C" group="com.google.testparameterinjector" version="1.25"/>
          <trusted-key id="694621A7227D8D5289699830ABE9F3126BB741C1">
             <trusting group="com.google.guava"/>
             <trusting group="com.google.jimfs"/>
@@ -145,6 +154,8 @@
          <trusted-key id="D233B6C6E7EDC0866D486C166054D87C226DFDC2" group="com.code-intelligence"/>
          <trusted-key id="D477D51812E692011DB11E66A6EA2E2BF22E0543" group="io.github.java-diff-utils"/>
          <trusted-key id="D6F1BC78607808EC8E9F69437A8860944FAD5F62" group="org.apache.commons"/>
+         <trusted-key id="DBD744ACE7ADE6AA50DD591F66B50994442D2D40" group="com.squareup.okio" version="3.6.0"/>
+         <trusted-key id="E52F07877A5805F9AF4AB0ACD46C5610D06E7001" group="com.ibm.icu" name="icu4j" version="79.1"/>
          <trusted-key id="E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB" group="org.jetbrains.kotlinx"/>
          <trusted-key id="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446" group="com.google.j2objc"/>
          <trusted-key id="EE0CA873074092F806F59B65D364ABAA39A47320" group="com.google.errorprone"/>
@@ -178,6 +189,22 @@
             <sha256 value="0dc23652b20b2a6bb29318ab99fbd3523d538c0327934c3895b57d7562524f61" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="androidx.test" name="monitor" version="1.8.0">
+         <artifact name="monitor-1.8.0.aar">
+            <sha256 value="56cb7496a06d9f2dca7d3ff76c50a8a30bd18e00a24a3b267d5a31437b278e67" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="monitor-1.8.0.pom">
+            <sha256 value="681cf08c41700c73b146953867c0ac826da9c2a810bd2a4a8f878ea11c64d40c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="androidx.test.espresso" name="espresso-idling-resource" version="3.7.0">
+         <artifact name="espresso-idling-resource-3.7.0.aar">
+            <sha256 value="5ff62326b49c308c1d060466ae3cf4aa0e3deaf9295f077a6886048dda3e9b14" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="espresso-idling-resource-3.7.0.pom">
+            <sha256 value="72c5f3dff213bd143cdfa2eb416d1bde1ced6656d9c54b69efca8f74a2cc831d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="ch.qos.logback" name="logback-classic" version="1.5.34">
          <artifact name="logback-classic-1.5.34.jar">
             <sha256 value="b65e05076a5c1aadb659b4fe4bc5fee31cb26cd70390292eb03e4a7a24cff10f" origin="Generated by Gradle"/>
@@ -197,6 +224,14 @@
       <component group="ch.qos.logback" name="logback-parent" version="1.5.34">
          <artifact name="logback-parent-1.5.34.pom">
             <sha256 value="db4effc33ccbc645873e47aa66a837be29c963ff7e6571728c73d72fbcc3def7" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.almworks.sqlite4java" name="sqlite4java" version="1.0.392">
+         <artifact name="sqlite4java-1.0.392.jar">
+            <sha256 value="243a64470fda0e86a6fddeb0af4c7aa9426ce84e68cbfe18d75ee5da4b7e0b92" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="sqlite4java-1.0.392.pom">
+            <sha256 value="139552c586a57bf6d98f87d6b7e23fef4db53cf74097be962f7868e3606c79d2" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.android" name="signflinger" version="9.5.3">
@@ -617,12 +652,25 @@
             <sha256 value="05f740c6648165db00cf618dd56c200c4725e358e6d54f5853e0bec15734ea0a" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.google.auto.value" name="auto-value-annotations" version="1.11.1">
+         <artifact name="auto-value-annotations-1.11.1.jar">
+            <sha256 value="6c61a11420a5cddf3313888e9d335d5eedfbeb9a8da26591470fbfe61f5bf859" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="auto-value-annotations-1.11.1.pom">
+            <sha256 value="b8a68cde9600622903732f6a8258588fd097d290cb1378a3f092f2cdc432fcb6" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.google.auto.value" name="auto-value-annotations" version="1.6.2">
          <artifact name="auto-value-annotations-1.6.2.jar">
             <sha256 value="b48b04ddba40e8ac33bf036f06fc43995fc5084bd94bdaace807ce27d3bea3fb" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="auto-value-annotations-1.6.2.pom">
             <sha256 value="1c76cd462fc96e7aa96dc70ce82f0d54063d6df16db35c9c7d9cc0d1a99d3fff" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.google.auto.value" name="auto-value-parent" version="1.11.1">
+         <artifact name="auto-value-parent-1.11.1.pom">
+            <sha256 value="76996ca8c9dec171fd59b42f5a73a74d18ec3ac933a31697cc192e52d5a6e02e" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.google.auto.value" name="auto-value-parent" version="1.6.2">
@@ -730,6 +778,9 @@
          </artifact>
       </component>
       <component group="com.google.guava" name="guava" version="33.7.2-jre">
+         <artifact name="guava-33.7.2-android.jar">
+            <sha256 value="b949fe975a32421c1a2633c07a4f1578b462f2f467668aa0a4023c5ff7c4a808" origin="Generated by Gradle"/>
+         </artifact>
          <artifact name="guava-33.7.2-jre.jar">
             <sha256 value="b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c" origin="Generated by Gradle"/>
          </artifact>
@@ -812,12 +863,33 @@
             <sha256 value="64cc0e3ad6e85f5aec8f9dcf9341d1379e9525364ff53e23e16d8d5824673ef7" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.google.testparameterinjector" name="test-parameter-injector" version="1.25">
+         <artifact name="test-parameter-injector-1.25.jar">
+            <sha256 value="e1b347a1d40f16470e8b23107971f23ad797fe16b1b8eb4e2cf53792e96e2a51" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="test-parameter-injector-1.25.pom">
+            <sha256 value="d257d443602f894746baf5fbc750e8220370ddf6de28dd940ad30a10459dcafb" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.google.testparameterinjector" name="test-parameter-injector-parent" version="1.25">
+         <artifact name="test-parameter-injector-parent-1.25.pom">
+            <sha256 value="9c2f0f24cf03cad93793c49a8678e81337a3957daef8c1dac14610ab23ee5651" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.googlecode.juniversalchardet" name="juniversalchardet" version="1.0.3">
          <artifact name="juniversalchardet-1.0.3.jar">
             <sha256 value="757bfe906193b8b651e79dc26cd67d6b55d0770a2cdfb0381591504f779d4a76" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="juniversalchardet-1.0.3.pom">
             <sha256 value="7846399b35c7cd642a9b3a000c3e2d62d04eb37a4547b6933cc8b18bcc2f086b" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.ibm.icu" name="icu4j" version="79.1">
+         <artifact name="icu4j-79.1.jar">
+            <sha256 value="28b292e60d0d00c496bae88a15b2615f89f781be13670aeac9dc90f189570e07" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="icu4j-79.1.pom">
+            <sha256 value="8586d64603f6d4bc62df87ef919a3c52d9c9f373d24e3abe3b727375d3d26178" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.pinterest.ktlint" name="ktlint-cli" version="1.8.0">
@@ -1022,12 +1094,25 @@
             <sha256 value="6d9746592170dee6db877969b520a5f79d974083835c911a3e1a58295ee51f67" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.squareup.okio" name="okio" version="3.6.0">
+         <artifact name="okio-3.6.0.module">
+            <sha256 value="6a47ac50364e6598459401fb86f9b6cfcdf637b9b3a3045b1cc33cbf4c408218" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.squareup.okio" name="okio-jvm" version="3.18.2">
          <artifact name="okio-jvm-3.18.2.jar">
             <sha256 value="681fed549d1d2c63710f42c9eab433d642c71af778babd67035c50f8c425aaff" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="okio-jvm-3.18.2.module">
             <sha256 value="d4ecee7c2e57bd3155bef0a26bd2eff49b6d7dbc108ee321b4c7be60628730d4" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.squareup.okio" name="okio-jvm" version="3.6.0">
+         <artifact name="okio-jvm-3.6.0.jar">
+            <sha256 value="67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="okio-jvm-3.6.0.module">
+            <sha256 value="b1c2199e1c0cc969ef61cbbe4af2ecaf9b06411bdde01cbaf6fc9134dfe04e8a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.squareup.okio" name="okio-linuxx64" version="3.18.2">
@@ -1647,6 +1732,14 @@
             <sha256 value="15a55b7d537c9f9970aead28d2af97c059f65ff6102f76bbd29f1247dd8a6dfb" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="javax.annotation" name="javax.annotation-api" version="1.3.2">
+         <artifact name="javax.annotation-api-1.3.2.jar">
+            <sha256 value="e04ba5195bcd555dc95650f7cc614d151e4bcd52d29a10b8aa2197f3ab89ab9b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="javax.annotation-api-1.3.2.pom">
+            <sha256 value="46a4a251ca406e78e4853d7a2bae83282844a4992851439ee9a1f23716f06b97" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="javax.inject" name="javax.inject" version="1">
          <artifact name="javax.inject-1.jar">
             <sha256 value="91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff" origin="Generated by Gradle" reason="Artifact is not signed"/>
@@ -1661,6 +1754,11 @@
          </artifact>
          <artifact name="junit-4.13.2.pom">
             <sha256 value="569b6977ee4603c965c1c46c3058fa6e969291b0160eb6964dd092cd89eadd94" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="net.java" name="jvnet-parent" version="3">
+         <artifact name="jvnet-parent-3.pom">
+            <sha256 value="30f5789efa39ddbf96095aada3fc1260c4561faf2f714686717cb2dc5049475a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="net.java.dev.jna" name="jna" version="5.6.0">
@@ -1888,6 +1986,16 @@
          </artifact>
          <artifact name="bc-jdk18on-bom-1.80.2.pom">
             <sha256 value="5f59cc51b21d92ddc08cc93b488983ea43dd211fe8d950335ef31bcdd7b15b47" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.bouncycastle" name="bc-jdk18on-bom" version="1.86.2">
+         <artifact name="bc-jdk18on-bom-1.86.2.module">
+            <pgp value="7B121B76A7ED6CE6E60AD51784E913A8E3A748C0"/>
+            <sha256 value="54b5128412f435090407265da17f93ceb320260641caf97439ea3e30132c6510" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="bc-jdk18on-bom-1.86.2.pom">
+            <pgp value="7B121B76A7ED6CE6E60AD51784E913A8E3A748C0"/>
+            <sha256 value="8cb87b667b1ea3e36e4ec5bc8f7ceaa9309fe245079206b146605b499295abc3" origin="Maven Central, SHA-1 cross-checked, gpg-verified (#379)"/>
          </artifact>
       </component>
       <component group="org.bouncycastle" name="bcpkix-jdk18on" version="1.87">
@@ -2618,6 +2726,14 @@
             <sha256 value="9bb107d5d5e3930bc5977f007a43cd20b7d24d91b1c1e528ea6ee0f248f14d36" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="1.9.10">
+         <artifact name="kotlin-stdlib-jdk7-1.9.10.jar">
+            <sha256 value="ac6361bf9ad1ed382c2103d9712c47cdec166232b4903ed596e8876b0681c9b7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-jdk7-1.9.10.pom">
+            <sha256 value="c7fa67c7961320b89d85a3ca59a2e18c2c65850845595dcae4b46af6945edcd5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="2.0.21">
          <artifact name="kotlin-stdlib-jdk7-2.0.21.jar">
             <sha256 value="712f480760edeee48a84369e6be89f6ab52375408bb2ca3be14ef663f72bee31" origin="Generated by Gradle"/>
@@ -2648,6 +2764,14 @@
          </artifact>
          <artifact name="kotlin-stdlib-jdk8-1.8.21.pom">
             <sha256 value="3839d728d7c309a5c368b0270b44b4f1c7878ff5ca5d32a9a204faa3491459d8" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="1.9.10">
+         <artifact name="kotlin-stdlib-jdk8-1.9.10.jar">
+            <sha256 value="a4c74d94d64ce1abe53760fe0389dd941f6fc558d0dab35e47c085a11ec80f28" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-jdk8-1.9.10.pom">
+            <sha256 value="5f4b94dd3065a7764c37fa15de2ad6d81f40d59f8cb33f17d181c6384fb7a72e" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="2.0.21">
@@ -3121,6 +3245,14 @@
             <sha256 value="c6a55c99df554e3a69496de184a507e1d3b0cfae1a5f4154280a600f04252d1f" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.ow2.asm" name="asm" version="9.11.1">
+         <artifact name="asm-9.11.1.jar">
+            <sha256 value="ae4e6e10d59d0a1500317764b21881ad883f8550e33c66e6142f7032c6fb566c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="asm-9.11.1.pom">
+            <sha256 value="11fbc3d89590bf8a8c76012d4588aa03aacf54fbacfbe94b1e765a77f86c219a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.ow2.asm" name="asm" version="9.6">
          <artifact name="asm-9.6.jar">
             <sha256 value="3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1" origin="Generated by Gradle"/>
@@ -3169,6 +3301,14 @@
             <sha256 value="cb98883b1451bf4982f6c9e7cbfb4a96c39e915d21abb49fce5d9ce8f7635e4b" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.ow2.asm" name="asm-commons" version="9.11.1">
+         <artifact name="asm-commons-9.11.1.jar">
+            <sha256 value="6a5095ec53726156a78b2cd2efd45bc4e877754eca7c234f61224a53d6bfa661" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="asm-commons-9.11.1.pom">
+            <sha256 value="24e6c516ab9da57ad117369c8e915d106a3979cdb0ac41249010d7d5d7e55b01" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.ow2.asm" name="asm-commons" version="9.9">
          <artifact name="asm-commons-9.9.jar">
             <sha256 value="db2f6f26150bbe7c126606b4a1151836bcc22a1e05a423b3585698bece995ff8" origin="Generated by Gradle"/>
@@ -3183,6 +3323,14 @@
          </artifact>
          <artifact name="asm-tree-9.11.pom">
             <sha256 value="7a37d97e93dd05500d270a24074adb34df50b7484c741d39e984b5b2aa97877d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.11.1">
+         <artifact name="asm-tree-9.11.1.jar">
+            <sha256 value="2b15c3c1b288a9fad3bb2cd6d988ba9521554914ed1f2a2029141fa3f483154a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="asm-tree-9.11.1.pom">
+            <sha256 value="c3725048603f7c9c6891c252b95a5585320aa821a1e3c08ec00826c0b97d5ff7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.ow2.asm" name="asm-tree" version="9.6">
@@ -3254,6 +3402,110 @@
             <sha256 value="40e9c278d96739e892cc398a19ea5f89b291fa0747ff1cd324a9e46caf9b5139" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.robolectric" name="annotations" version="4.18">
+         <artifact name="annotations-4.18.jar">
+            <sha256 value="1ed14d1d099dd083042a70e70babc0f03874fd56167094e3f430527dc6035773" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="annotations-4.18.module">
+            <sha256 value="b81eb513d8f2c5589d1323df516651de97fdf1e76f7e3cf363a25a765a0f5489" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="junit" version="4.18">
+         <artifact name="junit-4.18.jar">
+            <sha256 value="6a0914eee6f23c7eed95890c325a74ca79743f7abfa72f5b2051255158bbee0d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="junit-4.18.module">
+            <sha256 value="f2a2bcd0ea15f74975bf1d516c6a77c53e47dae266d610702da5d6e41f25ccef" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="nativeruntime" version="4.18">
+         <artifact name="nativeruntime-4.18.jar">
+            <sha256 value="fc65221504669f0f3de0c646da026d0108b49689045763bfb71a26d9daa5ba6c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="nativeruntime-4.18.module">
+            <sha256 value="24ee8c73862d2e9b045b0c5898fa9b569591a97c823693c37bcf71f39a0b8381" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="nativeruntime-dist-compat" version="1.0.20">
+         <artifact name="nativeruntime-dist-compat-1.0.20.jar">
+            <sha256 value="f25c88ce3a02c5f88cf2fb474c2e9c220ec5fa7ba3ac3deeef3d6d26d7861385" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="nativeruntime-dist-compat-1.0.20.pom">
+            <sha256 value="6ed047e73f94de759b41f00a731f3f21a627881561262f74110a59273b238362" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="pluginapi" version="4.18">
+         <artifact name="pluginapi-4.18.jar">
+            <sha256 value="10b0c220c058458b52387d30f2790a66c597ad3e47e7bfbcff32993d5f3fa81c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="pluginapi-4.18.module">
+            <sha256 value="d16239e87b4b82414fea048febc47e9277274be76b7096a965d6df6ce6e87333" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="plugins-maven-dependency-resolver" version="4.18">
+         <artifact name="plugins-maven-dependency-resolver-4.18.jar">
+            <sha256 value="0cfce09b0ef3fbde23ba4150f25a736fbd5ba4df1828ed50c4590e9c83332867" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="plugins-maven-dependency-resolver-4.18.pom">
+            <sha256 value="ea6891d171102e1d800a70cea24bce500c7efcc2df09cb9711245ad16ca7579a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="resources" version="4.18">
+         <artifact name="resources-4.18.jar">
+            <sha256 value="7e89f0eb99c24ca0ecdd22e8930f71e7f133205f7fab8a33908fcaadd02997aa" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="resources-4.18.module">
+            <sha256 value="23f8fb44fe299e7ac9896f49a0de78fa253c08cd0e48a22b7b75c481b4290f94" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="robolectric" version="4.18">
+         <artifact name="robolectric-4.18.jar">
+            <sha256 value="ff66937ac0edc4ce67aec33b4c1dc93d9e89a3e2e3b85f22b2ebaf7845ee819d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="robolectric-4.18.module">
+            <sha256 value="73db11035967a259fd4b96d707fd03e4b54c732f1c816b1b01f75071f85a32be" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="sandbox" version="4.18">
+         <artifact name="sandbox-4.18.jar">
+            <sha256 value="73ed1b62b37c13595afa58658ec020d8bde9a1d01eb270819e9c7347bfd426f9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="sandbox-4.18.module">
+            <sha256 value="9f01e3e4ddea4ea8640e59c0f4a74dc1020ca5836b69a44fdbf1e87b0c187304" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="shadowapi" version="4.18">
+         <artifact name="shadowapi-4.18.jar">
+            <sha256 value="80bb9d40a46676943718c59a2d66e6244b334259a051941c4e94c7ad98f6cab6" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="shadowapi-4.18.module">
+            <sha256 value="ecf6f7a9e662512aac6ce234e4deabdc1e1b7a97a559446fbe691239045424c5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="shadows-framework" version="4.18">
+         <artifact name="shadows-framework-4.18.jar">
+            <sha256 value="cb74f61a3a7be72e93b9c6751f222b6a9ba1a981f29871b8522d55c8fc83a4cf" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="shadows-framework-4.18.module">
+            <sha256 value="b1593d281ca7b57665e8fdca49aee34185ca576f88f90d2ed4280e1ed705b556" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="utils" version="4.18">
+         <artifact name="utils-4.18.jar">
+            <sha256 value="88b0c34a5d1cd53fab538fd9c94208cf2361c960625a142726dfede05fea636b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="utils-4.18.pom">
+            <sha256 value="8666c614caea190aabbfd22013c564cb9ba261cd0b49e7220650f82046c536a6" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.robolectric" name="utils-reflector" version="4.18">
+         <artifact name="utils-reflector-4.18.jar">
+            <sha256 value="f80de68e0f8538b6204576af42eeea9e6806426dcf313558d7df16d4cabc4f41" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="utils-reflector-4.18.module">
+            <sha256 value="b59a16272dc89c4cc34658868d7af9350524099175588abbcc9e1eb58077af73" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.slf4j" name="slf4j-api" version="1.7.30">
          <artifact name="slf4j-api-1.7.30.jar">
             <sha256 value="cdba07964d1bb40a0761485c6b1e8c2f8fd9eb1d19c53928ac0d7f9510105c57" origin="Generated by Gradle"/>
@@ -3311,6 +3563,11 @@
             <sha256 value="a52a6243f8615856791d1297f97374076bf81348061af714ad0963d375ae5cb7" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
+      <component group="org.sonatype.oss" name="oss-parent" version="4">
+         <artifact name="oss-parent-4.pom">
+            <sha256 value="c513995cf019d9213d4fda666589937b2bf1bea5c4cdd337e6170e80b18406ee" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.sonatype.oss" name="oss-parent" version="7">
          <artifact name="oss-parent-7.pom">
             <sha256 value="b51f8867c92b6a722499557fc3a1fdea77bdf9ef574722fe90ce436a29559454" origin="Generated by Gradle"/>
@@ -3332,6 +3589,14 @@
          </artifact>
          <artifact name="tensorflow-lite-metadata-0.2.0.pom">
             <sha256 value="0fe31326e83b7622cbcd9c75d467b291f01ffe3cc6e3e76651ac05a1c1c7a360" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.yaml" name="snakeyaml" version="2.7">
+         <artifact name="snakeyaml-2.7.jar">
+            <sha256 value="2e194eba45a67dee19a4e272f4a04b18de8054e9f598b094382f6dae0b0e4b5e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="snakeyaml-2.7.pom">
+            <sha256 value="59e8bbfd43e3541c1a3e26f168c95ec8fee0076db91acfa4d78ede95509f26b4" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="ru.vyarus" name="gradle-animalsniffer-plugin" version="2.0.1">
