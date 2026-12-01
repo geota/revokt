@@ -955,7 +955,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   the type public: `verifiedChain` returns null for a delegate `X509TrustManagerExtensions` refuses, `cleanedChain`
   gives the 3-arg return then (the presented list on the JVM), and `isSameTrustConfiguration` lives on `PlatformTrust`
   (spec §3, §5.1 overload table). The anchors are the trust manager's anchor snapshot's, and `getAcceptedIssuers()` read
-  at the call only before it has one (B54, `android.md`). Declaring
+  at the call only before it has one (B54, `android.md`). Amended at #379 (lead, PR #437 review N1): the list is the
+  cleaner's as of OkHttp 5, with its basic-constraints check (square/okhttp#6921: a signer whose `basicConstraints` is
+  below the intermediates beneath it is not followed), so the cleaner matches the strictest OkHttp and a presented
+  end-entity certificate never signs the leaf into the path; OkHttp 4.12 follows it, and is the differential only for
+  chains whose signers are CAs. Declaring
   the 3-arg method makes OkHttp pick `AndroidCertificateChainCleaner` (`AndroidCertificateChainCleaner.kt`,
   `buildIfSupported`); without revokt a plain delegate gets the Basic cleaner, so this keeps the deployed behaviour.
   Declined: (a) throwing, whose residual is that every pinned call and every `Handshake.peerCertificates` read fails on
@@ -1054,3 +1058,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `ENGINE_ERROR`) when the second does not parse (`android.md`, `StepFourTest`). Used as it is, a list not starting with
   the leaf would pair the presented leaf's serial with another chain's issuer key. webpki and mozilla::pkix build the
   path from the end-entity, so theirs always starts with it.
+- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **the Android unit tests run on JUnit 4, with no
+  junit-vintage-engine (B58).** Robolectric's runner is JUnit 4's, so the android-library convention sets `useJUnit()` on
+  the unit-test tasks and each Robolectric test class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s;
+  revokt-android takes `junit:junit` 4.13.2 (and hamcrest-core 1.3) as `testImplementation`, since Robolectric 4.18 does
+  not bring it, reusing #374's verification entries. Declined: junit-vintage-engine on the JUnit Platform, a further
+  dependency that pulls the same JUnit 4. Neither reference builds with Gradle.

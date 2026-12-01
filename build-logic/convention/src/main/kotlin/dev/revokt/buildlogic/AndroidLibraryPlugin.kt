@@ -136,9 +136,8 @@ class AndroidLibraryPlugin : Plugin<Project> {
      * CONTRIBUTING §3 "Toolchain": Robolectric reads its `android-all` jar from a directory, never the network
      * (`robolectric.offline=true`). The jar is a locked, verified dependency of the `robolectricAndroidAll`
      * configuration, synced to `build/robolectric/android-all` under the file name Robolectric looks for. The unit
-     * tests run on JUnit 4 (`useJUnit()`), Robolectric's runner, which org.robolectric:robolectric brings; each test
-     * class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s (the maintainer's choice on #379: no
-     * junit-vintage-engine).
+     * tests run on JUnit 4 (`useJUnit()`), Robolectric's runner, which each module adds as junit:junit; each test
+     * class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s (DECISIONS B58: no junit-vintage-engine).
      */
     private fun Project.configureRobolectricOffline() {
         val androidAll = configurations.register(ROBOLECTRIC_CONFIGURATION) {

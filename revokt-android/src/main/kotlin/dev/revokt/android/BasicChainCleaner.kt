@@ -1,6 +1,27 @@
 // SPDX-FileCopyrightText: 2016 Square, Inc.
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// Derived from OkHttp's okhttp3/internal/tls/BasicCertificateChainCleaner.kt and BasicTrustRootIndex.kt
+// (github.com/square/okhttp, tag parent-5.5.1), whose header reads:
+//
+//   Copyright (C) 2016 Square, Inc.
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//        http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+//
+// Modified by revokt contributors, 2026: ported to one internal class; SSLPeerUnverifiedException thrown as
+// CertificateException with the same message; an empty chain is a CertificateException; the unused host argument
+// dropped; the labelled continue written as return@repeat.
 
 package dev.revokt.android
 
@@ -12,19 +33,22 @@ import java.util.Deque
 import javax.security.auth.x500.X500Principal
 
 /**
- * The path OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns
- * (spec `android.md` "Over a plain delegate", DECISIONS B45): a port of `okhttp3/internal/tls/BasicCertificateChainCleaner.kt`
- * and `BasicTrustRootIndex.kt` at tag `parent-4.12.0` (identical at `parent-4.12.1`), Copyright 2016 Square, Inc.,
- * Apache-2.0, so a plain delegate's 3-arg return is the path OkHttp builds without revokt. The only changes: the
- * cleaner's `SSLPeerUnverifiedException` is a [CertificateException] (with the same message), an empty chain is one
- * too (OkHttp's `removeFirst()` throws `NoSuchElementException`), and the unused host argument is dropped.
- * `PlainDelegateChainTest` runs it against OkHttp's own classes.
+ * The path OkHttp's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns as of OkHttp
+ * 5, with its basic-constraints check (spec `android.md` "Over a plain delegate", DECISIONS B45): a port of
+ * `okhttp3/internal/tls/BasicCertificateChainCleaner.kt` and `BasicTrustRootIndex.kt` at tag `parent-5.5.1`, Copyright
+ * 2016 Square, Inc., Apache-2.0. OkHttp's class "includes code from Conscrypt's TrustManagerImpl and
+ * TrustedCertificateIndex" (its KDoc), and so does this one. It differs from OkHttp 4.12's only in that check: a signer
+ * whose `basicConstraints` is below the number of intermediates beneath it is not followed, so a presented end-entity
+ * certificate never signs the leaf into the path. The changes from OkHttp: the cleaner's `SSLPeerUnverifiedException`
+ * is a [CertificateException] (with the same message), an empty chain is one too (OkHttp's `removeFirst()` throws
+ * `NoSuchElementException`), and the unused host argument is dropped. `PlainDelegateChainTest` runs it against OkHttp
+ * 5.5.1's and 4.12's own classes.
  *
  * Starting from the leaf, each step takes an anchor that signed the last certificate, by issuer name and signature, and
  * appends it unless the chain is that one anchor; a self-signed anchor ends the path. Without one, it takes the first
- * remaining presented certificate that signed the last certificate (issuer DN equal to its subject DN, and the
- * signature verifying). A path that met an anchor ends when no presented certificate continues it; one that met none
- * throws. At most [MAX_SIGNERS] steps run.
+ * remaining presented certificate that signed the last certificate (issuer DN equal to its subject DN, its
+ * `basicConstraints` at least the intermediates beneath it, and the signature verifying). A path that met an anchor
+ * ends when no presented certificate continues it; one that met none throws. At most [MAX_SIGNERS] steps run.
  */
 internal class BasicChainCleaner(
     anchors: List<X509Certificate>,
@@ -54,7 +78,7 @@ internal class BasicChainCleaner(
                 if (result.size > 1 || toVerify != trustedCert) {
                     result.add(trustedCert)
                 }
-                if (verifySignature(trustedCert, trustedCert)) {
+                if (verifySignature(trustedCert, trustedCert, result.size - 2)) {
                     return result // The self-signed cert is a root CA. We're done.
                 }
                 foundTrustedCertificate = true
@@ -66,7 +90,7 @@ internal class BasicChainCleaner(
             val i = queue.iterator()
             while (i.hasNext()) {
                 val signingCert = i.next()
-                if (verifySignature(toVerify, signingCert)) {
+                if (verifySignature(toVerify, signingCert, result.size - 1)) {
                     i.remove()
                     result.add(signingCert)
                     return@repeat
@@ -102,14 +126,22 @@ internal class BasicChainCleaner(
         }
     }
 
-    /** `verifySignature`: [toVerify]'s issuer DN equals [signingCert]'s subject DN, and its key verifies [toVerify]. */
-    @Suppress("DEPRECATION") // getIssuerDN and getSubjectDN, as OkHttp 4.12 compares them.
+    /**
+     * `verifySignature`: [toVerify]'s issuer DN equals [signingCert]'s subject DN, [signingCert] may have
+     * [minIntermediates] intermediates beneath it (its `basicConstraints`, -1 for an end entity; [minIntermediates] is
+     * -1 for a lone self-signed certificate), and its key verifies [toVerify].
+     */
+    @Suppress("DEPRECATION") // getIssuerDN and getSubjectDN, as OkHttp 5.5.1 still compares them.
     private fun verifySignature(
         toVerify: X509Certificate,
         signingCert: X509Certificate,
+        minIntermediates: Int,
     ): Boolean {
         if (toVerify.issuerDN != signingCert.subjectDN) {
             return false
+        }
+        if (signingCert.basicConstraints < minIntermediates) {
+            return false // The signer can't have this many intermediates beneath it.
         }
         return try {
             toVerify.verify(signingCert.publicKey)

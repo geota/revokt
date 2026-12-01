@@ -52,10 +52,11 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   null-host retry, is both its return value and its step-4 result (`AcceptanceMemoTest`; the device leg in
   `AndroidTrustManagerDeviceTest`).
 - **Over a plain delegate**, flow step 1 is the delegate's 2-arg call, and `cleanedChain` then returns the list
-  OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns
-  (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`), its `SSLPeerUnverifiedException`
-  thrown as a `CertificateException`; it never returns the presented list unless that is the path the cleaner builds
-  (`PlainDelegateChainTest`, its differential row against OkHttp). `anchors` are those of the trust manager's anchor
+  OkHttp's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns as of OkHttp 5, with
+  its basic-constraints check (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`, 5.5.1),
+  its `SSLPeerUnverifiedException` thrown as a `CertificateException`; it never returns the presented list unless that
+  is the path the cleaner builds (`PlainDelegateChainTest`, its differential rows against OkHttp 5.5.1, and against 4.12
+  for every chain whose signers are CAs). `anchors` are those of the trust manager's anchor
   snapshot (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager has one, and
   a throw from that read is a `CertificateException` (`PlainDelegateChainTest`). The path is built in every lifecycle
   state and under every `Enforcement`, since the return value is flow step 1's (`PlainDelegateChainTest`).

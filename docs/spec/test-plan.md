@@ -644,8 +644,10 @@ tests; **live checks** are informational.
   - `PlainDelegateChainTest` [Robolectric; `AndroidPlatformTrust` over a plain `X509TrustManager`; the test depends on
     OkHttp 4.12] (§3 `PlatformTrust`, §5.2 "Over a plain delegate"): differential: for §9.1-generated chains, with
     presented certificates reordered, duplicated or unrelated, anchors that are intermediates, and two anchors that sign
-    each other, the 3-arg return equals the list `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
-    .clean(chain, host)` returns, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there);
+    each other, the 3-arg return equals the list OkHttp 5.5.1's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
+    .clean(chain, host)` returns, and OkHttp 4.12's where no presented signer is an end entity, or both throw (a
+    `CertificateException` here, `SSLPeerUnverifiedException` there); a presented end-entity certificate that signs the
+    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it);
     `verifiedChain` over a plain delegate → null, and over an extended one (a fake declaring the 3-arg method) → its
     list; `isSameTrustConfiguration` over a plain delegate → `true`; a `getAcceptedIssuers()` that throws at a call
     before the snapshot → `CertificateException`; an accepted anchor that is not self-signed → the path ends at it; a

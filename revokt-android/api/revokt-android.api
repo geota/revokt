@@ -1,5 +1,4 @@
 public final class dev/revokt/android/AndroidPlatformTrust : dev/revokt/PlatformTrust {
-	public static final field AUTH_TYPE Ljava/lang/String;
 	public fun <init> ()V
 	public fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
 	public fun canonicalSubject ([B)Ljava/lang/String;

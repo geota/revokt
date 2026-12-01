@@ -165,7 +165,7 @@ that it signs; each file's SHA-256 matches the one recorded. Sonatype's two keys
 | `2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC` | Igor Sereda `<sereda@gmail.com>` | `com.almworks.sqlite4java` 1.0.392 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC` | Andrey Somov (SnakeYAML) `<public.somov@gmail.com>` | `org.yaml:snakeyaml` 2.7 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `4F7E32D440EF90A83011A8FC6425559C47CC79C4` | java_re `<GF_RELEASE_WW@oracle.com>` | `javax.annotation:javax.annotation-api` 1.3.2 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
-| `638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C` | Jens Nyman `<jnyman@google.com>` | `com.google.testparameterinjector` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+| `638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C` | Jens Nyman `<jnyman@google.com>` | `com.google.testparameterinjector` 1.25 | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
 | `E52F07877A5805F9AF4AB0ACD46C5610D06E7001` | ICU Release Robot `<icu-robot@unicode.org>` | `com.ibm.icu:icu4j` 79.1 | ICU's `KEYS` (`github.com/unicode-org/icu`, `main`); AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `DBD744ACE7ADE6AA50DD591F66B50994442D2D40` | Square Clippy `<opensource@squareup.com>` | `com.squareup.okio` 3.6.0 (OkHttp 4.12's okio, on the test compile classpath) | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
 

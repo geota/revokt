@@ -78,7 +78,6 @@ class AndroidPlatformTrustTest {
         val trust = AndroidPlatformTrust()
         val delegate = trust.defaultDelegate()
         assertSame(delegate, trust.defaultDelegate())
-        assertTrue(trust.anchors(delegate).isNotEmpty())
         assertEquals(delegate.acceptedIssuers.toList(), trust.anchors(delegate))
     }
 

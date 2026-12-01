@@ -16,7 +16,7 @@ dependencies {
     api(project(":revokt-jsse"))
 
     // Robolectric's JUnit 4 runner for the pure path-building and detection tests (CONTRIBUTING §6), and JUnit 4
-    // itself, which Robolectric 4.18 does not bring.
+    // itself, which Robolectric 4.18 does not bring (DECISIONS B58).
     testImplementation(libs.robolectric)
     testImplementation(libs.junit4)
     // PlainDelegateChainTest's differential row runs OkHttp 4.12's own BasicCertificateChainCleaner (spec android.md).
@@ -31,4 +31,31 @@ dependencies {
             libs.bcprov,
         ) { because("GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26; Robolectric 4.18 declares 1.86") }
     }
+}
+
+// PlainDelegateChainTest's second differential leg: OkHttp 5's BasicCertificateChainCleaner (B45 follows it, with its
+// basic-constraints check), loaded beside the 4.12 test dependency in a class loader of its own. The jar alone: the
+// cleaner reads only the JDK and the Kotlin standard library, which the test class path already has.
+val okhttp5Cleaner =
+    configurations.register("okhttp5Cleaner") {
+        description = "OkHttp 5's jar, for PlainDelegateChainTest's OkHttp 5 differential."
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+    }
+
+dependencies { add("okhttp5Cleaner", "com.squareup.okhttp3:okhttp-jvm:${libs.versions.okhttp5.get()}") }
+
+/** `-Drevokt.okhttp5Jar=<the jar>`, with the jar as a classpath input of the test task. */
+abstract class OkHttp5Jar : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val jar: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> = listOf("-Drevokt.okhttp5Jar=${jar.singleFile.absolutePath}")
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgumentProviders.add(objects.newInstance<OkHttp5Jar>().apply { jar.from(okhttp5Cleaner) })
+    systemProperty("revokt.okhttp5Version", libs.versions.okhttp5.get())
 }

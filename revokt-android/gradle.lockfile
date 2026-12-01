@@ -63,6 +63,7 @@ com.pinterest.ktlint:ktlint-logger:1.8.0=ktlint,ktlintBaselineReporter,ktlintRul
 com.pinterest.ktlint:ktlint-rule-engine-core:1.8.0=ktlint,ktlintBaselineReporter,ktlintRuleset
 com.pinterest.ktlint:ktlint-rule-engine:1.8.0=ktlint
 com.pinterest.ktlint:ktlint-ruleset-standard:1.8.0=ktlint,ktlintRuleset
+com.squareup.okhttp3:okhttp-jvm:5.5.1=okhttp5Cleaner
 com.squareup.okhttp3:okhttp:4.12.1=debugUnitTestCompileClasspath,debugUnitTestLintChecksClasspath,debugUnitTestRuntimeClasspath
 com.squareup.okio:okio-jvm:3.18.2=debugAndroidTestLintChecksClasspath,debugAndroidTestRuntimeClasspath,debugLintChecksClasspath,debugRuntimeClasspath,debugUnitTestLintChecksClasspath,debugUnitTestRuntimeClasspath,releaseLintChecksClasspath,releaseRuntimeClasspath
 com.squareup.okio:okio-jvm:3.6.0=debugUnitTestCompileClasspath

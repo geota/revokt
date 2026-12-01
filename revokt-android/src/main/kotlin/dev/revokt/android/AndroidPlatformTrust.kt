@@ -3,7 +3,6 @@
 
 package dev.revokt.android
 
-import android.annotation.SuppressLint
 import android.net.http.X509TrustManagerExtensions
 import android.os.StrictMode
 import dev.revokt.PathBuilderFallback
@@ -14,6 +13,9 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+
+/** The authType of every extension call: `UNKNOWN`, as `Revokt.evaluate` passes; Conscrypt only rejects an empty one. */
+private const val AUTH_TYPE = "UNKNOWN"
 
 /**
  * Android's [PlatformTrust] (spec §3, §4 `platformTrust`, §5.2 and `android.md`), the default `platformTrust` on an
@@ -81,9 +83,6 @@ public class AndroidPlatformTrust : PlatformTrust {
         return BasicChainCleaner(anchors).clean(chain.toList())
     }
 
-    // minSdk is 28 from #435 (the maintainer, 2026-11-30): X509TrustManagerExtensions.isSameTrustConfiguration is API 28.
-    // Until that convention change lands here, lint still checks against minSdk 26.
-    @SuppressLint("NewApi")
     override fun isSameTrustConfiguration(
         delegate: X509TrustManager,
         hostname1: String?,
@@ -110,9 +109,6 @@ public class AndroidPlatformTrust : PlatformTrust {
     override fun toString(): String = "AndroidPlatformTrust"
 
     private companion object {
-        /** The authType of every extension call: `UNKNOWN`, as `Revokt.evaluate` passes; Conscrypt only rejects an empty one. */
-        const val AUTH_TYPE = "UNKNOWN"
-
         /** [delegate]'s extensions, or null for a plain delegate, one without the 3-arg `checkServerTrusted`. */
         fun extensionsOf(delegate: X509TrustManager): X509TrustManagerExtensions? =
             try {

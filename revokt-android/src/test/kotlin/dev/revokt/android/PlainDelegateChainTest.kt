@@ -33,10 +33,12 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.jar.JarFile
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
@@ -94,14 +96,29 @@ class PlainDelegateChainTest {
             .clean(presented, HOST)
             .map { it as X509Certificate }
 
-    /** The differential: the same list, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there). */
+    /**
+     * The differential: revokt's return equals OkHttp 5.5.1's (the cleaner B45 follows), and OkHttp 4.12's unless
+     * [okhttp4] is false, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there, with the same
+     * message). By default 4.12 takes part exactly when every certificate that could sign is a CA, since its only
+     * difference is OkHttp 5's basic-constraints check.
+     */
     private fun assertSameAsOkHttp(
         anchors: List<X509Certificate>,
         presented: List<X509Certificate>,
         label: String,
+        okhttp4: Boolean = (presented.drop(1) + anchors).all { it.basicConstraints >= 0 },
     ): List<X509Certificate>? {
-        val expected = runCatching { okhttp(anchors, presented) }
         val actual = runCatching { cleaned(anchors, presented) }
+        assertSameOutcome("$label [5.5.1]", runCatching { OkHttp5.clean(anchors, presented, HOST) }, actual)
+        if (okhttp4) assertSameOutcome("$label [4.12]", runCatching { okhttp(anchors, presented) }, actual)
+        return actual.getOrNull()
+    }
+
+    private fun assertSameOutcome(
+        label: String,
+        expected: Result<List<X509Certificate>>,
+        actual: Result<List<X509Certificate>>,
+    ) {
         expected.exceptionOrNull()?.let { e ->
             assertTrue("$label: OkHttp threw $e", e is SSLPeerUnverifiedException)
             val thrown = actual.exceptionOrNull()
@@ -110,14 +127,13 @@ class PlainDelegateChainTest {
                 thrown is CertificateException,
             )
             assertEquals("$label: the same message", e.message, thrown!!.message)
-            return null
+            return
         }
         assertEquals(
             label,
             expected.getOrThrow().map { it.encoded.toList() },
             actual.getOrThrow().map { it.encoded.toList() },
         )
-        return actual.getOrThrow()
     }
 
     private fun builder(enforcement: Enforcement = Enforcement.ENFORCE): Revokt.Builder =
@@ -270,15 +286,20 @@ class PlainDelegateChainTest {
     }
 
     @Test
-    fun `differential - a presented non-CA certificate that signs the leaf is followed, as OkHttp 4_12 follows it`() {
-        // OkHttp 4.12's verifySignature compares the issuer and subject DNs and the signature only; the basicConstraints
-        // check (minIntermediates) arrived in OkHttp 5. revokt matches 4.12, the cleaner android.md names.
+    fun `differential - a presented end-entity certificate that signs the leaf is refused, as OkHttp 5 refuses it`() {
         val endEntity = pki.issue("Intermediate", root, ca = false)
         assertEquals(-1, endEntity.x509.basicConstraints)
         val leafOfEndEntity = pki.issue("leaf.example", endEntity, ca = false)
         val presented = listOf(leafOfEndEntity.x509, endEntity.x509)
-        val path = assertSameAsOkHttp(listOf(root.x509), presented, "non-CA signer")
-        assertEquals(listOf(leafOfEndEntity.x509, endEntity.x509, root.x509), path)
+        assertThrows(CertificateException::class.java) { cleaned(listOf(root.x509), presented) }
+        assertSameAsOkHttp(listOf(root.x509), presented, "end-entity signer")
+        // OkHttp 4.12, which has no basic-constraints check, follows it: the one row where the two OkHttp lines differ.
+        assertEquals(listOf(leafOfEndEntity.x509, endEntity.x509, root.x509), okhttp(listOf(root.x509), presented))
+    }
+
+    @Test
+    fun `the OkHttp 5 leg runs OkHttp 5's own cleaner`() {
+        assertEquals(System.getProperty("revokt.okhttp5Version"), OkHttp5.version())
     }
 
     // --- The platform trust's rows ------------------------------------------------------------------------------------
@@ -500,5 +521,68 @@ class PlainDelegateChainTest {
 
     private companion object {
         const val HOST = "leaf.example"
+    }
+}
+
+/**
+ * OkHttp 5's `BasicCertificateChainCleaner`, loaded from the jar the build passes in `revokt.okhttp5Jar` by a class
+ * loader that defines `okhttp3.` classes from that jar itself (OkHttp 4.12 is on the test class path) and everything else from the test's.
+ */
+private object OkHttp5 {
+    private val loader: ClassLoader by lazy {
+        val path = checkNotNull(System.getProperty("revokt.okhttp5Jar")) { "the build sets revokt.okhttp5Jar" }
+        val jar = JarFile(File(path))
+        object : ClassLoader(PlainDelegateChainTest::class.java.classLoader) {
+            override fun loadClass(
+                name: String,
+                resolve: Boolean,
+            ): Class<*> {
+                if (!name.startsWith("okhttp3.")) return super.loadClass(name, resolve)
+                synchronized(this) {
+                    return findLoadedClass(name) ?: findClass(name)
+                }
+            }
+
+            override fun findClass(name: String): Class<*> {
+                val entry = jar.getJarEntry(name.replace('.', '/') + ".class") ?: throw ClassNotFoundException(name)
+                val bytes = jar.getInputStream(entry).use { it.readBytes() }
+                return defineClass(name, bytes, 0, bytes.size)
+            }
+        }
+    }
+
+    /** `okhttp3.OkHttp.VERSION` of the loaded jar. */
+    fun version(): String = loader.loadClass("okhttp3.OkHttp").getField("VERSION").get(null) as String
+
+    /** `BasicCertificateChainCleaner(BasicTrustRootIndex(*anchors)).clean(presented, host)`. */
+    fun clean(
+        anchors: List<X509Certificate>,
+        presented: List<X509Certificate>,
+        host: String,
+    ): List<X509Certificate> {
+        val index =
+            loader
+                .loadClass("okhttp3.internal.tls.BasicTrustRootIndex")
+                .getConstructor(Array<X509Certificate>::class.java)
+                .newInstance(anchors.toTypedArray() as Any)
+        val cleaner =
+            loader
+                .loadClass(
+                    "okhttp3.internal.tls.BasicCertificateChainCleaner",
+                ).constructors
+                .single()
+                .newInstance(index)
+        val cleaned =
+            try {
+                cleaner.javaClass
+                    .getMethod(
+                        "clean",
+                        List::class.java,
+                        String::class.java,
+                    ).invoke(cleaner, presented, host)
+            } catch (e: InvocationTargetException) {
+                throw e.cause ?: e
+            }
+        return (cleaned as List<*>).map { it as X509Certificate }
     }
 }
