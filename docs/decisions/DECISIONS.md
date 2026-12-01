@@ -1033,6 +1033,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor self-lockout R is detected by a mark (B55).** Each
   adapter's `engine { }` block marks the engine configuration it receives (`RevoktKtorWiring`, `@RevoktInternalApi`),
   and the fetcher refuses a marked client at `build()` and at each fetch; a later block that replaces revokt's TLS
-  leaves the mark, failing closed. A CIO engine's `https.trustManager` is read directly. A revokt trust manager wired by
-  hand into an OkHttp, Java or Android engine is not detected (ktor.md). Each adapter's "wired client → `build()`
+  leaves the mark, failing closed. A CIO engine's `https.trustManager` and an OkHttp engine's `preconfigured` client
+  (wired with `.revokt(...)`, as B46 reads a base client; with a replaced `hostnameVerifier`, as `OkHttpFetcher`'s R)
+  are read by reflection, from the independent review of PR #436. A revokt trust manager wired by hand into an
+  engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired client → `build()`
   throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B53).

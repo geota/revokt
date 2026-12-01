@@ -224,8 +224,17 @@ class KtorHttpFetcherTest {
 
     @Test
     fun `an interrupt while the body is read ends the fetch with InterruptedIOException, the flag left set`() {
+        interruptMidBody(gzip = false)
+    }
+
+    @Test
+    fun `an interrupt while a gzip body is inflated ends the fetch the same way`() {
+        interruptMidBody(gzip = true)
+    }
+
+    private fun interruptMidBody(gzip: Boolean) {
         val firstChunk = CountDownLatch(1)
-        val handlers = mapOf("/trickle" to trickle { firstChunk.countDown() })
+        val handlers = mapOf("/trickle" to trickle(gzip) { firstChunk.countDown() })
         LoopbackHttps(handlers = handlers).use { server ->
             val fetcher = fetcher()
             val thrown = AtomicReference<Throwable>()
@@ -268,12 +277,25 @@ internal fun request(
 internal fun gzip(bytes: ByteArray): ByteArray =
     ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
 
-/** Sends a chunked 200 and one chunk, calls [afterFirst], then holds the body open until the server stops. */
-private fun trickle(afterFirst: () -> Unit = {}): (HttpExchange) -> Unit =
+/**
+ * Sends a chunked 200 and one chunk (when [gzip], a `Content-Encoding: gzip` header and a sync-flushed deflate block,
+ * so the decoder has bytes to inflate), calls [afterFirst], then holds the body open until the server stops.
+ */
+private fun trickle(
+    gzip: Boolean = false,
+    afterFirst: () -> Unit = {},
+): (HttpExchange) -> Unit =
     { exchange ->
+        if (gzip) exchange.responseHeaders.add("Content-Encoding", "gzip")
         exchange.sendResponseHeaders(200, 0)
-        exchange.responseBody.write(ByteArray(16))
-        exchange.responseBody.flush()
+        if (gzip) {
+            val deflater = GZIPOutputStream(exchange.responseBody, true)
+            deflater.write(ByteArray(1024))
+            deflater.flush()
+        } else {
+            exchange.responseBody.write(ByteArray(16))
+            exchange.responseBody.flush()
+        }
         afterFirst()
         try {
             Thread.sleep(60_000)

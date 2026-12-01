@@ -32,12 +32,15 @@ import io.ktor.utils.io.jvm.javaio.toInputStream
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection.HTTP_PROXY_AUTH
 import java.net.HttpURLConnection.HTTP_UNAUTHORIZED
 import java.net.SocketTimeoutException
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * An [dev.revokt.HttpFetcher] over a consumer's Ktor [HttpClient] (spec §3 module table, §4 `http`, §5.4 in ktor.md),
@@ -49,27 +52,34 @@ import java.net.SocketTimeoutException
  *   request, and redirects are not followed (§7.1).
  * - **Refused** at `Revokt.Builder.build()` (`IllegalArgumentException`) and at each fetch (`IOException`, for a
  *   fetcher that reached `build()` wrapped in another): an engine wired to a revokt trust manager (§4's self-lockout
- *   R, §10 "No self-lockout"; [RevoktKtorWiring] says what is detected), and on an Android runtime Ktor's CIO engine
- *   (R `CIO_ON_ANDROID`: CIO calls the 2-arg `checkServerTrusted`, which Android's `RootTrustManager` throws on with
- *   any `<domain-config>`).
+ *   R, §10 "No self-lockout"; [RevoktKtorWiring] says what is detected); an OkHttp engine whose `preconfigured` client
+ *   replaces OkHttp's default hostname verifier (§4 `http` R, as `OkHttpFetcher` reads its base client); and on an
+ *   Android runtime Ktor's CIO engine (R `CIO_ON_ANDROID`: CIO calls the 2-arg `checkServerTrusted`, which Android's
+ *   `RootTrustManager` throws on with any `<domain-config>`).
  * - **Responses:** https only. A 3xx is returned unfollowed and a 401 or 407 unanswered, with its status and headers
  *   and no body. The fetcher sends `Accept-Encoding: gzip`, whatever the request's headers say, and inflates a gzip
  *   body; a body longer than [FetchRequest.maxBodyBytes], after inflating, throws before more than that is buffered,
  *   and any other `Content-Encoding` throws.
  * - **Time and interruption:** [FetchRequest.timeoutMillis] bounds the whole fetch, the body read included; the
  *   engine's `Future.get` stays the bound. An interrupt seen before the request or while it runs cancels it and throws
- *   `InterruptedIOException`, the interrupt flag left set.
+ *   `InterruptedIOException`, the interrupt flag left set. The body is read on the fetch's own thread, whichever
+ *   dispatcher Ktor runs `HttpStatement.execute`'s block on.
+ * - **Lifetime:** the fetcher does not own the engine: keep [client] open for the `Revokt`'s lifetime, since closing it
+ *   closes the engine and fails every later fetch.
  *
- * What the engine's own configuration sets is the consumer's: a redirect policy, an authenticator, a cookie store or a
- * cache configured inside the engine (OkHttp's `config { }` or `preconfigured`, Java's `config { }`, the JVM defaults
- * Android's `HttpURLConnection` reads) applies to revokt's requests too, since ktor-client-core cannot see into it.
+ * What the engine's own configuration sets is the consumer's, since ktor-client-core cannot see into it, and applies
+ * to revokt's requests too: OkHttp's and Java's `config { }` lambdas (a redirect policy, an authenticator, a cookie
+ * store, a cache, a hostname verifier), Android's `requestConfig` (which runs after the engine turns redirects and
+ * caches off) and `sslManager`, and the JVM's default `CookieHandler` and `Authenticator`, which Android's
+ * `HttpURLConnection` reads.
  */
 public class KtorHttpFetcher internal constructor(
     client: HttpClient,
     private val isAndroid: () -> Boolean,
+    private val bodyReader: (InputStream, Boolean, Long) -> ByteArray,
 ) : CheckedHttpFetcher {
-    /** A fetcher over [client]'s engine. */
-    public constructor(client: HttpClient) : this(client, ::isAndroidRuntime)
+    /** A fetcher over [client]'s engine; keep [client] open for the `Revokt`'s lifetime. */
+    public constructor(client: HttpClient) : this(client, ::isAndroidRuntime, ::readBody)
 
     private val base = client
 
@@ -81,7 +91,7 @@ public class KtorHttpFetcher internal constructor(
             useDefaultTransformers = false
         }
 
-    /** Spec §4 `http` R: the self-lockout rule, then `CIO_ON_ANDROID`. */
+    /** Spec §4 `http` R: the self-lockout rule, the preconfigured client's hostname verifier, then `CIO_ON_ANDROID`. */
     @RevoktInternalApi
     override fun requireBuildable() {
         refusal()?.let { throw IllegalArgumentException(it) }
@@ -106,6 +116,9 @@ public class KtorHttpFetcher internal constructor(
         val timeout = request.timeoutMillis.coerceAtLeast(1L)
         return try {
             runBlocking {
+                // The fetch's own event loop: the body is read on this thread even when Ktor runs execute's block on
+                // the engine's dispatcher (io.ktor.client.statement.useEngineDispatcher, the default from Ktor 4).
+                val fetchThread = checkNotNull(coroutineContext[ContinuationInterceptor])
                 withTimeout(timeout) {
                     own
                         .prepareGet(url) {
@@ -116,7 +129,12 @@ public class KtorHttpFetcher internal constructor(
                                 // The fetcher inflates gzip itself: Ktor's Java and CIO engines do not.
                                 set(HttpHeaders.AcceptEncoding, "gzip")
                             }
-                        }.execute { decoded(it, it.bodyAsChannel(), request.maxBodyBytes, coroutineContext[Job]) }
+                        }.execute { response ->
+                            withContext(fetchThread) {
+                                val body = response.bodyAsChannel()
+                                decoded(response, body, request.maxBodyBytes, coroutineContext[Job], bodyReader)
+                            }
+                        }
                 }
             }
         } catch (e: InterruptedException) {
@@ -140,6 +158,12 @@ public class KtorHttpFetcher internal constructor(
                     "\"No self-lockout\")"
             }
 
+            preconfiguredVerifierReplaced(base.engine.config) -> {
+                "http: KtorHttpFetcher's client runs Ktor's OkHttp engine over a preconfigured OkHttpClient that " +
+                    "replaces OkHttp's default hostnameVerifier; the engine keeps that verifier, so it must be the " +
+                    "default (spec §4)"
+            }
+
             base.engine.javaClass.name == CIO_ENGINE && isAndroid() -> {
                 "${DiagnosticCode.CIO_ON_ANDROID}: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
                     "whose 2-arg checkServerTrusted fails with any network security config domain-config; use the " +
@@ -161,6 +185,7 @@ private fun decoded(
     body: ByteReadChannel,
     maxBodyBytes: Long,
     job: Job?,
+    bodyReader: (InputStream, Boolean, Long) -> ByteArray,
 ): FetchResponse {
     val status = response.status.value
     val headers = response.headers.entries()
@@ -174,10 +199,10 @@ private fun decoded(
         if (gzip && describesEncodedBody(name)) continue
         for (value in values) builder.header(name, value)
     }
-    // A blocking stream over the body channel on this (the fetch's) thread; cancelling [job], the fetch's timeout
-    // scope, ends its reads.
+    // A blocking stream over the body channel, read on the fetch's thread (the caller runs this on its event loop);
+    // cancelling [job], the fetch's timeout scope, ends its reads.
     val raw = body.toInputStream(job)
-    return builder.body(readBody(raw, gzip, maxBodyBytes)).build()
+    return builder.body(bodyReader(raw, gzip, maxBodyBytes)).build()
 }
 
 private const val CIO_ENGINE = "io.ktor.client.engine.cio.CIOEngine"

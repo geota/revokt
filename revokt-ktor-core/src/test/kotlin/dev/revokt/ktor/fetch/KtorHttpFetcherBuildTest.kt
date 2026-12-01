@@ -11,14 +11,24 @@ import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
 import dev.revokt.ktor.KtorHttpFetcher
 import dev.revokt.ktor.RevoktKtorWiring
+import dev.revokt.okhttp.withRevokt
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.okhttp.OkHttp
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
+import java.security.KeyStore
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -91,7 +101,7 @@ class KtorHttpFetcherBuildTest {
     @Test
     fun `CIO on Android fails build() with CIO_ON_ANDROID, and a fetch over it sends nothing`() {
         val cio = track(HttpClient(CIO))
-        val onAndroid = KtorHttpFetcher(cio) { true }
+        val onAndroid = KtorHttpFetcher(cio, { true }, ::readBody)
         val e = assertFailsWith<IllegalArgumentException> { builder(onAndroid).build() }
         assertTrue(e.message.orEmpty().startsWith("CIO_ON_ANDROID:"), "the message names the code: ${e.message}")
         LoopbackHttps(handlers = mapOf("/x" to respond(200))).use { server ->
@@ -102,8 +112,8 @@ class KtorHttpFetcherBuildTest {
 
     @Test
     fun `on Android another engine builds, and on the JVM CIO builds`() {
-        track(builder(KtorHttpFetcher(track(HttpClient(mockEngine()))) { true }).build())
-        track(builder(KtorHttpFetcher(track(HttpClient(CIO))) { false }).build())
+        track(builder(KtorHttpFetcher(track(HttpClient(mockEngine())), { true }, ::readBody)).build())
+        track(builder(KtorHttpFetcher(track(HttpClient(CIO)), { false }, ::readBody)).build())
         // The public constructor probes this JVM, which is not Android.
         track(builder(KtorHttpFetcher(track(HttpClient(CIO)))).build())
     }
@@ -116,4 +126,69 @@ class KtorHttpFetcherBuildTest {
         RevoktKtorWiring.markWired(client.engine.config)
         assertFailsWith<IllegalArgumentException> { fetcher.requireBuildable() }
     }
+
+    @Test
+    fun `an OkHttp engine over a preconfigured client wired with revokt fails build(), and its fetch sends nothing`() {
+        val revokt = track(Revokt.builder().seed(SeedSource.none()).build())
+        val platform = platformTrustManager()
+        val wired = OkHttpClient().withRevokt(revokt)
+        val preconfigured =
+            listOf(
+                // As .revokt(...) wires it: revokt's socket factory and trust manager.
+                wired,
+                // revokt's socket factory, paired with a plain trust manager.
+                OkHttpClient.Builder().sslSocketFactory(wired.sslSocketFactory, platform).build(),
+                // A plain socket factory, paired with revokt's trust manager.
+                OkHttpClient
+                    .Builder()
+                    .sslSocketFactory(
+                        SSLContext.getDefault().socketFactory,
+                        revokt.trustManager,
+                    ).build(),
+            )
+        for (client in preconfigured) {
+            val ktor = track(HttpClient(OkHttp) { engine { this.preconfigured = client } })
+            val fetcher = KtorHttpFetcher(ktor)
+            val e = assertFailsWith<IllegalArgumentException> { builder(fetcher).build() }
+            assertTrue("self-lockout" in e.message.orEmpty(), "the message names the rule: ${e.message}")
+            LoopbackHttps(handlers = mapOf("/x" to respond(200))).use { server ->
+                assertFailsWith<IOException> { fetcher.fetch(request(server.url("/x"))) }
+                assertEquals(0, server.hits("/x"))
+            }
+        }
+    }
+
+    @Test
+    fun `an OkHttp engine over a preconfigured client that replaces the hostname verifier fails build()`() {
+        val lax = OkHttpClient.Builder().hostnameVerifier(HostnameVerifier { _, _ -> true }).build()
+        val ktor = track(HttpClient(OkHttp) { engine { preconfigured = lax } })
+        val e = assertFailsWith<IllegalArgumentException> { builder(KtorHttpFetcher(ktor)).build() }
+        assertTrue("hostnameVerifier" in e.message.orEmpty(), "the message names the rule: ${e.message}")
+        assertFailsWith<IOException> { KtorHttpFetcher(ktor).fetch(request("https://feed.example/x")) }
+    }
+
+    @Test
+    fun `an OkHttp engine with no preconfigured client, a plain one or a cleartext-only one builds and fetches`() {
+        val trust = TestPki.recordingTrustManager()
+        val tls =
+            OkHttpClient
+                .Builder()
+                .sslSocketFactory(TestPki.clientContext(trust).socketFactory, trust)
+                .build()
+        val cleartext = OkHttpClient.Builder().connectionSpecs(listOf(ConnectionSpec.CLEARTEXT)).build()
+        track(builder(KtorHttpFetcher(track(HttpClient(OkHttp)))).build())
+        track(builder(KtorHttpFetcher(track(HttpClient(OkHttp) { engine { preconfigured = cleartext } }))).build())
+        val ktor = track(HttpClient(OkHttp) { engine { preconfigured = tls } })
+        track(builder(KtorHttpFetcher(ktor)).build())
+        LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
+            assertContentEquals("ok".encodeToByteArray(), KtorHttpFetcher(ktor).fetch(request(server.url("/ok"))).body)
+        }
+    }
+
+    private fun platformTrustManager(): X509TrustManager =
+        TrustManagerFactory
+            .getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(null as KeyStore?) }
+            .trustManagers
+            .single() as X509TrustManager
 }
