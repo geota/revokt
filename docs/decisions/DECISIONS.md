@@ -1055,6 +1055,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `OkHttpFetcher` and `KtorHttpFetcher` read recognise them; the module depends on `revokt-okhttp` (`implementation`),
   beyond §3's "`revokt-ktor-core`, that engine", with revokt-okhttp's OkHttp 4.12 excluded: the engine's POM names
   `okhttp-jvm` 5.x, a different artifact id with the same classes, so a Maven consumer would otherwise get both jars.
+  `verifyPublishedOkHttp` asserts the exclusion in the published POM and module metadata, and the tests run on the
+  engine's OkHttp. §3's row names `revokt-okhttp` at the next cut (the core is frozen until then; ktor.md carries it).
   Declined: a copy of the context-holding socket factory in the adapter, two copies of TLS wiring that the checks would
   not recognise. Neither reference has an OkHttp or Ktor binding (B54); upki's client integrations build on its one
   shared verifier crate, `rustls-upki`, rather than re-implementing it, the closest analogue.

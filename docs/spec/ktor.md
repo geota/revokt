@@ -30,8 +30,9 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   holds it: the client keeps its `SSLContext` for as long as it lives, as §4's OkHttp form does (trust-managers.md; the
   same four test classes). The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)` in the
   engine's `config { }`, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
-  OkHttp, since the engine brings its own) and the engine's client is a `.revokt(...)` client, which pins clean over
-  (`RevoktKtorOkHttpTest`).
+  OkHttp, since the engine brings its own; §3's row names it at the next cut) and the engine's client is a
+  `.revokt(...)` client, which pins clean over (`RevoktKtorOkHttpTest`). Its published POM and module metadata carry the
+  engine's OkHttp only (`verifyPublishedOkHttp`), and its tests run on that OkHttp (`OkHttpVersionTest`).
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
