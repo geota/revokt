@@ -66,4 +66,10 @@ public enum class DiagnosticCode {
      * local source was found unreadable: an `ERROR`, so the enforcement and policy setters refuse the change.
      */
     NO_DATA_AT_FLIP,
+
+    /**
+     * On an Android runtime, `http` is `revokt-ktor-core`'s fetcher over a client whose engine is Ktor's CIO engine:
+     * `Revokt.Builder.build()` throws, naming this code in its message. No [PolicyDiagnostic] carries it.
+     */
+    CIO_ON_ANDROID,
 }

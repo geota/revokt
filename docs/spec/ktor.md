@@ -32,10 +32,59 @@ same four test classes, each asserting the overload its engine reaches and wheth
 coalesces HTTP/2 connections as §5.1 "HTTP/2 coalescing" states (`RevoktKtorOkHttpTest`).
 
 **The fetcher.** `revokt-ktor-core`'s fetcher over a client wired by any adapter above fails `Revokt.Builder.build()`
-under §4's self-lockout R, since its trust manager is a `RevoktTrustManager` (`KtorHttpFetcherTest`).
+under §4's self-lockout R, since its trust manager is a `RevoktTrustManager` (the adapter's test class, above).
+
+```kotlin
+class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
+```
+
+- **Engine:** the client's engine is kept, with its TLS, hostname verification, proxy, pool and timeouts. The fetcher
+  sends through a client of its own over that engine, `HttpClient(client.engine)` with `followRedirects = false` and
+  `expectSuccess = false`, so none of the consumer client's plugins (cookies, cache, auth, default request, retry,
+  logging) sees a revokt request, and the consumer's client is left as it was (`KtorHttpFetcherMockTest`). The
+  fetcher does not own the engine: the consumer keeps the client open for the `Revokt`'s lifetime, since closing it
+  closes the engine and fails every later fetch.
+- **Responses:** https only. A 3xx is returned unfollowed, and a 401 or 407 unanswered with its status and headers and
+  no body. The fetcher sends `Accept-Encoding: gzip` whatever the request's headers say, inflates a gzip or `x-gzip`
+  body under `maxBodyBytes` and drops `Content-Encoding` and `Content-Length`; a longer body throws before more than the
+  cap is buffered, and any other `Content-Encoding` throws, as `JdkHttpFetcher` does (§4) (`KtorHttpFetcherTest`).
+- **Time and interruption:** `timeoutMillis` bounds the whole fetch, the body read included. An interrupt before the
+  request or while it runs cancels it and throws `InterruptedIOException`, the interrupt flag left set
+  (`KtorHttpFetcherTest`, `KtorHttpFetcherMockTest`). The body is read on the fetch's own thread, also when Ktor
+  runs `HttpStatement.execute`'s block on the engine's dispatcher (`io.ktor.client.statement.useEngineDispatcher`;
+  `EngineDispatcherTest`, which `testEngineDispatcher` runs with it set).
+- **The self-lockout R, detected:** each adapter's `engine { }` block marks the engine configuration it receives, the
+  one the client's engine is built from, and the fetcher refuses a client whose engine configuration is marked; a
+  later block that replaces revokt's TLS leaves the mark, so that client stays refused. Without the mark the fetcher
+  refuses a CIO engine whose `https.trustManager` is a `RevoktTrustManager`, and an OkHttp engine whose
+  `preconfigured` client is wired with `.revokt(...)`, as `OkHttpFetcher`'s R reads a base client: its
+  `x509TrustManager` is a `RevoktTrustManager`, or its socket factory is revokt-okhttp's whatever trust manager it is
+  paired with; the engine builds its own client from `preconfigured`, so a later `config { }` that replaces the TLS
+  leaves that client refused too (`KtorHttpFetcherBuildTest`).
+- **The hostname verifier R:** an OkHttp engine whose `preconfigured` client replaces OkHttp's default
+  `hostnameVerifier` fails `build()`, as `OkHttpFetcher`'s base client does (§4 `http`; `KtorHttpFetcherBuildTest`).
+- **At each fetch:** a client any of these R checks refuses (the self-lockout R, the hostname verifier R,
+  `CIO_ON_ANDROID` below) fails the fetch with `IOException` before any request, for a fetcher that reached `build()`
+  wrapped in another (`KtorHttpFetcherBuildTest`).
+- **Minified apps:** the jar ships R8 and ProGuard consumer rules (`META-INF/proguard/revokt-ktor-core.pro`) that keep
+  the class and member names these checks read by reflection or match by name.
+- **Residuals, consumer-owned** as OkHttp's interceptors are (§4): what the engine's own configuration lambdas set
+  applies to revokt's requests, since ktor-client-core cannot see into them:
+  - OkHttp's `config { }` (a redirect policy, an authenticator or proxy authenticator, a cookie jar, a cache, a
+    hostname verifier, TLS) and the `preconfigured` client's authenticators, cookie jar and cache; the engine turns the
+    `preconfigured` client's redirects off after `newBuilder()`, so only `config { }` turns them back on;
+  - Java's `config { }` (a redirect policy, an authenticator, a cookie handler, TLS);
+  - Android's `requestConfig`, which runs after the engine sets `instanceFollowRedirects = false` and
+    `useCaches = false` and can undo either or add headers, and its `sslManager` (a hostname verifier, TLS); the JVM's
+    default `CookieHandler` and `Authenticator`, which `HttpURLConnection` reads; the default `ResponseCache` only
+    where `requestConfig` turns caching back on.
+
+  A revokt trust manager the consumer wires by hand into one of these lambdas, without the adapter, is not detected.
 
 **CIO on Android.** On an Android runtime, detected as R `PLATFORM_TRUST_MISMATCH` detects it (§4), CIO is refused at
 wiring, since `RootTrustManager`'s 2-arg overload throws with any `<domain-config>` (§5.2):
 - the CIO adapter throws `IllegalStateException` before it changes the config (`KtorCioRefusalTest`);
 - `revokt-ktor-core`'s fetcher over a client whose engine is Ktor's CIO engine (`io.ktor.client.engine.cio.CIOEngine`,
-  matched by class name) fails `Revokt.Builder.build()` with R `CIO_ON_ANDROID` (§4; `KtorCioRefusalTest`).
+  matched by class name) fails `Revokt.Builder.build()` with R `CIO_ON_ANDROID` (§4; `KtorCioRefusalTest`). The
+  fetcher's half also runs on the JVM with the probe answering Android (`KtorHttpFetcherBuildTest`), and the probe
+  over stand-in `android.os.Build` classes (`AndroidRuntimeTest`).
