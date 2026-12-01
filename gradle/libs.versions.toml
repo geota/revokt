@@ -22,6 +22,8 @@ cyclonedx = "3.5.1"
 okio = "3.18.2"
 coroutines = "1.11.0"
 junit = "5.14.4"
+# JUnit 4, Robolectric's runner on the Android unit tests (#379); Robolectric 4.18 does not bring it.
+junit4 = "4.13.2"
 jazzer = "0.30.0"
 # Mutation testing (#215): run by the pitestJvm task on dispatch or weekly, never by check or a PR.
 pitest = "1.30.2"
@@ -48,6 +50,7 @@ kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", versi
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+junit4 = { module = "junit:junit", version.ref = "junit4" }
 jazzer-junit = { module = "com.code-intelligence:jazzer-junit", version.ref = "jazzer" }
 pitest-entry = { module = "org.pitest:pitest-entry", version.ref = "pitest" }
 pitest-junit5-plugin = { module = "org.pitest:pitest-junit5-plugin", version.ref = "pitest-junit5" }
