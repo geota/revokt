@@ -183,7 +183,7 @@ public class RevoktTrustManager internal constructor(
         // Flow step 1: chainHash and host' first, then the memo, before any platform call.
         val hostPrime = owner.handshakes.hostPrime(host)
         val retry = hostPrime != null && acceptances.holds(certificates, hostPrime)
-        val verified = verifiedChain(trust, certificates, hostPrime, retry)
+        val verified = verifiedChain(trust, delegate, certificates, hostPrime, retry)
         val result: List<X509Certificate>
         val platform: PlatformChain
         if (verified != null) {
@@ -198,37 +198,6 @@ public class RevoktTrustManager internal constructor(
         afterPlatform(chain, host, waits = true, platform = platform.takeIf { owner.config.androidRuntime })
         return result
     }
-
-    /**
-     * Flow step 1's extension call for the 3-arg overload (spec §5.1): `verifiedChain` at [hostPrime] and, only when
-     * [retry] (an acceptance-memo hit with a host'), after a throw, once more at no host. A fatal error propagates at
-     * once; when the retry throws too, or finds no chain, the first throw propagates with the retry's suppressed.
-     */
-    private fun verifiedChain(
-        trust: PlatformTrust,
-        certificates: Array<X509Certificate>,
-        hostPrime: String?,
-        retry: Boolean,
-    ): List<X509Certificate>? =
-        try {
-            trust.verifiedChain(delegate, certificates, hostPrime)
-        } catch (
-            // Any non-fatal throw is the platform's refusal at host' (decision step 4's "on a throw").
-            @Suppress("TooGenericExceptionCaught") first: Exception,
-        ) {
-            if (!retry) throw first
-            val retried =
-                try {
-                    trust.verifiedChain(delegate, certificates, null)
-                } catch (
-                    // The retry's refusal: the first throw, which names the host' failure, is the one reported.
-                    @Suppress("TooGenericExceptionCaught") second: Exception,
-                ) {
-                    first.addSuppressed(second)
-                    throw first
-                }
-            retried ?: throw first
-        }
 
     /**
      * Whether [hostname1] and [hostname2] share one trust configuration (`X509TrustManagerExtensions`, which OkHttp asks
@@ -499,6 +468,39 @@ private fun stepFour(
     val trust = config.platformTrust
     return PlatformChain { host -> trust.verifiedChain(delegate, certificates, host) }
 }
+
+/**
+ * Flow step 1's extension call for the 3-arg overload (spec §5.1): `verifiedChain` over [delegate] at [hostPrime]
+ * and, only when [retry] (an acceptance-memo hit with a host'), after a throw, once more at no host. An `Error`
+ * propagates at once; when the retry throws too, or finds no chain, the first throw propagates with the retry's
+ * suppressed.
+ */
+private fun verifiedChain(
+    trust: PlatformTrust,
+    delegate: X509TrustManager,
+    certificates: Array<X509Certificate>,
+    hostPrime: String?,
+    retry: Boolean,
+): List<X509Certificate>? =
+    try {
+        trust.verifiedChain(delegate, certificates, hostPrime)
+    } catch (
+        // Any non-fatal throw is the platform's refusal at host' (decision step 4's "on a throw").
+        @Suppress("TooGenericExceptionCaught") first: Exception,
+    ) {
+        if (!retry) throw first
+        val retried =
+            try {
+                trust.verifiedChain(delegate, certificates, null)
+            } catch (
+                // The retry's refusal: the first throw, which names the host' failure, is the one reported.
+                @Suppress("TooGenericExceptionCaught") second: Exception,
+            ) {
+                first.addSuppressed(second)
+                throw first
+            }
+        retried ?: throw first
+    }
 
 /**
  * [chain] as `PlatformTrust` takes it: a copy, so a platform call cannot change the caller's array; an absent chain is

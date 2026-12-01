@@ -696,7 +696,10 @@ tests; **live checks** are informational.
     trust-manager invariants' 3-arg rows (at most two platform validations per 3-arg call, the second only the
     null-host retry; no retry for a chain and host no socket or engine overload accepted); a memo hit takes the retry
     after a throw; the memo is written in `CREATED`, in `CLOSED` and under `OFF`, and never by a 3-arg call or
-    `Revokt.evaluate`; an `authType` of `"x"` reaches the delegate unvalidated.
+    `Revokt.evaluate`; the memo is keyed (chain hash, host'), so another host, another chain or the same certificates
+    in another order get no retry, and it is per trust manager; an entry lives `ACCEPTANCE_MEMO_TTL` from insertion and
+    the memo holds `ACCEPTANCE_MEMO_ENTRIES`; an `authType` of `"x"` reaches the delegate's Socket, SSLEngine and 2-arg
+    calls unvalidated, while the extension call passes `UNKNOWN`.
   - `PlainDelegateChainTest` [Robolectric; `AndroidPlatformTrust` over a plain `X509TrustManager`; the test depends on
     OkHttp 4.12] (§3 `PlatformTrust`, §5.2 "Over a plain delegate"): differential: for §9.1-generated chains, with
     presented certificates reordered, duplicated or unrelated, anchors that are intermediates, and two anchors that sign
