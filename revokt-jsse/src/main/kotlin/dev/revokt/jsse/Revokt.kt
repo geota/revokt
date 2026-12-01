@@ -20,7 +20,6 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktLogger
-import dev.revokt.RevoktLoggers
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
 import dev.revokt.RevoktStatus
@@ -1793,9 +1792,10 @@ public class Revokt private constructor(
      *
      * Defaults: no channel, no fetching source (a library never opens the network unasked), the seed
      * `SeedSource.bundled()` resolved for the channel at [build], `JcaSignatureVerifier()`, the Kotlin revocation
-     * engine, `Clock.System`, `RevoktLoggers.jul()`, [RevoktPolicy.DEFAULT], [Enforcement.ENFORCE], a 2 s readiness
-     * deadline (spec §5.1: fixed on the JVM), `Dispatchers.IO`, the `RevoktLimits` caps, `JdkHttpFetcher()` and the PKIX
-     * fallback enabled, and a fresh `RevoktStorage.inMemory()` store at each [build].
+     * engine, `Clock.System`, `RevoktLoggers.jul()` (`RevoktAndroid.logger()` where revokt-android resolves),
+     * [RevoktPolicy.DEFAULT], [Enforcement.ENFORCE], a 2 s readiness deadline (spec §5.1: fixed on the JVM),
+     * `Dispatchers.IO`, the `RevoktLimits` caps, `JdkHttpFetcher()` (on Android `OkHttpFetcher` or `AndroidHttpFetcher`,
+     * [http]) and the PKIX fallback enabled, and a fresh `RevoktStorage.inMemory()` store at each [build].
      */
     @Suppress("TooManyFunctions") // One method per spec §4 builder member.
     public class Builder internal constructor() {
@@ -1867,8 +1867,19 @@ public class Revokt private constructor(
                 trust = value
             }
 
+        private var log: RevoktLogger? = null
+
+        /**
+         * Where revokt logs (spec §3 `RevoktLogger`). Default: chosen at the first read or at [build],
+         * `RevoktAndroid.logger()` (`android.util.Log`, tag `revokt`) when revokt-android resolves by class name, else
+         * `RevoktLoggers.jul()`.
+         */
         @get:JvmSynthetic @set:JvmSynthetic
-        public var logger: RevoktLogger = RevoktLoggers.jul()
+        public var logger: RevoktLogger
+            get() = log ?: AndroidRuntime.defaultLogger().also { log = it }
+            set(value) {
+                log = value
+            }
 
         @get:JvmSynthetic @set:JvmSynthetic
         public var policy: RevoktPolicy = RevoktPolicy.DEFAULT
@@ -1891,9 +1902,20 @@ public class Revokt private constructor(
         @Suppress("InjectDispatcher") // The builder is the injection point; Dispatchers.IO is §4's default.
         public var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
-        /** The transport every fetching source fetches through (spec §3 `HttpFetcher`); default `JdkHttpFetcher()`. */
+        private var fetcher: HttpFetcher? = null
+
+        /**
+         * The transport every fetching source fetches through (spec §3 `HttpFetcher`, §4 `http`). Default: chosen at the
+         * first read or at [build] from [platformTrust]; with `AndroidPlatformTrust`, `OkHttpFetcher` over a fresh
+         * `OkHttpClient()` when revokt-okhttp resolves by class name, else `AndroidHttpFetcher()` from revokt-android;
+         * otherwise `JdkHttpFetcher()`.
+         */
         @get:JvmSynthetic @set:JvmSynthetic
-        public var http: HttpFetcher = JdkHttpFetcher()
+        public var http: HttpFetcher
+            get() = fetcher ?: AndroidRuntime.defaultHttp(platformTrust).also { fetcher = it }
+            set(value) {
+                fetcher = value
+            }
 
         internal var maxFilterBytes: Long = RevoktLimits.MAX_FILTER_BYTES
             private set

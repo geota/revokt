@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.android
+
+import android.content.Context
+import dev.revokt.RevoktStorage
+import dev.revokt.SeedSource
+import dev.revokt.WarningCode
+import dev.revokt.jsse.Revokt
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import org.junit.Rule as JUnitRule
+
+/**
+ * `AndroidStorage` (spec §3, §6.5), the `AndroidStorageTest` row of test-plan.md "0.3 Android, OkHttp and Ktor rows"
+ * [Robolectric]: storage directories may run here (CONTRIBUTING §6). Each factory is observed through a started
+ * instance, the only place a store touches its directory.
+ */
+@RunWith(RobolectricTestRunner::class)
+class AndroidStorageTest {
+    @get:JUnitRule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val opened = ArrayList<Revokt>()
+
+    @After
+    fun closeAll() {
+        opened.forEach { it.close() }
+    }
+
+    /** No seed and no fetching source, so no channel; started on [storage]. */
+    private fun start(storage: RevoktStorage): Revokt =
+        Revokt
+            .builder()
+            .seed(SeedSource.none())
+            .storage(storage)
+            .build()
+            .also { opened += it }
+            .also { it.start() }
+
+    @Test
+    fun `AndroidStorage noBackup opens its directory under noBackupFilesDir, owner-only, and holds it`() {
+        val root = File(context.noBackupFilesDir, "revokt")
+        assertFalse("the factory does no store I/O", root.exists())
+        val storage = AndroidStorage.noBackup(context, "revokt")
+        assertFalse(root.exists())
+        val revokt = start(storage)
+        assertFalse(revokt.state.value.storageFallback)
+        assertEquals(emptyList<Any>(), revokt.state.value.warnings)
+        assertEquals("1", File(root, "store.version").readText())
+        assertTrue(File(root, ".lock").isFile)
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(root.toPath())))
+        // One storage serves one started instance (spec §3): the same directory again throws at start().
+        val second =
+            Revokt
+                .builder()
+                .seed(
+                    SeedSource.none(),
+                ).storage(AndroidStorage.noBackup(context, "revokt"))
+                .build()
+        opened += second
+        assertThrows(IllegalStateException::class.java) { second.start() }
+    }
+
+    @Test
+    fun `AndroidStorage deviceProtected opens its directory in device-protected storage, apart from noBackup`() {
+        val deviceDir = context.createDeviceProtectedStorageContext().noBackupFilesDir
+        assertTrue(
+            "$deviceDir is not ${context.noBackupFilesDir}",
+            deviceDir.canonicalFile != context.noBackupFilesDir.canonicalFile,
+        )
+        val revokt = start(AndroidStorage.deviceProtected(context, "revokt"))
+        assertFalse(revokt.state.value.storageFallback)
+        assertEquals("1", File(deviceDir, "revokt/store.version").readText())
+        assertFalse(File(context.noBackupFilesDir, "revokt").exists())
+        // A second store beside it in noBackup is another directory, so both start.
+        assertFalse(start(AndroidStorage.noBackup(context, "revokt")).state.value.storageFallback)
+    }
+
+    @Test
+    fun `data-path (e) under AndroidStorage a higher store version is rebuilt from the seed with STORE_NEWER_LAYOUT`() {
+        for ((name, storage, dir) in listOf(
+            Triple("noBackup", AndroidStorage::noBackup, context.noBackupFilesDir),
+            Triple(
+                "deviceProtected",
+                AndroidStorage::deviceProtected,
+                context.createDeviceProtectedStorageContext().noBackupFilesDir,
+            ),
+        )) {
+            val root = File(dir, "newer")
+            File(root, "crlite/compat").mkdirs()
+            File(root, "store.version").writeText("7")
+            File(root, "crlite/compat/current").writeBytes(byteArrayOf(1))
+            val revokt = start(storage(context, "newer"))
+            val state = revokt.state.value
+            // REBUILD, not IN_MEMORY: the store is kept and rebuilt (here from no seed), never left for memory.
+            assertFalse(name, state.storageFallback)
+            assertEquals(name, listOf(WarningCode.STORE_NEWER_LAYOUT), state.warnings.map { it.code })
+            assertEquals(name, "1", File(root, "store.version").readText())
+            assertFalse(name, File(root, "crlite").exists())
+            revokt.close()
+        }
+    }
+
+    @Test
+    fun `AndroidStorage under STRICT ownership a group-writable directory runs in memory with STORE_UNREADABLE`() {
+        val root = File(context.noBackupFilesDir, "shared")
+        assertTrue(root.mkdirs())
+        Files.setPosixFilePermissions(root.toPath(), PosixFilePermissions.fromString("rwxrwx---"))
+        val state = start(AndroidStorage.noBackup(context, "shared")).state.value
+        assertTrue(state.storageFallback)
+        assertEquals(listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
+        assertEquals(listOf<String>(), root.list()!!.toList())
+    }
+}

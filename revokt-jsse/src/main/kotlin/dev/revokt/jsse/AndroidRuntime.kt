@@ -3,17 +3,34 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.HttpFetcher
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktLogger
+import dev.revokt.RevoktLoggers
+import java.lang.reflect.InvocationTargetException
 
 /**
  * How revokt-jsse tells Android from the JVM (spec §4 R `PLATFORM_TRUST_MISMATCH`, `platformTrust`): an Android runtime is
  * one where `android.os.Build` resolves with `Build.VERSION.SDK_INT > 0`, which Robolectric passes and a plain JVM fails
  * (an `android.jar` stub on a JVM class path reads 0 or throws). revokt-jsse names revokt-android's
- * `AndroidPlatformTrust` only by class name, which the consumer R8 rules keep (`android.md`).
+ * `AndroidPlatformTrust`, `RevoktAndroid` and `AndroidHttpFetcher`, and revokt-okhttp's `OkHttpFetcher`, only by class
+ * name, which revokt-android's consumer R8 rules keep (`android.md`).
  */
 internal object AndroidRuntime {
     /** revokt-android's platform trust, which revokt-jsse cannot depend on. */
     const val ANDROID_PLATFORM_TRUST: String = "dev.revokt.android.AndroidPlatformTrust"
+
+    /** revokt-android's logger holder, whose static `logger()` is the default logger where it resolves (spec §3). */
+    const val REVOKT_ANDROID: String = "dev.revokt.android.RevoktAndroid"
+
+    /** revokt-android's fetcher, the default `http` on Android without revokt-okhttp (spec §4 `http`). */
+    const val ANDROID_HTTP_FETCHER: String = "dev.revokt.android.AndroidHttpFetcher"
+
+    /** revokt-okhttp's fetcher, the default `http` on Android where it resolves, with the client it takes. */
+    const val OKHTTP_FETCHER: String = "dev.revokt.okhttp.OkHttpFetcher"
+    const val OKHTTP_CLIENT: String = "okhttp3.OkHttpClient"
+
+    private val loader: ClassLoader? get() = AndroidRuntime::class.java.classLoader
 
     /** Whether this process runs on Android, probed once per class loader. */
     val isAndroid: Boolean by lazy(::probe)
@@ -43,6 +60,79 @@ internal object AndroidRuntime {
      * then refuses there with R `PLATFORM_TRUST_MISMATCH`.
      */
     fun detect(): PlatformTrust = (if (isAndroid) loadAndroidPlatformTrust() else null) ?: JvmPlatformTrust()
+
+    /**
+     * The default `logger` (spec §3 `RevoktLogger`): `RevoktAndroid.logger()` when revokt-android resolves by class name,
+     * else `RevoktLoggers.jul()`. Looked up once per class loader; `logger()` returns one instance.
+     */
+    fun defaultLogger(): RevoktLogger = androidLogger ?: RevoktLoggers.jul()
+
+    private val androidLogger: RevoktLogger? by lazy {
+        @Suppress("SwallowedException") // revokt-android absent, or its logger unusable: the JVM default.
+        try {
+            Class.forName(REVOKT_ANDROID, true, loader).getMethod("logger").invoke(null) as? RevoktLogger
+        } catch (e: ReflectiveOperationException) {
+            null
+        } catch (e: LinkageError) {
+            null
+        }
+    }
+
+    /**
+     * The default `http` (spec §4): with `AndroidPlatformTrust`, `OkHttpFetcher` over a fresh `OkHttpClient()` when
+     * revokt-okhttp and OkHttp resolve by class name, else `AndroidHttpFetcher()` (the JDK fetcher's per-connection
+     * authenticator does not exist in Android's libcore); with any other platform trust, `JdkHttpFetcher()`. A
+     * fetcher class that resolves but cannot be created throws [IllegalStateException]: a missing constructor (an R8
+     * build without the consumer rules) or a client that fails to initialise, never a silent switch to another fetcher.
+     */
+    fun defaultHttp(trust: PlatformTrust): HttpFetcher {
+        if (!isAndroidPlatformTrust(trust)) return JdkHttpFetcher()
+        val okHttp =
+            resolve(OKHTTP_FETCHER)?.let { fetcher ->
+                resolve(OKHTTP_CLIENT)?.let { client -> fetcher to client }
+            }
+        return if (okHttp != null) {
+            val (fetcher, client) = okHttp
+            create(OKHTTP_FETCHER) { fetcher.getConstructor(client).newInstance(client.getConstructor().newInstance()) }
+        } else {
+            create(ANDROID_HTTP_FETCHER) {
+                val fetcher = resolve(ANDROID_HTTP_FETCHER) ?: throw ClassNotFoundException(ANDROID_HTTP_FETCHER)
+                fetcher.getConstructor().newInstance()
+            }
+        }
+    }
+
+    /** The class [name] through this class's loader, not initialised, or null when it does not resolve. */
+    @Suppress("SwallowedException") // Not resolving is the answer, not an error.
+    private fun resolve(name: String): Class<*>? =
+        try {
+            Class.forName(name, false, loader)
+        } catch (e: ClassNotFoundException) {
+            null
+        } catch (e: LinkageError) {
+            null
+        }
+
+    /** [block]'s fetcher, or [IllegalStateException] naming [name] with the constructor's own throwable as the cause. */
+    private fun create(
+        name: String,
+        block: () -> Any,
+    ): HttpFetcher {
+        val created =
+            try {
+                block()
+            } catch (e: InvocationTargetException) {
+                val cause = e.cause ?: e
+                // A fatal error stays itself (§5.5).
+                if (cause is VirtualMachineError) throw cause
+                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", cause)
+            } catch (e: ReflectiveOperationException) {
+                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", e)
+            } catch (e: LinkageError) {
+                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", e)
+            }
+        return created as? HttpFetcher ?: throw IllegalStateException("$name is not an HttpFetcher (spec §4)")
+    }
 
     @Suppress("SwallowedException") // revokt-android absent: the JVM default, refused at build() on Android.
     private fun loadAndroidPlatformTrust(): PlatformTrust? =
