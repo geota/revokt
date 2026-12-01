@@ -57,6 +57,10 @@ pitest-junit5-plugin = { module = "org.pitest:pitest-junit5-plugin", version.ref
 gummy-bears-api26 = { module = "com.toasttab.android:gummy-bears-api-26", version.ref = "gummy-bears" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp5 = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp5" }
+# RevoktOkHttpTest's HTTP/2 server (test-plan.md), the okhttp3.mockwebserver API of each OkHttp line, so one test
+# source runs on both legs.
+mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+mockwebserver5 = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp5" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
