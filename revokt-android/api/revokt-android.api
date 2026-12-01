@@ -1,3 +1,9 @@
+public final class dev/revokt/android/AndroidHttpFetcher : dev/revokt/HttpFetcher {
+	public fun <init> ()V
+	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/android/AndroidPlatformTrust : dev/revokt/PlatformTrust {
 	public fun <init> ()V
 	public fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
@@ -9,5 +15,16 @@ public final class dev/revokt/android/AndroidPlatformTrust : dev/revokt/Platform
 	public fun requiresExtendedDelegate ()Z
 	public fun toString ()Ljava/lang/String;
 	public fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+}
+
+public final class dev/revokt/android/AndroidStorage {
+	public static final field INSTANCE Ldev/revokt/android/AndroidStorage;
+	public static final fun deviceProtected (Landroid/content/Context;Ljava/lang/String;)Ldev/revokt/RevoktStorage;
+	public static final fun noBackup (Landroid/content/Context;Ljava/lang/String;)Ldev/revokt/RevoktStorage;
+}
+
+public final class dev/revokt/android/RevoktAndroid {
+	public static final field INSTANCE Ldev/revokt/android/RevoktAndroid;
+	public static final fun logger ()Ldev/revokt/RevoktLogger;
 }
 

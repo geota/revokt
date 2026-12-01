@@ -64,3 +64,35 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(objects.newInstance<OkHttp5Jar>().apply { jar.from(okhttp5Cleaner) })
     systemProperty("revokt.okhttp5Version", libs.versions.okhttp5.get())
 }
+
+// The default `http` with revokt-okhttp on the class path (spec §4 `http`, AndroidHttpDefaultTest): the debug unit tests
+// again, on their own class path plus revokt-okhttp's jar (OkHttp 4.12 is already a test dependency), so the class-name
+// lookup finds OkHttpFetcher there and AndroidHttpFetcher on the plain leg. The test reads which leg it is on.
+val okhttpBinding =
+    configurations.register("okhttpBinding") {
+        description = "revokt-okhttp's jar, for AndroidHttpDefaultTest's OkHttp leg."
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        }
+    }
+
+dependencies { add("okhttpBinding", project(":revokt-okhttp")) }
+
+val testDebugUnitTestOkHttp =
+    tasks.register<Test>("testDebugUnitTestOkHttp") {
+        description = "AndroidHttpDefaultTest with revokt-okhttp on the class path (spec §4 `http`)."
+        group = "verification"
+        val unitTest = tasks.named<Test>("testDebugUnitTest")
+        testClassesDirs = files(unitTest.map { it.testClassesDirs })
+        classpath = files(unitTest.map { it.classpath }) + files(okhttpBinding)
+        filter { includeTestsMatching("dev.revokt.android.AndroidHttpDefaultTest") }
+        systemProperty("revokt.okhttpBinding", "true")
+        mustRunAfter(unitTest)
+    }
+
+tasks.named("check") { dependsOn(testDebugUnitTestOkHttp) }

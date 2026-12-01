@@ -33,12 +33,10 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Collections
-import java.util.jar.JarFile
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
@@ -523,68 +521,5 @@ class PlainDelegateChainTest {
 
     private companion object {
         const val HOST = "leaf.example"
-    }
-}
-
-/**
- * OkHttp 5's `BasicCertificateChainCleaner`, loaded from the jar the build passes in `revokt.okhttp5Jar` by a class
- * loader that defines `okhttp3.` classes from that jar itself (OkHttp 4.12 is on the test class path) and everything else from the test's.
- */
-private object OkHttp5 {
-    private val loader: ClassLoader by lazy {
-        val path = checkNotNull(System.getProperty("revokt.okhttp5Jar")) { "the build sets revokt.okhttp5Jar" }
-        val jar = JarFile(File(path))
-        object : ClassLoader(PlainDelegateChainTest::class.java.classLoader) {
-            override fun loadClass(
-                name: String,
-                resolve: Boolean,
-            ): Class<*> {
-                if (!name.startsWith("okhttp3.")) return super.loadClass(name, resolve)
-                synchronized(this) {
-                    return findLoadedClass(name) ?: findClass(name)
-                }
-            }
-
-            override fun findClass(name: String): Class<*> {
-                val entry = jar.getJarEntry(name.replace('.', '/') + ".class") ?: throw ClassNotFoundException(name)
-                val bytes = jar.getInputStream(entry).use { it.readBytes() }
-                return defineClass(name, bytes, 0, bytes.size)
-            }
-        }
-    }
-
-    /** `okhttp3.OkHttp.VERSION` of the loaded jar. */
-    fun version(): String = loader.loadClass("okhttp3.OkHttp").getField("VERSION").get(null) as String
-
-    /** `BasicCertificateChainCleaner(BasicTrustRootIndex(*anchors)).clean(presented, host)`. */
-    fun clean(
-        anchors: List<X509Certificate>,
-        presented: List<X509Certificate>,
-        host: String,
-    ): List<X509Certificate> {
-        val index =
-            loader
-                .loadClass("okhttp3.internal.tls.BasicTrustRootIndex")
-                .getConstructor(Array<X509Certificate>::class.java)
-                .newInstance(anchors.toTypedArray() as Any)
-        val cleaner =
-            loader
-                .loadClass(
-                    "okhttp3.internal.tls.BasicCertificateChainCleaner",
-                ).constructors
-                .single()
-                .newInstance(index)
-        val cleaned =
-            try {
-                cleaner.javaClass
-                    .getMethod(
-                        "clean",
-                        List::class.java,
-                        String::class.java,
-                    ).invoke(cleaner, presented, host)
-            } catch (e: InvocationTargetException) {
-                throw e.cause ?: e
-            }
-        return (cleaned as List<*>).map { it as X509Certificate }
     }
 }

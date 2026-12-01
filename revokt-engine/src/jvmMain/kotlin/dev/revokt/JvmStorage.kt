@@ -5,6 +5,7 @@
 
 package dev.revokt
 
+import dev.revokt.engine.store.DeferredDirectoryStorage
 import dev.revokt.engine.store.DirectoryStorage
 import java.nio.file.Path
 
@@ -27,4 +28,17 @@ public object JvmStorage {
         ownership: OwnershipCheck = OwnershipCheck.STRICT,
         onNewerLayout: NewerLayout = NewerLayout.IN_MEMORY,
     ): RevoktStorage = BackedStorage(DirectoryStorage(dir, ownership, onNewerLayout), isInMemory = false)
+
+    /**
+     * [directory] over the directory [dir] returns, which runs at the store's first use, `start()`'s store step, never
+     * here: for a binding whose directory lookup touches the disk (revokt-android's `AndroidStorage`, spec §3), so the
+     * factory does no I/O on the caller's thread. A [dir] that throws is `STORE_UNREADABLE` at that `start()`.
+     */
+    @RevoktInternalApi
+    @JvmStatic
+    public fun deferred(
+        dir: () -> Path,
+        ownership: OwnershipCheck,
+        onNewerLayout: NewerLayout,
+    ): RevoktStorage = BackedStorage(DeferredDirectoryStorage(dir, ownership, onNewerLayout), isInMemory = false)
 }

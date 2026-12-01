@@ -4,20 +4,18 @@
 // The public FQN is dev.revokt.jsse.JdkHttpFetcher (detekt.yml), and the file sits under fetch/ so that the
 // protected path **/fetch/** covers it (CONTRIBUTING §5).
 @file:Suppress("InvalidPackageDeclaration")
+@file:OptIn(RevoktInternalApi::class)
 
 package dev.revokt.jsse
 
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
+import dev.revokt.RevoktInternalApi
+import dev.revokt.jsse.fetch.HttpsUrlConnectionFetch
 import dev.revokt.jsse.fetch.JdkOnly
 import dev.revokt.jsse.fetch.ProxyOnlyAuthenticator
 import dev.revokt.jsse.fetch.RefusingHostnameVerifier
-import dev.revokt.jsse.fetch.TlsOnlySocketFactory
-import dev.revokt.jsse.fetch.decodedBody
-import dev.revokt.jsse.fetch.throwIfInterrupted
-import java.io.IOException
-import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
@@ -54,53 +52,18 @@ public class JdkHttpFetcher internal constructor(
     /** A fetcher over the platform's default TLS. */
     public constructor() : this(HttpsURLConnection::getDefaultSSLSocketFactory)
 
-    override fun fetch(request: FetchRequest): FetchResponse {
-        val url = URI(request.url)
-        // The fetcher is HTTPS only: an http URL would open a plain HttpURLConnection.
-        if (!"https".equals(
-                url.scheme,
-                ignoreCase = true,
-            )
-        ) {
-            throw IOException("JdkHttpFetcher fetches https only, got ${url.scheme}")
-        }
-        throwIfInterrupted()
-        val connection = url.toURL().openConnection() as HttpsURLConnection
-        try {
-            connection.configure(request)
-            val status = connection.responseCode
-            // -1: the response was not valid HTTP.
-            if (status < HTTP_CONTINUE) throw IOException("no valid HTTP status from ${request.url}")
-            throwIfInterrupted()
-            // getInputStream throws for a 4xx or 5xx; the error stream is null when there is no body.
-            val stream = if (status >= HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
-            val (body, headers) = decodedBody(stream, connection.headerFields, request.maxBodyBytes)
-            return FetchResponse.of(status, headers, body)
-        } finally {
-            // Always drops the socket: no connection outlives its fetch (a body over the cap is never drained, and the
-            // JDK's keep-alive cache matches a pooled connection by socket factory identity, which is per fetch here).
-            connection.disconnect()
-        }
-    }
+    override fun fetch(request: FetchRequest): FetchResponse =
+        HttpsUrlConnectionFetch.fetch(
+            request,
+            "JdkHttpFetcher",
+            socketFactory,
+            hostnameVerifier = RefusingHostnameVerifier,
+            configure = ::proxyOnly,
+        )
 
+    /** Answers a proxy's challenge from the JVM's default authenticator and never a server's. */
     @JdkOnly
-    private fun HttpsURLConnection.configure(request: FetchRequest) {
-        sslSocketFactory = TlsOnlySocketFactory(socketFactory())
-        hostnameVerifier = RefusingHostnameVerifier
-        instanceFollowRedirects = false
-        useCaches = false
-        setAuthenticator(ProxyOnlyAuthenticator)
-        val timeout = request.timeoutMillis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-        connectTimeout = timeout
-        readTimeout = timeout
-        for ((name, value) in request.headers) setRequestProperty(name, value)
-        setRequestProperty("Accept-Encoding", "gzip")
-        // A server that honours it (RFC 9112 §9.6) closes the connection after this response, and the JDK, which reads
-        // keep-alive from the response, then never pools or drains it. "close" is the one value of this restricted
-        // header that HttpURLConnection sends.
-        setRequestProperty("Connection", "close")
+    private fun proxyOnly(connection: HttpsURLConnection) {
+        connection.setAuthenticator(ProxyOnlyAuthenticator)
     }
 }
-
-private const val HTTP_CONTINUE = 100
-private const val HTTP_BAD_REQUEST = 400
