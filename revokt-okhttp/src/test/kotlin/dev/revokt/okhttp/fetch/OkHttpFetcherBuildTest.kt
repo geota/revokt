@@ -9,14 +9,21 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.OkHttpFetcher
+import dev.revokt.okhttp.revokt
+import dev.revokt.okhttp.withRevokt
 import okhttp3.OkHttpClient
+import org.junit.jupiter.api.Timeout
 import javax.net.ssl.HostnameVerifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** Spec §4 `http` R: `Revokt.Builder.build()` refuses an `OkHttpFetcher` whose base client replaced the verifier. */
+/**
+ * Spec §4 `http` R: `Revokt.Builder.build()` refuses an `OkHttpFetcher` whose base client replaced the verifier, or
+ * whose trust manager is revokt's (§10 "No self-lockout"; test-plan.md (g)).
+ */
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class OkHttpFetcherBuildTest {
     private fun builder(fetcher: OkHttpFetcher): Revokt.Builder = Revokt.builder().seed(SeedSource.none()).http(fetcher)
 
@@ -48,5 +55,55 @@ class OkHttpFetcherBuildTest {
                 "the base client's verifier, so it must be the default (spec §4)",
             assertFailsWith<IllegalArgumentException> { fetcher.requireBuildable() }.message,
         )
+    }
+
+    @Test
+    fun `fetcher (g) a base client whose trust manager is revokt's fails build()`() {
+        val revokt = Revokt.builder().seed(SeedSource.none()).build()
+        try {
+            val delegate = TestPki.recordingTrustManager()
+            val wired =
+                listOf(
+                    // Wired with .revokt(...), over the default delegate and over an explicit one.
+                    OkHttpClient.Builder().revokt(revokt).build(),
+                    OkHttpClient.Builder().revokt(revokt, delegate).build(),
+                    OkHttpClient().withRevokt(revokt),
+                    // revokt's socket factory, taken from a wired client, paired with a plain trust manager.
+                    OkHttpClient
+                        .Builder()
+                        .sslSocketFactory(
+                            OkHttpClient
+                                .Builder()
+                                .revokt(revokt, delegate)
+                                .build()
+                                .sslSocketFactory,
+                            delegate,
+                        ).build(),
+                    // Any RevoktTrustManager as the base client's trust manager, set by hand.
+                    OkHttpClient
+                        .Builder()
+                        .sslSocketFactory(revokt.sslContext(delegate).socketFactory, revokt.trustManager(delegate))
+                        .build(),
+                )
+            for (base in wired) {
+                val e = assertFailsWith<IllegalArgumentException> { builder(OkHttpFetcher(base)).build() }
+                assertEquals(
+                    "http: OkHttpFetcher's base client is wired with revokt (its x509TrustManager is a " +
+                        "RevoktTrustManager, or its sslSocketFactory is revokt's); revokt's own fetches must not run " +
+                        "behind a revokt trust manager (spec §4, §10 \"No self-lockout\")",
+                    e.message,
+                )
+            }
+            // A later sslSocketFactory(...) replaced revokt: the fetch runs over that trust manager, and builds.
+            val replaced =
+                OkHttpClient
+                    .Builder()
+                    .revokt(revokt, delegate)
+                    .sslSocketFactory(TestPki.clientContext(delegate).socketFactory, delegate)
+                    .build()
+            builder(OkHttpFetcher(replaced)).build().close()
+        } finally {
+            revokt.close()
+        }
     }
 }
