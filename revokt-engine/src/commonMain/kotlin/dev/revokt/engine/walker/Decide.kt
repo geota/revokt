@@ -167,6 +167,30 @@ private sealed interface PlatformCall {
     object Failed : PlatformCall
 }
 
+/**
+ * One step-4 call: its path when usable, `Unavailable` for a null, `Failed` for a throw (anything but a fatal error,
+ * an interrupt kept) or a path that is empty, holds a null, or does not start with [leaf], the presented leaf's bytes.
+ */
+@Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+private inline fun platformCall(
+    leaf: ByteArray,
+    call: () -> List<ByteArray?>?,
+): PlatformCall {
+    val result =
+        try {
+            call()
+        } catch (t: Throwable) {
+            absorb(t)
+            return PlatformCall.Failed
+        } ?: return PlatformCall.Unavailable
+    val ders = result.filterNotNull()
+    return when {
+        ders.isEmpty() || ders.size != result.size -> PlatformCall.Failed
+        !ders[0].contentEquals(leaf) -> PlatformCall.Failed
+        else -> PlatformCall.Verified(ders)
+    }
+}
+
 /** Step 6's PKIX fallback, as decide uses it. */
 private sealed interface Fallback {
     /** A fallback path: its DER hashes, leaf → anchor, and its leaf-issuer key. */
@@ -235,7 +259,7 @@ private class Decider(
         leaf: Cert,
     ): PathDecision? {
         val path =
-            when (val first = platformCall { step.paths.verified(step.host) }) {
+            when (val first = platformCall(chain.bytes(0)) { step.paths.verified(step.host) }) {
                 is PlatformCall.Verified -> {
                     first
                 }
@@ -245,7 +269,7 @@ private class Decider(
                 }
 
                 PlatformCall.Failed -> {
-                    platformCall { step.paths.verified(null) } as? PlatformCall.Verified
+                    platformCall(chain.bytes(0)) { step.paths.verified(null) } as? PlatformCall.Verified
                         ?: return null
                 }
             }
@@ -254,11 +278,18 @@ private class Decider(
             if (ders.size == 1) {
                 leaf.spkiHash
             } else {
-                (CertificateParser.parse(ders[1]) as? CertificateParse.Parsed)
-                    ?.certificate
-                    ?.rawSpki()
-                    ?.toByteString()
-                    ?.sha256()
+                when (val issuer = CertificateParser.parse(ders[1])) {
+                    is CertificateParse.Parsed -> {
+                        issuer.certificate
+                            .rawSpki()
+                            .toByteString()
+                            .sha256()
+                    }
+
+                    is CertificateParse.Failed -> {
+                        null
+                    }
+                }
             }
         return result(
             base(PathStatus.FOUND).apply {
@@ -270,25 +301,6 @@ private class Decider(
             leaf = leaf,
         )
     }
-
-    /**
-     * One step-4 call: its path when usable, `Unavailable` for a null, `Failed` for a throw (anything but a fatal error,
-     * an interrupt kept) or a path that is empty, holds a null, or does not start with the presented leaf's bytes.
-     */
-    @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
-    private inline fun platformCall(call: () -> List<ByteArray?>?): PlatformCall =
-        try {
-            val result = call()
-            when {
-                result == null -> PlatformCall.Unavailable
-                result.isEmpty() || result.any { it == null } -> PlatformCall.Failed
-                !checkNotNull(result[0]).contentEquals(chain.bytes(0)) -> PlatformCall.Failed
-                else -> PlatformCall.Verified(result.map { checkNotNull(it) })
-            }
-        } catch (t: Throwable) {
-            absorb(t)
-            PlatformCall.Failed
-        }
 
     /**
      * Step 3's cut, over the encodings as presented, before any issuer is parsed or dropped (`MAX_PRESENTED` bounds

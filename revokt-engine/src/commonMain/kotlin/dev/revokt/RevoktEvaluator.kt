@@ -125,6 +125,7 @@ internal class RevoktEvaluator(
      * Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. The chain
      * is read inside decide.
      */
+    @Suppress("LongParameterList") // One evaluation's inputs, its path-cache slot and decision step 4's call.
     private fun run(
         route: Route,
         input: EvaluationInput,
