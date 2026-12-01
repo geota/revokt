@@ -226,17 +226,24 @@ class AcceptanceMemoTest {
     }
 
     @Test
-    fun `the memo is read before the extension call, in CREATED, in STARTED, under OFF and after close()`() {
+    fun `the memo is written and read in CREATED, in STARTED, under OFF and after close(), by either overload`() {
         for (state in listOf("CREATED", "STARTED", "OFF", "CLOSED")) {
-            val trust = ExtensionsTrust()
-            val revokt = builder(trust, if (state == "OFF") Enforcement.OFF else Enforcement.ENFORCE).open()
-            if (state != "CREATED") revokt.start()
-            val manager = revokt.trustManager
-            if (state == "CLOSED") revokt.close()
-            manager.checkServerTrusted(chain, "RSA", PeerHostEngine(HOST))
-            trust.ctGap()
-            assertSame(retryList, manager.checkServerTrusted(chain, "RSA", HOST), state)
-            assertEquals(listOf<String?>(HOST, null), trust.validations, state)
+            for (overload in listOf("socket", "engine")) {
+                val label = "$state, $overload"
+                val trust = ExtensionsTrust()
+                val revokt = builder(trust, if (state == "OFF") Enforcement.OFF else Enforcement.ENFORCE).open()
+                if (state != "CREATED") revokt.start()
+                val manager = revokt.trustManager
+                if (state == "CLOSED") revokt.close()
+                if (overload == "socket") {
+                    manager.checkServerTrusted(chain, "RSA", PeerHostSocket(HOST))
+                } else {
+                    manager.checkServerTrusted(chain, "RSA", PeerHostEngine(HOST))
+                }
+                trust.ctGap()
+                assertSame(retryList, manager.checkServerTrusted(chain, "RSA", HOST), label)
+                assertEquals(listOf<String?>(HOST, null), trust.validations, label)
+            }
         }
     }
 
