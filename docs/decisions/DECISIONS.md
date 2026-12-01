@@ -987,7 +987,38 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   before. The constraints sit in build-logic's `implementation` (the plugin classpath, which the root buildscript
   inherits) and on `androidLintTool` from the android-library convention. Declined: `osv-scanner.toml` entries, which
   CONTRIBUTING §6 keeps for findings with no fix. Neither upki nor Firefox builds with Gradle or AGP.
-- 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B48).** From API 28 the platform enforces
+- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **the self-lockout R also refuses revokt's socket
+  factory (B48).** `OkHttpFetcher`'s §4 `http` R refuses a base client whose `sslSocketFactory` is the binding's
+  `ContextSocketFactory` (a `.revokt(...)` client's), whatever `x509TrustManager` it is paired with, as well as one
+  whose `x509TrustManager` is a `RevoktTrustManager`; the wrapper type is how it is detected (trust-managers.md,
+  `OkHttpFetcherBuildTest`). Failing closed: such a client's fetches run behind revokt whatever OkHttp's trust manager
+  says. Neither upki nor Firefox has a comparable check: both fetch over their own stack, outside the verifier
+  (B38).
+- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **a fetch over a base client the self-lockout R
+  refuses throws (B49).** `OkHttpFetcher.fetch()` re-checks the trust manager and the socket factory and throws
+  `IOException` before any request, for a fetcher that reached `build()` wrapped in another `HttpFetcher`, as the
+  hostname-verifier R does (trust-managers.md, `OkHttpFetcherTest`). Neither reference has a fetcher seam to wrap.
+- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **the self-lockout residuals are documented, not
+  detected (B50).** On OkHttp 5 a per-call `Interceptor.Chain.withSslSocketFactory` over a revokt trust manager is the
+  consumer's, under §4 `http`'s existing text on the `with*` overrides: `Handshake` does not expose which trust manager
+  ran, so no network interceptor can tell. Likewise a socket factory or trust manager not made by the binding, whose
+  context or delegate chain holds a `RevoktTrustManager` (a bare `sslContext(...)` factory, a consumer `SSLContext`
+  over `revokt.trustManager`, or a wrapper around either), paired with a plain trust manager, cannot be told from the
+  platform's without reflection. Both are named in `OkHttpFetcher`'s KDoc and the README. A thread-local marking the
+  engine's fetch thread, so that `RevoktTrustManager` runs only flow step 1 there, would close every variant; it is a
+  spec change, left to the maintainer. Neither reference uses OkHttp (B38, B39).
+- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **`withRevokt(revokt)` wires the default delegate
+  (B51).** It is `newBuilder().revokt(revokt).build()`, so its trust manager is `revokt.trustManager`, per §4's "a null
+  delegate on every binding resolves to revokt.trustManager"; it does not front a trust manager the client already
+  had (`RevoktOkHttpTest`). No reference has an OkHttp binding.
+- 2026-11-30 (lead, #374, the N2 review note on PR #430; for the maintainer to confirm): **`revoktTrustManager()`
+  fails closed (B52).** It answers the client's `x509TrustManager` only when that is a `RevoktTrustManager` and the
+  client's `sslSocketFactory` is the binding's `ContextSocketFactory`, else null, so a client whose factory was
+  replaced while revokt's trust manager was kept, which runs no revokt check, fails the startup assertion it exists
+  for. The cost: a consumer wrapper around the wired factory answers null even where it still delegates to revokt's
+  (test-plan.md `RevoktOkHttpTest`). No reference has an OkHttp binding.
+
+- 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B53).** From API 28 the platform enforces
   its hidden-API restrictions, so a reflective lookup of a platform trust manager's methods cannot be relied on, and
   `X509TrustManagerExtensions.isSameTrustConfiguration` is public (N2 above uses it), so no pre-28 branch is needed.
   That means fewer code paths and one less emulator image: the matrix is API 28, 31, 34 and 36. The jvm modules'

@@ -11,6 +11,7 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.OkHttpFetcher
+import dev.revokt.okhttp.revokt
 import okhttp3.Authenticator
 import okhttp3.Cache
 import okhttp3.CertificatePinner
@@ -441,6 +442,44 @@ class OkHttpFetcherTest {
         LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
             assertFailsWith<IOException> { wrapped.fetch(request(server.url("/ok"))) }
             assertEquals(0, server.hits("/ok"))
+        }
+    }
+
+    @Test
+    fun `a wrapped fetcher over a base client wired with revokt builds, and its fetches fail before any request`() {
+        // build() sees only the wrapper, so the self-lockout R rule cannot refuse it; the fetch refuses instead.
+        val revokt = Revokt.builder().seed(SeedSource.none()).build()
+        try {
+            val wired = base().revokt(revokt, trustManager).build()
+            val bases =
+                listOf(
+                    wired,
+                    // revokt's socket factory with a plain trust manager.
+                    base().sslSocketFactory(wired.sslSocketFactory, trustManager).build(),
+                    // A RevoktTrustManager with the platform's socket factory.
+                    base()
+                        .sslSocketFactory(
+                            TestPki.clientContext(trustManager).socketFactory,
+                            wired.x509TrustManager!!,
+                        ).build(),
+                )
+            for (client in bases) {
+                val inner = fetcher(client)
+                val wrapped = HttpFetcher { inner.fetch(it) }
+                Revokt
+                    .builder()
+                    .seed(SeedSource.none())
+                    .http(wrapped)
+                    .build()
+                    .close()
+                LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
+                    val e = assertFailsWith<IOException> { wrapped.fetch(request(server.url("/ok"))) }
+                    assertEquals("OkHttpFetcher's base client is wired with revokt", e.message)
+                    assertEquals(0, server.hits("/ok"))
+                }
+            }
+        } finally {
+            revokt.close()
         }
     }
 

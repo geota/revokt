@@ -12,6 +12,8 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.CheckedHttpFetcher
+import dev.revokt.jsse.RevoktTrustManager
+import dev.revokt.okhttp.ContextSocketFactory
 import dev.revokt.okhttp.fetch.ChallengeRefused
 import dev.revokt.okhttp.fetch.RecheckHost
 import dev.revokt.okhttp.fetch.RefuseChallenges
@@ -26,6 +28,7 @@ import okhttp3.Request
 import okhttp3.internal.tls.OkHostnameVerifier
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * An [dev.revokt.HttpFetcher] over a consumer's [OkHttpClient] (spec §3 module table, §4 `http`), OkHttp 4.12 or 5.x:
@@ -36,8 +39,15 @@ import java.util.concurrent.TimeUnit
  *   accept a host the certificate does not name). A fetch over such a client throws too, for a fetcher that reached
  *   `build()` wrapped in another one, and a network interceptor matches the host against the leaf certificate with
  *   OkHttp's default verifier before each request is written, whatever verifier the call ended up with. revokt adds no
- *   trust policy (§3 `HttpFetcher`), and the fetch runs no revokt trust manager unless the base client was wired with
- *   one (§10 "No self-lockout").
+ *   trust policy (§3 `HttpFetcher`).
+ * - **No self-lockout** (§4 `http` R, §10, trust-managers.md): `build()` throws `IllegalArgumentException` for a
+ *   base client wired with revokt, one whose `x509TrustManager` is a `RevoktTrustManager` or whose `sslSocketFactory`
+ *   is the binding's (`.revokt(...)`'s, whatever trust manager it was paired with): the feed would wait on the data it
+ *   produces, and a revocation of the feed host would stop its own fetches. A fetch over such a client throws
+ *   `IOException` too, for a fetcher that reached `build()` wrapped in another one. Residual: a socket factory or
+ *   trust manager not made by the binding, whose context or delegate chain holds a `RevoktTrustManager` (a bare
+ *   `sslContext(...)` factory, a consumer `SSLContext` over `revokt.trustManager`, or a wrapper around either), paired
+ *   with a plain trust manager, cannot be told from the platform's.
  * - **Forced:** `followRedirects(false)` and `followSslRedirects(false)`, so a 3xx is returned unfollowed (§7.1);
  *   `authenticator(NONE)`, `cookieJar(NO_COOKIES)` and `cache(null)`, so no consumer disk cache serves a request that
  *   carries no `If-None-Match` (a fresh install, after `resetState()`) from its own `max-age`.
@@ -56,12 +66,15 @@ import java.util.concurrent.TimeUnit
  *
  * On OkHttp 5 an application interceptor can replace the call's settings (`Interceptor.Chain.withCache`,
  * `withCookieJar`, `withSslSocketFactory` and the like): apart from the hostname recheck and the unanswered 401 and
- * 407, which run after any such override, those are the consumer's, as above.
+ * 407, which run after any such override, those are the consumer's, as above. That includes a per-call
+ * `withSslSocketFactory` over a revokt trust manager, which `build()` cannot see.
  */
 public class OkHttpFetcher(
     baseClient: OkHttpClient,
 ) : CheckedHttpFetcher {
     private val defaultVerifier = baseClient.hostnameVerifier === OkHostnameVerifier
+    private val behindRevokt =
+        baseClient.x509TrustManager is RevoktTrustManager || tlsFactory(baseClient) is ContextSocketFactory
 
     private val client: OkHttpClient =
         baseClient
@@ -76,12 +89,20 @@ public class OkHttpFetcher(
             .addNetworkInterceptor(RefuseChallenges)
             .build()
 
-    /** Spec §4 `http` R: the base client's `hostnameVerifier` is OkHttp's default. */
+    /**
+     * Spec §4 `http` R: the base client's `hostnameVerifier` is OkHttp's default, and its trust manager is not revokt's
+     * (§10 "No self-lockout").
+     */
     @RevoktInternalApi
     override fun requireBuildable() {
         require(defaultVerifier) {
             "http: OkHttpFetcher's base client replaces OkHttp's default hostnameVerifier; the fetcher keeps " +
                 "the base client's verifier, so it must be the default (spec §4)"
+        }
+        require(!behindRevokt) {
+            "http: OkHttpFetcher's base client is wired with revokt (its x509TrustManager is a RevoktTrustManager, " +
+                "or its sslSocketFactory is revokt's); revokt's own fetches must not run behind a revokt trust " +
+                "manager (spec §4, §10 \"No self-lockout\")"
         }
     }
 
@@ -92,6 +113,8 @@ public class OkHttpFetcher(
                 "OkHttpFetcher's base client replaces OkHttp's default hostnameVerifier",
             )
         }
+        // The same for a base client wired with revokt (§10 "No self-lockout").
+        if (behindRevokt) throw IOException("OkHttpFetcher's base client is wired with revokt")
         // The URL is never named in a message: it may carry credentials.
         val url = request.url.toHttpUrlOrNull() ?: throw IOException("OkHttpFetcher fetches https URLs only")
         if (!url.isHttps) throw IOException("OkHttpFetcher fetches https only, got ${url.scheme}")
@@ -112,3 +135,13 @@ public class OkHttpFetcher(
         return response.use { decoded(it, request.maxBodyBytes) }
     }
 }
+
+/** [client]'s socket factory, or null for a cleartext-only client, whose getter throws. */
+private fun tlsFactory(client: OkHttpClient): SSLSocketFactory? =
+    try {
+        client.sslSocketFactory
+    } catch (
+        @Suppress("SwallowedException") e: IllegalStateException,
+    ) {
+        null
+    }

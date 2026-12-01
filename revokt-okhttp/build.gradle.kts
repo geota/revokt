@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.okio)
 
     testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.mockwebserver)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -39,7 +40,10 @@ val okhttp5Runtime =
             }
         }
     }
-dependencies { add("okhttp5TestRuntimeClasspath", libs.okhttp5) }
+dependencies {
+    add("okhttp5TestRuntimeClasspath", libs.okhttp5)
+    add("okhttp5TestRuntimeClasspath", libs.mockwebserver5)
+}
 
 val testOkHttp5 =
     tasks.register<Test>("testOkHttp5") {

@@ -3,3 +3,11 @@ public final class dev/revokt/okhttp/OkHttpFetcher : dev/revokt/jsse/CheckedHttp
 	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
 }
 
+public final class dev/revokt/okhttp/RevoktOkHttp {
+	public static final fun install (Lokhttp3/OkHttpClient$Builder;Ldev/revokt/jsse/Revokt;)Lokhttp3/OkHttpClient$Builder;
+	public static final fun install (Lokhttp3/OkHttpClient$Builder;Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;)Lokhttp3/OkHttpClient$Builder;
+	public static synthetic fun install$default (Lokhttp3/OkHttpClient$Builder;Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;ILjava/lang/Object;)Lokhttp3/OkHttpClient$Builder;
+	public static final fun revoktTrustManager (Lokhttp3/OkHttpClient;)Ldev/revokt/jsse/RevoktTrustManager;
+	public static final fun withRevokt (Lokhttp3/OkHttpClient;Ldev/revokt/jsse/Revokt;)Lokhttp3/OkHttpClient;
+}
+
