@@ -1147,3 +1147,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   default authenticator does not answer, `IOException` (`RealConnection.createTunnel`). The test-plan rows say so
   (`AndroidFetcherDeviceTest`). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
   synthesising a 407 response from those exceptions' messages, which are not API.
+- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`RevoktAndroid.logger()` logs where
+  `Log.isLoggable("revokt", priority)` (B70).** Android's convention: a tag logs `INFO` and above unless
+  `log.tag.revokt` says otherwise, so `DEBUG`, one line per evaluation, is hidden by default, as it is under
+  `RevoktLoggers.jul()` at JUL's default `INFO` level (`android.md`, `RevoktAndroidLoggerTest`). Firefox for Android
+  gates its logs by build and pref; upki leaves the level to the `log` crate's logger. Declined: `Log.println` at every
+  level, which writes every `DEBUG` line to logcat.
+- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`AndroidStorage`'s `name` is one path segment
+  (B71).** §3's formula resolves `name` against `noBackupFilesDir`, where an absolute or `..` name would leave it; both
+  factories throw `IllegalArgumentException` for an empty name, one holding a `/`, `.` or `..`, before any lookup (fail
+  closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
+  beneath it.

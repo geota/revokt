@@ -188,4 +188,24 @@ class AndroidStorageTest {
             assertEquals("$factory", listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
         }
     }
+
+    @Test
+    fun `AndroidStorage a name that is not one path segment throws IllegalArgumentException, looking nothing up`() {
+        for (factory in listOf(AndroidStorage::noBackup, AndroidStorage::deviceProtected)) {
+            val recording = Recording(context)
+            for (name in listOf("", ".", "..", "/", "a/b", "/abs", "../up", "a/..", "a/")) {
+                val e =
+                    assertThrows("$factory '$name'", IllegalArgumentException::class.java) { factory(recording, name) }
+                assertTrue(e.message, e.message!!.startsWith("AndroidStorage name must be one non-empty path segment"))
+            }
+            assertEquals("$factory", emptyList<String>(), recording.lookups)
+        }
+        // A segment that only starts or ends with dots is a name like any other.
+        for (name in listOf("..a", "a..", ".revokt", "a.b")) {
+            val revokt = start(AndroidStorage.noBackup(context, name))
+            assertFalse(name, revokt.state.value.storageFallback)
+            assertTrue(name, File(context.noBackupFilesDir, "$name/store.version").isFile)
+            revokt.close()
+        }
+    }
 }

@@ -16,7 +16,7 @@ import dev.revokt.RevoktStorage
  * The durable stores on Android (spec §3 `AndroidStorage`, §6.5), each a `JvmStorage.directory(…)` under `STRICT`
  * ownership with `onNewerLayout = REBUILD`: one package owns its directory, so a higher `store.version` there can only
  * be a Play rollback to an older binary, which must keep working, and is rebuilt from the seed with
- * `STORE_NEWER_LAYOUT`. Give each channel its own name.
+ * `STORE_NEWER_LAYOUT`. Give each channel its own name: one path segment, else [IllegalArgumentException].
  *
  * A factory touches no disk: it keeps the application `Context`, and the directory lookup (`noBackupFilesDir`, which
  * stats and on first use creates the directory) runs at the store's first use, `start()`'s store step, which reads the
@@ -34,6 +34,7 @@ public object AndroidStorage {
         context: Context,
         name: String,
     ): RevoktStorage {
+        requireName(name)
         val app = context.applicationContext ?: context
         return JvmStorage.deferred(
             { app.noBackupFilesDir.toPath().resolve(name) },
@@ -52,6 +53,7 @@ public object AndroidStorage {
         context: Context,
         name: String,
     ): RevoktStorage {
+        requireName(name)
         val app = context.applicationContext ?: context
         return JvmStorage.deferred(
             {
@@ -64,5 +66,15 @@ public object AndroidStorage {
             OwnershipCheck.STRICT,
             NewerLayout.REBUILD,
         )
+    }
+
+    /**
+     * [name] is one non-empty path segment: no `/`, no `.` or `..`, so the store stays a child of its base directory
+     * (fail closed); anything else throws [IllegalArgumentException], whose message does not repeat the name.
+     */
+    private fun requireName(name: String) {
+        require(name.isNotEmpty() && '/' !in name && name != "." && name != "..") {
+            "AndroidStorage name must be one non-empty path segment, without '/', and not \".\" or \"..\""
+        }
     }
 }

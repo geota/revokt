@@ -660,7 +660,8 @@ tests; **live checks** are informational.
     `deviceProtected` open their directories, rwx------, `deviceProtected`'s in device-protected storage; a higher
     `store.version` → rebuilt from the seed with `STORE_NEWER_LAYOUT` ((e)); a group-writable directory →
     `STORE_UNREADABLE`, in memory; the factories and `build()` look up no directory and `start()` looks it up once ((h)'s
-    Robolectric half); a lookup that throws at `start()` → `STORE_UNREADABLE`, in memory.
+    Robolectric half); a lookup that throws at `start()` → `STORE_UNREADABLE`, in memory; a `name` that is empty, `.`,
+    `..` or holds a `/` → `IllegalArgumentException` with no lookup, and `..a`, `a..`, `.revokt` and `a.b` open.
   - `AndroidHttpDefaultTest` [Robolectric; run with and without `revokt-okhttp`'s jar on the class path] (§4 `http`,
     `logger`): the default `http` is `OkHttpFetcher` with `revokt-okhttp` on the classpath and `AndroidHttpFetcher`
     without it, chosen once; with a non-Android `platformTrust` it is `JdkHttpFetcher`; an explicit fetcher is kept; the

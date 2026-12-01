@@ -82,6 +82,8 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
 
 **Storage.** `AndroidStorage.deviceProtected(context, name)` is `noBackup` over
 `context.createDeviceProtectedStorageContext()`, with the same `STRICT` ownership and `REBUILD` (`AndroidStorageTest`).
+Both factories throw `IllegalArgumentException` for a `name` that is not one non-empty path segment (empty, holding a
+`/`, `.` or `..`), so the store is always a child of its base directory (`AndroidStorageTest`).
 Neither factory touches the disk: each keeps the application `Context`, and the directory lookup (`noBackupFilesDir`,
 which stats and on first use creates the directory) runs in `start()`'s store step, so wiring on the main thread reads
 nothing; a lookup that throws there is `STORE_UNREADABLE`, and the instance runs on `inMemory()` until its process
@@ -112,7 +114,8 @@ disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator
 
 **The logger.** `RevoktAndroid.logger()` logs each level at its `android.util.Log` priority (`DEBUG`, `INFO`, `WARN`,
 `ERROR`) under tag `revokt`, only where `Log.isLoggable("revokt", priority)`, so `DEBUG` is hidden at Android's default
-`INFO` level; a cause's stack trace follows the message (`RevoktAndroidLoggerTest`).
+`INFO` level, Android's convention and the counterpart of `RevoktLoggers.jul()` under JUL's default `INFO` level;
+`setprop log.tag.revokt DEBUG` shows it. A cause's stack trace follows the message (`RevoktAndroidLoggerTest`).
 
 **Consumer R8 rules** (shipped in `revokt-android`): they keep `AndroidPlatformTrust` (`revokt-jsse` detects it by
 name), `RevoktTrustManager`'s two methods above, `RevoktAndroid.logger()`, the constructors the default `http` is
