@@ -1093,3 +1093,44 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
   itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
   has a counterpart, since neither calls Android's platform trust manager.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher` verifies the host with a port of
+  OkHttp's `OkHostnameVerifier` (B64).** Android's `HttpsURLConnection` has no host match of its own: it asks the
+  connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`
+  `RealConnection.connectTls`), so `JdkHttpFetcher`'s refusing verifier would refuse every host there. The fetcher sets,
+  per connection, a port of `okhttp3/internal/tls/OkHostnameVerifier.kt` and the IP helpers of `-HostnamesCommon.kt` at
+  tag `parent-5.5.1` (B45's line), subject alternative names only, so a consumer's
+  `HttpsURLConnection.setDefaultHostnameVerifier` never applies (`android.md`, `HostVerifierTest`, a differential against
+  OkHttp 5.5.1 and 4.12). The default-factory refusal of a socket with endpoint identification preset is kept for parity
+  with the JDK fetcher. Firefox matches the name inside mozilla::pkix (`CheckCertHostname`), and upki inside rustls's
+  webpki verifier; neither is replaceable by process-global state. Declined: the per-connection
+  `HttpsURLConnection.getDefaultHostnameVerifier()`, which a consumer can make lax.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **§10 residual 12 covers a 401 Basic challenge too (B65).**
+  Android's `HttpsURLConnection` answers a server's Basic 401 from `Authenticator.getDefault()` (`RequestorType.SERVER`)
+  as it answers a proxy's 407, with no per-connection switch (AOSP `external/okhttp` `AuthenticatorAdapter.authenticate`),
+  so §3's "no fetcher ever answers a challenge" does not hold for `AndroidHttpFetcher` in an app that sets a default
+  authenticator. `android.md` states it; §10 picks it up at the next cut, the core being at its word budget
+  (`AndroidHttpFetcherTest`). Firefox (necko) and upki (reqwest) run their own HTTP stacks, which answer no challenge
+  unasked. Declined: a raw-socket HTTP client in revokt-android.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher`'s self-lockout check waits for #432
+  (B66).** The fetcher takes no client, so its only lockout surface is `HttpsURLConnection.getDefaultSSLSocketFactory()`;
+  revokt-android cannot see revokt-jsse's `sslContext` memo, and Conscrypt and SunJSSE return a new factory at each
+  `getSocketFactory()`, so no identity check works without a revokt-jsse hook. One mechanism for the JDK and the Android
+  fetchers is decided under #432. Neither reference has a pluggable default context.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage.deviceProtected` is the device-protected
+  context's `noBackupFilesDir`, `STRICT` and `REBUILD` (B67).** §3 gives only `noBackup`'s formula. One package owns the
+  directory, so `REBUILD` holds there for the same reason, and the no-backup directory keeps Auto Backup from restoring
+  a store (`android.md`, `AndroidStorageTest`). Firefox for Android keeps its profile in credential-encrypted storage,
+  and upki takes a cache directory from its caller.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage` resolves its directory at the store's first
+  use (B68).** `Context.getNoBackupFilesDir()` stats, and on first use creates, its directory (AOSP `ContextImpl`), so a
+  factory that read it would put disk I/O on the main thread, where the (h) StrictMode row wires revokt. The factories
+  keep the application `Context` and look the directory up in `start()`'s store step, which reads the disk anyway; a
+  lookup that throws there is `STORE_UNREADABLE` (`android.md`, `AndroidStorageTest`, `StoreOpenTest`), through an
+  internal `JvmStorage.deferred(…)`. Declined: reading it under `StrictMode.allowThreadDiskWrites()`, which hides the
+  I/O rather than moving it. Neither reference has a counterpart.
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **on `AndroidHttpFetcher` a 407 is `FAILED` with no
+  `httpStatus` (B69).** Android's `HttpsURLConnection` cannot return a 407: from the origin it throws
+  `ProtocolException` (AOSP `external/okhttp` `HttpEngine.followUpRequest`), and from a proxy's `CONNECT` that the
+  default authenticator does not answer, `IOException` (`RealConnection.createTunnel`). The test-plan rows say so
+  (`AndroidFetcherDeviceTest`). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
+  synthesising a 407 response from those exceptions' messages, which are not API.

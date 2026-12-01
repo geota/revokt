@@ -80,6 +80,41 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
 - A provider or `start()` that throws is logged at `WARN` and the sync skipped; without AndroidX Lifecycle on the
   classpath nothing is registered and nothing throws (`RevoktLifecycleObserverTest`).
 
+**Storage.** `AndroidStorage.deviceProtected(context, name)` is `noBackup` over
+`context.createDeviceProtectedStorageContext()`, with the same `STRICT` ownership and `REBUILD` (`AndroidStorageTest`).
+Neither factory touches the disk: each keeps the application `Context`, and the directory lookup (`noBackupFilesDir`,
+which stats and on first use creates the directory) runs in `start()`'s store step, so wiring on the main thread reads
+nothing; a lookup that throws there is `STORE_UNREADABLE`, and the instance runs on `inMemory()` until its process
+restarts (`AndroidStorageTest`; the deferred directory in `StoreOpenTest`).
+
+**The fetcher.** `AndroidHttpFetcher()` takes no client. It shares `JdkHttpFetcher`'s guards (§4 `http`): every
+handshake over `HttpsURLConnection.getDefaultSSLSocketFactory()`, read at each fetch, a socket that is not an
+`SSLSocket` or comes with an endpoint identification algorithm set refused, https only, no redirect followed, no
+response cache, `Accept-Encoding: gzip` and the body inflated under `maxBodyBytes`, any other `Content-Encoding`
+refused, `timeoutMillis` as the connect and read timeout, the interrupt checks, and `Connection: close` with a
+disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator, which Android's libcore lacks.
+- **The host check.** Android's `HttpsURLConnection` asks the connection's `HostnameVerifier` on every new connection,
+  resumed ones included, with no match of its own (AOSP `external/okhttp` `RealConnection.connectTls`). The fetcher
+  sets, per connection, a port of OkHttp 5.5.1's `OkHostnameVerifier` (`okhttp3/internal/tls/OkHostnameVerifier.kt` and
+  the IP helpers of `-HostnamesCommon.kt`, tag `parent-5.5.1`): subject alternative names only, a DNS name against
+  `dNSName` entries with at most a whole left-most `*` label, an IP literal canonicalised against `iPAddress` entries,
+  and a host that is not ASCII never matching, so `HttpsURLConnection.setDefaultHostnameVerifier` never applies
+  (`HostVerifierTest`, a differential against OkHttp 5.5.1 and 4.12; the device leg in `AndroidFetcherDeviceTest`).
+- **Challenges** (§10 residual 12, which also covers this 401). Android's `HttpsURLConnection` answers a Basic
+  challenge, a server's 401 (`RequestorType.SERVER`) as well as a proxy's 407, from `Authenticator.getDefault()`, with
+  no per-connection switch (AOSP `external/okhttp` `AuthenticatorAdapter`), so in an app that sets a default
+  authenticator a trusted intercepting proxy can elicit those credentials once; with none set, a 401 is returned with
+  its status, `FAILED` with `httpStatus` set (`AndroidHttpFetcherTest`; `AndroidFetcherDeviceTest`).
+- **A 407 has no status.** Android's `HttpsURLConnection` throws on a 407: `ProtocolException` from the origin (AOSP
+  `external/okhttp` `HttpEngine.followUpRequest`) and `IOException` for a proxy's `CONNECT` that the default
+  authenticator does not answer (`RealConnection.createTunnel`), so the sync is `FAILED` with no `httpStatus`, and never
+  succeeds (`AndroidHttpFetcherTest`; `AndroidFetcherDeviceTest`).
+
+**The logger.** `RevoktAndroid.logger()` logs each level at its `android.util.Log` priority (`DEBUG`, `INFO`, `WARN`,
+`ERROR`) under tag `revokt`, only where `Log.isLoggable("revokt", priority)`, so `DEBUG` is hidden at Android's default
+`INFO` level; a cause's stack trace follows the message (`RevoktAndroidLoggerTest`).
+
 **Consumer R8 rules** (shipped in `revokt-android`): they keep `AndroidPlatformTrust` (`revokt-jsse` detects it by
-name), `RevoktTrustManager`'s two methods above, `RevoktAndroid.logger()` and the observer, and carry
-`-dontwarn androidx.lifecycle.**` (`MinifiedConsumerTest`).
+name), `RevoktTrustManager`'s two methods above, `RevoktAndroid.logger()`, the constructors the default `http` is
+created through (`AndroidHttpFetcher()`, and `OkHttpFetcher(OkHttpClient)` with `OkHttpClient()` where `revokt-okhttp`
+is present) and the observer, and carry `-dontwarn androidx.lifecycle.**` (`MinifiedConsumerTest`).
