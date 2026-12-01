@@ -22,33 +22,29 @@ internal class DeferredDirectoryStorage(
     val ownership: OwnershipCheck,
     val onNewerLayout: NewerLayout,
 ) : StorageBackend {
-    @Volatile private var resolved: DirectoryStorage? = null
+    // Synchronized, and a throw is not cached: the next member call runs [dir] again.
+    private val storage: DirectoryStorage by lazy { DirectoryStorage(dir(), ownership, onNewerLayout) }
 
-    private fun storage(): DirectoryStorage =
-        resolved ?: synchronized(this) {
-            resolved ?: DirectoryStorage(dir(), ownership, onNewerLayout).also { resolved = it }
-        }
-
-    override fun read(name: String): ByteArray? = storage().read(name)
+    override fun read(name: String): ByteArray? = storage.read(name)
 
     override fun write(
         name: String,
         bytes: ByteArray,
     ) {
-        storage().write(name, bytes)
+        storage.write(name, bytes)
     }
 
     override fun delete(name: String) {
-        storage().delete(name)
+        storage.delete(name)
     }
 
-    override fun names(): Set<String> = storage().names()
+    override fun names(): Set<String> = storage.names()
 
-    override fun isEmpty(): Boolean = storage().isEmpty()
+    override fun isEmpty(): Boolean = storage.isEmpty()
 
-    override fun identity(): Any = storage().identity()
+    override fun identity(): Any = storage.identity()
 
-    override fun lock(): AutoCloseable = storage().lock()
+    override fun lock(): AutoCloseable = storage.lock()
 
-    override fun toString(): String = resolved?.toString() ?: "DeferredDirectoryStorage(unresolved)"
+    override fun toString(): String = "DeferredDirectoryStorage($ownership, $onNewerLayout)"
 }

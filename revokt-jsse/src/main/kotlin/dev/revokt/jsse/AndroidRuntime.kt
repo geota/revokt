@@ -121,17 +121,22 @@ internal object AndroidRuntime {
         val created =
             try {
                 block()
-            } catch (e: InvocationTargetException) {
-                val cause = e.cause ?: e
-                // A fatal error stays itself (§5.5).
-                if (cause is VirtualMachineError) throw cause
-                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", cause)
             } catch (e: ReflectiveOperationException) {
-                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", e)
+                throw creationFailure(name, e)
             } catch (e: LinkageError) {
-                throw IllegalStateException("the default http fetcher $name could not be created (spec §4)", e)
+                throw creationFailure(name, e)
             }
-        return created as? HttpFetcher ?: throw IllegalStateException("$name is not an HttpFetcher (spec §4)")
+        return checkNotNull(created as? HttpFetcher) { "$name is not an HttpFetcher (spec §4)" }
+    }
+
+    /** What [create] throws for [e]: a constructor's own throwable as the cause, a fatal error itself (§5.5). */
+    private fun creationFailure(
+        name: String,
+        e: Throwable,
+    ): Throwable {
+        val cause = (e as? InvocationTargetException)?.cause ?: e
+        return cause as? VirtualMachineError
+            ?: IllegalStateException("the default http fetcher $name could not be created (spec §4)", cause)
     }
 
     @Suppress("SwallowedException") // revokt-android absent: the JVM default, refused at build() on Android.
