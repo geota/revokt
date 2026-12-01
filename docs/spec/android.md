@@ -62,9 +62,8 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   state and under every `Enforcement`, since the return value is flow step 1's (`PlainDelegateChainTest`).
 - `AndroidPlatformTrust.isSameTrustConfiguration(delegate, h1, h2)` answers
   `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)`, never a reflective lookup on the delegate,
-  and `false` where `X509TrustManagerExtensions` refuses the delegate (a plain delegate), so nothing is shared across
-  hosts on a configuration revokt cannot read (`AndroidTrustManagerDeviceTest`; `PlainDelegateChainTest` for the plain
-  delegate).
+  and `true` over a plain delegate, which has one trust configuration (`AndroidTrustManagerDeviceTest`;
+  `PlainDelegateChainTest` for the plain delegate).
 - AOSP's `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg
   `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`. It would close the CT gap only with the TLS SCT
   bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it before M3 (§11); the

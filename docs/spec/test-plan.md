@@ -649,7 +649,7 @@ tests; **live checks** are informational.
     `CertificateException` here, `SSLPeerUnverifiedException` there); a presented end-entity certificate that signs the
     leaf is not followed, as OkHttp 5 refuses it (4.12 follows it);
     `verifiedChain` over a plain delegate → null, and over an extended one (a fake declaring the 3-arg method) → its
-    list; `isSameTrustConfiguration` over a plain delegate → `false`; a `getAcceptedIssuers()` that throws at a call
+    list; `isSameTrustConfiguration` over a plain delegate → `true`; a `getAcceptedIssuers()` that throws at a call
     before the snapshot → `CertificateException`; an accepted anchor that is not self-signed → the path ends at it; a
     presented leaf and intermediate under an accepted root → the 3-arg call returns leaf, intermediate, root; presented
     out of order, or with an unrelated certificate among them → the same path, the unrelated one left out; a presented
@@ -688,7 +688,7 @@ tests; **live checks** are informational.
     `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most one
     event per connection and verdict-cache TTL window); an OkHttp `CertificatePinner` over a plain delegate pins against
     the path §5.2 builds, so a pin matching only an extra presented certificate fails the call;
-    `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `false` over a plain delegate; the 2-arg
+    `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `true` over a plain delegate; the 2-arg
     overload throws its flow step 1 with a `<domain-config>`; the 5-arg `checkServerTrusted` recorded per image as
     present and public or not, and never called.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under

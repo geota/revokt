@@ -35,8 +35,7 @@ private const val AUTH_TYPE = "UNKNOWN"
  *   (`RevoktTrustManager` passes a view answering its anchor snapshot's, once it has one), its failure a
  *   [CertificateException], as is a throw reading the anchors (B45).
  * - [isSameTrustConfiguration] is `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)` (API 28, the
- *   minSdk), never a reflective lookup; false where the extensions cannot wrap the delegate (a plain delegate), so
- *   nothing is shared across hosts on a configuration revokt cannot read (fails closed, B59).
+ *   minSdk), never a reflective lookup; true over a plain delegate, which has one trust configuration.
  * - [pathBuilder] is one [PkixPathBuilderFallback], the platform's PKIX `CertPathBuilder` through ojluni.
  * - [anchors] is the delegate's `getAcceptedIssuers()` (a null array the empty set), read under
  *   `StrictMode.allowThreadDiskReads()` whatever the delegate and the thread, the previous policy restored in a
@@ -89,8 +88,8 @@ public class AndroidPlatformTrust : PlatformTrust {
         hostname1: String?,
         hostname2: String?,
     ): Boolean {
-        // Fails closed: a configuration the extensions cannot read is never treated as shared across hosts.
-        val extensions = extensionsOf(delegate) ?: return false
+        // A plain delegate has one trust configuration.
+        val extensions = extensionsOf(delegate) ?: return true
         return extensions.isSameTrustConfiguration(hostname1, hostname2)
     }
 

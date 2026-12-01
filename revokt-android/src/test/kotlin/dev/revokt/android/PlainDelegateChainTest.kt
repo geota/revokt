@@ -314,10 +314,8 @@ class PlainDelegateChainTest {
     }
 
     @Test
-    fun `isSameTrustConfiguration fails closed over a plain delegate, the extension's answer over an extended one`() {
-        // A plain delegate's configuration cannot be read through the extensions: never the same, even for one host.
-        assertEquals(false, trust.isSameTrustConfiguration(plain(root), "a.example", "b.example"))
-        assertEquals(false, trust.isSameTrustConfiguration(plain(root), "a.example", "a.example"))
+    fun `isSameTrustConfiguration is true over a plain delegate and the extension's answer over an extended one`() {
+        assertTrue(trust.isSameTrustConfiguration(plain(root), "a.example", "b.example"))
         val extended = ExtendedDelegate({ emptyList() }, chain(root))
         assertEquals(false, trust.isSameTrustConfiguration(extended, "a.example", "b.example"))
         assertEquals(true, trust.isSameTrustConfiguration(extended, "a.example", "a.example"))
@@ -516,7 +514,7 @@ class PlainDelegateChainTest {
     @Test
     fun `isSameTrustConfiguration through RevoktTrustManager answers through the platform trust`() {
         val revokt = builder().open().also { it.start() }
-        assertEquals(false, revokt.trustManager(plain(root)).isSameTrustConfiguration("a.example", "b.example"))
+        assertTrue(revokt.trustManager(plain(root)).isSameTrustConfiguration("a.example", "b.example"))
         val extended = revokt.trustManager(ExtendedDelegate({ emptyList() }, chain(root)))
         assertEquals(false, extended.isSameTrustConfiguration("a.example", "b.example"))
     }
