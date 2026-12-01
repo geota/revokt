@@ -118,7 +118,10 @@ public class Handshakes internal constructor(
         }
         // Flow step 2's path key: host' only where decision step 4 would run (Android, host' known), so a PLATFORM result
         // is never served for another host; on the JVM step 4 never runs and the key carries no host.
-        val paths = caches?.pathSlot(PathKey(chainHash, anchorSnapshotId, host = hostPrime?.takeIf { platform != null }))
+        val paths =
+            caches?.pathSlot(
+                PathKey(chainHash, anchorSnapshotId, host = hostPrime?.takeIf { platform != null }),
+            )
         val evaluated =
             evaluator.handshake(
                 certificates,

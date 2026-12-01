@@ -35,17 +35,16 @@ internal class BasicChainCleaner(
             for (caCert in anchors) getOrPut(caCert.subjectX500Principal) { LinkedHashSet() }.add(caCert)
         }
 
-    /** `BasicCertificateChainCleaner.clean`. */
+    /** `BasicCertificateChainCleaner.clean`; its labelled `continue` is `return@repeat` here. */
     @Throws(CertificateException::class)
     fun clean(chain: List<X509Certificate>): List<X509Certificate> {
-        if (chain.isEmpty()) throw CertificateException("Certificate chain is empty")
+        if (chain.isEmpty()) fail("Certificate chain is empty")
         val queue: Deque<X509Certificate> = ArrayDeque(chain)
         val result = mutableListOf<X509Certificate>()
         result.add(queue.removeFirst())
         var foundTrustedCertificate = false
 
-        followIssuerChain@
-        for (c in 0 until MAX_SIGNERS) {
+        repeat(MAX_SIGNERS) {
             val toVerify = result[result.size - 1]
 
             // If this cert has been signed by a trusted cert, use that. Add the trusted certificate to the end of the
@@ -59,7 +58,7 @@ internal class BasicChainCleaner(
                     return result // The self-signed cert is a root CA. We're done.
                 }
                 foundTrustedCertificate = true
-                continue
+                return@repeat
             }
 
             // Search for the certificate in the chain that signed this certificate. This is typically the next element
@@ -70,7 +69,7 @@ internal class BasicChainCleaner(
                 if (verifySignature(toVerify, signingCert)) {
                     i.remove()
                     result.add(signingCert)
-                    continue@followIssuerChain
+                    return@repeat
                 }
             }
 
@@ -80,10 +79,10 @@ internal class BasicChainCleaner(
             }
 
             // The last link isn't trusted. Fail.
-            throw CertificateException("Failed to find a trusted cert that signed $toVerify")
+            fail("Failed to find a trusted cert that signed $toVerify")
         }
 
-        throw CertificateException("Certificate chain too long: $result")
+        fail("Certificate chain too long: $result")
     }
 
     /** `BasicTrustRootIndex.findByIssuerAndSignature`: the first anchor under [cert]'s issuer whose key verifies it. */
@@ -122,6 +121,9 @@ internal class BasicChainCleaner(
             false
         }
     }
+
+    /** OkHttp's `SSLPeerUnverifiedException`, as a [CertificateException] with the same message. */
+    private fun fail(message: String): Nothing = throw CertificateException(message)
 
     private companion object {
         /** OkHttp's `MAX_SIGNERS`. */

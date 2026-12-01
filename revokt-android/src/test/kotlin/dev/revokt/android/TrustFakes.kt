@@ -56,7 +56,8 @@ internal class ExtendedDelegate(
     }
 
     fun checkServerTrusted(
-        chain: Array<X509Certificate>?,
+        // The signature X509TrustManagerExtensions looks up; the fake answers from [verified] alone.
+        @Suppress("UnusedParameter") chain: Array<X509Certificate>?,
         authType: String?,
         host: String?,
     ): List<X509Certificate> {

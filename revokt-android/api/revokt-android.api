@@ -1,0 +1,14 @@
+public final class dev/revokt/android/AndroidPlatformTrust : dev/revokt/PlatformTrust {
+	public static final field AUTH_TYPE Ljava/lang/String;
+	public fun <init> ()V
+	public fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
+	public fun canonicalSubject ([B)Ljava/lang/String;
+	public fun cleanedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+	public fun defaultDelegate ()Ljavax/net/ssl/X509TrustManager;
+	public fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
+	public fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
+	public fun requiresExtendedDelegate ()Z
+	public fun toString ()Ljava/lang/String;
+	public fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+}
+

@@ -76,7 +76,7 @@ class StepFourTest {
     private fun hex(bytes: ByteArray?): String? = bytes?.toByteString()?.hex()
 
     @Test
-    fun `the platform's verified chain at host' is the path, PLATFORM, keyed by its second certificate, with no walk`() {
+    fun `the platform's verified chain at host' is the path, PLATFORM, keyed by its second certificate, no walk`() {
         val verdict = handshake(host = "Peer.Example.")
         assertEquals(listOf<String?>("peer.example"), asked, "the platform is asked at host', once")
         assertEquals(PathStatus.FOUND, verdict.path.status)
@@ -141,7 +141,7 @@ class StepFourTest {
     }
 
     @Test
-    fun `a verified chain whose second certificate revokt cannot parse has no key - ENGINE_ERROR, never a clean answer`() {
+    fun `a verified chain whose second certificate does not parse has no key - ENGINE_ERROR, never clean`() {
         val verdict = handshake(platform = platform { listOf(verifiedPath[0], FakeX509Certificate({ ByteArray(4) })) })
         assertEquals(ChainSource.PLATFORM, verdict.path.source)
         assertTrue(verdict.path.issuerSpkiSha256s.isEmpty())

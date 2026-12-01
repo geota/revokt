@@ -1,3 +1,15 @@
+public final class dev/revokt/AnchorSnapshot {
+	public synthetic fun <init> (Ldev/revokt/AnchorSnapshot$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnchors ()Ljava/util/List;
+	public final fun getCreatedMillis ()J
+	public final fun getId ()J
+	public final fun getPreloadGenerationId ()Ljava/lang/String;
+	public final fun getSha256 ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/ChainSource : java/lang/Enum {
 	public static final field PLATFORM Ldev/revokt/ChainSource;
 	public static final field RECONSTRUCTED Ldev/revokt/ChainSource;
@@ -47,10 +59,13 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field NO_DATA_REJECTS_WITHOUT_LOCAL_DATA Ldev/revokt/DiagnosticCode;
 	public static final field NO_FETCHING_SOURCE Ldev/revokt/DiagnosticCode;
 	public static final field NO_REQUIRED_DATASETS Ldev/revokt/DiagnosticCode;
+	public static final field PLATFORM_TRUST_MISMATCH Ldev/revokt/DiagnosticCode;
 	public static final field RULE_FLIPPED_THIS_MINOR Ldev/revokt/DiagnosticCode;
 	public static final field SEED_PAST_REJECT_THRESHOLD Ldev/revokt/DiagnosticCode;
 	public static final field STALENESS_CLEARED_FOR_REQUIRED_DATASET Ldev/revokt/DiagnosticCode;
 	public static final field STALE_REJECTS_WITHOUT_THRESHOLD Ldev/revokt/DiagnosticCode;
+	public static final field STORAGE_UNSET Ldev/revokt/DiagnosticCode;
+	public static final field STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION Ldev/revokt/DiagnosticCode;
 	public static final field UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP Ldev/revokt/DiagnosticCode;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/DiagnosticCode;
@@ -365,6 +380,10 @@ public final class dev/revokt/OwnershipCheck : java/lang/Enum {
 	public static fun values ()[Ldev/revokt/OwnershipCheck;
 }
 
+public abstract interface class dev/revokt/PathBuilderFallback {
+	public abstract fun build (Ljava/util/List;Ldev/revokt/AnchorSnapshot;J)Ljava/util/List;
+}
+
 public final class dev/revokt/PathReason : java/lang/Enum {
 	public static final field ALL_CANDIDATES_INVALID Ldev/revokt/PathReason;
 	public static final field EXPLORATION_BUDGET Ldev/revokt/PathReason;
@@ -391,6 +410,26 @@ public final class dev/revokt/PathStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/PathStatus;
 	public static fun values ()[Ldev/revokt/PathStatus;
+}
+
+public final class dev/revokt/PkixPathBuilderFallback : dev/revokt/PathBuilderFallback {
+	public fun <init> ()V
+	public fun build (Ljava/util/List;Ldev/revokt/AnchorSnapshot;J)Ljava/util/List;
+}
+
+public abstract interface class dev/revokt/PlatformTrust {
+	public abstract fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
+	public fun canonicalSubject ([B)Ljava/lang/String;
+	public abstract fun cleanedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+	public abstract fun defaultDelegate ()Ljavax/net/ssl/X509TrustManager;
+	public abstract fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
+	public abstract fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
+	public abstract fun requiresExtendedDelegate ()Z
+	public abstract fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+}
+
+public final class dev/revokt/PlatformTrust$DefaultImpls {
+	public static fun canonicalSubject (Ldev/revokt/PlatformTrust;[B)Ljava/lang/String;
 }
 
 public final class dev/revokt/PolicyDiagnostic {

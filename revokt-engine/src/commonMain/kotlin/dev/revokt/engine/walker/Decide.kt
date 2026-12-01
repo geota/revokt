@@ -236,9 +236,18 @@ private class Decider(
     ): PathDecision? {
         val path =
             when (val first = platformCall { step.paths.verified(step.host) }) {
-                is PlatformCall.Verified -> first
-                PlatformCall.Unavailable -> return null
-                PlatformCall.Failed -> platformCall { step.paths.verified(null) } as? PlatformCall.Verified ?: return null
+                is PlatformCall.Verified -> {
+                    first
+                }
+
+                PlatformCall.Unavailable -> {
+                    return null
+                }
+
+                PlatformCall.Failed -> {
+                    platformCall { step.paths.verified(null) } as? PlatformCall.Verified
+                        ?: return null
+                }
             }
         val ders = path.ders
         val key =

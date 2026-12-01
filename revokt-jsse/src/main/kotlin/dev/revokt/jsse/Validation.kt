@@ -145,9 +145,9 @@ private fun strictOnAndroid(
                 DiagnosticCode.STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION,
                 Severity.WARNING,
                 null,
-                "NO_ISSUER rejects on AndroidPlatformTrust with no NO_ISSUER exemption: a chain whose intermediate the " +
-                    "platform completes and revokt cannot (spec §5.2) is NO_ISSUER(PLATFORM_ONLY) and is rejected; " +
-                    "exempt NO_ISSUER for the hosts that need it (hostSuffixIn(…) and platformOnly(), spec §8)",
+                "NO_ISSUER rejects on AndroidPlatformTrust with no NO_ISSUER exemption: a chain whose intermediate " +
+                    "the platform completes and revokt cannot (spec §5.2) is NO_ISSUER(PLATFORM_ONLY) and is " +
+                    "rejected; exempt NO_ISSUER for the hosts that need it (hostSuffixIn(…) and platformOnly(), §8)",
             ),
         )
     } else {

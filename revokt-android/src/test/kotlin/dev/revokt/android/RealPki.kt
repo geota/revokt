@@ -55,7 +55,12 @@ internal class RealPki {
     fun issue(
         subject: Issued,
         issuer: Issued,
-    ): Issued = Issued(certificate(subject.name, issuer.name, subject.keys, issuer.keys, true, serial++), subject.keys, subject.name)
+    ): Issued =
+        Issued(
+            certificate(subject.name, issuer.name, subject.keys, issuer.keys, true, serial++),
+            subject.keys,
+            subject.name,
+        )
 
     /** [world]'s certificates, each signed with real keys: every DER the world holds maps to its real certificate. */
     fun render(world: World): Map<List<Byte>, X509Certificate> =
@@ -101,7 +106,15 @@ internal class RealPki {
             val spki = subjectKeys.public.encoded
             val extensions =
                 buildList {
-                    if (ca) add(seq(oid("2.5.29.19"), tlv(0x01, byteArrayOf(-1)), tlv(0x04, seq(tlv(0x01, byteArrayOf(-1))))))
+                    if (ca) {
+                        add(
+                            seq(
+                                oid("2.5.29.19"),
+                                tlv(0x01, byteArrayOf(-1)),
+                                tlv(0x04, seq(tlv(0x01, byteArrayOf(-1)))),
+                            ),
+                        )
+                    }
                     if (spec?.keyIdentifiers == true) {
                         add(seq(oid("2.5.29.14"), tlv(0x04, tlv(0x04, keyId(spki)))))
                         if (signerKeys !== subjectKeys) {
@@ -140,16 +153,21 @@ internal class RealPki {
             out.write(tag)
             val n = content.size
             when {
-                n < 0x80 -> out.write(n)
+                n < 0x80 -> {
+                    out.write(n)
+                }
+
                 n < 0x100 -> {
                     out.write(0x81)
                     out.write(n)
                 }
+
                 n < 0x10000 -> {
                     out.write(0x82)
                     out.write(n shr 8)
                     out.write(n and 0xff)
                 }
+
                 else -> {
                     out.write(0x83)
                     out.write(n shr 16)

@@ -92,7 +92,11 @@ class RevoktTrustManagerTest {
         val delegate: X509TrustManager = TestPki.recordingTrustManager(),
         var anchors: () -> List<X509Certificate> = { delegate.acceptedIssuers.toList() },
         /** What `verifiedChain` answers: null, the JVM's, unless a test sets it. */
-        var verified: (X509TrustManager, Array<X509Certificate>, String?) -> List<X509Certificate>? = { _, _, _ -> null },
+        var verified: (
+            X509TrustManager,
+            Array<X509Certificate>,
+            String?,
+        ) -> List<X509Certificate>? = { _, _, _ -> null },
     ) : PlatformTrust {
         private val fallback = PkixPathBuilderFallback()
 

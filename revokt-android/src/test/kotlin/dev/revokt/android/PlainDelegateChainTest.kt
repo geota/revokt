@@ -19,13 +19,11 @@ import dev.revokt.testing.ChainGenerator
 import dev.revokt.testing.Mutation
 import dev.revokt.testing.SplitMix64
 import okhttp3.CertificatePinner
-import okhttp3.internal.platform.android.AndroidCertificateChainCleaner
 import okhttp3.internal.tls.BasicCertificateChainCleaner
 import okhttp3.internal.tls.BasicTrustRootIndex
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -35,11 +33,13 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Collections
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.X509TrustManager
 
 /**
  * The 3-arg overload's return (spec §3 `PlatformTrust`, §5.1 overload table, `android.md` "`RevoktTrustManager` on
@@ -82,7 +82,8 @@ class PlainDelegateChainTest {
     private fun cleaned(
         anchors: List<X509Certificate>,
         presented: List<X509Certificate>,
-    ): List<X509Certificate> = trust.cleanedChain(PlainDelegate { anchors.toTypedArray() }, presented.toTypedArray(), HOST)
+    ): List<X509Certificate> =
+        trust.cleanedChain(PlainDelegate { anchors.toTypedArray() }, presented.toTypedArray(), HOST)
 
     /** OkHttp 4.12's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)`. */
     private fun okhttp(
@@ -104,11 +105,18 @@ class PlainDelegateChainTest {
         expected.exceptionOrNull()?.let { e ->
             assertTrue("$label: OkHttp threw $e", e is SSLPeerUnverifiedException)
             val thrown = actual.exceptionOrNull()
-            assertTrue("$label: OkHttp threw, revokt returned ${actual.getOrNull()?.map { it.subjectX500Principal }}", thrown is CertificateException)
+            assertTrue(
+                "$label: OkHttp threw, revokt returned ${actual.getOrNull()?.map { it.subjectX500Principal }}",
+                thrown is CertificateException,
+            )
             assertEquals("$label: the same message", e.message, thrown!!.message)
             return null
         }
-        assertEquals(label, expected.getOrThrow().map { it.encoded.toList() }, actual.getOrThrow().map { it.encoded.toList() })
+        assertEquals(
+            label,
+            expected.getOrThrow().map { it.encoded.toList() },
+            actual.getOrThrow().map { it.encoded.toList() },
+        )
         return actual.getOrThrow()
     }
 
@@ -117,8 +125,12 @@ class PlainDelegateChainTest {
             .builder()
             .seed(SeedSource.none())
             .storage(RevoktStorage.inMemory())
-            .policy(RevoktPolicy.DEFAULT.newBuilder().requiredDatasets(emptySet()).build())
-            .enforcement(enforcement)
+            .policy(
+                RevoktPolicy.DEFAULT
+                    .newBuilder()
+                    .requiredDatasets(emptySet())
+                    .build(),
+            ).enforcement(enforcement)
 
     private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
 
@@ -132,11 +144,15 @@ class PlainDelegateChainTest {
     }
 
     @Test
-    fun `presented out of order, or with an unrelated certificate among them, give the same path, the unrelated one left out`() {
+    fun `presented out of order, or with an unrelated certificate, give the same path, the unrelated left out`() {
         val expected = listOf(leaf.x509, intermediate.x509, root.x509)
         for (presented in listOf(chain(leaf, unrelated, intermediate), chain(leaf, root, unrelated, intermediate))) {
             assertEquals(expected, cleaned(listOf(root.x509), presented.toList()))
-            assertNotEquals("never the presented list", presented.toList(), cleaned(listOf(root.x509), presented.toList()))
+            assertNotEquals(
+                "never the presented list",
+                presented.toList(),
+                cleaned(listOf(root.x509), presented.toList()),
+            )
             assertSameAsOkHttp(listOf(root.x509), presented.toList(), "reordered")
         }
     }
@@ -165,7 +181,9 @@ class PlainDelegateChainTest {
 
     @Test
     fun `a leaf whose issuers reach no accepted issuer is a CertificateException`() {
-        assertThrows(CertificateException::class.java) { cleaned(listOf(unrelated.x509), chain(leaf, intermediate).toList()) }
+        assertThrows(
+            CertificateException::class.java,
+        ) { cleaned(listOf(unrelated.x509), chain(leaf, intermediate).toList()) }
         assertSameAsOkHttp(listOf(unrelated.x509), chain(leaf, intermediate).toList(), "no anchor")
     }
 
@@ -190,7 +208,10 @@ class PlainDelegateChainTest {
     @Test
     fun `a getAcceptedIssuers that throws is a CertificateException`() {
         val throwing = PlainDelegate { throw IllegalStateException("the trust store is gone") }
-        val e = assertThrows(CertificateException::class.java) { trust.cleanedChain(throwing, chain(leaf, intermediate), HOST) }
+        val e =
+            assertThrows(
+                CertificateException::class.java,
+            ) { trust.cleanedChain(throwing, chain(leaf, intermediate), HOST) }
         assertTrue(e.cause is IllegalStateException)
     }
 
@@ -199,7 +220,10 @@ class PlainDelegateChainTest {
         val presented = chain(leaf, intermediate, root).toList()
         val path = cleaned(listOf(root.x509), presented)
         assertEquals(presented, path)
-        assertNotEquals(chain(leaf, intermediate, unrelated).toList(), cleaned(listOf(root.x509), chain(leaf, intermediate, unrelated).toList()))
+        assertNotEquals(
+            chain(leaf, intermediate, unrelated).toList(),
+            cleaned(listOf(root.x509), chain(leaf, intermediate, unrelated).toList()),
+        )
     }
 
     @Test
@@ -208,7 +232,11 @@ class PlainDelegateChainTest {
         var paths = 0
         for (seed in 0L until 120L) {
             val rng = SplitMix64(seed * 7919 + 1)
-            val mutations = List(rng.nextInt(0, 4)) { Mutation.random(rng) }.filterNot { it is dev.revokt.testing.Stuff && it.n > 8 }
+            val mutations =
+                List(rng.nextInt(0, 4)) { Mutation.random(rng) }.filterNot {
+                    it is dev.revokt.testing.Stuff &&
+                        it.n > 8
+                }
             val world = ChainGenerator.generate(seed, mutations, anchors = 1 + rng.nextInt(4))
             val real = pki.render(world)
             val presented = world.presented.map { real.getValue(it.toList()) }
@@ -234,7 +262,11 @@ class PlainDelegateChainTest {
         val anchors = listOf(aByB.x509, bByA.x509)
         assertSameAsOkHttp(anchors, listOf(leafOfA.x509), "anchors signing each other")
         assertSameAsOkHttp(anchors + a.x509, listOf(leafOfA.x509, a.x509), "and the self-signed A presented")
-        assertSameAsOkHttp(listOf(a.x509, aByB.x509, bByA.x509), listOf(leafOfA.x509, bByA.x509), "with A self-signed too")
+        assertSameAsOkHttp(
+            listOf(a.x509, aByB.x509, bByA.x509),
+            listOf(leafOfA.x509, bByA.x509),
+            "with A self-signed too",
+        )
     }
 
     // --- The platform trust's rows ------------------------------------------------------------------------------------
@@ -284,7 +316,10 @@ class PlainDelegateChainTest {
         val delegate = plain(root)
         val manager = revokt.trustManager(delegate)
         delegate.refuse = true
-        val refused = assertThrows(CertificateException::class.java) { manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST) }
+        val refused =
+            assertThrows(
+                CertificateException::class.java,
+            ) { manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST) }
         assertEquals("refused by the plain delegate", refused.message)
         delegate.refuse = false
         val other = pki.root("Other")
@@ -296,46 +331,89 @@ class PlainDelegateChainTest {
     fun `a getAcceptedIssuers that throws at a call before the snapshot is a CertificateException`() {
         val revokt = builder().open()
         val manager = revokt.trustManager(PlainDelegate { throw IllegalStateException("the trust store is gone") })
-        assertThrows(CertificateException::class.java) { manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST) }
+        assertThrows(
+            CertificateException::class.java,
+        ) { manager.checkServerTrusted(chain(leaf, intermediate), "RSA", HOST) }
     }
 
     @Test
     fun `append-the-pin - a trusted chain plus an appended pinned certificate is refused by OkHttp's pinner`() {
         val pinned = pki.root("Pinned")
         val presented: List<X509Certificate> = chain(leaf, intermediate, pinned).toList()
-        val pins = CertificatePinner.Builder().add(HOST, CertificatePinner.pin(pinned.x509)).build().pins
+        val pinner = CertificatePinner.Builder().add(HOST, CertificatePinner.pin(pinned.x509)).build()
         // The bypass #431 closes: a pinner that reads the presented list accepts.
-        CertificatePinner(pins, null).check(HOST, presented)
+        pinner.check(HOST, presented)
         val revokt = builder().open().also { it.start() }
         val manager = revokt.trustManager(plain(root))
-        // An Android OkHttp client's cleaner over revokt's trust manager: X509TrustManagerExtensions duck-types the 3-arg.
-        val cleaner = assertNotNull(AndroidCertificateChainCleaner.buildIfSupported(manager))
-        assertThrows(SSLPeerUnverifiedException::class.java) { CertificatePinner(pins, cleaner).check(HOST, presented) }
+        // An Android OkHttp client pins against what its AndroidCertificateChainCleaner returns: the 3-arg call that
+        // X509TrustManagerExtensions duck-types on revokt's trust manager.
+        val cleaned = androidCleaner(manager, presented)
+        assertEquals(listOf(leaf.x509, intermediate.x509, root.x509), cleaned)
+        assertThrows(SSLPeerUnverifiedException::class.java) { pinner.check(HOST, cleaned) }
         // A pin on the path itself still passes.
-        val rootPins = CertificatePinner.Builder().add(HOST, CertificatePinner.pin(root.x509)).build().pins
-        CertificatePinner(rootPins, cleaner).check(HOST, presented)
-        // Without revokt the same plain delegate gets OkHttp's Basic cleaner, which refuses too.
-        val basic = BasicCertificateChainCleaner(BasicTrustRootIndex(root.x509))
-        assertThrows(SSLPeerUnverifiedException::class.java) { CertificatePinner(pins, basic).check(HOST, presented) }
+        CertificatePinner
+            .Builder()
+            .add(HOST, CertificatePinner.pin(root.x509))
+            .build()
+            .check(HOST, cleaned)
+        // Without revokt the same plain delegate gets OkHttp's Basic cleaner, which leaves the pin out too.
+        val basic = BasicCertificateChainCleaner(BasicTrustRootIndex(root.x509)).clean(presented, HOST)
+        assertThrows(SSLPeerUnverifiedException::class.java) { pinner.check(HOST, basic) }
+    }
+
+    /**
+     * OkHttp 4.12's `AndroidCertificateChainCleaner.buildIfSupported(manager)!!.clean(presented, HOST)`, by reflection:
+     * the class is Kotlin-internal to OkHttp.
+     */
+    private fun androidCleaner(
+        manager: X509TrustManager,
+        presented: List<X509Certificate>,
+    ): List<X509Certificate> {
+        val type = Class.forName("okhttp3.internal.platform.android.AndroidCertificateChainCleaner")
+        val companion = type.getField("Companion").get(null)
+        val cleaner =
+            checkNotNull(
+                companion.javaClass
+                    .getMethod(
+                        "buildIfSupported",
+                        X509TrustManager::class.java,
+                    ).invoke(companion, manager),
+            ) {
+                "X509TrustManagerExtensions refused RevoktTrustManager: no public 3-arg checkServerTrusted"
+            }
+        val cleaned =
+            try {
+                type.getMethod("clean", List::class.java, String::class.java).invoke(cleaner, presented, HOST)
+            } catch (e: InvocationTargetException) {
+                throw e.cause ?: e
+            }
+        return (cleaned as List<*>).map { it as X509Certificate }
     }
 
     @Test
-    fun `over an extended delegate the 3-arg call returns the platform-verified chain, asked at host', with no 2-arg call`() {
+    fun `over an extended delegate the 3-arg call returns the platform-verified chain, asked at host'`() {
         val verified = listOf(leaf.x509, intermediate.x509, root.x509)
         val delegate = ExtendedDelegate({ verified }, chain(root))
         val revokt = builder().open().also { it.start() }
-        val returned = revokt.trustManager(delegate).checkServerTrusted(chain(leaf, intermediate, pki.root("Pinned")), "RSA", "Leaf.Example.")
+        val returned =
+            revokt
+                .trustManager(
+                    delegate,
+                ).checkServerTrusted(chain(leaf, intermediate, pki.root("Pinned")), "RSA", "Leaf.Example.")
         assertSame(verified, returned)
         assertEquals(listOf("three:UNKNOWN:leaf.example"), delegate.calls)
         assertEquals(1L, revokt.status().evaluations)
         // The platform's refusal propagates as flow step 1's.
         delegate.verified = { throw CertificateException("no path") }
-        val e = assertThrows(CertificateException::class.java) { revokt.trustManager(delegate).checkServerTrusted(chain(leaf), "RSA", HOST) }
+        val e =
+            assertThrows(CertificateException::class.java) {
+                revokt.trustManager(delegate).checkServerTrusted(chain(leaf), "RSA", HOST)
+            }
         assertEquals("no path", e.message)
     }
 
     @Test
-    fun `decision step 4 - the engine overload's evaluation takes the platform's verified chain at host', source PLATFORM`() {
+    fun `decision step 4 - the engine overload takes the platform's verified chain at host', PLATFORM`() {
         val verified = listOf(leaf.x509, intermediate.x509, root.x509)
         val delegate = ExtendedDelegate({ verified }, chain(root))
         val events = Collections.synchronizedList(ArrayList<RevoktEvent>())
@@ -347,13 +425,28 @@ class PlainDelegateChainTest {
                 }
             },
         ) { it.run() }
-        val engine = SSLContext.getInstance("TLS").apply { init(null, null, null) }.createSSLEngine("Leaf.Example.", 443)
+        val engine =
+            SSLContext
+                .getInstance(
+                    "TLS",
+                ).apply { init(null, null, null) }
+                .createSSLEngine("Leaf.Example.", 443)
         revokt.trustManager(delegate).checkServerTrusted(chain(leaf, intermediate), "RSA", engine)
         assertEquals(listOf("two", "three:UNKNOWN:leaf.example"), delegate.calls)
-        assertEquals(ChainSource.PLATFORM, events.single().verdict.path.source)
+        assertEquals(
+            ChainSource.PLATFORM,
+            events
+                .single()
+                .verdict.path.source,
+        )
         // A plain delegate has no verified chain: step 5 walks, RECONSTRUCTED.
         revokt.trustManager(plain(root)).checkServerTrusted(chain(leaf, intermediate), "RSA", engine)
-        assertEquals(ChainSource.RECONSTRUCTED, events.last().verdict.path.source)
+        assertEquals(
+            ChainSource.RECONSTRUCTED,
+            events
+                .last()
+                .verdict.path.source,
+        )
     }
 
     @Test

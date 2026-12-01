@@ -3,6 +3,18 @@ public final class dev/revokt/jsse/JdkHttpFetcher : dev/revokt/HttpFetcher {
 	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
 }
 
+public final class dev/revokt/jsse/JvmPlatformTrust : dev/revokt/PlatformTrust {
+	public fun <init> ()V
+	public fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
+	public fun canonicalSubject ([B)Ljava/lang/String;
+	public fun cleanedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+	public fun defaultDelegate ()Ljavax/net/ssl/X509TrustManager;
+	public fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
+	public fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
+	public fun requiresExtendedDelegate ()Z
+	public fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
+}
+
 public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public static final field Companion Ldev/revokt/jsse/Revokt$Companion;
 	public synthetic fun <init> (Ldev/revokt/jsse/RevoktConfig;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -57,6 +69,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final synthetic fun getHttp ()Ldev/revokt/HttpFetcher;
 	public final synthetic fun getIoDispatcher ()Lkotlinx/coroutines/CoroutineDispatcher;
 	public final synthetic fun getLogger ()Ldev/revokt/RevoktLogger;
+	public final synthetic fun getPlatformTrust ()Ldev/revokt/PlatformTrust;
 	public final synthetic fun getPolicy ()Ldev/revokt/RevoktPolicy;
 	public final synthetic fun getShadowPolicy ()Ldev/revokt/RevoktPolicy;
 	public final synthetic fun getSignatureVerifier ()Ldev/revokt/SignatureVerifier;
@@ -72,6 +85,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final fun maxX5uBytes (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun pathCacheEntries (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun pkixFallback (Z)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun platformTrust (Ldev/revokt/PlatformTrust;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun policy (Ldev/revokt/RevoktPolicy;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun remoteSettings (Ldev/revokt/MozillaRemoteSettings;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun seed (Ldev/revokt/SeedSource;)Ldev/revokt/jsse/Revokt$Builder;
@@ -81,6 +95,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final synthetic fun setHttp (Ldev/revokt/HttpFetcher;)V
 	public final synthetic fun setIoDispatcher (Lkotlinx/coroutines/CoroutineDispatcher;)V
 	public final synthetic fun setLogger (Ldev/revokt/RevoktLogger;)V
+	public final synthetic fun setPlatformTrust (Ldev/revokt/PlatformTrust;)V
 	public final synthetic fun setPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final synthetic fun setShadowPolicy (Ldev/revokt/RevoktPolicy;)V
 	public final synthetic fun setSignatureVerifier (Ldev/revokt/SignatureVerifier;)V

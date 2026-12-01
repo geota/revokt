@@ -120,7 +120,7 @@ public class RevoktTrustManager internal constructor(
             chain,
             peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost },
             waits = true,
-            platform = stepFour(chain),
+            platform = stepFour(owner.config, delegate, chain),
         )
     }
 
@@ -131,7 +131,12 @@ public class RevoktTrustManager internal constructor(
     ) {
         val e = extended
         if (e != null) e.checkServerTrusted(chain, authType, engine) else delegate.checkServerTrusted(chain, authType)
-        afterPlatform(chain, peerHost { engine?.peerHost }, waits = false, platform = stepFour(chain))
+        afterPlatform(
+            chain,
+            peerHost { engine?.peerHost },
+            waits = false,
+            platform = stepFour(owner.config, delegate, chain),
+        )
     }
 
     /**
@@ -271,7 +276,7 @@ public class RevoktTrustManager internal constructor(
     ): Verdict {
         val certificates = chain.toTypedArray()
         delegate.checkServerTrusted(certificates, "UNKNOWN")
-        val platform = stepFour(certificates)
+        val platform = stepFour(owner.config, delegate, certificates)
         val gate = owner.handshakeGate
         val slot = gate.enter()
         try {
@@ -298,17 +303,6 @@ public class RevoktTrustManager internal constructor(
         } finally {
             gate.exit(slot)
         }
-    }
-
-    /**
-     * Decision step 4's platform call for [chain] (spec §5.1, Android): `platformTrust.verifiedChain(delegate, chain,
-     * host')`, at host' and then, after a throw, at no host; null off Android, where step 4 does not run.
-     */
-    private fun stepFour(chain: Array<out X509Certificate>?): PlatformChain? {
-        if (!owner.config.androidRuntime) return null
-        val certificates = certificatesOf(chain)
-        val trust = owner.config.platformTrust
-        return PlatformChain { host -> trust.verifiedChain(delegate, certificates, host) }
     }
 
     /**
@@ -375,7 +369,17 @@ public class RevoktTrustManager internal constructor(
         val index = checkNotNull(anchors) { "a trust manager past flow step 1 without an anchor snapshot" }
         // Flow steps 2 to 3b: the verdict is final, then counted and emitted, before step 4 throws.
         val verdict =
-            owner.handshakes.evaluate(chain, host, index, enforcement, settings.policy, shadow, caches, refresh, platform)
+            owner.handshakes.evaluate(
+                chain,
+                host,
+                index,
+                enforcement,
+                settings.policy,
+                shadow,
+                caches,
+                refresh,
+                platform,
+            )
         if (enforcement == Enforcement.ENFORCE && verdict is Verdict.Rejected) throw RevoktCertificateException(verdict)
     }
 
@@ -429,6 +433,21 @@ private class RefreshLauncher(
         delayMillis: Long,
         task: Runnable,
     ) = owner.deferRefresh(delayMillis, task)
+}
+
+/**
+ * Decision step 4's platform call for [chain] (spec §5.1, Android): `platformTrust.verifiedChain(delegate, chain,
+ * host')`, at host' and then, after a throw, at no host; null off Android, where step 4 does not run.
+ */
+private fun stepFour(
+    config: RevoktConfig,
+    delegate: X509TrustManager,
+    chain: Array<out X509Certificate>?,
+): PlatformChain? {
+    if (!config.androidRuntime) return null
+    val certificates = certificatesOf(chain)
+    val trust = config.platformTrust
+    return PlatformChain { host -> trust.verifiedChain(delegate, certificates, host) }
 }
 
 /**

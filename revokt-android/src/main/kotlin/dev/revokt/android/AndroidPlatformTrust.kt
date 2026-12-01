@@ -150,7 +150,13 @@ public class AndroidPlatformTrust : PlatformTrust {
                     IllegalStateException("isSameTrustConfiguration is not accessible on ${delegate.javaClass.name}", e)
                 } catch (e: InvocationTargetException) {
                     val cause = e.cause
-                    if (cause is RuntimeException || cause is Error) cause else IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
+                    if (cause is RuntimeException ||
+                        cause is Error
+                    ) {
+                        cause
+                    } else {
+                        IllegalStateException("isSameTrustConfiguration threw", cause ?: e)
+                    }
                 }
             throw failure
         }
