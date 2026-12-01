@@ -144,6 +144,7 @@ internal object HostVerifier : HostnameVerifier {
         return true
     }
 
+    @Suppress("LoopWithTooManyJumpStatements") // OkHttp's loop, kept for the differential.
     private fun getSubjectAltNames(
         certificate: X509Certificate,
         type: Int,

@@ -72,7 +72,7 @@ internal fun String.toCanonicalIp(): String? {
  * Returns true if the length is not valid for DNS (empty or greater than 253 characters), or if any label is longer
  * than 63 characters. Trailing dots are okay.
  */
-@Suppress("MagicNumber") // DNS's own limits.
+@Suppress("MagicNumber", "LoopWithTooManyJumpStatements") // DNS's own limits; OkHttp's loop.
 private fun String.containsInvalidLabelLengths(): Boolean {
     if (length !in 1..253) return true
     var labelStart = 0
@@ -88,7 +88,7 @@ private fun String.containsInvalidLabelLengths(): Boolean {
 }
 
 /** Decodes an IPv6 address like 1111:2222:3333:4444:5555:6666:7777:8888 or ::1. */
-@Suppress("ReturnCount", "CyclomaticComplexMethod", "LoopWithTooManyJumpStatements", "MagicNumber") // OkHttp's.
+@Suppress("ReturnCount", "CyclomaticComplexMethod", "LoopWithTooManyJumpStatements", "MagicNumber", "NestedBlockDepth")
 private fun decodeIpv6(
     input: String,
     pos: Int,
