@@ -25,6 +25,24 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   `revokt.sslContext(delegate)`, through `sslManager`; CIO, `https { trustManager }`. It replaces what an earlier block
   set, and a later block replaces it, so the adapter is called last, as §4's OkHttp form is (the same four test
   classes).
+- Each resolves its trust manager before it adds the block, so a delegate that `trustManager(delegate)` refuses
+  throws there and leaves the config unchanged (the same four test classes). The OkHttp, Java and Android adapters take
+  `revokt.sslContext(delegate)`, and the block holds that context until the engine's client holds it: the client keeps
+  its `SSLContext` for as long as it lives, as §4's OkHttp form does (trust-managers.md; `RevoktKtorOkHttpTest`,
+  `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`). CIO's TLS is ktor-network-tls, with no `SSLContext`: its adapter
+  takes `trustManager(delegate)`. The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)`
+  in the engine's `config { }`, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
+  OkHttp, since the engine brings its own; §3's row names it at the next cut) and the engine's client is a
+  `.revokt(...)` client, whose pins clean over revokt's trust manager (`RevoktKtorOkHttpTest`). Its published POM and
+  module metadata carry the engine's OkHttp only (`verifyPublishedOkHttp`), and its tests run on that OkHttp
+  (`OkHttpVersionTest`). Each engine-built client has a socket factory of its own, so a wired client never shares a
+  pooled connection with a plain one or one wired to another `Revokt`, though Ktor's OkHttp engines share one
+  `ConnectionPool` (`RevoktKtorOkHttpTest`).
+- **Maven, both OkHttp bindings.** An app that also depends on `revokt-okhttp` directly gets its OkHttp 4.12
+  (`okhttp`) beside the engine's OkHttp 5 (`okhttp-jvm`): different artifact ids with the same classes, so Maven puts
+  both jars on the classpath. Such an app excludes `com.squareup.okhttp3:okhttp` from its `revokt-okhttp` dependency,
+  or declares `com.squareup.okhttp3:okhttp` at the engine's 5.x version, whose POM names `okhttp-jvm`. Gradle resolves
+  one OkHttp through the engine's module metadata.
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
