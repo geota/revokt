@@ -33,7 +33,7 @@ import java.io.File
 
 /**
  * A published Android library (`revokt-android`, `revokt-android-work`; CONTRIBUTING §3, #378) on AGP 9 with its
- * built-in Kotlin: minSdk 26 (spec §3), compileSdk from the catalog, explicit API, JDK 17 bytecode built on 21, the
+ * built-in Kotlin: minSdk 28 (spec §3), compileSdk from the catalog, explicit API, JDK 17 bytecode built on 21, the
  * module's `consumer-rules.pro` shipped in the AAR as its consumer R8 rules, lint with `NewApi` fatal on `check`,
  * Robolectric offline over the catalog's cached `android-all` jar, ktlint, detekt, API dumps (the validator's Android
  * support), the POM licence and dependency-scope assertions, dependency locking. One `maven` publication of the

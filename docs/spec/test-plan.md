@@ -230,7 +230,7 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 26: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
   manager and the next handshake for a previously cached chain misses both caches, `pathCacheHits`
   unchanged; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake is a verdict-cache miss (`generationEpoch`) and a path-cache hit; Android instrumented,
@@ -266,7 +266,7 @@ tests; **live checks** are informational.
   [0.3, #394] Under BC (`revokt-bc`): the probe, PSS parameters, key-OID gaps, an off-curve point, the ECDSA rows
   without a stub provider, and the PQ chain matrix with SLH-DSA, composite and brainpool links
   (`BcSignatureVerifierTest`, `BcEcdsaRangeTest`, `BcChainTest`).
-- **Parser corpus** and the §9.2 differential parser oracle; **Android instrumented** (API 26, 31,
+- **Parser corpus** and the §9.2 differential parser oracle; **Android instrumented** (API 28, 31,
   34, 36) including the PKIX fallback (the jvmMain `PkixPathBuilderFallback` through ojluni, JVM-tested in 0.2), the
   null-host extension-call probe, the default file system listing the `unix` attribute view (so `JvmStorage`'s
   ownership check reads `unix:uid` there and is never skipped), and the §9.2 corpus replay against the
@@ -483,7 +483,7 @@ tests; **live checks** are informational.
     `BACKOFF`, nothing fetched; the next poll is rescheduled from the explicit sync's outcome as from a scheduled one's
     (a fixed random source); `syncAsync()`'s future is completed on the io executor, and a consumer's `cancel()`
     neither cancels the sync nor corrupts a later call; `close()` with a pending `syncAsync()` completes it
-    exceptionally (the API-26 leg is the (h) row).
+    exceptionally (the API-28 leg is the (h) row).
   - `RevoktStateTest` (the rows over a signed seed or feed in `CrliteRuntimeStateTest`): `ready` false in `CREATED`
     even with `requiredDatasets` empty, and true once started (fixture (h)); `ready` true once the start task
     installs; `start()` returns `Unit`, with `validate()`'s
@@ -597,7 +597,7 @@ tests; **live checks** are informational.
     after it → the sync's `SyncResult`; while an explicit sync runs → that sync's `SyncResult`; in `CREATED` and after
     `close()` → `IllegalStateException`.
 - **0.3 Android, OkHttp and Ktor rows** (0.3 gates; each group is one test class, its tier in brackets: JVM,
-  Robolectric, or the emulator matrix on API 26, 31, 34 and 36; CONTRIBUTING §6: pure path-building and detection
+  Robolectric, or the emulator matrix on API 28, 31, 34 and 36; CONTRIBUTING §6: pure path-building and detection
   logic may run on Robolectric, and every assertion over platform trust runs on the emulator):
   - `RevoktOkHttpTest` [JVM; `MockWebServer`, certificates minted by the module's test PKI] (§4 OkHttp lines, §5.1
     "HTTP/2 coalescing"): a rejected leaf (`NO_ISSUER(PLATFORM_ONLY)` under `STRICT`; the `REVOKED` verdict itself is
@@ -701,7 +701,7 @@ tests; **live checks** are informational.
     `TrustManagerImpl` over `AndroidCAStore` as delegate; (h)'s custom-delegate rows.
   - `AndroidFetcherDeviceTest` [emulator] ((g)): on `AndroidHttpFetcher`, a 401 or 407 → `FAILED` with `httpStatus`
     set, and a certificate lacking the host's SAN → `FAILED`.
-  - `AndroidFuturesApi26Test` [emulator, API 26] ((h)): `close()` with a pending `readyFuture()`, a pending
+  - `AndroidFuturesApi28Test` [emulator, API 28] ((h)): `close()` with a pending `readyFuture()`, a pending
     `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`.
   - `CertificateFactoryReplayTest` [emulator] (§9.2): the corpus replay against the platform `CertificateFactory`,
     disagreements recorded per image in the oracle's format; the issuer store read back from the device; the default
@@ -711,9 +711,9 @@ tests; **live checks** are informational.
     `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor, `RevoktAndroid.logger()`, the lifecycle
     observer) resolves by
     reflection, and one handshake runs through revokt.
-  - `consumers/android-consumer` [its own build, AGP 8.5.2, minSdk 26] (§11): dexes the published artifacts with lint
+  - `consumers/android-consumer` [its own build, AGP 8.5.2, minSdk 28] (§11): dexes the published artifacts with lint
     `NewApi` fatal.
-  - `AwaitDataBenchmark` [a physical ARM device at API 26, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
+  - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
 
 ### 9.1 Fuzzing requirement
@@ -1315,7 +1315,7 @@ the issuer corpus against oracles 1 (every JDK in the matrix), 2 (uber versions 
 producer SPKI check green; the D8-gap baseline recorded, and zero on the real end-entity fixtures; zero
 platform-accepted inputs without a raw-byte reference, outside the unparsed inputs D2's metric excludes; Kover branch
 coverage of the parser package ≥ 90 % measured over the committed replay (fuzz-run coverage is reported only). 0.3
-gate: the same replay on the platform Conscrypt tier (API 26, 31, 34, 36) at zero tolerance. Continuous: no open D1,
+gate: the same replay on the platform Conscrypt tier (API 28, 31, 34, 36) at zero tolerance. Continuous: no open D1,
 D2 or D8 finding at any release; the divergence, D1-dom and D8-gap records reviewed at each release with every entry
 justified in writing.
 

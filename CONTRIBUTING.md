@@ -215,7 +215,7 @@ the android-library convention syncs to the directory Robolectric reads); runner
     `javax.net.ssl.HttpsURLConnection` forbidden in test sources outside `**/fetch/**` and the live checks
     (the project's loopback TLS fixtures, ours rather than the spec's, live under `fetch`); advisory, since
     the real no-network gate is the runner (section 6).
-- **API-level safety for Android consumers**: **animal-sniffer** with the `gummy-bears-api-26` signature on
+- **API-level safety for Android consumers**: **animal-sniffer** with the `gummy-bears-api-28` signature on
   every jvm module an Android module depends on (`revokt-engine-jvm`, `revokt-jsse`, `revokt-okhttp`,
   `revokt-ktor-*`), wired into `check`. This is what catches `completeAsync`, `List.of`, `readAllBytes`
   and `setAuthenticator`; Android lint only analyses a module's own sources, so lint `NewApi` stays fatal on
@@ -582,8 +582,8 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   4. Delete the decrypted files once the advisory holds what triage needs.
 
   Rotating the key means setting the variable to the new public key; older advisories and artifacts need the old key.
-- Android emulator matrix (API 26, 31, 34, 36) on hosted Linux runners with KVM, from the mirrored system
-  images (§11), including the null-host probe, the StrictMode main-thread probe and the API-26 futures
+- Android emulator matrix (API 28, 31, 34, 36) on hosted Linux runners with KVM, from the mirrored system
+  images (§11), including the null-host probe, the StrictMode main-thread probe and the API-28 futures
   fixture; triggered by schedule, `workflow_dispatch`, and the `run/android` label on a PR. Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
   observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
@@ -641,7 +641,7 @@ ADR-0006). Done means merged.
 | Formatting | ktlint | `check` | yes | live |
 | Complexity, forbidden APIs, custom rules | detekt + `revokt-detekt-rules` | `check` | yes | live |
 | commonMain purity | detekt `detektCommonMain` (fast) and the `linuxX64` compile under `-Prevokt.purityGate` (authoritative) | `check`; `ci-extras` | yes | live |
-| API-26 safety of jvm modules | animal-sniffer `gummy-bears-api-26` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-testing` and `revokt-bc` |
+| API-28 safety of jvm modules | animal-sniffer `gummy-bears-api-28` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-testing` and `revokt-bc` |
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |

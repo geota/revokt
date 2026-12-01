@@ -197,4 +197,4 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.label.name == 'run/android')
     runs-on: ubuntu-24.04
     steps:
-      - run: echo "The emulator matrix (API 26, 31, 34, 36) lands with milestone 0.3 (CONTRIBUTING §6)."
+      - run: echo "The emulator matrix (API 28, 31, 34, 36) lands with milestone 0.3 (CONTRIBUTING §6)."

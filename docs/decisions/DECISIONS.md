@@ -1017,8 +1017,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   replaced while revokt's trust manager was kept, which runs no revokt check, fails the startup assertion it exists
   for. The cost: a consumer wrapper around the wired factory answers null even where it still delegates to revokt's
   (test-plan.md `RevoktOkHttpTest`). No reference has an OkHttp binding.
+
+- 2026-11-30 (maintainer, #434): **revokt's Android minSdk is 28, Android 9 (B53).** From API 28 the platform enforces
+  its hidden-API restrictions, so a reflective lookup of a platform trust manager's methods cannot be relied on, and
+  `X509TrustManagerExtensions.isSameTrustConfiguration` is public (N2 above uses it), so no pre-28 branch is needed.
+  That means fewer code paths and one less emulator image: the matrix is API 28, 31, 34 and 36. The jvm modules'
+  animal-sniffer check uses `gummy-bears-api-28` 0.16.0, signed by the same Toast Open Source key that #110 trusted for
+  the API-26 signature (CE4B22DFBAE4458F43D3D5D3AD228764EA2E4BE9, a good signature on the Maven Central POM and
+  signature file), and the trust line moves to the new artifact. The consumer floor's AGP is unchanged: the AGP 8.5.2
+  `android-consumer` fixture now builds at minSdk 28. Declined: staying at 26, which keeps the pre-28 paths and the
+  API-26 emulator image.
 - 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher's engine settings are the consumer's
-  (B53).** `KtorHttpFetcher` forces what the Ktor client layer reaches, and the engine's own configuration (a redirect
+  (B54).** `KtorHttpFetcher` forces what the Ktor client layer reaches, and the engine's own configuration (a redirect
   policy in OkHttp's `config { }` or `preconfigured` or Java's `config { }`, an authenticator, a cookie store, a cache,
   a replaced hostname verifier, and the JVM defaults Android's `HttpURLConnection` reads) is a documented residual
   (ktor.md "The fetcher"), as OkHttp's interceptors are; reading each engine's configuration by reflection and refusing
@@ -1026,15 +1036,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Ktor binding or fetches over a consumer's client: upki v1.0.1's `fetch.rs` builds its own reqwest client
   (`Client::builder().use_rustls_tls()`, a timeout and a user agent), and Firefox fetches Remote Settings over its own
   network stack.
-- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher sends through a client of its own (B54).**
+- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher sends through a client of its own (B55).**
   `HttpClient(client.engine) { followRedirects = false; expectSuccess = false }`, so no consumer plugin (cookies, cache,
   auth, default request, retry, logging) sees a revokt request (`KtorHttpFetcherMockTest`); `client.config { }` was
-  declined because Ktor cannot remove an installed plugin. No reference fetches over a consumer client (B53).
-- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor self-lockout R is detected by a mark (B55).** Each
+  declined because Ktor cannot remove an installed plugin. No reference fetches over a consumer client (B54).
+- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor self-lockout R is detected by a mark (B56).** Each
   adapter's `engine { }` block marks the engine configuration it receives (`RevoktKtorWiring`, `@RevoktInternalApi`),
   and the fetcher refuses a marked client at `build()` and at each fetch; a later block that replaces revokt's TLS
   leaves the mark, failing closed. A CIO engine's `https.trustManager` and an OkHttp engine's `preconfigured` client
   (wired with `.revokt(...)`, as B46 reads a base client; with a replaced `hostnameVerifier`, as `OkHttpFetcher`'s R)
   are read by reflection, from the independent review of PR #436. A revokt trust manager wired by hand into an
-  engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired client → `build()`
-  throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B53).
+  engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired
+  client → `build()` throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B54).

@@ -226,7 +226,7 @@ then `prepare`), measured on ART: an API 31 arm64 emulator with 4 cores on an Ap
 each process's 6th to 15th, with the JIT on; interpreted is the median of 24 loads with app code interpreted
 (`-Xusejit:false`). `compat` is the corpus's real full filter beside 52 synthetic deltas of the measured mean size;
 `default` is synthetic, a 6 MB full and 52 deltas of 242 KB: the shapes `StoreLoadTimeTest` measures on HotSpot.
-An emulator on a fast host is a lower bound for the physical API 26 device the core's §6.4 measures
+An emulator on a fast host, measured at min-api 26, is still a lower bound for the physical API 28 device the core's §6.4 measures
 `AWAIT_DATA_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 168 ms on `compat` and 296 ms on
 `default`, and steps 1 to 4 about 21 and 34 ms, of which re-hashing the generation file and every blob alone takes
 about 11 and 18 ms. Building `GenerationFiles` from the bytes step 3 hashed, without a second copy and hash, takes
