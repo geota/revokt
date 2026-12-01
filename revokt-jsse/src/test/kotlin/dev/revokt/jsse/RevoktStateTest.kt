@@ -277,7 +277,7 @@ class RevoktStateTest {
     }
 
     @Test
-    fun `a second process holding the directory runs this one in memory, with STORE_LOCKED on warnings`() {
+    fun `data-path (e) a second process holding the directory runs this one in memory with STORE_LOCKED on warnings`() {
         val dir = Files.createTempDirectory("revokt-state")
         val root = dir.resolve("revokt")
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
