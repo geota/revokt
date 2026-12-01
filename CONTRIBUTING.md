@@ -641,7 +641,7 @@ ADR-0006). Done means merged.
 | Formatting | ktlint | `check` | yes | live |
 | Complexity, forbidden APIs, custom rules | detekt + `revokt-detekt-rules` | `check` | yes | live |
 | commonMain purity | detekt `detektCommonMain` (fast) and the `linuxX64` compile under `-Prevokt.purityGate` (authoritative) | `check`; `ci-extras` | yes | live |
-| API-28 safety of jvm modules | animal-sniffer `gummy-bears-api-28` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-ktor-okhttp`, `revokt-ktor-java` (its engine's `java.net.http` types excepted, which Android lacks), `revokt-testing` and `revokt-bc` |
+| API-28 safety of jvm modules | animal-sniffer `gummy-bears-api-28` | `check` | yes | live: `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-ktor-okhttp`, `revokt-ktor-java` (its engine's `java.net.http` types excepted, which Android lacks), `revokt-ktor-cio`, `revokt-ktor-android`, `revokt-testing` and `revokt-bc` |
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |

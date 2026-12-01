@@ -645,13 +645,21 @@ tests; **live checks** are informational.
     after a collection while the client lives, before and after its first request (trust-managers.md);
     `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is not re-evaluated, and a
     wired client's request after a plain client's, or after one wired to another `Revokt`, to the same host on Ktor's
-    shared `ConnectionPool` handshakes anew (a rejecting configuration still fails it). As in `RevoktOkHttpTest`, `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf;
+    shared `ConnectionPool` handshakes anew (a rejecting configuration still fails it); `RevoktKtorCioTest` also: with
+    the probe answering Android the adapter throws `IllegalStateException` naming `CIO_ON_ANDROID`, with
+    `trustManagerCount` unchanged, no trust manager set and the engine not marked, and on the JVM the adapter wires and
+    the fetcher over a plain CIO client builds (`KtorCioRefusalTest`'s JVM half), and a certificate for another host
+    fails after the delegate trusted the chain; `RevoktKtorAndroidTest` also: every connection of a client takes the same
+    socket factory, so a second request rides the first one's connection; a wired client's request never rides a plain
+    client's pooled connection, nor the reverse; a certificate for another host fails. As in `RevoktOkHttpTest`,
+    `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf;
     the held start task is its first sync's fetch, held and then failed, since no adapter test installs data (as in
     `ReadinessTest`); the null-delegate row sets the JVM's default trust store to the test CA.
-  - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`
-    and leaves the engine config unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
+  - `KtorCioRefusalTest` [Robolectric; in revokt-android's unit tests, the Robolectric tier] (§4 R `CIO_ON_ANDROID`,
+    §5.4): the CIO adapter throws `IllegalStateException` naming `CIO_ON_ANDROID` and leaves the engine config and
+    `trustManagerCount` unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
     `IllegalArgumentException` naming `CIO_ON_ANDROID`, and over an OkHttp-engine client → builds; on the JVM both
-    the adapter and `build()` succeed.
+    the adapter and `build()` succeed (`RevoktKtorCioTest`, `KtorHttpFetcherBuildTest`).
   - `AndroidPlatformTrustTest` [Robolectric] (§4 `platformTrust`, R and V codes, §5.2): `platformTrust` is
     auto-detected as `AndroidPlatformTrust`, with `requiresExtendedDelegate()` false and the default
     `canonicalSubject`; a `JvmPlatformTrust` → R `PLATFORM_TRUST_MISMATCH`; no `storage` → R `STORAGE_UNSET`; `STRICT`

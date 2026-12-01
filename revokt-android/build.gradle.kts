@@ -23,6 +23,11 @@ dependencies {
     testImplementation(libs.okhttp)
     // The §9.1 chain generator, whose worlds the differential row signs with real keys.
     testImplementation(project(":revokt-testing"))
+    // KtorCioRefusalTest (spec §5.4 "CIO on Android", #377): the CIO adapter, and Ktor's OkHttp engine as the engine
+    // Android accepts. The engine's OkHttp 5 is excluded so the 4.12 above stays PlainDelegateChainTest's; building a
+    // client and the fetcher's build() checks touch no OkHttp class.
+    testImplementation(project(":revokt-ktor-cio"))
+    testImplementation(libs.ktor.client.okhttp) { exclude(group = "com.squareup.okhttp3") }
 
     constraints {
         // Robolectric 4.18 resolves bcprov-jdk18on 1.86 onto the unit-test classpaths; the catalog's 1.87 is the

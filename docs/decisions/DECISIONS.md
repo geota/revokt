@@ -1105,9 +1105,23 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Declined: a copy of the context-holding socket factory in the adapter, two copies of TLS wiring that the checks would
   not recognise. Neither reference has an OkHttp or Ktor binding (B54); upki's client integrations build on its one
   shared verifier crate, `rustls-upki`, rather than re-implementing it, the closest analogue.
+- 2026-11-30 (lead, #377; for the maintainer to confirm): **`KtorCioRefusalTest` runs in revokt-android's unit tests
+  (B64).** Robolectric runs only under the android-library convention, and `revokt-ktor-cio` is a JVM module (§3), so
+  the Robolectric class lives in revokt-android's test source set, which takes `revokt-ktor-cio` and Ktor's OkHttp
+  engine as `testImplementation`; the engine's OkHttp 5 is excluded there, so `PlainDelegateChainTest` keeps OkHttp
+  4.12, and the "OkHttp-engine client builds" row only builds a client and runs `build()`'s checks, which touch no
+  OkHttp class: `preconfigured` is null, the engine's client cache and prototype are lazy, and `close()` touches no
+  client when none was made. That is the sharp edge: the engine is compiled against OkHttp 5 and runs here on 4.12, so
+  a later fetcher check that reads OkHttp members fails this row with a linkage error, loudly, never silently passing;
+  such a change moves the row to an OkHttp 5 classpath. The JVM half runs in `RevoktKtorCioTest` with the probe
+  injected (test-plan.md). The CIO adapter reads `revokt-ktor-core`'s Android probe (`@RevoktInternalApi`), so the
+  adapter and the fetcher detect Android alike.
+  Declined: Robolectric in a JVM module (a second Robolectric setup outside the convention), and a test-only Android
+  module. Neither reference has a Ktor binding or a Robolectric tier (B54).
+
 
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher` verifies the host with a port of
-  OkHttp's `OkHostnameVerifier` (B64).** Android's `HttpsURLConnection` has no host match of its own: it asks the
+  OkHttp's `OkHostnameVerifier` (B65).** Android's `HttpsURLConnection` has no host match of its own: it asks the
   connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`
   `RealConnection.connectTls`), so `JdkHttpFetcher`'s refusing verifier would refuse every host there. The fetcher sets,
   per connection, a port of `okhttp3/internal/tls/OkHostnameVerifier.kt` and the IP helpers of `-HostnamesCommon.kt` at
@@ -1117,7 +1131,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   with the JDK fetcher. Firefox matches the name inside mozilla::pkix (`CheckCertHostname`), and upki inside rustls's
   webpki verifier; neither is replaceable by process-global state. Declined: the per-connection
   `HttpsURLConnection.getDefaultHostnameVerifier()`, which a consumer can make lax.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **§10 residual 12 covers a 401 Basic challenge too (B65).**
+- 2026-11-30 (lead, #380; for the maintainer to confirm): **§10 residual 12 covers a 401 Basic challenge too (B66).**
   Android's `HttpsURLConnection` answers a server's Basic 401 from `Authenticator.getDefault()` (`RequestorType.SERVER`)
   as it answers a proxy's 407, with no per-connection switch (AOSP `external/okhttp` `AuthenticatorAdapter.authenticate`),
   so §3's "no fetcher ever answers a challenge" does not hold for `AndroidHttpFetcher` in an app that sets a default
@@ -1125,31 +1139,31 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`AndroidHttpFetcherTest`). Firefox (necko) and upki (reqwest) run their own HTTP stacks, which answer no challenge
   unasked. Declined: a raw-socket HTTP client in revokt-android.
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher`'s self-lockout check waits for #432
-  (B66).** The fetcher takes no client, so its only lockout surface is `HttpsURLConnection.getDefaultSSLSocketFactory()`;
+  (B67).** The fetcher takes no client, so its only lockout surface is `HttpsURLConnection.getDefaultSSLSocketFactory()`;
   revokt-android cannot see revokt-jsse's `sslContext` memo, and Conscrypt and SunJSSE return a new factory at each
   `getSocketFactory()`, so no identity check works without a revokt-jsse hook. One mechanism for the JDK and the Android
   fetchers is decided under #432. Neither reference has a pluggable default context.
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage.deviceProtected` is the device-protected
-  context's `noBackupFilesDir`, `STRICT` and `REBUILD` (B67).** §3 gives only `noBackup`'s formula. One package owns the
+  context's `noBackupFilesDir`, `STRICT` and `REBUILD` (B68).** §3 gives only `noBackup`'s formula. One package owns the
   directory, so `REBUILD` holds there for the same reason, and the no-backup directory keeps Auto Backup from restoring
   a store (`android.md`, `AndroidStorageTest`). Firefox for Android keeps its profile in credential-encrypted storage,
   and upki takes a cache directory from its caller.
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage` resolves its directory at the store's first
-  use (B68).** `Context.getNoBackupFilesDir()` stats, and on first use creates, its directory (AOSP `ContextImpl`), so a
+  use (B69).** `Context.getNoBackupFilesDir()` stats, and on first use creates, its directory (AOSP `ContextImpl`), so a
   factory that read it would put disk I/O on the main thread, where the (h) StrictMode row wires revokt. The factories
   keep the application `Context` and look the directory up in `start()`'s store step, which reads the disk anyway; a
   lookup that throws there is `STORE_UNREADABLE` (`android.md`, `AndroidStorageTest`, `StoreOpenTest`), through an
   internal `JvmStorage.deferred(…)`. Declined: reading it under `StrictMode.allowThreadDiskWrites()`, which hides the
   I/O rather than moving it. Neither reference has a counterpart.
 - 2026-11-30 (lead, #380; for the maintainer to confirm): **on `AndroidHttpFetcher` with no proxy configured a 407 is
-  `FAILED` with no `httpStatus` (B69).** With no HTTP proxy on the route, Android's `HttpsURLConnection` throws
+  `FAILED` with no `httpStatus` (B70).** With no HTTP proxy on the route, Android's `HttpsURLConnection` throws
   `ProtocolException` on an origin's 407 (AOSP `external/okhttp` `HttpEngine.followUpRequest`); through a proxy, a 407
   to the `CONNECT` the default authenticator does not answer throws `IOException` (`RealConnection.createTunnel`), and a
   407 from inside the tunnel is returned with its status. Each is `FAILED` and none a success; the test-plan rows say
   so (`AndroidFetcherDeviceTest`, with and without a proxy). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
   synthesising a 407 response from those exceptions' messages, which are not API.
 - 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`RevoktAndroid.logger()` is the default only
-  on an Android runtime, and logs where `Log.isLoggable("revokt", priority)` (B70).** §3 makes it the default when
+  on an Android runtime, and logs where `Log.isLoggable("revokt", priority)` (B71).** §3 makes it the default when
   revokt-android resolves by class name; it is so only where §4's `android.os.Build` probe also passes, so a JVM with
   revokt-android over `android.jar` stubs, whose `Log` would swallow every line, keeps JUL (`DefaultLoggerJvmTest`). Android's convention: a tag logs `INFO` and above unless
   `log.tag.revokt` says otherwise, so `DEBUG`, one line per evaluation, is hidden by default, as it is under
@@ -1157,7 +1171,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   gates its logs by build and pref; upki leaves the level to the `log` crate's logger. Declined: `Log.println` at every
   level, which writes every `DEBUG` line to logcat.
 - 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`AndroidStorage`'s `name` is one path segment
-  (B71).** §3's formula resolves `name` against `noBackupFilesDir`, where an absolute or `..` name would leave it; both
+  (B72).** §3's formula resolves `name` against `noBackupFilesDir`, where an absolute or `..` name would leave it; both
   factories throw `IllegalArgumentException` for an empty name, one holding a `/`, `.` or `..`, before any lookup (fail
   closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
   beneath it.
+

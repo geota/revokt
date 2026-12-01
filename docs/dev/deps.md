@@ -112,6 +112,11 @@ Scope changes to keys already trusted:
   it, printed "Good signature from Ktor Release" for the `ktor-client-java-jvm` jar and `.module` and the
   `ktor-client-java` `.module`, and "Good signature from Kotlin Libraries Release" for the `kotlinx-coroutines-jdk8` jar
   and `.module`; each SHA-256 recorded equals `shasum -a 256` of the file.
+  #377 adds `ktor-client-android` 3.6.0 (`revokt-ktor-android`'s engine, `api` there) under the same `io.ktor` trust, and
+  makes `ktor-client-cio` `revokt-ktor-cio`'s `api` engine: no trust change. `gpg --verify` of the Maven Central `.asc`
+  signatures, with the key as `keyserver.ubuntu.com` serves it, printed "Good signature from Ktor Release" for the
+  `ktor-client-android-jvm` jar and `.module` and the `ktor-client-android` `.module`; each SHA-256 recorded equals
+  `shasum -a 256` of the file.
 
 Keys added for AGP 9.5.3, Android lint and their dependencies (#378). Each fingerprint is the one AndroidX trusts in
 its `gradle/verification-metadata.xml` (`android.googlesource.com/platform/frameworks/support`, `androidx-main` at
