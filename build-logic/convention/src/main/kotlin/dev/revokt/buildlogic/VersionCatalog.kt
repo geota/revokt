@@ -17,9 +17,9 @@ internal object VersionCatalog {
         catalog(project)?.findVersion("ktlint")?.orElse(null)?.requiredVersion ?: "1.8.0"
 
     fun gummyBears(project: Project): String =
-        catalog(project)?.findLibrary("gummy-bears-api26")?.orElse(null)?.get()
+        catalog(project)?.findLibrary("gummy-bears-api28")?.orElse(null)?.get()
             ?.let { "${it.module}:${it.versionConstraint.requiredVersion}@signature" }
-            ?: "com.toasttab.android:gummy-bears-api-26:0.16.0@signature"
+            ?: "com.toasttab.android:gummy-bears-api-28:0.16.0@signature"
 
     fun kotlin(project: Project): String =
         catalog(project)?.findVersion("kotlin")?.orElse(null)?.requiredVersion ?: "2.4.21"

@@ -55,7 +55,7 @@ class TestSeedFixture(
 }
 
 animalsniffer {
-    // The API-26 check skips only code marked @JdkOnly: JdkHttpFetcher's JDK 9+ calls (setAuthenticator,
+    // The API-28 check skips only code marked @JdkOnly: JdkHttpFetcher's JDK 9+ calls (setAuthenticator,
     // Authenticator.getDefault), which spec §4 never runs on Android.
     annotation = "dev.revokt.jsse.fetch.JdkOnly"
 }
