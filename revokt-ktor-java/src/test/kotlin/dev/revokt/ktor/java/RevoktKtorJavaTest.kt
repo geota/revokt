@@ -298,7 +298,11 @@ class RevoktKtorJavaTest {
         collectGarbage { false }
         assertNotNull(context.get(), "the memo's weak entry outlived a collection: the client holds its context")
         assertSame(context.get(), revokt.sslContext(delegate))
+        // After one, the engine's java.net.http client holds it too.
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
+        collectGarbage { false }
+        assertNotNull(context.get(), "the context outlived a collection after the first request")
+        assertSame(context.get(), revokt.sslContext(delegate))
         Reference.reachabilityFence(client)
         // The control: once no client holds it, the context goes.
         val dropped = droppedClientContext(revokt, TestPki.recordingTrustManager())

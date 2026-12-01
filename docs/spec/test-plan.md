@@ -640,10 +640,12 @@ tests; **live checks** are informational.
     through the OkHttp or Android engine waits at flow step 0 until the start task ends, and one through the Java or
     CIO engine does not wait; `KtorHttpFetcher` over the adapter's client → `build()` throws `IllegalArgumentException`
     (§4 self-lockout R), also once a later block replaced the TLS, and a fetch over it, wrapped, throws `IOException`
-    before any request; a delegate `trustManager(delegate)` refuses throws and leaves the config unchanged; the client
-    holds its `SSLContext`, so `sslContext(delegate)` returns that context after a collection while the client lives
-    (trust-managers.md); `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
-    not re-evaluated. As in `RevoktOkHttpTest`, `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf;
+    before any request; a delegate `trustManager(delegate)` refuses throws and leaves the config unchanged; except for
+    CIO, which has no `SSLContext`, the client holds its `SSLContext`, so `sslContext(delegate)` returns that context
+    after a collection while the client lives, before and after its first request (trust-managers.md);
+    `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is not re-evaluated, and a
+    wired client's request after a plain client's, or after one wired to another `Revokt`, to the same host on Ktor's
+    shared `ConnectionPool` handshakes anew (a rejecting configuration still fails it). As in `RevoktOkHttpTest`, `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf;
     the held start task is its first sync's fetch, held and then failed, since no adapter test installs data (as in
     `ReadinessTest`); the null-delegate row sets the JVM's default trust store to the test CA.
   - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`

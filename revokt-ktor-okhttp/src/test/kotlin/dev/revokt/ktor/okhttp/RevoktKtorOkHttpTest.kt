@@ -325,6 +325,37 @@ class RevoktKtorOkHttpTest {
     }
 
     @Test
+    fun `a wired client never rides a plain client's or another Revokt's pooled connection`() {
+        // Ktor's OkHttp engines without a preconfigured client all build from one prototype, so they share its
+        // ConnectionPool; OkHttp pools by Address, which compares the socket factory by identity.
+        val server = server()
+        val plain = TestPki.recordingTrustManager()
+        val plainClient =
+            track(
+                HttpClient(
+                    OkHttp,
+                ) { engine { config { sslSocketFactory(TestPki.clientContext(plain).socketFactory, plain) } } },
+            )
+        val accepting = builder().started()
+        val acceptingClient = track(HttpClient(OkHttp) { revokt(accepting, TestPki.recordingTrustManager()) })
+        val refusing = refusing().started()
+        val refusingClient = track(HttpClient(OkHttp) { revokt(refusing, TestPki.recordingTrustManager()) })
+
+        assertEquals(OK_TEXT, plainClient.fetch(server.at("/plain")))
+        assertEquals(OK_TEXT, acceptingClient.fetch(server.at("/accepting")))
+        assertEquals(
+            1L,
+            accepting.status().evaluations,
+            "the wired client handshook anew after the plain client's request",
+        )
+        // A pooled connection reused here would skip the handshake and let the request through.
+        val thrown = assertFailsWith<IOException> { refusingClient.fetch(server.at("/refusing")) }
+        assertNotNull(revoktCause(thrown), "$thrown")
+        assertEquals(2, server.requestCount, "the refused handshake sent nothing")
+        assertEquals(1, plain.serverChecks.size, "the plain client handshook once, with its own trust manager")
+    }
+
+    @Test
     fun `a pin matching only an extra presented certificate fails, and one on the verified path passes`() {
         val revokt = builder().started()
         val server = server(TestPki.named, TestPki.unrelated)
