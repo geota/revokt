@@ -4,6 +4,8 @@
 package dev.revokt.android
 
 import android.content.Context
+import android.content.ContextWrapper
+import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.WarningCode
@@ -41,12 +43,21 @@ class AndroidStorageTest {
         opened.forEach { it.close() }
     }
 
-    /** No seed and no fetching source, so no channel; started on [storage]. */
-    private fun start(storage: RevoktStorage): Revokt =
+    /** No seed and no fetching source, so no channel and no required dataset; on [storage]. */
+    private fun builder(storage: RevoktStorage): Revokt.Builder =
         Revokt
             .builder()
             .seed(SeedSource.none())
-            .storage(storage)
+            .policy(
+                RevoktPolicy.DEFAULT
+                    .newBuilder()
+                    .requiredDatasets(emptySet())
+                    .build(),
+            ).storage(storage)
+
+    /** [builder] built and started on [storage]. */
+    private fun start(storage: RevoktStorage): Revokt =
+        builder(storage)
             .build()
             .also { opened += it }
             .also { it.start() }
@@ -65,11 +76,7 @@ class AndroidStorageTest {
         assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(root.toPath())))
         // One storage serves one started instance (spec §3): the same directory again throws at start().
         val second =
-            Revokt
-                .builder()
-                .seed(
-                    SeedSource.none(),
-                ).storage(AndroidStorage.noBackup(context, "revokt"))
+            builder(AndroidStorage.noBackup(context, "revokt"))
                 .build()
         opened += second
         assertThrows(IllegalStateException::class.java) { second.start() }
@@ -124,5 +131,56 @@ class AndroidStorageTest {
         assertTrue(state.storageFallback)
         assertEquals(listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
         assertEquals(listOf<String>(), root.list()!!.toList())
+    }
+
+    /** The application context, recording each directory lookup; [failing] makes a lookup throw, as before unlock. */
+    private class Recording(
+        base: Context,
+    ) : ContextWrapper(base) {
+        val lookups = ArrayList<String>()
+        var failing = false
+
+        override fun getApplicationContext(): Context = this
+
+        override fun getNoBackupFilesDir(): File {
+            lookups += "noBackupFilesDir"
+            check(!failing) { "credential-encrypted storage is locked" }
+            return super.getNoBackupFilesDir()
+        }
+
+        override fun createDeviceProtectedStorageContext(): Context {
+            lookups += "createDeviceProtectedStorageContext"
+            check(!failing) { "credential-encrypted storage is locked" }
+            return super.createDeviceProtectedStorageContext()
+        }
+    }
+
+    @Test
+    fun `data-path (h) AndroidStorage factories and build() look up no directory, start() does once`() {
+        // The (h) StrictMode row's Robolectric half: Robolectric reports no disk read to StrictMode, so the test
+        // records the lookups that read the disk instead (`noBackupFilesDir` stats and creates its directory).
+        for (factory in listOf(AndroidStorage::noBackup, AndroidStorage::deviceProtected)) {
+            val recording = Recording(context)
+            val revokt =
+                builder(factory(recording, "wired"))
+                    .build()
+                    .also { opened += it }
+            assertEquals("$factory", emptyList<String>(), recording.lookups)
+            revokt.start()
+            assertFalse(revokt.state.value.storageFallback)
+            val lookedUp = recording.lookups.toList()
+            assertEquals("$factory: $lookedUp", 1, lookedUp.size)
+            revokt.close()
+        }
+    }
+
+    @Test
+    fun `data-path (e) an AndroidStorage lookup that throws at start() runs in memory with STORE_UNREADABLE`() {
+        for (factory in listOf(AndroidStorage::noBackup, AndroidStorage::deviceProtected)) {
+            val recording = Recording(context).apply { failing = true }
+            val state = start(factory(recording, "locked")).state.value
+            assertTrue("$factory", state.storageFallback)
+            assertEquals("$factory", listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
+        }
     }
 }

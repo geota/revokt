@@ -11,6 +11,8 @@ Licensed under the Apache License, Version 2.0 (see LICENSE), except:
 This product includes software from OkHttp (https://github.com/square/okhttp), Copyright 2016 Square, Inc., licensed
 under the Apache License, Version 2.0: revokt-android's `dev.revokt.android.BasicChainCleaner` is a modified port of
 OkHttp's `BasicCertificateChainCleaner` and `BasicTrustRootIndex`, which include code from Conscrypt's
-`TrustManagerImpl` and `TrustedCertificateIndex`.
+`TrustManagerImpl` and `TrustedCertificateIndex`; revokt-android's `dev.revokt.android.fetch.HostVerifier` and
+`Hostnames.kt` are modified ports of OkHttp's `OkHostnameVerifier` (licensed to the Apache Software Foundation under
+the Apache License, Version 2.0) and of its host name helpers (Copyright 2021 Square, Inc.).
 
 Data artifacts (revokt-seed-*) carry no copyright claim and contain Mozilla Remote Settings data.

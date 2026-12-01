@@ -197,9 +197,16 @@ internal object StoreOpen {
             Step.Fallback(WarningCode.STORE_UNREADABLE, "the rebuild from store.version $found failed", e)
         }
 
-    /** The storage's [NewerLayout]: `DirectoryStorage`'s own; `inMemory()` starts empty, so it never meets a higher version. */
+    /**
+     * The storage's [NewerLayout]: a directory's own, deferred or not; `inMemory()` starts empty, so it never meets a
+     * higher version.
+     */
     private fun newerLayout(storage: StorageBackend): NewerLayout =
-        (storage as? DirectoryStorage)?.onNewerLayout ?: NewerLayout.IN_MEMORY
+        when (storage) {
+            is DirectoryStorage -> storage.onNewerLayout
+            is DeferredDirectoryStorage -> storage.onNewerLayout
+            else -> NewerLayout.IN_MEMORY
+        }
 
     /** Logs [code] with [message] and returns the in-memory fallback, which holds no lock and no registration. */
     private fun fallback(
