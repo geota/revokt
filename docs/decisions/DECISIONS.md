@@ -1093,3 +1093,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
   itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
   has a counterpart, since neither calls Android's platform trust manager.
+- 2026-11-30 (lead, #377; for the maintainer to confirm): **`KtorCioRefusalTest` runs in revokt-android's unit tests
+  (B64).** Robolectric runs only under the android-library convention, and `revokt-ktor-cio` is a JVM module (§3), so
+  the Robolectric class lives in revokt-android's test source set, which takes `revokt-ktor-cio` and Ktor's OkHttp
+  engine as `testImplementation`; the engine's OkHttp 5 is excluded there, so `PlainDelegateChainTest` keeps OkHttp
+  4.12, and the "OkHttp-engine client builds" row only builds a client and runs `build()`'s checks, which touch no
+  OkHttp class. The JVM half runs in `RevoktKtorCioTest` with the probe injected (test-plan.md). The CIO adapter reads
+  `revokt-ktor-core`'s Android probe (`@RevoktInternalApi`), so the adapter and the fetcher detect Android alike.
+  Declined: Robolectric in a JVM module (a second Robolectric setup outside the convention), and a test-only Android
+  module. Neither reference has a Ktor binding or a Robolectric tier (B54).

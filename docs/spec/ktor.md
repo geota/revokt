@@ -25,6 +25,9 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   `revokt.sslContext(delegate)`, through `sslManager`; CIO, `https { trustManager }`. It replaces what an earlier block
   set, and a later block replaces it, so the adapter is called last, as §4's OkHttp form is (the same four test
   classes).
+- The Android adapter gives every connection of a client the same socket factory and leaves the connection's
+  hostname verifier as it is; `HttpURLConnection`'s pool keys on the factory, so it reuses the client's connections and
+  never a plain client's (`RevoktKtorAndroidTest`).
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
@@ -83,7 +86,9 @@ class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
 
 **CIO on Android.** On an Android runtime, detected as R `PLATFORM_TRUST_MISMATCH` detects it (§4), CIO is refused at
 wiring, since `RootTrustManager`'s 2-arg overload throws with any `<domain-config>` (§5.2):
-- the CIO adapter throws `IllegalStateException` before it changes the config (`KtorCioRefusalTest`);
+- the CIO adapter throws `IllegalStateException`, its message naming `CIO_ON_ANDROID`, before it resolves a trust
+  manager or changes the config; it reads the fetcher's probe, so the two halves detect Android alike
+  (`KtorCioRefusalTest`; on the JVM with the probe answering Android, `RevoktKtorCioTest`);
 - `revokt-ktor-core`'s fetcher over a client whose engine is Ktor's CIO engine (`io.ktor.client.engine.cio.CIOEngine`,
   matched by class name) fails `Revokt.Builder.build()` with R `CIO_ON_ANDROID` (§4; `KtorCioRefusalTest`). The
   fetcher's half also runs on the JVM with the probe answering Android (`KtorHttpFetcherBuildTest`), and the probe

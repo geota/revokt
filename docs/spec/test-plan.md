@@ -640,11 +640,16 @@ tests; **live checks** are informational.
     through the OkHttp or Android engine waits at flow step 0 until the start task installs, and one through the Java or
     CIO engine does not wait; `KtorHttpFetcher` over the adapter's client → `build()` throws `IllegalArgumentException`
     (§4 self-lockout R); `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
-    not re-evaluated.
-  - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`
-    and leaves the engine config unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
+    not re-evaluated; `RevoktKtorCioTest` also: with the probe answering Android the adapter throws
+    `IllegalStateException` naming `CIO_ON_ANDROID`, with `trustManagerCount` unchanged, no trust manager set and the
+    engine not marked, and on the JVM the adapter wires and the fetcher over a plain CIO client builds
+    (`KtorCioRefusalTest`'s JVM half); `RevoktKtorAndroidTest` also: every connection of a client takes the same socket
+    factory, not the platform's default.
+  - `KtorCioRefusalTest` [Robolectric; in revokt-android's unit tests, the Robolectric tier] (§4 R `CIO_ON_ANDROID`,
+    §5.4): the CIO adapter throws `IllegalStateException` naming `CIO_ON_ANDROID` and leaves the engine config and
+    `trustManagerCount` unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →
     `IllegalArgumentException` naming `CIO_ON_ANDROID`, and over an OkHttp-engine client → builds; on the JVM both
-    the adapter and `build()` succeed.
+    the adapter and `build()` succeed (`RevoktKtorCioTest`, `KtorHttpFetcherBuildTest`).
   - `AndroidPlatformTrustTest` [Robolectric] (§4 `platformTrust`, R and V codes, §5.2): `platformTrust` is
     auto-detected as `AndroidPlatformTrust`, with `requiresExtendedDelegate()` false and the default
     `canonicalSubject`; a `JvmPlatformTrust` → R `PLATFORM_TRUST_MISMATCH`; no `storage` → R `STORAGE_UNSET`; `STRICT`
