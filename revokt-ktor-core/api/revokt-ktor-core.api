@@ -1,0 +1,5 @@
+public final class dev/revokt/ktor/KtorHttpFetcher : dev/revokt/jsse/CheckedHttpFetcher {
+	public fun <init> (Lio/ktor/client/HttpClient;)V
+	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
+}
+

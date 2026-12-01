@@ -63,6 +63,12 @@ mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "
 mockwebserver5 = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp5" }
 bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bcprov" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+# revokt-ktor-core's tests only (#375): KtorHttpFetcherTest's MockEngine, and CIO as the real engine (also the
+# CIOEngine class R CIO_ON_ANDROID matches by name).
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+# revokt-ktor-core's tests only (#375 review): the OkHttp engine, for the preconfigured client's self-lockout check.
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 robolectric-android-all = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectric-android-all" }
 conscrypt-openjdk-uber = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }

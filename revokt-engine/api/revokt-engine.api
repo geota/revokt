@@ -49,6 +49,7 @@ public final class dev/revokt/Dataset : java/lang/Enum {
 public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field BUDGET_ALLOWS Ldev/revokt/DiagnosticCode;
 	public static final field CHANNEL_UNSET Ldev/revokt/DiagnosticCode;
+	public static final field CIO_ON_ANDROID Ldev/revokt/DiagnosticCode;
 	public static final field EVIDENCE_LOWERED_BELOW_PRESET Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPTION_ON_EVIDENCE_RULE Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPT_ON_ALLOW Ldev/revokt/DiagnosticCode;

@@ -69,11 +69,12 @@ class DiagnosticsTest {
         // Spec §4, `enum class DiagnosticCode` and `enum class WarningCode`, in their order: each lists only the codes
         // the engine produces. Growable: a new code is appended here and there together.
         val diagnostics =
+            
             "EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, " +
                 "EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, " +
                 "NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, " +
                 "FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, " +
-                "UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, " +
+                "UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, " +
                 "STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET"
         assertEquals(diagnostics.split(", "), DiagnosticCode.entries.map { it.name })
         val warnings =

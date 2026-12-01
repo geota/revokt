@@ -36,7 +36,7 @@ private const val AUTH_TYPE = "UNKNOWN"
  *   [CertificateException], as is a throw reading the anchors (B45).
  * - [isSameTrustConfiguration] is `X509TrustManagerExtensions(delegate).isSameTrustConfiguration(h1, h2)` (API 28, the
  *   minSdk), never a reflective lookup; false where the extensions cannot wrap the delegate (a plain delegate), so
- *   nothing is shared across hosts on a configuration revokt cannot read (fails closed, B59).
+ *   nothing is shared across hosts on a configuration revokt cannot read (fails closed, B62).
  * - [pathBuilder] is one [PkixPathBuilderFallback], the platform's PKIX `CertPathBuilder` through ojluni.
  * - [anchors] is the delegate's `getAcceptedIssuers()` (a null array the empty set), read under
  *   `StrictMode.allowThreadDiskReads()` whatever the delegate and the thread, the previous policy restored in a

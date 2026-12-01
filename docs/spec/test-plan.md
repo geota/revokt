@@ -610,10 +610,27 @@ tests; **live checks** are informational.
     `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
     `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md).
-  - `KtorHttpFetcherTest` [JVM; Ktor's `MockEngine` and a real engine] (§4 `http`): the (g) fetcher rows on this
-    fetcher: a 401 or 407 → `FAILED` with `httpStatus` set; a Remote Settings 3xx → `FAILED`; a gzip body inflating past
-    its cap → `FAILED` before the cap is exceeded; over a client wired by each adapter of §5.4 → `build()` throws
-    `IllegalArgumentException` (§4 self-lockout R).
+  - `KtorHttpFetcherTest` [JVM; Ktor's CIO engine against a loopback HTTPS server] (§4 `http`, §5.4): the (g) fetcher
+    rows on this fetcher: a 401 or 407 is returned with its status and headers and no body (`FAILED` with `httpStatus`
+    set); a Remote Settings 3xx is returned unfollowed (`FAILED`); a gzip body inflating past its cap throws before the
+    cap is exceeded (`FAILED`); also a gzip or `x-gzip` body inflated with `Content-Encoding` and `Content-Length`
+    dropped, an identity body over the cap and any other encoding throw, `Accept-Encoding: gzip` sent whatever the
+    request says, the engine's trust manager decides the handshake and a certificate for another host fails, and
+    `timeoutMillis` and an interrupt end a body that never ends, identity or gzip (`InterruptedIOException`, the flag
+    left set). `EngineDispatcherTest` [JVM; CIO, also run by `testEngineDispatcher` under
+    `io.ktor.client.statement.useEngineDispatcher=true`]: the body is read on the thread that called `fetch`.
+    `KtorHttpFetcherMockTest` [JVM; Ktor's `MockEngine`]: the consumer client's cookies, default request headers,
+    retries, cache and redirects never apply to a revokt request, and still apply to the consumer's own; only https
+    reaches the engine; `timeoutMillis` and an interrupt end a request that never answers. `KtorHttpFetcherBuildTest`
+    [JVM] (§4 self-lockout R, R `CIO_ON_ANDROID`): a client whose engine configuration an adapter marked, or a CIO
+    client whose `https.trustManager` is a `RevoktTrustManager`, or an OkHttp engine whose `preconfigured` client is
+    wired with `.revokt(...)` (as wired; revokt's socket factory with a plain trust manager; a plain factory with
+    revokt's trust manager), → `build()` throws `IllegalArgumentException`, and a fetch over it, wrapped, throws
+    `IOException` before any request; a `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws;
+    the OkHttp engine with no, a plain or a cleartext-only `preconfigured` client builds and fetches; CIO with the
+    probe answering Android → `build()`
+    throws naming `CIO_ON_ANDROID`, another engine on Android and CIO on the JVM build. A fetcher over a client wired by
+    each adapter of §5.4 → `build()` throws `IllegalArgumentException`: a row of that adapter's test class.
   - `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorCioTest`, `RevoktKtorAndroidTest` [JVM; one class per
     adapter module, each running these rows] (§5.4): a revoked leaf fails a request under `ENFORCE`; a null delegate →
     `revokt.trustManager`, `trustManagerCount` unchanged; an explicit delegate → one further instance; a TLS
@@ -621,7 +638,8 @@ tests; **live checks** are informational.
     (`evaluations` stays 0); the overload the engine reaches is the socket overload for OkHttp and Android, the
     `SSLEngine` overload for Java and the 2-arg overload for CIO; under `needsData` with the start task held, a request
     through the OkHttp or Android engine waits at flow step 0 until the start task installs, and one through the Java or
-    CIO engine does not wait; `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
+    CIO engine does not wait; `KtorHttpFetcher` over the adapter's client → `build()` throws `IllegalArgumentException`
+    (§4 self-lockout R); `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is
     not re-evaluated.
   - `KtorCioRefusalTest` [Robolectric] (§4 R `CIO_ON_ANDROID`, §5.4): the CIO adapter throws `IllegalStateException`
     and leaves the engine config unchanged; `build()` with `revokt-ktor-core`'s fetcher over a CIO client →

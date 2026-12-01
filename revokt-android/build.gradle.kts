@@ -16,7 +16,7 @@ dependencies {
     api(project(":revokt-jsse"))
 
     // Robolectric's JUnit 4 runner for the pure path-building and detection tests (CONTRIBUTING §6), and JUnit 4
-    // itself, which Robolectric 4.18 does not bring (DECISIONS B58).
+    // itself, which Robolectric 4.18 does not bring (DECISIONS B61).
     testImplementation(libs.robolectric)
     testImplementation(libs.junit4)
     // PlainDelegateChainTest's differential row runs OkHttp 4.12's own BasicCertificateChainCleaner (spec android.md).

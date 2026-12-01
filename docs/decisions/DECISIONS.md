@@ -955,7 +955,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   the type public: `verifiedChain` returns null for a delegate `X509TrustManagerExtensions` refuses, `cleanedChain`
   gives the 3-arg return then (the presented list on the JVM), and `isSameTrustConfiguration` lives on `PlatformTrust`
   (spec §3, §5.1 overload table). The anchors are the trust manager's anchor snapshot's, and `getAcceptedIssuers()` read
-  at the call only before it has one (B54, `android.md`). Amended at #379 (lead, PR #437 review N1): the list is the
+  at the call only before it has one (B57, `android.md`). Amended at #379 (lead, PR #437 review N1): the list is the
   cleaner's as of OkHttp 5, with its basic-constraints check (square/okhttp#6921: a signer whose `basicConstraints` is
   below the intermediates beneath it is not followed), so the cleaner matches the strictest OkHttp and a presented
   end-entity certificate never signs the leaf into the path; OkHttp 4.12 follows it, and is the differential only for
@@ -969,7 +969,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   verified path. With it, N2: on Android
   `isSameTrustConfiguration` answers through `X509TrustManagerExtensions(delegate)`, since a reflective lookup may not
   see `RootTrustManager`'s method under the hidden-API restrictions, and `true` over a plain delegate (`false` from
-  #379, B59).
+  #379, B62).
 - 2026-11-30 (maintainer, #378): **the Android modules build on AGP 9.5.3 with its built-in Kotlin (B46).** No AGP 8.x
   applies on the repository's Gradle 9.9.2: Gradle 9.6.0 removed the internal `InternalProblems` API that AGP 8's
   library plugin uses, and applying AGP 8.13.2, CONTRIBUTING §3's former pin, fails with "a Gradle internal API that was
@@ -1032,8 +1032,29 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   signature file), and the trust line moves to the new artifact. The consumer floor's AGP is unchanged: the AGP 8.5.2
   `android-consumer` fixture now builds at minSdk 28. Declined: staying at 26, which keeps the pre-28 paths and the
   API-26 emulator image.
+- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher's engine settings are the consumer's
+  (B54).** `KtorHttpFetcher` forces what the Ktor client layer reaches, and the engine's own configuration (a redirect
+  policy in OkHttp's `config { }` or `preconfigured` or Java's `config { }`, an authenticator, a cookie store, a cache,
+  a replaced hostname verifier, and the JVM defaults Android's `HttpURLConnection` reads) is a documented residual
+  (ktor.md "The fetcher"), as OkHttp's interceptors are; reading each engine's configuration by reflection and refusing
+  at `build()` was declined as fragile and partial, since those settings sit in opaque lambdas. Neither reference has a
+  Ktor binding or fetches over a consumer's client: upki v1.0.1's `fetch.rs` builds its own reqwest client
+  (`Client::builder().use_rustls_tls()`, a timeout and a user agent), and Firefox fetches Remote Settings over its own
+  network stack.
+- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher sends through a client of its own (B55).**
+  `HttpClient(client.engine) { followRedirects = false; expectSuccess = false }`, so no consumer plugin (cookies, cache,
+  auth, default request, retry, logging) sees a revokt request (`KtorHttpFetcherMockTest`); `client.config { }` was
+  declined because Ktor cannot remove an installed plugin. No reference fetches over a consumer client (B54).
+- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor self-lockout R is detected by a mark (B56).** Each
+  adapter's `engine { }` block marks the engine configuration it receives (`RevoktKtorWiring`, `@RevoktInternalApi`),
+  and the fetcher refuses a marked client at `build()` and at each fetch; a later block that replaces revokt's TLS
+  leaves the mark, failing closed. A CIO engine's `https.trustManager` and an OkHttp engine's `preconfigured` client
+  (wired with `.revokt(...)`, as B46 reads a base client; with a replaced `hostnameVerifier`, as `OkHttpFetcher`'s R)
+  are read by reflection, from the independent review of PR #436. A revokt trust manager wired by hand into an
+  engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired
+  client → `build()` throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B54).
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **a plain delegate's 3-arg return is cleaned
-  against the anchor snapshot (B54).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
+  against the anchor snapshot (B57).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
   `RevoktTrustManager` passes a view of the delegate whose `getAcceptedIssuers()` answers its anchor snapshot's anchors
   (their platform encodings), and the delegate itself before it has a snapshot, as `android.md` states; the §3
   signature is unchanged (`PlainDelegateChainTest`). upki's verifier takes its roots once, when it is built (a rustls
@@ -1041,32 +1062,32 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   at each verification and checks pins against the chain mozilla::pkix built. Declined: a live read at every call,
   which the signature alone suggests and which diverges from the walker's anchors after a trust-store change.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`AndroidPlatformTrust.verifiedChain` passes the
-  authType `UNKNOWN` (B55).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
+  authType `UNKNOWN` (B58).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
   delegate at flow step 1, and Conscrypt's `TrustManagerImpl` only refuses an empty one, so the extension call passes
   `UNKNOWN`, as `Revokt.evaluate` does (§4; `android.md`). #381's `AcceptanceMemoTest` row ("an authType of `x` reaches
   the delegate unvalidated") therefore holds for the 2-arg call, not the extension call. Neither reference has an
   authType: webpki checks key usage by role (`KeyUsage::server_auth`), and mozilla::pkix by EKU and KU per role.
   Declined: an authType parameter on `PlatformTrust.verifiedChain`, a core §3 change.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`
-  reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B56).** It warns on `AndroidPlatformTrust` when the policy rejects
+  reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B59).** It warns on `AndroidPlatformTrust` when the policy rejects
   `NO_ISSUER` and has no exemption registered on it, whatever preset it derives from, since that is when the §5.2 gap
   rejects (`AndroidPlatformTrustTest`). Declined: "derives from the `STRICT` preset", which misses `DEFAULT` with
   `NO_ISSUER` raised to `REJECT` and warns for `STRICT` with it lowered. Neither reference has a counterpart.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **an unusable step-4 chain is a failed step 4
-  (B57).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
+  (B60).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
   as a throw at decision step 4: the null-host retry, then step 5. Otherwise the path is read as a verified path is
   (`decideVerified`): the second certificate's key, the leaf's own for one certificate, and no key (the boundary's
   `ENGINE_ERROR`) when the second does not parse (`android.md`, `StepFourTest`). Used as it is, a list not starting with
   the leaf would pair the presented leaf's serial with another chain's issuer key. webpki and mozilla::pkix build the
   path from the end-entity, so theirs always starts with it.
 - 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **the Android unit tests run on JUnit 4, with no
-  junit-vintage-engine (B58).** Robolectric's runner is JUnit 4's, so the android-library convention sets `useJUnit()` on
+  junit-vintage-engine (B61).** Robolectric's runner is JUnit 4's, so the android-library convention sets `useJUnit()` on
   the unit-test tasks and each Robolectric test class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s;
   revokt-android takes `junit:junit` 4.13.2 (and hamcrest-core 1.3) as `testImplementation`, since Robolectric 4.18 does
   not bring it, reusing #374's verification entries. Declined: junit-vintage-engine on the JUnit Platform, a further
   dependency that pulls the same JUnit 4. Neither reference builds with Gradle.
 - 2026-11-30 (lead, #379, PR #437 push review; for the maintainer to confirm): **`AndroidPlatformTrust
-  .isSameTrustConfiguration` fails closed (B59).** Where `X509TrustManagerExtensions` cannot wrap the delegate (a plain
+  .isSameTrustConfiguration` fails closed (B62).** Where `X509TrustManagerExtensions` cannot wrap the delegate (a plain
   delegate), it answers `false`, not the `true` B45's N2 gave, so a consumer that coalesces or shares results by trust
   configuration never does so across hosts on a configuration revokt cannot read (`android.md`, `PlainDelegateChainTest`).
   The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`

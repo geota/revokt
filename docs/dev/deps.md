@@ -93,6 +93,19 @@ Scope changes to keys already trusted:
   detekt's classpaths (#378). Checked against the Apache Commons `KEYS` file (`downloads.apache.org/commons/KEYS`), which
   lists this key with the same fingerprint, and by `gpg --verify` of the Maven Central `.asc` signatures for each of those
   jars and `.pom` files.
+- `8E3A02905A1AE67E7B0F9ACD3967D4EDA591B991` (the signing subkey, 2020-10-23, expires 2028-09-26, of primary
+  `394CB436C56916FC01EEA4A77C30F7B1329DBA87`, uid "Ktor Release `<ktor@jetbrains.com>`"; already in the keyring and
+  trusted for `kotlinx-html-jvm` 0.8.1 since the bootstrap) also trusts `io.ktor`, for `ktor-client-core` 3.6.0 and the
+  Ktor artifacts it pulls in, and the test-only `ktor-client-mock`, `ktor-client-cio` and `ktor-client-okhttp` 3.6.0
+  (#375; the last resolves OkHttp 5.5.0 on the test classpath, under the existing `okhttp`/`okhttp-jvm` trust). We found no fingerprint published by JetBrains or the Ktor project, so it is
+  checked against two independent sources, as `5767F9CD…` is: `keyserver.ubuntu.com` (this primary, uid and subkey)
+  and AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `400eebd`), which trusts this fingerprint for
+  `io.ktor`; and by `gpg --verify` of the Maven Central `.asc` signatures for the `ktor-client-core` 3.6.0 `.module`,
+  the `ktor-client-core-jvm`, `ktor-http-jvm` and `ktor-io-jvm` 3.6.0 jars and the `ktor-client-core-jvm` `.module`, and
+  the `ktor-client-mock-jvm`, `ktor-client-cio-jvm`, `ktor-client-okhttp-jvm` and `ktor-network-tls-jvm` jars and the
+  `ktor-client-mock`, `ktor-client-cio`, `ktor-client-okhttp` and `ktor-client-okhttp-jvm` `.module`s, whose SHA-256s
+  match the ones recorded (and `okhttp-jvm` 5.5.0's jar and `.module` and `okhttp` 5.5.0's `.module` under
+  `5DD80B0D…`).
 
 Keys added for AGP 9.5.3, Android lint and their dependencies (#378). Each fingerprint is the one AndroidX trusts in
 its `gradle/verification-metadata.xml` (`android.googlesource.com/platform/frameworks/support`, `androidx-main` at
