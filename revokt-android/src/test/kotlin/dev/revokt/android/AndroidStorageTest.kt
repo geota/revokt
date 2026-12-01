@@ -124,13 +124,18 @@ class AndroidStorageTest {
 
     @Test
     fun `AndroidStorage under STRICT ownership a group-writable directory runs in memory with STORE_UNREADABLE`() {
-        val root = File(context.noBackupFilesDir, "shared")
-        assertTrue(root.mkdirs())
-        Files.setPosixFilePermissions(root.toPath(), PosixFilePermissions.fromString("rwxrwx---"))
-        val state = start(AndroidStorage.noBackup(context, "shared")).state.value
-        assertTrue(state.storageFallback)
-        assertEquals(listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
-        assertEquals(listOf<String>(), root.list()!!.toList())
+        for ((factory, dir) in listOf(
+            AndroidStorage::noBackup to context.noBackupFilesDir,
+            AndroidStorage::deviceProtected to context.createDeviceProtectedStorageContext().noBackupFilesDir,
+        )) {
+            val root = File(dir, "shared")
+            assertTrue(root.mkdirs())
+            Files.setPosixFilePermissions(root.toPath(), PosixFilePermissions.fromString("rwxrwx---"))
+            val state = start(factory(context, "shared")).state.value
+            assertTrue("$factory", state.storageFallback)
+            assertEquals("$factory", listOf(WarningCode.STORE_UNREADABLE), state.warnings.map { it.code })
+            assertEquals("$factory", listOf<String>(), root.list()!!.toList())
+        }
     }
 
     /** The application context, recording each directory lookup; [failing] makes a lookup throw, as before unlock. */
