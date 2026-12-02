@@ -50,7 +50,10 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
 (`PlainDelegateChainTest`).
 - The 3-arg overload is flow step 1's (§5.1 overload table): the extension call with host', and on a memo hit its
   null-host retry, is both its return value and its step-4 result (`AcceptanceMemoTest`; the device leg in
-  `AndroidTrustManagerDeviceTest`).
+  `AndroidTrustManagerDeviceTest`). With no host' (a null or empty `host` argument) there is no retry, even on a memo
+  entry a Socket or SSLEngine overload wrote with no peer host: the one extension call runs and its throw propagates.
+  When the retry throws too, or returns null, the throw of the call with host' propagates, the retry's throw added to
+  it as suppressed (`AcceptanceMemoTest`).
 - **Over a plain delegate**, flow step 1 is the delegate's 2-arg call, and `cleanedChain` then returns the list
   OkHttp's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns as of OkHttp 5, with
   its basic-constraints check (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt`, `BasicTrustRootIndex.kt`, 5.5.1),
