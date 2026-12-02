@@ -198,3 +198,16 @@ the `org.robolectric` group, after `gpg --verify` of the 26 Robolectric 4.18 and
 `FF6E2C001948C5F2F38B0CC385911F425EC61B51` (JUnit) also trusts `junit:junit` 4.13.2, after `gpg --verify` of its jar and
 `.pom`. Robolectric's `bcprov-jdk18on` 1.86 is raised to the catalog's 1.87 by a constraint in revokt-android (B47's
 advisories).
+
+Scope changes to keys already trusted (#382, AndroidX Lifecycle 2.11.0, `compileOnly` in revokt-android and on its unit
+tests): three signing subkeys of Google's primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796`, all in the committed
+keyring and listed under that primary in Google's published key `dl.google.com/linux/linux_signing_key.pub`, and each
+trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `a1947d1`):
+`0E225917414670F4442C250DFD533C07C264648F` (above) also trusts `androidx.lifecycle`;
+`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core`; and
+`A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14, so it verifies only what it signed before
+then) now trusts `androidx.annotation` and `androidx.profileinstaller`. Checked by `gpg --verify` of the
+`dl.google.com` `.asc` signatures for the 18 jars, AARs and `.module` files of `lifecycle-*` 2.11.0, `annotation` 1.9.1,
+`collection` 1.5.0, `core-viewtree` 1.0.0 and `profileinstaller` 1.4.0, each under the subkey named, whose SHA-256s
+match the ones recorded. `androidx.arch.core`, `androidx.concurrent`, `androidx.startup` and `androidx.tracing` publish
+no signatures and are verified by SHA-256 only. 2.11.1 (2026-11-19) was under two weeks old.
