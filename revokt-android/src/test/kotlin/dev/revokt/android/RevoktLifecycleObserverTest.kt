@@ -35,8 +35,8 @@ import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.LooperMode
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLog
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -167,7 +167,7 @@ class RevoktLifecycleObserverTest {
     }
 
     @Test
-    fun `a second onStart within POLL_INTERVAL - 1 h of the success fetches and writes nothing, and a later one syncs`() {
+    fun `a second onStart within POLL_INTERVAL - 1 h of the success fetches nothing, and a later one syncs`() {
         val revokt = created(AndroidStorage.noBackup(context, "observer"))
         val observer = observer { revokt }
         observer.onStart(owner)

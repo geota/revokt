@@ -54,14 +54,14 @@ internal object FixtureFeed {
 
     /** Answers each request from the fixture's `routes.tsv`; any other URL is a 404. */
     private class Routes : HttpFetcher {
-        private val routes: Map<String, String> =
+        private val table: Map<String, String> =
             File(fixture, "routes.tsv")
                 .readLines()
                 .filter { it.isNotBlank() && !it.startsWith("#") }
                 .associate { it.substringBefore('\t') to it.substringAfter('\t') }
 
         override fun fetch(request: FetchRequest): FetchResponse {
-            val file = routes[request.url] ?: return FetchResponse.Builder().status(404).build()
+            val file = table[request.url] ?: return FetchResponse.Builder().status(404).build()
             val path = file.removePrefix("corpus:").let { if (it == file) File(fixture, it) else File(corpus, it) }
             return FetchResponse
                 .Builder()

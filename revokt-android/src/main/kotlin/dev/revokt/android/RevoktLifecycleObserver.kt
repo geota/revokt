@@ -37,7 +37,12 @@ internal class RevoktLifecycleObserver(
         executor.execute { syncOnForeground() }
     }
 
-    /** One foreground's work, on the observer thread: never on the main thread, since `start()` reads the disk. */
+    /**
+     * One foreground's work, on the observer thread: never on the main thread, since `start()` reads the disk. Any
+     * exception from consumer code or the instance is logged and skips this foreground (android.md), so none reaches
+     * the thread; an `Error` propagates.
+     */
+    @Suppress("TooGenericExceptionCaught")
     internal fun syncOnForeground() {
         val revokt =
             try {

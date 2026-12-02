@@ -86,16 +86,20 @@ class TestSeedFixture(
 
 // The test seed is built by the engine's internal SeedJob: the unit tests are friends of revokt-engine's classes as they
 // sit on the test compile classpath, as revokt-jsse's tests are.
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name.endsWith("UnitTestKotlin") }.configureEach {
-    friendPaths.from(
-        configurations.named("debugUnitTestCompileClasspath").map { c ->
-            c.incoming
-                .artifactView {
-                    componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
-                }.files
-        },
-    )
-}
+tasks
+    .withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
+    .matching {
+        it.name.endsWith("UnitTestKotlin")
+    }.configureEach {
+        friendPaths.from(
+            configurations.named("debugUnitTestCompileClasspath").map { c ->
+                c.incoming
+                    .artifactView {
+                        componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
+                    }.files
+            },
+        )
+    }
 
 // The default `http` with revokt-okhttp on the class path (spec §4 `http`, AndroidHttpDefaultTest): the debug unit tests
 // again, on their own class path plus revokt-okhttp's jar (OkHttp 4.12 is already a test dependency), so the class-name

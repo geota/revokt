@@ -26,5 +26,6 @@ public final class dev/revokt/android/AndroidStorage {
 public final class dev/revokt/android/RevoktAndroid {
 	public static final field INSTANCE Ldev/revokt/android/RevoktAndroid;
 	public static final fun logger ()Ldev/revokt/RevoktLogger;
+	public static final fun observeLifecycle (Ldev/revokt/jsse/Revokt$Provider;)V
 }
 
