@@ -50,13 +50,15 @@ nothing and no CRLite rule fires (§4 status-to-rule table).
   policy's staleness as for any generation. `RevoktState` is published again with that entry.
 - Nothing else moves: no store write, seed, pin, signature check, rollback floor or `updater.json` write, no
   `SyncResult` (`lastSync` is unchanged) and no event.
-- The engine answers in the §3.2 precedence: after `close()`, `ENGINE_ERROR`; before the first call, `NO_DATA`; an
-  empty `q.scts`, `NO_SCTS`; an `(issuerSpkiHash, serial)` pair in the set, `REVOKED`; any other, `NOT_REVOKED`. A
-  leaf meant to be `REVOKED` therefore carries an SCT list that parses (§9.2). Key aggregation, policy, exemptions and
-  enforcement then run as for any engine's answer.
+- The engine answers: after `close()`, `ENGINE_ERROR`; before the first call, `NO_DATA`; an
+  `(issuerSpkiHash, serial)` pair in the set, `REVOKED` whatever `q.scts` holds; any other leaf as §3.2 orders it, an
+  empty `q.scts` `NO_SCTS` and else `NOT_REVOKED`. So a test chain needs no SCTs to be revoked. This is a stated
+  non-conformance of a test engine on that one point: §3.2 puts `NO_SCTS` before any answer for every engine, and the
+  engine conformance tests (test-plan.md §9.3's engine probes and cross-engine suite) do not run against this engine.
+  Key aggregation, policy, exemptions and enforcement then run as for any engine's answer.
 - It reaches the instance only through `@RevoktInternalApi` members: the §3.2 seam the preset set, and one runtime
   hook that publishes the engine's own generation. The hook throws `IllegalArgumentException` for an instance whose
-  engine is not revokt-testing's, so no production configuration reaches it. The production pins are untouched, and
+  engine is not revokt-testing's, and no production path calls it. The production pins are untouched, and
   no key material ships.
 
 **`RevokedSerial`.** `of(issuerSpkiSha256, serial)` takes the SHA-256 of the issuer's SPKI TLV and the leaf's serial
@@ -68,7 +70,7 @@ serial is non-empty. `of(leaf, issuer)` reads both from each certificate's `getE
 
 §4's output types are built only by revokt: each builder and `newBuilder()` is internal to revokt-engine, and
 `FetchRequest`'s is too. A consumer's fakes and a fetcher's tests build them with these factories, which reach
-revokt-engine's builders as the first-consumer rule allows another revokt module to (`@RevoktInternalApi`, §4); no
+revokt-engine's builders through `@RevoktInternalApi` (§3.1 item 4, the first-consumer rule of §4); no
 public or `@RevoktTestingApi` member of revokt-engine builds an output type (`TestOutputsTest`).
 
 ```kotlin

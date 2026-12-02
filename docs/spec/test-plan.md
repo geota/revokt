@@ -604,14 +604,15 @@ tests; **live checks** are informational.
     throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
     verdict; the preset with a `channel` and a seed added → `SEED_UNREADABLE` on `warnings` and no generation, and with
     a `channel` and `remoteSettings` added → `validate(ENFORCE)` holds V `FORMAT_UNSUPPORTED` as an `ERROR`.
-  - `FakeRevocationsTest` [JVM; as `FakeRevoktTest`, each leaf carrying an SCT list that parses unless the row says
+  - `FakeRevocationsTest` [JVM; as `FakeRevoktTest`, the leaves carrying no SCT extension unless the row says
     otherwise]: `setRevoked` with the leaf's `RevokedSerial.of(leaf, issuer)` → the next handshake under `ENFORCE`
     throws `RevoktCertificateException` carrying `Rejected(REVOKED)` with `crlite.result == REVOKED`, and under
     `OBSERVE` succeeds with one event whose verdict is that one; a leaf with another serial → `Accepted` with
-    `crlite.result == NOT_REVOKED`; the revoked leaf with no SCT extension → `Accepted` with `NO_SCTS`; a second call
+    `NO_SCTS` fired, and with an SCT list that parses → `Accepted` with `crlite.result == NOT_REVOKED`; the revoked leaf
+    with an SCT list that parses → `Rejected(REVOKED)` too; a second call
     without the leaf within the verdict-cache TTL → the next handshake is a verdict-cache miss and `Accepted`, and
     `dataStates[CRLITE].generationId` goes `fake/1` → `fake/2`; an empty collection → `generationId == "fake/1"` and
-    every leaf `NOT_REVOKED`; after a call, `fromSeed` and `pending` false, `freshness == RECORD_LAST_MODIFIED`,
+    no leaf `REVOKED`; after a call, `fromSeed` and `pending` false, `freshness == RECORD_LAST_MODIFIED`,
     `sourceTimestampMillis` the fake clock's, and under `rule(STALE, REJECT)` and `rejectStaleAfter(CRLITE, 3 d)` the
     clock moved 4 days → `Rejected(STALE)`; the store's `names()` unchanged, `lastSync == null`, and no event emitted by the call itself; a
     `Revokt` from `Revokt.builder()` → `IllegalArgumentException`; in `CREATED` and after `close()` →
