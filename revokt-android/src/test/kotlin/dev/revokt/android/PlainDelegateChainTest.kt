@@ -512,11 +512,19 @@ class PlainDelegateChainTest {
     }
 
     @Test
-    fun `over an extended delegate an engine overload's acceptance lets the 3-arg call retry at no host, two calls`() {
+    fun `an X509ExtendedTrustManager's engine overload lets the 3-arg call retry at no host, two calls`() {
         // The §5.2 CT gap: the extension call refuses at a host and accepts at none (AcceptanceMemoTest's Android leg).
         val verified = listOf(leaf.x509, intermediate.x509, root.x509)
         val delegate =
-            ExtendedDelegate({ host -> if (host != null) throw CertificateException("CT") else verified }, chain(root))
+            ExtendedX509Delegate({ host ->
+                if (host !=
+                    null
+                ) {
+                    throw CertificateException("CT")
+                } else {
+                    verified
+                }
+            }, chain(root))
         val events = Collections.synchronizedList(ArrayList<RevoktEvent>())
         val revokt = builder().open().also { it.start() }
         revokt.addListener(
@@ -532,14 +540,9 @@ class PlainDelegateChainTest {
         assertThrows(CertificateException::class.java) { manager.checkServerTrusted(presented, "RSA", HOST) }
         assertEquals(listOf("three:UNKNOWN:leaf.example"), delegate.calls)
         delegate.calls.clear()
-        val engine =
-            SSLContext
-                .getInstance("TLS")
-                .apply { init(null, null, null) }
-                .createSSLEngine("Leaf.Example.", 443)
-        manager.checkServerTrusted(presented, "RSA", engine)
-        // Flow step 1, then decision step 4 and its own null-host retry.
-        assertEquals(listOf("two", "three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
+        manager.checkServerTrusted(presented, "RSA", engine())
+        // Flow step 1 (the delegate's own engine overload), then decision step 4 and its own null-host retry.
+        assertEquals(listOf("engine:RSA", "three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
         delegate.calls.clear()
         assertSame(verified, manager.checkServerTrusted(presented, "RSA", HOST))
         // Two platform validations, the second the null-host retry; decision step 4 asks nothing more.
@@ -552,6 +555,30 @@ class PlainDelegateChainTest {
                 .verdict.path.source,
         )
     }
+
+    @Test
+    fun `a delegate whose engine overload is its hostless 2-arg call writes no memo - the 3-arg call makes one call`() {
+        // ExtendedDelegate declares the 3-arg method but is no X509ExtendedTrustManager (android.md).
+        val verified = listOf(leaf.x509, intermediate.x509, root.x509)
+        val delegate =
+            ExtendedDelegate({ host -> if (host != null) throw CertificateException("CT") else verified }, chain(root))
+        val revokt = builder().open().also { it.start() }
+        val manager = revokt.trustManager(delegate)
+        val presented = chain(leaf, intermediate)
+        manager.checkServerTrusted(presented, "RSA", engine())
+        assertEquals(listOf("two", "three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
+        delegate.calls.clear()
+        val e = assertThrows(CertificateException::class.java) { manager.checkServerTrusted(presented, "RSA", HOST) }
+        assertEquals("CT", e.message)
+        assertEquals(listOf("three:UNKNOWN:leaf.example"), delegate.calls)
+    }
+
+    /** A client engine whose peer host is `Leaf.Example.`, with no handshake session. */
+    private fun engine() =
+        SSLContext
+            .getInstance("TLS")
+            .apply { init(null, null, null) }
+            .createSSLEngine("Leaf.Example.", 443)
 
     @Test
     fun `isSameTrustConfiguration through RevoktTrustManager answers through the platform trust`() {

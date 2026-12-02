@@ -109,6 +109,7 @@ class AcceptanceMemoTest {
      */
     private class ExtensionsTrust(
         val delegate: Delegate = Delegate(),
+        private val requiresExtended: Boolean = true,
     ) : PlatformTrust {
         val validations: MutableList<String?> = Collections.synchronizedList(ArrayList())
         var extended = true
@@ -117,7 +118,7 @@ class AcceptanceMemoTest {
 
         override fun defaultDelegate(): X509TrustManager = delegate
 
-        override fun requiresExtendedDelegate(): Boolean = true
+        override fun requiresExtendedDelegate(): Boolean = requiresExtended
 
         override fun verifiedChain(
             delegate: X509TrustManager,
@@ -354,6 +355,65 @@ class AcceptanceMemoTest {
         assertEquals(listOf<String?>(null, null), trust.validations)
     }
 
+    @Test
+    fun `over a delegate that is not an X509ExtendedTrustManager the socket and engine overloads write nothing`() {
+        // Android's platform trust takes a plain delegate; its 2-arg call binds no host (android.md).
+        val trust = ExtensionsTrust(requiresExtended = false)
+        val revokt = builder(trust).open().also { it.start() }
+        val plain = PlainDelegate()
+        val manager = revokt.trustManager(plain)
+        manager.checkServerTrusted(chain, "RSA", PeerHostSocket(HOST))
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine(HOST, sessionHost = HOST))
+        assertEquals(listOf("two:RSA", "two:RSA"), plain.calls)
+        trust.ctGap()
+        assertEquals(
+            "CT at $HOST",
+            assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", HOST) }.message,
+        )
+        assertEquals(listOf<String?>(HOST), trust.validations)
+    }
+
+    @Test
+    fun `the engine overload keys the memo by its handshake session's peer host, else the engine's`() {
+        val trust = ExtensionsTrust()
+        val manager = started(trust).trustManager
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine("engine.example", sessionHost = "Session.Example."))
+        trust.ctGap()
+        assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", "engine.example") }
+        assertSame(retryList, manager.checkServerTrusted(chain, "RSA", "session.example"))
+        assertEquals(listOf<String?>("engine.example", "session.example", null), trust.validations)
+        // A session whose peer host is null is no host; with no session the engine's own host keys it.
+        trust.validations.clear()
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine("nohost.example", sessionHost = null, session = true))
+        assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", "nohost.example") }
+        assertEquals(listOf<String?>("nohost.example"), trust.validations)
+    }
+
+    @Test
+    fun `one exception instance thrown by both calls propagates unchanged, with no self-suppression`() {
+        val trust = ExtensionsTrust()
+        val manager = started(trust).trustManager
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine(HOST))
+        val cached = CertificateException("cached")
+        trust.answer = { throw cached }
+        assertSame(cached, assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", HOST) })
+        assertEquals(0, cached.suppressed.size)
+        assertEquals(listOf<String?>(HOST, null), trust.validations)
+    }
+
+    @Test
+    fun `an Error from the host' call propagates at once, with no retry`() {
+        val trust = ExtensionsTrust()
+        val manager = started(trust).trustManager
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine(HOST))
+        trust.answer = { host -> if (host != null) throw AssertionError("host' error") else retryList }
+        assertEquals(
+            "host' error",
+            assertFailsWith<AssertionError> { manager.checkServerTrusted(chain, "RSA", HOST) }.message,
+        )
+        assertEquals(listOf<String?>(HOST), trust.validations)
+    }
+
     // --- Lifetime -----------------------------------------------------------------------------------------------------
 
     @Test
@@ -375,10 +435,14 @@ class AcceptanceMemoTest {
     fun `the memo holds ACCEPTANCE_MEMO_ENTRIES entries, the least recently used evicted`() {
         val trust = ExtensionsTrust()
         val manager = builder(trust).open().trustManager
-        for (i in 0..ENTRIES) manager.checkServerTrusted(chain, "RSA", PeerHostEngine("h$i.example"))
+        for (i in 0 until ENTRIES) manager.checkServerTrusted(chain, "RSA", PeerHostEngine("h$i.example"))
+        // A 3-arg call reads h0's entry, so h1 is now the least recently used.
+        manager.checkServerTrusted(chain, "RSA", "h0.example")
+        manager.checkServerTrusted(chain, "RSA", PeerHostEngine("h$ENTRIES.example"))
         trust.ctGap()
-        assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", "h0.example") }
-        assertSame(retryList, manager.checkServerTrusted(chain, "RSA", "h1.example"))
+        assertFailsWith<CertificateException> { manager.checkServerTrusted(chain, "RSA", "h1.example") }
+        assertSame(retryList, manager.checkServerTrusted(chain, "RSA", "h0.example"))
+        assertSame(retryList, manager.checkServerTrusted(chain, "RSA", "h2.example"))
         assertSame(retryList, manager.checkServerTrusted(chain, "RSA", "h$ENTRIES.example"))
     }
 
@@ -446,10 +510,7 @@ class AcceptanceMemoTest {
 private class PeerHostSocket(
     private val peerHost: String?,
 ) : SSLSocket() {
-    override fun getHandshakeSession(): SSLSession =
-        Proxy.newProxyInstance(SSLSession::class.java.classLoader, arrayOf(SSLSession::class.java)) { _, method, _ ->
-            if (method.name == "getPeerHost") peerHost else throw UnsupportedOperationException(method.name)
-        } as SSLSession
+    override fun getHandshakeSession(): SSLSession = sessionAnswering(peerHost)
 
     override fun getSupportedCipherSuites(): Array<String> = emptyArray()
 
@@ -488,12 +549,19 @@ private class PeerHostSocket(
     override fun getEnableSessionCreation(): Boolean = true
 }
 
-/** An `SSLEngine` whose `getPeerHost()` answers [peerHost]; nothing else is used. */
+/**
+ * An `SSLEngine` whose `getPeerHost()` answers [peerHost], with a handshake session answering [sessionHost] when
+ * [session] is true (by default, when [sessionHost] is given) and none otherwise; nothing else is used.
+ */
 @Suppress("TooManyFunctions")
 private class PeerHostEngine(
     private val peerHost: String?,
+    private val sessionHost: String? = null,
+    private val session: Boolean = sessionHost != null,
 ) : SSLEngine() {
     override fun getPeerHost(): String? = peerHost
+
+    override fun getHandshakeSession(): SSLSession? = if (session) sessionAnswering(sessionHost) else null
 
     override fun wrap(
         srcs: Array<out ByteBuffer>?,
@@ -552,4 +620,29 @@ private class PeerHostEngine(
     override fun setEnableSessionCreation(flag: Boolean) = Unit
 
     override fun getEnableSessionCreation(): Boolean = true
+}
+
+/** A handshake session whose `getPeerHost()` answers [peerHost]; nothing else is used. */
+private fun sessionAnswering(peerHost: String?): SSLSession =
+    Proxy.newProxyInstance(SSLSession::class.java.classLoader, arrayOf(SSLSession::class.java)) { _, method, _ ->
+        if (method.name == "getPeerHost") peerHost else throw UnsupportedOperationException(method.name)
+    } as SSLSession
+
+/** A plain delegate, not an `X509ExtendedTrustManager`: accepts every chain, recording each 2-arg call's authType. */
+private class PlainDelegate : X509TrustManager {
+    val calls: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ) {
+        calls += "two:$authType"
+    }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+    ): Unit = throw CertificateException("no client certificates")
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf(TestPki.ca)
 }

@@ -45,9 +45,10 @@ import kotlin.concurrent.withLock
  *    delegate that is not an `X509ExtendedTrustManager` take its 2-arg call). A throw propagates unchanged, and nothing
  *    else runs, so a chain the platform rejected is never accepted. In `CREATED`, after `close()` and under
  *    `Enforcement.OFF` the call returns here (`unevaluated[NOT_STARTED]`, `[CLOSED]`, `[OFF]`), so a client that
- *    outlives `close()` keeps working on the platform verdict alone. Once it returned, the Socket and SSLEngine
- *    overloads record (chain hash, host') in this instance's acceptance memo, before any lifecycle or `Enforcement`
- *    check: the only source of the 3-arg overload's null-host retry.
+ *    outlives `close()` keeps working on the platform verdict alone. Once the delegate's own Socket or SSLEngine
+ *    overload returned (an `X509ExtendedTrustManager`'s, never the hostless 2-arg call), they record (chain hash,
+ *    host') in this instance's acceptance memo, before any lifecycle or `Enforcement` check: the only source of the
+ *    3-arg overload's null-host retry.
  * 0. **Readiness**, on the waiting overloads only (the `Socket` and the 3-arg host overloads, §5.1 overload table),
  *    after step 1: under `needsData` (a required dataset, and `NO_DATA` or `NO_ISSUER` rejecting, from the policy pair
  *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `awaitData`
@@ -105,7 +106,8 @@ public class RevoktTrustManager internal constructor(
 
     /**
      * This instance's acceptance memo (spec §5.1 flow step 1): written by its Socket and SSLEngine overloads right after
-     * their flow step 1 returned, in every lifecycle state and under every `Enforcement`, and read only by its 3-arg
+     * the delegate's own overload of that shape returned (never after its hostless 2-arg call, `android.md`), in every
+     * lifecycle state and under every `Enforcement`, and read only by its 3-arg
      * overload, to decide whether the extension call may be retried without a host. Never shared with another trust
      * manager, and never written by the 3-arg overload or by `Revokt.evaluate`.
      */
@@ -131,9 +133,17 @@ public class RevoktTrustManager internal constructor(
         socket: Socket?,
     ) {
         val e = extended
-        if (e != null) e.checkServerTrusted(chain, authType, socket) else delegate.checkServerTrusted(chain, authType)
-        val host = peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost }
-        acceptances.accepted(chain, owner.handshakes.hostPrime(host))
+        val host: String?
+        if (e != null) {
+            e.checkServerTrusted(chain, authType, socket)
+            host = peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost }
+            // The delegate's own Socket overload accepted this chain at this host (android.md): the memo's only writer.
+            acceptances.accepted(chain, owner.handshakes.hostPrime(host))
+        } else {
+            // The 2-arg call binds no host, so it records no acceptance at one.
+            delegate.checkServerTrusted(chain, authType)
+            host = peerHost { (socket as? SSLSocket)?.handshakeSession?.peerHost }
+        }
         afterPlatform(chain, host, waits = true, platform = stepFour(owner.config, delegate, chain))
     }
 
@@ -143,9 +153,18 @@ public class RevoktTrustManager internal constructor(
         engine: SSLEngine?,
     ) {
         val e = extended
-        if (e != null) e.checkServerTrusted(chain, authType, engine) else delegate.checkServerTrusted(chain, authType)
         val host = peerHost { engine?.peerHost }
-        acceptances.accepted(chain, owner.handshakes.hostPrime(host))
+        if (e != null) {
+            e.checkServerTrusted(chain, authType, engine)
+            // Keyed by the host the platform validated at: the handshake session's peer host, as AOSP's
+            // RootTrustManager and Conscrypt read it, else the engine's when there is no session.
+            val session = peerHost { engine?.handshakeSession }
+            val accepted = if (session != null) peerHost { session.peerHost } else host
+            acceptances.accepted(chain, owner.handshakes.hostPrime(accepted))
+        } else {
+            // The 2-arg call binds no host, so it records no acceptance at one.
+            delegate.checkServerTrusted(chain, authType)
+        }
         afterPlatform(chain, host, waits = false, platform = stepFour(owner.config, delegate, chain))
     }
 
@@ -403,10 +422,11 @@ public class RevoktTrustManager internal constructor(
     }
 
     /**
-     * The peer host an overload's [read] returns; null where it throws (a consumer socket or engine, or an `SSLSocket`
-     * that has no handshake session): no host, so a host exemption does not match. A fatal error propagates.
+     * The peer host (or the handshake session) an overload's [read] returns; null where it throws (a consumer socket or
+     * engine, or an `SSLSocket` that has no handshake session): no host, so a host exemption does not match and no memo
+     * entry is written at one. A fatal error propagates.
      */
-    private inline fun peerHost(read: () -> String?): String? =
+    private inline fun <T : Any> peerHost(read: () -> T?): T? =
         try {
             read()
         } catch (
@@ -496,7 +516,8 @@ private fun verifiedChain(
                 // The retry's refusal: the first throw, which names the host' failure, is the one reported.
                 @Suppress("TooGenericExceptionCaught") second: Exception,
             ) {
-                first.addSuppressed(second)
+                // The same instance thrown twice (a cached exception) cannot suppress itself.
+                if (second !== first) first.addSuppressed(second)
                 throw first
             }
         retried ?: throw first
