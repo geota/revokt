@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowLog
 import org.junit.Rule as JUnitRule
 
 /**
@@ -46,5 +47,6 @@ class RevoktLifecycleAbsentTest {
         assertNull("nothing registered", RevoktAndroid.registerObserver { error("asked for an instance: ${++asked}") })
         assertTrue("no registration posted to the main looper", shadowOf(Looper.getMainLooper()).isIdle)
         assertEquals(0, asked)
+        assertEquals("nothing logged", emptyList<Any>(), ShadowLog.getLogsForTag("revokt"))
     }
 }

@@ -76,9 +76,18 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
 - On the process's `onStart` it takes the instance from the provider, starts a `CREATED` one under the worker's rule
   (§3), and calls `syncIfDue()` without waiting for it (§5.1 "The due-time gate"), so a foreground within
   `POLL_INTERVAL` − 1 h of a successful sync fetches nothing, and a later one queues behind the start task and honours
-  `backoffUntilMillis` (`RevoktLifecycleObserverTest`).
-- A provider or `start()` that throws is logged at `WARN` and the sync skipped; without AndroidX Lifecycle on the
-  classpath nothing is registered and nothing throws (`RevoktLifecycleObserverTest`).
+  `backoffUntilMillis` (`RevoktLifecycleObserverTest`). Its `start()` racing the app's own during the sole-seed decode
+  waits on `STARTING` and ends as the app's did, with one decode (§5.1 "Lifecycle"; `RevoktLifecycleObserverTest`).
+- `onStart` hands that work to one daemon thread per process, `revokt-observer`, created at the first `onStart`, and
+  returns at once: the provider, `start()` and `syncIfDue()` never run on the main thread, and a foreground while the
+  thread is busy queues behind the work before it (`RevoktLifecycleObserverTest`).
+- A provider, `start()` or `syncIfDue()` that throws, a `CLOSED` instance's included, is logged at `WARN` through
+  `RevoktAndroid.logger()` and that foreground skipped; the observer stays registered, and the next `onStart` asks the
+  provider again (`RevoktLifecycleObserverTest`). Without AndroidX Lifecycle on the classpath nothing is registered,
+  nothing is logged and nothing throws (`RevoktLifecycleAbsentTest`, run without Lifecycle's jars).
+- `RevoktAndroid.observeLifecycle(provider)` returns `Unit`. It registers at once on the main thread and otherwise
+  posts the registration to the main looper, since `LifecycleRegistry.addObserver` refuses other threads; each call
+  adds an observer, so an app calls it once, in `Application.onCreate` (`RevoktLifecycleObserverTest`).
 
 **Storage.** `AndroidStorage.deviceProtected(context, name)` is `noBackup` over
 `context.createDeviceProtectedStorageContext()`, with the same `STRICT` ownership and `REBUILD` (`AndroidStorageTest`).
