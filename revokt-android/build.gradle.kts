@@ -68,6 +68,33 @@ abstract class OkHttp5Jar : CommandLineArgumentProvider {
 tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(objects.newInstance<OkHttp5Jar>().apply { jar.from(okhttp5Cleaner) })
     systemProperty("revokt.okhttp5Version", libs.versions.okhttp5.get())
+    // RevoktLifecycleObserverTest (#382) syncs from data/seed's committed test-signed fixture, and its STARTING racer
+    // decodes a seed built from it with the engine's SeedJob, as revokt-jsse's TestSeed does. The trees are inputs;
+    // their paths reach the tests without entering the cache key.
+    jvmArgumentProviders.add(
+        TestSeedFixture(rootProject.file("data/seed/src/test/resources/fixture"), rootProject.file("corpus/clubcard")),
+    )
+}
+
+class TestSeedFixture(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val fixture: File,
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val corpus: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> =
+        listOf("-Drevokt.seedFixture=${fixture.absolutePath}", "-Drevokt.clubcardCorpus=${corpus.absolutePath}")
+}
+
+// The test seed is built by the engine's internal SeedJob: the unit tests are friends of revokt-engine's classes as they
+// sit on the test compile classpath, as revokt-jsse's tests are.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name.endsWith("UnitTestKotlin") }.configureEach {
+    friendPaths.from(
+        configurations.named("debugUnitTestCompileClasspath").map { c ->
+            c.incoming
+                .artifactView {
+                    componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
+                }.files
+        },
+    )
 }
 
 // The default `http` with revokt-okhttp on the class path (spec §4 `http`, AndroidHttpDefaultTest): the debug unit tests
@@ -100,4 +127,18 @@ val testDebugUnitTestOkHttp =
         mustRunAfter(unitTest)
     }
 
-tasks.named("check") { dependsOn(testDebugUnitTestOkHttp) }
+// Spec §3's Class.forName guard (RevoktLifecycleAbsentTest, #382): the debug unit tests again without AndroidX
+// Lifecycle's jars, so observeLifecycle meets an app that lacks it. The test reads which leg it is on.
+val testDebugUnitTestNoLifecycle =
+    tasks.register<Test>("testDebugUnitTestNoLifecycle") {
+        description = "RevoktLifecycleAbsentTest without AndroidX Lifecycle on the class path (spec §3, §5.2)."
+        group = "verification"
+        val unitTest = tasks.named<Test>("testDebugUnitTest")
+        testClassesDirs = files(unitTest.map { it.testClassesDirs })
+        classpath = files(unitTest.map { it.classpath }).filter { "lifecycle-" !in it.name && "lifecycle-" !in it.path }
+        filter { includeTestsMatching("dev.revokt.android.RevoktLifecycleAbsentTest") }
+        systemProperty("revokt.noLifecycle", "true")
+        mustRunAfter(unitTest)
+    }
+
+tasks.named("check") { dependsOn(testDebugUnitTestOkHttp, testDebugUnitTestNoLifecycle) }

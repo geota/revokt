@@ -6,6 +6,7 @@ package dev.revokt.android
 import android.util.Log
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
+import dev.revokt.jsse.Revokt
 
 /** revokt-android's entry points beside the builder members (spec §3 module table). */
 public object RevoktAndroid {
@@ -34,7 +35,45 @@ public object RevoktAndroid {
      */
     @JvmStatic
     public fun logger(): RevoktLogger = logger
+
+    /**
+     * Syncs on each process foreground, for apps without WorkManager (spec §3, docs/spec/android.md "The lifecycle
+     * observer"): registers an observer with AndroidX Lifecycle's `ProcessLifecycleOwner` whose `onStart` takes the
+     * instance from [provider], starts a `CREATED` one and runs the gated sync, which fetches nothing within
+     * `POLL_INTERVAL` − 1 h of the last successful sync. That work runs on one daemon thread, `revokt-observer`, never on
+     * the main thread, and `onStart` returns at once. A provider or `start()` that throws, or a closed instance, is
+     * logged at `WARN` through [logger] and that foreground skipped.
+     *
+     * Call it once, in `Application.onCreate`: each call adds an observer. Off the main thread the registration is
+     * posted to the main looper. Without AndroidX Lifecycle (`androidx.lifecycle:lifecycle-process`) on the class path
+     * it registers nothing and returns.
+     */
+    @JvmStatic
+    public fun observeLifecycle(provider: Revokt.Provider) {
+        registerObserver(provider)
+    }
+
+    /**
+     * [observeLifecycle]'s work: the observer it registered, or null without AndroidX Lifecycle. Typed [Any] so that
+     * this class names no type that extends a Lifecycle one.
+     */
+    internal fun registerObserver(provider: Revokt.Provider): Any? =
+        if (lifecyclePresent()) LifecycleHook.register(provider) else null
 }
+
+/** The class `observeLifecycle` needs, looked up without initialising it (spec §3: AndroidX Lifecycle is compileOnly). */
+private const val PROCESS_LIFECYCLE_OWNER = "androidx.lifecycle.ProcessLifecycleOwner"
+
+/** Whether AndroidX Lifecycle's `ProcessLifecycleOwner` resolves, the `Class.forName` guard of spec §3. */
+private fun lifecyclePresent(): Boolean =
+    try {
+        Class.forName(PROCESS_LIFECYCLE_OWNER, false, RevoktAndroid::class.java.classLoader)
+        true
+    } catch (_: ClassNotFoundException) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
 
 private fun LogLevel.priority(): Int =
     when (this) {
