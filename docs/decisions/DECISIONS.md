@@ -1176,7 +1176,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
   beneath it.
 - 2026-12-01 (lead, #382; for the maintainer to confirm): **the lifecycle observer runs its work on one
-  `revokt-observer` daemon thread per process (B73).** `ProcessLifecycleOwner` calls `onStart` on the main thread,
+  `revokt-observer` daemon thread per process (B78).** `ProcessLifecycleOwner` calls `onStart` on the main thread,
   while §5.1 has `start()` run off it (it reads the disk, and the sole-seed decode runs on its calling thread) and §3's
   worker runs `Provider.revokt()` off it; android.md named no thread for the observer. Its `onStart` hands the provider,
   `start()` and `syncIfDue()` to a single-thread executor created at the first `onStart` and returns at once, so a
@@ -1186,24 +1186,24 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   scheduling to its packager; AndroidX itself splits the same way, lifecycle callbacks on the main thread and
   WorkManager's workers on a background executor.
 - 2026-12-01 (lead, #382; for the maintainer to confirm): **a `CLOSED` instance makes the observer skip that foreground
-  (B74).** The worker answers a `CLOSED` instance with `Result.failure()` and cancels its work (§3); android.md said
+  (B79).** The worker answers a `CLOSED` instance with `Result.failure()` and cancels its work (§3); android.md said
   nothing for the observer, whose `syncIfDue()` throws `IllegalStateException` at once there. It is logged at `WARN` and
   that foreground skipped, as a provider or `start()` that throws is, and the observer stays registered: there is no
   removal API for `observeLifecycle`, and the provider may return a fresh instance at the next foreground
   (`android.md`, `RevoktLifecycleObserverTest`). Declined: removing the observer, which would end the foreground syncs
-  of an app whose provider replaces a closed instance. Neither reference has a counterpart (B73).
-- 2026-12-01 (lead, #382; for the maintainer to confirm): **the observer logs through `RevoktAndroid.logger()` (B75).**
+  of an app whose provider replaces a closed instance. Neither reference has a counterpart (B78).
+- 2026-12-01 (lead, #382; for the maintainer to confirm): **the observer logs through `RevoktAndroid.logger()` (B80).**
   android.md's `WARN` named no logger. A provider that throws leaves no instance, so its line can only go to the
   Android default; a `start()` throw goes there too, since `Revokt` does not expose its configured logger and an
   accessor would widen revokt-jsse for one line (`android.md`, `RevoktLifecycleObserverTest`). The worker (#383) meets
   the same choice. Declined: a `@RevoktInternalApi` logger accessor on `Revokt`. Firefox logs through its own console
   per module; upki through the `log` crate's global logger, which the packager sets.
 - 2026-12-01 (lead, #382; for the maintainer to confirm): **`observeLifecycle` registers on the main thread and adds
-  one observer per call (B76).** `LifecycleRegistry.addObserver` throws `IllegalStateException` off the main thread,
+  one observer per call (B81).** `LifecycleRegistry.addObserver` throws `IllegalStateException` off the main thread,
   and android.md said nothing of the calling thread or of a second call. It registers at once on the main thread and
   otherwise posts the registration to the main looper; it returns `Unit`; each call adds an observer, two meaning two
   `syncIfDue()` calls per foreground that join one sync, and its KDoc says to call it once, in `Application.onCreate`;
   without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
   `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
-  interface's lambdas cannot be compared for. Neither reference has a counterpart (B73).
+  interface's lambdas cannot be compared for. Neither reference has a counterpart (B78).
 
