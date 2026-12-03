@@ -1283,3 +1283,26 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
   `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
   interface's lambdas cannot be compared for. Neither reference has a counterpart (B83).
+- 2026-12-02 (lead, #383; for the maintainer to confirm): **the WorkManager worker's open readings (B88).** §3's
+  `revokt-android-work` row fixes the request, the outcome mapping and the cancelling cases; the builder took these
+  readings where it is silent (`android.md` "The WorkManager worker", `RevoktSyncWorkerTest`):
+  - **Logging.** Every line goes to `RevoktAndroid.logger()`, B85's choice for the observer, since the worker has no
+    instance when the provider throws or none is registered. A missing provider and a `CLOSED` instance are logged at
+    `ERROR`, as §3's other cancelling cases (`SEED_CHANNEL_MISMATCH`, a `validate()` `ERROR`) are: each stops the sync
+    for good until the app installs again.
+  - **Telling the cancelling `start()` throws apart.** `start()` throws `IllegalStateException` in every case. A seed
+    for another channel is recognised by the runtime's message, which starts with the code (`SEED_CHANNEL_MISMATCH:`);
+    a `validate()` `ERROR` by calling `validate(state.enforcement)` again after the throw. Declined: a typed exception or
+    a code on `RevoktState`, which widen revokt-jsse for one caller.
+  - **The request.** The name's input data key is `dev.revokt.sync.name`, persisted by WorkManager as the work name is;
+    the exponential backoff starts at WorkManager's default delay, 30 s, as §3 names no delay: a retry after `FAILED`
+    meets the instance's own failure backoff (§7.1) and ends `SKIPPED`, a success, so the short start costs no fetch.
+  - **One observer per name.** A second `install` under a name replaces the observer the first registered, so
+    reinstalling with a new provider never leaves an observer over the old one, and `uninstall` removes it; both run
+    on the main thread, or are posted to the main looper in order, since `LifecycleRegistry.removeObserver` refuses
+    other threads as `addObserver` does (B86). revokt-android exposes the register and remove hooks as
+    `@RevoktInternalApi` on `RevoktAndroid`, outside the API dump.
+  - **Stop semantics.** `onStopped` and an interrupt end the wait on the sync's future at once (WorkManager ignores the
+    result; the run returns `Result.retry()`), and the interrupt is kept.
+  WorkManager 2.12.0 (2026-09-23) is the newest stable at least two weeks old (B38). Neither reference has a periodic
+  worker: upki leaves scheduling to its packager, and Firefox polls on one timer plus Push (B44).

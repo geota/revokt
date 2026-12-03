@@ -97,6 +97,18 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
   posts the registration to the main looper, since `LifecycleRegistry.addObserver` refuses other threads; each call
   adds an observer, so an app calls it once, in `Application.onCreate` (`RevoktLifecycleObserverTest`).
 
+**The WorkManager worker** (§3 `revokt-android-work`). `RevoktSyncWorker` logs through `RevoktAndroid.logger()`, as
+the observer does; a worker with no provider registered under its name and a `CLOSED` instance are logged at `ERROR`,
+as the other runs that cancel the unique work are (`RevoktSyncWorkerTest`).
+- The name travels in the input data under the key `dev.revokt.sync.name`, fixed from 0.3 with the work name, and the
+  request's exponential backoff starts at WorkManager's default delay, 30 s (`RevoktSyncWorkerTest`).
+- `RevoktWork.install` registers at most one observer per name: a second `install` under a name removes the observer
+  the first registered and registers one over the new provider, and `uninstall` removes it, each on the main thread or
+  posted to the main looper behind the registration, as `observeLifecycle` registers (`RevoktSyncWorkerTest`,
+  `RevoktLifecycleObserverTest`).
+- On `onStopped` or an interrupt the worker returns at once, keeping its thread's interrupt, and the sync it joined
+  completes on the loader (`RevoktSyncWorkerTest`).
+
 **Storage.** `AndroidStorage.deviceProtected(context, name)` is `noBackup` over
 `context.createDeviceProtectedStorageContext()`, with the same `STRICT` ownership and `REBUILD` (`AndroidStorageTest`).
 Both factories throw `IllegalArgumentException` for a `name` that is not one non-empty path segment (empty, holding a
