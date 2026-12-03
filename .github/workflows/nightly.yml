@@ -244,8 +244,9 @@ jobs:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
           # ci.yml's ci-extras list without JetBrains (no Kotlin/Native compile here); dl.google.com serves the
-          # emulator and the images; the runner's three Ubuntu archive mirrors (its apt-mirrors.txt) serve the
-          # emulator's system libraries. The emulator's own traffic is blocked: no test reaches out.
+          # emulator and the images. The Ubuntu archive serves the emulator's system libraries: the runner's
+          # apt-mirrors.txt lists its cloud region's mirror first (us-west-2.ec2 or azure, over http, hence the
+          # wildcard), then archive and security over https. The emulator's own traffic is blocked: no test reaches out.
           egress-policy: block
           allowed-endpoints: >
             github.com:443
@@ -264,7 +265,7 @@ jobs:
             repo1.maven.org:443
             dl.google.com:443
             maven.google.com:443
-            azure.archive.ubuntu.com:80
+            *.archive.ubuntu.com:80
             archive.ubuntu.com:443
             security.ubuntu.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,21 +307,31 @@ jobs:
             "hw.lcd.width=1080" "hw.lcd.height=1920" "hw.lcd.density=420" > "$avd/revokt.avd/config.ini"
           echo "api=$api" >> "$GITHUB_OUTPUT"
       # The emulator bundles its Qt and graphics libraries but links the system's PulseAudio client (qemu loads it even
-      # with -no-audio) and some X11, DRM and NSS libraries, which the runner image lacks in part (libpulse0). apt reads
-      # only Ubuntu's own sources, whose signed index pins every package's hash; the other repositories on the image
-      # are not read. ldd then fails the job on any library still missing.
+      # with -no-audio) and some X11, DRM and NSS libraries, which the runner image lacks in part (libpulse0). ldd
+      # lists what is missing; only then does apt run, reading only Ubuntu's own sources, whose signed index pins every
+      # package's hash (the image's other repositories are not read), with short timeouts so a blocked mirror fails
+      # the step instead of hanging it. ldd then fails the job on any library still missing.
       - name: install the emulator's system libraries
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          src=(-o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=-)
-          sudo DEBIAN_FRONTEND=noninteractive apt-get "${src[@]}" update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get "${src[@]}" install -y -q --no-install-recommends \
-            libpulse0 libx11-6 libxext6 libxi6 libxcb1 libxkbfile1 libdrm2 libgbm1 libnss3 libdbus-1-3 libpng16-16t64
           emu="$ANDROID_HOME/emulator"
-          missing=$(LD_LIBRARY_PATH="$emu/lib64:$emu/lib64/qt/lib" ldd "$emu/qemu/linux-x86_64/qemu-system-x86_64" "$emu/emulator" \
-            | grep 'not found' | sort -u || true)
-          if [ -n "$missing" ]; then
-            echo "::error::the emulator still lacks system libraries: $(echo "$missing" | tr -s ' \t\n' ' ')"
+          missing() {
+            LD_LIBRARY_PATH="$emu/lib64:$emu/lib64/qt/lib" ldd "$emu/qemu/linux-x86_64/qemu-system-x86_64" "$emu/emulator" \
+              | grep 'not found' | tr -s ' \t' ' ' | sort -u || true
+          }
+          before=$(missing)
+          if [ -z "$before" ]; then echo "the runner image has every library the emulator links"; exit 0; fi
+          echo "missing before apt:"; echo "$before"
+          echo "the runner's apt mirrors (/etc/apt/apt-mirrors.txt):"; cat /etc/apt/apt-mirrors.txt || true
+          apt=(-o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=-
+            -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y -q --no-install-recommends \
+            libpulse0 libx11-6 libxext6 libxi6 libxcb1 libxkbfile1 libdrm2 libgbm1 libnss3 libdbus-1-3 libpng16-16t64
+          after=$(missing)
+          if [ -n "$after" ]; then
+            echo "::error::the emulator still lacks system libraries: $(echo "$after" | tr '\n' ' ')"
             exit 1
           fi
       # KVM on hosted Linux runners: the kvm device is root-only until a udev rule opens it.
