@@ -50,6 +50,7 @@ public object RevoktAndroid {
      * it registers nothing and returns.
      */
     @JvmStatic
+    @OptIn(RevoktInternalApi::class)
     public fun observeLifecycle(provider: Revokt.Provider) {
         registerObserver(provider)
     }

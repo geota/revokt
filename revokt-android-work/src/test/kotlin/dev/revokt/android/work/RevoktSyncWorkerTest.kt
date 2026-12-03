@@ -12,6 +12,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.BackoffPolicy
 import androidx.work.Configuration
+import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
@@ -21,6 +22,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.impl.WorkManagerImpl
+import androidx.work.impl.model.WorkSpec
+import androidx.work.impl.model.WorkSpecDao
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -221,13 +224,23 @@ class RevoktSyncWorkerTest {
             assertEquals(6 * hour, info.periodicityInfo?.repeatIntervalMillis)
             assertEquals(hour, info.periodicityInfo?.flexIntervalMillis)
             assertEquals(NetworkType.CONNECTED, info.constraints.requiredNetworkType)
-            val spec = checkNotNull(WorkManagerImpl.getInstance(context).workDatabase.workSpecDao().getWorkSpec(info.id.toString()))
+            val spec = checkNotNull(workSpec(info.id.toString()))
             assertEquals(RevoktSyncWorker::class.java.name, spec.workerClassName)
             assertEquals(name, spec.input.getString(RevoktWork.KEY_NAME))
             assertEquals(BackoffPolicy.EXPONENTIAL, spec.backoffPolicy)
             assertEquals(WorkRequest.DEFAULT_BACKOFF_DELAY_MILLIS, spec.backoffDelayDuration)
         }
         assertTrue(workInfos("a").single().id != workInfos("b").single().id)
+    }
+
+    /**
+     * The stored request WorkManager runs, which WorkInfo does not show in full (the backoff): read through WorkManager's
+     * own DAO, reflectively, since its database type extends Room's, which is not on the test compile class path.
+     */
+    private fun workSpec(id: String): WorkSpec? {
+        val database = WorkManagerImpl::class.java.getMethod("getWorkDatabase").invoke(WorkManagerImpl.getInstance(context))
+        val dao = database.javaClass.getMethod("workSpecDao").invoke(database) as WorkSpecDao
+        return dao.getWorkSpec(id)
     }
 
     @Test
@@ -269,10 +282,12 @@ class RevoktSyncWorkerTest {
 
     @Test
     fun `a run with no registered provider fails and cancels its own unique work, logged at ERROR`() {
-        // Work a previous process enqueued, whose provider this process never installed.
+        // Work a previous process enqueued, whose provider this process never installed. CONNECTED, as install's, keeps
+        // WorkManager's test scheduler from running it at once.
         val request =
             PeriodicWorkRequest
                 .Builder(RevoktSyncWorker::class.java, 6, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInputData(Data.Builder().putString(RevoktWork.KEY_NAME, "orphan").build())
                 .build()
         WorkManager
@@ -285,7 +300,7 @@ class RevoktSyncWorkerTest {
         assertEquals(failure, run("orphan"))
         assertEquals(WorkInfo.State.CANCELLED, state("orphan"))
         assertEquals("only its own work", WorkInfo.State.ENQUEUED, state("other"))
-        assertEquals(1, lines(Log.ERROR).size)
+        assertEquals(lines(Log.ERROR).toString(), 1, lines(Log.ERROR).size)
         assertTrue(lines(Log.ERROR)[0], lines(Log.ERROR)[0].contains("RevoktWork.install"))
     }
 
@@ -392,7 +407,7 @@ class RevoktSyncWorkerTest {
         val revokt = created()
         install(name, { revokt })
         revokt.start()
-        assertEquals(SyncOutcome.INSTALLED, revokt.gated()?.outcome)
+        assertEquals(SyncOutcome.INSTALLED, eventually { revokt.state.value.lastSync }.outcome)
         clock.millis += 6 * hour
         feed.entered = CountDownLatch(1)
         feed.hold = hold
