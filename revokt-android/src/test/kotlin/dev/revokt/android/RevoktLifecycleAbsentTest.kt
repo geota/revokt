@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.android
 
 import android.os.Looper
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.revokt.RevoktInternalApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows

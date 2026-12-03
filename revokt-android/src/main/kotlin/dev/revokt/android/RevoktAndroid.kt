@@ -5,6 +5,7 @@ package dev.revokt.android
 
 import android.util.Log
 import dev.revokt.LogLevel
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.jsse.Revokt
 
@@ -55,10 +56,23 @@ public object RevoktAndroid {
 
     /**
      * [observeLifecycle]'s work: the observer it registered, or null without AndroidX Lifecycle. Typed [Any] so that
-     * this class names no type that extends a Lifecycle one.
+     * this class names no type that extends a Lifecycle one. revokt-android-work's `RevoktWork.install` registers its
+     * observer through it, and `RevoktWork.uninstall` removes that one through [unregisterObserver] (spec §3).
      */
-    internal fun registerObserver(provider: Revokt.Provider): Any? =
+    @RevoktInternalApi
+    @JvmStatic
+    public fun registerObserver(provider: Revokt.Provider): Any? =
         if (lifecyclePresent()) LifecycleHook.register(provider) else null
+
+    /**
+     * Removes [observer], one that [registerObserver] returned, from `ProcessLifecycleOwner`: at once on the main
+     * thread, else posted to the main looper, behind a registration posted before it.
+     */
+    @RevoktInternalApi
+    @JvmStatic
+    public fun unregisterObserver(observer: Any) {
+        LifecycleHook.unregister(observer)
+    }
 }
 
 /** The class `observeLifecycle` needs, looked up without initialising it (spec §3: AndroidX Lifecycle is compileOnly). */

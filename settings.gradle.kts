@@ -47,6 +47,7 @@ project(":revokt-seed").projectDir = file("data/seed")
 // The Android modules (CONTRIBUTING §6, #378): only under -Prevokt.ci, so `./gradlew check` needs no Android SDK.
 if (providers.gradleProperty("revokt.ci").isPresent) {
     include(":revokt-android")
+    include(":revokt-android-work")
 }
 
 // CI-only: the upki-backed engine needs JDK 22 and the native shim (native/). Never part of `./gradlew check`.
