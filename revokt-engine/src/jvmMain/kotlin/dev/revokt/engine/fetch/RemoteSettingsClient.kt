@@ -13,7 +13,6 @@ import dev.revokt.HttpFetcher
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
-import dev.revokt.RevoktTestingApi
 import dev.revokt.SyncFailure
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
@@ -104,7 +103,6 @@ internal class SignatureEntry(
  * URLs join a base and a path with exactly one `/` ([joinUrl]), for [MozillaRemoteSettings.baseUrl] and for the
  * attachment base ([attachmentBase]) with `attachment.location` alike (#177).
  */
-@OptIn(RevoktTestingApi::class) // FetchRequest has no constructor but its Builder.
 internal class RemoteSettingsClient(
     val source: MozillaRemoteSettings,
     private val dataset: Dataset,

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The test kit (spec §3 module table, §11 0.3): SymVerifier, the reference walker and the §9.1 chain generator,
-// moved from revokt-engine's test source set (#391); the recorded fixtures follow, and FakeRevokt with the output-type
-// test factories (#392). Built from revokt's public API only (spec §3), so it carries its own DER reader and writer.
+// The test kit (spec §3 module table, §11 0.3): SymVerifier, the reference walker, the §9.1 chain generator and the
+// recorded fixtures (#391); FakeRevokt and the output-type test factories (#392, spec testing.md). Built from revokt's
+// public API, plus the §3.2 seam, one runtime hook and the output types' builders, all @RevoktInternalApi (testing.md),
+// so it carries its own DER reader and writer.
 plugins {
     id("revokt.jvm-library")
 }
@@ -11,6 +12,8 @@ plugins {
 dependencies {
     // SignatureVerifier and VerifyResult cross the kit's signatures (spec §3 "Dependency scopes").
     api(project(":revokt-engine"))
+    // FakeRevokt.builder() returns a Revokt.Builder, and setRevoked takes a Revokt (spec §3, testing.md).
+    api(project(":revokt-jsse"))
 
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(platform(libs.junit.bom))

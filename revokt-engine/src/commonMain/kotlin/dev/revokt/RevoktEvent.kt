@@ -76,7 +76,8 @@ public class RevoktEvent private constructor(
         fields().joinToString(prefix = "RevoktEvent(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds a [RevoktEvent] for the runtime and tests; the arrays are copied in. */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var sequence: Long? = null
             private set
         internal var atMillis: Long? = null
@@ -96,24 +97,24 @@ public class RevoktEvent private constructor(
         internal var enforcement: Enforcement? = null
             private set
 
-        fun sequence(sequence: Long): Builder = apply { this.sequence = sequence }
+        public fun sequence(sequence: Long): Builder = apply { this.sequence = sequence }
 
-        fun atMillis(atMillis: Long): Builder = apply { this.atMillis = atMillis }
+        public fun atMillis(atMillis: Long): Builder = apply { this.atMillis = atMillis }
 
-        fun policyEpoch(epoch: Long): Builder = apply { policyEpoch = epoch }
+        public fun policyEpoch(epoch: Long): Builder = apply { policyEpoch = epoch }
 
-        fun host(host: String?): Builder = apply { this.host = host }
+        public fun host(host: String?): Builder = apply { this.host = host }
 
-        fun chainSha256(sha256: ByteArray): Builder = apply { chainSha256 = sha256.toByteString() }
+        public fun chainSha256(sha256: ByteArray): Builder = apply { chainSha256 = sha256.toByteString() }
 
-        fun leafSerial(serial: ByteArray?): Builder = apply { leafSerial = serial?.toByteString() }
+        public fun leafSerial(serial: ByteArray?): Builder = apply { leafSerial = serial?.toByteString() }
 
-        fun verdict(verdict: Verdict): Builder = apply { this.verdict = verdict }
+        public fun verdict(verdict: Verdict): Builder = apply { this.verdict = verdict }
 
-        fun shadowVerdict(verdict: Verdict?): Builder = apply { shadowVerdict = verdict }
+        public fun shadowVerdict(verdict: Verdict?): Builder = apply { shadowVerdict = verdict }
 
-        fun enforcement(enforcement: Enforcement): Builder = apply { this.enforcement = enforcement }
+        public fun enforcement(enforcement: Enforcement): Builder = apply { this.enforcement = enforcement }
 
-        fun build(): RevoktEvent = RevoktEvent(this)
+        public fun build(): RevoktEvent = RevoktEvent(this)
     }
 }

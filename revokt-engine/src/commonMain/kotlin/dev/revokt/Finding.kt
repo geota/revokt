@@ -85,7 +85,8 @@ public sealed class Finding {
             fields().joinToString(prefix = "Path(", postfix = ")") { (name, value) -> "$name=${shown(value)}" }
 
         /** Builds a [Finding.Path] for tests and fakes; [build] checks the invariants the constructor does. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var status: PathStatus? = null
                 private set
             internal var source: ChainSource? = null
@@ -146,7 +147,8 @@ public sealed class Finding {
             "Crlite(result=$result, issuerSpkiSha256=${issuerSpki?.hex()}, coverageEndMillis=$coverageEndMillis)"
 
         /** Builds a [Finding.Crlite] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var result: CrliteQueryResult? = null
                 private set
             internal var issuerSpkiSha256: ByteString? = null
@@ -246,7 +248,8 @@ public sealed class Finding {
 
         /** Builds a [Finding.DataState] for tests and fakes. */
         @Suppress("TooManyFunctions") // One setter per spec §4 field, plus build().
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var dataset: Dataset? = null
                 private set
             internal var generationId: String? = null
@@ -324,7 +327,8 @@ public sealed class Finding {
             "UnsupportedAlgorithm(oid=$oid, where=$where, outcomeDepended=$outcomeDepended)"
 
         /** Builds a [Finding.UnsupportedAlgorithm] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var oid: String? = null
                 private set
             internal var where: Layer? = null
@@ -365,7 +369,8 @@ public sealed class Finding {
         override fun toString(): String = "VerifierError(oid=$oid, message=$message)"
 
         /** Builds a [Finding.VerifierError] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var oid: String? = null
                 private set
             internal var message: String? = null
@@ -410,7 +415,8 @@ public sealed class Finding {
         override fun toString(): String = "FallbackNotUsed(reason=$reason)"
 
         /** Builds a [Finding.FallbackNotUsed] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var reason: FallbackReason? = null
                 private set
 
@@ -444,7 +450,8 @@ public sealed class Finding {
         override fun toString(): String = "AlgorithmIdMismatch(certIndex=$certIndex)"
 
         /** Builds a [Finding.AlgorithmIdMismatch] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var certIndex: Int? = null
                 private set
 
@@ -489,7 +496,8 @@ public sealed class Finding {
         override fun toString(): String = "EngineError(message=$message, producer=$producer, engineName=$engineName)"
 
         /** Builds a [Finding.EngineError] for tests and fakes; [build] checks the invariant the constructor does. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var message: String? = null
                 private set
             internal var producer: EngineErrorProducer? = null
@@ -523,7 +531,8 @@ public sealed class Finding {
         override fun toString(): String = "Exempted(rule=$rule)"
 
         /** Builds a [Finding.Exempted] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var rule: Rule? = null
                 private set
 

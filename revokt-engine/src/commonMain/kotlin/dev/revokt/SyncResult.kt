@@ -84,7 +84,8 @@ public class SyncResult private constructor(
         fields().joinToString(prefix = "SyncResult(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds a [SyncResult] for tests and fakes. */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var outcome: SyncOutcome? = null
             private set
         internal var atMillis: Long? = null

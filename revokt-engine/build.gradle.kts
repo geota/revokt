@@ -10,6 +10,9 @@ plugins {
 }
 
 kotlin {
+    // This module declares @RevoktInternalApi (spec §3.1 item 4), so its own code opts in throughout: the output types'
+    // builders, @RevoktInternalApi for revokt-testing's factories (spec testing.md), are called all over it.
+    compilerOptions { optIn.add("dev.revokt.RevoktInternalApi") }
     sourceSets {
         commonMain.dependencies {
             implementation(project(":revokt-clubcard"))
