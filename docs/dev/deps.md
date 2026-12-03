@@ -185,7 +185,7 @@ that it signs; each file's SHA-256 matches the one recorded. Sonatype's two keys
 
 | Key | Owner (key server uid) | Trusted for | Checked against |
 |---|---|---|---|
-| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey (2024-01-30, expires 2027-01-29) of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
 | `2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC` | Igor Sereda `<sereda@gmail.com>` | `com.almworks.sqlite4java` 1.0.392 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC` | Andrey Somov (SnakeYAML) `<public.somov@gmail.com>` | `org.yaml:snakeyaml` 2.7 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `4F7E32D440EF90A83011A8FC6425559C47CC79C4` | java_re `<GF_RELEASE_WW@oracle.com>` | `javax.annotation:javax.annotation-api` 1.3.2 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
@@ -219,8 +219,10 @@ on its unit tests): four signing subkeys of Google's primary `EB4C1BFD4F042F6DDD
 committed keyring, each trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at
 `f473365`). The two current ones are listed under that primary in Google's published key
 `dl.google.com/linux/linux_signing_key.pub`: `0E225917414670F4442C250DFD533C07C264648F` (above) also trusts
-`androidx.work`, and `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.room` and
-`androidx.sqlite` (Room 2.7.0 and SQLite 2.5.0, WorkManager's database). The two expired ones are no longer in the
+`androidx.work`, and `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts exactly `room-common`,
+`room-common-jvm`, `room-runtime` and `room-runtime-android` 2.7.0 and `sqlite`, `sqlite-android`, `sqlite-framework` and
+`sqlite-framework-android` 2.5.0 (WorkManager's database), version-pinned since the key expires on 2027-01-29, when
+#446's rule applies to it. The two expired ones are no longer in the
 published key and are listed under that primary on `keyserver.ubuntu.com`, so each is trusted for exact versions only
 (#446's rule: Gradle's verification reads no key expiry or signature time): `A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2`
 (2023-02-15, expired 2026-02-14) also trusts `annotation-experimental` 1.4.1 and `collection` and `collection-jvm`

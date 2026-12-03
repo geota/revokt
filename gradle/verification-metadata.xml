@@ -48,8 +48,14 @@
          <trusted-key id="0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42">
             <trusting group="androidx.collection"/>
             <trusting group="androidx.core"/>
-            <trusting group="androidx.room"/>
-            <trusting group="androidx.sqlite"/>
+            <trusting group="androidx.room" name="room-common" version="2.7.0"/>
+            <trusting group="androidx.room" name="room-common-jvm" version="2.7.0"/>
+            <trusting group="androidx.room" name="room-runtime" version="2.7.0"/>
+            <trusting group="androidx.room" name="room-runtime-android" version="2.7.0"/>
+            <trusting group="androidx.sqlite" name="sqlite" version="2.5.0"/>
+            <trusting group="androidx.sqlite" name="sqlite-android" version="2.5.0"/>
+            <trusting group="androidx.sqlite" name="sqlite-framework" version="2.5.0"/>
+            <trusting group="androidx.sqlite" name="sqlite-framework-android" version="2.5.0"/>
             <trusting group="^androidx[.]test($|([.].*))" regex="true"/>
          </trusted-key>
          <trusted-key id="10F3C7A02ECA55E502BADCF3991EFB94DB91127D" group="org.ow2" name="ow2" version="1.5.1"/>
