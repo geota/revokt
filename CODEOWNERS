@@ -18,6 +18,7 @@
 /gradle/libs.versions.toml         @geota
 /gradle/verification-metadata.xml  @geota
 /gradle/verification-keyring.keys  @geota
+/consumers/android-consumer/settings.gradle.kts                   @geota
 /consumers/android-consumer/gradle/wrapper/                       @geota
 /consumers/android-consumer/gradle/verification-metadata.xml      @geota
 /consumers/android-consumer/gradle/verification-keyring.keys      @geota

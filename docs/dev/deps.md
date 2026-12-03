@@ -285,11 +285,19 @@ then:
 - **Keep `dev.revokt` trusted as an artifact.** It resolves only from `mavenLocal()` (an `exclusiveContent` filter in
   `settings.gradle.kts`), filled by `publishAllToMavenLocal` in the same run, and a snapshot's checksum changes with
   every build.
-- **Check the result from a second empty home with `<key-servers enabled="false">`**, which proves the keyring
-  complete and catches a file Gradle resolved but did not write: `guava-parent` 33.3.1-jre's POM, added by hand with
-  the SHA-256 of the file whose signature `gpg --verify` checked. Put the key servers back afterwards.
+- **Check the result from a second empty home with `<key-servers enabled="false">`, `--refresh-keys`, and no
+  `gradle/verification-keyring.gpg`.** Gradle reads that binary keyring, which `--export-keys` leaves behind and git
+  ignores, in preference to the committed `.keys` file, so with it present a key missing from the `.keys` file still
+  verifies locally and would fail in CI. A missing key fails the run (`build/reports/dependency-verification` lists the
+  files). The run also catches a file Gradle resolved but did not write: `guava-parent` 33.3.1-jre's POM, added by hand
+  with the SHA-256 of the file whose signature `gpg --verify` checked. Put the key servers back afterwards.
 - **The keyring** holds each trusted key as `keyserver.ubuntu.com` serves it (minimal export; `keys.openpgp.org` for
-  `991EFB94DB91127D`), since Gradle's own export drops the user IDs and `gpg` then refuses most keys.
+  `991EFB94DB91127D`), since Gradle's own export drops the user IDs and `gpg` then refuses most keys. A minimal export
+  can drop expired subkeys, so check that every `<trusted-key>` id is a key or subkey packet in the file (`gpg
+  --list-packets`); Google's primary `7721F63BD38B4796` is the root keyring's copy, which keeps the expired subkeys
+  `4EB27DB2A3B88B8B` and `E88979FB9B30ACF2` (`8461EFA0…`, `A5F483CD…`).
+- **`settings.gradle.kts` is a protected path too**: its `exclusiveContent` filter is what makes `dev.revokt` resolve
+  only from `mavenLocal()`, which the trusted-artifact entry for `dev.revokt` relies on.
 
 Recorded 2026-12-03: 637 files in 377 components, 65 trusted keys pinned to 344 components (62 primary keys in the keyring). `gpg --verify` of every
 signed file's `.asc`, against the key as above, gave a good signature, and each file's SHA-256 matches the recorded one.

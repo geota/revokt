@@ -16,7 +16,7 @@ val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse
 android {
     namespace = "dev.revokt.consumer.android"
     // OkHttp 5.5's okhttp-android AAR (through revokt-ktor-okhttp's Ktor engine) requires compileSdk 37, which the SDK
-    // installs as platforms;android-37.0: the minor level is what an AGP before 8.10 cannot name (DECISIONS B-floor).
+    // installs as platforms;android-37.0: the minor level is what an AGP before 8.10 cannot name (DECISIONS B89).
     compileSdk = 37
     compileSdkMinor = 0
 
