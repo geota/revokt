@@ -777,9 +777,17 @@ tests; **live checks** are informational.
     a second `onStart` within `POLL_INTERVAL` − 1 h of that successful sync fetches nothing, writes nothing and leaves
     `lastSync` unchanged; an `onStart` during the start task, with no success within the interval → its sync queues
     behind the task, one fetch; under a persisted `backoffUntilMillis` with no success within the interval → `SKIPPED`
-    with `BACKOFF`, nothing fetched; a `CREATED` instance is started first; a provider or a `start()` that throws is
-    logged at `WARN` and no sync runs; without AndroidX Lifecycle on the classpath nothing is registered and nothing
-    throws; `RevoktWork.uninstall` removes the observer `install` registered.
+    with `BACKOFF`, nothing fetched; a `CREATED` instance is started first; the observer's `start()` during the app's
+    sole-seed decode waits on `STARTING`, one decode, and ends as the app's did (`STARTED` and a joined first sync, or
+    the app's throw and the observer's `WARN` with no sync); `onStart` returns while the provider is held, the work on
+    one daemon `revokt-observer` thread that every observer shares; a provider or a `start()` that throws is logged at
+    `WARN` and no sync runs, a `start()` that throws again on the same instance at `DEBUG`; a `CLOSED` instance is logged
+    at `WARN` once, then at `DEBUG`, and that foreground skipped, and the next `onStart`, whose provider returns a fresh
+    instance, syncs, a later failure being a `WARN` again; `observeLifecycle` on the main thread registers at once, and the
+    process's `onStart` reaches the provider; off the main thread its registration is posted to the main looper; without
+    AndroidX Lifecycle on the classpath nothing is registered and nothing throws (`RevoktLifecycleAbsentTest`, under
+    `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); `RevoktWork.uninstall` removes the observer `install`
+    registered.
   - `RevoktSyncWorkerTest` [Robolectric; `WorkManagerTestInitHelper`] (§3 `revokt-android-work`): `INSTALLED`,
     `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry; the gate's skip: a worker run within `POLL_INTERVAL` − 1 h of
     a successful sync → `syncIfDue()` completes with `null`, `Result.success()`, nothing fetched or written; one unique

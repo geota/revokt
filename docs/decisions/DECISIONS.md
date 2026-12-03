@@ -1250,8 +1250,41 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   still be writing; and failing the waiter as `CLOSED`, which a handshake that read `STARTED` never is. Neither
   reference has the case: upki has no loader and no readiness wait (`rustls-upki/src/lib.rs:70-75`), and Firefox never
   waits for CRLite data (`security/manager/ssl/cert_storage/src/lib.rs:1152-1158`).
+- 2026-12-01 (lead, #382; for the maintainer to confirm): **the lifecycle observer runs its work on one
+  `revokt-observer` daemon thread per process (B83).** `ProcessLifecycleOwner` calls `onStart` on the main thread,
+  while §5.1 has `start()` run off it (it reads the disk, and the sole-seed decode runs on its calling thread) and §3's
+  worker runs `Provider.revokt()` off it; android.md named no thread for the observer. Its `onStart` hands the provider,
+  `start()` and `syncIfDue()` to a single-thread executor created at the first `onStart` and returns at once, so a
+  second foreground queues behind the first (`android.md`, `RevoktLifecycleObserverTest`). Declined: the main thread
+  under `StrictMode.allowThreadDiskReads`, which risks an ANR in the seed decode and in consumer code inside the
+  provider. Neither reference has a lifecycle trigger: Firefox syncs on one 24 h timer plus Push, and upki leaves
+  scheduling to its packager; AndroidX itself splits the same way, lifecycle callbacks on the main thread and
+  WorkManager's workers on a background executor.
+- 2026-12-01 (lead, #382; for the maintainer to confirm): **a `CLOSED` instance makes the observer skip that foreground
+  (B84).** The worker answers a `CLOSED` instance with `Result.failure()` and cancels its work (§3); android.md said
+  nothing for the observer, whose `syncIfDue()` throws `IllegalStateException` at once there. It is logged at `WARN` and
+  that foreground skipped, as a provider or `start()` that throws is, and the observer stays registered: there is no
+  removal API for `observeLifecycle`, and the provider may return a fresh instance at the next foreground
+  (`android.md`, `RevoktLifecycleObserverTest`). The `WARN` is logged once per instance: while the same instance keeps
+  failing (a `CLOSED` one, or a `start()` that cannot succeed, such as `SEED_CHANNEL_MISMATCH`), each later foreground
+  logs at `DEBUG`, until a foreground succeeds (#382 review). Declined: removing the observer, which would end the
+  foreground syncs of an app whose provider replaces a closed instance. Neither reference has a counterpart (B83).
+- 2026-12-01 (lead, #382; for the maintainer to confirm): **the observer logs through `RevoktAndroid.logger()` (B85).**
+  android.md's `WARN` named no logger. A provider that throws leaves no instance, so its line can only go to the
+  Android default; a `start()` throw goes there too, since `Revokt` does not expose its configured logger and an
+  accessor would widen revokt-jsse for one line (`android.md`, `RevoktLifecycleObserverTest`). The worker (#383) meets
+  the same choice. Declined: a `@RevoktInternalApi` logger accessor on `Revokt`. Firefox logs through its own console
+  per module; upki through the `log` crate's global logger, which the packager sets.
+- 2026-12-01 (lead, #382; for the maintainer to confirm): **`observeLifecycle` registers on the main thread and adds
+  one observer per call (B86).** `LifecycleRegistry.addObserver` throws `IllegalStateException` off the main thread,
+  and android.md said nothing of the calling thread or of a second call. It registers at once on the main thread and
+  otherwise posts the registration to the main looper; it returns `Unit`; each call adds an observer, two meaning two
+  `syncIfDue()` calls per foreground that join one sync, and its KDoc says to call it once, in `Application.onCreate`;
+  without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
+  `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
+  interface's lambdas cannot be compared for. Neither reference has a counterpart (B83).
 - 2026-12-03 (maintainer, #384, D13; supersedes the 2026-12-02 plan): **each emulator job downloads its pinned system
-  image and emulator from Google and verifies the SHA-256 before use; nothing goes into the Actions cache (B83).** The
+  image and emulator from Google and verifies the SHA-256 before use; nothing goes into the Actions cache (B87).** The
   2026-12-02 plan mirrored the images into the Actions cache, seeded by a mirror workflow, with the emulator jobs
   restoring only and falling back to Google on an eviction. The #454 review found the repository on GitHub's default
   10 GB cache limit and already full (10.57 GB, the Gradle caches and the corpus), so the mirror's 6.7 GB would evict

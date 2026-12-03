@@ -588,7 +588,7 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   fixture; triggered by schedule, `workflow_dispatch`, and the `run/android` label on a PR. The four levels run
   Google's Play images (user builds, no root), and an AOSP userdebug image on API 36 is the variant §11 names for
   the steps that need root. `gradle/oracle-matrix.properties` pins the emulator and each image by revision and
-  SHA-256 (`verifyOracleMatrix` checks the shapes, the API levels and the variant). DECISIONS D13 (B83): each
+  SHA-256 (`verifyOracleMatrix` checks the shapes, the API levels and the variant). DECISIONS D13 (B87): each
   nightly `android` job downloads its emulator and image from Google and verifies the SHA-256 before use; nothing
   goes into the Actions cache, whose 10 GB the Gradle caches and the corpus fill, and the job's Gradle cache is
   read-only. Each job boots its image, checks its `ro.build.type` (`userdebug` for the variant, `user` otherwise),

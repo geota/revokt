@@ -34,6 +34,9 @@ okhttp5 = "5.5.1"
 ktor = "3.6.0"
 # revokt-bc (spec §3): its SignatureVerifier runs JcaSignatureVerifier's tables over this provider (#394, B38).
 bcprov = "1.87"
+# AndroidX Lifecycle (spec §3 "Dependency scopes", B38): compileOnly in revokt-android, for the §5.2 lifecycle observer's
+# ProcessLifecycleOwner behind a Class.forName guard (#382). 2.11.0, 2026-06-17; 2.11.1 (2026-11-19) is under two weeks old.
+androidx-lifecycle = "2.11.0"
 robolectric = "4.18"
 # Robolectric's android-all for SDK 36, the one level its tests run on (#378): the version Robolectric 4.18's
 # DefaultSdkProvider maps BAKLAVA to, pre-instrumented (i7). Bump the two together.
@@ -73,6 +76,7 @@ ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "k
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 # revokt-ktor-java (#376, spec §3): the engine its adapter wires, api there.
 ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
+androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidx-lifecycle" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 robolectric-android-all = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectric-android-all" }
 conscrypt-openjdk-uber = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }
