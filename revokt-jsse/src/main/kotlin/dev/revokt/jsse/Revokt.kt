@@ -988,10 +988,11 @@ public class Revokt private constructor(
      * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
      * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
-     * failed with `IllegalStateException("closed")`; the readiness futures completed, so a handshake waiting at flow step 0
-     * proceeds and a pending [readyFuture] fails with `IllegalStateException("closed")`; the loader cancelled, and an
-     * in-flight install and the loader thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation and no loader thread outlives
-     * `close()`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
+     * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
+     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation
+     * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
+     * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data to `NO_DATA`, and a
+     * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
@@ -1033,13 +1034,19 @@ public class Revokt private constructor(
         }
         // Before the loader is cancelled (spec §5.1 close()): a sync that then ends at the interrupt completes nothing.
         pending.forEach { it.completeExceptionally(IllegalStateException("closed")) }
-        // Then the readiness futures: a handshake waiting at flow step 0 proceeds, and readyFuture() fails (spec §5.1).
-        readiness.closed()
         var failure: Throwable? = null
         try {
             try {
                 executor?.let(::stop)
+                // The loader has stopped, so close() is the reference's one writer: a start task it dropped before it
+                // ran left every dataset pending, and a step-0 waiter woken while pending would be allowed even under
+                // ENFORCE. Cleared first, it is rejected NO_DATA (spec §5.1 close()).
+                runtime.clearPending()
             } finally {
+                // Then the readiness futures, once the loader has stopped: a handshake waiting at flow step 0 proceeds,
+                // and readyFuture() fails (spec §5.1). Even when stopping the loader threw, so the drain below never
+                // waits out a waiter's dataDeadline.
+                readiness.closed()
                 // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none
                 // evaluates after the store is released or the reference cleared, and none overlaps engine.close(),
                 // even when stopping the loader threw (spec §5.1 close()).
@@ -1754,17 +1761,31 @@ public class Revokt private constructor(
      * The loader: one daemon thread `revokt-loader-<build sequence>` (spec §5.1), started by its first task, which also
      * waits the schedule's delays. A cancelled sync leaves its queue, and `shutdownNow()` drops the queued one.
      */
-    private fun newLoader(): ScheduledExecutorService =
-        ScheduledThreadPoolExecutor(1) { task ->
-            Thread(task, "revokt-loader-${config.sequence}").also {
-                it.isDaemon = true
-                loaderThread = it
+    private fun newLoader(): ScheduledExecutorService {
+        val probe = config.loaderProbe
+        lateinit var pool: ScheduledThreadPoolExecutor
+        pool =
+            ScheduledThreadPoolExecutor(1) { worker ->
+                val body =
+                    if (probe == null) {
+                        worker
+                    } else {
+                        Runnable {
+                            probe(pool)
+                            worker.run()
+                        }
+                    }
+                Thread(body, "revokt-loader-${config.sequence}").also {
+                    it.isDaemon = true
+                    loaderThread = it
+                }
+            }.apply {
+                removeOnCancelPolicy = true
+                executeExistingDelayedTasksAfterShutdownPolicy = false
+                continueExistingPeriodicTasksAfterShutdownPolicy = false
             }
-        }.apply {
-            removeOnCancelPolicy = true
-            executeExistingDelayedTasksAfterShutdownPolicy = false
-            continueExistingPeriodicTasksAfterShutdownPolicy = false
-        }
+        return pool
+    }
 
     private fun checkNotFromStart(what: String = "start()/close()") {
         check(Thread.currentThread() !== startThread) { "re-entrant $what from the start() thread" }
@@ -1841,6 +1862,12 @@ public class Revokt private constructor(
 
         /** The sync schedule's jitter source (#147); internal, a test seam. */
         internal var random: Random = Random.Default
+
+        /**
+         * Run on the loader thread, with the loader, before the thread takes its first task; null outside tests. A test
+         * seam: a probe that holds the thread until the loader is shut down lets `close()` drop the start task unrun.
+         */
+        internal var loaderProbe: ((ScheduledExecutorService) -> Unit)? = null
 
         /**
          * Where the instance keeps its store (spec §3, §6.5): `JvmStorage.directory(…)` for a durable one. Null, the

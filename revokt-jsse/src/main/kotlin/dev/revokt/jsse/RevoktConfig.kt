@@ -85,6 +85,9 @@ internal class RevoktConfig(
     val refreshTimer: PollTimer = builder.refreshTimer
     val random = builder.random
 
+    /** Run on the loader thread before its first task: a test seam, null outside tests. */
+    val loaderProbe = builder.loaderProbe
+
     /**
      * The platform trust (spec §3, §4, §5.2, §5.3): the builder's, else the auto-detected one. Its default delegate is
      * captured here, at `build()` (§4), before the engine is registered.
