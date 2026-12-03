@@ -185,7 +185,7 @@ that it signs; each file's SHA-256 matches the one recorded. Sonatype's two keys
 
 | Key | Owner (key server uid) | Trusted for | Checked against |
 |---|---|---|---|
-| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey (2024-01-30, expires 2027-01-29) of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
 | `2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC` | Igor Sereda `<sereda@gmail.com>` | `com.almworks.sqlite4java` 1.0.392 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC` | Andrey Somov (SnakeYAML) `<public.somov@gmail.com>` | `org.yaml:snakeyaml` 2.7 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `4F7E32D440EF90A83011A8FC6425559C47CC79C4` | java_re `<GF_RELEASE_WW@oracle.com>` | `javax.annotation:javax.annotation-api` 1.3.2 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
@@ -213,3 +213,26 @@ for a whole group would pass any later file it, or a leaked copy of it, signed: 
 `collection` 1.5.0, `core-viewtree` 1.0.0 and `profileinstaller` 1.4.0, each under the subkey named, whose SHA-256s
 match the ones recorded. `androidx.arch.core`, `androidx.concurrent`, `androidx.startup` and `androidx.tracing` publish
 no signatures and are verified by SHA-256 only. 2.11.1 (2026-11-19) was under two weeks old.
+
+Scope changes to keys already trusted (#383, WorkManager 2.12.0, `api` in revokt-android-work, and `work-testing` 2.12.0
+on its unit tests): four signing subkeys of Google's primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796`, all in the
+committed keyring, each trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at
+`f473365`). The two current ones are listed under that primary in Google's published key
+`dl.google.com/linux/linux_signing_key.pub`: `0E225917414670F4442C250DFD533C07C264648F` (above) also trusts
+`androidx.work`, and `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts exactly `room-common`,
+`room-common-jvm`, `room-runtime` and `room-runtime-android` 2.7.0 and `sqlite`, `sqlite-android`, `sqlite-framework` and
+`sqlite-framework-android` 2.5.0 (WorkManager's database), version-pinned since the key expires on 2027-01-29, when
+#446's rule applies to it. The two expired ones are no longer in the
+published key and are listed under that primary on `keyserver.ubuntu.com`, so each is trusted for exact versions only
+(#446's rule: Gradle's verification reads no key expiry or signature time): `A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2`
+(2023-02-15, expired 2026-02-14) also trusts `annotation-experimental` 1.4.1 and `collection` and `collection-jvm`
+1.4.2, signed 2024-03-28 and 2024-07-16; and `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B` (2021-10-26, expired
+2024-10-25) trusts `androidx.core` `core` 1.12.0, `lifecycle-common`, `lifecycle-livedata`, `lifecycle-livedata-core`,
+`lifecycle-runtime` and `lifecycle-service` 2.6.2, and `tracing` and `tracing-ktx` 1.2.0, signed between 2023-08-29
+and 2023-11-23. Checked by `gpg --verify` of the `dl.google.com` `.asc` signatures for the 37 jars, AARs and `.module`
+files of those components, each under the subkey named (and the 8 `lifecycle-*` 2.11.0 files the unit tests align to,
+under `0E225917…`), whose SHA-256s match the ones recorded. `androidx.annotation` `annotation` and `annotation-jvm`
+1.6.0, `androidx.arch.core` `core-runtime` 2.1.0, `androidx.collection` `collection` 1.0.0, `androidx.concurrent`
+`concurrent-futures-ktx` 1.1.0, `androidx.interpolator` 1.0.0, `androidx.profileinstaller` 1.3.0 and
+`androidx.versionedparcelable` 1.1.1 publish no signatures and are verified by SHA-256 only. Resolved from an empty
+Gradle user home.

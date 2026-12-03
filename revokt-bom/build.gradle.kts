@@ -21,6 +21,7 @@ dependencies {
         api(project(":revokt-bc"))
         // Included in settings only under -Prevokt.ci (CONTRIBUTING §6), so named by coordinates, as the -jvm artifacts are.
         api("dev.revokt:revokt-android:${project.version}")
+        api("dev.revokt:revokt-android-work:${project.version}")
         api(project(":revokt-clubcard"))
         api("dev.revokt:revokt-clubcard-jvm:${project.version}")
     }

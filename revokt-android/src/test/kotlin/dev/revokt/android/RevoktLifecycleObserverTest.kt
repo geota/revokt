@@ -394,6 +394,32 @@ class RevoktLifecycleObserverTest {
         assertEquals("the posted registration ran on the main looper", afterRemoval + 1, registeredNow)
     }
 
+    @Test
+    fun `unregisterObserver off the main thread posts its removal behind the registration`() {
+        val before = onMain { registry.observerCount }
+        val gate = CountDownLatch(1)
+        // The main thread is held, so both posts queue: a removal run before its registration would leave one behind.
+        val holding = CountDownLatch(1)
+        val held =
+            thread(name = "hold-main") {
+                onMain {
+                    holding.countDown()
+                    gate.await(30, TimeUnit.SECONDS)
+                }
+            }
+        try {
+            assertTrue(holding.await(30, TimeUnit.SECONDS))
+            val observer = checkNotNull(RevoktAndroid.registerObserver { error("unused") })
+            RevoktAndroid.unregisterObserver(observer)
+            assertFalse("posted, so the held main looper has tasks", shadowOf(Looper.getMainLooper()).isIdle)
+        } finally {
+            gate.countDown()
+            held.join(30_000)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("registered, then removed, in order", before, onMain { registry.observerCount })
+    }
+
     /** Waits until [t] parks, as a `start()` waiting on another's `STARTING` does. */
     private fun awaitParked(t: Thread) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)

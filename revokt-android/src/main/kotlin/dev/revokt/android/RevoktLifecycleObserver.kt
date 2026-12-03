@@ -85,13 +85,23 @@ private object ObserverThread {
 internal object LifecycleHook {
     /**
      * Adds an observer over [provider] to `ProcessLifecycleOwner`, at once on the main thread, else posted to the main
-     * looper, since `LifecycleRegistry.addObserver` refuses any other thread. Returns the observer.
+     * looper, since `LifecycleRegistry.addObserver` and `removeObserver` refuse any other thread. Returns the observer.
      */
     fun register(provider: Revokt.Provider): RevoktLifecycleObserver {
         val observer = RevoktLifecycleObserver(provider)
-        val add = Runnable { ProcessLifecycleOwner.get().lifecycle.addObserver(observer) }
-        val main = Looper.getMainLooper()
-        if (Looper.myLooper() == main) add.run() else Handler(main).post(add)
+        onMain { ProcessLifecycleOwner.get().lifecycle.addObserver(observer) }
         return observer
+    }
+
+    /** Removes [observer], a [register] result, on the main thread as [register] adds it, so the two keep their order. */
+    fun unregister(observer: Any) {
+        val registered = observer as RevoktLifecycleObserver
+        onMain { ProcessLifecycleOwner.get().lifecycle.removeObserver(registered) }
+    }
+
+    /** Runs [action] at once on the main thread, else posts it to the main looper, which runs posts in order. */
+    private fun onMain(action: Runnable) {
+        val main = Looper.getMainLooper()
+        if (Looper.myLooper() == main) action.run() else Handler(main).post(action)
     }
 }
