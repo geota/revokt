@@ -908,7 +908,7 @@ loader and await an in-flight install (a sync waiting on a fetch ends `FAILED` a
 cancelled install never flips the pointer, closes an un-activated `PreparedGeneration` and deletes its own directory
 before returning), then the loader thread's exit, so no loader thread outlives `close()` (`RevoktPollTest` "close
 cancels a sync in flight, and nothing runs after it returns") → clear `pending`, so a step-0 waiter woken
-next under `ENFORCE` with no data is rejected `NO_DATA` (`ReadinessTest` "close before the start task ran wakes a
+next under `ENFORCE` with no data meets `NO_DATA` (`ReadinessTest` "close before the start task ran wakes a
 step-0 waiter under ENFORCE to NO_DATA") → complete the internal `dataReady` future and the public `readyFuture()` (the
 public one exceptionally) → drain in-flight handshakes (a handshake thread
 increments the in-flight counter **before** it reads the lifecycle state and decrements after, so the drain cannot

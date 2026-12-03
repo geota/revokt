@@ -991,7 +991,7 @@ public class Revokt private constructor(
      * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
      * thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
-     * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data to `NO_DATA`, and a
+     * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data meeting `NO_DATA`, and a
      * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
@@ -1040,7 +1040,7 @@ public class Revokt private constructor(
                 executor?.let(::stop)
                 // The loader has stopped, so close() is the reference's one writer: a start task it dropped before it
                 // ran left every dataset pending, and a step-0 waiter woken while pending would be allowed even under
-                // ENFORCE. Cleared first, it is rejected NO_DATA (spec §5.1 close()).
+                // ENFORCE. Cleared first, it meets NO_DATA (spec §5.1 close()).
                 runtime.clearPending()
             } finally {
                 // Then the readiness futures, once the loader has stopped: a handshake waiting at flow step 0 proceeds,
@@ -1770,9 +1770,14 @@ public class Revokt private constructor(
                     if (probe == null) {
                         worker
                     } else {
+                        // shutdownNow() does not interrupt a worker whose runWorker has not begun (its state is still -1).
+                        // The worker runs even if the probe throws, or the pool would never terminate.
                         Runnable {
-                            probe(pool)
-                            worker.run()
+                            try {
+                                probe(pool)
+                            } finally {
+                                worker.run()
+                            }
                         }
                     }
                 Thread(body, "revokt-loader-${config.sequence}").also {
