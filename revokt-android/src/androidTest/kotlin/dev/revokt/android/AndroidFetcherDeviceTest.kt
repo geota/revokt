@@ -227,6 +227,10 @@ class AndroidFetcherDeviceTest {
             it.startHandshake()
         }
         firstSync(server.port).assertFailed(null)
+        // The server records a session once its own side of the handshake ends, which in TLS 1.2's abbreviated
+        // handshake is after the client's Finished: the client may already have refused the host and ended the sync.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (server.sessionIds.size < 2 && System.nanoTime() < deadline) Thread.sleep(POLL_MILLIS)
         val ids = server.sessionIds.toList()
         assertTrue("the fetcher's connection resumed the session: $ids", ids.size >= 2 && ids[1] == ids[0])
         assertEquals("the verifier is asked on resumption", 0, server.requests.size)
