@@ -280,7 +280,7 @@ public class RevoktTrustManager internal constructor(
      * where refresh is disabled.
      */
     @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    public fun refreshAnchors(): CompletableFuture<Void> = owner.refreshAnchors(this)
+    public fun refreshAnchors(): CompletableFuture<Void> = owner.rebuilds.refreshAnchors(this)
 
     /**
      * This instance's anchor snapshot, cache hits and refresh failures (spec §4 [TrustManagerStatus]); null while the
@@ -464,14 +464,14 @@ private class RefreshLauncher(
     /** The [AnchorRefresh] this launcher serves, set once it is built; it holds no trust manager either. */
     lateinit var refresh: AnchorRefresh
 
-    override fun launch(future: CompletableFuture<Void>) = owner.launchRefresh(manager, refresh, future)
+    override fun launch(future: CompletableFuture<Void>) = owner.rebuilds.launchRefresh(manager, refresh, future)
 
-    override fun track(future: CompletableFuture<Void>) = owner.trackRefresh(future)
+    override fun track(future: CompletableFuture<Void>) = owner.rebuilds.trackRefresh(future)
 
     override fun defer(
         delayMillis: Long,
         task: Runnable,
-    ) = owner.deferRefresh(delayMillis, task)
+    ) = owner.rebuilds.deferRefresh(delayMillis, task)
 }
 
 /**
