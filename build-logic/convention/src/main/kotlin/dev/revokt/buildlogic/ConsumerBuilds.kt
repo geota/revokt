@@ -41,5 +41,16 @@ internal fun Project.registerConsumerBuilds() {
         workingDir = layout.projectDirectory.dir("consumers/maven-consumer").asFile
         commandLine("mvn", "-q", "-B", "verify", "-Drevokt.version=$version")
     }
-    tasks.named("check") { dependsOn(java, kotlin, maven) }
+    // Its own wrapper (Gradle 8.x), since no AGP 8.x applies on this build's Gradle 9 (DECISIONS D15, B89), and its own
+    // verification metadata. It needs an Android SDK, which -Prevokt.ci already does for the Android modules.
+    val androidDir = layout.projectDirectory.dir("consumers/android-consumer")
+    val androidGradlew = androidDir.file(if (System.getProperty("os.name").startsWith("Windows")) "gradlew.bat" else "gradlew").asFile.absolutePath
+    val android = tasks.register<Exec>("consumerAndroid") {
+        description = "consumers/android-consumer: the Android floor's AGP dexes, links and lints every Android artifact."
+        group = "verification"
+        dependsOn(publishAll)
+        workingDir = androidDir.asFile
+        commandLine(androidGradlew, "--no-daemon", "-q", "check", "-Prevokt.version=$version")
+    }
+    tasks.named("check") { dependsOn(java, kotlin, maven, android) }
 }

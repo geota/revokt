@@ -104,7 +104,7 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
   - an instrumented test suite on API 28, 31, 34 and 36;
   - WorkManager periodic sync;
   - a Baseline Profile;
-  - a consumer build with AGP 8.5.2.
+  - a consumer build with AGP 8.10.0, the Android consumer floor.
 - **`revokt-testing`:** `FakeRevokt` and the fixtures, for consumers' tests.
 
 ## M2: 0.4 → 1.0, intermediates, OneCRL and CRLSets

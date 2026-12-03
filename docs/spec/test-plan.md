@@ -834,8 +834,10 @@ tests; **live checks** are informational.
     `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor, `RevoktAndroid.logger()`,
     `AndroidHttpFetcher()`, `OkHttpFetcher(OkHttpClient)` and `OkHttpClient()`, the lifecycle observer) resolves by
     reflection, and one handshake runs through revokt.
-  - `consumers/android-consumer` [its own build, AGP 8.5.2, minSdk 28] (§11): dexes the published artifacts with lint
-    `NewApi` fatal.
+  - `consumers/android-consumer` [its own build, AGP 8.10.0, minSdk 28, compileSdk 37] (§3, §11): an app depending on
+    every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
+    `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of
+    each in the debug APK), links them through R8 in the minified release build, and passes lint with `NewApi` fatal.
   - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
 
