@@ -799,7 +799,11 @@ tests; **live checks** are informational.
     `dev.revokt.sync.name`; WorkManager creates the worker by its class name from the enqueued request and its run syncs;
     a missing provider and a `CLOSED` instance are logged at `ERROR`; `install` registers one lifecycle observer per name,
     a second `install` under it replacing it, and `uninstall` removes the observer `install` registered; on `onStopped`
-    or an interrupt the worker returns while its sync is held, and that sync then completes on the loader.
+    or an interrupt the worker returns while its sync is held, and that sync then completes on the loader; the
+    missing-provider check finds a provider an `install` registered before it and cancels nothing; a `start()` waiting
+    on the app's whose decode meets another channel's seed → failure and the work cancelled; a `close()` while the run
+    waits on its sync, and a run during a `close()` that has not yet published `CLOSED` (`syncIfDue()` throws) → failure
+    and the work cancelled.
   - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
     with and without a `<domain-config>`; the CT-gap path; a host whose `<domain-config>` declares its own
     `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most one

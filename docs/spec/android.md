@@ -106,8 +106,9 @@ as the other runs that cancel the unique work are (`RevoktSyncWorkerTest`).
   the first registered and registers one over the new provider, and `uninstall` removes it, each on the main thread or
   posted to the main looper behind the registration, as `observeLifecycle` registers (`RevoktSyncWorkerTest`,
   `RevoktLifecycleObserverTest`).
-- On `onStopped` or an interrupt the worker returns at once, keeping its thread's interrupt, and the sync it joined
-  completes on the loader (`RevoktSyncWorkerTest`).
+- On `onStopped` or an interrupt the worker returns at once from its wait on the sync, keeping its thread's interrupt,
+  and the sync it joined completes on the loader; the provider and `start()` it is in run to their end first
+  (`RevoktSyncWorkerTest`).
 
 **Storage.** `AndroidStorage.deviceProtected(context, name)` is `noBackup` over
 `context.createDeviceProtectedStorageContext()`, with the same `STRICT` ownership and `REBUILD` (`AndroidStorageTest`).

@@ -29,6 +29,8 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.revokt.CrliteChannel
 import dev.revokt.Enforcement
+import dev.revokt.KotlinRevocationEngine
+import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
@@ -55,12 +57,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLog
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -241,7 +248,8 @@ class RevoktSyncWorkerTest {
             assertEquals(NetworkType.CONNECTED, info.constraints.requiredNetworkType)
             val spec = checkNotNull(workSpec(info.id.toString()))
             assertEquals(RevoktSyncWorker::class.java.name, spec.workerClassName)
-            assertEquals(name, spec.input.getString(RevoktWork.KEY_NAME))
+            // The key is persisted with the request, so fixed from 0.3 (android.md): asserted as written, not by its constant.
+            assertEquals(name, spec.input.getString("dev.revokt.sync.name"))
             assertEquals(BackoffPolicy.EXPONENTIAL, spec.backoffPolicy)
             assertEquals(WorkRequest.DEFAULT_BACKOFF_DELAY_MILLIS, spec.backoffDelayDuration)
         }
@@ -324,6 +332,16 @@ class RevoktSyncWorkerTest {
     }
 
     @Test
+    fun `the missing-provider cancel re-reads the registry under install's lock, so a racing install's work stays`() {
+        // An install that lands before a run's check: the check finds its provider and cancels nothing. One that lands
+        // after it enqueues behind the cancel. With none registered the check cancels: the orphan row.
+        val revokt = created()
+        install("late", { revokt })
+        assertNotNull(RevoktWork.cancelIfUninstalled(context, "late"))
+        assertEquals(WorkInfo.State.ENQUEUED, state("late"))
+    }
+
+    @Test
     fun `a provider that throws is a retry, logged at WARN`() {
         install("throwing", { throw IllegalStateException("no instance yet") })
         assertEquals(retry, run("throwing"))
@@ -375,6 +393,153 @@ class RevoktSyncWorkerTest {
         assertEquals(WorkInfo.State.CANCELLED, state("invalid"))
         assertEquals(1, lines(Log.ERROR).size)
         assertEquals(0, feed.syncs.get())
+    }
+
+    /** The fixture's seed with `seed.json` naming [channel]: the header [FixtureFeed.seed] has, another channel's. */
+    private fun seedFor(channel: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            ZipInputStream(ByteArrayInputStream(FixtureFeed.seed)).use { input ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    var bytes = input.readBytes()
+                    if (entry.name == "seed.json") {
+                        val header = String(bytes, Charsets.UTF_8)
+                        check("\"channel\":\"COMPAT\"" in header) { header }
+                        bytes = header.replace("\"channel\":\"COMPAT\"", "\"channel\":\"$channel\"").toByteArray()
+                    }
+                    zip.putNextEntry(ZipEntry(entry.name))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /**
+     * A seed source whose sole-seed decode (`CrliteRuntime.decodeSeed`, on `start()`'s thread with the factory lock
+     * released, the `STARTING` window of spec §5.1) is held until [gate] opens and then reads [decoded]; the header check
+     * before it, under the lock, reads the fixture's own seed. [decoders] names each thread that reached the decode.
+     */
+    private class HeldDecode(
+        private val decoded: ByteArray,
+    ) {
+        val decoding = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val decoders: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        val source: SeedSource =
+            SeedSource.of {
+                if (Thread.currentThread().stackTrace.any { it.methodName == "decodeSeed" }) {
+                    decoders += Thread.currentThread().name
+                    decoding.countDown()
+                    gate.await(30, TimeUnit.SECONDS)
+                    ByteArrayInputStream(decoded)
+                } else {
+                    ByteArrayInputStream(FixtureFeed.seed)
+                }
+            }
+    }
+
+    @Test
+    fun `a start waiting on the app's whose decode meets another channel's seed fails the run and cancels the work`() {
+        val held = HeldDecode(seedFor("DEFAULT"))
+        // The sole-seed ENFORCE configuration (spec §4 S bullet): start() decodes the seed with the lock released.
+        val revokt =
+            builder()
+                .seed(held.source)
+                .enforcement(Enforcement.ENFORCE)
+                .open()
+        install("waiting", { revokt })
+        val appFailure = AtomicReference<Throwable?>()
+        val app = thread(name = "app-start") { appFailure.set(runCatching { revokt.start() }.exceptionOrNull()) }
+        assertTrue(held.decoding.await(30, TimeUnit.SECONDS))
+        val result = AtomicReference<ListenableWorker.Result>()
+        val running = thread(name = "worker") { result.set(run("waiting")) }
+        try {
+            awaitParked(running)
+        } finally {
+            held.gate.countDown()
+        }
+        app.join(30_000)
+        running.join(30_000)
+        assertFalse(app.isAlive || running.isAlive)
+        assertTrue("${appFailure.get()}", appFailure.get()?.message?.startsWith("SEED_CHANNEL_MISMATCH:") == true)
+        assertEquals("the worker's start() waited on the app's and decoded nothing", setOf("app-start"), held.decoders)
+        assertEquals("its throw carries the app's as its cause", failure, result.get())
+        assertEquals(RevoktLifecycle.CREATED, revokt.state.value.lifecycle)
+        assertEquals(WorkInfo.State.CANCELLED, state("waiting"))
+        assertEquals(1, lines(Log.ERROR).size)
+    }
+
+    @Test
+    fun `a close while the run waits on its sync fails the run and cancels the work`() {
+        val hold = CountDownLatch(1)
+        val revokt = heldNextSync("closing", hold)
+        val result = AtomicReference<ListenableWorker.Result>()
+        val running = thread(name = "worker") { result.set(run("closing")) }
+        var closer: Thread? = null
+        try {
+            assertTrue(feed.entered.await(30, TimeUnit.SECONDS))
+            // close() fails the pending syncIfDue() future with IllegalStateException("closed") (spec §4).
+            closer = thread(name = "closer") { revokt.close() }
+            running.join(30_000)
+            assertFalse(running.isAlive)
+        } finally {
+            hold.countDown()
+            closer?.join(30_000)
+        }
+        assertEquals(failure, result.get())
+        assertEquals(WorkInfo.State.CANCELLED, state("closing"))
+        assertEquals(1, lines(Log.ERROR).size)
+    }
+
+    /** The Kotlin engine, whose `close()`, `Revokt.close()`'s last step, waits for [release]. */
+    private class CloseHeld(
+        private val inner: RevocationEngine = KotlinRevocationEngine(),
+    ) : RevocationEngine by inner {
+        val closing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override fun close() {
+            closing.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            inner.close()
+        }
+    }
+
+    @Test
+    fun `a run on an instance whose close is under way fails at syncIfDue and cancels the work`() {
+        val engine = CloseHeld()
+        val revokt = builder().revocationEngine(engine).open()
+        install("closing-engine", { revokt })
+        revokt.start()
+        eventually { revokt.state.value.lastSync }
+        val closer = thread(name = "closer") { revokt.close() }
+        try {
+            assertTrue(engine.closing.await(30, TimeUnit.SECONDS))
+            assertEquals(
+                "close() publishes CLOSED on state last, so the run passes its state checks",
+                RevoktLifecycle.STARTED,
+                revokt.state.value.lifecycle,
+            )
+            assertEquals(failure, run("closing-engine"))
+        } finally {
+            engine.release.countDown()
+            closer.join(30_000)
+        }
+        assertEquals(WorkInfo.State.CANCELLED, state("closing-engine"))
+        assertEquals(1, lines(Log.ERROR).size)
+    }
+
+    /** Waits until [t] parks, as a `start()` waiting on another's `STARTING` does. */
+    private fun awaitParked(t: Thread) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (t.state != Thread.State.WAITING && t.state != Thread.State.TIMED_WAITING) {
+            check(t.isAlive) { "${t.name} returned without waiting" }
+            check(System.nanoTime() < deadline) { "${t.name} did not wait" }
+            Thread.onSpinWait()
+        }
     }
 
     @Test

@@ -1292,8 +1292,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     for good until the app installs again.
   - **Telling the cancelling `start()` throws apart.** `start()` throws `IllegalStateException` in every case. A seed
     for another channel is recognised by the runtime's message, which starts with the code (`SEED_CHANNEL_MISMATCH:`);
-    a `validate()` `ERROR` by calling `validate(state.enforcement)` again after the throw. Declined: a typed exception or
-    a code on `RevoktState`, which widen revokt-jsse for one caller.
+    a `validate()` `ERROR` by calling `validate(state.enforcement)` again after the throw, and a closed instance by
+    `state` or by the `IllegalStateException("closed")` (or `closed: …`) that `close()` fails a pending call or a
+    decoding `start()` with, since `close()` publishes `CLOSED` on `state` last. Each is looked for along the cause chain,
+    which carries the first throwable to a `start()` that waited on it. Declined: a typed exception or a code on
+    `RevoktState`, which widen revokt-jsse for one caller.
+  - **No provider.** The worker re-reads the registry and cancels under `install`'s lock (`cancelIfUninstalled`), so a
+    run that started before `Application.onCreate` (WorkManager's own initialiser, after a reboot or an update) never
+    cancels the work an `install` racing it has just enqueued.
   - **The request.** The name's input data key is `dev.revokt.sync.name`, persisted by WorkManager as the work name is;
     the exponential backoff starts at WorkManager's default delay, 30 s, as §3 names no delay: a retry after `FAILED`
     meets the instance's own failure backoff (§7.1) and ends `SKIPPED`, a success, so the short start costs no fetch.
@@ -1302,7 +1308,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     on the main thread, or are posted to the main looper in order, since `LifecycleRegistry.removeObserver` refuses
     other threads as `addObserver` does (B86). revokt-android exposes the register and remove hooks as
     `@RevoktInternalApi` on `RevoktAndroid`, outside the API dump.
-  - **Stop semantics.** `onStopped` and an interrupt end the wait on the sync's future at once (WorkManager ignores the
-    result; the run returns `Result.retry()`), and the interrupt is kept.
+  - **Stop semantics.** On `onStopped` or an interrupt the worker returns at once from its wait on the sync
+    (WorkManager ignores the result; the run returns `Result.retry()`), and the interrupt is kept. A provider or a
+    `start()` in progress runs to its end first: a waiting `start()` is uninterruptible, and the sole-seed decode runs
+    on the calling thread, both well inside WorkManager's 10-minute limit.
   WorkManager 2.12.0 (2026-09-23) is the newest stable at least two weeks old (B38). Neither reference has a periodic
   worker: upki leaves scheduling to its packager, and Firefox polls on one timer plus Push (B44).

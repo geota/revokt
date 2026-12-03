@@ -30,8 +30,8 @@ import java.util.concurrent.ExecutionException
  * skipped are a success, `FAILED` a retry. A provider or `start()` that throws is a retry, logged at `WARN`, except a
  * `start()` that cannot succeed at a later run (`SEED_CHANNEL_MISMATCH`, a `validate()` `ERROR`), which, like a closed
  * instance or a name with no provider, fails and cancels the unique work, logged at `ERROR`. Lines go to
- * `RevoktAndroid.logger()`. When WorkManager stops the run, the worker returns at once and the sync completes on the
- * instance's loader.
+ * `RevoktAndroid.logger()`. When WorkManager stops the run, the worker returns at once from its wait on the sync, and the
+ * sync completes on the instance's loader.
  */
 public class RevoktSyncWorker(
     context: Context,
@@ -43,16 +43,19 @@ public class RevoktSyncWorker(
     // Every exception from consumer code or the instance is a result here, never a throw out of doWork.
     @Suppress("TooGenericExceptionCaught")
     override fun doWork(): Result {
-        val name = inputData.getString(RevoktWork.KEY_NAME)
-        val provider = name?.let(RevoktWork::provider)
-        if (provider == null) {
-            return cancel(
-                name,
+        val name =
+            inputData.getString(RevoktWork.KEY_NAME) ?: run {
+                // Only input data that is not install's can lack the name: cancel this work by its id.
+                WorkManager.getInstance(applicationContext).cancelWorkById(id)
+                return failed("the input data names no instance", null)
+            }
+        // The check and the cancel run under install's lock: an install racing this run enqueues after the cancel.
+        val provider =
+            RevoktWork.cancelIfUninstalled(applicationContext, name) ?: return failed(
                 "no Revokt.Provider is installed under name=$name: call RevoktWork.install in Application.onCreate, " +
                     "or RevoktWork.uninstall once to stop this work",
                 null,
             )
-        }
         val revokt =
             try {
                 provider.revokt()
@@ -82,7 +85,7 @@ public class RevoktSyncWorker(
                 revokt.syncIfDue()
             } catch (e: IllegalStateException) {
                 // Only CLOSED can be met here, a close() since the checks above.
-                if (revokt.closed()) return closed(name)
+                if (revokt.closed() || e.closedFailure()) return closed(name)
                 logger.log(LogLevel.WARN, "sync worker: the sync threw for name=$name; retrying", e)
                 return Result.retry()
             }
@@ -96,8 +99,9 @@ public class RevoktSyncWorker(
                 Thread.currentThread().interrupt()
                 return Result.retry()
             } catch (e: ExecutionException) {
-                if (revokt.closed()) return closed(name)
-                logger.log(LogLevel.WARN, "sync worker: the sync failed for name=$name; retrying", e.cause ?: e)
+                val cause = e.cause ?: e
+                if (revokt.closed() || cause.closedFailure()) return closed(name)
+                logger.log(LogLevel.WARN, "sync worker: the sync failed for name=$name; retrying", cause)
                 return Result.retry()
             }
         return when (result?.outcome) {
@@ -117,7 +121,7 @@ public class RevoktSyncWorker(
         revokt: Revokt,
         e: Exception,
     ): Result {
-        if (revokt.closed()) return closed(name)
+        if (revokt.closed() || e.closedFailure()) return closed(name)
         if (e.channelMismatch() || revokt.invalid()) {
             return cancel(name, "start() cannot succeed for name=$name at a later run", e)
         }
@@ -128,18 +132,22 @@ public class RevoktSyncWorker(
     private fun closed(name: String): Result =
         cancel(name, "the instance for name=$name is closed and can never start: supply a fresh one at install", null)
 
-    /** Logs [message] at `ERROR`, cancels the unique work (by its id when there is no [name]) and fails the run. */
+    /** Cancels the unique work for [name] and fails the run, logging [message] at `ERROR`. */
     private fun cancel(
-        name: String?,
+        name: String,
+        message: String,
+        cause: Throwable?,
+    ): Result {
+        WorkManager.getInstance(applicationContext).cancelUniqueWork(RevoktWork.uniqueWorkName(name))
+        return failed(message, cause)
+    }
+
+    /** Fails a run whose work was cancelled, logging [message] at `ERROR`. */
+    private fun failed(
         message: String,
         cause: Throwable?,
     ): Result {
         logger.log(LogLevel.ERROR, "sync worker: $message; cancelling the work", cause)
-        val workManager = WorkManager.getInstance(applicationContext)
-        when (name) {
-            null -> workManager.cancelWorkById(id)
-            else -> workManager.cancelUniqueWork(RevoktWork.uniqueWorkName(name))
-        }
         return Result.failure()
     }
 
@@ -165,11 +173,17 @@ private fun Revokt.closed(): Boolean = state.value.lifecycle == RevoktLifecycle.
 private fun Revokt.invalid(): Boolean =
     runCatching { validate(state.value.enforcement).any { it.severity == Severity.ERROR } }.getOrDefault(false)
 
-/**
- * Whether this, or a cause (a second `start()` that waited on the first carries its throwable), is a seed for another
- * channel.
- */
+/** This and its causes, up to [MAX_CAUSES]: a second `start()` that waited on the first carries its throwable. */
+private fun Throwable.chain(): Sequence<Throwable> = generateSequence(this) { it.cause }.take(MAX_CAUSES)
+
+/** Whether this, or a cause, is a seed for another channel. */
 private fun Throwable.channelMismatch(): Boolean =
-    generateSequence(this) { it.cause }
-        .take(MAX_CAUSES)
-        .any { it is IllegalStateException && it.message?.startsWith(CHANNEL_MISMATCH) == true }
+    chain().any { it is IllegalStateException && it.message?.startsWith(CHANNEL_MISMATCH) == true }
+
+/**
+ * Whether this, or a cause, is the `IllegalStateException("closed")` that `close()` fails a pending call or a decoding
+ * `start()` with, or the `closed: …` one a call after it throws (spec §4). `close()` publishes `CLOSED` on `state`
+ * last, after those, so the state alone can still read `STARTED` here.
+ */
+private fun Throwable.closedFailure(): Boolean =
+    chain().any { it is IllegalStateException && (it.message == "closed" || it.message?.startsWith("closed:") == true) }

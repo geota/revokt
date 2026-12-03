@@ -107,6 +107,23 @@ public object RevoktWork {
     /** The provider [install] registered under [name], or null. */
     internal fun provider(name: String): Revokt.Provider? = providers[name]
 
+    /**
+     * The provider registered under [name]; when there is none, cancels the unique work `dev.revokt.sync.<name>` and
+     * returns null. Under [install]'s lock, so an [install] racing a worker run with no provider enqueues after this
+     * cancel, never before it: WorkManager runs its operations in the order they were enqueued.
+     */
+    internal fun cancelIfUninstalled(
+        context: Context,
+        name: String,
+    ): Revokt.Provider? {
+        val workManager = WorkManager.getInstance(context)
+        synchronized(lock) {
+            providers[name]?.let { return it }
+            workManager.cancelUniqueWork(uniqueWorkName(name))
+            return null
+        }
+    }
+
     /** The unique work name for [name] (spec §3). */
     internal fun uniqueWorkName(name: String): String = WORK_NAME_PREFIX + name
 }
