@@ -50,6 +50,12 @@ public object RevoktLimits {
     /** A verdict-cache entry's life in milliseconds, absolute from insertion on the monotonic `TimeSource`. */
     internal val VERDICT_CACHE_TTL: Long = 60_000
 
+    /** Acceptance-memo entries per trust manager, the 3-arg null-host retry memo (spec §5.1 flow step 1). */
+    internal val ACCEPTANCE_MEMO_ENTRIES: Int = 1_024
+
+    /** An acceptance-memo entry's life in milliseconds, absolute from insertion on the monotonic `TimeSource`. */
+    internal val ACCEPTANCE_MEMO_TTL: Long = 24L * 60 * 60 * 1_000
+
     /**
      * The least time in milliseconds between two anchor-snapshot rebuilds of one trust manager, on the monotonic
      * `TimeSource` (spec §5.1 limits, §4 `refreshAnchors`).
