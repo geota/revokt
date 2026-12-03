@@ -72,7 +72,7 @@ public class RevoktSyncWorker(
         return sync(name, revokt)
     }
 
-    /** The gated sync and its outcome mapping (spec §3), returning at once once [onStopped] is called. */
+    /** The gated sync and its outcome mapping (spec §3); it returns as soon as [onStopped] is called. */
     private fun sync(
         name: String,
         revokt: Revokt,
@@ -136,12 +136,9 @@ public class RevoktSyncWorker(
     ): Result {
         logger.log(LogLevel.ERROR, "sync worker: $message; cancelling the work", cause)
         val workManager = WorkManager.getInstance(applicationContext)
-        if (name ==
-            null
-        ) {
-            workManager.cancelWorkById(id)
-        } else {
-            workManager.cancelUniqueWork(RevoktWork.uniqueWorkName(name))
+        when (name) {
+            null -> workManager.cancelWorkById(id)
+            else -> workManager.cancelUniqueWork(RevoktWork.uniqueWorkName(name))
         }
         return Result.failure()
     }
