@@ -226,12 +226,16 @@ class AndroidTrustManagerDeviceTest {
             hosts.takeLast(2),
         )
         assertEquals("one full handshake", 1, delegate.handshakeChecks.get())
+        val before = delegate.threeArgHosts.toList()
         assertEquals(200, client.get(CT, second.port))
         assertEquals("the second connection was a full handshake, not a resumption", 2, delegate.handshakeChecks.get())
+        assertEquals("the second server's one handshake", 1, second.handshakes.get())
+        // A verdict-cache hit runs no decision step 4, so the second connection adds exactly its 3-arg call's two
+        // delegate calls: host', which threw, and the memo's null-host retry.
         assertEquals(
-            "its 3-arg call took the memo's retry too: ${delegate.threeArgHosts}",
-            listOf(CT, null),
-            delegate.threeArgHosts.toList().takeLast(2),
+            "its 3-arg call took the memo's retry too",
+            before + listOf(CT, null),
+            delegate.threeArgHosts.toList(),
         )
         assertEquals("a second connection in the verdict cache's TTL window: none", 0, events.drain())
         assertEquals(listOf(1, 1), listOf(server.requests.size, second.requests.size))
