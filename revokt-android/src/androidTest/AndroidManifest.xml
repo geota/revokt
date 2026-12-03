@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- The test APK's platform runner (the android-library convention's testInstrumentationRunner, #384): from API 28 the
-     runner and junit.framework are shared libraries the APK must name, or the instrumentation does not load. -->
+<!-- The emulator suite's test APK (#385): loopback sockets need INTERNET; the network security config trusts the build's
+     two test CAs (revokt-android/build.gradle.kts, deviceTestPki); ColdWiringService runs AndroidWiringStrictModeTest's
+     cold-process legs in a process of their own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
-        <uses-library android:name="android.test.base" />
-        <uses-library android:name="android.test.runner" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application android:networkSecurityConfig="@xml/revokt_device_nsc">
+        <service
+            android:name="dev.revokt.android.ColdWiringService"
+            android:exported="false"
+            android:process=":cold" />
     </application>
 </manifest>
