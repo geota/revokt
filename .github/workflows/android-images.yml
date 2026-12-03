@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Mirrors the Android emulator matrix's pinned emulator and system images into the Actions cache (CONTRIBUTING §6,
+# spec §11 0.3, DECISIONS D13): one cache entry per file of gradle/oracle-matrix.properties, keyed by its SHA-256. This
+# is the only job that writes them; the nightly android jobs restore them and fall back to Google when an entry was
+# evicted. An entry already in the cache is left alone, so a run without a new pin or an eviction downloads nothing.
+# Weekly, not nightly, so that a cache over its limit is not refilled every night at the Gradle caches' expense; the
+# nightly's restores keep the entries in use between runs. main only: entries saved elsewhere are not visible to the
+# nightly.
+name: android-images
+
+on:
+  schedule:
+    - cron: "41 1 * * 1"   # Mondays, before that night's nightly (02:23)
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: android-images
+  cancel-in-progress: false
+
+jobs:
+  entries:
+    name: entries (from the matrix)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      entries: ${{ steps.list.outputs.entries }}
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: block   # the checkout only
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/android_images.sh
+            gradle/oracle-matrix.properties
+          sparse-checkout-cone-mode: false
+      - name: the emulator and the image names
+        id: list
+        run: |
+          entries=$(bash .github/scripts/android_images.sh entries)
+          echo "entries=$entries" >> "$GITHUB_OUTPUT"
+
+  mirror:
+    name: mirror (${{ matrix.entry }})
+    needs: entries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: ${{ fromJSON(needs.entries.outputs.entries) }}
+    env:
+      ENTRY: ${{ matrix.entry }}
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: block   # the checkout, the Actions cache and Google's SDK repository
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            dl.google.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/android_images.sh
+            gradle/oracle-matrix.properties
+          sparse-checkout-cone-mode: false
+      - name: the cache key
+        id: pin
+        run: |
+          key=$(bash .github/scripts/android_images.sh get "$ENTRY" key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      # The path is the nightly's, byte for byte: the cache version hashes it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/android-mirror/${{ matrix.entry }}.zip
+          key: ${{ steps.pin.outputs.key }}
+          lookup-only: true
+      - name: download from Google and verify the pinned SHA-256
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/android_images.sh fetch "$ENTRY" "$HOME/android-mirror/$ENTRY.zip"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/android-mirror/${{ matrix.entry }}.zip
+          key: ${{ steps.pin.outputs.key }}
