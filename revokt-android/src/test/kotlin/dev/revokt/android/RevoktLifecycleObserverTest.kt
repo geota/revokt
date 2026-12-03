@@ -210,7 +210,13 @@ class RevoktLifecycleObserverTest {
         val revokt = created()
         val observer = observer { revokt }
         feed.fail = true
+        // The start task's sync is held in its fetch until onStart returns, so the observer's syncIfDue joins it. Once
+        // that sync had ended, the call would queue a sync of its own, SKIPPED by the new backoff, which could replace
+        // the FAILED lastSync before it is read.
+        val hold = CountDownLatch(1)
+        feed.hold = hold
         observer.onStart(owner)
+        hold.countDown()
         assertEquals(SyncOutcome.FAILED, revokt.awaitLastSync().outcome)
         assertEquals(1, feed.syncs.get())
         feed.fail = false
