@@ -234,7 +234,7 @@ tests; **live checks** are informational.
   manager and the next handshake for a previously cached chain misses both caches, `pathCacheHits`
   unchanged; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake is a verdict-cache miss (`generationEpoch`) and a path-cache hit; Android instrumented,
-  wired on the main thread under `StrictMode.detectDiskReads().penaltyDeath()` → no violation on a
+  wired on the main thread under `StrictMode.detectDiskReads()` → no violation on a
   cold process (the `start()` warm-up), after a trust-store change (the guarded delegate call) and
   with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate;
   `resetState()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
@@ -805,27 +805,41 @@ tests; **live checks** are informational.
     waits on its sync, and a run during a `close()` that has not yet published `CLOSED` (`syncIfDue()` throws) → failure
     and the work cancelled.
   - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
-    with and without a `<domain-config>`; the CT-gap path; a host whose `<domain-config>` declares its own
-    `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most one
-    event per connection and verdict-cache TTL window); an OkHttp `CertificatePinner` over a plain delegate pins against
-    the path §5.2 builds, so a pin matching only an extra presented certificate fails the call;
-    `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `false` over a plain delegate; the 2-arg
-    overload throws its flow step 1 with a `<domain-config>`; the 5-arg `checkServerTrusted` recorded per image as
-    present and public or not, and never called.
-  - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under
-    `StrictMode.detectDiskReads().penaltyDeath()` on a cold process, with and without `revokt-okhttp` on the class path
-    (with it, `build()` creates `OkHttpClient()`), after a trust-store change and with a Conscrypt
-    `TrustManagerImpl` over `AndroidCAStore` as delegate; (h)'s custom-delegate rows.
+    with and without a `<domain-config>`; the CT-gap path, without a `<domain-config>` → the null-host retry's chain
+    (`PLATFORM`), with one → `reconstruct` (`RECONSTRUCTED`); a host whose `<domain-config>` declares its own
+    `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (one event for
+    a connection whose 3-arg call threw at host' and took the null-host retry, none for a second connection in the
+    verdict-cache TTL window; with a `<domain-config>` the retry throws and the call fails); an OkHttp
+    `CertificatePinner` over a plain delegate pins against the path §5.2 builds, so a pin matching only an extra presented
+    certificate fails the call; `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `false` over a
+    plain delegate; the 2-arg overload throws its flow step 1 with a `<domain-config>`; the 5-arg `checkServerTrusted`
+    recorded per image as present and public or not (the nightly's step summary), and never called. The test APK's
+    network security config trusts a build-minted CA in its base config and gives one host a `<domain-config>` with
+    another as its own `<trust-anchors>`; "without a `<domain-config>`" is the platform's `RootTrustManager` over a key
+    store of the first CA. No test chain carries SCTs a CT log signed, so the CT gap is a delegate over the real
+    `RootTrustManager` whose handshake-time call validates at the peer host and whose hostname-only call throws.
+  - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under `StrictMode.detectDiskReads()`
+    (a listener penalty, so a violation fails its test with its stack rather than ending the run as `penaltyDeath()`
+    would) reads nothing there: on a cold process (a service in a process of its own, killed before and after), with
+    `revokt-okhttp` on the class path (`build()` creates `OkHttpClient()`) and with `AndroidHttpFetcher()`, the default
+    `http` without it, passed explicitly since one test APK has one class path (`AndroidHttpDefaultTest` covers the
+    lookup); after a trust-store change (`KeyChain.ACTION_TRUST_STORE_CHANGED` broadcast as root, on the userdebug
+    image only, an assumption skipping it elsewhere; the change is first seen to clear the network security config's
+    caches); and with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate, whose own unguarded call is
+    seen to read; (h)'s custom-delegate rows.
   - `AndroidFetcherDeviceTest` [emulator] ((g), android.md "The fetcher"): on `AndroidHttpFetcher`, a 401 → `FAILED`
     with `httpStatus` set, a 407 with no proxy configured → `FAILED` with no `httpStatus` (the platform throws), and
     through an HTTP proxy a 407 to the `CONNECT` → `FAILED` with no `httpStatus` and one from inside the tunnel →
     `FAILED` with `httpStatus` 407, none succeeding; a certificate lacking the host's SAN → `FAILED`, also under a
     permissive `HttpsURLConnection` default hostname verifier; a certificate naming the host only in its CN → `FAILED`
     (no CN fallback); a resumed connection to a host its session's certificate does not name → `FAILED` (the verifier
-    is asked on resumption). On the JVM `HttpsURLConnection` matches the name itself first, so only the device shows
-    the last two.
-  - `AndroidFuturesApi28Test` [emulator, API 28] ((h)): `close()` with a pending `readyFuture()`, a pending
-    `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`.
+    is asked on resumption; the session is one a handshake on the default factory cached, and the TLS 1.2 server sees
+    its session ID again, with no request). On the JVM `HttpsURLConnection` matches the name itself first, so only the
+    device shows the last two. Each row is an instance's first sync against a loopback server under the test APK's
+    trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
+  - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
+    `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
+    exceptionally, no `NoSuchMethodError`.
   - `CertificateFactoryReplayTest` [emulator] (§9.2): the corpus replay against the platform `CertificateFactory`,
     disagreements recorded per image in the oracle's format; the issuer store read back from the device; the default
     file system lists the `unix` attribute view.

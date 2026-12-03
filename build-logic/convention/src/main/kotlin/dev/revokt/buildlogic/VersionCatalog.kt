@@ -31,4 +31,9 @@ internal object VersionCatalog {
         catalog(project)?.findLibrary("robolectric-android-all")?.orElse(null)?.get()
             ?.let { "${it.module}:${it.versionConstraint.requiredVersion}" }
             ?: "org.robolectric:android-all-instrumented:16-robolectric-13921718-2-i7"
+
+    fun androidxTestRunner(project: Project): String =
+        catalog(project)?.findLibrary("androidx-test-runner")?.orElse(null)?.get()
+            ?.let { "${it.module}:${it.versionConstraint.requiredVersion}" }
+            ?: "androidx.test:runner:1.7.0"
 }
