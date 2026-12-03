@@ -81,9 +81,10 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
 - `onStart` hands that work to one daemon thread per process, `revokt-observer`, created at the first `onStart`, and
   returns at once: the provider, `start()` and `syncIfDue()` never run on the main thread, and a foreground while the
   thread is busy queues behind the work before it (`RevoktLifecycleObserverTest`).
-- A provider, `start()` or `syncIfDue()` that throws, a `CLOSED` instance's included, is logged at `WARN` through
+- A provider, `start()` or `syncIfDue()` that throws, a `CLOSED` instance's included, is logged through
   `RevoktAndroid.logger()` and that foreground skipped; the observer stays registered, and the next `onStart` asks the
-  provider again (`RevoktLifecycleObserverTest`). Without AndroidX Lifecycle on the classpath nothing is registered,
+  provider again. A provider's throw is a `WARN` each time; an instance's is a `WARN` the first time and a `DEBUG` while
+  that instance keeps failing, until a foreground succeeds (`RevoktLifecycleObserverTest`). Without AndroidX Lifecycle on the classpath nothing is registered,
   nothing is logged and nothing throws (`RevoktLifecycleAbsentTest`, run without Lifecycle's jars).
 - `RevoktAndroid.observeLifecycle(provider)` returns `Unit`. It registers at once on the main thread and otherwise
   posts the registration to the main looper, since `LifecycleRegistry.addObserver` refuses other threads; each call

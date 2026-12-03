@@ -205,8 +205,10 @@ keyring and listed under that primary in Google's published key `dl.google.com/l
 trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `a1947d1`):
 `0E225917414670F4442C250DFD533C07C264648F` (above) also trusts `androidx.lifecycle`;
 `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core`; and
-`A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14, so it verifies only what it signed before
-then) now trusts `androidx.annotation` and `androidx.profileinstaller`. Checked by `gpg --verify` of the
+`A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14) now trusts exactly `androidx.annotation`
+`annotation` and `annotation-jvm` 1.9.1 and `androidx.profileinstaller` `profileinstaller` 1.4.0, the files it signed
+on 2024-10-22 and 2024-09-12. Gradle's verification reads no key expiry or signature time, so an expired key trusted
+for a whole group would pass any later file it, or a leaked copy of it, signed: the version pin is the only limit. Checked by `gpg --verify` of the
 `dl.google.com` `.asc` signatures for the 18 jars, AARs and `.module` files of `lifecycle-*` 2.11.0, `annotation` 1.9.1,
 `collection` 1.5.0, `core-viewtree` 1.0.0 and `profileinstaller` 1.4.0, each under the subkey named, whose SHA-256s
 match the ones recorded. `androidx.arch.core`, `androidx.concurrent`, `androidx.startup` and `androidx.tracing` publish

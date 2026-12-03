@@ -143,8 +143,9 @@
          <trusted-key id="90EE19787A7BCF6FD37A1E9180C08B1C29100955" group="com.squareup"/>
          <trusted-key id="A5BD02B93E7A40482EB1D66A5F69AD087600B22C" group="org.ow2.asm"/>
          <trusted-key id="A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2">
-            <trusting group="androidx.annotation"/>
-            <trusting group="androidx.profileinstaller"/>
+            <trusting group="androidx.annotation" name="annotation" version="1.9.1"/>
+            <trusting group="androidx.annotation" name="annotation-jvm" version="1.9.1"/>
+            <trusting group="androidx.profileinstaller" name="profileinstaller" version="1.4.0"/>
          </trusted-key>
          <trusted-key id="AA70C7C433D501636392EC02153E7A3C2B4E5118" group="org.eclipse.ee4j"/>
          <trusted-key id="ADBC987D1A7B91DB6B0AAA81995EFBF4A3D20BEB" group="com.pinterest.ktlint"/>

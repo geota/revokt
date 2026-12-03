@@ -1190,8 +1190,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   nothing for the observer, whose `syncIfDue()` throws `IllegalStateException` at once there. It is logged at `WARN` and
   that foreground skipped, as a provider or `start()` that throws is, and the observer stays registered: there is no
   removal API for `observeLifecycle`, and the provider may return a fresh instance at the next foreground
-  (`android.md`, `RevoktLifecycleObserverTest`). Declined: removing the observer, which would end the foreground syncs
-  of an app whose provider replaces a closed instance. Neither reference has a counterpart (B78).
+  (`android.md`, `RevoktLifecycleObserverTest`). The `WARN` is logged once per instance: while the same instance keeps
+  failing (a `CLOSED` one, or a `start()` that cannot succeed, such as `SEED_CHANNEL_MISMATCH`), each later foreground
+  logs at `DEBUG`, until a foreground succeeds (#382 review). Declined: removing the observer, which would end the
+  foreground syncs of an app whose provider replaces a closed instance. Neither reference has a counterpart (B78).
 - 2026-12-01 (lead, #382; for the maintainer to confirm): **the observer logs through `RevoktAndroid.logger()` (B80).**
   android.md's `WARN` named no logger. A provider that throws leaves no instance, so its line can only go to the
   Android default; a `start()` throw goes there too, since `Revokt` does not expose its configured logger and an

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import java.util.zip.ZipFile
+
 // The Android binding (spec §3 module table, §5.2 and docs/spec/android.md): AndroidPlatformTrust (#379); storage, the
 // fetcher and the logger (#380), and the lifecycle observer (#382).
 plugins {
@@ -132,14 +134,23 @@ val testDebugUnitTestOkHttp =
     }
 
 // Spec §3's Class.forName guard (RevoktLifecycleAbsentTest, #382): the debug unit tests again without AndroidX
-// Lifecycle's jars, so observeLifecycle meets an app that lacks it. The test reads which leg it is on.
+// Lifecycle's classes, so observeLifecycle meets an app that lacks it. The test reads which leg it is on.
 val testDebugUnitTestNoLifecycle =
     tasks.register<Test>("testDebugUnitTestNoLifecycle") {
         description = "RevoktLifecycleAbsentTest without AndroidX Lifecycle on the class path (spec §3, §5.2)."
         group = "verification"
         val unitTest = tasks.named<Test>("testDebugUnitTest")
         testClassesDirs = files(unitTest.map { it.testClassesDirs })
-        classpath = files(unitTest.map { it.classpath }).filter { "lifecycle-" !in it.name && "lifecycle-" !in it.path }
+        // Drops each jar holding AndroidX Lifecycle's classes (package androidx.lifecycle, its group's only one), read
+        // from the jar rather than its path: AGP puts each AAR's classes on the unit-test class path through several
+        // transforms whose file names differ.
+        classpath =
+            files(unitTest.map { it.classpath }).filter { entry ->
+                !entry.isFile ||
+                    ZipFile(entry).use { zip ->
+                        zip.entries().asSequence().none { it.name.startsWith("androidx/lifecycle/") }
+                    }
+            }
         filter { includeTestsMatching("dev.revokt.android.RevoktLifecycleAbsentTest") }
         systemProperty("revokt.noLifecycle", "true")
         mustRunAfter(unitTest)

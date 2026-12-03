@@ -14,8 +14,10 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.revokt.CrliteChannel
 import dev.revokt.Enforcement
+import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktLogger
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.SyncFailure
@@ -40,6 +42,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLog
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -226,8 +229,23 @@ class RevoktLifecycleObserverTest {
         assertEquals(0, feed.syncs.get())
     }
 
+    /** The observer's lines, by level, from a logger that records them. */
+    private class Recorded : RevoktLogger {
+        val lines = CopyOnWriteArrayList<Pair<LogLevel, String>>()
+
+        override fun log(
+            level: LogLevel,
+            message: String,
+            cause: Throwable?,
+        ) {
+            lines += level to message
+        }
+
+        fun levels(): List<LogLevel> = lines.map { it.first }
+    }
+
     @Test
-    fun `a start that throws is logged at WARN and no sync runs`() {
+    fun `a start that throws is logged at WARN, again at DEBUG while it keeps failing, and no sync runs`() {
         val store = AndroidStorage.noBackup(context, "taken")
         val first = created(store)
         first.start()
@@ -235,26 +253,36 @@ class RevoktLifecycleObserverTest {
         val syncs = feed.syncs.get()
         // A second instance on one store throws from start() (spec §5.1), and stays CREATED.
         val second = created(AndroidStorage.noBackup(context, "taken"))
-        observer { second }.onStart(owner)
+        val log = Recorded()
+        val observer = RevoktLifecycleObserver({ second }, inline, log)
+        observer.onStart(owner)
         assertEquals(RevoktLifecycle.CREATED, second.state.value.lifecycle)
-        assertEquals(1, warnings().size)
-        assertTrue(warnings()[0], warnings()[0].contains("start()"))
+        assertEquals(listOf(LogLevel.WARN), log.levels())
+        assertTrue(log.lines[0].second, log.lines[0].second.contains("start()"))
+        observer.onStart(owner)
+        assertEquals("the same instance failing again", listOf(LogLevel.WARN, LogLevel.DEBUG), log.levels())
         assertEquals(syncs, feed.syncs.get())
     }
 
     @Test
-    fun `a closed instance is logged at WARN and that foreground skipped, and the next foreground syncs a fresh one`() {
+    fun `a closed instance is logged at WARN once and skipped, and the next foreground syncs a fresh one`() {
         val closed = created().also { it.close() }
         val next = AtomicReference(closed)
-        val observer = observer { next.get() }
+        val log = Recorded()
+        val observer = RevoktLifecycleObserver({ next.get() }, inline, log)
         observer.onStart(owner)
-        assertEquals(1, warnings().size)
+        observer.onStart(owner)
+        assertEquals("WARN once per instance, then DEBUG", listOf(LogLevel.WARN, LogLevel.DEBUG), log.levels())
         assertEquals(0, feed.syncs.get())
         val fresh = created()
         next.set(fresh)
         observer.onStart(owner)
         assertEquals(SyncOutcome.INSTALLED, fresh.awaitLastSync().outcome)
-        assertEquals(1, warnings().size)
+        assertEquals(2, log.lines.size)
+        // A failure after a foreground that succeeded is a WARN again, on the same instance or another.
+        fresh.close()
+        observer.onStart(owner)
+        assertEquals(listOf(LogLevel.WARN, LogLevel.DEBUG, LogLevel.WARN), log.levels())
     }
 
     @Test
