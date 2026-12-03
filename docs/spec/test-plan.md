@@ -472,9 +472,10 @@ tests; **live checks** are informational.
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
   is non-null from Java; every preset passes `validate(ENFORCE)` with no `ERROR` at every release
-  (including the M3/M4 one-minor `ALLOW` rows); ENFORCE with a revoked chain twice within the
-  verdict-cache TTL → two exceptions, `rejects[REVOKED] == 2`, one event; a Java consumer compile that builds a policy with `staleness` and
-  `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, implements `Exemption` as a
+  (including the M3/M4 one-minor `ALLOW` rows), on the live builder too (`RevoktValidateTest`, `consumers/java-consumer`); ENFORCE with a revoked chain twice within the
+  verdict-cache TTL → two exceptions, `rejects[REVOKED] == 2`, one event; a Java consumer compile (`consumers/java-consumer`, run against
+  the published artifacts) that builds a policy with `staleness` and
+  `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, non-null on a live `Rejected`, implements `Exemption` as a
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
 - **0.3 API rows** (0.3 gates; each group is one test class):
   - `RevoktSyncTest`: `sync()` in `CREATED` and after `close()` → `IllegalStateException`; a `sync()` during the start

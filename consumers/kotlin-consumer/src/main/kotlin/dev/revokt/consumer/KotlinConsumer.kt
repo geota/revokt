@@ -2,23 +2,40 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.revokt.consumer
 
+import dev.revokt.Dataset
+import dev.revokt.Enforcement
 import dev.revokt.Outcome
 import dev.revokt.PathStatus
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
+import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
+import dev.revokt.SeedSource
+import dev.revokt.Staleness
 import dev.revokt.VerifyResult
+import dev.revokt.jsse.Revokt
+import dev.revokt.jsse.awaitData
+import dev.revokt.of
+import dev.revokt.rejectStaleAfter
+import dev.revokt.signedSourceFailingAfter
 import dev.revokt.testing.CertId
 import dev.revokt.testing.ChainGenerator
 import dev.revokt.testing.KeyId
 import dev.revokt.testing.RecordedFixtures
 import dev.revokt.testing.ReferenceWalker
 import dev.revokt.testing.SymVerifier
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 
 /** A Kotlin consumer resolves the KMP root artifact and sees the public surface without opt-ins (spec §3.1 item 4). */
 fun main() {
     check(RevoktLimits.MAX_CHANGESET_RECORDS == 1_024) { "MAX_CHANGESET_RECORDS is not 1,024" }
     check(Outcome.entries.size == 2) { "Outcome is not the closed two-value enum" }
     testKit()
+    facade()
     println("kotlin-consumer: ok")
 }
 
@@ -40,4 +57,53 @@ private fun generatedWorld() {
     val world = ChainGenerator.generate(seed = 1)
     val keys = ReferenceWalker(world.anchors, world.verifier()).walk(world.presented)
     check(keys == setOf(world.honestKey)) { "the reference walker misses the honest key: $keys" }
+}
+
+/**
+ * The `@JvmSynthetic` sugar Java cannot see (spec §4): the `Revokt { }` block with its `sources { }`, `caches { }` and
+ * `limits { }` blocks and assignment-style `var`s, `awaitData` and the policy's `kotlin.time.Duration` overloads, the
+ * `suspend` `awaitReady()`, `sync()` and `resetState()`, and `state` collected as a flow.
+ */
+private fun facade() {
+    val policy =
+        RevoktPolicy.STRICT
+            .newBuilder()
+            .requiredDatasets(emptySet())
+            .staleness(Dataset.CRLITE, Staleness.of(3.days, 10.days))
+            .rejectStaleAfter(Dataset.CRLITE, 7.days)
+            .signedSourceFailingAfter(2.days)
+            .build()
+    val staleness = policy.staleness(Dataset.CRLITE)
+    check(staleness == Staleness.ofMillis(3.days.inWholeMilliseconds, 7.days.inWholeMilliseconds)) {
+        "the kotlin.time overloads did not take: $staleness"
+    }
+    val revokt =
+        Revokt {
+            sources { seed(SeedSource.none()) }
+            this.policy = policy
+            enforcement = Enforcement.OBSERVE
+            awaitData(1.seconds)
+            caches {
+                pathEntries = 16
+                verdictEntries = 16
+            }
+            limits { maxTrustManagers = 4 }
+        }
+    check(revokt.state.value.lifecycle == RevoktLifecycle.CREATED) { "state before start(): ${revokt.state.value}" }
+    runBlocking {
+        withTimeout(60.seconds) {
+            revokt.use {
+                it.start()
+                it.awaitReady()
+                it.trustManager.awaitReady()
+                val started = it.state.first { s -> s.lifecycle == RevoktLifecycle.STARTED && s.ready }
+                check(started.enforcement == Enforcement.OBSERVE) { "state enforcement: $started" }
+                val result = it.sync()
+                it.state.first { s -> s.lastSync != null }
+                check(result.outcome == it.state.value.lastSync?.outcome) { "sync() and state disagree: $result" }
+                it.resetState()
+            }
+            check(revokt.state.first { it.lifecycle == RevoktLifecycle.CLOSED }.lifecycle == RevoktLifecycle.CLOSED)
+        }
+    }
 }
