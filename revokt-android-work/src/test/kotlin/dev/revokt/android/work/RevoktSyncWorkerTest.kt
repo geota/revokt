@@ -173,11 +173,31 @@ class RevoktSyncWorkerTest {
     private val failure = ListenableWorker.Result.failure()
 
     @Test
+    fun `a CREATED instance is started by the run, which joins the start task's first sync`() {
+        val revokt = created()
+        install("created", { revokt })
+        assertEquals(success, run("created"))
+        assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
+        assertEquals(SyncOutcome.INSTALLED, revokt.lastOutcome())
+        assertEquals("the start task's first sync only", 1, feed.syncs.get())
+    }
+
+    @Test
     fun `INSTALLED, UNCHANGED and SKIPPED are a success, FAILED a retry`() {
+        // Started here, with a first sync that failed, so that each run's sync is its own, never the start task's.
         val revokt = created()
         install("outcomes", { revokt })
-        assertEquals("the start task's first sync, INSTALLED", success, run("outcomes"))
-        assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
+        feed.fail = true
+        revokt.start()
+        assertEquals(SyncOutcome.FAILED, eventually { revokt.state.value.lastSync }.outcome)
+        feed.fail = false
+        clock.millis += 60_000
+        assertEquals("under the failure backoff, nothing fetched", success, run("outcomes"))
+        val skipped = revokt.state.value.lastSync
+        assertEquals(SyncOutcome.SKIPPED to SyncFailure.BACKOFF, skipped?.outcome to skipped?.failure)
+        assertEquals(1, feed.syncs.get())
+        clock.millis += 15 * 60_000
+        assertEquals("past the backoff, with no success yet", success, run("outcomes"))
         assertEquals(SyncOutcome.INSTALLED, revokt.lastOutcome())
         clock.millis += 6 * hour
         assertEquals(success, run("outcomes"))
@@ -186,14 +206,7 @@ class RevoktSyncWorkerTest {
         feed.fail = true
         assertEquals(retry, run("outcomes"))
         assertEquals(SyncOutcome.FAILED, revokt.lastOutcome())
-        feed.fail = false
-        clock.millis += 60_000
-        val fetched = feed.syncs.get()
-        assertEquals("under the failure backoff", success, run("outcomes"))
-        val skipped = revokt.state.value.lastSync
-        assertEquals(SyncOutcome.SKIPPED to SyncFailure.BACKOFF, skipped?.outcome to skipped?.failure)
-        assertEquals("nothing fetched", fetched, feed.syncs.get())
-        assertEquals(3, feed.syncs.get())
+        assertEquals(4, feed.syncs.get())
         assertEquals(emptyList<String>(), lines(Log.WARN) + lines(Log.ERROR))
     }
 
@@ -396,9 +409,16 @@ class RevoktSyncWorkerTest {
         Files.setPosixFilePermissions(root.toPath(), PosixFilePermissions.fromString("rwxrwx---"))
         val revokt = created(AndroidStorage.noBackup(context, "shared"))
         install("fallback", { revokt })
-        assertEquals(success, run("fallback"))
+        // The start task's first sync fails, so the install is the run's own sync.
+        feed.fail = true
+        revokt.start()
+        assertEquals(SyncOutcome.FAILED, eventually { revokt.state.value.lastSync }.outcome)
         assertTrue(revokt.state.value.storageFallback)
+        feed.fail = false
+        clock.millis += 16 * 60_000
+        assertEquals(success, run("fallback"))
         assertEquals(SyncOutcome.INSTALLED, revokt.lastOutcome())
+        assertEquals(2, feed.syncs.get())
         assertEquals("nothing written to the store", listOf<String>(), root.list()!!.toList())
     }
 
