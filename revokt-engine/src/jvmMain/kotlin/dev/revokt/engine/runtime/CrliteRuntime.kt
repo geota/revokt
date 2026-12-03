@@ -9,7 +9,6 @@ import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.Evaluator
-import dev.revokt.Freshness
 import dev.revokt.HttpFetcher
 import dev.revokt.LogLevel
 import dev.revokt.MozillaRemoteSettings
@@ -97,7 +96,7 @@ public class CrliteRuntime internal constructor(
     channel: CrliteChannel?,
     private val crlite: Boolean,
     private val fetchingSource: Boolean,
-    private val engine: RevocationEngine,
+    internal val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
     policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,
@@ -1091,48 +1090,6 @@ public class CrliteRuntime internal constructor(
      */
     public fun clear() {
         snapshot.publish(emptySnapshot(crlite, pending = false, epoch = snapshot.snapshot.generationEpoch + 1))
-    }
-
-    /**
-     * The engine as a [TestDataEngine] (spec testing.md `setRevoked`): throws [IllegalArgumentException] for any other
-     * engine, the Kotlin engine included, so the test-data hook never runs on a production instance.
-     */
-    public fun testDataEngine(): TestDataEngine =
-        requireNotNull(engine as? TestDataEngine) {
-            "the engine \"${engine.name}\" is not revokt-testing's: only an instance built from FakeRevokt.builder() " +
-                "takes test data (spec testing.md)"
-        }
-
-    /**
-     * Publishes the [TestDataEngine]'s own generation (spec testing.md `setRevoked`), on the loader only: [install]
-     * replaces the engine's data and returns its generation id, then the `CRLITE` entry is that id, not from a seed, not
-     * pending, `RECORD_LAST_MODIFIED` at [nowMillis], with `generationEpoch++` so the verdict caches miss. It writes
-     * nothing else: no store, seed, pin, rollback floor or `updater.json`, and no sync result. Throws
-     * [IllegalArgumentException] before [install] runs when the engine is not a [TestDataEngine].
-     */
-    public fun publishTestGeneration(
-        nowMillis: Long,
-        install: (TestDataEngine) -> String,
-    ) {
-        val generationId = install(testDataEngine())
-        val current = snapshot.snapshot
-        val generation =
-            DatasetGeneration(
-                generationId = generationId,
-                freshness = Freshness.RECORD_LAST_MODIFIED,
-                fromSeed = false,
-                sourceTimestampMillis = nowMillis,
-                seedFormat = null,
-                pending = false,
-                staleGateOpen = true,
-            )
-        snapshot.publish(
-            GenerationSnapshot(
-                current.generationEpoch + 1,
-                current.datasets + (Dataset.CRLITE to generation),
-                engine.coverageEndMillis,
-            ),
-        )
     }
 
     /**

@@ -16,7 +16,6 @@ import dev.revokt.EvaluationRequest
 import dev.revokt.ExemptionContext
 import dev.revokt.FallbackReason
 import dev.revokt.FetchRequest
-import dev.revokt.FetchResponse
 import dev.revokt.Finding
 import dev.revokt.Freshness
 import dev.revokt.HttpFetcher
@@ -222,11 +221,9 @@ class TestOutputsTest {
 
         val requests = CopyOnWriteArrayList<FetchRequest>()
         val fetcher =
-            object : HttpFetcher {
-                override fun fetch(request: FetchRequest): FetchResponse {
-                    requests += request
-                    throw IOException("no network in this test")
-                }
+            HttpFetcher { request ->
+                requests += request
+                throw IOException("no network in this test")
             }
         val fetching =
             FakeRevokt

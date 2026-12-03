@@ -38,6 +38,8 @@ import dev.revokt.engine.runtime.ResetEnd
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.runtime.publishTestGeneration
+import dev.revokt.engine.runtime.testDataEngine
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
@@ -1306,7 +1308,7 @@ public class Revokt private constructor(
     /**
      * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
      * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
-     * at the clock's reading with `generationEpoch++` ([CrliteRuntime.publishTestGeneration]), and [state] is published
+     * at the clock's reading with `generationEpoch++` ([dev.revokt.engine.runtime.publishTestGeneration]), and [state] is published
      * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
      * `SyncResult` and no event. No production path calls it.
      *
