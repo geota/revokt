@@ -12,6 +12,7 @@ import dev.revokt.CrliteSct
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.Freshness
+import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
@@ -24,6 +25,7 @@ import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.Revokt
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -207,30 +209,39 @@ class FakeRevocationsTest {
 
     @Test
     fun `a call writes no store key, records no sync and emits no event`() {
+        val plain = started()
+        val events = plain.listen()
+        FakeRevokt.setRevoked(plain, listOf(FakePki.leaf().revoked))
+        assertNull(plain.state.value.lastSync)
+        assertEquals(emptyList(), events.all)
+
+        // A channel, a seed and a fetching source, so the store has its layout and an updater.json with the rollback
+        // floor: the seed does not load (an empty archive) and every fetch fails, so nothing installs before the call.
         val backend = RecordingBackend()
-        // A channel and a seed, so the store has its layout and the start task wrote what it writes: the seed does not
-        // load (an empty archive), so it is still the only data source when setRevoked runs.
-        val revokt =
+        val fetching =
             started(Enforcement.OBSERVE) {
                 storage(RevoktStorage.of(backend))
                 channel(CrliteChannel.DEFAULT)
                 seed(SeedSource.of { ByteArray(0).inputStream() })
+                remoteSettings(MozillaRemoteSettings.DEFAULT)
+                http { throw IOException("no network in this test") }
             }
-        val events = revokt.listen()
+        fetching.syncBlocking()
         val names = backend.names()
-        val writes = backend.writes.get()
-        FakeRevokt.setRevoked(revokt, listOf(FakePki.leaf().revoked))
-        assertTrue(names.isNotEmpty(), "the start task wrote the store's layout")
-        assertEquals(names, backend.names())
-        assertEquals(writes, backend.writes.get())
+        val files = names.associateWith { checkNotNull(backend.read(it)).toList() }
+        val changes = backend.changes.get()
+        val lastSync = fetching.state.value.lastSync
+        FakeRevokt.setRevoked(fetching, listOf(FakePki.leaf().revoked))
+        assertTrue("updater.json" in names.map { it.substringAfterLast('/') }, "$names")
+        assertEquals(files, backend.names().associateWith { checkNotNull(backend.read(it)).toList() })
+        assertEquals(changes, backend.changes.get())
+        assertEquals(lastSync, fetching.state.value.lastSync)
         assertEquals(
             "fake/1",
-            revokt.state.value.dataStates
+            fetching.state.value.dataStates
                 .getValue(Dataset.CRLITE)
                 .generationId,
         )
-        assertNull(revokt.state.value.lastSync)
-        assertEquals(emptyList(), events.all)
     }
 
     @Test
@@ -314,10 +325,12 @@ class FakeRevocationsTest {
         assertFalse(value == RevokedSerial.of(ByteArray(32) { it.toByte() }, byteArrayOf(0, 5)))
     }
 
-    /** A store backend in memory that counts writes, so a test sees that nothing was written. */
+    /** A store backend in memory that counts writes and deletes, so a test sees that nothing changed. */
     private class RecordingBackend : StorageBackend {
         private val files = ConcurrentHashMap<String, ByteArray>()
-        val writes = AtomicInteger()
+
+        /** Writes and deletes so far. */
+        val changes = AtomicInteger()
 
         override fun read(name: String): ByteArray? = files[name]?.copyOf()
 
@@ -325,11 +338,12 @@ class FakeRevocationsTest {
             name: String,
             bytes: ByteArray,
         ) {
-            writes.incrementAndGet()
+            changes.incrementAndGet()
             files[name] = bytes.copyOf()
         }
 
         override fun delete(name: String) {
+            changes.incrementAndGet()
             files.remove(name)
         }
 
