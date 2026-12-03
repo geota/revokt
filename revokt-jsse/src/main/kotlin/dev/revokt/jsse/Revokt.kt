@@ -1308,19 +1308,22 @@ public class Revokt private constructor(
     /**
      * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
      * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
-     * at the clock's reading with `generationEpoch++` ([dev.revokt.engine.runtime.publishTestGeneration]), and [state] is published
+     * at the clock's reading with `generationEpoch++` (the runtime's `publishTestGeneration`), and [state] is published
      * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
      * `SyncResult` and no event. No production path calls it.
      *
-     * Throws [IllegalArgumentException] first when the engine is not revokt-testing's ([TestDataEngine]), so a production
-     * instance never takes test data; then [IllegalStateException] outside `STARTED`, on the loader thread, and when
-     * [close] runs before the publish; what [install] throws propagates, with nothing published.
+     * The checks run in this order: [IllegalArgumentException] first, before any lifecycle check, when the engine is not
+     * revokt-testing's ([TestDataEngine]) or reads a filter format, so a production instance never takes test data; then
+     * [IllegalStateException] outside `STARTED` and on the loader thread. A check [install] itself makes runs on the
+     * loader, after those. [IllegalStateException] also when [close] runs before the publish; what [install] throws
+     * propagates, with nothing published. An interrupt while waiting throws [InterruptedException] and leaves the task
+     * queued: the generation may still be published after the call threw.
      */
     @RevoktInternalApi
     @Suppress("ForbiddenVoid") // The loader task's future: CompletableFuture<Void>, as a rebuild's.
     @Throws(InterruptedException::class)
     public fun publishTestGeneration(install: (TestDataEngine) -> String) {
-        runtime.testDataEngine()
+        runtime.testDataEngine(config.engineFormats)
         check(Thread.currentThread() !== loaderThread) {
             "publishTestGeneration() on the revokt loader thread, which it would wait for (spec testing.md)"
         }
@@ -1361,7 +1364,7 @@ public class Revokt private constructor(
     ) {
         try {
             purgeContextsFromLoader()
-            runtime.publishTestGeneration(nowMillis(), install)
+            runtime.publishTestGeneration(config.engineFormats, nowMillis(), install)
             publish()
             future.complete(null)
         } catch (e: VirtualMachineError) {

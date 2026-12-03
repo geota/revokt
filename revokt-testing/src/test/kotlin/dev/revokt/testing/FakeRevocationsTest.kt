@@ -11,9 +11,12 @@ import dev.revokt.CrliteQueryResult
 import dev.revokt.CrliteSct
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
+import dev.revokt.FilterFormat
 import dev.revokt.Freshness
+import dev.revokt.GenerationFiles
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
@@ -21,6 +24,7 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.Verdict
+import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.Revokt
 import org.junit.jupiter.api.AfterEach
@@ -272,6 +276,46 @@ class FakeRevocationsTest {
     }
 
     @Test
+    fun `the runtime hook refuses a test-data engine that reads a filter format`() {
+        val revokt =
+            FakeRevokt
+                .builder()
+                .revocationEngine(ReadingTestEngine())
+                .build()
+                .also { opened += it }
+        var called = false
+        val install: (TestDataEngine) -> String = {
+            called = true
+            "fake/1"
+        }
+        // Before any lifecycle check: IllegalArgumentException in CREATED too, not IllegalStateException.
+        assertFailsWith<IllegalArgumentException> { revokt.publishTestGeneration(install) }
+        revokt.start()
+        assertFailsWith<IllegalArgumentException> { revokt.publishTestGeneration(install) }
+        assertFalse(called)
+        assertEquals(emptyMap(), revokt.state.value.dataStates)
+    }
+
+    @Test
+    fun `a revoked leaf whose serial content starts with a sign byte is Rejected(REVOKED)`() {
+        // 0x80 has its high bit set, so DER keeps the leading 00: the pair must carry it as revokt's parser reads it.
+        val leaf = FakePki.leaf(serial = byteArrayOf(0, 0x80.toByte(), 0x2a))
+        val revokt = started()
+        FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
+        val failure = assertNotNull(server(leaf).handshake(revokt.trustManager(delegate)))
+        val rejected = assertNotNull(revoktCause(failure)?.verdict)
+        assertEquals(Rule.REVOKED, rejected.rule)
+        assertEquals(CrliteQueryResult.REVOKED, rejected.crlite?.result)
+        // Without the sign byte it is another serial, so the same leaf is not revoked.
+        val other = started()
+        FakeRevokt.setRevoked(
+            other,
+            listOf(RevokedSerial.of(leaf.revoked.issuerSpkiSha256, byteArrayOf(0x80.toByte(), 0x2a))),
+        )
+        assertNull(server(leaf).handshake(other.trustManager(delegate)))
+    }
+
+    @Test
     fun `in CREATED and after close() setRevoked throws IllegalStateException`() {
         val revokt = FakeRevokt.builder().build().also { opened += it }
         assertFailsWith<IllegalStateException> { FakeRevokt.setRevoked(revokt, emptyList()) }
@@ -323,6 +367,21 @@ class FakeRevocationsTest {
         assertContentEquals(byteArrayOf(5), value.serial)
         assertTrue(value == RevokedSerial.of(ByteArray(32) { it.toByte() }, byteArrayOf(5)))
         assertFalse(value == RevokedSerial.of(ByteArray(32) { it.toByte() }, byteArrayOf(0, 5)))
+    }
+
+    /** A test-data engine that reads V3, which the hook must refuse: its data could then be a seed's or a sync's. */
+    private class ReadingTestEngine : TestDataEngine {
+        override val formats: Set<FilterFormat> get() = setOf(FilterFormat.V3)
+
+        override val coverageEndMillis: Long? get() = null
+
+        override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
+
+        override fun activate(prepared: PreparedGeneration): Unit = error("not used")
+
+        override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NO_DATA
+
+        override fun close() = Unit
     }
 
     /** A store backend in memory that counts writes and deletes, so a test sees that nothing changed. */

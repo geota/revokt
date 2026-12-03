@@ -47,8 +47,11 @@ public object FakeRevokt {
      * `NO_SCTS` without SCTs and `NOT_REVOKED` with them. Nothing else moves: no store write, seed, pin, signature
      * check, rollback floor or `updater.json` write, no `SyncResult` and no event.
      *
-     * Throws [IllegalArgumentException] when [revokt]'s engine is not this preset's, and [IllegalStateException] outside
-     * `STARTED` (and from the loader thread).
+     * Throws [IllegalArgumentException] when [revokt]'s engine is not revokt-testing's, and [IllegalStateException]
+     * outside `STARTED` (and from the loader thread), in that order. Whether the engine is this preset's `FakeEngine`, not
+     * merely a test-data engine, is checked on the loader after the lifecycle, so only an engine no preset makes meets
+     * an [IllegalStateException] first. An interrupt while waiting throws [InterruptedException]; the set may still be
+     * published after the call threw.
      */
     @RevoktTestingApi
     @JvmStatic
