@@ -208,9 +208,11 @@ tests; **live checks** are informational.
   below the generation the engine serves; the seed's install over its own stored blobs → reuses each that re-hashes
   and rewrites a rotted one (`storeFailures++`); no seed load prunes; a throwing `updater.json` or pointer read → `STORE_FAILED`, nothing written;
   a seed archive over 256 MiB, or a source that never ends → `SEED_UNREADABLE`, no store failure; (g) fetcher: [0.3] the feed host's own
-  chain revoked in the stored generation → the fetch proceeds over the platform's trust manager and installs; [0.3] an
+  chain revoked in the stored generation → the fetch proceeds over the platform's trust manager and installs (the
+  install `FeedHostRevokedSyncTest`, the JDK fetcher's handshake beside a revokt trust manager that rejects the host
+  `FeedHostRevokedTest`); [0.3] an
   OkHttp base client whose trust manager is revokt's (wired with `.revokt(...)`) → `build()` throws
-  `IllegalArgumentException`;
+  `IllegalArgumentException` (`OkHttpFetcherBuildTest`; the message names the rule and never a URL, `RevoktBuilderTest`);
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
@@ -498,8 +500,10 @@ tests; **live checks** are informational.
     diagnostics.
   - `RevoktTrustManagerTest` (SunJSSE over a local `SSLServerSocket` and the §9.1 chain generator; it also runs the
     trust-manager invariants and the (h) wiring rows): a revoked chain under `ENFORCE` → `RevoktCertificateException`
-    carrying the `Rejected` verdict, and under `OBSERVE` the handshake succeeds; `isSameTrustConfiguration` → the
-    delegate's public method of that name when it declares one, else `true`.
+    carrying the `Rejected(REVOKED)` verdict, its cause's reason `BasicReason.REVOKED`, and under `OBSERVE` the
+    handshake succeeds (the chain revoked through `FakeRevokt.setRevoked`, testing.md; "a revoked chain throws
+    RevoktCertificateException carrying Rejected under ENFORCE, and OBSERVE passes it"); `isSameTrustConfiguration`
+    → the delegate's public method of that name when it declares one, else `true`.
   - `RevoktStatusTest`: a live `status()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
     and `wouldRejects` under `OBSERVE` only; `unevaluated[NOT_STARTED]` in `CREATED`, `[CLOSED]` after `close()` and
     `[OFF]` under `OFF`, each with `evaluations` unchanged; a `PLATFORM_ONLY` chain counts `noIssuer[PLATFORM_ONLY]`;

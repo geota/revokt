@@ -626,6 +626,28 @@ class RevoktBuilderTest {
         assertEquals(0, refusing.checks)
     }
 
+    @Test
+    fun `a self-lockout refusal reaches the caller as the fetcher worded it, naming the rule and never a URL`() {
+        // OkHttpFetcher's wording (OkHttpFetcherBuildTest); build() adds no context to it, no source URL included.
+        val rule =
+            "http: OkHttpFetcher's base client is wired with revokt (its x509TrustManager is a RevoktTrustManager, " +
+                "or its sslSocketFactory is revokt's); revokt's own fetches must not run behind a revokt trust " +
+                "manager (spec §4, §10 \"No self-lockout\")"
+        val e =
+            assertFailsWith<IllegalArgumentException> {
+                bare()
+                    .remoteSettings(
+                        remoteSettings(baseUrl = "https://feed.example/v1", attachmentBaseUrl = "https://cdn.example/"),
+                    ).http(CheckingFetcher(refusal = rule))
+                    .build()
+            }
+        assertEquals(rule, e.message)
+        val message = e.message.orEmpty()
+        assertTrue("No self-lockout" in message, message)
+        assertFalse("://" in message || "feed.example" in message || "cdn.example" in message, message)
+        assertNull(e.cause)
+    }
+
     // R an engine instance goes into one Revokt only (spec §3.2).
 
     @Test

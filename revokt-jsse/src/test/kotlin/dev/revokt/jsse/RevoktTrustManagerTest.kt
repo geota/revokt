@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:OptIn(RevoktInternalApi::class)
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
 
 package dev.revokt.jsse
 
+import dev.revokt.CrliteQueryResult
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
@@ -19,16 +20,20 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
+import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.UnevaluatedReason
+import dev.revokt.Verdict
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.fetch.RecordingTrustManager
 import dev.revokt.jsse.fetch.TestPki
 import dev.revokt.jsse.hidden.hiddenDelegate
+import dev.revokt.testing.FakeRevokt
+import dev.revokt.testing.RevokedSerial
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -70,11 +75,11 @@ import kotlin.test.assertTrue
 /**
  * `revokt.trustManager` (spec §4, §5.1 flow steps 1 to 4, "Anchor snapshot", lifecycle; §5.3) over SunJSSE: a local
  * `SSLServerSocket` presenting [TestPki]'s leaf and CA, and a delegate that trusts that CA alone. The trust-manager
- * invariants, the (h) wiring rows and the `RevoktTrustManagerTest` API row of `test-plan.md`; the verdict itself
- * (`REVOKED` over a published generation, `PLATFORM_ONLY`) is `HandshakeEvaluationTest`'s (revokt-engine), since no
- * revokt-jsse test installs a generation. A rejecting configuration here is [refusing]: a verifier that verifies no
- * signature and no PKIX fallback, so the honest chain the platform accepts is `NO_ISSUER(PLATFORM_ONLY)`, which the
- * [rejecting] policy rejects.
+ * invariants, the (h) wiring rows and the `RevoktTrustManagerTest` API row of `test-plan.md`. The revoked chain of that
+ * row is [revoked]: a `FakeRevokt` (revokt-testing) whose published set lists the loopback leaf, so its engine answers
+ * `REVOKED`; the verdict's decision matrix stays `HandshakeEvaluationTest`'s (revokt-engine). Every other rejecting
+ * configuration here is [refusing]: a verifier that verifies no signature and no PKIX fallback, so the honest chain
+ * the platform accepts is `NO_ISSUER(PLATFORM_ONLY)`, which the [rejecting] policy rejects.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class RevoktTrustManagerTest {
@@ -130,7 +135,7 @@ class RevoktTrustManagerTest {
         override fun anchors(delegate: X509TrustManager): List<X509Certificate> = anchors()
     }
 
-    /** No required dataset, so no `NO_DATA` (no revokt-jsse test installs data) and an `ENFORCE` start validates. */
+    /** No required dataset, so no `NO_DATA` (only [revoked] publishes data here) and an `ENFORCE` start validates. */
     private val accepting: RevoktPolicy =
         RevoktPolicy.DEFAULT
             .newBuilder()
@@ -276,6 +281,39 @@ class RevoktTrustManagerTest {
         off.start()
         assertNull(handshake(off.trustManager, port))
         assertEquals(1, off.unevaluated(UnevaluatedReason.OFF), "OFF returns after step 1")
+    }
+
+    /** A [FakeRevokt] preset over [TestTrust], started, whose published set revokes the loopback leaf (#405). */
+    private fun revoked(enforcement: Enforcement): Revokt {
+        val revokt =
+            FakeRevokt
+                .builder()
+                .enforcement(enforcement)
+                .also { it.platformTrust = TestTrust() }
+                .open()
+        revokt.start()
+        FakeRevokt.setRevoked(revokt, listOf(RevokedSerial.of(TestPki.loopback.certificate, TestPki.ca)))
+        return revokt
+    }
+
+    @Test
+    fun `a revoked chain throws RevoktCertificateException carrying Rejected under ENFORCE, and OBSERVE passes it`() {
+        val port = server()
+        val enforced = revoked(Enforcement.ENFORCE)
+        val thrown = assertNotNull(handshake(enforced.trustManager, port), "ENFORCE refuses the revoked chain")
+        val e = assertNotNull(revoktCause(thrown), "$thrown")
+        val verdict = assertIs<Verdict.Rejected>(e.verdict)
+        assertEquals(Rule.REVOKED, verdict.rule)
+        assertEquals(CrliteQueryResult.REVOKED, verdict.crlite?.result)
+        val cause = assertIs<CertPathValidatorException>(e.cause)
+        assertEquals(CertPathValidatorException.BasicReason.REVOKED, cause.reason)
+        assertEquals(1L, enforced.status().rejects[Rule.REVOKED])
+        assertEquals(0, enforced.handshakeGate.inFlight(), "a throwing handshake leaves the in-flight count")
+
+        val observed = revoked(Enforcement.OBSERVE)
+        assertNull(handshake(observed.trustManager, port), "OBSERVE never throws")
+        assertEquals(1L, observed.status().wouldRejects[Rule.REVOKED], "OBSERVE evaluated it as a would-reject")
+        assertEquals(0L, observed.status().rejects[Rule.REVOKED])
     }
 
     @Test
