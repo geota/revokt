@@ -400,21 +400,26 @@ class RevoktSyncWorkerTest {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
             ZipInputStream(ByteArrayInputStream(FixtureFeed.seed)).use { input ->
-                while (true) {
-                    val entry = input.nextEntry ?: break
-                    var bytes = input.readBytes()
-                    if (entry.name == "seed.json") {
-                        val header = String(bytes, Charsets.UTF_8)
-                        check("\"channel\":\"COMPAT\"" in header) { header }
-                        bytes = header.replace("\"channel\":\"COMPAT\"", "\"channel\":\"$channel\"").toByteArray()
-                    }
+                generateSequence { input.nextEntry }.forEach { entry ->
+                    val bytes = input.readBytes()
                     zip.putNextEntry(ZipEntry(entry.name))
-                    zip.write(bytes)
+                    zip.write(if (entry.name == "seed.json") retargeted(bytes, channel) else bytes)
                     zip.closeEntry()
                 }
             }
         }
         return out.toByteArray()
+    }
+
+    /** `seed.json`'s [bytes] with its `channel` changed from `COMPAT` to [channel]. */
+    private fun retargeted(
+        bytes: ByteArray,
+        channel: String,
+    ): ByteArray {
+        val header = String(bytes, Charsets.UTF_8)
+        val compat = "\"channel\":\"COMPAT\""
+        check(compat in header) { header }
+        return header.replace(compat, "\"channel\":\"$channel\"").toByteArray(Charsets.UTF_8)
     }
 
     /**
