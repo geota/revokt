@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Nightly (CONTRIBUTING §6): the native oracle job, the EA replay, fuzzing, the Android matrix and the minified-build
-# tests. Each job is added with its milestone; today the native build skeleton, the EA replay and the two release
-# watches run. Never a PR gate. The nightly goes red only when something breaks: a newer upstream release is news, not
-# a failure, so the release watches open, update or close one issue each and stay green (#211). The purity compile
-# runs in ci-extras on every PR and push, so it has no nightly job.
+# tests. Each job is added with its milestone; today the native build skeleton, the EA replay, the two release
+# watches and the Android emulator matrix run. Never a PR gate; the `run/android` label runs the Android matrix alone
+# on a PR. The nightly goes red only when something breaks: a newer upstream release is news, not a failure, so the
+# release watches open, update or close one issue each and stay green (#211). The purity compile runs in ci-extras on
+# every PR and push, so it has no nightly job.
 name: nightly
 
 on:
@@ -192,9 +193,226 @@ jobs:
           LABELS: area/upki,kind/chore
         run: bash .github/scripts/release_watch.sh "$NEWS"
 
-  android:
-    name: android (emulator matrix; from 0.3)
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.label.name == 'run/android')
+  # The Android emulator matrix (CONTRIBUTING §6, spec §11 0.3, DECISIONS D13): one job per system image of
+  # gradle/oracle-matrix.properties. Each job downloads the pinned emulator and its image from Google and verifies the
+  # pinned SHA-256 before use (.github/scripts/android_images.sh). Nothing is put in the Actions cache: the repository's
+  # 10 GB is the Gradle caches' and the corpus's (D13, 2026-12-03), and the Gradle cache is read-only here.
+  android-images:
+    name: android images (from the matrix)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run/android'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.list.outputs.images }}
     steps:
-      - run: echo "The emulator matrix (API 28, 31, 34, 36) lands with milestone 0.3 (CONTRIBUTING §6)."
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: block   # the checkout only
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/android_images.sh
+            gradle/oracle-matrix.properties
+          sparse-checkout-cone-mode: false
+      - name: the image names
+        id: list
+        run: |
+          images=$(bash .github/scripts/android_images.sh images)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
+  android:
+    name: android (${{ matrix.image }})
+    needs: android-images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.android-images.outputs.images) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          # ci.yml's ci-extras list without JetBrains (no Kotlin/Native compile here); dl.google.com serves the
+          # emulator and the images. The Ubuntu archive serves the emulator's system libraries: the runner's
+          # apt-mirrors.txt lists its cloud region's mirror first (us-west-2.ec2 or azure, over http, hence the
+          # wildcard), then archive and security over https. The emulator's own traffic is blocked: no test reaches out.
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            api.adoptium.net:443
+            services.gradle.org:443
+            downloads.gradle.org:443
+            plugins.gradle.org:443
+            plugins-artifacts.gradle.org:443
+            repo.maven.apache.org:443
+            repo1.maven.org:443
+            dl.google.com:443
+            maven.google.com:443
+            *.archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: download the emulator and the image from Google and verify the pinned SHA-256s
+        run: |
+          set -euo pipefail
+          s=.github/scripts/android_images.sh
+          bash "$s" fetch emulator "$RUNNER_TEMP/android/emulator.zip"
+          bash "$s" fetch "$IMAGE" "$RUNNER_TEMP/android/$IMAGE.zip"
+      - name: install the emulator, the image and the AVD
+        id: avd
+        run: |
+          set -euo pipefail
+          s=.github/scripts/android_images.sh
+          api=$(bash "$s" get "$IMAGE" api)
+          tag=$(bash "$s" get "$IMAGE" tag)
+          # The pinned, verified emulator replaces whatever the runner image has at $ANDROID_HOME/emulator.
+          rm -rf "${ANDROID_HOME:?}/emulator"
+          unzip -q "$RUNNER_TEMP/android/emulator.zip" -d "$ANDROID_HOME"
+          build=$(bash "$s" get emulator file | sed -n 's/^emulator-linux_x64-\([0-9]*\)\.zip$/\1/p')
+          if ! tr -d '\r' < "$ANDROID_HOME/emulator/source.properties" | grep -qx "Pkg.BuildId=$build"; then
+            echo "::error::$ANDROID_HOME/emulator is not the pinned emulator build '$build'"
+            exit 1
+          fi
+          images="$ANDROID_HOME/system-images/android-$api/$tag"
+          rm -rf "${images:?}/x86_64"
+          mkdir -p "$images"
+          unzip -q "$RUNNER_TEMP/android/$IMAGE.zip" -d "$images"
+          rm -f "$RUNNER_TEMP/android/$IMAGE.zip" "$RUNNER_TEMP/android/emulator.zip"
+          avd="$HOME/.android/avd"
+          mkdir -p "$avd/revokt.avd"
+          printf '%s\n' "avd.ini.encoding=UTF-8" "path=$avd/revokt.avd" "path.rel=avd/revokt.avd" "target=android-$api" \
+            > "$avd/revokt.ini"
+          printf '%s\n' "avd.ini.encoding=UTF-8" "AvdId=revokt" "abi.type=x86_64" "hw.cpu.arch=x86_64" "hw.cpu.ncore=2" \
+            "hw.ramSize=3072" "disk.dataPartition.size=6G" "image.sysdir.1=system-images/android-$api/$tag/x86_64/" \
+            "tag.id=$tag" "hw.gpu.enabled=yes" "hw.gpu.mode=swiftshader_indirect" "hw.keyboard=yes" \
+            "hw.lcd.width=1080" "hw.lcd.height=1920" "hw.lcd.density=420" > "$avd/revokt.avd/config.ini"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+      # The emulator bundles its Qt and graphics libraries but links the system's PulseAudio client (qemu loads it even
+      # with -no-audio) and some X11, DRM and NSS libraries, which the runner image lacks in part (libpulse0). ldd
+      # lists what is missing; only then does apt run, reading only Ubuntu's own sources, whose signed index pins every
+      # package's hash (the image's other repositories are not read), with short timeouts so a blocked mirror fails
+      # the step instead of hanging it. ldd then fails the job on any library still missing.
+      - name: install the emulator's system libraries
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          emu="$ANDROID_HOME/emulator"
+          missing() {
+            LD_LIBRARY_PATH="$emu/lib64:$emu/lib64/qt/lib" ldd "$emu/qemu/linux-x86_64/qemu-system-x86_64" "$emu/emulator" \
+              | grep 'not found' | tr -s ' \t' ' ' | sort -u || true
+          }
+          before=$(missing)
+          if [ -z "$before" ]; then echo "the runner image has every library the emulator links"; exit 0; fi
+          echo "missing before apt:"; echo "$before"
+          echo "the runner's apt mirrors (/etc/apt/apt-mirrors.txt):"; cat /etc/apt/apt-mirrors.txt || true
+          apt=(-o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=-
+            -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y -q --no-install-recommends \
+            libpulse0 libx11-6 libxext6 libxi6 libxcb1 libxkbfile1 libdrm2 libgbm1 libnss3 libdbus-1-3 libpng16-16t64
+          after=$(missing)
+          if [ -n "$after" ]; then
+            echo "::error::the emulator still lacks system libraries: $(echo "$after" | tr '\n' ' ')"
+            exit 1
+          fi
+      # KVM on hosted Linux runners: the kvm device is root-only until a udev rule opens it.
+      - name: boot the emulator (KVM, no window, no snapshot)
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -accel-check
+          revision=$(tr -d '\r' < "$ANDROID_HOME/emulator/source.properties" | sed -n 's/^Pkg.Revision=//p')
+          version=$("$emulator" -version 2>&1 | sed -n 1p)
+          echo "::notice title=emulator ($IMAGE)::$(realpath "$emulator"), Pkg.Revision $revision: $version"
+          nohup "$emulator" -avd revokt -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true   # D13: nothing is saved from these jobs, on main either
+          cache-cleanup: never   # as in ci.yml's check (#275)
+      # While the emulator boots.
+      - name: build the test APKs
+        run: ./gradlew -Prevokt.ci assembleAndroidTest --no-daemon
+      - name: wait for the boot
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          timeout 300 "$adb" wait-for-device
+          if ! timeout 600 bash -c "until [ \"\$('$adb' shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')\" = 1 ]; do sleep 5; done"; then
+            echo "::error::the emulator did not finish booting in 10 minutes"
+            tail -n 100 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          fi
+          # Google's Play images verify adb installs through Play Protect, which cannot reach Google here.
+          "$adb" shell settings put global verifier_verify_adb_installs 0
+      # Test plan §9.2: the image by revision (the matrix) and the Conscrypt APEX version, which updates out of band, per run.
+      - name: check the build type, log the image and its Conscrypt APEX
+        env:
+          API: ${{ steps.avd.outputs.api }}
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          prop() { "$adb" shell getprop "$1" | tr -d '\r'; }
+          fingerprint=$(prop ro.build.fingerprint)
+          type=$(prop ro.build.type)
+          # Spec §11: the -userdebug image is the AOSP userdebug variant; the Play images are user builds without root.
+          case $IMAGE in *-userdebug) want=userdebug ;; *) want=user ;; esac
+          if [ "$type" != "$want" ]; then echo "::error::the $IMAGE image reports ro.build.type '$type', not '$want'"; exit 1; fi
+          if [ "$API" -ge 29 ]; then
+            apex=$("$adb" shell pm list packages --apex-only --show-versioncode | tr -d '\r' | grep -i conscrypt || true)
+            if [ -z "$apex" ]; then echo "::error::no Conscrypt APEX on the API $API image"; exit 1; fi
+          else
+            apex="none: API $API predates the Conscrypt APEX, so Conscrypt is the system image's"
+          fi
+          echo "::notice title=android ($IMAGE)::$fingerprint (ro.build.type $type); Conscrypt APEX: $apex"
+          {
+            echo "### android ($IMAGE)"
+            echo
+            echo "- image: \`$fingerprint\`, ro.build.type \`$type\`"
+            echo "- Conscrypt APEX: \`$apex\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: connectedCheck (the Android modules' instrumented tests)
+        run: ./gradlew -Prevokt.ci connectedCheck --no-daemon
+      - name: logcat and the emulator log
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-logs"
+          cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/android-logs/" || true
+          timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d > "$RUNNER_TEMP/android-logs/logcat.txt" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-${{ matrix.image }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/android-logs/
+            **/build/reports/androidTests/
+            **/build/outputs/androidTest-results/

@@ -1316,3 +1316,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     on the calling thread, both well inside WorkManager's 10-minute limit.
   WorkManager 2.12.0 (2026-09-23) is the newest stable at least two weeks old (B38). Neither reference has a periodic
   worker: upki leaves scheduling to its packager, and Firefox polls on one timer plus Push (B44).
+- 2026-12-03 (maintainer, #384, D13; supersedes the 2026-12-02 plan): **each emulator job downloads its pinned system
+  image and emulator from Google and verifies the SHA-256 before use; nothing goes into the Actions cache (B87).** The
+  2026-12-02 plan mirrored the images into the Actions cache, seeded by a mirror workflow, with the emulator jobs
+  restoring only and falling back to Google on an eviction. The #454 review found the repository on GitHub's default
+  10 GB cache limit and already full (10.57 GB, the Gradle caches and the corpus), so the mirror's 6.7 GB would evict
+  the Gradle entries every week and the nightly would mostly take the fallback anyway. Now
+  `gradle/oracle-matrix.properties` pins the emulator and each image by file and SHA-256 (docs/dev/deps.md records the
+  derivation: one download checked against the size and SHA-1 in Google's repository XML), each nightly `android` job
+  downloads its two files from `dl.google.com` (about 1.2 to 2.3 GB per job) and `.github/scripts/android_images.sh`
+  verifies them before anything is unpacked, and the jobs' Gradle cache is read-only. The integrity check is the same
+  on every run, and the download is the only cost. Declined: the Actions-cache mirror (above); release assets on a
+  private sibling repository (the 0.3 plan's recommendation), which needs a token and a second place to roll a pin; and
+  an external bucket, which spends money. The core's §11 still says "mirrored into project storage"; a spec revision
+  follows. Neither upki nor webpki has an Android tier. Firefox builds its emulator and system images as Taskcluster
+  toolchain artifacts, a mirror in its own storage, which a personal account does not have.

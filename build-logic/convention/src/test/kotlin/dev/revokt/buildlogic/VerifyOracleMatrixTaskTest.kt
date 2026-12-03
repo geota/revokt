@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 class VerifyOracleMatrixTaskTest {
     private val task = ProjectBuilder.builder().build().tasks.register("matrixProbe", VerifyOracleMatrixTask::class.java).get()
 
-    private val matrix = "jdk=17,21,25,27\njdk.ea=28\nconscrypt=conscrypt,conscrypt-previous\nupki=v1.0.1\nupki-revocation=v1.0.0\nupki-revocation.commit=$COMMIT\n"
+    private val matrix = "jdk=17,21,25,27\njdk.ea=28\nconscrypt=conscrypt,conscrypt-previous\nupki=v1.0.1\nupki-revocation=v1.0.0\nupki-revocation.commit=$COMMIT\n" + ANDROID
 
     private val ci =
         """
@@ -44,6 +44,7 @@ class VerifyOracleMatrixTaskTest {
           android:
             steps:
               - run: echo v9.9.9
+              - run: echo "images=${'$'}(bash .github/scripts/android_images.sh images)"
         """.trimIndent()
 
     private val nightly = "java-version: \"28-ea\"\n./gradlew -Prevokt.testJdk=28 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_28_X64\njobs:\n" + upkiJob.prependIndent("  ") + "\n"
@@ -116,7 +117,41 @@ class VerifyOracleMatrixTaskTest {
         assertTrue(elsewhere.single().contains("has no pin() that reads gradle/oracle-matrix.properties"), "$elsewhere")
     }
 
+    @Test
+    fun `the emulator matrix pins each file by SHA-256, runs the CONTRIBUTING levels and one AOSP userdebug image`() {
+        val dropped = task.problems(matrix.lines().filterNot { it.startsWith("android.image.34=") }.joinToString("\n"), ci, nightly, catalog, upkiIndex)
+        assertTrue(dropped.single().startsWith("the emulator matrix's user-build images run API [28, 31, 36], CONTRIBUTING §6 names [28, 31, 34, 36]"), "$dropped")
+        val below = task.problems(matrix + "android.image.26-userdebug=26,default,sys-img/android/x86_64-26_r01.zip,$SHA\n", ci, nightly, catalog, upkiIndex)
+        assertTrue(below.any { "runs API [26], below the minSdk 28" in it }, "$below")
+        val wrongDir = task.problems(matrix.replace("36-userdebug=36,default,sys-img/android/", "36-userdebug=36,default,sys-img/google_apis_playstore/"), ci, nightly, catalog, upkiIndex)
+        assertTrue(wrongDir.single().contains("names the tag 'default' and a file under sys-img/google_apis_playstore/: Google serves that tag from sys-img/android/"), "$wrongDir")
+        val playUserdebug = task.problems(matrix.replace("36-userdebug=36,default,sys-img/android/", "36-userdebug=36,google_apis,sys-img/google_apis/"), ci, nightly, catalog, upkiIndex)
+        assertTrue(playUserdebug.single().contains("exactly one <api>-userdebug image on the AOSP 'default' tag"), "$playUserdebug")
+        val noUserdebug = task.problems(matrix.lines().filterNot { "userdebug" in it }.joinToString("\n"), ci, nightly, catalog, upkiIndex)
+        assertTrue(noUserdebug.single().contains("it has []"), "$noUserdebug")
+        val shortSha = task.problems(matrix.replace("x86_64-31_r09.zip,$SHA", "x86_64-31_r09.zip,${SHA.take(40)}"), ci, nightly, catalog, upkiIndex)
+        assertTrue(shortSha.any { it.startsWith("android.image.31 is not <api>,<tag>") }, "$shortSha")
+        val unpinned = task.problems(matrix.replace("android.emulator=emulator-linux_x64-16970787.zip,$SHA", "android.emulator=latest"), ci, nightly, catalog, upkiIndex)
+        assertTrue(unpinned.single().startsWith("the matrix's android.emulator 'latest' is not"), "$unpinned")
+        val none = task.problems(matrix.lines().filterNot { it.startsWith("android.image.") }.joinToString("\n"), ci, nightly, catalog, upkiIndex)
+        assertTrue(none.any { "has no android.image.<name> pins" in it }, "$none")
+    }
+
+    @Test
+    fun `the nightly reads the emulator matrix from the matrix file`() {
+        val literal = task.problems(matrix, ci, nightly.replace("${'$'}(bash .github/scripts/android_images.sh images)", "[28, 31]"), catalog, upkiIndex)
+        assertTrue(literal.single().startsWith("nightly.yml's android matrix is not read from the matrix"), "$literal")
+    }
+
     private companion object {
         const val COMMIT = "7e6ded4bea8d845c5d269cd1bf1f182348962bbe"
+        const val SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        const val ANDROID =
+            "android.emulator=emulator-linux_x64-16970787.zip,$SHA\n" +
+                "android.image.28=28,google_apis_playstore,sys-img/google_apis_playstore/x86_64-28_r08.zip,$SHA\n" +
+                "android.image.31=31,google_apis_playstore,sys-img/google_apis_playstore/x86_64-31_r09.zip,$SHA\n" +
+                "android.image.34=34,google_apis_playstore,sys-img/google_apis_playstore/x86_64-34_r14.zip,$SHA\n" +
+                "android.image.36=36,google_apis_playstore,sys-img/google_apis_playstore/x86_64-36_r07.zip,$SHA\n" +
+                "android.image.36-userdebug=36,default,sys-img/android/x86_64-36_r02.zip,$SHA\n"
     }
 }

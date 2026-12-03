@@ -54,7 +54,13 @@ class AndroidLibraryPlugin : Plugin<Project> {
             defaultConfig {
                 minSdk = Conventions.ANDROID_MIN_SDK
                 consumerProguardFiles(CONSUMER_RULES)
+                // The emulator matrix's instrumented tests (`connectedCheck`, CONTRIBUTING §6, #384) run on the
+                // platform's own JUnit 3 runner, so the test APK adds no dependency.
+                testInstrumentationRunner = INSTRUMENTATION_RUNNER
             }
+            // That runner and junit.framework, from the SDK's optional platform jars; the device provides both.
+            useLibrary("android.test.runner")
+            useLibrary("android.test.base")
             compileOptions {
                 sourceCompatibility = JavaVersion.toVersion(Conventions.JDK_RELEASE)
                 targetCompatibility = JavaVersion.toVersion(Conventions.JDK_RELEASE)
@@ -222,6 +228,7 @@ class AndroidLibraryPlugin : Plugin<Project> {
         const val KOTLIN_COMPILE_RELEASE = "compileReleaseKotlin"
         const val JAVA_COMPILE_RELEASE = "compileReleaseJavaWithJavac"
         const val ROBOLECTRIC_CONFIGURATION = "robolectricAndroidAll"
+        const val INSTRUMENTATION_RUNNER = "android.test.InstrumentationTestRunner"
     }
 }
 
