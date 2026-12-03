@@ -5,6 +5,7 @@
 
 package dev.revokt.testing
 
+import dev.revokt.CrliteChannel
 import dev.revokt.CrliteQuery
 import dev.revokt.CrliteQueryResult
 import dev.revokt.CrliteSct
@@ -207,13 +208,27 @@ class FakeRevocationsTest {
     @Test
     fun `a call writes no store key, records no sync and emits no event`() {
         val backend = RecordingBackend()
-        val revokt = started { storage(RevoktStorage.of(backend)) }
+        // A channel and a seed, so the store has its layout and the start task wrote what it writes: the seed does not
+        // load (an empty archive), so it is still the only data source when setRevoked runs.
+        val revokt =
+            started(Enforcement.OBSERVE) {
+                storage(RevoktStorage.of(backend))
+                channel(CrliteChannel.DEFAULT)
+                seed(SeedSource.of { ByteArray(0).inputStream() })
+            }
         val events = revokt.listen()
         val names = backend.names()
         val writes = backend.writes.get()
         FakeRevokt.setRevoked(revokt, listOf(FakePki.leaf().revoked))
+        assertTrue(names.isNotEmpty(), "the start task wrote the store's layout")
         assertEquals(names, backend.names())
         assertEquals(writes, backend.writes.get())
+        assertEquals(
+            "fake/1",
+            revokt.state.value.dataStates
+                .getValue(Dataset.CRLITE)
+                .generationId,
+        )
         assertNull(revokt.state.value.lastSync)
         assertEquals(emptyList(), events.all)
     }
