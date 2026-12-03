@@ -62,7 +62,8 @@ public class ExemptionContext private constructor(
         fields().joinToString(prefix = "ExemptionContext(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds an [ExemptionContext]; the evaluator's and in-module tests'. */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var rule: Rule? = null
             private set
         internal var chain: PresentedChain? = null

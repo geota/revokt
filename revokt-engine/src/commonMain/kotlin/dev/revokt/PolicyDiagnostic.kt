@@ -53,7 +53,8 @@ public class PolicyDiagnostic private constructor(
         fields().joinToString(prefix = "PolicyDiagnostic(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds a [PolicyDiagnostic] for tests and fakes. */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var code: DiagnosticCode? = null
             private set
         internal var severity: Severity? = null

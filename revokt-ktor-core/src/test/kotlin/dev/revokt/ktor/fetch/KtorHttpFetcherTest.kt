@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:OptIn(RevoktTestingApi::class)
+@file:OptIn(RevoktInternalApi::class)
 
 package dev.revokt.ktor.fetch
 
 import com.sun.net.httpserver.HttpExchange
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
-import dev.revokt.RevoktTestingApi
+import dev.revokt.RevoktInternalApi
 import dev.revokt.ktor.KtorHttpFetcher
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -59,7 +59,7 @@ class KtorHttpFetcherTest {
     fun `a 200 returns status, headers and body over the engine's TLS, and the request carries its headers`() {
         val handlers = mapOf("/ok" to respond(200, "hello".encodeToByteArray(), "Backoff" to "30"))
         LoopbackHttps(handlers = handlers).use { server ->
-            val req = request(server.url("/ok")).newBuilder().header("Accept-Encoding", "br").build()
+            val req = request(server.url("/ok"), header = "Accept-Encoding" to "br")
             val response = fetcher().fetch(req)
             assertEquals(200, response.status)
             assertContentEquals("hello".encodeToByteArray(), response.body)
@@ -264,12 +264,14 @@ internal fun request(
     url: String,
     maxBodyBytes: Long = 1 shl 20,
     timeoutMillis: Long = 10_000,
+    header: Pair<String, String>? = null,
 ): FetchRequest =
     FetchRequest
         .Builder()
         .url(url)
         .header("User-Agent", "revokt-test")
         .header("If-None-Match", "\"1700000000000\"")
+        .apply { header?.let { header(it.first, it.second) } }
         .maxBodyBytes(maxBodyBytes)
         .timeoutMillis(timeoutMillis)
         .build()

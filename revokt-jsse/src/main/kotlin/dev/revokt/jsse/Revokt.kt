@@ -36,7 +36,10 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.ResetEnd
 import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.runtime.publishTestGeneration
+import dev.revokt.engine.runtime.testDataEngine
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
@@ -126,8 +129,9 @@ public class Revokt private constructor(
     private var loader: ScheduledExecutorService? = null
 
     /**
-     * The `refreshAnchors()` rebuilds queued or running on the loader ([launchRefresh]), so [close] fails the ones the
-     * loader's stop dropped. Each holds no trust manager: a queued rebuild never keeps one live.
+     * The `refreshAnchors()` rebuilds and the test-data publishes ([publishTestGeneration]) queued or running on the
+     * loader ([launchRefresh]), so [close] fails the ones the loader's stop dropped. Each holds no trust manager: a
+     * queued rebuild never keeps one live.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private val refreshes: MutableSet<CompletableFuture<Void>> = ConcurrentHashMap.newKeySet()
@@ -988,10 +992,11 @@ public class Revokt private constructor(
      * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
      * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
-     * failed with `IllegalStateException("closed")`; the readiness futures completed, so a handshake waiting at flow step 0
-     * proceeds and a pending [readyFuture] fails with `IllegalStateException("closed")`; the loader cancelled, and an
-     * in-flight install and the loader thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation and no loader thread outlives
-     * `close()`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
+     * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
+     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation
+     * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
+     * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data meeting `NO_DATA`, and a
+     * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
@@ -1033,13 +1038,19 @@ public class Revokt private constructor(
         }
         // Before the loader is cancelled (spec §5.1 close()): a sync that then ends at the interrupt completes nothing.
         pending.forEach { it.completeExceptionally(IllegalStateException("closed")) }
-        // Then the readiness futures: a handshake waiting at flow step 0 proceeds, and readyFuture() fails (spec §5.1).
-        readiness.closed()
         var failure: Throwable? = null
         try {
             try {
                 executor?.let(::stop)
+                // The loader has stopped, so close() is the reference's one writer: a start task it dropped before it
+                // ran left every dataset pending, and a step-0 waiter woken while pending would be allowed even under
+                // ENFORCE. Cleared first, it meets NO_DATA (spec §5.1 close()).
+                runtime.clearPending()
             } finally {
+                // Then the readiness futures, once the loader has stopped: a handshake waiting at flow step 0 proceeds,
+                // and readyFuture() fails (spec §5.1). Even when stopping the loader threw, so the drain below never
+                // waits out a waiter's dataDeadline.
+                readiness.closed()
                 // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none
                 // evaluates after the store is released or the reference cleared, and none overlaps engine.close(),
                 // even when stopping the loader threw (spec §5.1 close()).
@@ -1298,6 +1309,76 @@ public class Revokt private constructor(
             }
             current = future
             currentExplicit = false
+        }
+    }
+
+    /**
+     * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
+     * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
+     * at the clock's reading with `generationEpoch++` (the runtime's `publishTestGeneration`), and [state] is published
+     * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
+     * `SyncResult` and no event. No production path calls it.
+     *
+     * The checks run in this order: [IllegalArgumentException] first, before any lifecycle check, when the engine is not
+     * revokt-testing's ([TestDataEngine]) or reads a filter format, so a production instance never takes test data; then
+     * [IllegalStateException] outside `STARTED` and on the loader thread. A check [install] itself makes runs on the
+     * loader, after those. [IllegalStateException] also when [close] runs before the publish; what [install] throws
+     * propagates, with nothing published. An interrupt while waiting throws [InterruptedException] and leaves the task
+     * queued: the generation may still be published after the call threw.
+     */
+    @RevoktInternalApi
+    @Suppress("ForbiddenVoid") // The loader task's future: CompletableFuture<Void>, as a rebuild's.
+    @Throws(InterruptedException::class)
+    public fun publishTestGeneration(install: (TestDataEngine) -> String) {
+        runtime.testDataEngine(config.engineFormats)
+        check(Thread.currentThread() !== loaderThread) {
+            "publishTestGeneration() on the revokt loader thread, which it would wait for (spec testing.md)"
+        }
+        val future = CompletableFuture<Void>()
+        lock.withLock {
+            when (lifecycle) {
+                RevoktLifecycle.CREATED -> error("test data before start() (spec testing.md)")
+                RevoktLifecycle.CLOSED -> error("closed: test data after close() (spec testing.md)")
+                RevoktLifecycle.STARTED -> Unit
+            }
+            val executor = checkNotNull(loader) { "no loader in STARTED" }
+            // As a rebuild's: close() fails it once the loader's stop has dropped it.
+            refreshes += future
+            future.whenComplete { _, _ -> refreshes -= future }
+            try {
+                executor.execute { testGenerationTask(install, future) }
+            } catch (e: RejectedExecutionException) {
+                refreshes -= future
+                throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
+            }
+        }
+        try {
+            future.get()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    /**
+     * [publishTestGeneration]'s task on the loader: the memo's queue drained, as on every loader task, then the engine's
+     * data replaced and its generation published at one clock reading, then [state]; [future] completes either way, a
+     * fatal error rethrown after it.
+     */
+    @Suppress("ForbiddenVoid", "TooGenericExceptionCaught") // Any throwable goes to the caller through [future].
+    private fun testGenerationTask(
+        install: (TestDataEngine) -> String,
+        future: CompletableFuture<Void>,
+    ) {
+        try {
+            purgeContextsFromLoader()
+            runtime.publishTestGeneration(config.engineFormats, nowMillis(), install)
+            publish()
+            future.complete(null)
+        } catch (e: VirtualMachineError) {
+            future.completeExceptionally(e)
+            throw e
+        } catch (t: Throwable) {
+            future.completeExceptionally(t)
         }
     }
 
@@ -1754,17 +1835,36 @@ public class Revokt private constructor(
      * The loader: one daemon thread `revokt-loader-<build sequence>` (spec §5.1), started by its first task, which also
      * waits the schedule's delays. A cancelled sync leaves its queue, and `shutdownNow()` drops the queued one.
      */
-    private fun newLoader(): ScheduledExecutorService =
-        ScheduledThreadPoolExecutor(1) { task ->
-            Thread(task, "revokt-loader-${config.sequence}").also {
-                it.isDaemon = true
-                loaderThread = it
+    private fun newLoader(): ScheduledExecutorService {
+        val probe = config.loaderProbe
+        lateinit var pool: ScheduledThreadPoolExecutor
+        pool =
+            ScheduledThreadPoolExecutor(1) { worker ->
+                val body =
+                    if (probe == null) {
+                        worker
+                    } else {
+                        // shutdownNow() does not interrupt a worker whose runWorker has not begun (its state is still -1).
+                        // The worker runs even if the probe throws, or the pool would never terminate.
+                        Runnable {
+                            try {
+                                probe(pool)
+                            } finally {
+                                worker.run()
+                            }
+                        }
+                    }
+                Thread(body, "revokt-loader-${config.sequence}").also {
+                    it.isDaemon = true
+                    loaderThread = it
+                }
+            }.apply {
+                removeOnCancelPolicy = true
+                executeExistingDelayedTasksAfterShutdownPolicy = false
+                continueExistingPeriodicTasksAfterShutdownPolicy = false
             }
-        }.apply {
-            removeOnCancelPolicy = true
-            executeExistingDelayedTasksAfterShutdownPolicy = false
-            continueExistingPeriodicTasksAfterShutdownPolicy = false
-        }
+        return pool
+    }
 
     private fun checkNotFromStart(what: String = "start()/close()") {
         check(Thread.currentThread() !== startThread) { "re-entrant $what from the start() thread" }
@@ -1854,6 +1954,12 @@ public class Revokt private constructor(
 
         /** The sync schedule's jitter source (#147); internal, a test seam. */
         internal var random: Random = Random.Default
+
+        /**
+         * Run on the loader thread, with the loader, before the thread takes its first task; null outside tests. A test
+         * seam: a probe that holds the thread until the loader is shut down lets `close()` drop the start task unrun.
+         */
+        internal var loaderProbe: ((ScheduledExecutorService) -> Unit)? = null
 
         /**
          * Where the instance keeps its store (spec §3, §6.5): `JvmStorage.directory(…)` for a durable one. Null, the

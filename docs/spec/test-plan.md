@@ -472,9 +472,10 @@ tests; **live checks** are informational.
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
   is non-null from Java; every preset passes `validate(ENFORCE)` with no `ERROR` at every release
-  (including the M3/M4 one-minor `ALLOW` rows); ENFORCE with a revoked chain twice within the
-  verdict-cache TTL → two exceptions, `rejects[REVOKED] == 2`, one event; a Java consumer compile that builds a policy with `staleness` and
-  `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, implements `Exemption` as a
+  (including the M3/M4 one-minor `ALLOW` rows), on the live builder too (`RevoktValidateTest`, `consumers/java-consumer`); ENFORCE with a revoked chain twice within the
+  verdict-cache TTL → two exceptions, `rejects[REVOKED] == 2`, one event; a Java consumer compile (`consumers/java-consumer`, run against
+  the published artifacts) that builds a policy with `staleness` and
+  `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, non-null on a live `Rejected`, implements `Exemption` as a
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
 - **0.3 API rows** (0.3 gates; each group is one test class):
   - `RevoktSyncTest`: `sync()` in `CREATED` and after `close()` → `IllegalStateException`; a `sync()` during the start
@@ -534,7 +535,11 @@ tests; **live checks** are informational.
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
     `readyFuture()` leaves another pending; `pendingAllows` counts a pending-allowed verdict; a handshake waiting at
-    step 0 when `close()` runs proceeds without an exception from the wait.
+    step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
+    `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
+    allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
+    the interrupt, the waiter proceeds at `dataDeadline` while `close()` still waits for the loader, then returns
+    once the loader stops.
   - `TrustManagerRegistryTest`: with `maxTrustManagers` instances live, the next distinct delegate →
     `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`, `trustManagerCount`
     unchanged; one of them dropped and its `WeakReference` cleared through the registry's reference seam (an

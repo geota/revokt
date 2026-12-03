@@ -15,6 +15,7 @@ java {
 dependencies {
     implementation(platform("dev.revokt:revokt-bom:$revoktVersion"))
     implementation("dev.revokt:revokt-engine-jvm")
+    implementation("dev.revokt:revokt-jsse")
 }
 
 application {

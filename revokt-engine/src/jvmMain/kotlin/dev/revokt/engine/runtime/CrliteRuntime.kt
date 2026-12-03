@@ -75,10 +75,10 @@ import kotlin.random.Random
  * The data side of one `Revokt` (spec §4, §5.1 "Lifecycle", §11's 0.2 row): the store over [storage], the one published
  * generation reference, the seed's start steps, the S diagnostics, the anchor index build, the [Evaluator] and what
  * [state] reads. The JVM binding (revokt-jsse) keeps the lifecycle, the start lock, the loader thread, the join and the
- * published `RevoktState`, and calls these in the order
- * §5.1 gives: [openStore] and [startSeed] under its lock on the `start()` caller, [startTask] and each scheduled [sync] on
- * the loader, [closeStore], [clear] and [closeEngine] from `close()`. Never two of them at once, so the reference has one writer at a time (spec
- * §3 "Purity gate"). `@RevoktInternalApi`: the binding's plumbing, outside the public API.
+ * published `RevoktState`, and calls these in the order §5.1 gives: [openStore] and [startSeed] under its lock on the
+ * `start()` caller, [startTask] and each scheduled [sync] on the loader, [clearPending] (once the loader has stopped),
+ * [closeStore], [clear] and [closeEngine] from `close()`. Never two of them at once, so the reference has one writer at a
+ * time (spec §3 "Purity gate"). `@RevoktInternalApi`: the binding's plumbing, outside the public API.
  *
  * - [seed] is the resolved seed (null: no local data source), [channel] the configured one (set whenever a CRLite
  *   source is, `Revokt.Builder.build()`'s `CHANNEL_UNSET`), [fetchingSource] whether a fetching source serves CRLite.
@@ -96,7 +96,7 @@ public class CrliteRuntime internal constructor(
     channel: CrliteChannel?,
     private val crlite: Boolean,
     private val fetchingSource: Boolean,
-    private val engine: RevocationEngine,
+    internal val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
     policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,
@@ -954,8 +954,12 @@ public class CrliteRuntime internal constructor(
         past.forEach { logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}") }
     }
 
-    /** Every configured dataset out of `pending`; a dataset with no generation advances the epoch (spec §8). */
-    private fun clearPending() {
+    /**
+     * Every configured dataset out of `pending`; a dataset with no generation advances the epoch (spec §8). The start
+     * task's last step, and `close()`'s once the loader has stopped, so a start task that never ran leaves nothing
+     * pending (spec §5.1 `close()`). Nothing pending publishes nothing.
+     */
+    public fun clearPending() {
         val current = snapshot.snapshot
         val waiting = current.datasets.filterValues { it.pending }
         if (waiting.isEmpty()) return
