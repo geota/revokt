@@ -103,6 +103,7 @@ public class RevoktSyncWorker(
         return when (result?.outcome) {
             // Null: the due-time gate skipped the sync (spec §5.1).
             null, SyncOutcome.INSTALLED, SyncOutcome.UNCHANGED, SyncOutcome.SKIPPED -> Result.success()
+
             SyncOutcome.FAILED -> Result.retry()
         }
     }
@@ -135,38 +136,43 @@ public class RevoktSyncWorker(
     ): Result {
         logger.log(LogLevel.ERROR, "sync worker: $message; cancelling the work", cause)
         val workManager = WorkManager.getInstance(applicationContext)
-        if (name == null) workManager.cancelWorkById(id) else workManager.cancelUniqueWork(RevoktWork.uniqueWorkName(name))
+        if (name ==
+            null
+        ) {
+            workManager.cancelWorkById(id)
+        } else {
+            workManager.cancelUniqueWork(RevoktWork.uniqueWorkName(name))
+        }
         return Result.failure()
     }
 
     override fun onStopped() {
         stopped.complete(Unit)
     }
-
-    private companion object {
-        val logger = RevoktAndroid.logger()
-
-        /** The `IllegalStateException` message prefix of a seed for another channel (the runtime names the code). */
-        val CHANNEL_MISMATCH = "${WarningCode.SEED_CHANNEL_MISMATCH}:"
-
-        fun Revokt.closed(): Boolean = state.value.lifecycle == RevoktLifecycle.CLOSED
-
-        /**
-         * Whether the configuration has a `validate()` `ERROR` under its enforcement, which `start()` throws; a
-         * `validate()` that throws counts as none, so the run is retried.
-         */
-        fun Revokt.invalid(): Boolean =
-            runCatching { validate(state.value.enforcement).any { it.severity == Severity.ERROR } }.getOrDefault(false)
-
-        /**
-         * Whether this, or a cause (a second `start()` that waited on the first carries its throwable), is a seed for
-         * another channel.
-         */
-        fun Throwable.channelMismatch(): Boolean =
-            generateSequence(this) { it.cause }
-                .take(MAX_CAUSES)
-                .any { it is IllegalStateException && it.message?.startsWith(CHANNEL_MISMATCH) == true }
-
-        const val MAX_CAUSES = 8
-    }
 }
+
+private val logger = RevoktAndroid.logger()
+
+/** The `IllegalStateException` message prefix of a seed for another channel (the runtime names the code). */
+private val CHANNEL_MISMATCH = "${WarningCode.SEED_CHANNEL_MISMATCH}:"
+
+/** How deep [channelMismatch] looks into a cause chain. */
+private const val MAX_CAUSES = 8
+
+private fun Revokt.closed(): Boolean = state.value.lifecycle == RevoktLifecycle.CLOSED
+
+/**
+ * Whether the configuration has a `validate()` `ERROR` under its enforcement, which `start()` throws; a `validate()`
+ * that throws counts as none, so the run is retried.
+ */
+private fun Revokt.invalid(): Boolean =
+    runCatching { validate(state.value.enforcement).any { it.severity == Severity.ERROR } }.getOrDefault(false)
+
+/**
+ * Whether this, or a cause (a second `start()` that waited on the first carries its throwable), is a seed for another
+ * channel.
+ */
+private fun Throwable.channelMismatch(): Boolean =
+    generateSequence(this) { it.cause }
+        .take(MAX_CAUSES)
+        .any { it is IllegalStateException && it.message?.startsWith(CHANNEL_MISMATCH) == true }

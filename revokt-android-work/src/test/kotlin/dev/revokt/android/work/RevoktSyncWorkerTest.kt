@@ -152,6 +152,8 @@ class RevoktSyncWorkerTest {
 
     private fun state(name: String): WorkInfo.State = workInfos(name).single().state
 
+    private fun Revokt.lastOutcome(): SyncOutcome? = state.value.lastSync?.outcome
+
     /** The gated sync's end as a row's own call sees it, after the worker's. */
     private fun Revokt.gated(): SyncResult? = syncIfDue().get(30, TimeUnit.SECONDS)
 
@@ -176,14 +178,14 @@ class RevoktSyncWorkerTest {
         install("outcomes", { revokt })
         assertEquals("the start task's first sync, INSTALLED", success, run("outcomes"))
         assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
-        assertEquals(SyncOutcome.INSTALLED, revokt.state.value.lastSync?.outcome)
+        assertEquals(SyncOutcome.INSTALLED, revokt.lastOutcome())
         clock.millis += 6 * hour
         assertEquals(success, run("outcomes"))
-        assertEquals(SyncOutcome.UNCHANGED, revokt.state.value.lastSync?.outcome)
+        assertEquals(SyncOutcome.UNCHANGED, revokt.lastOutcome())
         clock.millis += 6 * hour
         feed.fail = true
         assertEquals(retry, run("outcomes"))
-        assertEquals(SyncOutcome.FAILED, revokt.state.value.lastSync?.outcome)
+        assertEquals(SyncOutcome.FAILED, revokt.lastOutcome())
         feed.fail = false
         clock.millis += 60_000
         val fetched = feed.syncs.get()
@@ -196,7 +198,7 @@ class RevoktSyncWorkerTest {
     }
 
     @Test
-    fun `a run within POLL_INTERVAL - 1 h of a successful sync is skipped by the gate, a success that fetches nothing`() {
+    fun `a run within POLL_INTERVAL - 1 h of a success is skipped by the gate, a success fetching nothing`() {
         val revokt = created(AndroidStorage.noBackup(context, "gate"))
         install("gate", { revokt })
         assertEquals(success, run("gate"))
@@ -238,7 +240,11 @@ class RevoktSyncWorkerTest {
      * own DAO, reflectively, since its database type extends Room's, which is not on the test compile class path.
      */
     private fun workSpec(id: String): WorkSpec? {
-        val database = WorkManagerImpl::class.java.getMethod("getWorkDatabase").invoke(WorkManagerImpl.getInstance(context))
+        val database =
+            WorkManagerImpl::class.java
+                .getMethod(
+                    "getWorkDatabase",
+                ).invoke(WorkManagerImpl.getInstance(context))
         val dao = database.javaClass.getMethod("workSpecDao").invoke(database) as WorkSpecDao
         return dao.getWorkSpec(id)
     }
@@ -392,7 +398,7 @@ class RevoktSyncWorkerTest {
         install("fallback", { revokt })
         assertEquals(success, run("fallback"))
         assertTrue(revokt.state.value.storageFallback)
-        assertEquals(SyncOutcome.INSTALLED, revokt.state.value.lastSync?.outcome)
+        assertEquals(SyncOutcome.INSTALLED, revokt.lastOutcome())
         assertEquals("nothing written to the store", listOf<String>(), root.list()!!.toList())
     }
 
