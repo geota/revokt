@@ -30,47 +30,36 @@ import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncResult
 import dev.revokt.Verdict
-import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.ResetEnd
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.TrustManagerCaches
-import dev.revokt.engine.runtime.publishTestGeneration
-import dev.revokt.engine.runtime.testDataEngine
-import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.future.await
-import java.lang.ref.WeakReference
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
-import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.Future
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
-import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
 import kotlin.random.Random
@@ -90,18 +79,18 @@ import kotlin.time.TimeSource
  * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
  * [state] publishes what changed, and [status] counts the verdicts.
  */
-@Suppress("TooManyFunctions", "LargeClass") // One member per spec §4 `Revokt` member and §5.1 loader step.
+@Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
     internal val config: RevoktConfig,
 ) : AutoCloseable {
-    private val runtime = config.runtime
+    internal val runtime = config.runtime
 
     /**
      * The factory lock (spec §5.1, trust-managers.md): serialises [start]'s synchronous part, [close]'s flip and
      * [trustManager]'s creation, which reads the lifecycle under it, so a trust manager is built by exactly one of
      * [start] and its own creation. [start] releases it around the sole-seed decode only, with [starting] set.
      */
-    private val lock = ReentrantLock()
+    internal val lock = ReentrantLock()
 
     /** `STARTING` and the cancel flag (spec §5.1 lifecycle), under [lock]. */
     private val starting = Starting(lock)
@@ -115,7 +104,7 @@ public class Revokt private constructor(
      * or while none could be built.
      */
     @Volatile
-    private var indexed: IndexedSnapshot? = null
+    internal var indexed: IndexedSnapshot? = null
 
     /** The thread running [start]'s seed steps, so a call back into [start] or [close] from it throws. */
     @Volatile
@@ -123,55 +112,31 @@ public class Revokt private constructor(
 
     /**
      * The loader (spec §5.1): one daemon thread, created by [start], which also runs the sync schedule; written under
-     * [lock], and read without it only by [launchRefresh], which a handshake thread runs and so never takes the lock.
+     * [lock], and read without it only by [LoaderRebuilds.launchRefresh], which a handshake thread runs and so never
+     * takes the lock.
      */
     @Volatile
-    private var loader: ScheduledExecutorService? = null
+    internal var loader: ScheduledExecutorService? = null
+        private set
 
-    /**
-     * The `refreshAnchors()` rebuilds and the test-data publishes ([publishTestGeneration]) queued or running on the
-     * loader ([launchRefresh]), so [close] fails the ones the loader's stop dropped. Each holds no trust manager: a
-     * queued rebuild never keeps one live.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    private val refreshes: MutableSet<CompletableFuture<Void>> = ConcurrentHashMap.newKeySet()
+    /** The `refreshAnchors()` rebuilds and the test-data publishes on the loader (spec §5.1, testing.md). */
+    internal val rebuilds = LoaderRebuilds(this)
 
     @Volatile
-    private var loaderThread: Thread? = null
+    internal var loaderThread: Thread? = null
+        private set
 
     /** Counted down when the start task ends, or by [close]: what [start]'s join waits on. Guarded by [lock]. */
     private var startTaskDone: CountDownLatch? = null
 
-    /**
-     * The sync queued or running on the loader (spec §4 `sync`), the start task's first sync included: a `sync()` that
-     * arrives while it is set gets its result and queues no sync of its own. Completed by the loader, or exceptionally by
-     * [close]; never handed to a caller, who gets a dependent future. It completes with null when the due-time gate
-     * skipped it (spec §5.1), which only an automatic sync can be. Guarded by [lock].
-     */
-    private var current: CompletableFuture<SyncResult?>? = null
+    /** The sync schedule and its request plumbing (spec §4 `sync`, §5.1 "The sync schedule"). */
+    internal val schedule = SyncSchedule(this)
 
-    /**
-     * Whether an explicit `sync()` queued or joined [current], which lifts the due-time gate for it (spec §5.1 "The
-     * due-time gate"). Guarded by [lock].
-     */
-    private var currentExplicit = false
+    /** The reset path (spec §4 `resetState`). */
+    private val resets = StateReset(this)
 
-    /**
-     * The reset queued or running on the loader (spec §4 `resetState`): a `resetState()` that arrives while it is set gets
-     * its end. Completed by the loader, or exceptionally by [close]; never handed to a caller. Guarded by [lock].
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    private var currentReset: CompletableFuture<Void>? = null
-
-    /**
-     * The next scheduled sync's timer task, cancelled when a sync reschedules, and its token: a scheduled sync that
-     * starts with an older token was superseded by a later sync's reschedule, and runs nothing. Guarded by [lock].
-     */
-    private var scheduled: Future<*>? = null
-    private var scheduleToken = 0L
-
-    /** Where `syncAsync()`'s futures are completed (spec §4): the configured I/O dispatcher, never the loader. */
-    private val ioExecutor: Executor = config.ioDispatcher.asExecutor()
+    /** Where the futures handed to callers complete (spec §4): the configured I/O dispatcher, never the loader. */
+    internal val io = IoCompletion(this)
 
     /**
      * The published (enforcement, policy, policyEpoch) and the `validate()` `WARNING`s of that pair for [state]'s
@@ -185,10 +150,6 @@ public class Revokt private constructor(
     /** The last reading of the wall clock ([nowMillis]); null before the first. */
     @Volatile
     private var lastNowMillis: Long? = null
-
-    /** When the scheduled sync runs, on the wall clock ([reschedule]); null when none is scheduled. */
-    @Volatile
-    private var nextSyncAtMillis: Long? = null
 
     private val published: MutableStateFlow<RevoktState> =
         MutableStateFlow(runtime.state(RevoktLifecycle.CREATED, config.enforcement, emptyList(), null, null))
@@ -247,7 +208,7 @@ public class Revokt private constructor(
      * grows without bound.
      */
     @Suppress("ForbiddenVoid") // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
-    public fun readyFuture(): CompletableFuture<Void> = dependent(readiness.ready)
+    public fun readyFuture(): CompletableFuture<Void> = io.dependent(readiness.ready)
 
     /**
      * Suspends until `RevoktState.ready` first becomes true (spec §4 `awaitReady`), with no deadline of its own; throws
@@ -467,22 +428,14 @@ public class Revokt private constructor(
             return lifecycle
         }
 
-    /**
-     * The memoised trust manager over the default delegate ([trustManager]); null until the first read. Written under
-     * [lock], read without it. It also sits in [registry], where it counts toward the cap, and is held strongly here,
-     * so it is the same instance for the life of the instance.
-     */
-    @Volatile
-    private var defaultTrustManager: RevoktTrustManager? = null
+    /** The trust-manager factory (spec §5.1 "Trust managers per delegate", trust-managers.md), under [lock]. */
+    internal val factory = TrustManagerFactory(this)
 
     /** The trust managers per delegate (spec §5.1 "Trust managers per delegate"), under [lock]. */
     internal val registry = TrustManagerRegistry(config.maxTrustManagers)
 
     /** The [sslContext] memo (spec trust-managers.md), under [lock]; emptied by [close]. */
     internal val contexts = SslContextMemo()
-
-    /** The thread building a trust manager's anchor snapshot under [lock], so a delegate calling back throws. */
-    private var factoryThread: Thread? = null
 
     /**
      * The single trust manager over the platform's default delegate, captured at `build()` (spec §4
@@ -491,7 +444,7 @@ public class Revokt private constructor(
      * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
      */
     public val trustManager: RevoktTrustManager
-        get() = defaultTrustManager ?: lock.withLock { trustManagerLocked(config.defaultDelegate) }
+        get() = factory.defaultTrustManager ?: lock.withLock { factory.trustManagerLocked(config.defaultDelegate) }
 
     /**
      * The trust manager over [delegate] (spec §4 `trustManager(delegate)`, §5.1 "Trust managers per delegate"): one
@@ -516,7 +469,11 @@ public class Revokt private constructor(
      * instance yet throws `IllegalStateException("re-entrant trustManager() from a delegate")`.
      */
     public fun trustManager(delegate: X509TrustManager): RevoktTrustManager =
-        if (delegate === config.defaultDelegate) trustManager else lock.withLock { trustManagerLocked(delegate) }
+        if (delegate === config.defaultDelegate) {
+            trustManager
+        } else {
+            lock.withLock { factory.trustManagerLocked(delegate) }
+        }
 
     /**
      * An `SSLContext` (`TLS`, the default provider) whose only trust manager is `trustManager(delegate)` (spec §4
@@ -533,9 +490,9 @@ public class Revokt private constructor(
     ): SSLContext =
         lock.withLock {
             val resolved = delegate ?: config.defaultDelegate
-            purgeLocked()
+            factory.purgeLocked()
             contexts.find(resolved, keyManagers)?.let { return it }
-            val manager = trustManagerLocked(resolved)
+            val manager = factory.trustManagerLocked(resolved)
             val context = SSLContext.getInstance("TLS")
             context.init(keyManagers, arrayOf(manager), null)
             if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
@@ -565,223 +522,6 @@ public class Revokt private constructor(
         host: String? = null,
         delegate: X509TrustManager? = null,
     ): Verdict = (if (delegate == null) trustManager else trustManager(delegate)).evaluateDirect(chain, host)
-
-    /**
-     * `trustManager(delegate)` under [lock] (spec trust-managers.md): the queues drained and cleared entries purged, then
-     * the `===` instance, else a new one, checked, capped, given its snapshot in `STARTED` and only then registered.
-     */
-    private fun trustManagerLocked(delegate: X509TrustManager): RevoktTrustManager {
-        purgeLocked()
-        registry.find(delegate)?.let { return it }
-        check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
-        require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
-            "the delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
-                "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
-        }
-        registry.checkCap()
-        val manager = RevoktTrustManager(this, delegate)
-        val isDefault = delegate === config.defaultDelegate
-        if (lifecycle == RevoktLifecycle.STARTED) {
-            manager.anchors =
-                if (isDefault) {
-                    indexed ?: trustManagerAnchors(
-                        delegate,
-                    ).also { indexed = it }
-                } else {
-                    trustManagerAnchors(delegate)
-                }
-        }
-        registry.register(manager)
-        if (isDefault) defaultTrustManager = manager
-        return manager
-    }
-
-    /** Both factory queues drained (spec trust-managers.md: on every factory call), under [lock]. */
-    private fun purgeLocked() {
-        registry.purge()
-        contexts.purge()
-    }
-
-    /**
-     * The [sslContext] memo's queue drained on a loader task (spec trust-managers.md), under a `tryLock` that skips when
-     * the factory lock is contended, so the loader never blocks on it.
-     */
-    private fun purgeContextsFromLoader() {
-        if (!lock.tryLock()) return
-        try {
-            contexts.purge()
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    /**
-     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), under [lock]: an empty, null or throwing
-     * anchor set, or none that parses, throws [IllegalStateException]. A call back into [trustManager] from the delegate
-     * throws too.
-     */
-    private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
-        factoryThread = Thread.currentThread()
-        try {
-            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
-        } finally {
-            factoryThread = null
-        }
-    }
-
-    /**
-     * `manager.refreshAnchors()` (spec §4): in `STARTED`, a new rebuild or [manager]'s one deferred rebuild
-     * ([AnchorRefresh.request]), as a future completed on the I/O executor. Throws [IllegalStateException] in `CREATED`
-     * and `CLOSED`.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    internal fun refreshAnchors(manager: RevoktTrustManager): CompletableFuture<Void> {
-        when (lifecycle) {
-            RevoktLifecycle.CREATED -> error("refreshAnchors() before start() (spec §4)")
-            RevoktLifecycle.CLOSED -> error("closed: refreshAnchors() after close() (spec §5.1)")
-            RevoktLifecycle.STARTED -> Unit
-        }
-        return dependent(manager.refresh.request())
-    }
-
-    /**
-     * Queues one anchor-snapshot rebuild on the loader (spec §5.1 "Anchor snapshot"), holding the trust manager only
-     * through [manager], a [WeakReference] (trust-managers.md), so neither the task nor [future] keeps it live. Throws
-     * [IllegalStateException] when no loader takes it: before `start()` or once [close] stopped it.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    internal fun launchRefresh(
-        manager: WeakReference<RevoktTrustManager>,
-        refresh: AnchorRefresh,
-        future: CompletableFuture<Void>,
-    ) {
-        val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
-        // Before the task is queued, so close(), which sweeps this set after the loader stopped, sees every task the
-        // stop dropped; a task queued after the stop is refused below.
-        refreshes += future
-        try {
-            executor.execute { refreshTask(manager, refresh, future) }
-        } catch (e: RejectedExecutionException) {
-            refreshes -= future
-            throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
-        }
-    }
-
-    /**
-     * Registers a deferred `refreshAnchors()` rebuild's [future] the moment it is created (trust-managers.md "Caches"),
-     * so [close] fails it with `IllegalStateException("closed")` whatever it is waiting for: its timer, or a rebuild in
-     * flight that the loader's stop may drop. Throws [IllegalStateException] once [close] has cleared the loader.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    internal fun trackRefresh(future: CompletableFuture<Void>) {
-        // Added first, then the loader read: close() clears the loader before it sweeps this set, so a future added
-        // after the sweep finds no loader here and is refused.
-        refreshes += future
-        if (loader == null) {
-            refreshes -= future
-            error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
-        }
-        future.whenComplete { _, _ -> refreshes -= future }
-    }
-
-    /**
-     * Sets a deferred rebuild's timer (trust-managers.md "Caches"): [task] runs on the loader's timer after
-     * [delayMillis]; the loader's stop drops it, and [close] fails the future [trackRefresh] registered. Throws
-     * [IllegalStateException] when no loader takes it.
-     */
-    internal fun deferRefresh(
-        delayMillis: Long,
-        task: Runnable,
-    ) {
-        val executor = loader ?: error("closed: no loader to rebuild the anchor snapshot on (spec §5.1)")
-        try {
-            config.refreshTimer.schedule(executor, delayMillis, task)
-        } catch (e: RejectedExecutionException) {
-            throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
-        }
-    }
-
-    /**
-     * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
-     * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
-     * as one reference, on the instance and, for [trustManager], for [evaluator] too, unless its `sha256` equals the
-     * current one's: then the current snapshot and its id stay, so the caches are not flushed. A failed build keeps the
-     * current snapshot, is logged at `WARN` and counted on the instance's status. A build that ends once [close] has
-     * flipped the lifecycle publishes nothing; one that read `STARTED` just before the flip may still publish, which
-     * nothing reads: handshakes in `CLOSED` stop at flow step 1, and [close] clears [indexed] only after the loader
-     * stopped. The [sslContext] memo's queue is drained first, as on every loader task.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
-    private fun refreshTask(
-        manager: WeakReference<RevoktTrustManager>,
-        refresh: AnchorRefresh,
-        future: CompletableFuture<Void>,
-    ) {
-        val tm = manager.get()
-        // How the rebuild ends, settled in the finally on every exit path: "closed" unless a step below says otherwise.
-        var outcome: Throwable? = IllegalStateException("closed")
-        var failedAtMillis: Long? = null
-        try {
-            if (tm == null) {
-                outcome = IllegalStateException("the trust manager was collected")
-                return
-            }
-            purgeContextsFromLoader()
-            val built =
-                try {
-                    if (lifecycle != RevoktLifecycle.STARTED) {
-                        null
-                    } else {
-                        AnchorSnapshots.build(config.platformTrust, tm.platformDelegate, nowMillis())
-                    }
-                } catch (e: VirtualMachineError) {
-                    throw e
-                } catch (
-                    // AnchorSnapshots.build throws IllegalStateException for every non-fatal failure; anything else
-                    // (a fault of revokt's own) keeps the snapshot all the same.
-                    @Suppress("TooGenericExceptionCaught") t: Throwable,
-                ) {
-                    // A build that close() interrupted is not a failure: it ends "closed".
-                    if (lifecycle == RevoktLifecycle.STARTED) {
-                        runtime.log(
-                            LogLevel.WARN,
-                            "anchor snapshot rebuild failed; the snapshot is kept (spec §5.1)",
-                            t,
-                        )
-                        outcome = t
-                        failedAtMillis = nowMillis()
-                    }
-                    return
-                }
-            // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
-            if (built == null || lifecycle != RevoktLifecycle.STARTED) return
-            // The same anchor set: the current snapshot and id stay, so the caches keep their entries.
-            if (tm.anchors
-                    ?.snapshot
-                    ?.sha256
-                    ?.contentEquals(built.snapshot.sha256) != true
-            ) {
-                // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
-                tm.anchors = built
-                if (tm === defaultTrustManager) indexed = built
-            }
-            outcome = null
-        } catch (
-            // A fault of revokt's own (the memo purge included): the future still ends, with it.
-            @Suppress("TooGenericExceptionCaught") t: Throwable,
-        ) {
-            outcome = t
-            throw t
-        } finally {
-            refreshes -= future
-            // Through refresh, never tm: a collected trust manager's deferred rebuild fails with this one.
-            if (tm == null) {
-                refresh.abandon(future, checkNotNull(outcome))
-            } else {
-                refresh.finish(future, outcome, failedAtMillis)
-            }
-        }
-    }
 
     /**
      * Starts the instance (spec §4, §5.1 "Lifecycle"), synchronously: call it off the main thread. In order, under the
@@ -890,9 +630,9 @@ public class Revokt private constructor(
             // (spec §5.1 "Anchor snapshot"). Without the default one, a default trust store that yields none leaves
             // the evaluator without an index (§11's 0.2 row).
             val snapshots = LinkedHashMap<RevoktTrustManager, IndexedSnapshot>()
-            snapshotsLocked(snapshots, null)
+            factory.snapshotsLocked(snapshots, null)
             val index =
-                defaultTrustManager?.let(snapshots::get)
+                factory.defaultTrustManager?.let(snapshots::get)
                     ?: runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
             // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
             runtime.openStore()
@@ -902,8 +642,8 @@ public class Revokt private constructor(
             // A trust manager first created during the steps above (consumer code on this thread, or any thread during
             // the decode) saw CREATED and has no snapshot: it gets one before the flip, or start() throws (spec §5.1
             // lifecycle). The default delegate's reuses the evaluator's index when there is one.
-            snapshotsLocked(snapshots, index)
-            val evaluatorIndex = index ?: defaultTrustManager?.let(snapshots::get)
+            factory.snapshotsLocked(snapshots, index)
+            val evaluatorIndex = index ?: factory.defaultTrustManager?.let(snapshots::get)
             // From here to the flip under the setters' lock: a setter that completed during the steps above, in
             // another thread, is seen here, and one after the flip validates in STARTED.
             return synchronized(setterLock) {
@@ -916,7 +656,7 @@ public class Revokt private constructor(
                 val first = if (runtime.polls) CompletableFuture<SyncResult?>() else null
                 val executor = newLoader()
                 try {
-                    executor.execute { startTask(executor, loadSeed, done, first) }
+                    executor.execute { schedule.startTask(executor, loadSeed, done, first) }
                 } catch (
                     // A loader that cannot start (no thread): start() throws, the instance stays CREATED. Under the
                     // sole-seed path the engine already holds the seed then, and the stored seed generation: a retry
@@ -930,8 +670,7 @@ public class Revokt private constructor(
                 }
                 // First, so that close() stops this loader whatever throws below.
                 loader = executor
-                current = first
-                currentExplicit = false
+                schedule.firstQueuedLocked(first)
                 loaderOwnsStore = true
                 indexed = evaluatorIndex
                 // Before the flip: a handshake that reads STARTED finds each instance's snapshot.
@@ -946,22 +685,6 @@ public class Revokt private constructor(
         } finally {
             // After the flip the loader may be writing, so close() releases the store once it has stopped.
             if (!loaderOwnsStore) releaseStore()
-        }
-    }
-
-    /**
-     * [start]'s snapshots, under [lock]: one per live trust manager that [snapshots] does not hold yet, in creation order,
-     * the default delegate's being [defaultIndex] when there is one (spec §5.1 "Anchor snapshot"). The first that cannot
-     * be built throws [IllegalStateException]; none is set on its instance here, only at the flip.
-     */
-    private fun snapshotsLocked(
-        snapshots: MutableMap<RevoktTrustManager, IndexedSnapshot>,
-        defaultIndex: IndexedSnapshot?,
-    ) {
-        for (manager in registry.live()) {
-            if (manager in snapshots) continue
-            val reused = if (manager === defaultTrustManager) defaultIndex else null
-            snapshots[manager] = reused ?: trustManagerAnchors(manager.platformDelegate)
         }
     }
 
@@ -1064,8 +787,7 @@ public class Revokt private constructor(
                 // even when stopping the loader threw (spec §5.1 close()).
                 handshakeGate.drain()
                 // The rebuilds the loader's stop dropped never run: their futures fail as a pending sync's does.
-                refreshes.forEach { it.completeExceptionally(IllegalStateException("closed")) }
-                refreshes.clear()
+                rebuilds.failAll()
             }
             // Once the loader has stopped, so nothing writes after (spec §5.1 close()): then the reference is cleared.
             try {
@@ -1087,7 +809,7 @@ public class Revokt private constructor(
         ) {
             failure?.addSuppressed(t) ?: run { failure = t }
         } finally {
-            nextSyncAtMillis = null
+            schedule.nextSyncAtMillis = null
             // Once the loader has stopped, so its last store failures are in: every counter but unevaluated stays here.
             counters.freeze()
             try {
@@ -1101,10 +823,7 @@ public class Revokt private constructor(
 
     /** [close]'s pending calls, under [lock]: the sync and the reset queued or running, each detached. */
     private fun takePendingLocked(): List<CompletableFuture<*>> =
-        listOfNotNull(current, currentReset).also {
-            current = null
-            currentReset = null
-        }
+        listOfNotNull(schedule.takeLocked(), resets.takeLocked())
 
     /**
      * Syncs now (spec §4 `sync`, §5.1), ignoring the poll interval and the due-time gate, and returns how the sync
@@ -1120,7 +839,7 @@ public class Revokt private constructor(
     @JvmSynthetic
     // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
     @Suppress("RedundantSuspendModifier")
-    public suspend fun sync(): SyncResult = dependent(requestExplicit()).await()
+    public suspend fun sync(): SyncResult = io.dependent(schedule.requestExplicit()).await()
 
     /**
      * [sync] as a future: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader, so
@@ -1128,7 +847,7 @@ public class Revokt private constructor(
      * another call's future. [close] completes a pending one exceptionally with [IllegalStateException]. Throws
      * [IllegalStateException] at once in `CREATED` and after [close].
      */
-    public fun syncAsync(): CompletableFuture<SyncResult> = dependent(requestExplicit())
+    public fun syncAsync(): CompletableFuture<SyncResult> = io.dependent(schedule.requestExplicit())
 
     /**
      * The gated sync of the WorkManager worker and the foreground observer (spec §5.1 "The due-time gate", §3): as
@@ -1138,7 +857,7 @@ public class Revokt private constructor(
      * move the in-process schedule. Throws [IllegalStateException] at once in `CREATED` and after [close].
      */
     @RevoktInternalApi
-    public fun syncIfDue(): CompletableFuture<SyncResult?> = dependent(request(explicit = false))
+    public fun syncIfDue(): CompletableFuture<SyncResult?> = io.dependent(schedule.request(explicit = false))
 
     /**
      * [sync], blocking the calling thread until the sync ends. Throws [IllegalStateException] in `CREATED`, after
@@ -1150,7 +869,7 @@ public class Revokt private constructor(
         check(Thread.currentThread() !== loaderThread) {
             "syncBlocking() on the revokt loader thread, which it would wait for (spec §4)"
         }
-        val future = requestExplicit()
+        val future = schedule.requestExplicit()
         return try {
             future.get()
         } catch (e: ExecutionException) {
@@ -1179,7 +898,7 @@ public class Revokt private constructor(
     // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
     @Suppress("RedundantSuspendModifier")
     public suspend fun resetState() {
-        dependent(requestReset()).await()
+        io.dependent(resets.requestReset()).await()
     }
 
     /**
@@ -1189,7 +908,7 @@ public class Revokt private constructor(
      * `CREATED` and after [close].
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    public fun resetStateAsync(): CompletableFuture<Void> = dependent(requestReset())
+    public fun resetStateAsync(): CompletableFuture<Void> = io.dependent(resets.requestReset())
 
     /**
      * [resetState], blocking the calling thread until the reset ends. Throws [IllegalStateException] as [resetState]
@@ -1201,122 +920,11 @@ public class Revokt private constructor(
         check(Thread.currentThread() !== loaderThread) {
             "resetStateBlocking() on the revokt loader thread, which it would wait for (spec §4)"
         }
-        val future = requestReset()
+        val future = resets.requestReset()
         try {
             future.get()
         } catch (e: ExecutionException) {
             throw e.cause ?: e
-        }
-    }
-
-    /**
-     * The reset a `resetState()` call gets (spec §4): in `STARTED`, the reset queued or running, or else a new one queued
-     * on the loader, behind the start task and any in-flight install. Throws [IllegalStateException] in `CREATED` and
-     * `CLOSED`.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    private fun requestReset(): CompletableFuture<Void> =
-        lock.withLock {
-            when (lifecycle) {
-                RevoktLifecycle.CREATED -> error("resetState() before start() (spec §4)")
-                RevoktLifecycle.CLOSED -> error("closed: resetState() after close() (spec §4)")
-                RevoktLifecycle.STARTED -> Unit
-            }
-            currentReset ?: run {
-                val executor = checkNotNull(loader) { "no loader in STARTED" }
-                val future = CompletableFuture<Void>()
-                executor.execute { resetTask(executor, future) }
-                currentReset = future
-                future
-            }
-        }
-
-    /**
-     * One reset on the loader (spec §4 `resetState`): the runtime's ([CrliteRuntime.reset]), then, with a fetching
-     * source, the first sync queued ([queueFirstSync]), [state] published and [future] completed, in `finally`s, so a
-     * fatal error, rethrown last, never leaves a caller waiting. Another `resetState()` from the moment [future] is
-     * detached queues a reset of its own.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    private fun resetTask(
-        executor: ScheduledExecutorService,
-        future: CompletableFuture<Void>,
-    ) {
-        var end: ResetEnd? = null
-        var fatal: Throwable? = null
-        purgeContextsFromLoader()
-        try {
-            end = runtime.reset(::nowMillis)
-            fatal = end.fatal
-        } catch (e: VirtualMachineError) {
-            fatal = e
-        } finally {
-            try {
-                if (runtime.polls) queueFirstSync(executor)
-            } finally {
-                finishReset(future, end, fatal)
-            }
-        }
-        fatal?.let {
-            // The loader's task swallows what it throws: this line is the error's only trace.
-            runtime.log(LogLevel.ERROR, "the reset task threw a fatal error, rethrown", it)
-            throw it
-        }
-    }
-
-    /**
-     * A reset's end on the loader: [future] detached, so a `resetState()` from here on queues a reset of its own, then
-     * [state] published, then [future] completed, in a `finally`: normally when the runtime reset ([end] with no
-     * failure), else with the failure, or the [fatal] error, or an `IllegalStateException` when the reset never ended.
-     */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    private fun finishReset(
-        future: CompletableFuture<Void>,
-        end: ResetEnd?,
-        fatal: Throwable?,
-    ) {
-        lock.withLock { if (currentReset === future) currentReset = null }
-        try {
-            publish()
-        } finally {
-            val failure = end?.failure ?: fatal
-            when {
-                end != null && end.failure == null -> {
-                    future.complete(null)
-                }
-
-                failure != null -> {
-                    future.completeExceptionally(failure)
-                }
-
-                else -> {
-                    future.completeExceptionally(
-                        IllegalStateException("the reset did not end; the cause is logged"),
-                    )
-                }
-            }
-        }
-    }
-
-    /**
-     * The reset's first sync (spec §4 `resetState`: "schedules the first sync before completing"), queued on the loader
-     * as the start task's is: an automatic trigger, so the due-time gate reads it (§5.1), and a `sync()` joins it. A sync
-     * already queued is that first sync; nothing is queued after [close].
-     */
-    private fun queueFirstSync(executor: ScheduledExecutorService) {
-        lock.withLock {
-            if (lifecycle == RevoktLifecycle.CLOSED || current != null) return
-            val future = CompletableFuture<SyncResult?>()
-            try {
-                executor.execute { queuedSync(executor, future) }
-            } catch (
-                // close() shut the loader down: nothing runs after close() (spec §5.1).
-                @Suppress("SwallowedException") e: RejectedExecutionException,
-            ) {
-                return
-            }
-            current = future
-            currentExplicit = false
         }
     }
 
@@ -1335,59 +943,9 @@ public class Revokt private constructor(
      * queued: the generation may still be published after the call threw.
      */
     @RevoktInternalApi
-    @Suppress("ForbiddenVoid") // The loader task's future: CompletableFuture<Void>, as a rebuild's.
     @Throws(InterruptedException::class)
     public fun publishTestGeneration(install: (TestDataEngine) -> String) {
-        runtime.testDataEngine(config.engineFormats)
-        check(Thread.currentThread() !== loaderThread) {
-            "publishTestGeneration() on the revokt loader thread, which it would wait for (spec testing.md)"
-        }
-        val future = CompletableFuture<Void>()
-        lock.withLock {
-            when (lifecycle) {
-                RevoktLifecycle.CREATED -> error("test data before start() (spec testing.md)")
-                RevoktLifecycle.CLOSED -> error("closed: test data after close() (spec testing.md)")
-                RevoktLifecycle.STARTED -> Unit
-            }
-            val executor = checkNotNull(loader) { "no loader in STARTED" }
-            // As a rebuild's: close() fails it once the loader's stop has dropped it.
-            refreshes += future
-            future.whenComplete { _, _ -> refreshes -= future }
-            try {
-                executor.execute { testGenerationTask(install, future) }
-            } catch (e: RejectedExecutionException) {
-                refreshes -= future
-                throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
-            }
-        }
-        try {
-            future.get()
-        } catch (e: ExecutionException) {
-            throw e.cause ?: e
-        }
-    }
-
-    /**
-     * [publishTestGeneration]'s task on the loader: the memo's queue drained, as on every loader task, then the engine's
-     * data replaced and its generation published at one clock reading, then [state]; [future] completes either way, a
-     * fatal error rethrown after it.
-     */
-    @Suppress("ForbiddenVoid", "TooGenericExceptionCaught") // Any throwable goes to the caller through [future].
-    private fun testGenerationTask(
-        install: (TestDataEngine) -> String,
-        future: CompletableFuture<Void>,
-    ) {
-        try {
-            purgeContextsFromLoader()
-            runtime.publishTestGeneration(config.engineFormats, nowMillis(), install)
-            publish()
-            future.complete(null)
-        } catch (e: VirtualMachineError) {
-            future.completeExceptionally(e)
-            throw e
-        } catch (t: Throwable) {
-            future.completeExceptionally(t)
-        }
+        rebuilds.publishTestGeneration(install)
     }
 
     /**
@@ -1426,7 +984,7 @@ public class Revokt private constructor(
      * publish raced it, so a state computed earlier never replaces a later one, and a collector that runs inline holds
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
-    private fun publish() {
+    internal fun publish() {
         var ready = false
         try {
             ready =
@@ -1437,7 +995,7 @@ public class Revokt private constructor(
                             lifecycle,
                             current.enforcement,
                             current.configuration,
-                            nextSyncAtMillis,
+                            schedule.nextSyncAtMillis,
                             lastNowMillis,
                             current.policy.policy,
                         )
@@ -1507,328 +1065,6 @@ public class Revokt private constructor(
     }
 
     /**
-     * The next sync on [executor], at [atMillis] (a wall-clock time the runtime returned; null after a sync step that
-     * threw, which retries in 15 min), as a delay clamped to 60 s to 24 h and waited on the loader's monotonic timer
-     * ([PollTimer]). Nothing is scheduled after [close]: its flip is read here, and a timer it has already shut down
-     * refuses the task, which is dropped. A clock that throws here retries in 15 min too; a fatal error from it is
-     * rethrown once the next sync is scheduled.
-     */
-    private fun reschedule(
-        executor: ScheduledExecutorService,
-        atMillis: Long?,
-    ) {
-        if (lifecycle == RevoktLifecycle.CLOSED) return
-        var fatal: Throwable? = null
-        // A consumer clock that throws: retry in 15 min, as after a sync that threw.
-        val retry = runtime.delayMillis(runtime.retryAtMillis(0), 0)
-        // The wall-clock time of the next sync, for state; null when the clock threw.
-        var at: Long? = null
-        val delay =
-            try {
-                val now = nowMillis()
-                runtime.delayMillis(atMillis ?: runtime.retryAtMillis(now), now).also { at = saturatedAdd(now, it) }
-            } catch (e: VirtualMachineError) {
-                fatal = e
-                retry
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                runtime.log(LogLevel.ERROR, "the clock was interrupted", e)
-                retry
-            } catch (
-                @Suppress("TooGenericExceptionCaught") t: Throwable,
-            ) {
-                runtime.log(LogLevel.ERROR, "the clock threw", t)
-                retry
-            }
-        lock.withLock {
-            // Read again under the lock that close() flips it under: nothing is scheduled after close() (spec §5.1).
-            if (lifecycle != RevoktLifecycle.CLOSED) {
-                // One sync scheduled at a time: an explicit sync's reschedule supersedes the one it found.
-                val token = ++scheduleToken
-                scheduled?.cancel(false)
-                scheduled =
-                    try {
-                        config.pollTimer.schedule(executor, delay) { scheduledSync(executor, token) }.also {
-                            nextSyncAtMillis = at
-                        }
-                    } catch (
-                        // close() shut the loader down after the flip was read: nothing runs after close() (spec §5.1).
-                        @Suppress("SwallowedException") e: RejectedExecutionException,
-                    ) {
-                        // Dropped.
-                        nextSyncAtMillis = null
-                        null
-                    }
-            }
-        }
-        fatal?.let { throw it }
-    }
-
-    /**
-     * The loader's start task (spec §5.1 "one loader task"): the runtime's, publishing [state] after its store step,
-     * then the next sync scheduled, [state] published, [start]'s join released ([done]) and the first sync's result
-     * delivered to the `sync()` calls that joined it ([first]), in `finally`s, so that a fatal error, rethrown last, never ends the schedule (#147, §6.5) or
-     * leaves a caller waiting.
-     */
-    private fun startTask(
-        executor: ScheduledExecutorService,
-        loadSeed: Boolean,
-        done: CountDownLatch,
-        first: CompletableFuture<SyncResult?>?,
-    ) {
-        var end: CrliteRuntime.StartTaskEnd? = null
-        var fatal: Throwable? = null
-        purgeContextsFromLoader()
-        try {
-            end = runtime.startTaskWithSync(loadSeed, ::publish, { gateHolds(first) }, ::nowMillis)
-            fatal = end.fatal
-        } catch (e: VirtualMachineError) {
-            fatal = e
-        } finally {
-            try {
-                if (runtime.polls) reschedule(executor, end?.nextAtMillis)
-            } finally {
-                // start()'s join ends once the task's final state is published, so start() then reads it on state.
-                publishThenFinish(first, end?.firstSync, end?.notRun ?: fatal, done::countDown, end?.skipped == true)
-            }
-        }
-        fatal?.let {
-            // The loader's task swallows what it throws: this line is the error's only trace.
-            runtime.log(LogLevel.ERROR, "the start task threw a fatal error, rethrown", it)
-            throw it
-        }
-    }
-
-    /**
-     * A scheduled sync, when its timer fires (spec §5.1 "The sync schedule"): it runs as the sync a `sync()` call has
-     * queued, if one has, so the call gets its result ([current]), and runs nothing when a later sync's reschedule
-     * superseded it ([token]) or after [close].
-     */
-    private fun scheduledSync(
-        executor: ScheduledExecutorService,
-        token: Long,
-    ) {
-        val future =
-            lock.withLock {
-                if (token != scheduleToken || lifecycle == RevoktLifecycle.CLOSED) return
-                current ?: CompletableFuture<SyncResult?>().also {
-                    current = it
-                    currentExplicit = false
-                }
-            }
-        runSync(executor, future, scheduled = true)
-    }
-
-    /**
-     * The sync a `sync()` or `syncIfDue()` call queued ([request]); nothing when a sync that started first ran it, or
-     * [close] completed it.
-     */
-    private fun queuedSync(
-        executor: ScheduledExecutorService,
-        future: CompletableFuture<SyncResult?>,
-    ) {
-        if (lock.withLock { current !== future }) return
-        runSync(executor, future, scheduled = false)
-    }
-
-    /**
-     * Whether the due-time gate's skip of [future] stands (spec §5.1): false when an explicit `sync()` queued or joined
-     * it, which lifts the gate; otherwise [future] is detached first, under the lock an explicit call joins under, so a
-     * `sync()` from here on queues a sync of its own.
-     */
-    private fun gateHolds(future: CompletableFuture<SyncResult?>?): Boolean =
-        lock.withLock {
-            if (future != null && current === future) {
-                if (currentExplicit) return false
-                current = null
-            }
-            true
-        }
-
-    /**
-     * One sync on the loader (spec §5.1, #147), scheduled or explicit, then the next one scheduled from its outcome,
-     * [state] published and its result delivered to [future], in `finally`s, so that a fatal error, which the runtime
-     * returns and this rethrows last, never ends the schedule; the runtime restores an interrupt it absorbed. A clock
-     * that throws before the sync is a logged failure, retried in 15 min, and [future] fails with its throwable (no
-     * sync ran, so there is no result); a fatal error is logged and rethrown. The due-time gate is read first, at the
-     * sync's clock read, and lifted when an explicit `sync()` queued or joined [future] ([gateHolds]): a skip runs
-     * nothing and completes [future] with null; a [scheduled] one is rescheduled at the success + `POLL_INTERVAL` plus
-     * the jitter, while a `syncIfDue()` one leaves the schedule as it is.
-     */
-    private fun runSync(
-        executor: ScheduledExecutorService,
-        future: CompletableFuture<SyncResult?>,
-        scheduled: Boolean,
-    ) {
-        var step: CrliteRuntime.SyncStep? = null
-        var failure: Throwable? = null
-        var skipUntil: Long? = null
-        purgeContextsFromLoader()
-        try {
-            val now = nowMillis()
-            skipUntil = runtime.skipUntilMillis(now) { gateHolds(future) }
-            if (skipUntil == null) step = runtime.syncStep(now)
-        } catch (e: VirtualMachineError) {
-            // The loader's task swallows what it throws: this line is the error's only trace.
-            runtime.log(LogLevel.ERROR, "the sync task threw a fatal error, rethrown", e)
-            failure = e
-        } catch (e: InterruptedException) {
-            // A consumer clock's: logged, the interrupt restored, retried in 15 min.
-            Thread.currentThread().interrupt()
-            runtime.log(LogLevel.ERROR, "the clock was interrupted before the sync", e)
-            // Not an InterruptedException: the callers' threads were not interrupted.
-            failure = IllegalStateException("the clock was interrupted before the sync", e)
-        } catch (
-            // A consumer clock that throws: logged and retried in 15 min (the runtime catches the sync's own).
-            @Suppress("TooGenericExceptionCaught") t: Throwable,
-        ) {
-            runtime.log(LogLevel.ERROR, "the clock threw before the sync", t)
-            failure = t
-        } finally {
-            try {
-                when {
-                    !runtime.polls -> Unit
-                    skipUntil == null -> reschedule(executor, step?.nextAtMillis)
-                    scheduled -> reschedule(executor, skipUntil)
-                }
-            } finally {
-                publishThenFinish(future, step?.result, failure, skipped = skipUntil != null)
-            }
-        }
-        (step?.fatal ?: failure as? VirtualMachineError)?.let { throw it }
-    }
-
-    /**
-     * A sync's end on the loader: [future] detached, so a `sync()` from here on queues a sync of its own, then [state]
-     * published, then [released] and [finish], in a `finally`: a caller of `sync()`, or of `start()` whose join
-     * [released] ends, reads the result on [state] once the call returns. Only [state] is published when nothing joined
-     * ([future] null). A sync the due-time gate [skipped] completes [future] with null.
-     */
-    private fun publishThenFinish(
-        future: CompletableFuture<SyncResult?>?,
-        result: SyncResult?,
-        error: Throwable?,
-        released: () -> Unit = {},
-        skipped: Boolean = false,
-    ) {
-        future?.let(::detach)
-        try {
-            publish()
-        } finally {
-            released()
-            future?.let { finish(it, result, error, skipped) }
-        }
-    }
-
-    /**
-     * Delivers a sync's [result] to [future], null when the due-time gate [skipped] it, or [error] when no sync ran;
-     * first, [future] stops being the sync a `sync()` call joins. On the loader: [future] is internal, and every
-     * caller's future is completed on the I/O executor ([dependent]).
-     */
-    private fun finish(
-        future: CompletableFuture<SyncResult?>,
-        result: SyncResult?,
-        error: Throwable?,
-        skipped: Boolean,
-    ) {
-        detach(future)
-        if (skipped && result == null && error == null) {
-            future.complete(null)
-        } else if (result != null) {
-            future.complete(result)
-        } else {
-            future.completeExceptionally(error ?: IllegalStateException("the sync did not run; the cause is logged"))
-        }
-    }
-
-    /** [future] stops being the sync a `sync()` call joins: the sync has ended, and a later call queues its own. */
-    private fun detach(future: CompletableFuture<SyncResult?>) {
-        lock.withLock { if (current === future) current = null }
-    }
-
-    /**
-     * The sync a `sync()` call gets (spec §4 `sync`, §5.1): in `STARTED`, the sync queued or running, the start task's
-     * first sync included, or else a new one queued on the loader, behind the start task and any in-flight install.
-     * An [explicit] call lifts the due-time gate for the sync it queues or joins; `syncIfDue()`'s does not. Throws
-     * [IllegalStateException] in `CREATED` and `CLOSED`.
-     */
-    private fun request(explicit: Boolean): CompletableFuture<SyncResult?> =
-        lock.withLock {
-            when (lifecycle) {
-                RevoktLifecycle.CREATED -> error("sync() before start() (spec §4)")
-                RevoktLifecycle.CLOSED -> error("closed: sync() after close() (spec §4)")
-                RevoktLifecycle.STARTED -> Unit
-            }
-            current?.also { if (explicit) currentExplicit = true } ?: run {
-                val executor = checkNotNull(loader) { "no loader in STARTED" }
-                val future = CompletableFuture<SyncResult?>()
-                executor.execute { queuedSync(executor, future) }
-                current = future
-                currentExplicit = explicit
-                future
-            }
-        }
-
-    /**
-     * An explicit sync's [request]: never gated, so it ends with a [SyncResult] or the internal future's own exception,
-     * passed on unwrapped.
-     */
-    private fun requestExplicit(): CompletableFuture<SyncResult> {
-        val future = CompletableFuture<SyncResult>()
-        request(explicit = true).whenComplete { result, error ->
-            when {
-                error != null -> future.completeExceptionally(error)
-                result == null -> future.completeExceptionally(IllegalStateException("an explicit sync was gated"))
-                else -> future.complete(result)
-            }
-        }
-        return future
-    }
-
-    /**
-     * A fresh future completed from [inner] on the I/O executor (spec §4: `ioExecutor.execute { future.complete(v) }`),
-     * so its dependent stages never run on the loader, and a caller's `cancel()` or `complete()` touches only its own.
-     */
-    private fun <T> dependent(inner: CompletableFuture<T>): CompletableFuture<T> {
-        val future = CompletableFuture<T>()
-        inner.whenComplete { result, error ->
-            onIo { if (error == null) future.complete(result) else future.completeExceptionally(error) }
-        }
-        return future
-    }
-
-    /**
-     * Runs [task] on the I/O executor, never on the loader (spec §4): an executor that runs it inline on the loader
-     * (`Dispatchers.Unconfined`, which `validate()` warns of) hands it to the common pool, and so does one that throws,
-     * a refusal or kotlinx's `DispatchException` alike, which is logged. A fatal error from the executor propagates.
-     */
-    private fun onIo(task: Runnable) {
-        val offLoader = Runnable { if (Thread.currentThread() === loaderThread) commonPool(task) else task.run() }
-        try {
-            ioExecutor.execute(offLoader)
-        } catch (e: VirtualMachineError) {
-            throw e
-        } catch (
-            // Any non-fatal throw: the caller's future must still complete, so the task goes to the common pool.
-            @Suppress("TooGenericExceptionCaught") t: Throwable,
-        ) {
-            runtime.log(LogLevel.WARN, "the I/O executor threw on a sync() completion; it runs on the common pool", t)
-            commonPool(task)
-        }
-    }
-
-    /** [task] on the common pool, or, if even that refuses it, on this thread: a caller's future always completes. */
-    private fun commonPool(task: Runnable) {
-        try {
-            ForkJoinPool.commonPool().execute(task)
-        } catch (
-            @Suppress("SwallowedException") e: RejectedExecutionException,
-        ) {
-            task.run()
-        }
-    }
-
-    /**
      * Cancels [executor] and waits for it, uninterruptibly: an in-flight install ends before the engine closes. Then
      * waits for the loader thread to exit, which a pool that has terminated has signalled before its worker leaves, so
      * no loader thread outlives [close] (spec §5.1).
@@ -1879,7 +1115,7 @@ public class Revokt private constructor(
     }
 
     /** The wall clock, kept as [lastNowMillis] for [publish]. */
-    private fun nowMillis(): Long =
+    internal fun nowMillis(): Long =
         config.clock
             .now()
             .toEpochMilliseconds()
@@ -2289,12 +1525,6 @@ public class Revokt private constructor(
             }
     }
 }
-
-/** [a] + [b] for a non-negative [b], [Long.MAX_VALUE] where it would overflow: a clock far ahead never wraps. */
-private fun saturatedAdd(
-    a: Long,
-    b: Long,
-): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 
 /** Spec §5.1 limits table: `AWAIT_DATA_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
 internal const val AWAIT_DATA_MILLIS: Long = 2_000L

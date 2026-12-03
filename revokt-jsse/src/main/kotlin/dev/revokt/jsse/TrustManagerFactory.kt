@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.jsse
+
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
+import dev.revokt.engine.walker.AnchorSnapshots
+import dev.revokt.engine.walker.IndexedSnapshot
+import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * [owner]'s trust-manager factory (spec §5.1 "Trust managers per delegate", "Anchor snapshot", trust-managers.md): the
+ * `===` lookup, the cap and the creation over [Revokt.registry], the default delegate's memo, and the strict anchor
+ * snapshots that creation and [Revokt.start] build. Every `…Locked` function runs under [owner]'s factory lock, which
+ * its caller takes, as on [Revokt]; [purgeContextsFromLoader] only tries it.
+ */
+internal class TrustManagerFactory(
+    private val owner: Revokt,
+) {
+    private val lock: ReentrantLock get() = owner.lock
+    private val config: RevoktConfig get() = owner.config
+    private val lifecycle: RevoktLifecycle get() = owner.lifecycleState
+    private val registry: TrustManagerRegistry get() = owner.registry
+    private val contexts: SslContextMemo get() = owner.contexts
+    private var indexed: IndexedSnapshot?
+        get() = owner.indexed
+        set(value) {
+            owner.indexed = value
+        }
+
+    /**
+     * The memoised trust manager over the default delegate ([Revokt.trustManager]); null until the first read. Written under
+     * [Revokt.lock], read without it. It also sits in [Revokt.registry], where it counts toward the cap, and is held strongly here,
+     * so it is the same instance for the life of the instance.
+     */
+    @Volatile
+    var defaultTrustManager: RevoktTrustManager? = null
+        private set
+
+    /** The thread building a trust manager's anchor snapshot under [Revokt.lock], so a delegate calling back throws. */
+    private var factoryThread: Thread? = null
+
+    /**
+     * `trustManager(delegate)` under [Revokt.lock] (spec trust-managers.md): the queues drained and cleared entries purged, then
+     * the `===` instance, else a new one, checked, capped, given its snapshot in `STARTED` and only then registered.
+     */
+    fun trustManagerLocked(delegate: X509TrustManager): RevoktTrustManager {
+        purgeLocked()
+        registry.find(delegate)?.let { return it }
+        check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
+        require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
+            "the delegate ${delegate.javaClass.name} is not an X509ExtendedTrustManager: fronting it would " +
+                "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
+        }
+        registry.checkCap()
+        val manager = RevoktTrustManager(owner, delegate)
+        val isDefault = delegate === config.defaultDelegate
+        if (lifecycle == RevoktLifecycle.STARTED) {
+            manager.anchors =
+                if (isDefault) {
+                    indexed ?: trustManagerAnchors(
+                        delegate,
+                    ).also { indexed = it }
+                } else {
+                    trustManagerAnchors(delegate)
+                }
+        }
+        registry.register(manager)
+        if (isDefault) defaultTrustManager = manager
+        return manager
+    }
+
+    /** Both factory queues drained (spec trust-managers.md: on every factory call), under [Revokt.lock]. */
+    fun purgeLocked() {
+        registry.purge()
+        contexts.purge()
+    }
+
+    /**
+     * The [Revokt.sslContext] memo's queue drained on a loader task (spec trust-managers.md), under a `tryLock` that skips when
+     * the factory lock is contended, so the loader never blocks on it.
+     */
+    fun purgeContextsFromLoader() {
+        if (!lock.tryLock()) return
+        try {
+            contexts.purge()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), under [Revokt.lock]: an empty, null or throwing
+     * anchor set, or none that parses, throws [IllegalStateException]. A call back into [Revokt.trustManager] from the delegate
+     * throws too.
+     */
+    private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
+        factoryThread = Thread.currentThread()
+        try {
+            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
+        } finally {
+            factoryThread = null
+        }
+    }
+
+    /**
+     * [Revokt.start]'s snapshots, under [Revokt.lock]: one per live trust manager that [snapshots] does not hold yet, in creation order,
+     * the default delegate's being [defaultIndex] when there is one (spec §5.1 "Anchor snapshot"). The first that cannot
+     * be built throws [IllegalStateException]; none is set on its instance here, only at the flip.
+     */
+    fun snapshotsLocked(
+        snapshots: MutableMap<RevoktTrustManager, IndexedSnapshot>,
+        defaultIndex: IndexedSnapshot?,
+    ) {
+        for (manager in registry.live()) {
+            if (manager in snapshots) continue
+            val reused = if (manager === defaultTrustManager) defaultIndex else null
+            snapshots[manager] = reused ?: trustManagerAnchors(manager.platformDelegate)
+        }
+    }
+
+    private fun nowMillis(): Long = owner.nowMillis()
+}

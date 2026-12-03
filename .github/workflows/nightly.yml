@@ -399,7 +399,19 @@ jobs:
             echo "- Conscrypt APEX: \`$apex\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: connectedCheck (the Android modules' instrumented tests)
-        run: ./gradlew -Prevokt.ci connectedCheck --no-daemon
+        run: |
+          set -euo pipefail
+          # A larger main log buffer, so the suite's revokt-device records (#385) are still there afterwards.
+          "$ANDROID_HOME/platform-tools/adb" logcat -G 16M
+          ./gradlew -Prevokt.ci connectedCheck --no-daemon
+      - name: the device suite's records (the 5-arg probe, the PKIX builder, the trust-store change)
+        if: success() || failure()
+        run: |
+          {
+            echo "#### revokt-device records ($IMAGE)"
+            echo
+            timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d -s revokt-device:I | grep 'revokt-device' | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: logcat and the emulator log
         if: failure()
         run: |

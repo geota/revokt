@@ -24,10 +24,11 @@ import kotlin.test.Test as KTest
 
 /**
  * The android-library convention (CONTRIBUTING §3, #378) configures minSdk 28, the catalog's compileSdk, the consumer R8
- * rules file, lint `NewApi` fatal and Robolectric offline, and wires its gates to `check`. Configuration only, in
- * process (`ProjectBuilder`, with the validator on a root project as in the real build) and with no Android SDK: AGP
- * configures without one, and only resolving a task graph that reaches its compile tasks needs the SDK. In process
- * rather than through a TestKit daemon, which loads AGP's classpath too slowly on a shared CI runner for the 60 s limit.
+ * rules file, androidx.test's AndroidJUnitRunner (#385), lint `NewApi` fatal and Robolectric offline, and wires its
+ * gates to `check`. Configuration only, in process (`ProjectBuilder`, with the validator on a root project as in the
+ * real build) and with no Android SDK: AGP configures without one, and only resolving a task graph that reaches its
+ * compile tasks needs the SDK. In process rather than through a TestKit daemon, which loads AGP's classpath too slowly
+ * on a shared CI runner for the 60 s limit.
  */
 class AndroidLibraryPluginFunctionalTest {
     private fun withProject(dependency: Pair<String, String>? = null, body: (Project) -> Unit) {
@@ -62,7 +63,7 @@ class AndroidLibraryPluginFunctionalTest {
 
     @KTest
     @Timeout(60, unit = TimeUnit.SECONDS)
-    fun `android-library sets minSdk 28, compileSdk 36, the consumer rules, NewApi fatal and Robolectric offline`() {
+    fun `android-library sets minSdk 28, compileSdk 36, the consumer rules, AndroidJUnitRunner, NewApi fatal and Robolectric offline`() {
         withProject { module ->
             val android = module.extensions.getByType(LibraryExtension::class.java)
             assertEquals(28, android.defaultConfig.minSdk)
@@ -70,6 +71,9 @@ class AndroidLibraryPluginFunctionalTest {
             assertEquals(listOf("consumer-rules.pro"), android.defaultConfig.consumerProguardFiles.map { it.name })
             assertTrue("NewApi" in android.lint.fatal, "NewApi is not fatal: ${android.lint.fatal}")
             assertTrue(android.lint.abortOnError)
+            assertEquals("androidx.test.runner.AndroidJUnitRunner", android.defaultConfig.testInstrumentationRunner)
+            val runner = module.configurations.getByName("androidTestImplementation").dependencies.map { "${it.group}:${it.name}" }
+            assertEquals(listOf("androidx.test:runner"), runner, "the test APK's one androidx.test dependency")
             val unitTests = module.tasks.withType(Test::class.java).toList()
             assertEquals(listOf("testDebugUnitTest"), unitTests.map { it.name })
             for (t in unitTests) {

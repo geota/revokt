@@ -261,3 +261,17 @@ under `0E225917…`), whose SHA-256s match the ones recorded. `androidx.annotati
 `concurrent-futures-ktx` 1.1.0, `androidx.interpolator` 1.0.0, `androidx.profileinstaller` 1.3.0 and
 `androidx.versionedparcelable` 1.1.1 publish no signatures and are verified by SHA-256 only. Resolved from an empty
 Gradle user home.
+
+androidx.test's runner 1.7.0 (#385; the maintainer approved androidx.test as `androidTestImplementation` only on
+2026-12-03), with `androidx.test.services` `storage` 1.6.0, `androidx.annotation` `annotation` and `annotation-jvm`
+1.7.0 and `androidx.tracing` `tracing` 1.1.0 on the Android modules' instrumented-test classpaths; `monitor` 1.8.0 and
+`junit` 4.13.2 were already there. Two signing subkeys of Google's primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796`,
+both listed under it in Google's published key `dl.google.com/linux/linux_signing_key.pub` and trusted for
+`^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `100fac9`):
+`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (2024-01-30, expires 2027-01-29) signed `runner` 1.7.0 and `storage` 1.6.0
+on 2025-07-30, which its existing `androidx.test` trust covers, unchanged here; `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B`
+(2021-10-26, expired 2024-10-25) signed `annotation` and `annotation-jvm` 1.7.0 on 2023-08-29, while valid, so it now
+also trusts exactly those two at 1.7.0 (#446's rule). Checked by `gpg --verify` of the `dl.google.com` `.asc`
+signatures for the 9 AARs, jars, POMs and `.module` files, each under the subkey named, whose SHA-256s match the ones
+recorded. `tracing` 1.1.0 publishes no signatures and is verified by SHA-256 only. Resolved from an empty Gradle user
+home.

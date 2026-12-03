@@ -592,8 +592,9 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   nightly `android` job downloads its emulator and image from Google and verifies the SHA-256 before use; nothing
   goes into the Actions cache, whose 10 GB the Gradle caches and the corpus fill, and the job's Gradle cache is
   read-only. Each job boots its image, checks its `ro.build.type` (`userdebug` for the variant, `user` otherwise),
-  logs the image fingerprint and the Conscrypt APEX version, and runs `connectedCheck` for the Android modules, whose instrumented tests use the platform's JUnit 3 runner
-  (`EmulatorSmokeTest`, #384). Robolectric on the
+  logs the image fingerprint and the Conscrypt APEX version, and runs `connectedCheck` for the Android modules, whose instrumented tests run on
+  androidx.test's AndroidJUnitRunner (#385; androidx.test is `androidTestImplementation` only), and writes the suite's
+  `revokt-device` log records (the 5-arg probe among them) to the step summary. Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
   observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
   runs on the emulator. Every parser, Conscrypt and StrictMode assertion is emulator-only.
