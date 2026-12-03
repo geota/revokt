@@ -17,6 +17,7 @@ kotlin {
 dependencies {
     implementation(platform("dev.revokt:revokt-bom:$revoktVersion"))
     implementation("dev.revokt:revokt-engine")
+    implementation("dev.revokt:revokt-jsse")
     implementation("dev.revokt:revokt-testing")
 }
 
