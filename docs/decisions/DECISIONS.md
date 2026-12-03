@@ -1175,6 +1175,65 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   factories throw `IllegalArgumentException` for an empty name, one holding a `/`, `.` or `..`, before any lookup (fail
   closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
   beneath it.
+- 2026-12-01 (lead, #381; for the maintainer to confirm): **with no host' the 3-arg overload takes no null-host retry
+  (B73).** §5.1 flow step 1 gives a memo hit "the extension call with host' and, on a throw, the null-host retry of
+  decision step 4", and decision step 4 runs only with a host', so a null or empty `host` argument meeting an entry a
+  Socket or SSLEngine overload wrote with no peer host gets the one extension call, and its throw propagates
+  (`android.md`, `AcceptanceMemoTest`). OkHttp always passes a host; only a direct caller passes none. Declined: the
+  literal reading, which repeats the identical null-host call within the two-validation cap and buys nothing. Neither
+  reference has a counterpart: webpki (and upki over it) runs one verification and returns its one error, and Firefox
+  checks pins and CT inside one mozilla::pkix build at one hostname, never re-validating without one.
+- 2026-12-01 (lead, #381; for the maintainer to confirm): **when the null-host retry fails too, the host' throw
+  propagates (B74).** The 3-arg overload throws the extension call's throw at host', with the retry's throw (or nothing,
+  for a retry that returned null) added as suppressed (`android.md`, `AcceptanceMemoTest`): it names the real refusal,
+  a CT or pin failure, where the retry on an app with a `<domain-config>` only says that the hostname must be provided;
+  OkHttp's `AndroidCertificateChainCleaner` carries its message into `SSLPeerUnverifiedException`. Declined: the
+  retry's throw, so that the last validation decides as it does for the return value. Neither reference retries
+  without a host (B73). The memo write on every Socket and SSLEngine overload, on the JVM too as §5.1 states with no
+  platform condition, costs one more SHA-256 of the chain per handshake there.
+
+- 2026-12-02 (maintainer, #390, D16): **`FakeRevokt.builder()` is the production builder with a test preset (B75).**
+  It sets a fresh `RevoktStorage.inMemory()`, `SeedSource.none()`, no fetching source and `DEFAULT` with
+  `requiredDatasets` empty, so `NO_DATA` never fires and readiness never waits. It injects a revokt-testing engine
+  through the §3.2 seam as the test data source (B76). Every other setting stays the builder's default, so a handshake
+  runs the real trust-manager flow and signature verifier (spec `testing.md`, `FakeRevoktTest`). Declined: the same
+  preset without a data source, which could never produce a `REVOKED` verdict. Neither reference publishes a fake.
+  Firefox's tests drive the real `nsICertStorage`, whose `setFullCRLiteFilter`, `addCRLiteDelta` and `setRevocations`
+  are production methods, and only `testNoteCRLiteUpdateTime` is marked "For use in tests only". upki's tests use
+  fixture directories.
+- 2026-12-02 (maintainer, #390, D17): **a consumer test makes a chain `REVOKED` through a `@RevoktTestingApi`
+  `FakeRevokt` member that installs a revoked (issuer SPKI, serial) set directly into the engine (B76).**
+  `FakeRevokt.setRevoked(revokt, revoked)` replaces the set and publishes it as the `CRLITE` generation `fake/<n>`
+  (spec `testing.md`, `FakeRevocationsTest`). The production pins stay untouched and no key material ships. Declined:
+  a seed builder that signs with a test key under a test pin, which exercises more of the real path but publishes a
+  test signing route; and recorded fixtures alone, which cannot revoke a consumer's own chain. Firefox's tests take
+  this shape: they install revocations and filters through `nsICertStorage`'s own setters (`setRevocations`,
+  `setFullCRLiteFilter`, `addCRLiteDelta`), not through a signed Remote Settings feed. upki's tests use fixture
+  directories, closer to the recorded-fixture option. Two lead decisions, for the maintainer to confirm:
+  - **The member publishes a generation as well.** Decision step 7 queries no engine for a dataset whose snapshot has
+    no generation (spec §4 status-to-rule table), so installing into the engine alone would never fire `REVOKED`. The
+    member also publishes a `CRLITE` snapshot (`generationEpoch++`, so the verdict cache misses as on any install)
+    through one `@RevoktInternalApi` runtime hook on the loader. The hook refuses any engine but revokt-testing's
+    (`IllegalArgumentException`), writes no store, seed, pin, rollback floor or `updater.json`, and no production path
+    calls it.
+  - **A listed pair is `REVOKED` whatever the SCTs.** The fake answers `REVOKED` for an (issuer SPKI, serial) in its
+    set even when `q.scts` is empty, and follows §3.2's precedence for every other leaf. That is a stated
+    non-conformance of a test engine on one point, since §3.2 puts `NO_SCTS` first for every engine, and the engine
+    conformance tests (test-plan.md §9.3) do not run against it. Without it D17 could not revoke a typical test chain,
+    which carries no SCTs, and revokt-testing has no SCT builder. Declined: the full §3.2 precedence, which needs an
+    SCT list on every chain a test revokes. Firefox's `setRevocations` takes the same shape: it is the OneCRL store,
+    keyed by issuer and serial with no SCT, while its CRLite path, like revokt's, needs the SCTs to pick a filter.
+- 2026-12-02 (lead, #390; for the maintainer to confirm): **the output-type test factories are one `TestOutputs`
+  object in revokt-testing, each taking what revokt's builder requires (B77).** A type with few properties gets a
+  function that returns the value; a larger one gets a builder nested in `TestOutputs`, with one setter per remaining
+  §4 property. Each builds through revokt-engine's own builder, so it checks exactly what that builder checks and no
+  more, and its value equals the one revokt builds (spec `testing.md`, `TestOutputsTest`, `TestOutputsJavaTest`). The
+  engine's builders stay off every public and `@RevoktTestingApi` surface: revokt-testing reaches them as
+  `@RevoktInternalApi` builders, the cross-artifact plumbing of §3.1 item 4, and `FetchRequest`'s builder leaves
+  `@RevoktTestingApi`. Declined: a friend-module route (`friendPaths`) in a published artifact; making the engine's builders `@RevoktTestingApi`, which would put test
+  construction on the production artifact that #221 kept it off; and a Kotlin-only factory with default arguments,
+  which Java could call only positionally. Neither reference publishes output-type factories: upki and webpki are Rust
+  crates whose tests build their own types from inside the crate, and Firefox's tests read results through XPCOM.
 - 2026-12-01 (lead, #382; for the maintainer to confirm): **the lifecycle observer runs its work on one
   `revokt-observer` daemon thread per process (B78).** `ProcessLifecycleOwner` calls `onStart` on the main thread,
   while §5.1 has `start()` run off it (it reads the disk, and the sole-seed decode runs on its calling thread) and §3's
@@ -1208,4 +1267,3 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
   `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
   interface's lambdas cannot be compared for. Neither reference has a counterpart (B78).
-

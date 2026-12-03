@@ -596,6 +596,42 @@ tests; **live checks** are informational.
     `syncIfDue()` within the interval → completes with `null`, no fetch, no `updater.json` write, `lastSync` unchanged;
     after it → the sync's `SyncResult`; while an explicit sync runs → that sync's `SyncResult`; in `CREATED` and after
     `close()` → `IllegalStateException`.
+- **0.3 test-kit rows** (0.3 gates; each group is one test class in `revokt-testing`'s test set; testing.md):
+  - `FakeRevoktTest` [JVM; SunJSSE over a local `SSLServerSocket`, certificates minted by the module's test PKI and
+    checked by `JcaSignatureVerifier`]: two `builder()` calls → distinct builders, each with its own in-memory store
+    and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` empty, `build()` and `start()`
+    succeed with no `channel`, and `state.value.ready` is true after `start()`; a second `build()` of one builder →
+    throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
+    verdict; the preset with a `channel` and a seed added → `SEED_UNREADABLE` on `warnings` and no generation, and with
+    a `channel` and `remoteSettings` added → `validate(ENFORCE)` holds V `FORMAT_UNSUPPORTED` as an `ERROR`.
+  - `FakeRevocationsTest` [JVM; as `FakeRevoktTest`, the leaves carrying no SCT extension unless the row says
+    otherwise]: `setRevoked` with the leaf's `RevokedSerial.of(leaf, issuer)` → the next handshake under `ENFORCE`
+    throws `RevoktCertificateException` carrying `Rejected(REVOKED)` with `crlite.result == REVOKED`, and under
+    `OBSERVE` succeeds with one event whose verdict is that one; a leaf with another serial → `Accepted` with
+    `NO_SCTS` fired, and with an SCT list that parses → `Accepted` with `crlite.result == NOT_REVOKED`; the revoked leaf
+    with an SCT list that parses → `Rejected(REVOKED)` too; a second call
+    without the leaf within the verdict-cache TTL → the next handshake is a verdict-cache miss and `Accepted`, and
+    `dataStates[CRLITE].generationId` goes `fake/1` → `fake/2`; an empty collection → `generationId == "fake/1"` and
+    no leaf `REVOKED`; after a call, `fromSeed` and `pending` false, `freshness == RECORD_LAST_MODIFIED`,
+    `sourceTimestampMillis` the fake clock's, and under `rule(STALE, REJECT)` and `rejectStaleAfter(CRLITE, 3 d)` the
+    clock moved 4 days → `Rejected(STALE)`; the store's `names()` unchanged, `lastSync == null`, and no event emitted by the call itself; a
+    `Revokt` from `Revokt.builder()` → `IllegalArgumentException`; in `CREATED` and after `close()` →
+    `IllegalStateException`; the engine's `query` after `close()` → `ENGINE_ERROR`; the runtime hook called on an instance with the Kotlin engine → `IllegalArgumentException`; `RevokedSerial.of` with a
+    31-byte hash or an empty serial → `IllegalArgumentException`; `of(leaf, issuer)` equals `of` over the issuer's SPKI
+    TLV hash and the leaf's serial content bytes, also for a serial with a leading zero byte; a getter's returned array
+    changed by the caller leaves the value unchanged.
+  - `TestOutputsTest` [JVM]: for each factory, a value built with every property set equals the one revokt builds
+    from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
+    instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
+    arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktStatus`'s maps zero-filled);
+    `rejected(rule, path)` → `rules == {rule}`; `revoktEvent(…)` → `enforced` true exactly for a `Rejected` verdict
+    under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
+    certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
+    "Checks" list → `IllegalArgumentException`, and a value revokt would never produce (`ready` true in `CREATED`)
+    builds; a set collection or array changed afterwards leaves the value unchanged; reflection over revokt-engine's
+    jar finds no public or `@RevoktTestingApi` constructor, builder or `newBuilder()` on any §4 output type,
+    `FetchRequest` included.
+  - `TestOutputsJavaTest` [JVM; a Java source test]: builds one value through every factory and setter from Java.
 - **0.3 Android, OkHttp and Ktor rows** (0.3 gates; each group is one test class, its tier in brackets: JVM,
   Robolectric, or the emulator matrix on API 28, 31, 34 and 36; CONTRIBUTING §6: pure path-building and detection
   logic may run on Robolectric, and every assertion over platform trust runs on the emulator):
@@ -696,7 +732,14 @@ tests; **live checks** are informational.
     trust-manager invariants' 3-arg rows (at most two platform validations per 3-arg call, the second only the
     null-host retry; no retry for a chain and host no socket or engine overload accepted); a memo hit takes the retry
     after a throw; the memo is written in `CREATED`, in `CLOSED` and under `OFF`, and never by a 3-arg call or
-    `Revokt.evaluate`; an `authType` of `"x"` reaches the delegate unvalidated.
+    `Revokt.evaluate`; the memo is keyed (chain hash, host'), so another host, another chain or the same certificates
+    in another order get no retry, and it is per trust manager; an entry lives `ACCEPTANCE_MEMO_TTL` from insertion and
+    the memo holds `ACCEPTANCE_MEMO_ENTRIES`; with no host' no retry runs, even over an entry written with no peer host;
+    when the retry throws too or returns null, the host' call's throw propagates with the retry's suppressed (one
+    instance thrown twice unchanged), and an `Error` from the host' call propagates with no retry; over a delegate
+    that is not an `X509ExtendedTrustManager` the Socket and SSLEngine overloads write nothing; the SSLEngine overload
+    keys by its handshake session's peer host, else the engine's; an `authType` of `"x"` reaches the delegate's Socket,
+    SSLEngine and 2-arg calls unvalidated, while the extension call passes `UNKNOWN`.
   - `PlainDelegateChainTest` [Robolectric; `AndroidPlatformTrust` over a plain `X509TrustManager`; the test depends on
     OkHttp 4.12] (§3 `PlatformTrust`, §5.2 "Over a plain delegate"): differential: for §9.1-generated chains, with
     presented certificates reordered, duplicated or unrelated, anchors that are intermediates, and two anchors that sign
