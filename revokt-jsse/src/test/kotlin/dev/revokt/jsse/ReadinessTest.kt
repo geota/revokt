@@ -126,15 +126,34 @@ class ReadinessTest {
             .rule(Rule.NO_ISSUER, Outcome.REJECT)
             .build()
 
-    /** A seed whose load on the loader waits for a hold this test releases, then is unreadable (header only). */
-    private fun heldSeed(): Pair<ScriptedSeed, CountDownLatch> {
+    /**
+     * A seed whose load on the loader counts down [entered], then waits for [held], a hold the test releases, then is
+     * unreadable (header only).
+     */
+    private data class HeldSeed(
+        val seed: ScriptedSeed,
+        val held: CountDownLatch,
+        val entered: CountDownLatch,
+    )
+
+    private fun heldSeed(): HeldSeed {
         val held = CountDownLatch(1).also { holds += it }
+        val entered = CountDownLatch(1)
         val seed =
             ScriptedSeed({ headerSeed() }) {
-                if (Thread.currentThread().name.startsWith("revokt-loader")) held.await(30, TimeUnit.SECONDS)
+                if (Thread.currentThread().name.startsWith("revokt-loader")) {
+                    entered.countDown()
+                    held.await(30, TimeUnit.SECONDS)
+                }
             }
-        return seed to held
+        return HeldSeed(seed, held, entered)
     }
+
+    /**
+     * Waits until the start task holds the seed on the loader, within a bound. Until it runs, the task sits in the
+     * loader's queue, where a `close()` drops it: `pending` is then never cleared.
+     */
+    private fun HeldSeed.awaitEntered() = check(entered.await(10, TimeUnit.SECONDS)) { "the start task did not run" }
 
     private fun builder(
         enforcement: Enforcement = Enforcement.OBSERVE,
@@ -190,10 +209,17 @@ class ReadinessTest {
         }
     }
 
-    /** Waits until [t] blocks in a wait (step 0's `get`), within a bound. */
-    private fun awaitBlocked(t: Thread) {
+    /**
+     * Waits until [t] blocks in flow step 0's wait, within a bound: it is in flight on the handshake gate, so past flow
+     * step 1 and past [Revokt.trustManager]'s factory lock, and blocked, which between the gate and step 2 only step 0's
+     * `get` does. A blocked thread alone may be parked on that lock while `start()` still holds it, before its
+     * lifecycle read.
+     */
+    private fun Revokt.awaitBlocked(t: Thread) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (t.state != Thread.State.TIMED_WAITING && t.state != Thread.State.WAITING) {
+        while (handshakeGate.inFlight() == 0 ||
+            (t.state != Thread.State.TIMED_WAITING && t.state != Thread.State.WAITING)
+        ) {
             check(t.isAlive) { "the handshake returned without waiting" }
             check(System.nanoTime() < deadline) { "the handshake did not wait" }
             Thread.sleep(1)
@@ -248,7 +274,7 @@ class ReadinessTest {
             val revokt = builder(enforcement, policy).seed(seed.source).open()
             val starter = revokt.startInBackground()
             val handshake = Handshake { revokt.socketCheck() }
-            awaitBlocked(handshake.thread)
+            revokt.awaitBlocked(handshake.thread)
             assertEquals(0, revokt.status().evaluations, "$enforcement: no verdict while it waits")
             held.countDown()
             assertTrue(handshake.ended())
@@ -274,7 +300,7 @@ class ReadinessTest {
         revokt.policy = noIssuerRejects
         val starter = revokt.startInBackground()
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         held.countDown()
         assertTrue(handshake.ended())
         assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
@@ -289,7 +315,7 @@ class ReadinessTest {
         // start()'s publish under a policy requiring nothing leaves dataReady incomplete: CRLITE is still pending.
         revokt.policy = RevoktPolicy.DEFAULT
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         held.countDown()
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get())
@@ -340,7 +366,7 @@ class ReadinessTest {
         ) { task -> task.run() }
         val starter = revokt.startInBackground()
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         // Both setters publish while the handshake waits: it keeps the pairs it read before the wait.
         revokt.policy = noIssuerRejects
         revokt.shadowPolicy = RevoktPolicy.STRICT
@@ -363,7 +389,7 @@ class ReadinessTest {
         val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
         val starter = revokt.startInBackground()
         val handshake = Handshake { revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", "localhost") }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         held.countDown()
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get())
@@ -432,7 +458,7 @@ class ReadinessTest {
         val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
         val starter = revokt.startInBackground()
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         handshake.thread.interrupt()
         assertTrue(handshake.ended())
         val e = assertIs<CertificateException>(handshake.failure.get())
@@ -448,11 +474,12 @@ class ReadinessTest {
 
     @Test
     fun `ReadinessTest a handshake waiting at step 0 when close runs proceeds without an exception from the wait`() {
-        val (seed, _) = heldSeed()
-        val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
+        val held = heldSeed()
+        val revokt = builder(policy = noIssuerRejects).seed(held.seed.source).open()
         val starter = revokt.startInBackground()
+        held.awaitEntered()
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         // close() completes the readiness future before it stops the loader, which interrupts the held seed.
         revokt.close()
         assertTrue(handshake.ended())
@@ -465,10 +492,13 @@ class ReadinessTest {
     fun `ReadinessTest a step-0 waiter under ENFORCE that close wakes is drained before the counters freeze`() {
         // Started under OBSERVE (so the seed loads on the loader, held pending), then ENFORCE while pending, which is
         // accepted: the sole-seed configuration, built directly, would load the seed inside start() instead.
-        val (seed, _) = heldSeed()
-        val revokt = builder().seed(seed.source).open()
+        val held = heldSeed()
+        val revokt = builder().seed(held.seed.source).open()
         assertEquals(Outcome.REJECT, RevoktPolicy.DEFAULT.outcome(Rule.NO_DATA))
         val starter = revokt.startInBackground()
+        // The start task holds the seed before close(): one still queued on the loader is dropped by its stop, never
+        // clears pending, and the waiter's verdict is then a pending allow (spec §5.1 overload table), not NO_DATA.
+        held.awaitEntered()
         revokt.enforcement = Enforcement.ENFORCE
         // Once close() has woken it, the waiter parks after step 0 until close() is in its drain (or, without a drain,
         // has returned). The loader has stopped by then, and its start task, interrupted, ended by clearing pending.
@@ -481,7 +511,7 @@ class ReadinessTest {
             }
         }
         val handshake = Handshake { revokt.socketCheck() }
-        awaitBlocked(handshake.thread)
+        revokt.awaitBlocked(handshake.thread)
         revokt.close()
         drained.countDown()
         assertTrue(handshake.ended())
