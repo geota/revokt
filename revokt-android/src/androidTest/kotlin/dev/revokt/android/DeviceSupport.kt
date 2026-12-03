@@ -3,6 +3,9 @@
 
 package dev.revokt.android
 
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
 import android.util.Log
@@ -18,6 +21,8 @@ import dev.revokt.RevoktListener
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
@@ -109,15 +114,35 @@ internal class DiskReads {
             .penaltyListener(Executor { it.run() }) { violations += Log.getStackTraceString(it) }
             .build()
 
+    /**
+     * Runs [block] under the policy. On a thread with a looper (the main thread) StrictMode reports a violation in a
+     * message it posts while the block runs, and reads the listener from the thread's policy then, so the previous
+     * policy is restored by a message posted after the block, which runs after that report; elsewhere it reports at once
+     * and the previous policy is restored when the block returns.
+     */
     fun <T> on(block: () -> T): T {
         val previous = StrictMode.getThreadPolicy()
         StrictMode.setThreadPolicy(policy)
         try {
             return block()
         } finally {
-            StrictMode.setThreadPolicy(previous)
+            val looper = Looper.myLooper()
+            if (looper ==
+                null
+            ) {
+                StrictMode.setThreadPolicy(previous)
+            } else {
+                Handler(looper).post { StrictMode.setThreadPolicy(previous) }
+            }
         }
     }
+}
+
+/** Reads a file of the app's own on the calling thread: a disk read, the control of every [DiskReads] row. */
+internal fun readOwnFile(context: Context) {
+    val file = File(context.filesDir, "disk-read-control")
+    if (!file.exists()) file.writeBytes(byteArrayOf(1))
+    FileInputStream(file).use { it.read() }
 }
 
 /**

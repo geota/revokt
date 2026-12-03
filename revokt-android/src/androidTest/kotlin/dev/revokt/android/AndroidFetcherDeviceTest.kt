@@ -25,6 +25,7 @@ import java.net.Authenticator
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
+import java.net.ServerSocket
 import java.net.SocketAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -147,19 +148,27 @@ class AndroidFetcherDeviceTest {
 
     @Test
     fun a407ToTheConnectIsFailedWithNoStatus() {
-        val server = TlsServer(baseLeaf.chain, baseLeaf.keys.private).closed()
+        // The origin is reachable only through the proxy, as behind a proxy it is: Android's HttpsURLConnection (AOSP
+        // okhttp's RouteSelector) appends a direct route after the selector's proxies and takes it when the CONNECT
+        // fails, so a listening loopback origin would be fetched directly.
+        val origin = ServerSocket(0, 1, loopback).use { it.localPort }
         val proxy = HttpProxy { head(407, "Proxy-Authenticate: Basic realm=\"revokt\"") }.closed()
         proxyAll(proxy)
-        firstSync(server.port).assertFailed(null)
-        assertTrue("${proxy.requests}", proxy.requests.isNotEmpty() && proxy.requests.all { it.startsWith("CONNECT ") })
-        assertEquals("nothing reached the origin", 0, server.handshakes.get())
+        firstSync(origin).assertFailed(null)
+        assertTrue(
+            "${proxy.requests}",
+            proxy.requests.isNotEmpty() && proxy.requests.all { it.startsWith("CONNECT 127.0.0.1:$origin ") },
+        )
     }
 
     @Test
     fun a407FromInsideTheTunnelIsFailedWithStatus407() {
         val server =
             TlsServer(baseLeaf.chain, baseLeaf.keys.private) {
-                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"")
+                // With a body, as a proxy's 407 page has: with none, AOSP okhttp releases the connection on reading the
+                // response (the fetcher sends Connection: close) and then dereferences its null route in
+                // HttpEngine.followUpRequest (NullPointerException), FAILED with no status.
+                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"", body = "proxy authentication required\n")
             }.closed()
         val proxy = HttpProxy { head(200) }.closed()
         proxyAll(proxy)

@@ -25,13 +25,14 @@ import kotlin.concurrent.thread
 /** The loopback address every server here binds, `127.0.0.1`. */
 internal val loopback: InetAddress = InetAddress.getByAddress(DevicePki.LOOPBACK)
 
-/** A response head with no body: [status], then [headers] (`Name: value`), `Content-Length: 0` and `Connection: close`. */
+/** A response: [status], then [headers] (`Name: value`), `Content-Length` and `Connection: close`, and [body] (ASCII). */
 internal fun head(
     status: Int,
     vararg headers: String,
+    body: String = "",
 ): String =
     "HTTP/1.1 $status revokt\r\n" + headers.joinToString("") { "$it\r\n" } +
-        "Content-Length: 0\r\nConnection: close\r\n\r\n"
+        "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n" + body
 
 /** Reads an HTTP head up to its blank line, or null when the peer closed or failed first. */
 internal fun readHead(input: InputStream): String? {

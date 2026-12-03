@@ -74,6 +74,7 @@ class AndroidWiringStrictModeTest {
     fun coldProcessWithRevoktOkHttpWiresOnTheMainThreadWithoutADiskRead() {
         val leg = coldLeg(okhttp = true)
         assertNull(leg.getString(ColdWiring.ERROR), leg.getString(ColdWiring.ERROR))
+        assertTrue("the probe reports the control's read", leg.getInt(ColdWiring.CONTROL) > 0)
         assertEquals("dev.revokt.okhttp.OkHttpFetcher", leg.getString(ColdWiring.HTTP))
         assertEquals(emptyList<String>(), leg.getStringArrayList(ColdWiring.VIOLATIONS))
     }
@@ -82,6 +83,7 @@ class AndroidWiringStrictModeTest {
     fun coldProcessWithAndroidHttpFetcherWiresOnTheMainThreadWithoutADiskRead() {
         val leg = coldLeg(okhttp = false)
         assertNull(leg.getString(ColdWiring.ERROR), leg.getString(ColdWiring.ERROR))
+        assertTrue("the probe reports the control's read", leg.getInt(ColdWiring.CONTROL) > 0)
         assertEquals("dev.revokt.android.AndroidHttpFetcher", leg.getString(ColdWiring.HTTP))
         assertEquals(emptyList<String>(), leg.getStringArrayList(ColdWiring.VIOLATIONS))
     }
@@ -138,6 +140,14 @@ class AndroidWiringStrictModeTest {
             check(System.nanoTime() < deadline) { "the :cold process outlived its kill" }
             Thread.sleep(POLL_MILLIS)
         }
+    }
+
+    @Test
+    fun theMainThreadProbeReportsADiskRead() {
+        // The control of every main-thread row: a read the probe must report, or a row seeing none proves nothing.
+        val reads = DiskReads()
+        onMain { reads.on { readOwnFile(context) } }
+        assertTrue("no violation reported for a read of the app's own file", reads.violations.isNotEmpty())
     }
 
     // --- a Conscrypt TrustManagerImpl over AndroidCAStore ---

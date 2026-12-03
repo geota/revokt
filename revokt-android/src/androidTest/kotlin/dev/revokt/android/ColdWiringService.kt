@@ -55,6 +55,7 @@ internal object ColdWiring {
     const val HTTP = "http"
     const val PID = "pid"
     const val ERROR = "error"
+    const val CONTROL = "control"
 
     private const val SETTLE_MILLIS = 500L
 
@@ -69,10 +70,16 @@ internal object ColdWiring {
 
         fun finish(error: Throwable?) {
             error?.let { result.putString(ERROR, Log.getStackTraceString(it)) }
-            // After StrictMode's report of the last main-thread message (posted at the front of the queue).
+            // After StrictMode's report of the last main-thread message; then the control, a read of the process's own
+            // file under the same probe, which must be reported, or the probe saw nothing.
             main.postDelayed({
                 result.putStringArrayList(VIOLATIONS, ArrayList(reads.violations))
-                reply(result)
+                val control = DiskReads()
+                control.on { readOwnFile(context) }
+                main.postDelayed({
+                    result.putInt(CONTROL, control.violations.size)
+                    reply(result)
+                }, SETTLE_MILLIS)
             }, SETTLE_MILLIS)
         }
         val revokt: Revokt =
