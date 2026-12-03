@@ -208,9 +208,11 @@ tests; **live checks** are informational.
   below the generation the engine serves; the seed's install over its own stored blobs → reuses each that re-hashes
   and rewrites a rotted one (`storeFailures++`); no seed load prunes; a throwing `updater.json` or pointer read → `STORE_FAILED`, nothing written;
   a seed archive over 256 MiB, or a source that never ends → `SEED_UNREADABLE`, no store failure; (g) fetcher: [0.3] the feed host's own
-  chain revoked in the stored generation → the fetch proceeds over the platform's trust manager and installs; [0.3] an
+  chain revoked in the stored generation → the fetch proceeds over the platform's trust manager and installs (the
+  install `FeedHostRevokedSyncTest`, the JDK fetcher's handshake beside a revokt trust manager that rejects the host
+  `FeedHostRevokedTest`); [0.3] an
   OkHttp base client whose trust manager is revokt's (wired with `.revokt(...)`) → `build()` throws
-  `IllegalArgumentException`;
+  `IllegalArgumentException` (`OkHttpFetcherBuildTest`; the message names the rule and never a URL, `RevoktBuilderTest`);
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
