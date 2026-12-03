@@ -44,7 +44,8 @@ public class RevoktWarning private constructor(
         fields().joinToString(prefix = "RevoktWarning(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds a [RevoktWarning] for tests and fakes. */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var code: WarningCode? = null
             private set
         internal var dataset: Dataset? = null

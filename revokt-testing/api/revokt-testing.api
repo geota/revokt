@@ -12,6 +12,11 @@ public final class dev/revokt/testing/CertId$Companion {
 	public final fun of ([B)Ldev/revokt/testing/CertId;
 }
 
+public final class dev/revokt/testing/FakeRevokt {
+	public static final field INSTANCE Ldev/revokt/testing/FakeRevokt;
+	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
+}
+
 public final class dev/revokt/testing/KeyId {
 	public static final field Companion Ldev/revokt/testing/KeyId$Companion;
 	public synthetic fun <init> ([BLkotlin/jvm/internal/DefaultConstructorMarker;)V

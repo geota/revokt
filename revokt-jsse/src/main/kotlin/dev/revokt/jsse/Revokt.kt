@@ -36,6 +36,7 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.ResetEnd
 import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
@@ -126,8 +127,9 @@ public class Revokt private constructor(
     private var loader: ScheduledExecutorService? = null
 
     /**
-     * The `refreshAnchors()` rebuilds queued or running on the loader ([launchRefresh]), so [close] fails the ones the
-     * loader's stop dropped. Each holds no trust manager: a queued rebuild never keeps one live.
+     * The `refreshAnchors()` rebuilds and the test-data publishes ([publishTestGeneration]) queued or running on the
+     * loader ([launchRefresh]), so [close] fails the ones the loader's stop dropped. Each holds no trust manager: a
+     * queued rebuild never keeps one live.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private val refreshes: MutableSet<CompletableFuture<Void>> = ConcurrentHashMap.newKeySet()
@@ -1298,6 +1300,73 @@ public class Revokt private constructor(
             }
             current = future
             currentExplicit = false
+        }
+    }
+
+    /**
+     * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
+     * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
+     * at the clock's reading with `generationEpoch++` ([CrliteRuntime.publishTestGeneration]), and [state] is published
+     * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
+     * `SyncResult` and no event. No production path calls it.
+     *
+     * Throws [IllegalArgumentException] first when the engine is not revokt-testing's ([TestDataEngine]), so a production
+     * instance never takes test data; then [IllegalStateException] outside `STARTED`, on the loader thread, and when
+     * [close] runs before the publish; what [install] throws propagates, with nothing published.
+     */
+    @RevoktInternalApi
+    @Suppress("ForbiddenVoid") // The loader task's future: CompletableFuture<Void>, as a rebuild's.
+    @Throws(InterruptedException::class)
+    public fun publishTestGeneration(install: (TestDataEngine) -> String) {
+        runtime.testDataEngine()
+        check(Thread.currentThread() !== loaderThread) {
+            "publishTestGeneration() on the revokt loader thread, which it would wait for (spec testing.md)"
+        }
+        val future = CompletableFuture<Void>()
+        lock.withLock {
+            when (lifecycle) {
+                RevoktLifecycle.CREATED -> error("test data before start() (spec testing.md)")
+                RevoktLifecycle.CLOSED -> error("closed: test data after close() (spec testing.md)")
+                RevoktLifecycle.STARTED -> Unit
+            }
+            val executor = checkNotNull(loader) { "no loader in STARTED" }
+            // As a rebuild's: close() fails it once the loader's stop has dropped it.
+            refreshes += future
+            future.whenComplete { _, _ -> refreshes -= future }
+            try {
+                executor.execute { testGenerationTask(install, future) }
+            } catch (e: RejectedExecutionException) {
+                refreshes -= future
+                throw IllegalStateException("closed: the loader is stopped (spec §5.1)", e)
+            }
+        }
+        try {
+            future.get()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    /**
+     * [publishTestGeneration]'s task on the loader: the memo's queue drained, as on every loader task, then the engine's
+     * data replaced and its generation published at one clock reading, then [state]; [future] completes either way, a
+     * fatal error rethrown after it.
+     */
+    @Suppress("ForbiddenVoid", "TooGenericExceptionCaught") // Any throwable goes to the caller through [future].
+    private fun testGenerationTask(
+        install: (TestDataEngine) -> String,
+        future: CompletableFuture<Void>,
+    ) {
+        try {
+            purgeContextsFromLoader()
+            runtime.publishTestGeneration(nowMillis(), install)
+            publish()
+            future.complete(null)
+        } catch (e: VirtualMachineError) {
+            future.completeExceptionally(e)
+            throw e
+        } catch (t: Throwable) {
+            future.completeExceptionally(t)
         }
     }
 

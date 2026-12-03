@@ -6,9 +6,9 @@ package dev.revokt
 /**
  * One request the engine hands an [HttpFetcher] (spec §3). The engine sets the headers (`User-Agent`, and
  * `If-None-Match` as the quoted verified cursor, never an echoed server ETag) and never sends `Accept-Encoding`. A
- * value type: equality is by content. The builder is testing API, so fetcher tests can construct requests.
+ * value type: equality is by content. An output type, built only by revokt: its builder is `@RevoktInternalApi`, and a
+ * fetcher's tests build one with revokt-testing's `TestOutputs.fetchRequest` (spec testing.md).
  */
-@OptIn(RevoktTestingApi::class)
 public class FetchRequest private constructor(
     builder: Builder,
 ) {
@@ -33,8 +33,7 @@ public class FetchRequest private constructor(
     }
 
     /** A builder holding this request's values. */
-    @RevoktTestingApi
-    public fun newBuilder(): Builder =
+    internal fun newBuilder(): Builder =
         Builder()
             .url(url)
             .headers(headers)
@@ -53,8 +52,8 @@ public class FetchRequest private constructor(
     override fun toString(): String =
         "FetchRequest(url=$url, headers=$headers, maxBodyBytes=$maxBodyBytes, timeoutMillis=$timeoutMillis)"
 
-    /** Builds a [FetchRequest] for tests and fakes. */
-    @RevoktTestingApi
+    /** Builds a [FetchRequest]: the engine's, and revokt-testing's `TestOutputs.fetchRequest`. */
+    @RevoktInternalApi
     public class Builder {
         internal var url: String? = null
             private set
