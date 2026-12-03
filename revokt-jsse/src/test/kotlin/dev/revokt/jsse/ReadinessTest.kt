@@ -653,6 +653,7 @@ class ReadinessTest {
     }
 
     @Test
+    @Suppress("InjectDispatcher") // Injected into the builder, so the fetch runs on the loader.
     fun `ReadinessTest close during the first sync wakes a step-0 waiter under ENFORCE to NO_DATA`() {
         val hold = InterruptHold().also { holds += it.release }
         // The seed only so that ENFORCE validates; unreadable, it loads nothing before the first sync.
