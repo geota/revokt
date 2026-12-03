@@ -96,7 +96,7 @@ public class CrliteRuntime internal constructor(
     channel: CrliteChannel?,
     private val crlite: Boolean,
     private val fetchingSource: Boolean,
-    private val engine: RevocationEngine,
+    internal val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
     policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,

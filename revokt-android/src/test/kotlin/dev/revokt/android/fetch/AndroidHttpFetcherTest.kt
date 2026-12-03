@@ -5,7 +5,7 @@ package dev.revokt.android.fetch
 
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
-import dev.revokt.RevoktTestingApi
+import dev.revokt.RevoktInternalApi
 import dev.revokt.android.AndroidHttpFetcher
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -34,7 +34,7 @@ import org.junit.Rule as JUnitRule
  * per-connection authenticator. The platform's own behaviour (the 401 and 407 rows, the SAN row on Android's
  * `HttpsURLConnection`) is `AndroidFetcherDeviceTest`'s, on the emulator.
  */
-@OptIn(RevoktTestingApi::class)
+@OptIn(RevoktInternalApi::class)
 class AndroidHttpFetcherTest {
     @get:JUnitRule
     val timeout: Timeout = Timeout.seconds(60)

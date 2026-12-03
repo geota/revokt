@@ -143,7 +143,19 @@ class ResetStateTest {
             // The recording has the whole collection only: a `_since` request at the seed's <ts> gets it as served,
             // the same records at the same <ts>, so the sync is UNCHANGED.
             val url = request.url.replace(Regex("&_since=[0-9]+"), "")
-            return inner.fetch(if (url == request.url) request else request.newBuilder().url(url).build())
+            return inner.fetch(
+                if (url == request.url) {
+                    request
+                } else {
+                    FetchRequest
+                        .Builder()
+                        .url(url)
+                        .headers(request.headers)
+                        .maxBodyBytes(request.maxBodyBytes)
+                        .timeoutMillis(request.timeoutMillis)
+                        .build()
+                },
+            )
         }
     }
 

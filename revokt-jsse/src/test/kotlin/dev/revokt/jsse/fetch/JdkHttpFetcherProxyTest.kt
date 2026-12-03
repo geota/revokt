@@ -4,7 +4,7 @@
 package dev.revokt.jsse.fetch
 
 import dev.revokt.FetchRequest
-import dev.revokt.RevoktTestingApi
+import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.JdkHttpFetcher
 import org.junit.jupiter.api.Timeout
 import java.net.Authenticator
@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  * so only a real tunnel reaches the fetcher's authenticator. The proxy challenges with Digest: Basic is off for HTTPS
  * tunnels by default (`jdk.http.auth.tunneling.disabledSchemes`).
  */
-@OptIn(RevoktTestingApi::class)
+@OptIn(RevoktInternalApi::class)
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class JdkHttpFetcherProxyTest {
     private val trustManager = TestPki.recordingTrustManager()
