@@ -244,7 +244,8 @@ jobs:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
           # ci.yml's ci-extras list without JetBrains (no Kotlin/Native compile here); dl.google.com serves the
-          # emulator and the images. The emulator's own traffic is blocked: no test reaches out.
+          # emulator and the images; the runner's three Ubuntu archive mirrors (its apt-mirrors.txt) serve the
+          # emulator's system libraries. The emulator's own traffic is blocked: no test reaches out.
           egress-policy: block
           allowed-endpoints: >
             github.com:443
@@ -263,6 +264,9 @@ jobs:
             repo1.maven.org:443
             dl.google.com:443
             maven.google.com:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -279,8 +283,14 @@ jobs:
           s=.github/scripts/android_images.sh
           api=$(bash "$s" get "$IMAGE" api)
           tag=$(bash "$s" get "$IMAGE" tag)
+          # The pinned, verified emulator replaces whatever the runner image has at $ANDROID_HOME/emulator.
           rm -rf "${ANDROID_HOME:?}/emulator"
           unzip -q "$RUNNER_TEMP/android/emulator.zip" -d "$ANDROID_HOME"
+          build=$(bash "$s" get emulator file | sed -n 's/^emulator-linux_x64-\([0-9]*\)\.zip$/\1/p')
+          if ! tr -d '\r' < "$ANDROID_HOME/emulator/source.properties" | grep -qx "Pkg.BuildId=$build"; then
+            echo "::error::$ANDROID_HOME/emulator is not the pinned emulator build '$build'"
+            exit 1
+          fi
           images="$ANDROID_HOME/system-images/android-$api/$tag"
           rm -rf "${images:?}/x86_64"
           mkdir -p "$images"
@@ -295,6 +305,24 @@ jobs:
             "tag.id=$tag" "hw.gpu.enabled=yes" "hw.gpu.mode=swiftshader_indirect" "hw.keyboard=yes" \
             "hw.lcd.width=1080" "hw.lcd.height=1920" "hw.lcd.density=420" > "$avd/revokt.avd/config.ini"
           echo "api=$api" >> "$GITHUB_OUTPUT"
+      # The emulator bundles its Qt and graphics libraries but links the system's PulseAudio client (qemu loads it even
+      # with -no-audio) and some X11, DRM and NSS libraries, which the runner image lacks in part (libpulse0). apt reads
+      # only Ubuntu's own sources, whose signed index pins every package's hash; the other repositories on the image
+      # are not read. ldd then fails the job on any library still missing.
+      - name: install the emulator's system libraries
+        run: |
+          set -euo pipefail
+          src=(-o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=-)
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${src[@]}" update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${src[@]}" install -y -q --no-install-recommends \
+            libpulse0 libx11-6 libxext6 libxi6 libxcb1 libxkbfile1 libdrm2 libgbm1 libnss3 libdbus-1-3 libpng16-16t64
+          emu="$ANDROID_HOME/emulator"
+          missing=$(LD_LIBRARY_PATH="$emu/lib64:$emu/lib64/qt/lib" ldd "$emu/qemu/linux-x86_64/qemu-system-x86_64" "$emu/emulator" \
+            | grep 'not found' | sort -u || true)
+          if [ -n "$missing" ]; then
+            echo "::error::the emulator still lacks system libraries: $(echo "$missing" | tr -s ' \t\n' ' ')"
+            exit 1
+          fi
       # KVM on hosted Linux runners: the kvm device is root-only until a udev rule opens it.
       - name: boot the emulator (KVM, no window, no snapshot)
         run: |
@@ -302,9 +330,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/emulator/emulator" -version 2>&1 | sed -n 1p
-          nohup "$ANDROID_HOME/emulator/emulator" -avd revokt -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -accel-check
+          revision=$(tr -d '\r' < "$ANDROID_HOME/emulator/source.properties" | sed -n 's/^Pkg.Revision=//p')
+          version=$("$emulator" -version 2>&1 | sed -n 1p)
+          echo "::notice title=emulator ($IMAGE)::$(realpath "$emulator"), Pkg.Revision $revision: $version"
+          nohup "$emulator" -avd revokt -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
             -gpu swiftshader_indirect -camera-back none -camera-front none -accel on \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
