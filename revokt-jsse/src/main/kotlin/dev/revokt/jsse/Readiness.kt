@@ -71,7 +71,10 @@ internal class Readiness(
         if (isReady) ready.complete(null)
     }
 
-    /** At `close()`, before the loader stops (spec §5.1): a waiting handshake proceeds, and a pending [ready] fails. */
+    /**
+     * At `close()`, once the loader has stopped and `pending` is cleared (spec §5.1): a waiting handshake proceeds, and a
+     * pending [ready] fails.
+     */
     fun closed() {
         dataReady.complete(Unit)
         ready.completeExceptionally(IllegalStateException("closed"))

@@ -535,7 +535,11 @@ tests; **live checks** are informational.
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
     `readyFuture()` leaves another pending; `pendingAllows` counts a pending-allowed verdict; a handshake waiting at
-    step 0 when `close()` runs proceeds without an exception from the wait.
+    step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
+    `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
+    allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
+    the interrupt, the waiter proceeds at `dataDeadline` while `close()` still waits for the loader, then returns
+    once the loader stops.
   - `TrustManagerRegistryTest`: with `maxTrustManagers` instances live, the next distinct delegate →
     `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`, `trustManagerCount`
     unchanged; one of them dropped and its `WeakReference` cleared through the registry's reference seam (an
