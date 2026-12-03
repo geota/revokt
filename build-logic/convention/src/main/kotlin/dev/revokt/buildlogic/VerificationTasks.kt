@@ -310,8 +310,9 @@ abstract class ResolveAndLockAllTask : DefaultTask() {
 /**
  * The §9.2 version matrix is one file (`gradle/oracle-matrix.properties`, CONTRIBUTING §6): the CI `check` matrix runs
  * exactly its JDKs, the nightly replays its EA JDK, its Conscrypt keys are the catalog versions the build wires, the
- * roll rule holds, the nightly's upki-release job reads the upki pins from it (spec §3.2), and the committed upki index
- * golden was recorded at the upki pin.
+ * roll rule holds, the nightly's upki-release job reads the upki pins from it (spec §3.2), the committed upki index
+ * golden was recorded at the upki pin, and the Android emulator matrix's pins (#384) are well formed, run CONTRIBUTING
+ * §6's API levels and the AOSP userdebug variant (spec §11), and are what the nightly's android jobs read.
  */
 abstract class VerifyOracleMatrixTask : DefaultTask() {
     @get:InputFile
@@ -396,6 +397,49 @@ abstract class VerifyOracleMatrixTask : DefaultTask() {
             val literals = Regex("""(?<![\w.])v\d+\.\d+\.\d+(?![\w.])""").findAll(script).map { it.value }.toSet()
             if (literals.isNotEmpty()) out += "nightly.yml's upki-release names $literals outside its action pins: the pins live only in the matrix, read them from it"
         }
+        out += androidProblems(props, nightlyText)
+        return out
+    }
+
+    /**
+     * The emulator matrix (CONTRIBUTING §6, DECISIONS D13): `android.emulator=<file>,<sha256>` and
+     * `android.image.<name>=<api>,<tag>,<file>,<sha256>`, which `.github/scripts/android_images.sh` reads for the nightly.
+     */
+    private fun androidProblems(
+        props: java.util.Properties,
+        nightlyText: String,
+    ): List<String> {
+        val out = ArrayList<String>()
+        val emulator = props.getProperty("android.emulator")?.trim().orEmpty()
+        if (!ANDROID_EMULATOR.matches(emulator)) out += "the matrix's android.emulator '$emulator' is not emulator-linux_x64-<build>.zip,<sha256>: pin the emulator by file and SHA-256"
+        val images = props.stringPropertyNames().filter { it.startsWith(ANDROID_IMAGE) }.sorted().associate { key ->
+            key.removePrefix(ANDROID_IMAGE) to ANDROID_IMAGE_VALUE.matchEntire(props.getProperty(key).trim())
+        }
+        if (images.isEmpty()) out += "the matrix has no android.image.<name> pins: pin the emulator matrix's system images (CONTRIBUTING §6)"
+        for ((name, match) in images) {
+            if (!ANDROID_NAME.matches(name)) out += "the image name '$name' is not [A-Za-z0-9-]+: rename android.image.$name"
+            if (match == null) {
+                out += "android.image.$name is not <api>,<tag>,sys-img/<dir>/x86_64-<…>.zip,<sha256>: pin the image by revision and SHA-256"
+                continue
+            }
+            // Google's repository serves a tag's images from sys-img/<tag>/, and the AOSP `default` tag's from sys-img/android/.
+            val (tag, dir) = match.groupValues[2] to match.groupValues[3]
+            val wantDir = if (tag == AOSP_TAG) AOSP_DIR else tag
+            if (dir != wantDir) out += "android.image.$name names the tag '$tag' and a file under sys-img/$dir/: Google serves that tag from sys-img/$wantDir/"
+        }
+        fun api(match: MatchResult?) = match?.groupValues?.get(1)?.toIntOrNull()
+        val floor = Conventions.ANDROID_MIN_SDK
+        val below = images.values.mapNotNull(::api).filter { it < floor }
+        if (below.isNotEmpty()) out += "the emulator matrix runs API $below, below the minSdk $floor: drop it"
+        val levels = images.filterKeys { !it.endsWith(USERDEBUG) }.values.mapNotNull(::api).toSortedSet()
+        if (levels != ANDROID_APIS) out += "the emulator matrix's user-build images run API $levels, CONTRIBUTING §6 names $ANDROID_APIS: change both together"
+        val userdebug = images.filterKeys { it.endsWith(USERDEBUG) }
+        if (userdebug.size != 1 || userdebug.values.single()?.groupValues?.get(2) != AOSP_TAG) {
+            out += "the emulator matrix needs exactly one <api>$USERDEBUG image on the AOSP '$AOSP_TAG' tag (spec §11), it has ${userdebug.keys}"
+        }
+        if (!Regex("""\.github/scripts/android_images\.sh images""").containsMatchIn(nightlyText)) {
+            out += "nightly.yml's android matrix is not read from the matrix (no `.github/scripts/android_images.sh images`): read it from the matrix"
+        }
         return out
     }
 
@@ -414,6 +458,17 @@ abstract class VerifyOracleMatrixTask : DefaultTask() {
     private companion object {
         /** The catalog keys revokt-engine/build.gradle.kts wires (jvmTest, jvmTestConscryptPrevious); change both together. */
         val WIRED_CONSCRYPT = listOf("conscrypt", "conscrypt-previous")
+
+        const val ANDROID_IMAGE = "android.image."
+        const val USERDEBUG = "-userdebug"
+        const val AOSP_TAG = "default"
+        const val AOSP_DIR = "android"
+
+        /** The emulator matrix's API levels, CONTRIBUTING §6 (minSdk 28 first, B53); change both together. */
+        val ANDROID_APIS = sortedSetOf(28, 31, 34, 36)
+        val ANDROID_NAME = Regex("""[A-Za-z0-9-]+""")
+        val ANDROID_EMULATOR = Regex("""emulator-linux_x64-\d+\.zip,[0-9a-f]{64}""")
+        val ANDROID_IMAGE_VALUE = Regex("""(\d+),([a-z_]+),sys-img/([a-z_]+)/x86_64-[A-Za-z0-9_.-]+\.zip,[0-9a-f]{64}""")
 
         /** The second engine's pins (spec §3.2, Appendix A); the nightly's upki-release reads them. */
         val UPKI_PINS = listOf(
