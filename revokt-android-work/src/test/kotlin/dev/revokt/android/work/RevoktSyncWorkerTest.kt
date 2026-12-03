@@ -514,7 +514,7 @@ class RevoktSyncWorkerTest {
     }
 
     @Test
-    fun `a run on an instance whose close is under way fails at syncIfDue and cancels the work`() {
+    fun `a run on an instance whose close is under way, before CLOSED is published, fails and cancels the work`() {
         val engine = CloseHeld()
         val revokt = builder().revocationEngine(engine).open()
         install("closing-engine", { revokt })
@@ -535,6 +535,35 @@ class RevoktSyncWorkerTest {
         }
         assertEquals(WorkInfo.State.CANCELLED, state("closing-engine"))
         assertEquals(1, lines(Log.ERROR).size)
+    }
+
+    @Test
+    fun `a close during the run's own start fails the run at syncIfDue and cancels the work`() {
+        // The run starts the instance and waits on the start task's first sync, which the feed holds; a close() then
+        // makes that start() return normally (spec §5.1), and its syncIfDue() throws, close() still in engine.close().
+        val engine = CloseHeld()
+        val revokt = builder().revocationEngine(engine).open()
+        install("closing-start", { revokt })
+        val hold = CountDownLatch(1)
+        feed.hold = hold
+        val result = AtomicReference<ListenableWorker.Result>()
+        val running = thread(name = "worker") { result.set(run("closing-start")) }
+        var closer: Thread? = null
+        try {
+            assertTrue(feed.entered.await(30, TimeUnit.SECONDS))
+            closer = thread(name = "closer") { revokt.close() }
+            assertTrue(engine.closing.await(30, TimeUnit.SECONDS))
+            running.join(30_000)
+            assertFalse(running.isAlive)
+        } finally {
+            hold.countDown()
+            engine.release.countDown()
+            closer?.join(30_000)
+        }
+        assertEquals(failure, result.get())
+        assertEquals(WorkInfo.State.CANCELLED, state("closing-start"))
+        assertEquals(lines(Log.ERROR).toString(), 1, lines(Log.ERROR).size)
+        assertEquals(lines(Log.WARN).toString(), 0, lines(Log.WARN).size)
     }
 
     /** Waits until [t] parks, as a `start()` waiting on another's `STARTING` does. */
