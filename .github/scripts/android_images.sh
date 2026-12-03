@@ -8,13 +8,11 @@
 # each <file> under https://dl.google.com/android/repository/. An entry is `emulator` or an image name.
 #
 #   android_images.sh images                  the image names, a JSON list (the nightly android matrix)
-#   android_images.sh entries                 emulator and the image names, a JSON list (the mirror's matrix)
-#   android_images.sh get <entry> <field>     file, sha256, key (its Actions cache key), api or tag
+#   android_images.sh get <entry> <field>     file, sha256, api or tag
 #   android_images.sh fetch <entry> <out>     downloads the entry from Google to <out>, then verifies it
 #   android_images.sh verify <entry> <file>   fails unless <file> has the pinned SHA-256
 #
-# The cache key names the SHA-256, so a new pin is a new entry, and every use verifies the file again: a cache entry
-# is never trusted on its key alone.
+# D13 (2026-12-03): every job downloads its files from Google and verifies them here before use; nothing is cached.
 set -euo pipefail
 
 MATRIX=${ANDROID_IMAGES_MATRIX:-gradle/oracle-matrix.properties}
@@ -64,13 +62,11 @@ verify() {
 
 case ${1:-} in
   images) names | json ;;
-  entries) { echo emulator; names; } | json ;;
   get)
     load "${2:?entry}"
     case ${3:?field} in
       file) echo "$file" ;;
       sha256) echo "$sha256" ;;
-      key) echo "android-mirror-$2-$sha256" ;;
       api | tag)
         [ "$2" != emulator ] || die "the emulator has no $3"
         if [ "$3" = api ]; then echo "$api"; else echo "$tag"; fi
@@ -86,5 +82,5 @@ case ${1:-} in
     verify "$2" "$out"
     ;;
   verify) verify "${2:?entry}" "${3:?file}" ;;
-  *) die "usage: android_images.sh images | entries | get <entry> <field> | fetch <entry> <out> | verify <entry> <file>" ;;
+  *) die "usage: android_images.sh images | get <entry> <field> | fetch <entry> <out> | verify <entry> <file>" ;;
 esac

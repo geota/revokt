@@ -194,14 +194,16 @@ jobs:
         run: bash .github/scripts/release_watch.sh "$NEWS"
 
   # The Android emulator matrix (CONTRIBUTING §6, spec §11 0.3, DECISIONS D13): one job per system image of
-  # gradle/oracle-matrix.properties. The android-images workflow mirrors the pinned emulator and images into the Actions
-  # cache; these jobs only restore it (never save, to spare the Gradle caches), fall back to Google's download when an
-  # entry was evicted, and verify the pinned SHA-256 either way (.github/scripts/android_images.sh).
+  # gradle/oracle-matrix.properties. Each job downloads the pinned emulator and its image from Google and verifies the
+  # pinned SHA-256 before use (.github/scripts/android_images.sh). Nothing is put in the Actions cache: the repository's
+  # 10 GB is the Gradle caches' and the corpus's (D13, 2026-12-03), and the Gradle cache is read-only here.
   android-images:
     name: android images (from the matrix)
     if: github.event_name != 'pull_request' || github.event.label.name == 'run/android'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       images: ${{ steps.list.outputs.images }}
     steps:
@@ -230,6 +232,8 @@ jobs:
     needs: android-images
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -240,7 +244,7 @@ jobs:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
           # ci.yml's ci-extras list without JetBrains (no Kotlin/Native compile here); dl.google.com serves the
-          # emulator and the images when the cache misses. The emulator's own traffic is blocked: no test reaches out.
+          # emulator and the images. The emulator's own traffic is blocked: no test reaches out.
           egress-policy: block
           allowed-endpoints: >
             github.com:443
@@ -262,43 +266,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: the pins
-        id: pin
+      - name: download the emulator and the image from Google and verify the pinned SHA-256s
         run: |
           set -euo pipefail
           s=.github/scripts/android_images.sh
-          emulator=$(bash "$s" get emulator key)
-          image=$(bash "$s" get "$IMAGE" key)
-          printf 'emulator-key=%s\nimage-key=%s\n' "$emulator" "$image" >> "$GITHUB_OUTPUT"
-      # Restore only (D13): the android-images workflow is the one writer. The path is the mirror's, byte for byte.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: emulator-cache
-        with:
-          path: ~/android-mirror/emulator.zip
-          key: ${{ steps.pin.outputs.emulator-key }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: image-cache
-        with:
-          path: ~/android-mirror/${{ matrix.image }}.zip
-          key: ${{ steps.pin.outputs.image-key }}
-      - name: the emulator and the image, verified (from the cache, or from Google when it was evicted)
-        env:
-          EMULATOR_HIT: ${{ steps.emulator-cache.outputs.cache-hit }}
-          IMAGE_HIT: ${{ steps.image-cache.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          s=.github/scripts/android_images.sh
-          get() {
-            local entry=$1 hit=$2 zip="$HOME/android-mirror/$1.zip"
-            if [ "$hit" = true ]; then
-              bash "$s" verify "$entry" "$zip"
-            else
-              echo "::warning::$entry is not in the Actions cache: downloading it from Google (run the android-images workflow to mirror it)"
-              bash "$s" fetch "$entry" "$zip"
-            fi
-          }
-          get emulator "$EMULATOR_HIT"
-          get "$IMAGE" "$IMAGE_HIT"
+          bash "$s" fetch emulator "$RUNNER_TEMP/android/emulator.zip"
+          bash "$s" fetch "$IMAGE" "$RUNNER_TEMP/android/$IMAGE.zip"
       - name: install the emulator, the image and the AVD
         id: avd
         run: |
@@ -307,11 +280,12 @@ jobs:
           api=$(bash "$s" get "$IMAGE" api)
           tag=$(bash "$s" get "$IMAGE" tag)
           rm -rf "${ANDROID_HOME:?}/emulator"
-          unzip -q "$HOME/android-mirror/emulator.zip" -d "$ANDROID_HOME"
+          unzip -q "$RUNNER_TEMP/android/emulator.zip" -d "$ANDROID_HOME"
           images="$ANDROID_HOME/system-images/android-$api/$tag"
           rm -rf "${images:?}/x86_64"
           mkdir -p "$images"
-          unzip -q "$HOME/android-mirror/$IMAGE.zip" -d "$images"
+          unzip -q "$RUNNER_TEMP/android/$IMAGE.zip" -d "$images"
+          rm -f "$RUNNER_TEMP/android/$IMAGE.zip" "$RUNNER_TEMP/android/emulator.zip"
           avd="$HOME/.android/avd"
           mkdir -p "$avd/revokt.avd"
           printf '%s\n' "avd.ini.encoding=UTF-8" "path=$avd/revokt.avd" "path.rel=avd/revokt.avd" "target=android-$api" \
@@ -339,7 +313,7 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
-          cache-read-only: true   # D13: emulator jobs never save, on main either
+          cache-read-only: true   # D13: nothing is saved from these jobs, on main either
           cache-cleanup: never   # as in ci.yml's check (#275)
       # While the emulator boots.
       - name: build the test APKs
@@ -357,7 +331,7 @@ jobs:
           # Google's Play images verify adb installs through Play Protect, which cannot reach Google here.
           "$adb" shell settings put global verifier_verify_adb_installs 0
       # Test plan §9.2: the image by revision (the matrix) and the Conscrypt APEX version, which updates out of band, per run.
-      - name: log the image and its Conscrypt APEX
+      - name: check the build type, log the image and its Conscrypt APEX
         env:
           API: ${{ steps.avd.outputs.api }}
         run: |
@@ -365,17 +339,21 @@ jobs:
           adb="$ANDROID_HOME/platform-tools/adb"
           prop() { "$adb" shell getprop "$1" | tr -d '\r'; }
           fingerprint=$(prop ro.build.fingerprint)
+          type=$(prop ro.build.type)
+          # Spec §11: the -userdebug image is the AOSP userdebug variant; the Play images are user builds without root.
+          case $IMAGE in *-userdebug) want=userdebug ;; *) want=user ;; esac
+          if [ "$type" != "$want" ]; then echo "::error::the $IMAGE image reports ro.build.type '$type', not '$want'"; exit 1; fi
           if [ "$API" -ge 29 ]; then
             apex=$("$adb" shell pm list packages --apex-only --show-versioncode | tr -d '\r' | grep -i conscrypt || true)
             if [ -z "$apex" ]; then echo "::error::no Conscrypt APEX on the API $API image"; exit 1; fi
           else
             apex="none: API $API predates the Conscrypt APEX, so Conscrypt is the system image's"
           fi
-          echo "::notice title=android ($IMAGE)::$fingerprint (ro.build.type $(prop ro.build.type)); Conscrypt APEX: $apex"
+          echo "::notice title=android ($IMAGE)::$fingerprint (ro.build.type $type); Conscrypt APEX: $apex"
           {
             echo "### android ($IMAGE)"
             echo
-            echo "- image: \`$fingerprint\`, ro.build.type \`$(prop ro.build.type)\`"
+            echo "- image: \`$fingerprint\`, ro.build.type \`$type\`"
             echo "- Conscrypt APEX: \`$apex\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: connectedCheck (the Android modules' instrumented tests)

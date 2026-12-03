@@ -311,8 +311,8 @@ abstract class ResolveAndLockAllTask : DefaultTask() {
  * The §9.2 version matrix is one file (`gradle/oracle-matrix.properties`, CONTRIBUTING §6): the CI `check` matrix runs
  * exactly its JDKs, the nightly replays its EA JDK, its Conscrypt keys are the catalog versions the build wires, the
  * roll rule holds, the nightly's upki-release job reads the upki pins from it (spec §3.2), the committed upki index
- * golden was recorded at the upki pin, and the Android emulator matrix's pins (#384) are well formed, keep the minSdk
- * floor and the AOSP userdebug variant (spec §11), and are what the nightly's android jobs read.
+ * golden was recorded at the upki pin, and the Android emulator matrix's pins (#384) are well formed, run CONTRIBUTING
+ * §6's API levels and the AOSP userdebug variant (spec §11), and are what the nightly's android jobs read.
  */
 abstract class VerifyOracleMatrixTask : DefaultTask() {
     @get:InputFile
@@ -418,12 +418,21 @@ abstract class VerifyOracleMatrixTask : DefaultTask() {
         if (images.isEmpty()) out += "the matrix has no android.image.<name> pins: pin the emulator matrix's system images (CONTRIBUTING §6)"
         for ((name, match) in images) {
             if (!ANDROID_NAME.matches(name)) out += "the image name '$name' is not [A-Za-z0-9-]+: rename android.image.$name"
-            if (match == null) out += "android.image.$name is not <api>,<tag>,sys-img/<dir>/x86_64-<…>.zip,<sha256>: pin the image by revision and SHA-256"
+            if (match == null) {
+                out += "android.image.$name is not <api>,<tag>,sys-img/<dir>/x86_64-<…>.zip,<sha256>: pin the image by revision and SHA-256"
+                continue
+            }
+            // Google's repository serves a tag's images from sys-img/<tag>/, and the AOSP `default` tag's from sys-img/android/.
+            val (tag, dir) = match.groupValues[2] to match.groupValues[3]
+            val wantDir = if (tag == AOSP_TAG) AOSP_DIR else tag
+            if (dir != wantDir) out += "android.image.$name names the tag '$tag' and a file under sys-img/$dir/: Google serves that tag from sys-img/$wantDir/"
         }
-        val apis = images.values.mapNotNull { it?.groupValues?.get(1)?.toIntOrNull() }
+        fun api(match: MatchResult?) = match?.groupValues?.get(1)?.toIntOrNull()
         val floor = Conventions.ANDROID_MIN_SDK
-        if (floor !in apis) out += "the emulator matrix drops API $floor, the minSdk: keep it (roll rule)"
-        if (apis.any { it < floor }) out += "the emulator matrix runs API ${apis.filter { it < floor }}, below the minSdk $floor: drop it"
+        val below = images.values.mapNotNull(::api).filter { it < floor }
+        if (below.isNotEmpty()) out += "the emulator matrix runs API $below, below the minSdk $floor: drop it"
+        val levels = images.filterKeys { !it.endsWith(USERDEBUG) }.values.mapNotNull(::api).toSortedSet()
+        if (levels != ANDROID_APIS) out += "the emulator matrix's user-build images run API $levels, CONTRIBUTING §6 names $ANDROID_APIS: change both together"
         val userdebug = images.filterKeys { it.endsWith(USERDEBUG) }
         if (userdebug.size != 1 || userdebug.values.single()?.groupValues?.get(2) != AOSP_TAG) {
             out += "the emulator matrix needs exactly one <api>$USERDEBUG image on the AOSP '$AOSP_TAG' tag (spec §11), it has ${userdebug.keys}"
@@ -453,9 +462,13 @@ abstract class VerifyOracleMatrixTask : DefaultTask() {
         const val ANDROID_IMAGE = "android.image."
         const val USERDEBUG = "-userdebug"
         const val AOSP_TAG = "default"
+        const val AOSP_DIR = "android"
+
+        /** The emulator matrix's API levels, CONTRIBUTING §6 (minSdk 28 first, B53); change both together. */
+        val ANDROID_APIS = sortedSetOf(28, 31, 34, 36)
         val ANDROID_NAME = Regex("""[A-Za-z0-9-]+""")
         val ANDROID_EMULATOR = Regex("""emulator-linux_x64-\d+\.zip,[0-9a-f]{64}""")
-        val ANDROID_IMAGE_VALUE = Regex("""(\d+),([a-z_]+),sys-img/[a-z_]+/x86_64-[A-Za-z0-9_.-]+\.zip,[0-9a-f]{64}""")
+        val ANDROID_IMAGE_VALUE = Regex("""(\d+),([a-z_]+),sys-img/([a-z_]+)/x86_64-[A-Za-z0-9_.-]+\.zip,[0-9a-f]{64}""")
 
         /** The second engine's pins (spec §3.2, Appendix A); the nightly's upki-release reads them. */
         val UPKI_PINS = listOf(

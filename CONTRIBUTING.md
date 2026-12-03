@@ -583,16 +583,16 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   4. Delete the decrypted files once the advisory holds what triage needs.
 
   Rotating the key means setting the variable to the new public key; older advisories and artifacts need the old key.
-- Android emulator matrix (API 28, 31, 34, 36) on hosted Linux runners with KVM, from the mirrored system
+- Android emulator matrix (API 28, 31, 34, 36) on hosted Linux runners with KVM, from the pinned system
   images (§11), including the null-host probe, the StrictMode main-thread probe and the API-28 futures
   fixture; triggered by schedule, `workflow_dispatch`, and the `run/android` label on a PR. The four levels run
   Google's Play images (user builds, no root), and an AOSP userdebug image on API 36 is the variant §11 names for
   the steps that need root. `gradle/oracle-matrix.properties` pins the emulator and each image by revision and
-  SHA-256 (`verifyOracleMatrix` checks the shapes, the minSdk floor and the variant); DECISIONS D13: the
-  `android-images` workflow (weekly and `workflow_dispatch`, `main` only) mirrors them into the Actions cache, and
-  the nightly `android` jobs only restore it, fall back to Google's download when an entry was evicted, and verify
-  the SHA-256 either way. Each job boots its image, logs the image fingerprint and the Conscrypt APEX version, and
-  runs `connectedCheck` for the Android modules, whose instrumented tests use the platform's JUnit 3 runner
+  SHA-256 (`verifyOracleMatrix` checks the shapes, the API levels and the variant). DECISIONS D13 (B83): each
+  nightly `android` job downloads its emulator and image from Google and verifies the SHA-256 before use; nothing
+  goes into the Actions cache, whose 10 GB the Gradle caches and the corpus fill, and the job's Gradle cache is
+  read-only. Each job boots its image, checks its `ro.build.type` (`userdebug` for the variant, `user` otherwise),
+  logs the image fingerprint and the Conscrypt APEX version, and runs `connectedCheck` for the Android modules, whose instrumented tests use the platform's JUnit 3 runner
   (`EmulatorSmokeTest`, #384). Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
   observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
@@ -666,7 +666,7 @@ ADR-0006). Done means merged.
 | §9.2 version matrix | `gradle/oracle-matrix.properties`; `verifyOracleMatrix` (CI and the nightly match it); `jvmTestConscryptPrevious`; the nightly EA replay; the Conscrypt and upki release watches (an issue each, never red on news) | `check`; nightly | yes; for a release | live |
 | Independent review in the solo phase | PR-lint requires the `Independent review` comment (ADR-0005) | PR | yes while solo | live |
 | Fuzzing | Jazzer regression on PRs; `fuzz.yml` nightly, with the corpus pushed to the private corpus repository; OSS-Fuzz once admitted | `check`; nightly | nightly blocks release | Jazzer regression live; `fuzz.yml` nightly live from #213; OSS-Fuzz planned |
-| Oracles, cross-engine suite, emulator matrix, minified build | nightly jobs; `run/android` label; the emulator matrix's pins in `gradle/oracle-matrix.properties`, mirrored by `android-images.yml` (D13) | nightly | release | native oracles live; cross-engine suite planned (#142); emulator matrix live from #384 (`EmulatorSmokeTest` on every image; the device tests land with their issues); minified build planned (0.3) |
+| Oracles, cross-engine suite, emulator matrix, minified build | nightly jobs; `run/android` label; the emulator matrix's pins in `gradle/oracle-matrix.properties`, downloaded and verified per job (D13) | nightly | release | native oracles live; cross-engine suite planned (#142); emulator matrix live from #384 (`EmulatorSmokeTest` on every image; the device tests land with their issues); minified build planned (0.3) |
 | Producer drift and CT sample | the scheduled producer job (spec §9.2) | weekly; pin bumps; release | release | planned |
 | Device benchmarks | the private `revokt-bench` repository's scheduled job on the ephemeral device runner | nightly | release (regression threshold) | planned |
 | Reproducible builds, SBOM (CycloneDX, `jvmRuntimeClasspath` for KMP modules, attested), provenance (`actions/attest-build-provenance`, SLSA Build L2; L3 if the publish step moves to a reusable workflow), PGP signatures, release environment with a second maintainer's approval, tag ruleset | release workflow (section 9) | release | yes | planned: `release.yml` exists and is disabled in the solo phase |

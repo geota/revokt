@@ -173,8 +173,9 @@ pins by file and SHA-256, under `https://dl.google.com/android/repository/`. The
 signs neither the zips nor its repository XML, and the XML (`repository2-3.xml` for the emulator;
 `sys-img/<dir>/sys-img2-3.xml` for the images, `<dir>` being `google_apis_playstore` or `android` for the AOSP `default`
 tag) gives only a size and a SHA-1 per archive. So each SHA-256 was recorded by downloading the archive once from that
-URL and checking its size and SHA-1 against the XML; `.github/scripts/android_images.sh` verifies the SHA-256 before every
-use, from the Actions cache or from Google (DECISIONS D13).
+URL and checking its size and SHA-1 against the XML. Each nightly `android` job downloads its files from Google and
+`.github/scripts/android_images.sh` verifies the SHA-256 before anything is unpacked; nothing is put in the Actions cache
+(DECISIONS D13, B83).
 
 | Entry | Package (revision) | File | Size, SHA-1 (Google's XML) |
 |---|---|---|---|
@@ -186,9 +187,9 @@ use, from the Actions cache or from Google (DECISIONS D13).
 | `36-userdebug` | `system-images;android-36;default;x86_64` r2 (AOSP) | `sys-img/android/x86_64-36_r02.zip` | 844217077, `829c076e8ff448a336097ae25a355b495ba36e2c` |
 
 Recorded 2026-12-02 (#384). The images' `build.prop` gives `ro.build.type=user` for the Play images and `userdebug` for
-the AOSP one. To roll one: pick the revision from the XML, download it, check the size and SHA-1, record the SHA-256 in
-the matrix and this table, and run the `android-images` workflow on `main` after the merge so the nightly finds it in
-the cache (until then the nightly downloads it from Google and verifies the same SHA-256).
+the AOSP one, and each nightly job fails unless the booted image reports the type its name implies. To roll one: pick the
+revision from the XML, download it, check the size and SHA-1, and record the SHA-256 in the matrix and this table. If
+Google stops serving a pinned zip, the nightly fails at the download and the pin is rolled.
 
 ## State of signature verification
 
