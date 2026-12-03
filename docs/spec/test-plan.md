@@ -828,16 +828,18 @@ tests; **live checks** are informational.
     caches); and with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate, whose own unguarded call is
     seen to read; (h)'s custom-delegate rows.
   - `AndroidFetcherDeviceTest` [emulator] ((g), android.md "The fetcher"): on `AndroidHttpFetcher`, a 401 → `FAILED`
-    with `httpStatus` set, a 407 with no proxy configured → `FAILED` with no `httpStatus` (the platform throws), and
-    through an HTTP proxy a 407 to the `CONNECT` → `FAILED` with no `httpStatus` (an origin reachable through the proxy
-    alone, since the platform then tries a direct route) and one from inside the tunnel → `FAILED` with `httpStatus` 407,
-    or with no `httpStatus` when its body is empty, none succeeding; a certificate lacking the host's SAN → `FAILED`, also under a
-    permissive `HttpsURLConnection` default hostname verifier; a certificate naming the host only in its CN → `FAILED`
-    (no CN fallback); a resumed connection to a host its session's certificate does not name → `FAILED` (the verifier
-    is asked on resumption; the session is one a handshake on the default factory cached, and the TLS 1.2 server sees
-    its session ID again, with no request). On the JVM `HttpsURLConnection` matches the name itself first, so only the
-    device shows the last two. Each row is an instance's first sync against a loopback server under the test APK's
-    trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
+    with `httpStatus` set; with no proxy configured a 407 → `FAILED` with no `httpStatus` (the platform throws:
+    `NullPointerException` for an empty body, `ProtocolException` for one with a body); through an HTTP proxy a 407 to
+    the `CONNECT` → `FAILED` with no `httpStatus` for an origin reachable through the proxy alone, while a directly
+    reachable origin answers on the direct route the platform falls back to (its 503, `FAILED` with `httpStatus` 503,
+    the proxy bypassed); a 407 from inside the tunnel → `FAILED` with `httpStatus` 407 with a body and with no
+    `httpStatus` (`NullPointerException`) with an empty one; no 407 succeeds; a certificate lacking the host's SAN →
+    `FAILED`, also under a permissive `HttpsURLConnection` default hostname verifier; a certificate naming the host only
+    in its CN → `FAILED` (no CN fallback); a resumed connection to a host its session's certificate does not name →
+    `FAILED` (the verifier is asked on resumption; the session is one a handshake on the default factory cached, and the
+    TLS 1.2 server sees its session ID again, with no request). On the JVM `HttpsURLConnection` matches the name itself
+    first, so only the device shows the last two. Each row is an instance's first sync against a loopback server under
+    the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.

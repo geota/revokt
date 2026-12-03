@@ -203,8 +203,9 @@ class AndroidWiringStrictModeTest {
     fun afterATrustStoreChangeTheDefaultDelegateWiresOnTheMainThreadWithoutAReportedRead() {
         assumeTrue(
             "a trust-store change needs root (su), which only the 36-userdebug image has; ro.build.type is ${Build.TYPE}",
-            Build.TYPE == "userdebug" && "uid=0" in shell("su 0 id"),
+            Build.TYPE == "userdebug",
         )
+        assertTrue("su works on the userdebug image", "uid=0" in shell("su 0 id"))
         val root = DevicePki.appTrustManager()
         root.acceptedIssuers
         assertEquals("the certificate sources are warm", emptyList<String>(), probe(root))
@@ -214,8 +215,9 @@ class AndroidWiringStrictModeTest {
         val revokt = deviceBuilder().open()
         revokt.start()
         // The probe re-read the sources, so the leg changes the store again and wires once that change has landed.
+        val settle = maxOf(MIN_SETTLE_MILLIS, SETTLE_FACTOR * landed)
         su("am broadcast -a ${KeyChain.ACTION_TRUST_STORE_CHANGED}")
-        Thread.sleep(maxOf(MIN_SETTLE_MILLIS, SETTLE_FACTOR * landed))
+        Thread.sleep(settle)
         val reads = DiskReads()
         onMain {
             reads.on {
@@ -225,6 +227,13 @@ class AndroidWiringStrictModeTest {
             }
         }
         assertEquals(emptyList<String>(), reads.violations)
+        // The same wait is long enough: after a third change and that wait, the default delegate's own unguarded call on
+        // the main thread is reported, so the wiring above met cleared caches.
+        su("am broadcast -a ${KeyChain.ACTION_TRUST_STORE_CHANGED}")
+        Thread.sleep(settle)
+        val unguarded = DiskReads()
+        onMain { unguarded.on { DevicePki.appTrustManager().acceptedIssuers } }
+        assertTrue("the change had landed after $settle ms", unguarded.violations.isNotEmpty())
     }
 
     private fun su(command: String): String = shell("su 0 $command")

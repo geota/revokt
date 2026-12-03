@@ -210,8 +210,9 @@ class AndroidTrustManagerDeviceTest {
         val revokt = started()
         val events = events(revokt)
         val delegate = CtGapDelegate(noDomain, setOf(CT))
-        // The pin makes OkHttp's Android chain cleaner call the 3-arg overload on every new connection; each response
-        // closes its connection, so the second request handshakes (or resumes) on a connection of its own.
+        // The pin makes OkHttp's Android chain cleaner call the 3-arg overload on every new connection. The second
+        // request goes to a second server, whose port the client has no TLS session for, so it is a full handshake.
+        val second = TlsServer(baseLeaf.chain, baseLeaf.keys.private).closed()
         val client = client(revokt, delegate, CT, baseCa.certificate)
         assertEquals(200, client.get(CT, server.port))
         assertEquals("the first connection: one event", 1, events.drain())
@@ -224,9 +225,16 @@ class AndroidTrustManagerDeviceTest {
             listOf(CT, null),
             hosts.takeLast(2),
         )
-        assertEquals(200, client.get(CT, server.port))
+        assertEquals("one full handshake", 1, delegate.handshakeChecks.get())
+        assertEquals(200, client.get(CT, second.port))
+        assertEquals("the second connection was a full handshake, not a resumption", 2, delegate.handshakeChecks.get())
+        assertEquals(
+            "its 3-arg call took the memo's retry too: ${delegate.threeArgHosts}",
+            listOf(CT, null),
+            delegate.threeArgHosts.toList().takeLast(2),
+        )
         assertEquals("a second connection in the verdict cache's TTL window: none", 0, events.drain())
-        assertEquals(2, server.requests.size)
+        assertEquals(listOf(1, 1), listOf(server.requests.size, second.requests.size))
     }
 
     @Test

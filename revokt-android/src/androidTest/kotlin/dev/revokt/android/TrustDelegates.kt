@@ -38,6 +38,9 @@ internal class CtGapDelegate(
     private val extensions = X509TrustManagerExtensions(root)
     val threeArgHosts: MutableList<String?> = Collections.synchronizedList(ArrayList())
 
+    /** The Socket and SSLEngine overloads' calls: one per full handshake, none for a resumed one. */
+    val handshakeChecks = AtomicInteger()
+
     fun checkServerTrusted(
         chain: Array<X509Certificate>,
         authType: String,
@@ -62,6 +65,7 @@ internal class CtGapDelegate(
         authType: String,
         socket: Socket?,
     ) {
+        handshakeChecks.incrementAndGet()
         extensions.checkServerTrusted(chain, authType, socket?.validatingHost)
     }
 
@@ -70,6 +74,7 @@ internal class CtGapDelegate(
         authType: String,
         engine: SSLEngine?,
     ) {
+        handshakeChecks.incrementAndGet()
         extensions.checkServerTrusted(chain, authType, engine?.validatingHost)
     }
 

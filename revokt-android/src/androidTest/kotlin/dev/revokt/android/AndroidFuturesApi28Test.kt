@@ -66,6 +66,8 @@ class AndroidFuturesApi28Test {
             for ((name, future) in futures) {
                 val thrown = runCatching { future.get(WAIT_SECONDS, TimeUnit.SECONDS) }.exceptionOrNull()
                 assertTrue("$name: $thrown", thrown is ExecutionException || thrown is CancellationException)
+                val causes = generateSequence(thrown?.cause) { it.cause }.toList()
+                assertTrue("$name failed with a linkage error: $causes", causes.none { it is LinkageError })
                 assertTrue(name, future.isCompletedExceptionally)
             }
         } finally {

@@ -23,6 +23,7 @@ import org.junit.rules.Timeout
 import java.io.IOException
 import java.net.Authenticator
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.ServerSocket
@@ -125,12 +126,7 @@ class AndroidFetcherDeviceTest {
         assertEquals(1, server.requests.size)
     }
 
-    @Test
-    fun a407WithNoProxyConfiguredIsFailedWithNoStatus() {
-        val server =
-            TlsServer(baseLeaf.chain, baseLeaf.keys.private) {
-                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"")
-            }.closed()
+    private fun noProxy() {
         ProxySelector.setDefault(
             object : ProxySelector() {
                 override fun select(uri: URI?): List<Proxy> = listOf(Proxy.NO_PROXY)
@@ -142,8 +138,41 @@ class AndroidFetcherDeviceTest {
                 ) = Unit
             },
         )
-        firstSync(server.port).assertFailed(null)
+    }
+
+    /** The fetcher's throwable, or one in its cause chain, is a [T]. */
+    private inline fun <reified T : Throwable> SyncResult.assertCause() {
+        val chain = generateSequence(cause) { it.cause }.toList()
+        assertTrue("${T::class.java.simpleName} in $chain", chain.any { it is T })
+    }
+
+    @Test
+    fun a407WithNoProxyConfiguredIsFailedWithNoStatus() {
+        // An empty body: the connection is released (the fetcher's Connection: close) before followUpRequest, which
+        // then reads the client's own proxy, null, and throws NullPointerException (android.md "407s").
+        val server =
+            TlsServer(baseLeaf.chain, baseLeaf.keys.private) {
+                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"")
+            }.closed()
+        noProxy()
+        val result = firstSync(server.port)
+        result.assertFailed(null)
+        result.assertCause<NullPointerException>()
         assertEquals("the origin answered once and the platform threw", 1, server.requests.size)
+    }
+
+    @Test
+    fun a407WithABodyAndNoProxyConfiguredIsFailedWithNoStatus() {
+        // With a body the route is still attached, and followUpRequest refuses a 407 on a direct route.
+        val server =
+            TlsServer(baseLeaf.chain, baseLeaf.keys.private) {
+                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"", body = "proxy authentication required\n")
+            }.closed()
+        noProxy()
+        val result = firstSync(server.port)
+        result.assertFailed(null)
+        result.assertCause<ProtocolException>()
+        assertEquals(1, server.requests.size)
     }
 
     @Test
@@ -159,6 +188,17 @@ class AndroidFetcherDeviceTest {
             "${proxy.requests}",
             proxy.requests.isNotEmpty() && proxy.requests.all { it.startsWith("CONNECT 127.0.0.1:$origin ") },
         )
+    }
+
+    @Test
+    fun a407ToTheConnectFallsBackToADirectRouteThatBypassesTheProxy() {
+        // android.md "407s": the direct route RouteSelector appends after the proxy reaches a directly reachable origin.
+        val server = TlsServer(baseLeaf.chain, baseLeaf.keys.private) { head(503, "Retry-After: 60") }.closed()
+        val proxy = HttpProxy { head(407, "Proxy-Authenticate: Basic realm=\"revokt\"") }.closed()
+        proxyAll(proxy)
+        firstSync(server.port).assertFailed(503)
+        assertTrue("${proxy.requests}", proxy.requests.isNotEmpty() && proxy.requests.all { it.startsWith("CONNECT ") })
+        assertEquals("the origin answered the direct fetch", 1, server.requests.size)
     }
 
     @Test
@@ -187,7 +227,9 @@ class AndroidFetcherDeviceTest {
             }.closed()
         val proxy = HttpProxy { head(200) }.closed()
         proxyAll(proxy)
-        firstSync(server.port).assertFailed(null)
+        val result = firstSync(server.port)
+        result.assertFailed(null)
+        result.assertCause<NullPointerException>()
         assertTrue("${proxy.requests}", proxy.requests.first().startsWith("CONNECT 127.0.0.1:${server.port} "))
         assertTrue("the request went through the tunnel", server.requests.isNotEmpty())
     }
