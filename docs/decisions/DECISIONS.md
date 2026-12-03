@@ -1175,6 +1175,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   factories throw `IllegalArgumentException` for an empty name, one holding a `/`, `.` or `..`, before any lookup (fail
   closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
   beneath it.
+- 2026-12-01 (lead, #381; for the maintainer to confirm): **with no host' the 3-arg overload takes no null-host retry
+  (B73).** §5.1 flow step 1 gives a memo hit "the extension call with host' and, on a throw, the null-host retry of
+  decision step 4", and decision step 4 runs only with a host', so a null or empty `host` argument meeting an entry a
+  Socket or SSLEngine overload wrote with no peer host gets the one extension call, and its throw propagates
+  (`android.md`, `AcceptanceMemoTest`). OkHttp always passes a host; only a direct caller passes none. Declined: the
+  literal reading, which repeats the identical null-host call within the two-validation cap and buys nothing. Neither
+  reference has a counterpart: webpki (and upki over it) runs one verification and returns its one error, and Firefox
+  checks pins and CT inside one mozilla::pkix build at one hostname, never re-validating without one.
+- 2026-12-01 (lead, #381; for the maintainer to confirm): **when the null-host retry fails too, the host' throw
+  propagates (B74).** The 3-arg overload throws the extension call's throw at host', with the retry's throw (or nothing,
+  for a retry that returned null) added as suppressed (`android.md`, `AcceptanceMemoTest`): it names the real refusal,
+  a CT or pin failure, where the retry on an app with a `<domain-config>` only says that the hostname must be provided;
+  OkHttp's `AndroidCertificateChainCleaner` carries its message into `SSLPeerUnverifiedException`. Declined: the
+  retry's throw, so that the last validation decides as it does for the return value. Neither reference retries
+  without a host (B73). The memo write on every Socket and SSLEngine overload, on the JVM too as §5.1 states with no
+  platform condition, costs one more SHA-256 of the chain per handshake there.
 
 - 2026-12-02 (maintainer, #390, D16): **`FakeRevokt.builder()` is the production builder with a test preset (B75).**
   It sets a fresh `RevoktStorage.inMemory()`, `SeedSource.none()`, no fetching source and `DEFAULT` with
