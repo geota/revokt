@@ -1234,3 +1234,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   construction on the production artifact that #221 kept it off; and a Kotlin-only factory with default arguments,
   which Java could call only positionally. Neither reference publishes output-type factories: upki and webpki are Rust
   crates whose tests build their own types from inside the crate, and Firefox's tests read results through XPCOM.
+- 2026-12-02 (lead, #449; for the maintainer to confirm): **`close()` wakes a step-0 waiter only once the loader has
+  stopped and `pending` is cleared (B82).** `close()` completed `dataReady` before it stopped the loader, so a waiter it
+  woke while the start task was still queued (dropped unrun by the loader's `shutdownNow()`), or still in its seed load
+  or first sync, read `pending = true` and was allowed under `ENFORCE`: a fail-open path, against the #367 decision that
+  a step-0 waiter `close()` wakes under `ENFORCE` meets `NO_DATA`. Now `close()` stops the loader, then publishes every
+  dataset still `pending` as not pending, then completes the readiness futures. Once the loader has terminated `close()`
+  is the generation reference's only writer, so the clear needs no claim between the start task and `close()`: it is a
+  no-op when the start task ran, and it covers one that never did. A step-0 waiter now stays parked while the loader
+  stops, bounded by its own `dataDeadline`; `close()` never waits on it, only on the loader. When stopping the loader
+  throws (an `Error`, or a `SecurityException` from `shutdownNow()` under a security manager), the clear is skipped,
+  since the loader may still write, and a waiter then woken can get a pending allow; accepted, since that needs such a
+  throw, and holding the drain until `dataDeadline` would buy little. Declined: clearing `pending` before stopping the
+  loader, behind a compare-and-set claim the start task would lose, which needs that claim only because the loader may
+  still be writing; and failing the waiter as `CLOSED`, which a handshake that read `STARTED` never is. Neither
+  reference has the case: upki has no loader and no readiness wait (`rustls-upki/src/lib.rs:70-75`), and Firefox never
+  waits for CRLite data (`security/manager/ssl/cert_storage/src/lib.rs:1152-1158`).

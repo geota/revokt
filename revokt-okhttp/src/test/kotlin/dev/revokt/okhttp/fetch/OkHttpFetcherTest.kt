@@ -7,7 +7,7 @@ import com.sun.net.httpserver.HttpExchange
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
-import dev.revokt.RevoktTestingApi
+import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.OkHttpFetcher
@@ -52,7 +52,7 @@ import kotlin.test.assertTrue
  * test plan data-path (g) for the OkHttp fetcher). The base client trusts the test CA through its own
  * `sslSocketFactory`, which the fetcher keeps. `test` runs these on OkHttp 4.12 and `testOkHttp5` on OkHttp 5.
  */
-@OptIn(RevoktTestingApi::class)
+@OptIn(RevoktInternalApi::class)
 class OkHttpFetcherTest {
     private val trustManager = TestPki.recordingTrustManager()
     private val clients = Collections.synchronizedList(ArrayList<OkHttpClient>())
@@ -80,12 +80,14 @@ class OkHttpFetcherTest {
         url: String,
         maxBodyBytes: Long = 1 shl 20,
         timeoutMillis: Long = 10_000,
+        header: Pair<String, String>? = null,
     ): FetchRequest =
         FetchRequest
             .Builder()
             .url(url)
             .header("User-Agent", "revokt-test")
             .header("If-None-Match", "\"1700000000000\"")
+            .apply { header?.let { header(it.first, it.second) } }
             .maxBodyBytes(maxBodyBytes)
             .timeoutMillis(timeoutMillis)
             .build()
@@ -117,7 +119,7 @@ class OkHttpFetcherTest {
         val plain = "inflated by OkHttp".encodeToByteArray()
         val handlers = mapOf("/gz" to respond(200, gzip(plain), "Content-Encoding" to "gzip"))
         LoopbackHttps(handlers = handlers).use { server ->
-            val req = request(server.url("/gz")).newBuilder().header("accept-encoding", "br").build()
+            val req = request(server.url("/gz"), header = "accept-encoding" to "br")
             assertContentEquals(plain, fetcher().fetch(req).body)
             assertEquals(listOf("gzip"), server.seen.single().headers["accept-encoding"])
         }

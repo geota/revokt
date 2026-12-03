@@ -120,7 +120,8 @@ public class PresentedChain private constructor(
      * Builds a [PresentedChain] for tests and fakes from certificate DERs, leaf first. [build] parses each with revokt's
      * parser; one it rejects is kept, not parsed.
      */
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var certificates: List<ByteString> = emptyList()
             private set
         internal var unparsed: Set<Int> = emptySet()

@@ -18,6 +18,8 @@ package dev.revokt.testing
  */
 internal class CertSlice private constructor(
     val tbs: ByteArray,
+    /** The serial's INTEGER content as encoded (rawSerial, spec §4): sign byte and leading zeros kept. */
+    val serial: ByteArray,
     val tbsSigAlg: ByteArray,
     val signature: ByteArray,
     val issuer: ByteArray,
@@ -62,7 +64,7 @@ internal class CertSlice private constructor(
                 inner.read(Der.INTEGER)
                 inner.requireEnd("version")
             }
-            r.read(Der.INTEGER)
+            val serial = r.read(Der.INTEGER)
             val sigAlg = r.read(Der.SEQUENCE)
             val issuer = r.read(Der.SEQUENCE)
             r.read(Der.SEQUENCE)
@@ -86,6 +88,7 @@ internal class CertSlice private constructor(
             }
             return CertSlice(
                 tbs = tbsElement.tlv(),
+                serial = serial.content(),
                 tbsSigAlg = sigAlg.tlv(),
                 signature = signatureBits(signatureValue.content()),
                 issuer = issuer.tlv(),

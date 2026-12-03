@@ -107,7 +107,8 @@ public class RevoktState private constructor(
 
     /** Builds a [RevoktState] for the runtime, tests and fakes. */
     @Suppress("TooManyFunctions") // One setter per spec §4 field, plus build().
-    internal class Builder {
+    @RevoktInternalApi
+    public class Builder {
         internal var lifecycle: RevoktLifecycle? = null
             private set
         internal var storageFallback: Boolean = false
