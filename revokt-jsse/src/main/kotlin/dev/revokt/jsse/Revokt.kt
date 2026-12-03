@@ -452,6 +452,14 @@ public class Revokt private constructor(
     /** The lifecycle as it is, for a read outside a handshake (`RevoktTrustManager.status()`). */
     internal val lifecycleState: RevoktLifecycle get() = lifecycle
 
+    /**
+     * Whether [close] has flipped the instance to `CLOSED`, read from the lifecycle itself rather than [state], which
+     * `close()` publishes last: for revokt-android-work's worker, which cancels its work for a closed instance (spec §3)
+     * and would otherwise retry a run that met a `close()` still in progress.
+     */
+    @RevoktInternalApi
+    public val isClosed: Boolean get() = lifecycle == RevoktLifecycle.CLOSED
+
     /** The lifecycle a handshake reads, once, after flow step 1 (spec §5.1). */
     internal val lifecycleNow: RevoktLifecycle
         get() {

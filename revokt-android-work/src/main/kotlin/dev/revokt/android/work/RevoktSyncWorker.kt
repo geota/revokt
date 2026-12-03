@@ -63,7 +63,7 @@ public class RevoktSyncWorker(
                 logger.log(LogLevel.WARN, "sync worker: Revokt.Provider threw for name=$name; retrying", e)
                 return Result.retry()
             }
-        if (revokt.closed()) return closed(name)
+        if (revokt.isClosed) return closed(name)
         if (revokt.state.value.lifecycle == RevoktLifecycle.CREATED) {
             // Idempotent and under the factory lock: a start() racing the app's own waits for it (spec §5.1).
             try {
@@ -85,7 +85,7 @@ public class RevoktSyncWorker(
                 revokt.syncIfDue()
             } catch (e: IllegalStateException) {
                 // Only CLOSED can be met here, a close() since the checks above.
-                if (revokt.closed() || e.closedFailure()) return closed(name)
+                if (revokt.isClosed) return closed(name)
                 logger.log(LogLevel.WARN, "sync worker: the sync threw for name=$name; retrying", e)
                 return Result.retry()
             }
@@ -100,7 +100,7 @@ public class RevoktSyncWorker(
                 return Result.retry()
             } catch (e: ExecutionException) {
                 val cause = e.cause ?: e
-                if (revokt.closed() || cause.closedFailure()) return closed(name)
+                if (revokt.isClosed) return closed(name)
                 logger.log(LogLevel.WARN, "sync worker: the sync failed for name=$name; retrying", cause)
                 return Result.retry()
             }
@@ -121,7 +121,7 @@ public class RevoktSyncWorker(
         revokt: Revokt,
         e: Exception,
     ): Result {
-        if (revokt.closed() || e.closedFailure()) return closed(name)
+        if (revokt.isClosed) return closed(name)
         if (e.channelMismatch() || revokt.invalid()) {
             return cancel(name, "start() cannot succeed for name=$name at a later run", e)
         }
@@ -164,8 +164,6 @@ private val CHANNEL_MISMATCH = "${WarningCode.SEED_CHANNEL_MISMATCH}:"
 /** How deep [channelMismatch] looks into a cause chain. */
 private const val MAX_CAUSES = 8
 
-private fun Revokt.closed(): Boolean = state.value.lifecycle == RevoktLifecycle.CLOSED
-
 /**
  * Whether the configuration has a `validate()` `ERROR` under its enforcement, which `start()` throws; a `validate()`
  * that throws counts as none, so the run is retried.
@@ -179,11 +177,3 @@ private fun Throwable.chain(): Sequence<Throwable> = generateSequence(this) { it
 /** Whether this, or a cause, is a seed for another channel. */
 private fun Throwable.channelMismatch(): Boolean =
     chain().any { it is IllegalStateException && it.message?.startsWith(CHANNEL_MISMATCH) == true }
-
-/**
- * Whether this, or a cause, is the `IllegalStateException("closed")` that `close()` fails a pending call or a decoding
- * `start()` with, or the `closed: …` one a call after it throws (spec §4). `close()` publishes `CLOSED` on `state`
- * last, after those, so the state alone can still read `STARTED` here.
- */
-private fun Throwable.closedFailure(): Boolean =
-    chain().any { it is IllegalStateException && (it.message == "closed" || it.message?.startsWith("closed:") == true) }

@@ -1292,11 +1292,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     for good until the app installs again.
   - **Telling the cancelling `start()` throws apart.** `start()` throws `IllegalStateException` in every case. A seed
     for another channel is recognised by the runtime's message, which starts with the code (`SEED_CHANNEL_MISMATCH:`);
-    a `validate()` `ERROR` by calling `validate(state.enforcement)` again after the throw, and a closed instance by
-    `state` or by the `IllegalStateException("closed")` (or `closed: …`) that `close()` fails a pending call or a
-    decoding `start()` with, since `close()` publishes `CLOSED` on `state` last. Each is looked for along the cause chain,
-    which carries the first throwable to a `start()` that waited on it. Declined: a typed exception or a code on
-    `RevoktState`, which widen revokt-jsse for one caller.
+    a `validate()` `ERROR` by calling `validate(state.enforcement)` again after the throw. The mismatch is looked for
+    along the cause chain, which carries the first throwable to a `start()` that waited on it. A closed instance is
+    read from the internal `@RevoktInternalApi Revokt.isClosed`, the lifecycle itself, never from `state`, which
+    `close()` publishes last: a run that meets a `close()` in progress (a failed pending future, or a `syncIfDue()` that
+    throws) would otherwise see `STARTED` and retry for ever. Declined: matching `close()`'s `IllegalStateException
+    ("closed")` message, since a message is not API and a rewording would turn the cancel into endless retries; and a
+    typed exception or a code on `RevoktState`, which widen revokt-jsse's public surface for one caller.
   - **No provider.** The worker re-reads the registry and cancels under `install`'s lock (`cancelIfUninstalled`), so a
     run that started before `Application.onCreate` (WorkManager's own initialiser, after a reboot or an update) never
     cancels the work an `install` racing it has just enqueued.
