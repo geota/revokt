@@ -166,6 +166,31 @@ too) also trusts `com.google.auto.value`, after `gpg --verify` of its three 1.6.
 | `FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD` | (no uid in the export) | `net.java.dev.jna` | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
 | `FC411CD3CB7DCB0ABC9801058118B3BCDB1A5000` | Eclipse Project for JAXB `<jaxb-dev@eclipse.org>` | `jakarta.xml.bind` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
 
+## The Android emulator and system images
+
+The emulator matrix (CONTRIBUTING §6) runs the Android Emulator and system images that `gradle/oracle-matrix.properties`
+pins by file and SHA-256, under `https://dl.google.com/android/repository/`. They are not Gradle dependencies: Google
+signs neither the zips nor its repository XML, and the XML (`repository2-3.xml` for the emulator;
+`sys-img/<dir>/sys-img2-3.xml` for the images, `<dir>` being `google_apis_playstore` or `android` for the AOSP `default`
+tag) gives only a size and a SHA-1 per archive. So each SHA-256 was recorded by downloading the archive once from that
+URL and checking its size and SHA-1 against the XML. Each nightly `android` job downloads its files from Google and
+`.github/scripts/android_images.sh` verifies the SHA-256 before anything is unpacked; nothing is put in the Actions cache
+(DECISIONS D13, B87).
+
+| Entry | Package (revision) | File | Size, SHA-1 (Google's XML) |
+|---|---|---|---|
+| `emulator` | `emulator` 37.3.10, stable channel | `emulator-linux_x64-16970787.zip` | 350068887, `5f7314368fc6c05c937f6991bb4106214dc389e7` |
+| `28` | `system-images;android-28;google_apis_playstore;x86_64` r8 | `sys-img/google_apis_playstore/x86_64-28_r08.zip` | 1037659724, `a767da996fdea7a1f5632a9206fa5c009d6e580c` |
+| `31` | `system-images;android-31;google_apis_playstore;x86_64` r9 | `sys-img/google_apis_playstore/x86_64-31_r09.zip` | 1423631458, `a80de967f445b3cf71803425f4e4b21b36e11d66` |
+| `34` | `system-images;android-34;google_apis_playstore;x86_64` r14 | `sys-img/google_apis_playstore/x86_64-34_r14.zip` | 1510752654, `01d32617fd1937e540faf8731d70cf50e35af854` |
+| `36` | `system-images;android-36;google_apis_playstore;x86_64` r7 | `sys-img/google_apis_playstore/x86_64-36_r07.zip` | 1924689206, `16fa3c441d29fde6c9eea2f766eecf77032d68b4` |
+| `36-userdebug` | `system-images;android-36;default;x86_64` r2 (AOSP) | `sys-img/android/x86_64-36_r02.zip` | 844217077, `829c076e8ff448a336097ae25a355b495ba36e2c` |
+
+Recorded 2026-12-02 (#384). The images' `build.prop` gives `ro.build.type=user` for the Play images and `userdebug` for
+the AOSP one, and each nightly job fails unless the booted image reports the type its name implies. To roll one: pick the
+revision from the XML, download it, check the size and SHA-1, and record the SHA-256 in the matrix and this table. If
+Google stops serving a pinned zip, the nightly fails at the download and the pin is rolled.
+
 ## State of signature verification
 
 `verification-metadata.xml` declares the key servers (`keyserver.ubuntu.com`, `keys.openpgp.org`) and trusts
