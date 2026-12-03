@@ -829,8 +829,9 @@ tests; **live checks** are informational.
     seen to read; (h)'s custom-delegate rows.
   - `AndroidFetcherDeviceTest` [emulator] ((g), android.md "The fetcher"): on `AndroidHttpFetcher`, a 401 → `FAILED`
     with `httpStatus` set, a 407 with no proxy configured → `FAILED` with no `httpStatus` (the platform throws), and
-    through an HTTP proxy a 407 to the `CONNECT` → `FAILED` with no `httpStatus` and one from inside the tunnel →
-    `FAILED` with `httpStatus` 407, none succeeding; a certificate lacking the host's SAN → `FAILED`, also under a
+    through an HTTP proxy a 407 to the `CONNECT` → `FAILED` with no `httpStatus` (an origin reachable through the proxy
+    alone, since the platform then tries a direct route) and one from inside the tunnel → `FAILED` with `httpStatus` 407,
+    or with no `httpStatus` when its body is empty, none succeeding; a certificate lacking the host's SAN → `FAILED`, also under a
     permissive `HttpsURLConnection` default hostname verifier; a certificate naming the host only in its CN → `FAILED`
     (no CN fallback); a resumed connection to a host its session's certificate does not name → `FAILED` (the verifier
     is asked on resumption; the session is one a handshake on the default factory cached, and the TLS 1.2 server sees

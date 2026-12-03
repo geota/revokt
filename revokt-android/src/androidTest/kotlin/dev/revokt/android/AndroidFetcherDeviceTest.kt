@@ -178,6 +178,21 @@ class AndroidFetcherDeviceTest {
     }
 
     @Test
+    fun anEmpty407FromInsideTheTunnelIsFailedWithNoStatus() {
+        // android.md "An empty 407 inside the tunnel has no status": AOSP okhttp releases the connection (Connection:
+        // close, empty body) and HttpEngine.followUpRequest throws NullPointerException on its null route.
+        val server =
+            TlsServer(baseLeaf.chain, baseLeaf.keys.private) {
+                head(407, "Proxy-Authenticate: Basic realm=\"revokt\"")
+            }.closed()
+        val proxy = HttpProxy { head(200) }.closed()
+        proxyAll(proxy)
+        firstSync(server.port).assertFailed(null)
+        assertTrue("${proxy.requests}", proxy.requests.first().startsWith("CONNECT 127.0.0.1:${server.port} "))
+        assertTrue("the request went through the tunnel", server.requests.isNotEmpty())
+    }
+
+    @Test
     fun aCertificateLackingTheHostsSanIsFailed() {
         val wrong = DevicePki.leaf(baseCa, dns = listOf("not-this-host.example"))
         val server = TlsServer(wrong.chain, wrong.keys.private).closed()

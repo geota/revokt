@@ -143,6 +143,16 @@ disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator
   answer throws `IOException` (`RealConnection.createTunnel`), `FAILED` with no `httpStatus`, and a 407 from inside the
   tunnel is returned, `FAILED` with `httpStatus` 407. None ever succeeds (`AndroidHttpFetcherTest`;
   `AndroidFetcherDeviceTest`, with and without a proxy).
+- **A refused `CONNECT` falls back to a direct route.** AOSP `external/okhttp`'s `RouteSelector` always appends
+  `Proxy.NO_PROXY` after the `ProxySelector`'s proxies, and `HttpEngine.recover` takes the next route after the
+  `CONNECT`'s `IOException`, so after a 407 to the `CONNECT` the fetch goes to the origin directly, bypassing the proxy.
+  An origin reachable through the proxy alone leaves the sync `FAILED` with no `httpStatus`
+  (`AndroidFetcherDeviceTest.a407ToTheConnectIsFailedWithNoStatus`); one reachable directly answers the fetch itself.
+- **An empty 407 inside the tunnel has no status.** The fetcher's `Connection: close` makes AOSP `external/okhttp`
+  release the connection once a response with an empty body is read, and `HttpEngine.followUpRequest` then reads the
+  proxy of the released route and throws `NullPointerException`, so a 407 with no body from inside the tunnel is
+  `FAILED` with no `httpStatus`, and one with a body `FAILED` with `httpStatus` 407 (`AndroidFetcherDeviceTest`
+  `anEmpty407FromInsideTheTunnelIsFailedWithNoStatus`, `a407FromInsideTheTunnelIsFailedWithStatus407`).
 
 **The logger.** The default logger is `RevoktAndroid.logger()` on an Android runtime (§4's `android.os.Build` probe)
 where `revokt-android` resolves by class name, else `RevoktLoggers.jul()`, so a JVM with `revokt-android` over
