@@ -19,6 +19,9 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     // The second TLS provider of the resumed-session SAN test (#290 review).
     testImplementation(libs.conscrypt.openjdk.uber)
+    // FakeRevokt publishes a revoked set, so a handshake test sees REVOKED without a signed feed (#405). revokt-testing
+    // depends on revokt-jsse's main classes; this edge is test-scope only, so no project cycle.
+    testImplementation(project(":revokt-testing"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

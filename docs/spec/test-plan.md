@@ -498,8 +498,10 @@ tests; **live checks** are informational.
     diagnostics.
   - `RevoktTrustManagerTest` (SunJSSE over a local `SSLServerSocket` and the §9.1 chain generator; it also runs the
     trust-manager invariants and the (h) wiring rows): a revoked chain under `ENFORCE` → `RevoktCertificateException`
-    carrying the `Rejected` verdict, and under `OBSERVE` the handshake succeeds; `isSameTrustConfiguration` → the
-    delegate's public method of that name when it declares one, else `true`.
+    carrying the `Rejected(REVOKED)` verdict, its cause's reason `BasicReason.REVOKED`, and under `OBSERVE` the
+    handshake succeeds (the chain revoked through `FakeRevokt.setRevoked`, testing.md; "a revoked chain throws
+    RevoktCertificateException carrying Rejected under ENFORCE, and OBSERVE passes it"); `isSameTrustConfiguration`
+    → the delegate's public method of that name when it declares one, else `true`.
   - `RevoktStatusTest`: a live `status()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
     and `wouldRejects` under `OBSERVE` only; `unevaluated[NOT_STARTED]` in `CREATED`, `[CLOSED]` after `close()` and
     `[OFF]` under `OFF`, each with `evaluations` unchanged; a `PLATFORM_ONLY` chain counts `noIssuer[PLATFORM_ONLY]`;
