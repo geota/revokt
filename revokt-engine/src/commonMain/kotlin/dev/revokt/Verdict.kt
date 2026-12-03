@@ -88,7 +88,8 @@ public sealed interface Verdict {
             fields().joinToString(prefix = "Accepted(", postfix = ")") { (name, value) -> "$name=$value" }
 
         /** Builds a [Verdict.Accepted] for tests and fakes. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var rules: Set<Rule> = emptySet()
                 private set
             internal var findings: List<Finding> = emptyList()
@@ -192,7 +193,8 @@ public sealed interface Verdict {
             fields().joinToString(prefix = "Rejected(", postfix = ")") { (name, value) -> "$name=$value" }
 
         /** Builds a [Verdict.Rejected] for tests and fakes; [build] checks the invariant the constructor does. */
-        internal class Builder {
+        @RevoktInternalApi
+        public class Builder {
             internal var rules: Set<Rule> = emptySet()
                 private set
             internal var rule: Rule? = null

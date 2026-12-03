@@ -181,34 +181,35 @@ public class RevoktStatus private constructor(
      * Builds a [RevoktStatus] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
      * each map over its key set and copies it.
      */
-    internal class Builder {
-        var evaluations: Long = 0
-        var rejects: Map<Rule, Long> = emptyMap()
-        var wouldRejects: Map<Rule, Long> = emptyMap()
-        var shadowWouldRejects: Map<Rule, Long> = emptyMap()
-        var fired: Map<Rule, Long> = emptyMap()
-        var exempted: Map<Rule, Long> = emptyMap()
-        var noData: Map<Dataset, Long> = emptyMap()
-        var stale: Map<Dataset, Long> = emptyMap()
-        var noIssuer: Map<PathReason, Long> = emptyMap()
-        var parseFailed: Map<PathReason, Long> = emptyMap()
-        var chainSources: Map<ChainSource, Long> = emptyMap()
-        var fallbackUsed: Long = 0
-        var verifierErrors: Long = 0
-        var candidatesDropped: Long = 0
-        var verdictCacheHits: Long = 0
-        var storeFailures: Long = 0
-        var trustManagerCount: Int = 0
-        var droppedEvents: Long = 0
-        var droppedRejectedEvents: Long = 0
-        var listenerFailures: Long = 0
-        var unevaluated: Map<UnevaluatedReason, Long> = emptyMap()
-        var readinessWaits: Long = 0
-        var readinessTimeouts: Long = 0
-        var readinessWaitNanosTotal: Long = 0
-        var pendingAllows: Map<Dataset, Long> = emptyMap()
+    @RevoktInternalApi
+    public class Builder {
+        public var evaluations: Long = 0
+        public var rejects: Map<Rule, Long> = emptyMap()
+        public var wouldRejects: Map<Rule, Long> = emptyMap()
+        public var shadowWouldRejects: Map<Rule, Long> = emptyMap()
+        public var fired: Map<Rule, Long> = emptyMap()
+        public var exempted: Map<Rule, Long> = emptyMap()
+        public var noData: Map<Dataset, Long> = emptyMap()
+        public var stale: Map<Dataset, Long> = emptyMap()
+        public var noIssuer: Map<PathReason, Long> = emptyMap()
+        public var parseFailed: Map<PathReason, Long> = emptyMap()
+        public var chainSources: Map<ChainSource, Long> = emptyMap()
+        public var fallbackUsed: Long = 0
+        public var verifierErrors: Long = 0
+        public var candidatesDropped: Long = 0
+        public var verdictCacheHits: Long = 0
+        public var storeFailures: Long = 0
+        public var trustManagerCount: Int = 0
+        public var droppedEvents: Long = 0
+        public var droppedRejectedEvents: Long = 0
+        public var listenerFailures: Long = 0
+        public var unevaluated: Map<UnevaluatedReason, Long> = emptyMap()
+        public var readinessWaits: Long = 0
+        public var readinessTimeouts: Long = 0
+        public var readinessWaitNanosTotal: Long = 0
+        public var pendingAllows: Map<Dataset, Long> = emptyMap()
 
-        fun build(): RevoktStatus = RevoktStatus(this)
+        public fun build(): RevoktStatus = RevoktStatus(this)
     }
 
     private companion object {

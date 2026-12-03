@@ -6,7 +6,7 @@ package dev.revokt.jsse.fetch
 import com.sun.net.httpserver.HttpExchange
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
-import dev.revokt.RevoktTestingApi
+import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.JdkHttpFetcher
 import org.conscrypt.Conscrypt
 import java.io.ByteArrayOutputStream
@@ -47,7 +47,7 @@ import kotlin.test.assertTrue
  * test plan data-path (g) for the JDK fetcher). The fetcher under test gets a context that trusts the test CA through
  * its internal constructor, except where a test installs it as the platform default.
  */
-@OptIn(RevoktTestingApi::class)
+@OptIn(RevoktInternalApi::class)
 class JdkHttpFetcherTest {
     private val trustManager = TestPki.recordingTrustManager()
     private val fetcher = JdkHttpFetcher { TestPki.clientContext(trustManager).socketFactory }
@@ -56,12 +56,14 @@ class JdkHttpFetcherTest {
         url: String,
         maxBodyBytes: Long = 1 shl 20,
         timeoutMillis: Long = 10_000,
+        header: Pair<String, String>? = null,
     ): FetchRequest =
         FetchRequest
             .Builder()
             .url(url)
             .header("User-Agent", "revokt-test")
             .header("If-None-Match", "\"1700000000000\"")
+            .apply { header?.let { header(it.first, it.second) } }
             .maxBodyBytes(maxBodyBytes)
             .timeoutMillis(timeoutMillis)
             .build()
@@ -89,7 +91,7 @@ class JdkHttpFetcherTest {
     @Test
     fun `the fetcher's Accept-Encoding replaces one the request carries`() {
         LoopbackHttps(handlers = mapOf("/ok" to respond(200, "x".encodeToByteArray()))).use { server ->
-            val req = request(server.url("/ok")).newBuilder().header("accept-encoding", "br").build()
+            val req = request(server.url("/ok"), header = "accept-encoding" to "br")
             fetcher.fetch(req)
             assertEquals(listOf("gzip"), server.seen.single().headers["accept-encoding"])
         }

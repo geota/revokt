@@ -71,15 +71,16 @@ public class TrustManagerStatus private constructor(
         fields().joinToString(prefix = "TrustManagerStatus(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /** Builds a [TrustManagerStatus] for the runtime and tests: every count 0 and every nullable field null until set. */
-    internal class Builder {
-        var anchorCount: Int = 0
-        var anchorSnapshotId: Long? = null
-        var anchorSnapshotAgeMillis: Long? = null
-        var pathCacheHits: Long = 0
-        var verdictCacheHits: Long = 0
-        var anchorRefreshFailures: Long = 0
-        var lastAnchorRefreshFailedAtMillis: Long? = null
+    @RevoktInternalApi
+    public class Builder {
+        public var anchorCount: Int = 0
+        public var anchorSnapshotId: Long? = null
+        public var anchorSnapshotAgeMillis: Long? = null
+        public var pathCacheHits: Long = 0
+        public var verdictCacheHits: Long = 0
+        public var anchorRefreshFailures: Long = 0
+        public var lastAnchorRefreshFailedAtMillis: Long? = null
 
-        fun build(): TrustManagerStatus = TrustManagerStatus(this)
+        public fun build(): TrustManagerStatus = TrustManagerStatus(this)
     }
 }
