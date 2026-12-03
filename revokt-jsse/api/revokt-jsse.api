@@ -131,6 +131,10 @@ public final class dev/revokt/jsse/Revokt$Limits {
 	public final synthetic fun setMaxX5uBytes (J)V
 }
 
+public abstract interface class dev/revokt/jsse/Revokt$Provider {
+	public abstract fun revokt ()Ldev/revokt/jsse/Revokt;
+}
+
 public final class dev/revokt/jsse/Revokt$Sources {
 	public final synthetic fun remoteSettings (Ldev/revokt/MozillaRemoteSettings;)V
 	public final synthetic fun seed (Ldev/revokt/SeedSource;)V
