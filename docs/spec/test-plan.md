@@ -786,15 +786,24 @@ tests; **live checks** are informational.
     instance, syncs, a later failure being a `WARN` again; `observeLifecycle` on the main thread registers at once, and the
     process's `onStart` reaches the provider; off the main thread its registration is posted to the main looper; without
     AndroidX Lifecycle on the classpath nothing is registered and nothing throws (`RevoktLifecycleAbsentTest`, under
-    `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); `RevoktWork.uninstall` removes the observer `install`
-    registered.
+    `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); a removal posted off the main thread runs behind the
+    registration before it.
   - `RevoktSyncWorkerTest` [Robolectric; `WorkManagerTestInitHelper`] (§3 `revokt-android-work`): `INSTALLED`,
     `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry; the gate's skip: a worker run within `POLL_INTERVAL` − 1 h of
     a successful sync → `syncIfDue()` completes with `null`, `Result.success()`, nothing fetched or written; one unique
     work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider → failure and the
     work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry, except
     `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the work
-    and removes the provider; on an instance running on the in-memory fallback the worker's sync installs in memory.
+    and removes the provider; on an instance running on the in-memory fallback the worker's sync installs in memory;
+    the request is periodic at 6 h with a 1 h flex, `CONNECTED`, exponential from 30 s, and carries its name under
+    `dev.revokt.sync.name`; WorkManager creates the worker by its class name from the enqueued request and its run syncs;
+    a missing provider and a `CLOSED` instance are logged at `ERROR`; `install` registers one lifecycle observer per name,
+    a second `install` under it replacing it, and `uninstall` removes the observer `install` registered; on `onStopped`
+    or an interrupt the worker returns while its sync is held, and that sync then completes on the loader; the
+    missing-provider check finds a provider an `install` registered before it and cancels nothing; a `start()` waiting
+    on the app's whose decode meets another channel's seed → failure and the work cancelled; a `close()` while the run
+    waits on its sync, and a run during a `close()` that has not yet published `CLOSED` (`syncIfDue()` throws) → failure
+    and the work cancelled.
   - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
     with and without a `<domain-config>`; the CT-gap path; a host whose `<domain-config>` declares its own
     `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (at most one

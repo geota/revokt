@@ -1,0 +1,16 @@
+public final class dev/revokt/android/work/RevoktSyncWorker : androidx/work/Worker {
+	public fun <init> (Landroid/content/Context;Landroidx/work/WorkerParameters;)V
+	public fun doWork ()Landroidx/work/ListenableWorker$Result;
+	public fun onStopped ()V
+}
+
+public final class dev/revokt/android/work/RevoktWork {
+	public static final field INSTANCE Ldev/revokt/android/work/RevoktWork;
+	public static final fun install (Landroid/content/Context;Ldev/revokt/jsse/Revokt$Provider;)V
+	public static final fun install (Landroid/content/Context;Ldev/revokt/jsse/Revokt$Provider;Ljava/lang/String;)V
+	public static synthetic fun install$default (Landroid/content/Context;Ldev/revokt/jsse/Revokt$Provider;Ljava/lang/String;ILjava/lang/Object;)V
+	public static final fun uninstall (Landroid/content/Context;)V
+	public static final fun uninstall (Landroid/content/Context;Ljava/lang/String;)V
+	public static synthetic fun uninstall$default (Landroid/content/Context;Ljava/lang/String;ILjava/lang/Object;)V
+}
+
