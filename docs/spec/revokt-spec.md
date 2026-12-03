@@ -903,12 +903,14 @@ in flight throws instead of waiting for itself"); it blocks): take the factory l
 `CLOSED` under the lock throws; a `start()` already past its flip whose loader join observes `CLOSED`
 returns normally) and release it before anything else → stop scheduling (a sync that ends after the flip schedules
 nothing, and a timer the loader's shutdown refuses drops the task: `RevoktPollTest` "a sync scheduled before close never
-runs") → complete the internal
-`dataReady` future and the public `readyFuture()` (the public one exceptionally) → cancel the
+runs") → cancel the
 loader and await an in-flight install (a sync waiting on a fetch ends `FAILED` at the interrupt and installs nothing; a
 cancelled install never flips the pointer, closes an un-activated `PreparedGeneration` and deletes its own directory
 before returning), then the loader thread's exit, so no loader thread outlives `close()` (`RevoktPollTest` "close
-cancels a sync in flight, and nothing runs after it returns") → drain in-flight handshakes (a handshake thread
+cancels a sync in flight, and nothing runs after it returns") → clear `pending`, so a step-0 waiter woken
+next under `ENFORCE` with no data is rejected `NO_DATA` (`ReadinessTest` "close before the start task ran wakes a
+step-0 waiter under ENFORCE to NO_DATA") → complete the internal `dataReady` future and the public `readyFuture()` (the
+public one exceptionally) → drain in-flight handshakes (a handshake thread
 increments the in-flight counter **before** it reads the lifecycle state and decrements after, so the drain cannot
 miss a thread that has passed the check; `RevoktLifecycleTest` "a handshake parked before its lifecycle read is in
 flight, so a racing close waits for it"). The counter has two slots: a handshake counts itself in the current one, and
@@ -917,7 +919,7 @@ the flip, which read `CLOSED`, never hold `close()` (`RevoktLifecycleTest` "clos
 after the flip are still in flight") → release the store lock → deregister the identity (both after the loader's
 exit and before `engine.close()`, `RevoktStoreTest`; if stopping the loader throws, the lock stays held, since the loader
 may still write, and a later instance in the process on that store throws for the life of the process) → clear the generation
-reference (the loader is stopped, so this is the only post-loader write) → `engine.close()` (always; `Revokt`
+reference → `engine.close()` (always; `Revokt`
 owns the engine; a throw from it is rethrown once every other step has run, so an engine that did not close is never hidden, and a later `close()` is a no-op). **After `close()`, and in `CREATED`, every trust manager, existing ones included,
 runs step 1 only**, as `OFF`, with no events and frozen counters other than `unevaluated`; `trustManager(d)` in `CLOSED`
 returns such an instance. Clients that outlive `close()` therefore keep working on the platform verdict alone.
