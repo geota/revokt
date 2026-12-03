@@ -58,7 +58,7 @@ class OkHttpFetcherBuildTest {
     }
 
     @Test
-    fun `fetcher (g) a base client whose trust manager is revokt's fails build()`() {
+    fun `data-path (g) an OkHttp base client whose trust manager is revokt's fails build()`() {
         val revokt = Revokt.builder().seed(SeedSource.none()).build()
         try {
             val delegate = TestPki.recordingTrustManager()
