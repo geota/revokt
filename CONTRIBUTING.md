@@ -13,8 +13,9 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
 
 1. **The spec** is normative, in these files: `docs/spec/revokt-spec.md`, the core (the behaviour of the current
    milestone and what the next one builds on); `docs/spec/test-plan.md` (§9: the CI tiers, the fixture rows,
-   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and six
-   companions the core points to, each a self-contained block of one section: `docs/spec/name-constraints.md`
+   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and seven
+   companions the core points to, each a self-contained block of one section: `docs/spec/testing.md` (§3's
+   `FakeRevokt` and output-type factories), `docs/spec/name-constraints.md`
    (§5.1's nameConstraints rule), `docs/spec/trust-managers.md` (§5.1's trust managers per delegate and their caches),
    `docs/spec/android.md` (§5.2's Android binding), `docs/spec/ktor.md` (§5.4's Ktor adapters),
    `docs/spec/seed-archive.md` (§6.5's seed archive and writer) and
@@ -31,7 +32,7 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    with signature lines thousands of characters long, so a line count measures wrapping more than content; words
    rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
    left the core at about 37,300 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
-   pass brings the core back under it. Every other rule of this paragraph binds the six
+   pass brings the core back under it. Every other rule of this paragraph binds the seven
    companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
    no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
    them out, and they are no loophole: text moves to one only as a self-contained normative block that a core
@@ -189,7 +190,7 @@ the android-library convention syncs to the directory Robolectric reads); runner
   baseline file, ever** (a detekt upgrade that adds rules is fixed in the upgrade PR or the new rule is
   configured off with a `kind/chore` follow-up issue; `size/XL` is acceptable for that PR).
 - `explicitApi()` on every published module. `internal` by default; opt-in markers `@RevoktInternalApi`
-  (error level) and `@RevoktTestingApi` (warning level) exactly as §3.1 and §4, both with `BINARY`
+  (error level) and `@RevoktTestingApi` (warning level) exactly as §3.1 and `testing.md`, both with `BINARY`
   retention (the API-dump tool filters on them).
 - **Every custom rule's message is a remediation instruction** (OpenAI's practice: "the error message tells
   the agent how to fix it"): `Public constructor on final class dev.revokt.Foo: give it a private constructor
