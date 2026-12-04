@@ -225,6 +225,50 @@ val deviceTestPki =
         resDir.set(layout.buildDirectory.dir("generated/deviceTestPki/res"))
     }
 
+// CertificateFactoryReplayTest (#386, test-plan.md §9 [emulator], §9.2): the test APK carries revokt-engine's replay
+// bundle as its `replay/` assets: the committed corpus (generated there, gzipped), the matrix's emulator images and
+// their committed recordings. The configuration holds one project dependency and no module, so it is not locked.
+val deviceReplay =
+    configurations.register("deviceReplay") {
+        description = "revokt-engine's device replay bundle, for the test APK's assets (#386)."
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        resolutionStrategy.deactivateDependencyLocking()
+    }
+
+dependencies {
+    add("deviceReplay", project(mapOf("path" to ":revokt-engine", "configuration" to "deviceReplayBundle")))
+}
+
+/** Copies the replay bundle under `replay/` of a generated assets directory. */
+abstract class DeviceReplayAssets : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val bundle: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        files.sync {
+            from(bundle)
+            into(assetsDir.dir("replay"))
+        }
+    }
+}
+
+val deviceReplayAssets =
+    tasks.register<DeviceReplayAssets>("deviceReplayAssets") {
+        description = "Puts revokt-engine's device replay bundle into the test APK's assets (#386)."
+        bundle.from(deviceReplay)
+        assetsDir.set(layout.buildDirectory.dir("generated/deviceReplay/assets"))
+    }
+
 androidComponents {
     onVariants { variant ->
         variant.deviceTests.values.forEach {
@@ -232,6 +276,10 @@ androidComponents {
                 deviceTestPki,
                 DeviceTestPki::resDir,
             )
+            it.sources.assets?.addGeneratedSourceDirectory(deviceReplayAssets, DeviceReplayAssets::assetsDir)
+            // The §9.2 platform view revokt-engine's JVM replay compiles too (JavaFields, PlatformObservation), so an
+            // image records what the JVM oracles compare.
+            it.sources.kotlin?.addStaticSourceDirectory("../revokt-engine/src/platformView/kotlin")
         }
     }
 }
