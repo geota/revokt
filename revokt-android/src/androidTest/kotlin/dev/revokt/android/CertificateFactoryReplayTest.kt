@@ -16,7 +16,6 @@ import dev.revokt.engine.parse.oracle.PlatformRecording
 import dev.revokt.engine.store.DirectoryStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -40,7 +39,9 @@ import java.util.zip.GZIPOutputStream
  *   `AndroidImageReplayTest` replays D1, D2, D3 and D6 over it, and `RecordsTest` records the classes that hold on the
  *   image (D1-dom, the re-encoding allow-list, the `CONSCRYPT_*` divergences) in the corpus records under the image's
  *   revision. A difference fails until the recording is regenerated (docs/dev/corpus.md, "The instrumented tier"): the
- *   test logs the view it computed under [RECORDING_TAG];
+ *   test logs the view it computed under [RECORDING_TAG]. There is no recording mode: no argument, property or file
+ *   changes what the test does, it never writes a recording, it compares every field of the recording but its comments,
+ *   and a device that is not an image of the matrix fails rather than skips;
  * - the issuer store read back from the device (`AndroidCAStore`'s system certificates, through the platform
  *   `X509Certificate.getEncoded()`), which replaces the AOSP-source copy as the issuer corpus of this tier: D1 and D2 at
  *   zero tolerance (every certificate parses, its `Cert.tbs` is the platform's `getTBSCertificate()` and its normalised
@@ -66,17 +67,15 @@ class CertificateFactoryReplayTest {
             }}",
             crashed.isEmpty(),
         )
+        // No skip and no recording mode: the device must be an image of the matrix, and the committed recording of its
+        // key is compared whole. A device the matrix does not name fails here rather than passing unchecked.
         val image = image()
-        assumeTrue("API ${Build.VERSION.SDK_INT} ${Build.TYPE} is not an image of the matrix", image != null)
+        assertTrue(
+            "API ${Build.VERSION.SDK_INT} ${Build.TYPE} is not an image of the matrix (replay/images.tsv)",
+            image != null,
+        )
         val (key, version) = checkNotNull(image)
         val committed = assets("replay/recordings/$key.tsv")?.let { PlatformRecording.decode(String(it)) }
-        if (committed != null) {
-            // A local emulator at the matrix's API level but another build: not the pinned image, nothing to compare.
-            assumeTrue(
-                "fingerprint ${Build.FINGERPRINT}, not the recorded ${committed.fingerprint}",
-                committed.fingerprint == Build.FINGERPRINT,
-            )
-        }
         val differences = differences(committed, computed, version)
         if (differences.isNotEmpty()) logRecording(key, computed)
         assertTrue(
@@ -254,10 +253,14 @@ class CertificateFactoryReplayTest {
         ): List<String> {
             if (committed == null) return listOf("no recording for this image")
             val out = ArrayList<String>()
+            // Every field of the recording counts: the image's revision, what the device reports beside it, each
+            // observation and the issuer store. Only the comment lines are not compared.
             if (committed.version != version) out += "@version ${committed.version}, the matrix's $version"
-            if (committed.provider !=
-                computed.provider
-            ) {
+            if (committed.fingerprint != computed.fingerprint) {
+                out += "@fingerprint ${committed.fingerprint}, here ${computed.fingerprint}"
+            }
+            if (committed.apex != computed.apex) out += "@apex ${committed.apex}, here ${computed.apex}"
+            if (committed.provider != computed.provider) {
                 out += "@provider ${committed.provider}, here ${computed.provider}"
             }
             val before = committed.observations.associate { it.name to it.encode() }

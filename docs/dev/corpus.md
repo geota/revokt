@@ -138,8 +138,10 @@ this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB
 
 - On the device, revokt-android's `CertificateFactoryReplayTest` computes the image's recording with the code the JVM
   replay uses (`src/platformView`, compiled by both) and fails until the committed one is equal: a new corpus input, a
-  Conscrypt APEX that changes an outcome, or a new image revision. It also holds the issuer store's read-back to D1 and
-  D2 at zero tolerance on the device.
+  Conscrypt APEX that changes an outcome, or a new image revision. It has no recording mode: nothing switches it from
+  comparing to writing, every field but the comments is compared (version, fingerprint, APEX, provider, observations,
+  issuer store), a missing recording or a device outside the matrix fails, and a recording reaches the repository only
+  by a commit. It also holds the issuer store's read-back to D1 and D2 at zero tolerance on the device.
 - On the JVM, `AndroidImageReplayTest` runs every `PlatformReplayTest` check over each recording as oracle 2 at the image's
   version (`RecordedOracle`), and requires a recording for every matrix image; `RecordsTest` records the classes that hold
   on an image under its version, so the records writer must run after a recording changes. Its self-test records the uber
