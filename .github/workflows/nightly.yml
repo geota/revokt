@@ -377,7 +377,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # Restores ci-extras's entry, the newest one main saved for that job (#473). This job saves none (D13), so without
+      # the override its job-id restore keys never match and setup-gradle falls back to the newest Linux entry of any
+      # job, usually a `check` leg, which has no Android module: the test classpaths then came from Maven Central and
+      # failed on its 429s. ci-extras's `check -Prevokt.ci` lints the androidTest components
+      # (generateDebugAndroidTestLintModel), which resolves every androidTest dependency. The variable is setup-gradle's
+      # job-id override, the one its own integration tests use.
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        env:
+          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: ci-extras
         with:
           cache-read-only: true   # D13: nothing is saved from these jobs, on main either
           cache-cleanup: never   # as in ci.yml's check (#275)
