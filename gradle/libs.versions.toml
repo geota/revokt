@@ -9,6 +9,10 @@ kotlin = "2.4.21"
 # AGP 9 (DECISIONS.md, 2026-11-30, #378): no AGP 8.x applies on Gradle 9.6 or later, which removed an internal API it
 # uses. Built-in Kotlin; newer than the AGP 9.3 that Kotlin 2.4 states support for, verified on this build.
 agp = "9.5.3"
+# The Android consumers' floor (spec §3, Appendix A; DECISIONS D15, B89): the first AGP that builds every Android artifact,
+# measured by consumers/android-consumer, which builds with exactly this AGP on its own Gradle 8.x wrapper. A floor, not
+# a dependency to keep current: renovate.json leaves it alone.
+agp-floor = "8.10.0"
 # The Android modules (revokt-android, revokt-android-work; #378): compiled against this platform, minSdk 28 (spec §3).
 android-compileSdk = "36"
 detekt = "1.23.8"
@@ -111,3 +115,5 @@ bcv = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref
 kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 animalsniffer = { id = "ru.vyarus.animalsniffer", version.ref = "animalsniffer" }
 cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx" }
+# consumers/android-consumer only (#388), an independent build; the root build never applies it.
+android-application-floor = { id = "com.android.application", version.ref = "agp-floor" }

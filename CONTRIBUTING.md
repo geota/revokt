@@ -173,7 +173,7 @@ newer than the AGP 9.3 that Kotlin 2.4 states support for, verified on this buil
 Android modules, which settings include only under `-Prevokt.ci`; JDKs from `actions/setup-java`, never
 auto-provisioned (`org.gradle.java.installations.auto-download=false`, no foojay resolver); `jvmToolchain(21)`
 to build, `-Xjdk-release=17` and `jvmTarget = 17` on every jvm module (spec revision 38; Android consumers dex it with
-the AGP 8.5.2+ that Kotlin 2.4 already requires), `jvmToolchain(22)` only inside
+AGP 8.10.0+, the floor `consumers/android-consumer` measures), `jvmToolchain(22)` only inside
 `revokt-engine-upki`; `org.gradle.configuration-cache=true`, `org.gradle.caching=true` (local cache only;
 no remote cache, section 7); `gradle/actions/setup-gradle`
 with `cache-read-only` on every branch but `main`; Kotlin/Native's compiler distribution (downloaded by KGP
