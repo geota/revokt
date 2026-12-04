@@ -2,7 +2,8 @@
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- MinifiedConsumerTest's app (#389): loopback sockets need INTERNET; the network security config trusts the build's
-     test CA; ProbeActivity is the activity whose start moves the process to STARTED (the lifecycle observer's onStart). -->
+     test CA; ProbeActivity is the activity whose start moves the process to STARTED (the lifecycle observer's
+     onStart). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />

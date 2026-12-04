@@ -448,6 +448,34 @@ jobs:
           skip=()
           if [ "$IMAGE" != "$MINIFIED_IMAGE" ]; then skip=(-x :android-minified:connectedReleaseAndroidTest); fi
           ./gradlew -Prevokt.ci connectedCheck "${skip[@]}" --no-daemon
+      # AGP 9.5.3 reports an instrumentation run whose process crashed before any test (a `testRunFailed` case, exit
+      # code 0) as a passing task (#389). Every module's results must hold tests and no crashed run, and on MINIFIED_IMAGE
+      # android-minified's results must be there.
+      - name: every instrumented run completed and ran tests
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          results=(**/build/outputs/androidTest-results/connected/**/TEST-*.xml)
+          if [ "${#results[@]}" -eq 0 ]; then echo "::error::no instrumented test results"; exit 1; fi
+          failed=0
+          echo "#### instrumented results ($IMAGE)" >> "$GITHUB_STEP_SUMMARY"
+          for f in "${results[@]}"; do
+            tests=$(sed -n 's/.*<testsuites tests="\([0-9]*\)".*/\1/p' "$f")
+            echo "- ${f%%/build/*}: ${tests:-0} tests" >> "$GITHUB_STEP_SUMMARY"
+            if grep -q 'name="testRunFailed"' "$f"; then
+              echo "::error::$f: the instrumentation run did not complete: $(grep -o '<failure>[^<]*' "$f" | head -n 1)"
+              failed=1
+            elif [ "${tests:-0}" -eq 0 ]; then
+              echo "::error::$f: no test ran"
+              failed=1
+            fi
+          done
+          minified=(consumers/android-minified/build/outputs/androidTest-results/connected/**/TEST-*.xml)
+          if [ "$IMAGE" = "$MINIFIED_IMAGE" ] && [ "${#minified[@]}" -eq 0 ]; then
+            echo "::error::MinifiedConsumerTest left no results on $IMAGE"
+            failed=1
+          fi
+          exit "$failed"
       - name: the device suite's records (the 5-arg probe, the PKIX builder, the trust-store change)
         if: success() || failure()
         run: |

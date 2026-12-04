@@ -96,8 +96,8 @@ public class MinifiedConsumerTest {
 
     /**
      * Spec §3 "an obfuscated worker fails silently": the periodic work `RevoktWork.install` enqueued carries the
-     * worker's original name, which WorkManager persists, and WorkManager instantiates the worker from that name: a run
-     * ends as a retry or a success after one attempt, never `FAILED` with none.
+     * worker's original name, which WorkManager persists, and WorkManager instantiates the worker from that name: with
+     * no fetching source the run's gated sync is skipped, a success after one attempt.
      */
     @Test
     public void workManagerInstantiatesTheSyncWorkerByItsOriginalName() throws Exception {
@@ -105,9 +105,7 @@ public class MinifiedConsumerTest {
         List<String> tags = MinifiedProbe.periodicWorkTags();
         assertTrue("the periodic work is not tagged " + worker + ": " + tags, tags.contains(worker));
         String run = MinifiedProbe.runWorker(worker);
-        assertTrue(
-                "WorkManager did not run " + worker + " (state, attempts): " + run,
-                run.equals("ENQUEUED 1") || run.equals("SUCCEEDED 1"));
+        assertEquals("WorkManager's run of " + worker + " (state, attempts)", "SUCCEEDED 1", run);
     }
 
     /**

@@ -172,9 +172,9 @@ public final class MinifiedProbe {
     /**
      * Enqueues one run of the worker named {@code className} for the app's provider, as the periodic work runs it, so
      * WorkManager persists that name and instantiates the worker from it; returns the work's state and run attempt
-     * count once a run has ended, or as they stand after the wait. A worker WorkManager cannot instantiate is `FAILED`
-     * with no attempt; a run the sync could not complete (nothing is reachable) is a retry, `ENQUEUED` after one
-     * attempt.
+     * count once a run has ended, or as they stand after the wait. The app has no fetching source, so a run the
+     * worker completes is `SUCCEEDED` after one attempt (the gated sync is `SKIPPED`); a worker WorkManager cannot
+     * create, or one that fails, is `FAILED`.
      */
     public static String runWorker(String className) throws Exception {
         Class<? extends ListenableWorker> worker =

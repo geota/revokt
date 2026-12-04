@@ -857,18 +857,18 @@ tests; **live checks** are informational.
     normalised Java fields are the platform's), its SHA-256 set in the recording. The default file system lists the
     `unix` attribute view, and `JvmStorage`'s owner check reads the process uid there.
   - `MinifiedConsumerTest` [emulator, one image (the newest API's Play image), nightly and `run/android`; the
-    R8-minified release build of `consumers/android-minified`, an app with AndroidX Lifecycle whose own rules keep only
-    its test entry point] (§3, §5.2 "Consumer R8 rules"): each kept member (`AndroidPlatformTrust`,
+    R8-minified release build of `consumers/android-minified`, an app with AndroidX Lifecycle whose own rules keep
+    nothing of revokt's] (§3, §5.2 "Consumer R8 rules"): each kept member (`AndroidPlatformTrust`,
     `RevoktTrustManager`'s two extension methods, `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor,
     `RevoktAndroid.logger()`, `AndroidHttpFetcher()`, `OkHttpFetcher(OkHttpClient)` and `OkHttpClient()`, the lifecycle
     observer's `onStart`) resolves by reflection under its original name, which the test hands the app as a string R8
-    never sees; one handshake to a loopback server under a build-time test CA, through the app's instance on the
-    Android defaults, is `Accepted` on a `FOUND` path from the `PLATFORM` chain, and `X509TrustManagerExtensions` over
-    revokt's trust manager returns that chain; WorkManager runs `RevoktSyncWorker` from its original name (§3 "an
-    obfuscated worker fails silently"), which tags `RevoktWork.install`'s periodic work, and a one-time run of it ends
-    after one attempt as a retry or a success, never `FAILED`; and the process's `onStart` (an activity starting)
-    reaches the provider on the observer's thread, so `observeLifecycle`'s `Class.forName` guard found
-    `ProcessLifecycleOwner` under the name R8 gave it (#385).
+    never sees; one handshake to a loopback server under a build-time test CA, through the app's instance on the Android
+    defaults with no CRLite source and no required dataset, is `Accepted` on a `FOUND` path from the `PLATFORM` chain,
+    and `X509TrustManagerExtensions` over revokt's trust manager returns that chain; WorkManager runs `RevoktSyncWorker`
+    from its original name (§3 "an obfuscated worker fails silently"), which tags `RevoktWork.install`'s periodic work,
+    and a one-time run of it ends after one attempt as a success (no fetching source, so the gated sync is skipped); and
+    the process's `onStart` (an activity starting) reaches the provider on the observer's thread, so
+    `observeLifecycle`'s `Class.forName` guard found `ProcessLifecycleOwner` under the name R8 gave it (#385).
   - `consumers/android-consumer` [its own build, AGP 8.10.0, minSdk 28, compileSdk 37] (§3, §11): an app depending on
     every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
     `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of

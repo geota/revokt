@@ -62,7 +62,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            // The fixture's own rules keep only MinifiedProbe, the test's entry point (proguard-rules.pro).
+            // The app's own rules keep MinifiedProbe, the test's entry point, and the classes androidx.test's runner
+            // takes from the app; nothing of revokt's (proguard-rules.pro).
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             testProguardFiles("test-proguard-rules.pro")
             // Installable on the emulator: the debug key signs the release APK and its test APK alike.
