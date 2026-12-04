@@ -68,6 +68,9 @@ class AndroidImageReplayTest {
                 r.fingerprint.isNotBlank() && r.apex.isNotBlank(),
                 "Android $key: no fingerprint or APEX version",
             )
+            // The committed file is exactly what the device's encoder writes, but its comment lines.
+            val text = AndroidImages.recordingTexts.getValue(key)
+            assertEquals(text.lines().filterNot { it.startsWith("#") }.joinToString("\n"), r.encode(), "Android $key")
         }
     }
 
@@ -138,6 +141,38 @@ class AndroidImageReplayTest {
         )
         assertEquals(live.julianTimes.filterKeys { it in names }, replayed.julianTimes, "CONSCRYPT_TIME_JULIAN")
         assertTrue(replayed.accepted.size > D2_FLOOR, "only ${replayed.accepted.size} accepted")
+    }
+
+    /** A recording cut or edited anywhere fails to decode, so a truncated rebuild from logcat cannot pass `check`. */
+    @Test
+    fun `a recording cut, padded or with an unknown or repeated field fails to decode`() {
+        val sha = "ab".repeat(32)
+        val good =
+            PlatformRecording(
+                "v",
+                "f",
+                "a",
+                "p",
+                listOf(PlatformObservation("x", sha, PlatformObservation.Outcome.REJECT)),
+                listOf(sha, "cd".repeat(32)),
+            ).encode()
+        assertEquals(good, PlatformRecording.decode(good).encode(), "the recording round-trips")
+        val lines = good.trimEnd('\n').lines()
+        val broken =
+            mapOf(
+                "no E line" to lines.dropLast(1),
+                "the last store line lost" to lines.dropLast(2) + lines.last(),
+                "the last store line cut" to lines.dropLast(2) + lines[lines.size - 2].dropLast(3) + lines.last(),
+                "a store value that is not a SHA-256" to lines.dropLast(2) + "S\tnot-a-sha" + lines.last(),
+                "a line after the E line" to lines + "S\t$sha",
+                "an unknown field" to listOf("@colour\tblue") + lines,
+                "a repeated field" to listOf("@apex\tb") + lines,
+                "a missing field" to lines.filterNot { it.startsWith("@provider") },
+            )
+        for ((what, text) in broken) {
+            val thrown = runCatching { PlatformRecording.decode(text.joinToString("\n")) }.exceptionOrNull()
+            assertTrue(thrown is IllegalStateException || thrown is IllegalArgumentException, "$what: $thrown")
+        }
     }
 
     /** A platform view as text, every field. */

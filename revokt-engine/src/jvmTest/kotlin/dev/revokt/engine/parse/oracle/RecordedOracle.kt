@@ -124,14 +124,19 @@ internal object AndroidImages {
             .map { Image(it.substringBefore('='), it.substringAfter('=')) }
     }
 
-    /** The committed recordings by image key. */
-    val recordings: Map<String, PlatformRecording> by lazy {
+    /** The committed recordings' text by image key. */
+    val recordingTexts: Map<String, String> by lazy {
         val dir = AndroidImages::class.java.getResource(DIR)?.let { File(it.toURI()) }
         dir
             ?.listFiles { f -> f.name.endsWith(".tsv") }
             .orEmpty()
             .sortedBy { it.name }
-            .associate { it.name.removeSuffix(".tsv") to PlatformRecording.decode(it.readText()) }
+            .associate { it.name.removeSuffix(".tsv") to it.readText() }
+    }
+
+    /** The committed recordings by image key. */
+    val recordings: Map<String, PlatformRecording> by lazy {
+        recordingTexts.mapValues { PlatformRecording.decode(it.value) }
     }
 
     /** The committed corpus, which the device replays: the large corpus is not in the test APK. */

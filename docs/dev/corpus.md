@@ -155,16 +155,20 @@ this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB
 - **Regenerating a recording**: label a PR `run/android`. Where a recording is stale the device test fails and logs the
   one it computed, gzipped and in base64, under the logcat tag `revokt-replay`: a line `<key> sha256 <hex> chunks <n>`,
   then `<key> <i>/<n> <chunk>` per chunk; the failed job uploads its logcat as the `android-<key>` artifact
-  (`android-logs/logcat.txt`). Rebuild the file, check that all `<n>` chunks are there and that the gzipped bytes hash to
-  `<hex>`, then re-record the goldens a new read needs (`native/revokt-oracle/record-goldens.sh`, then
+  (`android-logs/logcat.txt`). Rebuild the file with the script below, which stops unless all `<n>` chunks are there
+  and the gzipped bytes hash to `<hex>`. A file cut anyway fails `check`: a recording ends in an `E` line counting its
+  `I` and `S` lines. Then re-record the goldens a new read needs (`native/revokt-oracle/record-goldens.sh`, then
   `native/producer-oracle/record-goldens.sh`, which also runs the records writer):
 
   ```sh
-  key=34
-  grep " revokt-replay: $key [0-9]*/" logcat.txt | sed 's/.* revokt-replay: //' | sort -n -t ' ' -k2 | cut -d ' ' -f3 \
-    | tr -d '\n' | base64 -d > "$key.tsv.gz"
-  shasum -a 256 "$key.tsv.gz"   # must be the hex of the sha256 line
-  gunzip -c "$key.tsv.gz" > revokt-engine/src/jvmTest/resources/dev/revokt/engine/parse/oracle/android/$key.tsv
+  set -euo pipefail
+  key=34 log=logcat.txt out=revokt-engine/src/jvmTest/resources/dev/revokt/engine/parse/oracle/android
+  read -r want n <<< "$(grep " revokt-replay: $key sha256 " "$log" | tail -1 | sed 's/.* sha256 \([0-9a-f]*\) chunks \([0-9]*\)$/\1 \2/')"
+  grep " revokt-replay: $key [0-9]*/$n " "$log" | sed 's/.* revokt-replay: //' | sort -u -n -t ' ' -k2 > chunks.txt
+  [ "$(wc -l < chunks.txt | tr -d ' ')" = "$n" ] || { echo "chunks missing: $(wc -l < chunks.txt) of $n" >&2; exit 1; }
+  cut -d ' ' -f3 chunks.txt | tr -d '\n' | base64 -d > "$key.tsv.gz"
+  [ "$(shasum -a 256 "$key.tsv.gz" | cut -d ' ' -f1)" = "$want" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
+  gunzip -c "$key.tsv.gz" > "$out/$key.tsv.new" && mv "$out/$key.tsv.new" "$out/$key.tsv"
   ```
 
 ## Clubcard corpus (`corpus/clubcard/`)

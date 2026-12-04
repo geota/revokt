@@ -220,7 +220,10 @@ internal class PlatformRecording(
     val observations: List<PlatformObservation>,
     val issuerStore: List<String>,
 ) {
-    /** The recording as committed: comment [header] lines, then `@` fields, `I` observations and `S` store lines. */
+    /**
+     * The recording as committed: comment [header] lines, then `@` fields, `I` observations, `S` store lines and an `E`
+     * line with the counts of both, so that a recording cut anywhere fails to decode.
+     */
     fun encode(header: List<String> = emptyList()): String =
         buildString {
             for (h in header) append("# ").append(h).append('\n')
@@ -230,30 +233,58 @@ internal class PlatformRecording(
             append("@provider\t").append(provider).append('\n')
             for (o in observations) append(o.encode()).append('\n')
             for (s in issuerStore) append(STORE).append('\t').append(s).append('\n')
+            append(END)
+                .append('\t')
+                .append(observations.size)
+                .append('\t')
+                .append(issuerStore.size)
+                .append('\n')
         }
 
     companion object {
         /** The record type of an issuer-store line. */
         const val STORE = "S"
 
-        /** The recording [text] encodes; an unknown line or a missing `@` field fails. */
+        /** The record type of the last line: `E <observations> <store lines>`. */
+        const val END = "E"
+
+        /** The `@` fields a recording has, each exactly once. */
+        private val FIELDS = listOf("version", "fingerprint", "apex", "provider")
+
+        /** A store line's value: a SHA-256 in lower-case hex. */
+        private val SHA256 = Regex("[0-9a-f]{64}")
+
+        /**
+         * The recording [text] encodes. An unknown line, an unknown, repeated or missing `@` field, a store value that is
+         * not a SHA-256, or a missing, miscounted or non-final `E` line fails.
+         */
         fun decode(text: String): PlatformRecording {
             val fields = HashMap<String, String>()
             val observations = ArrayList<PlatformObservation>()
             val store = ArrayList<String>()
+            var end: String? = null
             for (line in text.lineSequence().filterNot { it.isBlank() || it.startsWith("#") }) {
+                check(end == null) { "a line after the E line: $line" }
+                val type = line.substringBefore('\t')
                 when {
                     line.startsWith("@") -> {
-                        fields[line.substring(1).substringBefore('\t')] = line.substringAfter('\t')
+                        val name = type.substring(1)
+                        require(name in FIELDS) { "an unknown recording field @$name" }
+                        require(fields.put(name, line.substringAfter('\t')) == null) { "@$name twice" }
                     }
 
-                    line.startsWith(PlatformObservation.INPUT + "\t") -> {
-                        observations +=
-                            PlatformObservation.decode(line)
+                    type == PlatformObservation.INPUT -> {
+                        observations += PlatformObservation.decode(line)
                     }
 
-                    line.startsWith(STORE + "\t") -> {
-                        store += line.substringAfter('\t')
+                    type == STORE -> {
+                        val value = line.substringAfter('\t')
+                        require(SHA256.matches(value)) { "a store line that is not a SHA-256: $line" }
+                        store += value
+                    }
+
+                    type == END -> {
+                        end = line
                     }
 
                     else -> {
@@ -261,6 +292,8 @@ internal class PlatformRecording(
                     }
                 }
             }
+            val counts = "$END\t${observations.size}\t${store.size}"
+            check(end == counts) { "the recording ends with ${end ?: "no E line"}, not $counts: it is cut or edited" }
 
             fun field(name: String) = checkNotNull(fields[name]) { "a recording without @$name" }
             return PlatformRecording(

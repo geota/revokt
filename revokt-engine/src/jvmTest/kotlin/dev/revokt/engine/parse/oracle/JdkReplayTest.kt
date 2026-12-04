@@ -5,9 +5,11 @@ package dev.revokt.engine.parse.oracle
 
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
+import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.TestDer.ascii
 import dev.revokt.engine.parse.TestDer.bytes
 import dev.revokt.engine.parse.TestDer.oid
+import dev.revokt.engine.parse.TestDer.oidContent
 import dev.revokt.engine.parse.TestDer.seq
 import dev.revokt.engine.parse.TestDer.tlv
 import dev.revokt.engine.parse.producer.ProducerCorpus
@@ -78,6 +80,42 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
         assertTrue(PlatformReplay.reencodesSpki(nonMinimalKey, minimal), "the encapsulated key made minimal")
         assertEquals(false, PlatformReplay.reencodesOuterOnly(nonMinimalKey, minimal), "beyond the outer headers")
         assertEquals(false, PlatformReplay.reencodesSpki(nonMinimalKey, spki("certs/www.mozilla.org-2")), "another key")
+        // Another algorithm whose BIT STRING happens to hold a non-minimal TLV is not re-encoded: id-RSASSA-PSS's
+        // RSAPublicKey and DSA's INTEGER stay as they are, so only the outer headers' re-encoding is allowed for them.
+        val nonMinimalSequence = bytes(0x30, 0x81, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03)
+        val nonMinimalInteger = bytes(0x02, 0x81, 0x01, 0x05)
+        val notRsa =
+            listOf(
+                Triple("id-RSASSA-PSS", seq(oid("1.2.840.113549.1.1.10")), nonMinimalSequence),
+                Triple("DSA", seq(oid("1.2.840.10040.4.1")), nonMinimalInteger),
+                // rsaEncryption's content under a tag other than OBJECT IDENTIFIER is not rsaEncryption.
+                Triple(
+                    "rsaEncryption's content as an OCTET STRING",
+                    seq(tlv(0x04, rsaOid), tlv(0x05)),
+                    nonMinimalSequence,
+                ),
+            )
+        for ((name, alg, key) in notRsa) {
+            val raw = seq(alg, tlv(0x03, bytes(0) + key))
+            val inner = seq(alg, tlv(0x03, bytes(0) + DerNode.parse(key).encode()))
+            assertEquals(false, PlatformReplay.reencodesSpki(raw, inner), "$name: the encapsulated TLV made minimal")
+            assertTrue(PlatformReplay.minimalSpki(raw).contentEquals(raw), "$name: unchanged")
+        }
+        val rsaAlg = seq(oid("1.2.840.113549.1.1.1"), tlv(0x05))
+        val minimalKey = DerNode.parse(nonMinimalSequence).encode()
+        assertTrue(
+            PlatformReplay.reencodesSpki(
+                seq(rsaAlg, tlv(0x03, bytes(0) + nonMinimalSequence)),
+                seq(
+                    rsaAlg,
+                    tlv(
+                        0x03,
+                        bytes(0) + minimalKey,
+                    ),
+                ),
+            ),
+            "the same synthetic key under rsaEncryption",
+        )
         // An EC key's BIT STRING holds a point, not a TLV to re-encode: the rule leaves it as it is.
         val ec = spki("certs/letsencrypt.org-1")
         assertTrue(PlatformReplay.minimalSpki(ec).contentEquals(ec), "an EC key is unchanged")
@@ -190,6 +228,9 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
     }
 
     private companion object {
+        /** The content of the rsaEncryption OID, 1.2.840.113549.1.1.1. */
+        val rsaOid: ByteArray = oidContent("1.2.840.113549.1.1.1")
+
         /** The inputs read through the platform canon that parse, on every matrix JDK (spec §9.2 revision 39). */
         val FALLBACK_PARSED: Set<String> =
             ProducerCorpus.envelopeLeaves

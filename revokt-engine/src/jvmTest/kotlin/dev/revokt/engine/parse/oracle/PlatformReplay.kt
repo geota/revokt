@@ -486,13 +486,13 @@ internal class PlatformReplay(
             val spki = DerNode.parse(rawSpki)
             // A BIT STRING with no unused bits and some key: the RSAPublicKey it encapsulates follows the first octet.
             val bits = spki.children?.getOrNull(1)?.takeIf { it.tag == BIT_STRING && it.content.size > 1 }
-            val rsa =
+            // The AlgorithmIdentifier's first element is the OID itself (tag 06) and names rsaEncryption.
+            val algorithm =
                 spki.children
                     ?.getOrNull(0)
                     ?.children
                     ?.getOrNull(0)
-                    ?.content
-                    ?.contentEquals(RSA_ENCRYPTION) == true
+            val rsa = algorithm?.tag == OID && algorithm.content.contentEquals(RSA_ENCRYPTION)
             if (rsa && bits != null && bits.content[0] == 0.toByte()) {
                 val key = bits.content.copyOfRange(1, bits.content.size)
                 // A key that is not exactly one TLV is left as it is: the rule then allows only the outer headers'.
@@ -521,6 +521,8 @@ internal class PlatformReplay(
             byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x01)
 
         private const val BIT_STRING = 0x03
+
+        private const val OID = 0x06
 
         /** The first rule as it stood before B90: the headers outside the BIT STRING alone made minimal. */
         fun reencodesOuterOnly(
