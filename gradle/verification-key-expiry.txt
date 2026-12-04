@@ -20,7 +20,6 @@
 1A55F091AD28C07F831FA44D7905DE25C78AD456 never      # Protobuf Release <protobuf@googlegroups.com>
 2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB never      # Gary David Gregory (Code signing key) <ggregory@apache.org>
 2E92113263FC31C74CCBAAB20E91C2DE43B72BB1 never      # Peter Palaga <ppalaga@apache.org>
-2FBA29D08D2E25EE84C132C30729A0AFF8999A87 2027-04-11 # Kotlin Release <kt-a@jetbrains.com>
 31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C never      # Michael Schierl (Maven Project Release Key) <schierlm@users.sourceforge.net>
 32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA never      # Sylwester Lachiewicz <slachiewicz@apache.org>
 394CB436C56916FC01EEA4A77C30F7B1329DBA87 2028-09-26 # Ktor Release <ktor@jetbrains.com>
