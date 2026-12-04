@@ -37,9 +37,11 @@ Gradle's dependency verification reads no key expiry and no signature time. A ke
 trusted for every later version, including one signed after the key expired, or signed by a leaked copy of it. So an
 expired key, or one that expires within 90 days, is trusted only for the exact group, name and version of each file it
 signed while it was valid, never for a group or a name (#446). A file signed after its key expired is never trusted by
-that key: the artifact ignores the key (`<ignored-keys>` inside its `<artifact>`) and is verified by SHA-256 only. If the
-owner later extends the key's expiry, the key can go back to wider trust after the usual check against the owner's
-published key.
+that key: the artifact ignores the key (`<ignored-keys>` inside its `<artifact>`) and is verified by SHA-256 only. The
+`<ignored-key>` names the 64-bit key ID the signature's issuer field carries (as the global `<ignored-keys>` do), not
+the fingerprint: once the key leaves the keyring, a build that cannot reach the key servers (CI) knows only that ID, and
+a fingerprint does not match it. If the owner later extends the key's expiry, the key can go back to wider trust after
+the usual check against the owner's published key.
 
 When a dependency update adds or widens a trusted key, check the key's expiry, and each file's signature time against
 it. Gradle's exported `verification-keyring.keys` carries no self-signatures, so it has no expiry to read: fetch the key
