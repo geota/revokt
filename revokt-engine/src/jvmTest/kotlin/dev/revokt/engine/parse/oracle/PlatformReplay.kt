@@ -21,6 +21,20 @@ internal class PlatformReplay(
     val oracle: PlatformOracle,
 ) {
     /**
+     * The inputs this replay runs: the whole replay corpus for a live oracle, the committed corpus a recording covers for
+     * an emulator image's (#386; the large corpus is not on the instrumented tier).
+     */
+    val inputs: List<ProducerCorpus.Input> get() = (oracle as? RecordedOracle)?.inputs ?: ProducerCorpus.inputs
+
+    private val inputNames: Set<String> by lazy { inputs.mapTo(HashSet()) { it.name } }
+
+    /** Whether this replay runs the input named [name], so that a record carries its entry. */
+    fun covers(name: String): Boolean = oracle !is RecordedOracle || name in inputNames
+
+    /** The replay's identity among the platform oracles of a run: the oracle's number and version. */
+    val key: String get() = "${oracle.id} ${oracle.version}"
+
+    /**
      * One platform-accepted input: [read] is the bytes revokt reads (`getEncoded()`, or oracle 1's platform canon, spec
      * §9.2 revision 39), null when no platform canon can be built; with its reference view and parse.
      */
@@ -103,12 +117,35 @@ internal class PlatformReplay(
                     times = if (timesDiffer && tbs != null) validityTimes(tbs) else null,
                 )
             }
+
+            /**
+             * The view [of] builds, from an emulator image's recorded differences [o] (#386) and revokt's parse [c] of the
+             * bytes it read: a field the device did not record equals revokt's.
+             */
+            fun recorded(
+                o: PlatformObservation.Accepted,
+                c: ParsedCertificate?,
+            ): PlatformView {
+                val tbs = c?.let { o.tbs ?: it.tbsBytes }
+                val v = c?.tbs?.validity
+                val timesDiffer = v != null && (v.notBeforeMillis != o.notBefore || v.notAfterMillis != o.notAfter)
+                return PlatformView(
+                    javaFields = if (c == null) emptyList() else o.fields,
+                    tbs = o.tbs.takeIf { c != null },
+                    publicKey = o.publicKey.takeIf { c != null },
+                    notBefore = o.notBefore,
+                    notAfter = o.notAfter,
+                    times = if (timesDiffer && tbs != null) validityTimes(tbs) else null,
+                )
+            }
         }
     }
 
     /** The platform-accepted inputs of the replay corpus, in corpus order. */
     val accepted: List<Accepted> by lazy {
-        ProducerCorpus.inputs.mapNotNull { input ->
+        val recorded = oracle as? RecordedOracle
+        inputs.mapNotNull { input ->
+            if (recorded != null) return@mapNotNull recorded(recorded, input)
             when (val o = oracle.run(input.der)) {
                 is PlatformOracle.Outcome.Accept -> {
                     accepted(input, o.certificate)
@@ -129,6 +166,39 @@ internal class PlatformReplay(
     }
 
     val acceptedByName: Map<String, Accepted> by lazy { accepted.associateBy { it.name } }
+
+    /**
+     * An emulator image's recorded view of [input] (#386): accepted as the recording says, with the bytes it read and the
+     * platform view rebuilt from the recorded differences, after revokt's parse here is seen to be the device's.
+     */
+    private fun recorded(
+        recorded: RecordedOracle,
+        input: ProducerCorpus.Input,
+    ): Accepted? {
+        val observation = recorded.observation(input)
+        if (observation.outcome == PlatformObservation.Outcome.REJECT) return null
+        // Stricter than §9.2, as for a live oracle: the committed corpus must not crash an oracle.
+        if (observation.outcome == PlatformObservation.Outcome.CRASH) {
+            fail("${input.name}: ${oracle.label} crashed on the committed corpus: ${observation.crash}")
+        }
+        val o = checkNotNull(observation.accepted)
+        val name = input.name
+        val read = o.read?.let { ProducerCorpus.Input("$name (platform encoded)", it) } ?: input
+        try {
+            ReferenceView.of(sha(read.der))
+        } catch (e: IllegalStateException) {
+            fail("$name: ${e.message}; run native/revokt-oracle/record-goldens.sh with ${oracle.label}")
+        }
+        val parse = parses.getOrPut(sha(read.der)) { CertificateParser.parse(read.der) }
+        val here = PlatformObservation.summary(parse)
+        if (here !=
+            o.parse
+        ) {
+            fail("$name: revokt parses the bytes ${oracle.label} read as ${o.parse} on the device, $here here")
+        }
+        val view = PlatformView.recorded(o, (parse as? CertificateParse.Parsed)?.certificate)
+        return Accepted(name, input.der, view, read, parse)
+    }
 
     private fun accepted(
         input: ProducerCorpus.Input,
@@ -273,14 +343,17 @@ internal class PlatformReplay(
         /** Lazy, so a run that needs only oracle 1 never loads Conscrypt's native library. */
         val conscrypt by lazy { PlatformReplay(Oracle2) }
 
-        /** Every platform oracle on this run, oracle 1 first. */
-        val all by lazy { listOf(jdk, conscrypt) }
+        /** Oracle 2 on each emulator image of the matrix, read from its recording (#386), in matrix order. */
+        val images: List<PlatformReplay> by lazy { AndroidImages.oracles.map(::PlatformReplay) }
+
+        /** Every platform oracle on this run, oracle 1 first, the emulator images' recordings last. */
+        val all by lazy { listOf(jdk, conscrypt) + images }
 
         /**
          * The platform oracles in the order a record's rule-based fields are taken from when several hold: oracle 2 first,
-         * since its view does not depend on the test JDK, so every JDK's run derives the same fields.
+         * since its view does not depend on the test JDK, so every JDK's run derives the same fields; the images last.
          */
-        val preferred by lazy { listOf(conscrypt, jdk) }
+        val preferred by lazy { listOf(conscrypt, jdk) + images }
 
         val producer: Map<String, String> by lazy { ProducerCorpus.goldens() }
 

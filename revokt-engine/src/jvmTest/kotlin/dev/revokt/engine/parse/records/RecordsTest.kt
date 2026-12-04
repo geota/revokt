@@ -8,6 +8,7 @@ import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.oracle.AndroidImages
 import dev.revokt.engine.parse.oracle.Oracle1
 import dev.revokt.engine.parse.oracle.Oracle2
 import dev.revokt.engine.parse.oracle.Oracle3a
@@ -61,17 +62,21 @@ class RecordsTest {
                 it.oracle.version == o.version
         }
 
-    /** The matrix's versions per platform oracle (gradle/oracle-matrix.properties, passed in by the build). */
+    /**
+     * The matrix's versions per platform oracle (gradle/oracle-matrix.properties, passed in by the build): oracle 2's are the
+     * Conscrypt releases and the emulator images' revisions (#386).
+     */
     private val matrix: Map<String, Set<String>> =
-        mapOf("1" to "revokt.matrixJdks", "2" to "revokt.matrixConscrypt").mapValues { (_, key) ->
-            System
-                .getProperty(key)
-                .orEmpty()
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-        }
+        mapOf("1" to "revokt.matrixJdks", "2" to "revokt.matrixConscrypt")
+            .mapValues { (_, key) ->
+                System
+                    .getProperty(key)
+                    .orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            }.let { m -> m + ("2" to m.getValue("2") + AndroidImages.matrix.map { it.version }) }
 
     /** Whether [o]'s version is still in the matrix; an entry of a version that has left it is pruned on the next write. */
     private fun inMatrix(o: CorpusRecord.Oracle): Boolean =
@@ -192,7 +197,7 @@ class RecordsTest {
                         added = e.added,
                     )
             } else if (dependent(e)) {
-                val here = platforms.map { entry(it, e.path, e.sha256, holds = false) }
+                val here = platforms.filter { it.covers(e.path) }.map { entry(it, e.path, e.sha256, holds = false) }
                 val oracles = sortOracles(others + here + e.oracles.filterNot(::isPlatform))
                 if (oracles.any { it.holds == true }) out[e.key] = e.copy(oracles = oracles)
             }
@@ -249,10 +254,10 @@ class RecordsTest {
     private fun computed(preferred: List<PlatformReplay> = PlatformReplay.preferred): List<CorpusRecord> {
         val inputs = ProducerCorpus.inputs.associateBy { it.name }
         val classed = classed(inputs, preferred)
-        // Each D8-gap input's keyability per platform oracle, in preferred order.
+        // Each D8-gap input's keyability per platform oracle (by its key: oracle and version), in preferred order.
         val gap = LinkedHashMap<String, LinkedHashMap<String, CorpusRecord.Keyability>>()
         for (p in preferred) {
-            for (a in p.accepted) gap(p, a)?.let { gap.getOrPut(a.name) { LinkedHashMap() }[p.oracle.id] = it }
+            for (a in p.accepted) gap(p, a)?.let { gap.getOrPut(a.name) { LinkedHashMap() }[p.key] = it }
         }
         val out =
             classed.map { c ->
@@ -289,7 +294,8 @@ class RecordsTest {
 
     /**
      * One class the replay assigns an input, with its divergence, its rule-based reason (from the first preferred platform
-     * oracle the class holds on) and, for an oracle-dependent class, the platform oracles it holds on.
+     * oracle the class holds on) and, for an oracle-dependent class, the platform oracles it holds on, by
+     * [PlatformReplay.key] (oracle 2 runs on Conscrypt and on each emulator image).
      */
     private class Classed(
         val input: ProducerCorpus.Input,
@@ -319,7 +325,7 @@ class RecordsTest {
         ) {
             val key = Triple(name, recordClass, divergence)
             classed.getOrPut(key) { Classed(inputs.getValue(name), recordClass, divergence, reason(), true) }.holdsOn +=
-                p.oracle.id
+                p.key
         }
         for (p in preferred) {
             classedOn(p) { name, recordClass, divergence, reason -> add(name, recordClass, divergence, reason, p) }
@@ -450,7 +456,7 @@ class RecordsTest {
             divergent.map { it.input.name }.toSet(),
         )
         assertTrue(
-            divergent.isNotEmpty() && divergent.all { it.dependent && it.holdsOn == setOf(TamperedTbsOracle.id) },
+            divergent.isNotEmpty() && divergent.all { it.dependent && it.holdsOn == setOf(tampered.key) },
         )
     }
 
@@ -508,7 +514,9 @@ class RecordsTest {
         val dependent = recordClass in ORACLE_DEPENDENT || divergence in CorpusRecord.ORACLE_DIVERGENCES
         val missing = "no golden for ${input.name}; run native/revokt-oracle/record-goldens.sh"
         val oracles =
-            platforms.map { entry(it, input.name, sha, if (dependent) it.oracle.id in holdsOn else null) } +
+            platforms.filter { it.covers(input.name) }.map {
+                entry(it, input.name, sha, if (dependent) it.key in holdsOn else null)
+            } +
                 listOf(
                     CorpusRecord.Oracle(
                         "3a",

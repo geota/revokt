@@ -32,8 +32,13 @@ kotlin {
             implementation(project(":revokt-testing")) { exclude(group = "dev.revokt", module = "revokt-engine") }
             runtimeOnly(libs.junit.platform.launcher)
         }
-        // The kit's generator and mutations are @RevoktTestingApi; every test here may use them.
-        jvmTest { languageSettings.optIn("dev.revokt.RevoktTestingApi") }
+        // The kit's generator and mutations are @RevoktTestingApi; every test here may use them. src/platformView holds the
+        // §9.2 platform view both the JVM replay and revokt-android's instrumented tier compile (#386): the Java field
+        // normalisation and the recording an emulator image's CertificateFactoryReplayTest writes.
+        jvmTest {
+            languageSettings.optIn("dev.revokt.RevoktTestingApi")
+            kotlin.srcDir("src/platformView/kotlin")
+        }
     }
 }
 
@@ -253,11 +258,24 @@ val matrixConscrypt =
                     GradleException("gradle/oracle-matrix.properties names Conscrypt key '$it', not a catalog version")
                 }.requiredVersion
         }
+// The emulator images (#386), `<key>=<version>` each: the version is the image's system-image revision, its file under
+// sys-img/ without `.zip` (`google_apis_playstore/x86_64-34_r14`), as its recording and its record entries name it.
+val matrixAndroid =
+    oracleMatrix
+        .stringPropertyNames()
+        .filter { it.startsWith("android.image.") }
+        .sorted()
+        .joinToString(",") { name ->
+            val file = oracleMatrix.getProperty(name).split(',')[2].trim()
+            val version = file.removePrefix("sys-img/").removeSuffix(".zip")
+            name.removePrefix("android.image.") + "=" + version
+        }
 val projectVersion = version.toString()
 tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("gradle/oracle-matrix.properties")).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("revokt.matrixJdks", matrixJdks)
     systemProperty("revokt.matrixConscrypt", matrixConscrypt)
+    systemProperty("revokt.matrixAndroid", matrixAndroid)
     // The policy's current minor must be this build's (RevoktPolicyTest; spec §4 flippedIn grace rules).
     systemProperty("revokt.version", projectVersion)
 }
@@ -327,3 +345,35 @@ val pitestJvm =
             args("-cp", tool.get().asPath, runner.absolutePath, argsFile.get().asFile.absolutePath)
         }
     }
+
+// The instrumented tier's replay bundle (#386, test-plan.md CertificateFactoryReplayTest): DeviceBundleWriterTest writes
+// the committed corpus, the matrix's emulator images and their recordings into a directory, which revokt-android's test
+// APK carries as its `replay/` assets through the consumable `deviceReplayBundle` configuration. Run on demand by the
+// Android build (`assembleAndroidTest`), never by `check`.
+val deviceReplayDir = layout.buildDirectory.dir("deviceReplay/replay")
+val deviceReplayBundle =
+    tasks.register<Test>("deviceReplayBundle") {
+        description =
+            "Writes the instrumented tier's §9.2 replay bundle (the committed corpus and the image recordings)."
+        group = "build"
+        val compilation = kotlin.jvm().compilations.getByName("test")
+        testClassesDirs = compilation.output.classesDirs
+        classpath = compilation.output.allOutputs + files(configurations.named("jvmTestRuntimeClasspath"))
+        useJUnitPlatform()
+        filter { includeTestsMatching("dev.revokt.engine.parse.oracle.DeviceBundleWriterTest") }
+        val out = deviceReplayDir
+        outputs.dir(out)
+        // The output directory is the task's output, not an input: its path reaches the test without entering the key.
+        jvmArgumentProviders.add(DeviceReplayOutput(out.get().asFile))
+    }
+
+class DeviceReplayOutput(
+    @get:Internal val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.writeDeviceBundle=${dir.absolutePath}")
+}
+
+configurations.consumable("deviceReplayBundle") {
+    description = "The instrumented tier's replay bundle, for revokt-android's test APK (#386)."
+    outgoing.artifact(deviceReplayDir) { builtBy(deviceReplayBundle) }
+}

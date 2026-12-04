@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.engine.parse.oracle
+
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.TestFactory
+import java.lang.reflect.InvocationTargetException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The §9.2 replay against oracle 2 on each emulator image of the matrix (test-plan.md `CertificateFactoryReplayTest`,
+ * #386), read from the image's recording: D1 and its recorded domain, D2 and D3 on `parse(encoded)`, the raw-byte
+ * reference and D6, as `ConscryptReplayTest` runs them on the uber artifact, so every PR replays the images' views; and
+ * the recordings themselves against the matrix and the committed corpus. The device side, which records each image and
+ * fails until the committed recording is its view, is revokt-android's `CertificateFactoryReplayTest`.
+ */
+class AndroidImageReplayTest {
+    @Test
+    fun `every matrix image has its recording, at its revision, and no other image has one`() {
+        val matrix = AndroidImages.matrix
+        assertTrue(matrix.isNotEmpty(), "the build passed no Android images (revokt.matrixAndroid)")
+        val recorded = AndroidImages.recordings.mapValues { it.value.version }
+        assertEquals(
+            matrix.associate { it.key to it.version },
+            recorded,
+            "the recordings (parse/oracle/android/<key>.tsv, by @version) against gradle/oracle-matrix.properties; " +
+                AndroidImages.RERECORD,
+        )
+    }
+
+    @Test
+    fun `each recording holds the committed corpus in corpus order, and its issuer store read-back`() {
+        val corpus = AndroidImages.inputs.map { it.name to PlatformReplay.sha(it.der) }
+        for ((key, r) in AndroidImages.recordings) {
+            assertEquals(corpus, r.observations.map { it.name to it.sha256 }, "Android $key: ${AndroidImages.RERECORD}")
+            assertTrue(
+                r.issuerStore.size >= ISSUER_STORE_FLOOR,
+                "Android $key: ${r.issuerStore.size} store certificates",
+            )
+            assertEquals(r.issuerStore.sorted().distinct(), r.issuerStore, "Android $key: the store lines sorted, once")
+            assertTrue(
+                r.fingerprint.isNotBlank() && r.apex.isNotBlank(),
+                "Android $key: no fingerprint or APEX version",
+            )
+        }
+    }
+
+    /**
+     * Every test of `PlatformReplayTest` (D1, the raw-byte reference, D2 and D3, D6) on each image's recording, as
+     * `ConscryptReplayTest` runs them on the uber artifact.
+     */
+    @TestFactory
+    fun `the replay on each image's recording`(): List<DynamicTest> =
+        PlatformReplay.images.flatMap { replay ->
+            val t = object : PlatformReplayTest(replay, d1Floor = D1_FLOOR, d2Floor = D2_FLOOR, d6Floor = D6_FLOOR) {}
+            PlatformReplayTest::class.java.methods
+                .filter { it.isAnnotationPresent(Test::class.java) }
+                .sortedBy { it.name }
+                .map { m ->
+                    DynamicTest.dynamicTest("${replay.oracle.label}: ${m.name}") {
+                        try {
+                            m.invoke(t)
+                        } catch (e: InvocationTargetException) {
+                            throw e.targetException
+                        }
+                    }
+                }
+        }
+
+    /**
+     * The recording path is faithful: the uber Conscrypt's view recorded by the instrumented tier's own code
+     * ([PlatformObservation.observe]), encoded, decoded and replayed as a [RecordedOracle], is the live replay's
+     * (oracle 2 on the uber artifact): the same accepted inputs, bytes read, parses, platform views and classes.
+     */
+    @Test
+    fun `a recording of the uber Conscrypt replays as the live oracle does`() {
+        val live = PlatformReplay.conscrypt
+        val observations =
+            AndroidImages.inputs.map {
+                PlatformObservation.observe(
+                    it.name,
+                    it.der,
+                    Oracle2.factory,
+                    Oracle2.ocspNoCheckEmpty,
+                )
+            }
+        val recording = PlatformRecording("uber", "-", "-", "-", observations, emptyList())
+        val text = recording.encode()
+        assertEquals(text, PlatformRecording.decode(text).encode(), "the recording round-trips")
+        val replayed =
+            PlatformReplay(RecordedOracle(AndroidImages.Image("uber", Oracle2.version), PlatformRecording.decode(text)))
+        val names = AndroidImages.inputs.map { it.name }.toSet()
+        val liveAccepted = live.accepted.filter { it.name in names }
+        assertEquals(liveAccepted.map { it.name }, replayed.accepted.map { it.name }, "accepted inputs")
+        for ((l, r) in liveAccepted.zip(replayed.accepted)) {
+            assertEquals(
+                l.read?.der?.let(PlatformReplay::sha),
+                r.read?.der?.let(PlatformReplay::sha),
+                "${l.name}: read",
+            )
+            assertEquals(PlatformObservation.summary(l.parse), PlatformObservation.summary(r.parse), "${l.name}: parse")
+            assertEquals(view(l.view), view(r.view), "${l.name}: platform view")
+            assertEquals(live.outsideDomain(l), replayed.outsideDomain(r), "${l.name}: D1 domain")
+        }
+        assertEquals(live.tbsDiffering intersect names, replayed.tbsDiffering, "CONSCRYPT_TBS")
+        assertEquals(live.spkiReencoded intersect names, replayed.spkiReencoded, "SPKI re-encoded")
+        assertEquals(live.spkiNullParameters intersect names, replayed.spkiNullParameters, "SPKI NULL parameters")
+        assertEquals(
+            live.timeOffsetDropped.filterKeys { it in names },
+            replayed.timeOffsetDropped,
+            "CONSCRYPT_TIME_OFFSET",
+        )
+        assertEquals(live.julianTimes.filterKeys { it in names }, replayed.julianTimes, "CONSCRYPT_TIME_JULIAN")
+        assertTrue(replayed.accepted.size > D2_FLOOR, "only ${replayed.accepted.size} accepted")
+    }
+
+    /** A platform view as text, every field. */
+    private fun view(v: PlatformReplay.PlatformView): String =
+        listOf(
+            v.javaFields.map { "${it.name}/${it.unavailable}/${it.mismatch}" },
+            v.tbs?.let(JavaFields::hex),
+            v.publicKey?.let(JavaFields::hex),
+            v.notBefore,
+            v.notAfter,
+            v.times?.let { JavaFields.hex(it.first) + "/" + JavaFields.hex(it.second) },
+        ).joinToString(" | ")
+
+    private companion object {
+        /** The floors of `ConscryptReplayTest`, whose uber artifact each image's platform Conscrypt is close to. */
+        const val D1_FLOOR = 200
+        const val D2_FLOOR = 500
+        const val D6_FLOOR = 500
+
+        /** Fewer system CA certificates than this on an image means the store read back nothing useful. */
+        const val ISSUER_STORE_FLOOR = 100
+    }
+}

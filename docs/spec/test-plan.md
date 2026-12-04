@@ -847,9 +847,15 @@ tests; **live checks** are informational.
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
-  - `CertificateFactoryReplayTest` [emulator] (§9.2): the corpus replay against the platform `CertificateFactory`,
-    disagreements recorded per image in the oracle's format; the issuer store read back from the device; the default
-    file system lists the `unix` attribute view.
+  - `CertificateFactoryReplayTest` [emulator] (§9.2): the committed corpus replayed against the platform
+    `CertificateFactory`, each input's outcome, `getEncoded()` and D2 platform view kept in the image's committed
+    recording, which the device must reproduce (the large corpus is not on this tier). `AndroidImageReplayTest` [JVM]
+    runs D1, D2, D3 and D6 over each recording as oracle 2 at the image's system-image revision
+    (`<tag>/x86_64-<api>_r<n>`), and `RecordsTest` records the classes that hold on it under that version. The issuer
+    store read back from the device (`AndroidCAStore`'s system certificates through `getEncoded()`) is under D1 and D2
+    at zero tolerance (every certificate parses, its `Cert.tbs` is the platform's `getTBSCertificate()` and its
+    normalised Java fields are the platform's), its SHA-256 set in the recording. The default file system lists the
+    `unix` attribute view, and `JvmStorage`'s owner check reads the process uid there.
   - `MinifiedConsumerTest` [emulator; a minified release build with the shipped consumer rules] (§3, §5.2 "Consumer
     R8 rules"): each kept member (`AndroidPlatformTrust`, `RevoktTrustManager`'s two extension methods,
     `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor, `RevoktAndroid.logger()`,
