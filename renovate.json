@@ -16,6 +16,8 @@
     { "matchManagers": ["npm"], "groupName": "commitlint", "groupSlug": "npm" },
     { "matchPackageNames": ["org.jetbrains.kotlin:kotlin-gradle-plugin", "org.jetbrains.kotlin.multiplatform", "org.jetbrains.kotlin.jvm"], "groupName": "kotlin", "groupSlug": "kotlin", "prBodyNotes": ["A Kotlin bump may leave CodeQL's supported window; see CONTRIBUTING §6."] },
     { "matchPackageNames": ["com.squareup.okhttp3:okhttp"], "matchCurrentVersion": "/^4\\./", "allowedVersions": "/^4\\.12\\./", "prBodyNotes": ["revokt-okhttp compiles against OkHttp 4.12 (spec §3, DECISIONS.md B39): the catalog's `okhttp` stays on 4.12.x, and `okhttp5` tracks the newest 5.x."] },
+    { "matchFileNames": ["consumers/android-consumer/**"], "enabled": false, "description": "The Android floor's fixture pins its own Gradle 8.x wrapper and verification metadata on purpose (DECISIONS D15, B89)." },
+    { "matchDepNames": ["com.android.application"], "enabled": false, "description": "The catalog's agp-floor is the stated Android consumer floor (spec §3, B89), not a dependency to keep current." },
     { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": false, "labels": ["kind/chore", "area/deps", "size/XL"] }
   ],
   "gradle": { "enabled": true },

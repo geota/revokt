@@ -31,6 +31,54 @@ command on the Renovate branch and pushes.
 
 The dependency ingress files are protected paths (CODEOWNERS).
 
+## Expired and expiring keys
+
+Gradle's dependency verification reads no key expiry and no signature time. A key trusted for a whole group stays
+trusted for every later version, including one signed after the key expired, or signed by a leaked copy of it. So an
+expired key, or one that expires within 90 days, is trusted only for the exact group, name and version of each file it
+signed while it was valid, never for a group or a name (#446). A file signed after its key expired is never trusted by
+that key: the artifact ignores the key (`<ignored-keys>` inside its `<artifact>`) and is verified by SHA-256 only. The
+`<ignored-key>` names the 64-bit key ID the signature's issuer field carries (as the global `<ignored-keys>` do), not
+the fingerprint: once the key leaves the keyring, a build that cannot reach the key servers (CI) knows only that ID, and
+a fingerprint does not match it. If the owner later extends the key's expiry, the key can go back to wider trust after
+the usual check against the owner's published key.
+
+When a dependency update adds or widens a trusted key, check the key's expiry, and each file's signature time against
+it. Gradle's exported `verification-keyring.keys` carries no self-signatures, so it has no expiry to read: fetch the key
+from a key server into an empty GnuPG home, and read the signature time from `gpg --verify` of the repository's `.asc`:
+
+```
+export GNUPGHOME=$(mktemp -d)
+curl -s "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x<fingerprint>" | gpg --import
+gpg --list-keys <fingerprint>                  # [expires: ...] or [expired: ...] for the primary and each subkey
+gpg --status-fd 1 --verify <file>.asc <file>   # VALIDSIG <signing key> <date> <signature timestamp> ...
+```
+
+Checked on 2026-12-03 (#446) for every key in `verification-metadata.xml`, each fetched from `keyserver.ubuntu.com`
+(`10F3C7A0…` from `keys.openpgp.org`), by `gpg --verify` of the repository's `.asc` for every file in each expired or
+expiring key's former scope, whose SHA-256s match the ones recorded:
+
+| Key | Expiry | Was trusted for | Now trusts exactly | Signed |
+|---|---|---|---|---|
+| `4F8FEC6785F611D9A712EA2734918B7D3969D2F5` (Brad Corso) | 2021-07-16 | `com.google.dagger` | `dagger` 2.28.3 | 2020-07-17 |
+| `1D0A8B5E77C678A7C724445ABF984B4145EA13F7` (Egor Andreevici) | 2022-06-18 | `com.squareup` | `javapoet` 1.13.0 | 2020-06-18 (`javawriter` 2.5.0 is signed by Jake Wharton's `90EE1978…`, which does not expire) |
+| `D477D51812E692011DB11E66A6EA2E2BF22E0543` (Tobias Warneke) | 2022-11-01 | `io.github.java-diff-utils` | `java-diff-utils` and `java-diff-utils-parent` 4.12 | 2022-07-22 |
+| `8569C95CADC508B09FE90F3002216ED811210DAA` (Chao Zhang) | 2023-01-17 | `io.github.detekt.sarif4k` | nothing: removed from trust and from the keyring | `sarif4k` and `sarif4k-jvm` 0.5.0 on 2023-09-24 and 0.6.0 on 2024-03-11, all after the expiry (`keyserver.ubuntu.com` holds one self-signature, from 2021-01-17, setting a two-year expiry; `keys.openpgp.org` serves the key with no user ID and no newer self-signature), so these five files ignore the key and are verified by SHA-256 only |
+| `4BF79B8259007B566D2FCE82296CD27F60EED12C` (Charles Lee) | 2023-05-23 | `com.google.crypto.tink` | `tink` 1.7.0 | 2022-08-10 |
+| `78DF98EF7F95578FD545B9A159A7C2A1BD98C013` (Jason Hunter) | 2023-12-06 | `org.jdom` | `jdom2` 2.0.6.1 | 2021-12-06 |
+| `3051D45031E13516A6E8FAFF280D66A55F5316C5` (Brian Campbell) | 2024-05-31 | `org.bitbucket.b_c` | `jose4j` 0.9.6 | 2024-03-06 |
+| `EB1B3DE71713C9EC2E87CC26EE92349AD86DE446` (Thomas Ball) | 2025-01-09 | `com.google.j2objc` | `j2objc-annotations` 2.8 | 2023-01-11 (3.1 is signed by `C3259D20…`, valid to 2028-08-12, which keeps its group trust) |
+| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (Google signing subkey) | 2027-01-29 | `androidx.collection`, `androidx.core`, `androidx.test` and its subgroups (and the exact Room and SQLite versions, unchanged) | `collection` and `collection-jvm` 1.5.0, `core-viewtree` 1.0.0, `androidx.test` `monitor` 1.8.0 and `runner` 1.7.0, `espresso-idling-resource` 3.7.0, `androidx.test.services` `storage` 1.6.0 | 2025-02-20 to 2025-07-30 (`collection` 1.4.2 and `core` 1.12.0 are signed by the expired subkeys `A5F483CD…` and `8461EFA0…`, already pinned; `collection` 1.0.0 is unsigned) |
+
+The keys already trusted for exact versions were re-checked, and each of their files predates the key's expiry:
+`120D6F34…` (expired 2023-09-11; `snakeyaml-engine` 2.7 signed 2023-08-26), `2E3A1AFF…` (2023-12-08; `annotations` 13.0,
+2013-12-17), `C0612048…` (2024-04-02; `contester-breakpoint` 0.2.0, 2022-05-29), `8461EFA0…` (2024-10-25; its files
+2023-08-29 to 2023-11-23), `1D85469D…` (2025-08-03; `jcommander` 1.85, 2024-08-18), `A5F483CD…` (2026-02-14; its files
+2024-03-28 to 2024-10-22) and `AE9E53FC…` (2026-08-15; the `apache` 17 POM, its only file, 2015-04-24). The next
+group-wide key to come within 90 days of expiry is Kotlin's signing subkey `6F538074CCEBF35F28AF9B066A0975F8B1127B83`
+(its primary expires the same day), trusted for `org.jetbrains.kotlin` until 2027-04-11: by 2027-01-11 it is either
+extended upstream or pinned (#468).
+
 ## The seed job's oldest supported release
 
 `revokt.oldestSupportedVersion` in `gradle.properties` (CONTRIBUTING §9) adds a `smokeOldest` source set to
@@ -136,14 +184,14 @@ too) also trusts `com.google.auto.value`, after `gpg --verify` of its three 1.6.
 | `190D5A957FF22273E601F7A7C92C5FEC70161C62` | (no uid in the export) | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `19BEAB2D799C020F17C69126B16698A4ADF4D638` | (no uid in the export) | `org.checkerframework` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
 | `1A55F091AD28C07F831FA44D7905DE25C78AD456` | Protobuf Release `<protobuf@googlegroups.com>` | `com.google.protobuf` | AndroidX `verification-metadata.xml`; `gpg --verify` of 6 file(s) |
-| `1D0A8B5E77C678A7C724445ABF984B4145EA13F7` | Egor Andreevici `<egor@squareup.com>` | `com.squareup` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
-| `3051D45031E13516A6E8FAFF280D66A55F5316C5` | Brian Campbell (key for signing maven artifacts) `<brian.d.campbell@gmail.com>` | `org.bitbucket.b_c` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) (made before the key expired) |
+| `1D0A8B5E77C678A7C724445ABF984B4145EA13F7` | Egor Andreevici `<egor@squareup.com>` | `com.squareup` `javapoet` 1.13.0 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `3051D45031E13516A6E8FAFF280D66A55F5316C5` | Brian Campbell (key for signing maven artifacts) `<brian.d.campbell@gmail.com>` | `org.bitbucket.b_c` `jose4j` 0.9.6 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) (made before the key expired) |
 | `31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C` | Michael Schierl (Maven Project Release Key) `<schierlm@users.sourceforge.net>` | `com.googlecode.juniversalchardet` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `41CD49B4EF5876F9E9F691DABAC30622339994C4` | (no uid in the export) | `org.jspecify` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `44FBDBBC1A00FE414F1C1873586654072EAD6677` | (no uid in the export) | `org.sonatype.oss` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `475F3B8E59E6E63AA78067482C7B12F2A511E325` | (no uid in the export) | `org.slf4j` | AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
-| `4BF79B8259007B566D2FCE82296CD27F60EED12C` | Charles Lee `<ckl@google.com>` | `com.google.crypto.tink` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
-| `4F8FEC6785F611D9A712EA2734918B7D3969D2F5` | Brad Corso `<bcorso@google.com>` | `com.google.dagger` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `4BF79B8259007B566D2FCE82296CD27F60EED12C` | Charles Lee `<ckl@google.com>` | `com.google.crypto.tink` `tink` 1.7.0 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `4F8FEC6785F611D9A712EA2734918B7D3969D2F5` | Brad Corso `<bcorso@google.com>` | `com.google.dagger` `dagger` 2.28.3 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
 | `517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD` | Paul Holser `<pholser@alumni.rice.edu>` | `net.sf.jopt-simple` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `5897253BEA3046AEEA95A067E93671C7272B7B3F` | (no uid in the export) | `org.jdom` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `694621A7227D8D5289699830ABE9F3126BB741C1` | Colin Decker `<cgdecker@google.com>` | `com.google.guava`, `com.google.jimfs` | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
@@ -151,7 +199,7 @@ too) also trusts `com.google.auto.value`, after `gpg --verify` of its three 1.6.
 | `6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E` | David P. Baker `<dpb@google.com>` | `com.google.auto` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E` | TensorFlow Authors `<tensorflow-sonatype-authors@google.com>` | `org.tensorflow` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `7616EB882DAF57A11477AAF559A252FB1199D873` | Tagir Valeev `<lany@ngs.ru>` | `com.google.code.findbugs` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
-| `78DF98EF7F95578FD545B9A159A7C2A1BD98C013` | Jason Hunter `<jhunter@servlets.com>` | `org.jdom` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `78DF98EF7F95578FD545B9A159A7C2A1BD98C013` | Jason Hunter `<jhunter@servlets.com>` | `org.jdom` `jdom2` 2.0.6.1 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
 | `7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896` | Eddie Aftandilian `<eaftan@google.com>` | `com.google.errorprone` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `84789D24DF77A32433CE1F079EB80E92EB2135B1` | Slawomir Jaranowski `<s.jaranowski@gmail.com>` | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `90EE19787A7BCF6FD37A1E9180C08B1C29100955` | Jake Wharton `<jakewharton@gmail.com>` | `com.squareup` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
@@ -160,7 +208,7 @@ too) also trusts `com.google.auto.value`, after `gpg --verify` of its three 1.6.
 | `BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE` | Christopher Povirk `<cpovirk@google.com>` | `com.google.guava`, `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 11 file(s) |
 | `C3259D20DAEC4ACE6D57CC83340B090F727518D8` | Thomas Ball `<tball@google.com>` | `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `D6F1BC78607808EC8E9F69437A8860944FAD5F62` | Sebastian Bazley (ASF CODE SIGNING KEY) `<sebb@apache.org>` | `org.apache.commons` | Apache Commons `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
-| `EB1B3DE71713C9EC2E87CC26EE92349AD86DE446` | Thomas Ball `<tball@google.com>` | `com.google.j2objc` | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) (made before the key expired) |
+| `EB1B3DE71713C9EC2E87CC26EE92349AD86DE446` | Thomas Ball `<tball@google.com>` | `com.google.j2objc` `j2objc-annotations` 2.8 (expired; #446) | AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) (made before the key expired) |
 | `F254B35617DC255D9344BCFA873A8E86B4372146` | (no uid in the export) | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A` | Herve Boutemy `<hboutemy@apache.org>` | `org.apache` | Apache Maven `KEYS` (`downloads.apache.org`); AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
 | `FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD` | (no uid in the export) | `net.java.dev.jna` | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
@@ -210,7 +258,7 @@ that it signs; each file's SHA-256 matches the one recorded. Sonatype's two keys
 
 | Key | Owner (key server uid) | Trusted for | Checked against |
 |---|---|---|---|
-| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey (2024-01-30, expires 2027-01-29) of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | `androidx.test` and its subgroups | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` | Google Inc. (Linux Packages Signing Authority) `<linux-packages-keymaster@google.com>`: a signing subkey (2024-01-30, expires 2027-01-29) of primary `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` | exact versions only since #446 (it expires 2027-01-29): see "Expired and expiring keys" | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
 | `2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC` | Igor Sereda `<sereda@gmail.com>` | `com.almworks.sqlite4java` 1.0.392 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC` | Andrey Somov (SnakeYAML) `<public.somov@gmail.com>` | `org.yaml:snakeyaml` 2.7 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
 | `4F7E32D440EF90A83011A8FC6425559C47CC79C4` | java_re `<GF_RELEASE_WW@oracle.com>` | `javax.annotation:javax.annotation-api` 1.3.2 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
@@ -229,7 +277,8 @@ tests): three signing subkeys of Google's primary `EB4C1BFD4F042F6DDDCCEC917721F
 keyring and listed under that primary in Google's published key `dl.google.com/linux/linux_signing_key.pub`, and each
 trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `a1947d1`):
 `0E225917414670F4442C250DFD533C07C264648F` (above) also trusts `androidx.lifecycle`;
-`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core`; and
+`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core` (narrowed by #446
+to exact versions: see "Expired and expiring keys"); and
 `A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14) now trusts exactly `androidx.annotation`
 `annotation` and `annotation-jvm` 1.9.1 and `androidx.profileinstaller` `profileinstaller` 1.4.0, the files it signed
 on 2024-10-22 and 2024-09-12. Gradle's verification reads no key expiry or signature time, so an expired key trusted
@@ -269,9 +318,77 @@ androidx.test's runner 1.7.0 (#385; the maintainer approved androidx.test as `an
 both listed under it in Google's published key `dl.google.com/linux/linux_signing_key.pub` and trusted for
 `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `100fac9`):
 `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (2024-01-30, expires 2027-01-29) signed `runner` 1.7.0 and `storage` 1.6.0
-on 2025-07-30, which its existing `androidx.test` trust covers, unchanged here; `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B`
+on 2025-07-30, which its existing `androidx.test` trust covers, unchanged here (that trust was narrowed by #446 to exact
+versions: see "Expired and expiring keys"); `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B`
 (2021-10-26, expired 2024-10-25) signed `annotation` and `annotation-jvm` 1.7.0 on 2023-08-29, while valid, so it now
 also trusts exactly those two at 1.7.0 (#446's rule). Checked by `gpg --verify` of the `dl.google.com` `.asc`
 signatures for the 9 AARs, jars, POMs and `.module` files, each under the subkey named, whose SHA-256s match the ones
 recorded. `tracing` 1.1.0 publishes no signatures and is verified by SHA-256 only. Resolved from an empty Gradle user
 home.
+
+## consumers/android-consumer
+
+The Android floor's fixture (#388) is its own build (DECISIONS D15, B89), with its own Gradle 8.14.8 wrapper, its own
+`gradle/verification-metadata.xml` and its own `gradle/verification-keyring.keys`, all three protected paths. Its AGP is
+the catalog's `agp-floor`, and Renovate leaves the fixture alone, so its metadata changes only when the floor or the
+published artifacts' dependencies change. To regenerate it, at the root `./gradlew publishAllToMavenLocal -Prevokt.ci`,
+then in `consumers/android-consumer`, from an empty Gradle user home so every file is downloaded:
+
+```
+export GRADLE_USER_HOME=$(mktemp -d)
+./gradlew check --write-verification-metadata sha256,pgp --export-keys
+./gradlew check --write-verification-metadata sha256
+```
+
+then:
+
+- **Pin every key.** Gradle's writer trusts keys by group, or by a regex such as `^com[.]google($|([.].*))`. Rewrite
+  each `<trusted-key>` to one `<trusting group name version>` per component it signs in this build, and drop the
+  per-file `<pgp>` entries. That is #446's rule for every key, not only expired ones: the fixture's dependencies are
+  fixed, so a pin costs nothing and a later file signed by a leaked or expired key fails.
+- **Keep `dev.revokt` trusted as an artifact.** It resolves only from `mavenLocal()` (an `exclusiveContent` filter in
+  `settings.gradle.kts`), filled by `publishAllToMavenLocal` in the same run, and a snapshot's checksum changes with
+  every build.
+- **Check the result from a second empty home with `<key-servers enabled="false">`, `--refresh-keys`, and no
+  `gradle/verification-keyring.gpg`.** Gradle reads that binary keyring, which `--export-keys` leaves behind and git
+  ignores, in preference to the committed `.keys` file, so with it present a key missing from the `.keys` file still
+  verifies locally and would fail in CI. A missing key fails the run (`build/reports/dependency-verification` lists the
+  files). The run also catches a file Gradle resolved but did not write: `guava-parent` 33.3.1-jre's POM, added by hand
+  with the SHA-256 of the file whose signature `gpg --verify` checked. Put the key servers back afterwards.
+- **The keyring** holds each trusted key as `keyserver.ubuntu.com` serves it (minimal export; `keys.openpgp.org` for
+  `991EFB94DB91127D`), since Gradle's own export drops the user IDs and `gpg` then refuses most keys. A minimal export
+  can drop expired subkeys, so check that every `<trusted-key>` id is a key or subkey packet in the file (`gpg
+  --list-packets`); Google's primary `7721F63BD38B4796` is the root keyring's copy, which keeps the expired subkeys
+  `4EB27DB2A3B88B8B` and `E88979FB9B30ACF2` (`8461EFA0…`, `A5F483CD…`).
+- **`settings.gradle.kts` is a protected path too**: its `exclusiveContent` filter is what makes `dev.revokt` resolve
+  only from `mavenLocal()`, which the trusted-artifact entry for `dev.revokt` relies on.
+
+Recorded 2026-12-03: 637 files in 377 components, 65 trusted keys pinned to 344 components (62 primary keys in the keyring). `gpg --verify` of every
+signed file's `.asc`, against the key as above, gave a good signature, and each file's SHA-256 matches the recorded one.
+53 of the keys are fingerprints the root metadata already trusts, checked when they were added (the tables above);
+here each trusts only the versions it signs in this build. The 12 new ones are each in AndroidX's
+`gradle/verification-metadata.xml` (`androidx-main` at `bbfe2bc`), trusted there for the group named, the Apache ones
+also in an Apache project's `KEYS` (`downloads.apache.org`):
+
+| Key | Owner (key server uid) | Trusted for | Checked against |
+|---|---|---|---|
+| `0D35D3F60078655126908E8AF3D1600878E85A3D` | Netty Project Bot `<netty-project-bot@users.noreply.github.com>` | `io.netty` `netty-codec-http2`, `netty-codec-socks`, `netty-handler-proxy` 4.1.93.Final and 4.1.110.Final | AndroidX `verification-metadata.xml`; `gpg --verify` of 12 file(s) |
+| `47504B76CF89C15C0512D9AFE16AB52D79FD224F` | Google Api Client Libraries (Releases) `<google-api-client-libraries@google.com>` | `com.google.api.grpc` `proto-google-common-protos` 2.17.0 and 2.48.0 | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `54A26BFDC7ECDD39BA4C123AC3BAB45F4AF71FAB` | Yang Song `<songya@google.com>` | `io.opencensus` `opencensus-proto` 0.2.0 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `600EA202B1EC682F4A788E5AAC7A514BC9F9BB70` | Punyashloka Biswal `<punya@google.com>` | `io.opencensus` `opencensus-api` 0.31.0 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) |
+| `696B6199A2A9D8C29CE78CC0D041CAD2E452550F` | Deanna `<deannagarcia@google.com>`, expired 2023-05-25 | `com.google.protobuf` `protobuf-bom`, `protobuf-java-util`, `protobuf-parent` 3.22.3 | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) (made before the key expired) |
+| `6BDACA2C0493CCA133B372D09C4F7E9D98B1CC53` | Benson Margulies `<bimargulies@apache.org>` | `org.apache` `apache` 15 | Apache Commons and Maven `KEYS`; AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `7E22D50A7EBD9D2CD269B2D4056ACA74D46000BF` | Norman Maurer `<norman@apache.org>` | `io.netty` `netty-buffer`, `netty-codec`, `netty-codec-http`, `netty-common`, `netty-handler`, `netty-parent`, `netty-resolver`, `netty-transport`, `netty-transport-native-unix-common` 4.1.93.Final and 4.1.110.Final | AndroidX `verification-metadata.xml`; `gpg --verify` of 34 file(s) |
+| `95115197C5227C0887299D000F9FE62F88E938D8` | Brad Corso `<bcorso@google.com>`, expired 2026-11-29 | `com.google.dagger` `dagger` 2.48 | AndroidX `verification-metadata.xml`; `gpg --verify` of 2 file(s) (made before the key expired) |
+| `B02335AA54CCF21E52BBF9ABD9C565AA72BA2FDD` | grpc-java-team-sonatype `<grpc-java-team-sonatype@google.com>` | `io.grpc` `grpc-context` 1.27.2; `grpc-api`, `grpc-context`, `grpc-core`, `grpc-netty`, `grpc-protobuf`, `grpc-protobuf-lite`, `grpc-services`, `grpc-stub` 1.57.2; `grpc-api`, `grpc-context`, `grpc-core`, `grpc-inprocess`, `grpc-netty`, `grpc-protobuf`, `grpc-protobuf-lite`, `grpc-stub`, `grpc-util` 1.69.1 | AndroidX `verification-metadata.xml`; `gpg --verify` of 35 file(s) |
+| `B6E73D84EA4FCC47166087253FAAD2CD5ECBB314` | Rob Tompkins `<chtompki@apache.org>` | `org.apache.commons` `commons-parent` 52 | Apache Commons `KEYS`; AndroidX `verification-metadata.xml`; `gpg --verify` of 1 file(s) |
+| `C6F7D1C804C821F49AF3BFC13AD93C3C677A106E` | Carl Mastrangelo `<carl@carlmastrangelo.com>` | `io.perfmark` `perfmark-api` 0.26.0 and 0.27.0 | AndroidX `verification-metadata.xml`; `gpg --verify` of 4 file(s) |
+| `CE8075A251547BEE249BC151A2115AE15F6B8B72` | Stefan Bodewig `<bodewig@apache.org>` | `org.apache.commons` `commons-compress` 1.21, `commons-parent` 42 | Apache Commons and Ant `KEYS`; AndroidX `verification-metadata.xml`; `gpg --verify` of 3 file(s) |
+
+The expired keys among the 53 (`2E3A1AFF…`, `3051D450…`, `4BF79B82…`, `4F8FEC67…`, `8461EFA0…`, `A5F483CD…`,
+`EB1B3DE7…`) signed every file they are trusted for here before they expired. Five keys are ignored, their files
+verified by SHA-256 only: Sonatype's `0374CF2E8DD1BDFD` (revoked; `jvnet-parent` 1) and `571A5291E827E1C7`
+(`jvnet-parent` 3), which the root ignores for the same POMs; Paul King's `6A65176A0FB1CD0B` (`groovy` 3.0.22, on lint's
+classpath) and Jesse Wilson's `8671A8DF71296252` (`javapoet` 1.10.0), which `gpg` verifies but Gradle does not load from
+the keyring; and Rob Manning's `79752DB6C966F0B8`, which signed `com.google.android` `annotations` 4.1.1.4 in 2012, a
+year after it expired. 55 files publish no signature and are verified by SHA-256 only.

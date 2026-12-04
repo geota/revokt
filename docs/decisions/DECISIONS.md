@@ -1331,6 +1331,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   an external bucket, which spends money. The core's §11 still says "mirrored into project storage"; a spec revision
   follows. Neither upki nor webpki has an Android tier. Firefox builds its emulator and system images as Taskcluster
   toolchain artifacts, a mirror in its own storage, which a personal account does not have.
+- 2026-12-03 (maintainer, #388, D15): **the Android consumer floor is the first AGP that builds every Android artifact,
+  measured: AGP 8.10.0 (B89).** D15 chose an independent build for `consumers/android-consumer`, with its own Gradle 8.x
+  wrapper and verification metadata, since no AGP 8.x applies on the repository's Gradle 9 (B46). Built that way, AGP
+  8.5.2, the floor §3 stated, cannot consume `revokt-android-work` (WorkManager 2.12.0's AAR declares
+  `minAndroidGradlePluginVersion=8.6.0`) or `revokt-ktor-okhttp` (OkHttp 5.5.0's `okhttp-android` AAR declares
+  `minCompileSdk=37`, which the SDK installs as `platforms;android-37.0`). The maintainer chose one stated floor for
+  every Android artifact over per-artifact floors or pinning WorkManager back, and asked for it to be measured: AGP
+  8.6.0 to 8.9.3 cannot name `android-37.0`, and 8.10.0 is the first release that builds all seven (`references.md`).
+  The fixture pins exactly that AGP with `checkAarMetadata` on, on Gradle 8.14.8 (the newest 8.x, which Gradle tests
+  with AGP up to 8.13); §3, README, CONTRIBUTING and the catalog's `agp-floor` say 8.10.0. Its wrapper,
+  verification metadata and keyring are protected paths. Every key its metadata trusts is pinned to the exact versions
+  it signs there (#446's rule for every key, since the fixture's dependencies only change with the floor). Declined:
+  keeping 8.5.2 for five artifacts with per-artifact floors for the other two (a), and disabling `checkAarMetadata`,
+  which would hide the failure. Neither upki nor webpki publishes an Android artifact; Firefox's GeckoView AAR was
+  not compared.
 - 2026-12-04 (maintainer, #386): **the SPKI re-encoding allow-list covers the encapsulated RSAPublicKey (B90).**
   Android 34's and 36's platform Conscrypt return `getPublicKey().getEncoded()` as the whole SPKI in DER, the
   RSAPublicKey inside the BIT STRING included, so 13 committed inputs whose RSAPublicKey header (or its n or e header)

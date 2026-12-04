@@ -6,7 +6,15 @@ pluginManagement {
     repositories {
         gradlePluginPortal()
         mavenCentral()
-        google()
+        // Google's groups (androidx.*, com.android.*) come only from google(), so no lookup for them reaches Maven
+        // Central or the plugin portal (#463). Not com.google.android.*: Central hosts some of its subgroups.
+        exclusiveContent {
+            forRepository { google() }
+            filter {
+                includeGroupByRegex("androidx\\..*")
+                includeGroupByRegex("com\\.android(\\..*)?")
+            }
+        }
     }
 }
 
@@ -18,7 +26,13 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
-        google()
+        exclusiveContent {
+            forRepository { google() }
+            filter {
+                includeGroupByRegex("androidx\\..*")
+                includeGroupByRegex("com\\.android(\\..*)?")
+            }
+        }
     }
 }
 
