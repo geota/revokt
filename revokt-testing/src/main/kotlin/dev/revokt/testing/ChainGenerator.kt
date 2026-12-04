@@ -246,6 +246,19 @@ public class WorldModel(
         presented.addAll(1, specs)
     }
 
+    /**
+     * Presents [c] again with its outer `signatureAlgorithm` header in long form (`ReEncode`): in [c]'s place with
+     * [replace], else right after the leaf. The copy is one of the world's certificates, its link [c]'s.
+     */
+    internal fun reEncode(
+        c: CertSpec,
+        replace: Boolean,
+    ) {
+        val copy = c.copy(outerLongLength = true)
+        issued += copy
+        if (replace) presented[presented.indexOf(c)] = copy else insertAfterLeaf(copy)
+    }
+
     /** A fresh key that verifies [child]'s signature (an ECDSA-recovered or RSA duplicate-signature key). */
     public fun recover(child: CertSpec): SymKey = freshKey().also { recovered += child to it }
 

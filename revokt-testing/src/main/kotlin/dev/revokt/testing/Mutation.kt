@@ -341,9 +341,7 @@ public data class ReEncode(
     override fun applyTo(model: WorldModel): Boolean {
         val candidates = model.honestChildren.filter { it in model.presented }
         if (candidates.isEmpty()) return false
-        val c = candidates.pick(target)
-        val copy = c.copy(outerLongLength = true)
-        if (replace) model.presented[model.presented.indexOf(c)] = copy else model.insertAfterLeaf(copy)
+        model.reEncode(candidates.pick(target), replace)
         return true
     }
 }
