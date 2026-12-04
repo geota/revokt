@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Nightly (CONTRIBUTING §6): the native oracle job, the EA replay, fuzzing, the Android matrix and the minified-build
-# tests. Each job is added with its milestone; today the native build skeleton, the EA replay, the two release
-# watches and the Android emulator matrix run. Never a PR gate; the `run/android` label runs the Android matrix alone
+# tests. Each job is added with its milestone; today the native build skeleton, the EA replay, the signing-key expiry
+# check, the two release watches and the Android emulator matrix run. Never a PR gate; the `run/android` label runs the Android matrix alone
 # on a PR. The nightly goes red only when something breaks: a newer upstream release is news, not a failure, so the
 # release watches open, update or close one issue each and stay green (#211). The purity compile runs in ci-extras on
 # every PR and push, so it has no nightly job.
@@ -61,6 +61,30 @@ jobs:
         run: >
           ./gradlew :revokt-engine:jvmTest --tests '*JdkReplayTest.D1*'
           -Prevokt.testJdk=28 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_28_X64 --no-daemon
+
+  key-expiry:
+    name: key expiry (no widely trusted signing key expires within 90 days)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true   # nothing to save; the task itself reads only committed files
+          cache-cleanup: never   # as in ci.yml's check (#275)
+      # docs/dev/deps.md "Expired and expiring keys" (#468): check runs it on every PR too, but a key nears its expiry
+      # with no commit, so the nightly turns red 90 days before the deadline rather than at the next PR.
+      - name: verifyKeyExpiry
+        run: ./gradlew verifyKeyExpiry --no-daemon
 
   conscrypt-release:
     name: conscrypt release (an issue while a newer one awaits admission)
