@@ -4,20 +4,24 @@
 package dev.revokt.android
 
 import android.os.Build
-import junit.framework.TestCase
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import java.security.Security
 
 /**
  * The emulator matrix's smoke test (CONTRIBUTING §6, #384): the image booted, `connectedCheck` installed this module's
- * test APK and the platform runner ran it, on every image of `gradle/oracle-matrix.properties`. It asserts nothing about
+ * test APK and AndroidJUnitRunner ran it, on every image of `gradle/oracle-matrix.properties`. It asserts nothing about
  * revokt; the `[emulator]` rows of test-plan.md are the device tests.
  */
-class EmulatorSmokeTest : TestCase() {
-    fun testTheImageIsAtLeastMinSdk() {
+class EmulatorSmokeTest {
+    @Test
+    fun theImageIsAtLeastMinSdk() {
         assertTrue("SDK_INT ${Build.VERSION.SDK_INT} is below minSdk 28", Build.VERSION.SDK_INT >= MIN_SDK)
     }
 
-    fun testThePlatformConscryptProviderIsInstalled() {
+    @Test
+    fun thePlatformConscryptProviderIsInstalled() {
         assertNotNull("no AndroidOpenSSL provider", Security.getProvider("AndroidOpenSSL"))
     }
 

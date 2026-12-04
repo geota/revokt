@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The emulator suite's network security config (#385): the base config trusts the system CAs and the build's test CA;
+     one host, own.revokt.test, has a <domain-config> with its own <trust-anchors>, so the default RootTrustManager has a
+     per-domain config (android.md "The named residual", the 2-arg overload, the null-host retry). -->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/revokt_device_ca" />
+        </trust-anchors>
+    </base-config>
+    <domain-config>
+        <domain includeSubdomains="false">own.revokt.test</domain>
+        <trust-anchors>
+            <certificates src="@raw/revokt_device_own_ca" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

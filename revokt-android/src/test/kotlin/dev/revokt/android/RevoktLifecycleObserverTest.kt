@@ -210,7 +210,13 @@ class RevoktLifecycleObserverTest {
         val revokt = created()
         val observer = observer { revokt }
         feed.fail = true
+        // The start task's sync is held in its fetch until onStart returns, so the observer's syncIfDue joins it. Once
+        // that sync had ended, the call would queue a sync of its own, SKIPPED by the new backoff, which could replace
+        // the FAILED lastSync before it is read.
+        val hold = CountDownLatch(1)
+        feed.hold = hold
         observer.onStart(owner)
+        hold.countDown()
         assertEquals(SyncOutcome.FAILED, revokt.awaitLastSync().outcome)
         assertEquals(1, feed.syncs.get())
         feed.fail = false
@@ -349,6 +355,29 @@ class RevoktLifecycleObserverTest {
 
     private val registry: LifecycleRegistry get() = owner.lifecycle as LifecycleRegistry
 
+    /**
+     * Holds the main thread on [gate] from a `hold-main` thread, and returns that thread once the main thread is in the
+     * hold, so a post made after this returns queues until [gate] opens.
+     */
+    private fun holdMain(gate: CountDownLatch): Thread {
+        val holding = CountDownLatch(1)
+        val held =
+            thread(name = "hold-main") {
+                onMain {
+                    holding.countDown()
+                    gate.await(30, TimeUnit.SECONDS)
+                }
+            }
+        assertTrue("the main thread is held", holding.await(30, TimeUnit.SECONDS))
+        return held
+    }
+
+    /**
+     * Whether the main looper's queue has no message due. Read from another thread, `ShadowLooper.isIdle` is also false
+     * while the main thread runs a message, such as [holdMain]'s hold, so it cannot show that a post queued.
+     */
+    private fun mainQueueIdle(): Boolean = Looper.getMainLooper().queue.isIdle
+
     @Test
     fun `observeLifecycle on the main thread registers at once, and the process's onStart reaches the provider`() {
         val called = CountDownLatch(1)
@@ -374,15 +403,16 @@ class RevoktLifecycleObserverTest {
     @Test
     fun `observeLifecycle off the main thread posts its registration to the main looper`() {
         val gate = CountDownLatch(1)
-        // The main thread is held, so a posted registration cannot run before the count below is read.
-        val held = thread(name = "hold-main") { onMain { gate.await(30, TimeUnit.SECONDS) } }
+        // The main thread is held, so a posted registration cannot run before the queue below is read.
+        val held = holdMain(gate)
         val failure = AtomicReference<Throwable?>()
         val registered = AtomicReference<RevoktLifecycleObserver?>()
         try {
+            assertTrue("nothing queued on the held main looper yet", mainQueueIdle())
             // This test thread is not the main thread: addObserver here would throw.
             failure.set(runCatching { registered.set(LifecycleHook.register { error("unused") }) }.exceptionOrNull())
             assertNull("addObserver refuses a background thread; the call must not reach it there", failure.get())
-            assertFalse("posted, so the held main looper has a task", shadowOf(Looper.getMainLooper()).isIdle)
+            assertFalse("posted, so the held main looper has a task", mainQueueIdle())
         } finally {
             gate.countDown()
             held.join(30_000)
@@ -399,19 +429,12 @@ class RevoktLifecycleObserverTest {
         val before = onMain { registry.observerCount }
         val gate = CountDownLatch(1)
         // The main thread is held, so both posts queue: a removal run before its registration would leave one behind.
-        val holding = CountDownLatch(1)
-        val held =
-            thread(name = "hold-main") {
-                onMain {
-                    holding.countDown()
-                    gate.await(30, TimeUnit.SECONDS)
-                }
-            }
+        val held = holdMain(gate)
         try {
-            assertTrue(holding.await(30, TimeUnit.SECONDS))
+            assertTrue("nothing queued on the held main looper yet", mainQueueIdle())
             val observer = checkNotNull(RevoktAndroid.registerObserver { error("unused") })
             RevoktAndroid.unregisterObserver(observer)
-            assertFalse("posted, so the held main looper has tasks", shadowOf(Looper.getMainLooper()).isIdle)
+            assertFalse("posted, so the held main looper has tasks", mainQueueIdle())
         } finally {
             gate.countDown()
             held.join(30_000)

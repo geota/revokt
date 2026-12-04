@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import org.gradle.process.ExecOperations
+import java.security.KeyStore
 import java.util.zip.ZipFile
+import javax.inject.Inject
 
 // The Android binding (spec §3 module table, §5.2 and docs/spec/android.md): AndroidPlatformTrust (#379); storage, the
 // fetcher and the logger (#380), and the lifecycle observer (#382).
@@ -35,6 +38,11 @@ dependencies {
     // client and the fetcher's build() checks touch no OkHttp class.
     testImplementation(project(":revokt-ktor-cio"))
     testImplementation(libs.ktor.client.okhttp) { exclude(group = "com.squareup.okhttp3") }
+
+    // The emulator suite (#385, test-plan.md "0.3 Android, OkHttp and Ktor rows" [emulator]): revokt-okhttp and its
+    // OkHttp 4.12 for the 3-arg memo leg, the pinner over a plain delegate and the wiring legs whose build() creates
+    // OkHttpClient(). The runner comes from the android-library convention.
+    androidTestImplementation(project(":revokt-okhttp"))
 
     constraints {
         // Robolectric 4.18 resolves bcprov-jdk18on 1.86 onto the unit-test classpaths; the catalog's 1.87 is the
@@ -87,20 +95,30 @@ class TestSeedFixture(
 }
 
 // The test seed is built by the engine's internal SeedJob: the unit tests are friends of revokt-engine's classes as they
-// sit on the test compile classpath, as revokt-jsse's tests are.
+// sit on the test compile classpath, as revokt-jsse's tests are. The emulator suite is too, for the internal
+// AnchorSnapshot builder its PKIX fallback row hands PkixPathBuilderFallback, as revokt-engine's own test does (#385).
+fun engineFriend(classpath: String) =
+    configurations.named(classpath).map { c ->
+        c.incoming
+            .artifactView {
+                componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
+            }.files
+    }
+
 tasks
     .withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
     .matching {
         it.name.endsWith("UnitTestKotlin")
     }.configureEach {
-        friendPaths.from(
-            configurations.named("debugUnitTestCompileClasspath").map { c ->
-                c.incoming
-                    .artifactView {
-                        componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
-                    }.files
-            },
-        )
+        friendPaths.from(engineFriend("debugUnitTestCompileClasspath"))
+    }
+
+tasks
+    .withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
+    .matching {
+        it.name == "compileDebugAndroidTestKotlin"
+    }.configureEach {
+        friendPaths.from(engineFriend("debugAndroidTestCompileClasspath"))
     }
 
 // The default `http` with revokt-okhttp on the class path (spec §4 `http`, AndroidHttpDefaultTest): the debug unit tests
@@ -157,3 +175,63 @@ val testDebugUnitTestNoLifecycle =
     }
 
 tasks.named("check") { dependsOn(testDebugUnitTestOkHttp, testDebugUnitTestNoLifecycle) }
+
+// The emulator suite's network security config (src/androidTest/res/xml/revokt_device_nsc.xml) trusts two test CAs: the
+// base config's and one host's own <trust-anchors> (AndroidTrustManagerDeviceTest, AndroidFetcherDeviceTest, #385).
+// Each is minted at build time by the JDK's keytool, EC P-256, and never committed; the test APK carries each
+// certificate (res/raw/<name>.der, which the config names) and its PKCS#8 key (res/raw/<name>_key.der), from which the
+// tests sign their leaves on the device.
+abstract class DeviceTestPki : DefaultTask() {
+    @get:OutputDirectory
+    abstract val resDir: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun mint() {
+        val raw = resDir.get().dir("raw").asFile
+        raw.deleteRecursively()
+        raw.mkdirs()
+        val keytool = File(System.getProperty("java.home"), "bin/keytool")
+        val password = "revokt"
+        for ((name, cn) in CAS) {
+            val store = File(temporaryDir, "$name.p12")
+            store.delete()
+            exec.exec {
+                val where = listOf("-keystore", store.absolutePath, "-storepass", password, "-dname", "CN=$cn")
+                commandLine(listOf(keytool.absolutePath) + KEYTOOL.split(' ') + where)
+            }
+            val keys = KeyStore.getInstance("PKCS12")
+            store.inputStream().use { keys.load(it, password.toCharArray()) }
+            File(raw, "$name.der").writeBytes(keys.getCertificate("ca").encoded)
+            File(raw, "${name}_key.der").writeBytes(keys.getKey("ca", password.toCharArray()).encoded)
+            store.delete()
+        }
+    }
+
+    private companion object {
+        const val KEYTOOL =
+            "-genkeypair -noprompt -storetype PKCS12 -alias ca -keyalg EC -groupname secp256r1 " +
+                "-sigalg SHA256withECDSA -ext bc:c -ext ku:c=keyCertSign,cRLSign -startdate -1d -validity 3650"
+        val CAS =
+            listOf("revokt_device_ca" to "revokt device test CA", "revokt_device_own_ca" to "revokt device own CA")
+    }
+}
+
+val deviceTestPki =
+    tasks.register<DeviceTestPki>("deviceTestPki") {
+        description = "Mints the emulator suite's two test CAs into its generated resources (#385)."
+        resDir.set(layout.buildDirectory.dir("generated/deviceTestPki/res"))
+    }
+
+androidComponents {
+    onVariants { variant ->
+        variant.deviceTests.values.forEach {
+            it.sources.res?.addGeneratedSourceDirectory(
+                deviceTestPki,
+                DeviceTestPki::resDir,
+            )
+        }
+    }
+}

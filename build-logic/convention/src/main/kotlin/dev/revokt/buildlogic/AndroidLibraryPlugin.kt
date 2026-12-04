@@ -34,7 +34,8 @@ import java.io.File
 /**
  * A published Android library (`revokt-android`, `revokt-android-work`; CONTRIBUTING §3, #378) on AGP 9 with its
  * built-in Kotlin: minSdk 28 (spec §3), compileSdk from the catalog, explicit API, JDK 17 bytecode built on 21, the
- * module's `consumer-rules.pro` shipped in the AAR as its consumer R8 rules, lint with `NewApi` fatal on `check`,
+ * module's `consumer-rules.pro` shipped in the AAR as its consumer R8 rules, androidx.test's AndroidJUnitRunner for the
+ * instrumented tests, lint with `NewApi` fatal on `check`,
  * Robolectric offline over the catalog's cached `android-all` jar, ktlint, detekt, API dumps (the validator's Android
  * support), the POM licence and dependency-scope assertions, dependency locking. One `maven` publication of the
  * release variant with its sources jar. The modules are included only under `-Prevokt.ci`, so `./gradlew check`
@@ -54,13 +55,10 @@ class AndroidLibraryPlugin : Plugin<Project> {
             defaultConfig {
                 minSdk = Conventions.ANDROID_MIN_SDK
                 consumerProguardFiles(CONSUMER_RULES)
-                // The emulator matrix's instrumented tests (`connectedCheck`, CONTRIBUTING §6, #384) run on the
-                // platform's own JUnit 3 runner, so the test APK adds no dependency.
+                // The emulator matrix's instrumented tests (`connectedCheck`, CONTRIBUTING §6, #384, #385) run on
+                // androidx.test's AndroidJUnitRunner, the test APK's one androidx.test dependency (below).
                 testInstrumentationRunner = INSTRUMENTATION_RUNNER
             }
-            // That runner and junit.framework, from the SDK's optional platform jars; the device provides both.
-            useLibrary("android.test.runner")
-            useLibrary("android.test.base")
             compileOptions {
                 sourceCompatibility = JavaVersion.toVersion(Conventions.JDK_RELEASE)
                 targetCompatibility = JavaVersion.toVersion(Conventions.JDK_RELEASE)
@@ -100,6 +98,8 @@ class AndroidLibraryPlugin : Plugin<Project> {
         }
         dependencies {
             "detektPlugins"(Conventions.DETEKT_RULES)
+            // androidx.test is androidTestImplementation only (maintainer, 2026-12-03, #385): the runner, with JUnit 4.
+            "androidTestImplementation"(VersionCatalog.androidxTestRunner(project))
             constraints {
                 add("ktlint", "ch.qos.logback:logback-core:1.5.34") { because("GHSA-jhq6-gfmj-v8fx, GHSA-p47f-322f-whfh, GHSA-qqpg-mvqg-649v") }
                 add("ktlint", "ch.qos.logback:logback-classic:1.5.34") { because("keeps logback-classic aligned with logback-core") }
@@ -228,7 +228,7 @@ class AndroidLibraryPlugin : Plugin<Project> {
         const val KOTLIN_COMPILE_RELEASE = "compileReleaseKotlin"
         const val JAVA_COMPILE_RELEASE = "compileReleaseJavaWithJavac"
         const val ROBOLECTRIC_CONFIGURATION = "robolectricAndroidAll"
-        const val INSTRUMENTATION_RUNNER = "android.test.InstrumentationTestRunner"
+        const val INSTRUMENTATION_RUNNER = "androidx.test.runner.AndroidJUnitRunner"
     }
 }
 
