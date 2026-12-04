@@ -7,6 +7,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.producer.ExternalCorpus
 import dev.revokt.engine.parse.producer.ProducerCorpus
+import dev.revokt.engine.walker.derViolation
 import java.io.File
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -103,11 +104,14 @@ internal object AndroidImages {
      */
     const val STRICT_DER_PROBE = "mutant/certs/letsencrypt.org-1/0:30/0:30/1:02"
 
-    /** Whether revokt rejects [STRICT_DER_PROBE], that is, #471's behaviour has landed. */
+    /**
+     * Whether revokt rejects [STRICT_DER_PROBE], that is, #471's behaviour has landed. Its rejection point is strict DER
+     * (spec §9.2; decision step 3's `NOT_DER`), not the parse, which still reads the probe.
+     */
     fun strictDerLanded(): Boolean {
         val probe =
             inputs.firstOrNull { it.name == STRICT_DER_PROBE } ?: error("$STRICT_DER_PROBE is not in the corpus")
-        return CertificateParser.parse(probe.der) !is CertificateParse.Parsed
+        return derViolation(probe.der) != null
     }
 
     /** The resource directory of the recordings. */
