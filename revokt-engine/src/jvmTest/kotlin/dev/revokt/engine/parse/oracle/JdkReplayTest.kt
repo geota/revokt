@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * The replay against oracle 1, the test JDK's `SUN` factory: run it on every matrix JDK with `-Prevokt.testJdk`. It adds
  * what only oracle 1 has: the read fallback of spec §9.2 revision 39, and the SPKI re-encoding rule's own cases.
  */
-class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Floor = 120, d6Floor = 120) {
+class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Floor = 120, d6Floor = 100) {
     private val accepted get() = PlatformReplay.jdk.accepted
 
     /**

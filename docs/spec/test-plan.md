@@ -1381,7 +1381,7 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
 - **D6 determinism and round trip**: `parse(b) == parse(b)`; offsets of TBS fields index `Cert.tbs` from its tag
   octet and re-slice it to the reported values, and, shifted by the TBS content's start in `b` less `Cert.tbs`'s header
   length, also re-slice `b` when the TBS header is definite; `parse(encoded_i,v)` has the same status and fields as
-  `parse(b)` whenever both are `Parsed` and `encoded` is strict DER, for oracle 1 and for oracle 2 on the uber artifact and on the platform tier.
+  `parse(b)` whenever both are `Parsed` and both are strict DER, for oracle 1 and for oracle 2 on the uber artifact and on the platform tier.
 - **D7 leniency corpus**: a committed corpus of real-world oddities, each entry carrying the
   recorded outcome of every oracle version and revokt's required outcome (the SCT-list outcomes named below, which
   follow from the rule above, and every outcome stated with an entry are normative; for an entry with no stated

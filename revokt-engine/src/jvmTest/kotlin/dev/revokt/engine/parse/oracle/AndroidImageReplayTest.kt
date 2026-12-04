@@ -167,7 +167,7 @@ class AndroidImageReplayTest {
         /** The floors of `ConscryptReplayTest`, whose uber artifact each image's platform Conscrypt is close to. */
         const val D1_FLOOR = 100
         const val D2_FLOOR = 120
-        const val D6_FLOOR = 120
+        const val D6_FLOOR = 100
 
         /** Fewer system CA certificates than this on an image means the store read back nothing useful. */
         const val ISSUER_STORE_FLOOR = 100

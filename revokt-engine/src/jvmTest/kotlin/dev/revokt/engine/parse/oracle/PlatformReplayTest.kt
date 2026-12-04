@@ -20,6 +20,7 @@ import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.parse.records.CorpusRecord
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerFixture
+import dev.revokt.engine.walker.derViolation
 import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -250,9 +251,10 @@ abstract class PlatformReplayTest internal constructor(
             if (assertOffsets(input.name, c)) resliced++
         }
         var roundTrips = 0
-        // The round trip compares strict-DER encodings only: one that is not is NOT_DER, whatever revokt parses.
+        // The round trip compares strict-DER bytes only: an encoding that is not is NOT_DER, whatever revokt parses, and
+        // presented bytes that are not (which API 28's and 31's Conscrypt re-encode through getEncoded()) are NOT_DER too.
         val bothParsed =
-            accepted.filter { it.strictDer }.mapNotNull { a ->
+            accepted.filter { it.strictDer && derViolation(it.presented) == null }.mapNotNull { a ->
                 CertificateParser
                     .parse(a.presented)
                     .takeIf { it is CertificateParse.Parsed && a.parse is CertificateParse.Parsed }
