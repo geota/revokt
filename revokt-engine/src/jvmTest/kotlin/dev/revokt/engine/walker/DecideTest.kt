@@ -316,6 +316,18 @@ class DecideTest {
             // No path at all stays NO_ISSUER.
             val none = WalkerFixture("not-der", "none", listOf(leaf.der), f.snapshot, f.ok, f.walk)
             assertEquals(PathStatus.NO_ISSUER, WalkerHarness.decide(none, null).path.status)
+            // A second walk that spends its budget fails closed: related junk that is not strict DER, which the first
+            // walk skips without charging it.
+            val junk =
+                List(RevoktLimits.MAX_EXPLORED + 4) { n ->
+                    w.withOuterAlgorithm(w.cert("J$n", intermediate.subject, w.name("Junk issuer $n")), outer)
+                }
+            val stuffed =
+                WalkerFixture("not-der", "spent", listOf(leaf.der) + junk.map { it.der }, f.snapshot, f.ok, f.walk)
+            val spent = WalkerHarness.decide(stuffed, null)
+            assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, spent.path.status)
+            assertEquals(PathReason.EXPLORATION_BUDGET, spent.path.reason)
+            assertEquals(WalkStats(0, 0), spent.detail.walkStats, "the first walk skipped every candidate")
         }
     }
 }
