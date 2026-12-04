@@ -626,10 +626,19 @@ Appendix A of the spec: what was verified against live sources and reference cod
 - Remote Settings base paths, verified 2026-10-22: `https://firefox.settings.services.mozilla.com/v1/` is the Kinto API (`http_api_version 1.23`, Firefox's `services.settings.server`); `/v2/` is a distinct newer server (`project_version 0.0.1`, built 2026-10-22, 235 `monitor/changes` entries) serving the same `changeset` shape and the same attachments base URL; both answered the `cert-revocations` changeset with 200. `metadata.signature` carries `ref`, `x5u`, `mode`, `type`, `signature`, `signer_id`, `public_key`.
 - Android toolchain fact, verified 2026-10-24: a library built with Kotlin 2.4 needs AGP 8.5.2 or later
   (developer.android.com, "AGP, D8, and R8 versions required for Kotlin versions"), and D8 from AGP 8.8.1 is tested
-  against OpenJDK up to 23 (the AGP 8.8 release notes). That D8 from AGP 8.5.2 to 8.8.0 dexes Java 17 class files is
-  not sourced here: a consumer fixture built with AGP 8.5.2 confirms it with the 0.3 Android modules, and if it fails,
-  the stated floor for Android consumers rises to the first AGP that passes. The 0.3 Android instrumented tier runs the
-  artifacts on every API level it covers.
+  against OpenJDK up to 23 (the AGP 8.8 release notes). The 0.3 Android instrumented tier runs the artifacts on every
+  API level it covers.
+- Android consumer floor, measured 2026-12-03 by `consumers/android-consumer` (an app at minSdk 28 depending on
+  `revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-ktor-android` and
+  `revokt-ktor-okhttp`; Gradle 8.14.8, which Gradle tests with AGP 7.3 to 8.13): AGP 8.10.0 is the first release that
+  builds it. AGP 8.5.2 fails `checkDebugAarMetadata`: WorkManager 2.12.0's AAR (through `revokt-android-work`) declares
+  `minAndroidGradlePluginVersion=8.6.0` and `minCompileSdk=35`, and OkHttp 5.5.0's `okhttp-android` AAR (through
+  `revokt-ktor-okhttp`'s Ktor engine) `minCompileSdk=37`. The SDK installs API 37 as `platforms;android-37.0`, which AGP
+  8.6.0, 8.6.1, 8.7.3, 8.8.0, 8.9.0 and 8.9.3 cannot name: `compileSdk = 37` looks for `android-37`, the string form
+  `android-37.0` fails as "Unsupported value", and `compileSdkMinor` does not exist before 8.10. AGP 8.10.0, 8.10.1,
+  8.12.3 and 8.13.2 dex every artifact (debug), link them through R8 (minified release) and pass lint with `NewApi`
+  fatal, with `compileSdk = 37` and `compileSdkMinor = 0`. R8 from 8.10.0 reads Kotlin metadata up to 2.2 and warns,
+  without failing, on 13 synthetic classes of revokt (metadata 2.4) and Ktor (2.3), whose metadata it leaves as is.
 - Android API facts, verified 2026-10-22: `CompletableFuture.completeAsync`, `orTimeout`, `completeOnTimeout`, `failedFuture` and `delayedExecutor` were added at API 31 (API-31 diff page), outside core-library desugaring; libcore's `java.net.HttpURLConnection` declares no `setAuthenticator`; `ApplicationConfig.getTrustManager()` creates one `RootTrustManager` per config under `ensureInitialized()` and `RootTrustManagerFactorySpi.engineGetTrustManagers` returns that instance; `ApplicationConfig.getConfigForHostname` lowercases and strips a trailing dot; NSC pins are `NetworkSecurityTrustManager.checkPins` on every overload, absent without a `<domain-config>`.
 - OkHttp (master `ConnectPlan.kt`, `RealConnection.kt`, `CertificatePinner.kt`): the `Handshake` is built with a lazy lambda around `certificateChainCleaner.clean(peerCertificates, host)`, `CertificatePinner.check` returns before invoking it when no pin matches, and `RealConnection.supportsUrl`/`certificateSupportHost` read `handshake.peerCertificates` for HTTP/2 coalescing; `isEligible` refuses coalescing unless the address's `hostnameVerifier === OkHostnameVerifier`.
 - eMudhra: fixture URLs live; CVE-2026-111943; Go 1.27.3; Firefox 158.0.1; NSS 3.131.1.

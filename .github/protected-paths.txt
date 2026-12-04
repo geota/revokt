@@ -15,6 +15,10 @@ docs/spec/**
 gradle/libs.versions.toml
 gradle/verification-metadata.xml
 gradle/verification-keyring.keys
+consumers/android-consumer/settings.gradle.kts
+consumers/android-consumer/gradle/wrapper/**
+consumers/android-consumer/gradle/verification-metadata.xml
+consumers/android-consumer/gradle/verification-keyring.keys
 gradle/corpus-pin.properties
 gradle/oracle-matrix.properties
 **/*.lockfile
