@@ -65,6 +65,7 @@ tasks.withType<Test>().configureEach {
         rootDir.resolve("../docs/spec/test-plan.md"),
         rootDir.resolve("../revokt-engine/src/jvmTest/resources/dev/revokt/engine/policy/rule-growability.tsv"),
         rootDir.resolve("../gradle/verification-keyring.keys"),
+        rootDir.resolve("../consumers/android-consumer/gradle/verification-metadata.xml"),
     ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("rootProjectFiles")
 }
 

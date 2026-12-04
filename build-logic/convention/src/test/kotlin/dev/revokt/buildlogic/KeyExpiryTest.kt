@@ -11,6 +11,7 @@ import java.time.ZoneOffset
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class KeyExpiryTest {
@@ -196,6 +197,42 @@ class KeyExpiryTest {
         assertTrue(problems("no keys here", metadata(), "").single().startsWith("gradle/verification-keyring.keys"))
         val v6 = armor(packet(6, byteArrayOf(6) + primaryBody.copyOfRange(1, primaryBody.size)))
         assertTrue("version 6" in problems(v6, metadata(), "").single())
+    }
+
+    @Test
+    fun `the day checked can move ahead but never back, and a malformed one fails`() {
+        val now = LocalDate.of(2026, 12, 4)
+        assertEquals(now, KeyExpiry.effectiveToday(now, null))
+        assertEquals(LocalDate.of(2027, 1, 11), KeyExpiry.effectiveToday(now, "2027-01-11"))
+        assertEquals(now, KeyExpiry.effectiveToday(now, "2026-12-03"))
+        assertEquals(now, KeyExpiry.effectiveToday(now, "2020-01-01"))
+        assertEquals(now, KeyExpiry.effectiveToday(now, "2026-12-04"))
+        for (bad in listOf("", "2027-1-11", "2027-02-30", "tomorrow", "2027-01-11T00:00")) {
+            val e = assertFailsWith<IllegalArgumentException>(bad) { KeyExpiry.effectiveToday(now, bad) }
+            assertTrue("-Prevokt.keyExpiryToday=$bad is not yyyy-mm-dd" == e.message, e.message)
+        }
+    }
+
+    @Test
+    fun `every build's files are checked against the one ledger`() {
+        val root = KeyExpiry.Build("gradle", keyring(), metadata())
+        val consumer = KeyExpiry.Build("consumers/android-consumer/gradle", keyring(), metadata(groupTrust(primary)))
+        // The consumer's group trust needs the primary's line, so the line is not stale even though the root trusts nothing widely.
+        assertEquals(emptyList(), KeyExpiry.problems(listOf(root, consumer), "$primary never\n", today))
+        val found = KeyExpiry.problems(listOf(root, consumer), "$primary 2027-02-01\n", today)
+        assertEquals(1, found.size, found.toString())
+        assertTrue(found[0].startsWith("consumers/android-consumer/gradle/verification-metadata.xml: trusted key $primary expires on 2027-02-01"), found[0])
+        val missing = KeyExpiry.problems(listOf(root, consumer), "", today)
+        assertTrue(missing.single().startsWith("consumers/android-consumer/gradle/verification-metadata.xml:"), missing.single())
+        val malformed = KeyExpiry.problems(listOf(root, KeyExpiry.Build("consumers/android-consumer/gradle", "none", metadata())), "", today)
+        assertTrue(malformed.single().startsWith("consumers/android-consumer/gradle/verification-keyring.keys:"), malformed.single())
+    }
+
+    @Test
+    fun `the Android consumer's committed metadata trusts every key for exact versions only`() {
+        val trusted = KeyExpiry.parseTrustedKeys(File("../../consumers/android-consumer/gradle/verification-metadata.xml").readText())
+        assertTrue(trusted.isNotEmpty())
+        assertEquals(emptyList(), trusted.filter { it.wide })
     }
 
     @Test

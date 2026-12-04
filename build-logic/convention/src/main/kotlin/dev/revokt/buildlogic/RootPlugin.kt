@@ -92,8 +92,11 @@ class RootPlugin : Plugin<Project> {
         val verifyKeyExpiry = tasks.register<VerifyKeyExpiryTask>("verifyKeyExpiry") {
             description = "No key trusted beyond exact versions is expired or expires within 90 days (docs/dev/deps.md, #468)."
             group = "verification"
-            keyring.set(layout.projectDirectory.file("gradle/verification-keyring.keys"))
-            metadata.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
+            // The root build's files and the Android consumer's (#464), which has its own.
+            val dirs = listOf("gradle", "consumers/android-consumer/gradle")
+            verificationDirs.set(dirs)
+            verificationFiles.from(dirs.flatMap { listOf("$it/verification-keyring.keys", "$it/verification-metadata.xml") })
+            rootDir.set(layout.projectDirectory)
             ledger.set(layout.projectDirectory.file(KeyExpiry.LEDGER))
             asOf.set(providers.gradleProperty("revokt.keyExpiryToday"))
         }

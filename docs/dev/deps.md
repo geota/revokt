@@ -57,12 +57,27 @@ gpg --status-fd 1 --verify <file>.asc <file>   # VALIDSIG <signing key> <date> <
 
 `verifyKeyExpiry` enforces the rule (#468). It runs on `check` and in the nightly, needs no network, and fails when a
 key trusted beyond exact versions (a group, a name without a version, or a regex) is expired or expires within 90 days,
-the 90th day included. A key's expiry is the earlier of its own and its primary key's. A subkey's own expiry comes
-from its newest binding signature in `verification-keyring.keys`. A primary key's comes from
-`gradle/verification-key-expiry.txt`: one line per primary key of every such trusted key, `<fingerprint> <yyyy-mm-dd>`
-or `<fingerprint> never`, read with the commands above. The task also fails when that file misses a primary key that
-needs a line, or lists one that needs none. So a dependency update that adds or widens a trusted key adds the primary
-key's line in the same PR, and one that pins a key to exact versions removes its line.
+the 90th day included. It reads the root build's `gradle/verification-*` files and `consumers/android-consumer`'s own
+(#464). A key's expiry is the earlier of its own and its primary key's. A subkey's own expiry comes from its newest
+binding signature in `verification-keyring.keys`. A primary key's comes from `gradle/verification-key-expiry.txt`, one
+file for both builds: one line per primary key of every such trusted key, `<fingerprint> <yyyy-mm-dd>` or
+`<fingerprint> never`. The task also fails when that file misses a primary key that needs a line, or lists one that
+needs none. So a dependency update that adds or widens a trusted key adds the primary key's line in the same PR, and
+one that pins a key to exact versions removes its line. To write a line, or to review a change to the file, fetch every
+listed key and compare, in bash; no output from `diff` means every date matches the key server's newest
+self-signature (add the new fingerprint to the list first when adding a line):
+
+```
+export GNUPGHOME=$(mktemp -d)
+grep -E '^[0-9A-F]{40} ' gradle/verification-key-expiry.txt | sed 's/ *#.*//' > /tmp/ledger.txt
+cut -d' ' -f1 /tmp/ledger.txt | while read -r fpr; do
+  exp=$(curl -fsS "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$fpr" \
+    | gpg --batch --show-keys --with-colons | awk -F: '$1=="pub" { print $7; exit }')
+  if [ -z "$exp" ]; then day=never; else day=$(date -u -d "@$exp" +%F 2>/dev/null || date -u -r "$exp" +%F); fi
+  printf '%s %s\n' "$fpr" "$day"
+done | diff <(tr -s ' ' < /tmp/ledger.txt) -
+```
+
 `-Prevokt.keyExpiryToday=<yyyy-mm-dd>` checks as of a later day; it ignores a date before today, so it can look ahead
 but never hide an expiry. Keys trusted only for exact versions are not checked: their files are pinned by version, and
 the signature times were checked when they were pinned.

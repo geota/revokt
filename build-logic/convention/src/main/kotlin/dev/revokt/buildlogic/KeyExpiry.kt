@@ -5,10 +5,15 @@ package dev.revokt.buildlogic
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -28,7 +33,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * key that `gradle/verification-metadata.xml` trusts beyond exact versions (a group, a name, or a regex) must not be
  * expired or expire within [WINDOW_DAYS] days. A key's expiry is the earlier of its own and its primary key's: a
  * subkey's comes from its newest binding signature in `gradle/verification-keyring.keys`; a primary key's from
- * `gradle/verification-key-expiry.txt`, because Gradle's export keeps no self-signature to read it from. No network.
+ * `gradle/verification-key-expiry.txt`, because Gradle's export keeps no self-signature to read it from. The same holds
+ * for every build with its own verification files (consumers/android-consumer, #464). No network.
  */
 internal object KeyExpiry {
     const val WINDOW_DAYS = 90L
@@ -41,53 +47,82 @@ internal object KeyExpiry {
     /** One `<trusted-key>`: [wide] when any of its scopes is not an exact, non-regex group, name and version. */
     data class TrustedKey(val id: String, val wide: Boolean, val scopes: List<String>)
 
-    /** Every reason the build must stop, each with what to do; empty when every widely trusted key is good past the window. */
-    fun problems(keyringText: String, metadataText: String, ledgerText: String, today: LocalDate): List<String> {
-        val found = mutableListOf<String>()
-        val keys = try {
-            parseKeyring(keyringText)
-        } catch (e: IllegalArgumentException) {
-            return listOf("gradle/verification-keyring.keys: ${e.message}; regenerate it with the recipe in docs/dev/deps.md.")
-        }
-        val trusted = try {
-            parseTrustedKeys(metadataText)
-        } catch (e: IllegalArgumentException) {
-            return listOf("gradle/verification-metadata.xml: ${e.message}.")
-        }
+    /** One build's verification files: [dir] is where they live (`gradle` or `consumers/android-consumer/gradle`). */
+    data class Build(val dir: String, val keyringText: String, val metadataText: String)
+
+    /** [problems] for the root build alone. */
+    fun problems(keyringText: String, metadataText: String, ledgerText: String, today: LocalDate): List<String> =
+        problems(listOf(Build("gradle", keyringText, metadataText)), ledgerText, today)
+
+    /**
+     * Every reason the build must stop, each with what to do; empty when every widely trusted key of every [builds] is
+     * good past the window. One ledger serves them all: a line is needed when any build trusts its key widely.
+     */
+    fun problems(builds: List<Build>, ledgerText: String, today: LocalDate): List<String> {
         val ledger = try {
             parseLedger(ledgerText)
         } catch (e: IllegalArgumentException) {
             return listOf("$LEDGER: ${e.message}.")
         }
-        val deadline = today.plusDays(WINDOW_DAYS)
+        val found = mutableListOf<String>()
         val neededPrimaries = mutableSetOf<String>()
+        for (build in builds) found += problems(build, ledger, today, neededPrimaries)
+        for (stale in ledger.keys - neededPrimaries) {
+            found += "$LEDGER lists $stale, which is not the primary key of any key trusted beyond exact versions: remove the line."
+        }
+        return found
+    }
+
+    private fun problems(build: Build, ledger: Map<String, LocalDate?>, today: LocalDate, neededPrimaries: MutableSet<String>): List<String> {
+        val keyringPath = "${build.dir}/verification-keyring.keys"
+        val metadataPath = "${build.dir}/verification-metadata.xml"
+        val keys = try {
+            parseKeyring(build.keyringText)
+        } catch (e: IllegalArgumentException) {
+            return listOf("$keyringPath: ${e.message}; regenerate it with the recipe in docs/dev/deps.md.")
+        }
+        val trusted = try {
+            parseTrustedKeys(build.metadataText)
+        } catch (e: IllegalArgumentException) {
+            return listOf("$metadataPath: ${e.message}.")
+        }
+        val found = mutableListOf<String>()
+        val deadline = today.plusDays(WINDOW_DAYS)
         for (tk in trusted.filter { it.wide }) {
             val matches = keys.filter { it.fingerprint == tk.id || (tk.id.length == 16 && it.fingerprint.endsWith(tk.id)) }
             val key = matches.singleOrNull()
             if (key == null) {
-                found += "trusted key ${tk.id} is ${if (matches.isEmpty()) "missing from" else "ambiguous in"} gradle/verification-keyring.keys: " +
+                found += "$metadataPath: trusted key ${tk.id} is ${if (matches.isEmpty()) "missing from" else "ambiguous in"} $keyringPath: " +
                     "export it with the recipe in docs/dev/deps.md (--export-keys), or name it by its full fingerprint."
                 continue
             }
             neededPrimaries += key.primary
             if (key.primary !in ledger) {
-                found += "trusted key ${tk.id} (${tk.scopes.joinToString()}) has primary key ${key.primary}, which $LEDGER does not list: " +
-                    "read the primary key's expiry from a key server (the commands in $DEPS) and add the line \"${key.primary} <yyyy-mm-dd or never>\"."
+                found += "$metadataPath: trusted key ${tk.id} (${tk.scopes.joinToString()}) has primary key ${key.primary}, which $LEDGER does not list: " +
+                    "read the primary key's expiry from a key server (the script in $DEPS) and add the line \"${key.primary} <yyyy-mm-dd or never>\"."
                 continue
             }
             val own = key.expiry?.atOffset(ZoneOffset.UTC)?.toLocalDate()
             val expiry = listOfNotNull(own, ledger.getValue(key.primary)).minOrNull() ?: continue
             if (!expiry.isAfter(deadline)) {
                 val state = if (expiry.isAfter(today)) "expires on $expiry, within $WINDOW_DAYS days of $today" else "expired on $expiry"
-                found += "trusted key ${tk.id} $state, yet is trusted for ${tk.scopes.joinToString()}: trust it only for the exact group, " +
+                found += "$metadataPath: trusted key ${tk.id} $state, yet is trusted for ${tk.scopes.joinToString()}: trust it only for the exact group, " +
                     "name and version of each file it signed while valid, checked by gpg --verify, or take the owner's extended expiry " +
                     "($DEPS)."
             }
         }
-        for (stale in ledger.keys - neededPrimaries) {
-            found += "$LEDGER lists $stale, which is not the primary key of any key trusted beyond exact versions: remove the line."
-        }
         return found
+    }
+
+    /**
+     * The day to check as of: [requested] (`-Prevokt.keyExpiryToday`) when it is later than [now], else [now], so the
+     * property can look ahead but never hide an expiry. A value that is not `yyyy-mm-dd` is an error.
+     */
+    fun effectiveToday(now: LocalDate, requested: String?): LocalDate {
+        if (requested == null) return now
+        val date = runCatching { LocalDate.parse(requested) }
+            .getOrElse { e -> throw IllegalArgumentException("-Prevokt.keyExpiryToday=$requested is not yyyy-mm-dd", e) }
+        return maxOf(now, date)
     }
 
     /** `<fingerprint> <yyyy-mm-dd | never>` per line; `#` starts a comment. Null means the primary key never expires. */
@@ -294,13 +329,17 @@ internal object KeyExpiry {
  * of a later day (a date before today is ignored, so it can look ahead but never hide an expiry).
  */
 abstract class VerifyKeyExpiryTask : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val keyring: RegularFileProperty
+    /** Each build's verification directory, relative to [rootDir]: `gradle`, `consumers/android-consumer/gradle`. */
+    @get:Input
+    abstract val verificationDirs: ListProperty<String>
 
-    @get:InputFile
+    /** The `verification-keyring.keys` and `verification-metadata.xml` of each of [verificationDirs]. */
+    @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val metadata: RegularFileProperty
+    abstract val verificationFiles: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val rootDir: DirectoryProperty
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -317,17 +356,16 @@ abstract class VerifyKeyExpiryTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val now = LocalDate.now(ZoneOffset.UTC)
-        val requested = asOf.orNull?.let {
-            runCatching { LocalDate.parse(it) }.getOrElse { _ -> throw GradleException("verifyKeyExpiry: -Prevokt.keyExpiryToday=$it is not yyyy-mm-dd.") }
+        val today = try {
+            KeyExpiry.effectiveToday(LocalDate.now(ZoneOffset.UTC), asOf.orNull)
+        } catch (e: IllegalArgumentException) {
+            throw GradleException("verifyKeyExpiry: ${e.message}.", e)
         }
-        val today = listOfNotNull(now, requested).max()
-        val found = KeyExpiry.problems(
-            keyring.get().asFile.readText(),
-            metadata.get().asFile.readText(),
-            ledger.get().asFile.readText(),
-            today,
-        )
+        val root = rootDir.get().asFile
+        val builds = verificationDirs.get().map { dir ->
+            KeyExpiry.Build(dir, root.resolve("$dir/verification-keyring.keys").readText(), root.resolve("$dir/verification-metadata.xml").readText())
+        }
+        val found = KeyExpiry.problems(builds, ledger.get().asFile.readText(), today)
         if (found.isNotEmpty()) throw GradleException("verifyKeyExpiry (as of $today):\n" + found.joinToString("\n") { "  - $it" })
     }
 }
