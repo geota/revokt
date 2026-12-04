@@ -61,7 +61,7 @@ expiring key's former scope, whose SHA-256s match the ones recorded:
 | `4F8FEC6785F611D9A712EA2734918B7D3969D2F5` (Brad Corso) | 2021-07-16 | `com.google.dagger` | `dagger` 2.28.3 | 2020-07-17 |
 | `1D0A8B5E77C678A7C724445ABF984B4145EA13F7` (Egor Andreevici) | 2022-06-18 | `com.squareup` | `javapoet` 1.13.0 | 2020-06-18 (`javawriter` 2.5.0 is signed by Jake Wharton's `90EE1978…`, which does not expire) |
 | `D477D51812E692011DB11E66A6EA2E2BF22E0543` (Tobias Warneke) | 2022-11-01 | `io.github.java-diff-utils` | `java-diff-utils` and `java-diff-utils-parent` 4.12 | 2022-07-22 |
-| `8569C95CADC508B09FE90F3002216ED811210DAA` (Chao Zhang) | 2023-01-17 | `io.github.detekt.sarif4k` | nothing: removed from trust and from the keyring | `sarif4k` and `sarif4k-jvm` 0.5.0 on 2023-09-24 and 0.6.0 on 2024-03-11, all after the expiry (the key server holds one self-signature, from 2021-01-17, and `keys.openpgp.org` does not have the key), so these five files ignore the key and are verified by SHA-256 only |
+| `8569C95CADC508B09FE90F3002216ED811210DAA` (Chao Zhang) | 2023-01-17 | `io.github.detekt.sarif4k` | nothing: removed from trust and from the keyring | `sarif4k` and `sarif4k-jvm` 0.5.0 on 2023-09-24 and 0.6.0 on 2024-03-11, all after the expiry (`keyserver.ubuntu.com` holds one self-signature, from 2021-01-17, setting a two-year expiry; `keys.openpgp.org` serves the key with no user ID and no newer self-signature), so these five files ignore the key and are verified by SHA-256 only |
 | `4BF79B8259007B566D2FCE82296CD27F60EED12C` (Charles Lee) | 2023-05-23 | `com.google.crypto.tink` | `tink` 1.7.0 | 2022-08-10 |
 | `78DF98EF7F95578FD545B9A159A7C2A1BD98C013` (Jason Hunter) | 2023-12-06 | `org.jdom` | `jdom2` 2.0.6.1 | 2021-12-06 |
 | `3051D45031E13516A6E8FAFF280D66A55F5316C5` (Brian Campbell) | 2024-05-31 | `org.bitbucket.b_c` | `jose4j` 0.9.6 | 2024-03-06 |
@@ -75,7 +75,7 @@ The keys already trusted for exact versions were re-checked, and each of their f
 2024-03-28 to 2024-10-22) and `AE9E53FC…` (2026-08-15; the `apache` 17 POM, its only file, 2015-04-24). The next
 group-wide key to come within 90 days of expiry is Kotlin's signing subkey `6F538074CCEBF35F28AF9B066A0975F8B1127B83`
 (its primary expires the same day), trusted for `org.jetbrains.kotlin` until 2027-04-11: by 2027-01-11 it is either
-extended upstream or pinned.
+extended upstream or pinned (#468).
 
 ## The seed job's oldest supported release
 
@@ -275,7 +275,8 @@ tests): three signing subkeys of Google's primary `EB4C1BFD4F042F6DDDCCEC917721F
 keyring and listed under that primary in Google's published key `dl.google.com/linux/linux_signing_key.pub`, and each
 trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `a1947d1`):
 `0E225917414670F4442C250DFD533C07C264648F` (above) also trusts `androidx.lifecycle`;
-`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core`; and
+`0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (above) also trusts `androidx.collection` and `androidx.core` (narrowed by #446
+to exact versions: see "Expired and expiring keys"); and
 `A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14) now trusts exactly `androidx.annotation`
 `annotation` and `annotation-jvm` 1.9.1 and `androidx.profileinstaller` `profileinstaller` 1.4.0, the files it signed
 on 2024-10-22 and 2024-09-12. Gradle's verification reads no key expiry or signature time, so an expired key trusted
@@ -315,7 +316,8 @@ androidx.test's runner 1.7.0 (#385; the maintainer approved androidx.test as `an
 both listed under it in Google's published key `dl.google.com/linux/linux_signing_key.pub` and trusted for
 `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`androidx-main` at `100fac9`):
 `0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42` (2024-01-30, expires 2027-01-29) signed `runner` 1.7.0 and `storage` 1.6.0
-on 2025-07-30, which its existing `androidx.test` trust covers, unchanged here; `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B`
+on 2025-07-30, which its existing `androidx.test` trust covers, unchanged here (that trust was narrowed by #446 to exact
+versions: see "Expired and expiring keys"); `8461EFA0E74ABAE010DE66994EB27DB2A3B88B8B`
 (2021-10-26, expired 2024-10-25) signed `annotation` and `annotation-jvm` 1.7.0 on 2023-08-29, while valid, so it now
 also trusts exactly those two at 1.7.0 (#446's rule). Checked by `gpg --verify` of the `dl.google.com` `.asc`
 signatures for the 9 AARs, jars, POMs and `.module` files, each under the subkey named, whose SHA-256s match the ones
