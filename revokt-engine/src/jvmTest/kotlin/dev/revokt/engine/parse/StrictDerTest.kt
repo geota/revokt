@@ -268,6 +268,40 @@ class StrictDerTest {
     }
 
     @Test
+    fun `strict DER the edges each clause draws`() {
+        val strict =
+            listOf(
+                "an unknown extension's value, opaque however it is encoded" to
+                    TestCert(extensions = listOf(TestDer.extension("1.2.3.4", bytes(0x30, 0x81, 0x01, 0x00)))).der,
+                "a UTCTime in 1970" to TestCert(validity = validity(tlv(0x17, TestDer.ascii("700101000000Z")))).der,
+                "a UTCTime in 2049" to TestCert(validity = validity(tlv(0x17, TestDer.ascii("491231235959Z")))).der,
+                "a GeneralizedTime in 1970" to
+                    TestCert(validity = validity(tlv(0x18, TestDer.ascii("19700101000000Z")))).der,
+                "a signatureValue of no octets but its unused-bits octet" to
+                    TestCert(signature = tlv(0x03, bytes(0))).der,
+            )
+        for ((name, der) in strict) assertEquals(null, derViolation(der), name)
+        val notStrict =
+            listOf(
+                Triple(
+                    "a UTCTime in 1950",
+                    TestCert(validity = validity(tlv(0x17, TestDer.ascii("500101000000Z")))).der,
+                    DerClause.TIME,
+                ),
+                Triple(
+                    "a GeneralizedTime in 1969",
+                    TestCert(validity = validity(tlv(0x18, TestDer.ascii("19691231235959Z")))).der,
+                    DerClause.TIME,
+                ),
+                Triple("bytes after the RSAPublicKey", TestCert(spki = rsaSpki(rsaKey + tlv(0x05))).der, DerClause.KEY),
+            )
+        for ((name, der, clause) in notStrict) assertEquals(clause, derViolation(der), name)
+        // Bytes the parser rejects: an end-of-contents tag is not DER; a primitive element is not walked into.
+        assertEquals(DerClause.HEADER, StrictDer.encodingViolation(bytes(0x00, 0x00)))
+        assertEquals(null, StrictDer.encodingViolation(bytes(0x04, 0x01, 0xff)))
+    }
+
+    @Test
     fun `strict DER DER-clean bytes that are not a Certificate stay PARSE_FAILED(STRUCTURE), and no bytes too`() {
         for ((name, der) in listOf(
             "a NULL after Certificate" to TestCert(outerTrailing = tlv(0x05)).der,

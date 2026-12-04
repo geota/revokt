@@ -287,6 +287,25 @@ class DecideTest {
     }
 
     @Test
+    fun `strict DER an anchor that is not strict DER is skipped, and a path only to it is NOT_DER`() {
+        // Anchors are held to the rule as webpki and mozilla::pkix hold them (B92): the store's own copy is skipped.
+        with(Honest()) {
+            val outer = TestDer.seq(TestDer.oid("1.3.6.1.4.1.99999.91.99"))
+            val badRoot = w.withOuterAlgorithm(root, outer)
+            val f = fixture("not-der", "anchor", listOf(leaf, intermediate), notFound(NoIssuerReason.UNANCHORED))
+            val only =
+                WalkerFixture("not-der", "anchor", f.presented, listOf(badRoot.der), f.ok, f.walk)
+            val d = WalkerHarness.decide(only, null)
+            assertPath(d, "anchor not strict DER") {
+                status(PathStatus.NOT_DER).walkerReason(NoIssuerReason.UNANCHORED).derClause(DerClause.ALGORITHM)
+            }
+            // Beside the clean root, the clean one terminates the path.
+            val both = WalkerFixture("not-der", "both", f.presented, listOf(badRoot.der, root.der), f.ok, f.walk)
+            assertEquals(PathStatus.FOUND, WalkerHarness.decide(both, null).path.status)
+        }
+    }
+
+    @Test
     fun `strict DER the only path through a certificate that is not strict DER is NOT_DER, however it was found`() {
         with(Honest()) {
             val outer = TestDer.seq(TestDer.oid("1.3.6.1.4.1.99999.91.99"))
@@ -316,6 +335,10 @@ class DecideTest {
             // No path at all stays NO_ISSUER.
             val none = WalkerFixture("not-der", "none", listOf(leaf.der), f.snapshot, f.ok, f.walk)
             assertEquals(PathStatus.NO_ISSUER, WalkerHarness.decide(none, null).path.status)
+            // A candidate that is not strict DER and verifies nothing: both walks end without a path, NO_ISSUER.
+            val stray = w.withOuterAlgorithm(w.cert("S", intermediate.subject, w.name("Stray issuer")), outer)
+            val strayOnly = WalkerFixture("not-der", "stray", listOf(leaf.der, stray.der), f.snapshot, f.ok, f.walk)
+            assertEquals(PathStatus.NO_ISSUER, WalkerHarness.decide(strayOnly, null).path.status)
             // A second walk that spends its budget fails closed: related junk that is not strict DER, which the first
             // walk skips without charging it.
             val junk =
