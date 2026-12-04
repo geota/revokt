@@ -28,7 +28,9 @@ internal object JavaFields {
     /**
      * The §9.2 normalised fields of [x509] against revokt's [c]: the serial by value, the SPKI by SHA-256, the names in
      * `CANONICAL` form, every extension value unwrapped, the critical OIDs and the validity in epoch milliseconds.
-     * revokt's side is computed outside the getter's guard, so only a platform getter can make a field `unavailable`.
+     * revokt's side is computed outside the getter's guard, so only the platform can make a field `unavailable`: its
+     * getter, or, for a name, its own `X500Principal` refusing revokt's raw bytes (Android's libcore can, where the JDK
+     * does not), since the normalisation is the platform's.
      */
     fun compare(
         x509: X509Certificate,
@@ -39,8 +41,8 @@ internal object JavaFields {
         return listOf(
             field("serial", c.rawSerial().takeIf { it.isNotEmpty() }?.let(::BigInteger)) { x509.serialNumber },
             field("spki", sha(c.rawSpki())) { sha(x509.publicKey.encoded) },
-            field("issuer", canonical(X500Principal(c.rawIssuer()))) { canonical(x509.issuerX500Principal) },
-            field("subject", canonical(X500Principal(c.rawSubject()))) { canonical(x509.subjectX500Principal) },
+            name("issuer", c.rawIssuer()) { x509.issuerX500Principal },
+            name("subject", c.rawSubject()) { x509.subjectX500Principal },
             // `getExtensionValue` answers one value per OID, the first where a platform accepts duplicates (Conscrypt).
             field(
                 "extensions",
@@ -74,6 +76,24 @@ internal object JavaFields {
         } catch (e: RuntimeException) {
             Field(name, "getter threw $e", unavailable = true)
         }
+
+    /**
+     * A name field: revokt's [raw] name and the platform's principal, both as `X500Principal(raw).getName(CANONICAL)`.
+     * Where the runtime's `X500Principal` refuses [raw], the comparison cannot be made and the field is `unavailable`.
+     */
+    private fun name(
+        name: String,
+        raw: ByteArray,
+        platform: () -> X500Principal,
+    ): Field {
+        val revokt =
+            try {
+                canonical(X500Principal(raw))
+            } catch (e: IllegalArgumentException) {
+                return Field(name, "the runtime's X500Principal refuses revokt's raw name: $e", unavailable = true)
+            }
+        return field(name, revokt) { canonical(platform()) }
+    }
 
     /** The dotted OID, or a placeholder no JDK OID equals where revokt cannot name it. */
     private fun name(e: Extension): String = e.oidDotted ?: "unnamed@${e.oid.start}"
