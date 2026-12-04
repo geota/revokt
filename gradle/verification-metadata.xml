@@ -8,9 +8,9 @@
          <key-server uri="https://keys.openpgp.org"/>
       </key-servers>
       <ignored-keys>
-         <!-- #215: these keys sign only the two BOM POMs pitest-junit5-plugin's POM imports (Groovy's and Spock's), which
-              are verified by SHA-256 below instead of trusting two more keys. -->
-         <ignored-key id="6A65176A0FB1CD0B" reason="Paul King (Groovy): signs groovy-bom 4.0.11's POM only; checked by SHA-256"/>
+         <!-- #215: these keys sign only the two BOM POMs pitest-junit5-plugin's POM imports (Groovy's and Spock's), and
+              groovy-bom's .module (#466), which are verified by SHA-256 below instead of trusting two more keys. -->
+         <ignored-key id="6A65176A0FB1CD0B" reason="Paul King (Groovy): signs groovy-bom 4.0.11's POM and .module only; checked by SHA-256"/>
          <ignored-key id="72FEFD1572EB75E1" reason="Spockframework Robot: signs spock-bom 2.3-groovy-4.0's POM only; checked by SHA-256"/>
          <!-- #379: Sonatype's keys sign only the two parent POMs Robolectric's dependencies inherit, checked by SHA-256
               below, as #215 does for the BOM POMs. -->
@@ -46,8 +46,9 @@
             <trusting group="^com[.]android($|([.].*))" regex="true"/>
          </trusted-key>
          <trusted-key id="0F06FF86BEEAF4E71866EE5232EE5355A6BC6E42">
-            <trusting group="androidx.collection"/>
-            <trusting group="androidx.core"/>
+            <trusting group="androidx.collection" name="collection" version="1.5.0"/>
+            <trusting group="androidx.collection" name="collection-jvm" version="1.5.0"/>
+            <trusting group="androidx.core" name="core-viewtree" version="1.0.0"/>
             <trusting group="androidx.room" name="room-common" version="2.7.0"/>
             <trusting group="androidx.room" name="room-common-jvm" version="2.7.0"/>
             <trusting group="androidx.room" name="room-runtime" version="2.7.0"/>
@@ -56,7 +57,10 @@
             <trusting group="androidx.sqlite" name="sqlite-android" version="2.5.0"/>
             <trusting group="androidx.sqlite" name="sqlite-framework" version="2.5.0"/>
             <trusting group="androidx.sqlite" name="sqlite-framework-android" version="2.5.0"/>
-            <trusting group="^androidx[.]test($|([.].*))" regex="true"/>
+            <trusting group="androidx.test" name="monitor" version="1.8.0"/>
+            <trusting group="androidx.test" name="runner" version="1.7.0"/>
+            <trusting group="androidx.test.espresso" name="espresso-idling-resource" version="3.7.0"/>
+            <trusting group="androidx.test.services" name="storage" version="1.6.0"/>
          </trusted-key>
          <trusted-key id="10F3C7A02ECA55E502BADCF3991EFB94DB91127D" group="org.ow2" name="ow2" version="1.5.1"/>
          <trusted-key id="120D6F34E627ED3A772EBBFE55C7E5E701832382" group="org.snakeyaml" name="snakeyaml-engine" version="2.7"/>
@@ -73,7 +77,7 @@
          <trusted-key id="190D5A957FF22273E601F7A7C92C5FEC70161C62" group="org.apache"/>
          <trusted-key id="19BEAB2D799C020F17C69126B16698A4ADF4D638" group="org.checkerframework"/>
          <trusted-key id="1A55F091AD28C07F831FA44D7905DE25C78AD456" group="com.google.protobuf"/>
-         <trusted-key id="1D0A8B5E77C678A7C724445ABF984B4145EA13F7" group="com.squareup"/>
+         <trusted-key id="1D0A8B5E77C678A7C724445ABF984B4145EA13F7" group="com.squareup" name="javapoet" version="1.13.0"/>
          <trusted-key id="1D85469D8559C2E1DF5F925131D2D79DF7E85DD3" group="org.jcommander" name="jcommander" version="1.85"/>
          <trusted-key id="2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC" group="com.almworks.sqlite4java" name="sqlite4java" version="1.0.392"/>
          <trusted-key id="2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB">
@@ -89,7 +93,7 @@
          <trusted-key id="2E3A1AFFE42B5F53AF19F780BCF4173966770193" group="org.jetbrains" name="annotations" version="13.0"/>
          <trusted-key id="2E92113263FC31C74CCBAAB20E91C2DE43B72BB1" group="org.ec4j.core"/>
          <trusted-key id="2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC" group="org.yaml" name="snakeyaml" version="2.7"/>
-         <trusted-key id="3051D45031E13516A6E8FAFF280D66A55F5316C5" group="org.bitbucket.b_c"/>
+         <trusted-key id="3051D45031E13516A6E8FAFF280D66A55F5316C5" group="org.bitbucket.b_c" name="jose4j" version="0.9.6"/>
          <trusted-key id="31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C" group="com.googlecode.juniversalchardet"/>
          <trusted-key id="32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA" group="org.codehaus.mojo"/>
          <trusted-key id="33FD4BFD33554634053D73C0C2148900BCD3C2AF" group="^org[.]jetbrains($|([.].*))" regex="true"/>
@@ -99,9 +103,9 @@
          <trusted-key id="475F3B8E59E6E63AA78067482C7B12F2A511E325" group="org.slf4j"/>
          <trusted-key id="47EB6836245D2D40E89DFB4136D4E9618F3ADAB5" group="io.github.oshai"/>
          <trusted-key id="49CF4E3B2996BE658A57DD39655CCC51B9BD2C38" group="org.conscrypt" name="conscrypt-openjdk-uber" version="2.7.0"/>
-         <trusted-key id="4BF79B8259007B566D2FCE82296CD27F60EED12C" group="com.google.crypto.tink"/>
+         <trusted-key id="4BF79B8259007B566D2FCE82296CD27F60EED12C" group="com.google.crypto.tink" name="tink" version="1.7.0"/>
          <trusted-key id="4F7E32D440EF90A83011A8FC6425559C47CC79C4" group="javax.annotation" name="javax.annotation-api" version="1.3.2"/>
-         <trusted-key id="4F8FEC6785F611D9A712EA2734918B7D3969D2F5" group="com.google.dagger"/>
+         <trusted-key id="4F8FEC6785F611D9A712EA2734918B7D3969D2F5" group="com.google.dagger" name="dagger" version="2.28.3"/>
          <trusted-key id="517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD" group="net.sf.jopt-simple"/>
          <trusted-key id="5767F9CDE920750621875079A40E24B5B408DBD5" group="org.robolectric"/>
          <trusted-key id="5897253BEA3046AEEA95A067E93671C7272B7B3F" group="org.jdom"/>
@@ -131,7 +135,7 @@
          <trusted-key id="6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E" group="com.google.auto"/>
          <trusted-key id="7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E" group="org.tensorflow"/>
          <trusted-key id="7616EB882DAF57A11477AAF559A252FB1199D873" group="com.google.code.findbugs"/>
-         <trusted-key id="78DF98EF7F95578FD545B9A159A7C2A1BD98C013" group="org.jdom"/>
+         <trusted-key id="78DF98EF7F95578FD545B9A159A7C2A1BD98C013" group="org.jdom" name="jdom2" version="2.0.6.1"/>
          <trusted-key id="7B121B76A7ED6CE6E60AD51784E913A8E3A748C0">
             <trusting group="org.bouncycastle" name="bc-jdk18on-bom" version="1.80.2"/>
             <trusting group="org.bouncycastle" name="bcpkix-jdk18on" version="1.87"/>
@@ -152,7 +156,6 @@
             <trusting group="androidx.tracing" name="tracing-ktx" version="1.2.0"/>
          </trusted-key>
          <trusted-key id="84789D24DF77A32433CE1F079EB80E92EB2135B1" group="org.apache"/>
-         <trusted-key id="8569C95CADC508B09FE90F3002216ED811210DAA" group="io.github.detekt.sarif4k"/>
          <trusted-key id="8756C4F765C9AC3CB6B85D62379CE192D401AB61">
             <trusting group="org.jetbrains" name="annotations" version="16.0.2"/>
             <trusting group="org.jetbrains.intellij.deps" name="trove4j" version="1.0.20200330"/>
@@ -186,12 +189,15 @@
          </trusted-key>
          <trusted-key id="CE4B22DFBAE4458F43D3D5D3AD228764EA2E4BE9" group="com.toasttab.android" name="gummy-bears-api-28" version="0.16.0"/>
          <trusted-key id="D233B6C6E7EDC0866D486C166054D87C226DFDC2" group="com.code-intelligence"/>
-         <trusted-key id="D477D51812E692011DB11E66A6EA2E2BF22E0543" group="io.github.java-diff-utils"/>
+         <trusted-key id="D477D51812E692011DB11E66A6EA2E2BF22E0543">
+            <trusting group="io.github.java-diff-utils" name="java-diff-utils" version="4.12"/>
+            <trusting group="io.github.java-diff-utils" name="java-diff-utils-parent" version="4.12"/>
+         </trusted-key>
          <trusted-key id="D6F1BC78607808EC8E9F69437A8860944FAD5F62" group="org.apache.commons"/>
          <trusted-key id="DBD744ACE7ADE6AA50DD591F66B50994442D2D40" group="com.squareup.okio" version="3.6.0"/>
          <trusted-key id="E52F07877A5805F9AF4AB0ACD46C5610D06E7001" group="com.ibm.icu" name="icu4j" version="79.1"/>
          <trusted-key id="E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB" group="org.jetbrains.kotlinx"/>
-         <trusted-key id="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446" group="com.google.j2objc"/>
+         <trusted-key id="EB1B3DE71713C9EC2E87CC26EE92349AD86DE446" group="com.google.j2objc" name="j2objc-annotations" version="2.8"/>
          <trusted-key id="EE0CA873074092F806F59B65D364ABAA39A47320" group="com.google.errorprone"/>
          <trusted-key id="F254B35617DC255D9344BCFA873A8E86B4372146" group="org.apache"/>
          <trusted-key id="F3FF33E96F18AA62DD580F9651FBF517CE6D6B80" group="org.gradle.kotlin" name="gradle-kotlin-dsl-plugins" version="6.7.13"/>
@@ -1705,24 +1711,39 @@
       </component>
       <component group="io.github.detekt.sarif4k" name="sarif4k" version="0.5.0">
          <artifact name="sarif4k-0.5.0.module">
+            <ignored-keys>
+               <ignored-key id="8569C95CADC508B09FE90F3002216ED811210DAA" reason="signed 2023-09-24, after this key expired on 2023-01-17 (#446); checked by SHA-256 only"/>
+            </ignored-keys>
             <sha256 value="e72a62f07b569d13a5d66ba837e74ac33c68cfef01c13f3adde183e7ae64ce89" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.github.detekt.sarif4k" name="sarif4k" version="0.6.0">
          <artifact name="sarif4k-0.6.0.module">
+            <ignored-keys>
+               <ignored-key id="8569C95CADC508B09FE90F3002216ED811210DAA" reason="signed 2024-03-11, after this key expired on 2023-01-17 (#446); checked by SHA-256 only"/>
+            </ignored-keys>
             <sha256 value="68ae13d1f4014cb8c465474ba3f1a0246016a3455c255e6edee7548f150fa8c5" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.github.detekt.sarif4k" name="sarif4k-jvm" version="0.5.0">
          <artifact name="sarif4k-jvm-0.5.0.module">
+            <ignored-keys>
+               <ignored-key id="8569C95CADC508B09FE90F3002216ED811210DAA" reason="signed 2023-09-24, after this key expired on 2023-01-17 (#446); checked by SHA-256 only"/>
+            </ignored-keys>
             <sha256 value="948a3bad5ce43582aad460366096ca50b491f68a86b586189deb3fa8350e76b1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.github.detekt.sarif4k" name="sarif4k-jvm" version="0.6.0">
          <artifact name="sarif4k-jvm-0.6.0.jar">
+            <ignored-keys>
+               <ignored-key id="8569C95CADC508B09FE90F3002216ED811210DAA" reason="signed 2024-03-11, after this key expired on 2023-01-17 (#446); checked by SHA-256 only"/>
+            </ignored-keys>
             <sha256 value="b3ac96dd97acba8318dbe26f6a432d6c6db91c46c780805e8928b8103e5763dc" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="sarif4k-jvm-0.6.0.module">
+            <ignored-keys>
+               <ignored-key id="8569C95CADC508B09FE90F3002216ED811210DAA" reason="signed 2024-03-11, after this key expired on 2023-01-17 (#446); checked by SHA-256 only"/>
+            </ignored-keys>
             <sha256 value="2dfe9f7b88f728e1ad485ab9717af06a559e025ecd5f019be8b532e9352b9875" origin="Generated by Gradle"/>
          </artifact>
       </component>
@@ -2381,6 +2402,9 @@
          </artifact>
       </component>
       <component group="org.apache.groovy" name="groovy-bom" version="4.0.11">
+         <artifact name="groovy-bom-4.0.11.module">
+            <sha256 value="6aeb51768ac49d58bf515a570f966a4cd6cf823a8a919e9e87dfdde4152101e4" origin="Maven Central, SHA-1 cross-checked, gpg-verified against Apache Groovy KEYS" reason="pitest's configuration reads this BOM's Gradle metadata; no new key for a BOM (#466)"/>
+         </artifact>
          <artifact name="groovy-bom-4.0.11.pom">
             <sha256 value="27553a483d0f46df6aa86a1ce1f4126dca34aa957b2f88aaeb63136fd847fe18" origin="Maven Central, SHA-1 cross-checked" reason="pitest-junit5-plugin's POM imports this BOM; no new key for a POM (#215)"/>
          </artifact>
