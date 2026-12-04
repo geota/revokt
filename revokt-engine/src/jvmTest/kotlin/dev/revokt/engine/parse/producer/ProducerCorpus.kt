@@ -6,6 +6,7 @@ package dev.revokt.engine.parse.producer
 import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.EnvelopeVariants
 import dev.revokt.engine.parse.LengthForm
+import dev.revokt.engine.parse.oracle.AndroidImages
 import dev.revokt.engine.parse.oracle.Oracle3a
 import dev.revokt.engine.parse.oracle.Oracle3b
 import dev.revokt.engine.parse.oracle.PlatformOracle
@@ -225,7 +226,7 @@ internal object ProducerCorpus {
 
     /**
      * The bytes revokt reads for each input a platform oracle on this run accepts: oracle 1's `getEncoded()` or platform
-     * canon (the test JDK), and oracle 2's `getEncoded()` (Conscrypt).
+     * canon (the test JDK), and oracle 2's `getEncoded()` (Conscrypt, and each emulator image's recording, #386).
      */
     fun readInputs(): List<Input> =
         PlatformOracle.all.flatMap { oracle ->
@@ -236,7 +237,7 @@ internal object ProducerCorpus {
                     ) as? PlatformOracle.Outcome.Accept
                 )?.let { oracle.read(input.name, it.certificate) }
             }
-        }
+        } + AndroidImages.oracles.flatMap { it.reads() }
 
     /**
      * Writes each distinct canon once, with its [origin], when `revokt.writeProducerInputs` names a file; returns whether

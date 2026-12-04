@@ -1346,3 +1346,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   keeping 8.5.2 for five artifacts with per-artifact floors for the other two (a), and disabling `checkAarMetadata`,
   which would hide the failure. Neither upki nor webpki publishes an Android artifact; Firefox's GeckoView AAR was
   not compared.
+- 2026-12-04 (maintainer, #386): **the SPKI re-encoding allow-list covers the encapsulated RSAPublicKey (B90).**
+  Android 34's and 36's platform Conscrypt return `getPublicKey().getEncoded()` as the whole SPKI in DER, the
+  RSAPublicKey inside the BIT STRING included, so 13 committed inputs whose RSAPublicKey header (or its n or e header)
+  is long-form with a superfluous leading zero failed D2's normalised `spki` field; the uber Conscrypt on the JVM hands
+  the key to the JDK's key factory and shows none. §9.2's first re-encoding rule now reads "every header minimal,
+  including those of the RSAPublicKey an `rsaEncryption` key's BIT STRING encapsulates" (`JdkReplayTest`,
+  `PlatformReplayTest` per image through `AndroidImageReplayTest`); the inputs carry `D2_REENCODE_ALLOW` records on
+  those images. revokt is unaffected: every SPKI hash it computes is `SHA-256(rawSpki)`, and such a leaf fails K7 and
+  is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried. Compared: webpki (upki's verifier) keeps the SPKI opaque at
+  parse and rejects the key at signature verification (aws-lc's and ring's RSAPublicKey parsers require minimal DER);
+  mozilla::pkix rejects the certificate in `CheckSubjectPublicKeyInfo` during path building; the producer rejects it;
+  upki and Firefox hash the issuer's raw SPKI bytes for CRLite, as revokt does (sources with file and line in #469).
+  Declined: keeping the narrow rule and recording the 13 as a divergence class per image.

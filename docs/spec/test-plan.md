@@ -847,9 +847,15 @@ tests; **live checks** are informational.
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
-  - `CertificateFactoryReplayTest` [emulator] (§9.2): the corpus replay against the platform `CertificateFactory`,
-    disagreements recorded per image in the oracle's format; the issuer store read back from the device; the default
-    file system lists the `unix` attribute view.
+  - `CertificateFactoryReplayTest` [emulator] (§9.2): the committed corpus replayed against the platform
+    `CertificateFactory`, each input's outcome, `getEncoded()` and D2 platform view kept in the image's committed
+    recording, which the device must reproduce (the large corpus is not on this tier). `AndroidImageReplayTest` [JVM]
+    runs D1, D2, D3 and D6 over each recording as oracle 2 at the image's system-image revision
+    (`<tag>/x86_64-<api>_r<n>`), and `RecordsTest` records the classes that hold on it under that version. The issuer
+    store read back from the device (`AndroidCAStore`'s system certificates through `getEncoded()`) is under D1 and D2
+    at zero tolerance (every certificate parses, its `Cert.tbs` is the platform's `getTBSCertificate()` and its
+    normalised Java fields are the platform's), its SHA-256 set in the recording. The default file system lists the
+    `unix` attribute view, and `JvmStorage`'s owner check reads the process uid there.
   - `MinifiedConsumerTest` [emulator; a minified release build with the shipped consumer rules] (§3, §5.2 "Consumer
     R8 rules"): each kept member (`AndroidPlatformTrust`, `RevoktTrustManager`'s two extension methods,
     `RevoktSyncWorker` and its `(Context, WorkerParameters)` constructor, `RevoktAndroid.logger()`,
@@ -1186,7 +1192,9 @@ the secondary corpus fails the job as infrastructure. A Rust or Go abort that ki
 attributed by re-running the input through the out-of-process CLI before it is filed against revokt.
 Java field normalisation: `getSerialNumber()` by value (`BigInteger` drops padding and sign-extends);
 `getPublicKey().getEncoded()` by SHA-256 against `rawSpki` with a recorded allow-list of
-re-encoding cases, two rules on the bytes alone: `rawSpki` with every header minimal (Java re-encodes RSA parameters),
+re-encoding cases, two rules on the bytes alone: `rawSpki` with every header minimal, including those of the
+RSAPublicKey an `rsaEncryption` key's BIT STRING encapsulates (Java re-encodes RSA parameters; Android's platform
+Conscrypt re-encodes the whole key),
 and `rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
 else differing (a generic key of an algorithm the platform does not know, revision 41); the getter is never hashed for
 a lookup, since every SPKI hash revokt computes is `SHA-256(rawSpki)`; `getIssuerX500Principal()` and

@@ -94,7 +94,7 @@ and requires the committed records to equal it, field for field:
 
 - **`revokt`** is revokt's parse of the input bytes `b`; where the bytes read differ, the classes are decided on those.
 - **Platform oracles** have one entry per version: oracle 1 per matrix JDK (its feature release), oracle 2 per Conscrypt
-  release. Each has `read`, the SHA-256 of the bytes revokt reads where they differ from the input, and, on an
+  release and per emulator image (its system-image revision, on the committed corpus's records only; below). Each has `read`, the SHA-256 of the bytes revokt reads where they differ from the input, and, on an
   oracle-dependent record, `holds`: whether the class holds on that oracle version. A record counts on a run where an
   entry of that run's versions holds. Oracles 3a and 3b carry their golden's outcome for the input, and oracle 4 its
   outcome for `canon` of the input, or of the bytes read (`read: …`) where the input has none. The spec's `fields |
@@ -123,6 +123,53 @@ writer once per JDK in `REVOKT_RECORD_JDKS` (by default the JDKs of `gradle/orac
 matrix's previous Conscrypt (`jvmTestConscryptPrevious`), merging each run's view: `added` dates and hand-written
 justifications are kept, rule-based justifications are recomputed, entries of versions that have left the matrix are
 pruned, and a new D8-gap entry with no zlint error gets none, so the replay fails until one is written by hand.
+
+### The instrumented tier (#386)
+
+Oracle 2 on each emulator image of `gradle/oracle-matrix.properties` is a **recording**:
+`revokt-engine/src/jvmTest/resources/dev/revokt/engine/parse/oracle/android/<key>.tsv` (`28`, `31`, `34`, `36`,
+`36-userdebug`). It holds the image's version (its system-image revision, `<tag>/x86_64-<api>_r<n>`, the file under
+`sys-img/` without `.zip`), what the device reported beside it (build fingerprint, Conscrypt APEX version,
+`CertificateFactory` provider), one line per committed corpus input (`I`: outcome, `getEncoded()` where it differs from
+the input, revokt's parse of the bytes read, and the platform view D2 compares where it differs from revokt's,
+`PlatformObservation`) and the SHA-256 of each certificate of the device's issuer store (`S`). The large corpus is not on
+this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB deflated), which revokt-engine's
+`deviceReplayBundle` task writes into the APK's `replay/` assets with the matrix's images and their recordings.
+
+- On the device, revokt-android's `CertificateFactoryReplayTest` computes the image's recording with the code the JVM
+  replay uses (`src/platformView`, compiled by both) and fails until the committed one is equal: a new corpus input, a
+  Conscrypt APEX that changes an outcome, or a new image revision. It has no recording mode: nothing switches it from
+  comparing to writing, every field but the comments is compared (version, fingerprint, APEX, provider, observations,
+  issuer store), a missing recording or a device outside the matrix fails, and a recording reaches the repository only
+  by a commit. It also holds the issuer store's read-back to D1 and D2 at zero tolerance on the device.
+- **Pending #471:** API 28 and 31 have no recording yet. Their platform Conscrypt accepts non-strict DER, which revokt
+  will reject at parse in every preset with #471 (maintainer, 2026-12-04), so their recordings land with it. The
+  exemption is by name and issue (`AndroidImages.pending`, the APK's `replay/pending.tsv`): those two images' device test
+  logs its recording and is skipped with the issue named, and on both tiers the exemption fails once revokt rejects
+  `mutant/certs/letsencrypt.org-1/0:30/0:30/1:02` (a serial header in long form, #471's behaviour) or once a recording
+  exists. The tests run offline and cannot read the issue's state, so they key on the behaviour instead.
+- On the JVM, `AndroidImageReplayTest` runs every `PlatformReplayTest` check over each recording as oracle 2 at the image's
+  version (`RecordedOracle`), and requires a recording for every matrix image; `RecordsTest` records the classes that hold
+  on an image under its version, so the records writer must run after a recording changes. Its self-test records the uber
+  Conscrypt through the same code and replays it as the live oracle does.
+- **Regenerating a recording**: label a PR `run/android`. Where a recording is stale the device test fails and logs the
+  one it computed, gzipped and in base64, under the logcat tag `revokt-replay`: a line `<key> sha256 <hex> chunks <n>`,
+  then `<key> <i>/<n> <chunk>` per chunk; the failed job uploads its logcat as the `android-<key>` artifact
+  (`android-logs/logcat.txt`). Rebuild the file with the script below, which stops unless all `<n>` chunks are there
+  and the gzipped bytes hash to `<hex>`. A file cut anyway fails `check`: a recording ends in an `E` line counting its
+  `I` and `S` lines. Then re-record the goldens a new read needs (`native/revokt-oracle/record-goldens.sh`, then
+  `native/producer-oracle/record-goldens.sh`, which also runs the records writer):
+
+  ```sh
+  set -euo pipefail
+  key=34 log=logcat.txt out=revokt-engine/src/jvmTest/resources/dev/revokt/engine/parse/oracle/android
+  read -r want n <<< "$(grep " revokt-replay: $key sha256 " "$log" | tail -1 | sed 's/.* sha256 \([0-9a-f]*\) chunks \([0-9]*\)$/\1 \2/')"
+  grep " revokt-replay: $key [0-9]*/$n " "$log" | sed 's/.* revokt-replay: //' | sort -u -n -t ' ' -k2 > chunks.txt
+  [ "$(wc -l < chunks.txt | tr -d ' ')" = "$n" ] || { echo "chunks missing: $(wc -l < chunks.txt) of $n" >&2; exit 1; }
+  cut -d ' ' -f3 chunks.txt | tr -d '\n' | base64 -d > "$key.tsv.gz"
+  [ "$(shasum -a 256 "$key.tsv.gz" | cut -d ' ' -f1)" = "$want" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
+  gunzip -c "$key.tsv.gz" > "$out/$key.tsv.new" && mv "$out/$key.tsv.new" "$out/$key.tsv"
+  ```
 
 ## Clubcard corpus (`corpus/clubcard/`)
 
