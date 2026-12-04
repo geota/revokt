@@ -4,9 +4,6 @@
 # revokt-android's consumer R8 rules (docs/spec/android.md "Consumer R8 rules"), shipped in the AAR.
 
 # revokt-jsse detects AndroidPlatformTrust by name and creates it through its no-argument constructor (spec §4).
--keep class dev.revokt.android.AndroidPlatformTrust {
-    public <init>();
-}
 
 # X509TrustManagerExtensions finds these two by reflection (android.md "RevoktTrustManager on Android").
 -keep class dev.revokt.jsse.RevoktTrustManager {
