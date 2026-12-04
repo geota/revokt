@@ -287,6 +287,39 @@ class DecideTest {
     }
 
     @Test
+    fun `strict DER a second walk that finds only a strict-DER path is not NOT_DER`() {
+        // A verifier that changes its answer between the walks: the leaf's first link is INVALID, then the real one, so
+        // the first walk ends without a path and the second, run for the stray candidate, finds the honest one.
+        with(Honest()) {
+            val outer = TestDer.seq(TestDer.oid("1.3.6.1.4.1.99999.91.99"))
+            val stray = w.withOuterAlgorithm(w.cert("S", w.name("Stray"), w.name("Stray issuer")), outer)
+            val leafTbs = WalkerCerts.cert(leaf.der).tbs
+            var asked = 0
+            val flipping = { sym: SignatureVerifier ->
+                object : SignatureVerifier {
+                    override fun verify(
+                        sigAlg: ByteArray,
+                        spki: ByteArray,
+                        message: ByteArray,
+                        signature: ByteArray,
+                    ): VerifyResult =
+                        if (message.contentEquals(leafTbs) && asked++ == 0) {
+                            VerifyResult.INVALID
+                        } else {
+                            sym.verify(sigAlg, spki, message, signature)
+                        }
+
+                    override fun unsupportedOids(): Set<String> = sym.unsupportedOids()
+                }
+            }
+            val f = fixture("not-der", "flip", listOf(leaf, intermediate, stray), notFound(NoIssuerReason.NO_CANDIDATE))
+            val d = WalkerHarness.decide(f, null, verifier = flipping)
+            assertEquals(PathStatus.NO_ISSUER, d.path.status)
+            assertEquals(2, asked, "the leaf's link was asked in each walk")
+        }
+    }
+
+    @Test
     fun `strict DER an anchor that is not strict DER is skipped, and a path only to it is NOT_DER`() {
         // Anchors are held to the rule as webpki and mozilla::pkix hold them (B92): the store's own copy is skipped.
         with(Honest()) {

@@ -238,6 +238,8 @@ private fun notStrictWalk(
             strictDer = false,
         )
     return when (walk) {
+        // A path with no certificate that is not strict DER is one the first walk would have found; a verifier that
+        // changes its answer between the walks can still produce one, and then nothing is NOT_DER.
         is Walk.Found -> {
             walk.path.certs
                 .firstNotNullOfOrNull { it.derClause }
@@ -253,6 +255,28 @@ private fun notStrictWalk(
         }
     }
 }
+
+/**
+ * Step 3 on a leaf the parser rejects ([failed], its [bytes]): `NOT_DER` when its TLVs fail an encoding clause, else
+ * `PARSE_FAILED` with the parser's reason.
+ */
+private fun unparsedDraft(
+    failed: CertificateParse.Failed,
+    bytes: ByteArray,
+): Draft = unparsedClause(failed, bytes)?.let(::notDerDraft) ?: parseFailedDraft(failed.reason, null)
+
+/** Step 3's `NOT_DER` exit, with [clause]. */
+private fun notDerDraft(clause: DerClause): Draft = Draft(PathStatus.NOT_DER).apply { derClause = clause }
+
+/** Step 3's `PARSE_FAILED` exit, with [reason] and, for `PRODUCER_UNKEYABLE`, its [keyability] clause. */
+private fun parseFailedDraft(
+    reason: ParseReason,
+    keyability: KeyabilityClause?,
+): Draft =
+    Draft(PathStatus.PARSE_FAILED).apply {
+        this.reason = parseReason(reason)
+        keyabilityClause = keyability
+    }
 
 /** What step 6 found beyond the strict-DER walk and fallback: a path only through a certificate that is not, or a spent budget. */
 private sealed interface NotStrict {
@@ -279,7 +303,7 @@ private class Decider(
     /** The walk's candidates, leaf first, once step 5 has read them. */
     private var candidates: List<Cert> = emptyList()
 
-    /** The first failing clause on a step-4 or step-6 path that was not used because it is not strict DER. */
+    /** A failing clause on a step-4 or step-6 path that was not used because it is not strict DER (the later one's). */
     private var notDerPath: DerClause? = null
 
     fun run(presentedCut: Boolean): PathDecision {
@@ -291,7 +315,7 @@ private class Decider(
             when (val r = chain.parse(0)) {
                 // Unparseable: NOT_DER when its TLVs fail a strict-DER encoding clause, else PARSE_FAILED.
                 is CertificateParse.Failed -> {
-                    return stopped(r.reason, null, unparsedClause(r, chain.bytes(0)))
+                    return stopped(unparsedDraft(r, chain.bytes(0)))
                 }
 
                 is CertificateParse.Parsed -> {
@@ -299,9 +323,9 @@ private class Decider(
                 }
             }
         mismatch(leaf, 0)
-        leaf.derClause?.let { return stopped(null, null, it) }
+        leaf.derClause?.let { return stopped(notDerDraft(it)) }
         if (index.isAnchorBytes(leaf)) return anchorLeaf(leaf)
-        leaf.keyabilityClause?.let { return stopped(ParseReason.PRODUCER_UNKEYABLE, it, null) }
+        leaf.keyabilityClause?.let { return stopped(parseFailedDraft(ParseReason.PRODUCER_UNKEYABLE, it)) }
         if (presentedCut && overPresented()) return presentedCut(leaf)
         context.stepFour?.let { step -> platform(step, leaf)?.let { return it } }
         candidates = presented(leaf)
@@ -348,7 +372,7 @@ private class Decider(
         val ders = path.ders
         val notStrict = ders.firstNotNullOfOrNull { derViolation(it) }
         if (notStrict != null) {
-            notDerPath = notDerPath ?: notStrict
+            notDerPath = notStrict
             return null
         }
         val key =
@@ -427,26 +451,9 @@ private class Decider(
 
     private fun base(status: PathStatus): Draft = Draft(status)
 
-    /**
-     * Step 3's exits before step 2: `NOT_DER` with [der] when it is set, else `PARSE_FAILED` with [reason] and its
-     * [keyability] clause. No key, no walk, nothing queried.
-     */
-    private fun stopped(
-        reason: ParseReason?,
-        keyability: KeyabilityClause?,
-        der: DerClause?,
-    ): PathDecision {
-        val draft =
-            if (der != null) {
-                base(PathStatus.NOT_DER).apply { derClause = der }
-            } else {
-                base(PathStatus.PARSE_FAILED).apply {
-                    this.reason = reason?.let(::parseReason)
-                    keyabilityClause = keyability
-                }
-            }
-        return result(draft, keys = emptyList(), reported = emptyList(), leaf = null)
-    }
+    /** Step 3's exits before step 2 ([notDerDraft], [parseFailedDraft]): no key, no walk, nothing queried. */
+    private fun stopped(draft: Draft): PathDecision =
+        result(draft, keys = emptyList(), reported = emptyList(), leaf = null)
 
     /** Step 2: `Found([WalkPath([leaf], terminal = ANCHOR)])`; no walk ran. */
     private fun anchorLeaf(leaf: Cert): PathDecision =
@@ -612,7 +619,7 @@ private class Decider(
         val parsed = issuersMayIssue(ders) ?: return null
         val notStrict = parsed.firstNotNullOfOrNull { StrictDer.firstViolation(it) }
         if (notStrict != null) {
-            notDerPath = notDerPath ?: notStrict
+            notDerPath = notStrict
             return null
         }
         val key = parsed[1].rawSpki().toByteString().sha256()
