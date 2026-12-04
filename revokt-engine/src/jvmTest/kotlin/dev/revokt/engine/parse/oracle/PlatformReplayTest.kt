@@ -5,6 +5,7 @@ package dev.revokt.engine.parse.oracle
 
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
+import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.Span
@@ -100,13 +101,27 @@ abstract class PlatformReplayTest internal constructor(
         println("D2 on ${replay.oracle.label}: $compared compared; unavailable $unavailable; divergences $divergences")
         assertEquals(emptyList(), javaFields, "normalised Java fields that differ from ${replay.oracle.label}'s")
         assertEquals(emptyMap(), unavailable, "${replay.oracle.label} getters that threw on the committed corpus")
-        // The re-encoding allow-list (§9.2): the platform re-encodes the non-minimal headers of an SPKI, outside the key the
-        // BIT STRING encapsulates, and nothing else.
+        // The re-encoding allow-list (§9.2): the platform re-encodes every non-minimal header of an SPKI outside the key the
+        // BIT STRING encapsulates, and may also re-encode an encapsulated RSAPublicKey (B89, Android's platform Conscrypt),
+        // and nothing else: an input it re-encodes beyond the first set has an RSAPublicKey that is not minimal.
         val spkiMutants =
             accepted
                 .filter { it.certificate != null && SPKI_PATH in it.name && "$SPKI_PATH/1:03~" !in it.name }
                 .map { it.name }
-        assertEquals(spkiMutants.toSet(), reencoded, "inputs whose SPKI the platform re-encodes")
+        assertEquals(emptySet(), spkiMutants.toSet() - reencoded, "outer SPKI mutants the platform does not re-encode")
+        val innerKey =
+            accepted
+                .filter { a ->
+                    a.certificate?.rawSpki()?.let { raw ->
+                        !PlatformReplay.minimalSpki(raw).contentEquals(DerNode.parse(raw).encode())
+                    } == true
+                }.map { it.name }
+                .toSet()
+        assertEquals(
+            emptySet(),
+            reencoded - spkiMutants.toSet() - innerKey,
+            "inputs whose SPKI the platform re-encodes",
+        )
         // The divergence classes among the inputs compared are the committed D3_DIVERGENCE records (spec §9.2 D3).
         val parsed = accepted.filter { it.certificate != null }.map { it.name }.toSet()
         val recorded =

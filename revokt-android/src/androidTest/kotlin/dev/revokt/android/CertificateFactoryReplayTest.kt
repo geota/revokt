@@ -150,6 +150,9 @@ class CertificateFactoryReplayTest {
         /** Characters of base64 per logcat line, under the logger's line limit. */
         const val CHUNK = 3000
 
+        /** The pause after each recording line, so logd keeps up (only on the failure path). */
+        const val LOG_PACE_MILLIS = 50L
+
         /** The provider the platform's `CertificateFactory.getInstance("X.509")` must be: the platform Conscrypt. */
         const val CONSCRYPT = "AndroidOpenSSL"
 
@@ -307,9 +310,15 @@ class CertificateFactoryReplayTest {
                 ByteArrayOutputStream().also { out ->
                     GZIPOutputStream(out).use { it.write(recording.encode(header).toByteArray()) }
                 }
-            val text = Base64.getEncoder().encodeToString(gzipped.toByteArray())
-            val chunks = text.chunked(CHUNK)
-            for ((i, chunk) in chunks.withIndex()) Log.i(RECORDING_TAG, "$key ${i + 1}/${chunks.size} $chunk")
+            val bytes = gzipped.toByteArray()
+            val chunks = Base64.getEncoder().encodeToString(bytes).chunked(CHUNK)
+            // logd drops lines an app writes faster than it drains them (run 47246667540 lost the last 15 of 91), so the
+            // lines are paced, and the SHA-256 of the gzipped recording lets the reader check it has every chunk.
+            Log.i(RECORDING_TAG, "$key sha256 ${JavaFields.sha(bytes)} chunks ${chunks.size}")
+            for ((i, chunk) in chunks.withIndex()) {
+                Log.i(RECORDING_TAG, "$key ${i + 1}/${chunks.size} $chunk")
+                Thread.sleep(LOG_PACE_MILLIS)
+            }
         }
 
         const val MAX_LINE = 160

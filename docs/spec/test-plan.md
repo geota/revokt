@@ -1190,7 +1190,9 @@ the secondary corpus fails the job as infrastructure. A Rust or Go abort that ki
 attributed by re-running the input through the out-of-process CLI before it is filed against revokt.
 Java field normalisation: `getSerialNumber()` by value (`BigInteger` drops padding and sign-extends);
 `getPublicKey().getEncoded()` by SHA-256 against `rawSpki` with a recorded allow-list of
-re-encoding cases, two rules on the bytes alone: `rawSpki` with every header minimal (Java re-encodes RSA parameters),
+re-encoding cases, two rules on the bytes alone: `rawSpki` with every header minimal, including those of the
+RSAPublicKey an `rsaEncryption` key's BIT STRING encapsulates (Java re-encodes RSA parameters; Android's platform
+Conscrypt re-encodes the whole key),
 and `rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
 else differing (a generic key of an algorithm the platform does not know, revision 41); the getter is never hashed for
 a lookup, since every SPKI hash revokt computes is `SHA-256(rawSpki)`; `getIssuerX500Principal()` and

@@ -471,8 +471,59 @@ internal class PlatformReplay(
                 null
             }
 
-        /** The re-encoding allow-list's rule: the platform's `getPublicKey().getEncoded()` is [rawSpki] with every header minimal. */
+        /**
+         * The re-encoding allow-list's first rule: the platform's `getPublicKey().getEncoded()` is [rawSpki] with every
+         * header minimal, including those of the RSAPublicKey the BIT STRING of an `rsaEncryption` key encapsulates
+         * (spec §9.2; maintainer, 2026-12-04, B89: Android's platform Conscrypt re-encodes that key).
+         */
         fun reencodesSpki(
+            rawSpki: ByteArray,
+            platform: ByteArray,
+        ): Boolean = minimalSpki(rawSpki).contentEquals(platform)
+
+        /** [rawSpki] with every header minimal, the RSAPublicKey inside an `rsaEncryption` key's BIT STRING included. */
+        fun minimalSpki(rawSpki: ByteArray): ByteArray {
+            val spki = DerNode.parse(rawSpki)
+            // A BIT STRING with no unused bits and some key: the RSAPublicKey it encapsulates follows the first octet.
+            val bits = spki.children?.getOrNull(1)?.takeIf { it.tag == BIT_STRING && it.content.size > 1 }
+            val rsa =
+                spki.children
+                    ?.getOrNull(0)
+                    ?.children
+                    ?.getOrNull(0)
+                    ?.content
+                    ?.contentEquals(RSA_ENCRYPTION) == true
+            if (rsa && bits != null && bits.content[0] == 0.toByte()) {
+                val key = bits.content.copyOfRange(1, bits.content.size)
+                // A key that is not exactly one TLV is left as it is: the rule then allows only the outer headers'.
+                val inner = runCatching { DerNode.parse(key) }.getOrNull()
+                if (inner != null && headerSize(key) + inner.content.size == key.size) {
+                    bits.content = byteArrayOf(0) + inner.encode()
+                }
+            }
+            return spki.encode()
+        }
+
+        /** The size of the header at the start of [b] (one tag octet, a short or long length). */
+        private fun headerSize(b: ByteArray): Int =
+            (b[1].toInt() and 0xff).let {
+                if (it <
+                    0x80
+                ) {
+                    2
+                } else {
+                    2 + (it and 0x7f)
+                }
+            }
+
+        /** The content of the `rsaEncryption` OID (1.2.840.113549.1.1.1). */
+        private val RSA_ENCRYPTION =
+            byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x01)
+
+        private const val BIT_STRING = 0x03
+
+        /** The first rule as it stood before B89: the headers outside the BIT STRING alone made minimal. */
+        fun reencodesOuterOnly(
             rawSpki: ByteArray,
             platform: ByteArray,
         ): Boolean = DerNode.parse(rawSpki).encode().contentEquals(platform)

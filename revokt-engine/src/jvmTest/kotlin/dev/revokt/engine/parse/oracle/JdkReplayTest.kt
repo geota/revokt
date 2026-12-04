@@ -65,6 +65,25 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
     }
 
     @Test
+    fun `the first re-encoding rule makes an encapsulated RSAPublicKey minimal too, and nothing else`() {
+        fun spki(name: String) =
+            (
+                CertificateParser.parse(
+                    ProducerCorpus.inputs.first { it.name == name }.der,
+                ) as CertificateParse.Parsed
+            ).certificate.rawSpki()
+        // The boundary input is www.mozilla.org-1's RSA key under a non-minimal RSAPublicKey header (B89).
+        val nonMinimalKey = spki("boundary/reject-rsa-key-header-non-minimal")
+        val minimal = spki("certs/www.mozilla.org-1")
+        assertTrue(PlatformReplay.reencodesSpki(nonMinimalKey, minimal), "the encapsulated key made minimal")
+        assertEquals(false, PlatformReplay.reencodesOuterOnly(nonMinimalKey, minimal), "beyond the outer headers")
+        assertEquals(false, PlatformReplay.reencodesSpki(nonMinimalKey, spki("certs/www.mozilla.org-2")), "another key")
+        // An EC key's BIT STRING holds a point, not a TLV to re-encode: the rule leaves it as it is.
+        val ec = spki("certs/letsencrypt.org-1")
+        assertTrue(PlatformReplay.minimalSpki(ec).contentEquals(ec), "an EC key is unchanged")
+    }
+
+    @Test
     fun `the second re-encoding rule allows only NULL parameters added to an AlgorithmIdentifier that has none`() {
         fun spki(
             alg: ByteArray,
