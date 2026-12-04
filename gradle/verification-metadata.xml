@@ -131,7 +131,86 @@
             <trusting group="jakarta.activation"/>
          </trusted-key>
          <trusted-key id="6E2D52AC41DA43F5DF0D7CBE7C50F4E33EFAF274" group="ru.vyarus" name="gradle-animalsniffer-plugin" version="2.0.1"/>
-         <trusted-key id="6F538074CCEBF35F28AF9B066A0975F8B1127B83" group="org.jetbrains.kotlin"/>
+         <trusted-key id="6F538074CCEBF35F28AF9B066A0975F8B1127B83">
+            <trusting group="org.jetbrains.kotlin" name="fus-statistics-gradle-plugin" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-assignment" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-assignment-compiler-plugin-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-statistics" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-api" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-api" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-compat" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-cri-impl" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-cri-impl" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-impl" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-build-tools-impl" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.2.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-runner" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-compiler-runner" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-client" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-client" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.2.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugin" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-annotations" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-api" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea-proto" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-gradle-plugins-bom" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-klib-commonizer-api" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-klib-commonizer-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-main-kts" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-metadata-jvm" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-native-prebuilt" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-native-utils" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-reflect" version="1.6.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-reflect" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-reflect" version="2.2.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-reflect" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-sam-with-receiver" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-sam-with-receiver-compiler-plugin-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.2.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-common" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-common" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-embeddable" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-impl-embeddable" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-impl-embeddable" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-jvm" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-scripting-jvm" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.2.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.2.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.2.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.4.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-common" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-common" version="2.2.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-common" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="1.8.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="1.8.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="1.9.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="2.2.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="1.8.0"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="1.8.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="1.9.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="2.0.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="2.2.10"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-test" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-test-junit5" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-tooling-core" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-util-io" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-util-klib" version="2.4.21"/>
+            <trusting group="org.jetbrains.kotlin" name="kotlin-util-klib-metadata" version="2.4.21"/>
+         </trusted-key>
          <trusted-key id="6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E" group="com.google.auto"/>
          <trusted-key id="7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E" group="org.tensorflow"/>
          <trusted-key id="7616EB882DAF57A11477AAF559A252FB1199D873" group="com.google.code.findbugs"/>

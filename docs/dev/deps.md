@@ -44,8 +44,9 @@ a fingerprint does not match it. If the owner later extends the key's expiry, th
 the usual check against the owner's published key.
 
 When a dependency update adds or widens a trusted key, check the key's expiry, and each file's signature time against
-it. Gradle's exported `verification-keyring.keys` carries no self-signatures, so it has no expiry to read: fetch the key
-from a key server into an empty GnuPG home, and read the signature time from `gpg --verify` of the repository's `.asc`:
+it. Gradle's exported `verification-keyring.keys` keeps each subkey's binding signature, which carries the subkey's
+expiry, but no self-signature of a primary key, so it has no primary-key expiry to read: fetch the key from a key server
+into an empty GnuPG home, and read the signature time from `gpg --verify` of the repository's `.asc`:
 
 ```
 export GNUPGHOME=$(mktemp -d)
@@ -53,6 +54,33 @@ curl -s "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x<fin
 gpg --list-keys <fingerprint>                  # [expires: ...] or [expired: ...] for the primary and each subkey
 gpg --status-fd 1 --verify <file>.asc <file>   # VALIDSIG <signing key> <date> <signature timestamp> ...
 ```
+
+`verifyKeyExpiry` enforces the rule (#468). It runs on `check` and in the nightly, needs no network, and fails when a
+key trusted beyond exact versions (a group, a name without a version, or a regex) is expired or expires within 90 days,
+the 90th day included. It reads the root build's `gradle/verification-*` files and `consumers/android-consumer`'s own
+(#464). A key's expiry is the earlier of its own and its primary key's. A subkey's own expiry comes from its newest
+binding signature in `verification-keyring.keys`. A primary key's comes from `gradle/verification-key-expiry.txt`, one
+file for both builds: one line per primary key of every such trusted key, `<fingerprint> <yyyy-mm-dd>` or
+`<fingerprint> never`. The task also fails when that file misses a primary key that needs a line, or lists one that
+needs none. So a dependency update that adds or widens a trusted key adds the primary key's line in the same PR, and
+one that pins a key to exact versions removes its line. To write a line, or to review a change to the file, fetch every
+listed key and compare, in bash; no output from `diff` means every date matches the key server's newest
+self-signature (add the new fingerprint to the list first when adding a line):
+
+```
+export GNUPGHOME=$(mktemp -d)
+grep -E '^[0-9A-F]{40} ' gradle/verification-key-expiry.txt | sed 's/ *#.*//' > /tmp/ledger.txt
+cut -d' ' -f1 /tmp/ledger.txt | while read -r fpr; do
+  exp=$(curl -fsS "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$fpr" \
+    | gpg --batch --show-keys --with-colons | awk -F: '$1=="pub" { print $7; exit }')
+  if [ -z "$exp" ]; then day=never; else day=$(date -u -d "@$exp" +%F 2>/dev/null || date -u -r "$exp" +%F); fi
+  printf '%s %s\n' "$fpr" "$day"
+done | diff <(tr -s ' ' < /tmp/ledger.txt) -
+```
+
+`-Prevokt.keyExpiryToday=<yyyy-mm-dd>` checks as of a later day; it ignores a date before today, so it can look ahead
+but never hide an expiry. Keys trusted only for exact versions are not checked: their files are pinned by version, and
+the signature times were checked when they were pinned.
 
 Checked on 2026-12-03 (#446) for every key in `verification-metadata.xml`, each fetched from `keyserver.ubuntu.com`
 (`10F3C7A0…` from `keys.openpgp.org`), by `gpg --verify` of the repository's `.asc` for every file in each expired or
@@ -74,10 +102,28 @@ The keys already trusted for exact versions were re-checked, and each of their f
 `120D6F34…` (expired 2023-09-11; `snakeyaml-engine` 2.7 signed 2023-08-26), `2E3A1AFF…` (2023-12-08; `annotations` 13.0,
 2013-12-17), `C0612048…` (2024-04-02; `contester-breakpoint` 0.2.0, 2022-05-29), `8461EFA0…` (2024-10-25; its files
 2023-08-29 to 2023-11-23), `1D85469D…` (2025-08-03; `jcommander` 1.85, 2024-08-18), `A5F483CD…` (2026-02-14; its files
-2024-03-28 to 2024-10-22) and `AE9E53FC…` (2026-08-15; the `apache` 17 POM, its only file, 2015-04-24). The next
-group-wide key to come within 90 days of expiry is Kotlin's signing subkey `6F538074CCEBF35F28AF9B066A0975F8B1127B83`
-(its primary expires the same day), trusted for `org.jetbrains.kotlin` until 2027-04-11: by 2027-01-11 it is either
-extended upstream or pinned (#468).
+2024-03-28 to 2024-10-22) and `AE9E53FC…` (2026-08-15; the `apache` 17 POM, its only file, 2015-04-24).
+
+Kotlin's signing subkey `6F538074CCEBF35F28AF9B066A0975F8B1127B83`, of primary `2FBA29D08D2E25EE84C132C30729A0AFF8999A87`
+(Kotlin Release `<kt-a@jetbrains.com>`; both expire 2027-04-11), was trusted for `org.jetbrains.kotlin` and is now
+trusted for the exact name and version of each of the 78 components it signed in this build (#468). Checked on
+2026-12-04 by `gpg --verify` of the Maven Central `.asc` of all 154 files that `verification-metadata.xml` records for
+the group, whose SHA-256s match the ones recorded: every one is signed by this subkey, between 2021-12-14 and 2026-10-06.
+So are the four host archives of `kotlin-native-prebuilt` 2.4.21 (Linux, both macOS, Windows), which have no SHA-256
+entry and which the `kotlin-native-prebuilt` 2.4.21 pin covers. The next key trusted beyond exact versions to come
+within 90 days of expiry is Google's signing subkey `0E225917414670F4442C250DFD533C07C264648F` (`androidx.databinding`,
+`androidx.lifecycle`, `androidx.work`, `com.android` and its subgroups), which expires 2028-01-07: `verifyKeyExpiry`
+fails from 2027-10-09.
+
+A Kotlin upgrade therefore adds pins. After the two recipe commands, every file of the new Kotlin version must be
+trusted by version: if Gradle's writer trusted `6F538074…` for the whole group again, or for a name without a version,
+`verifyKeyExpiry` fails. Replace that scope with one `<trusting group="org.jetbrains.kotlin" name="…" version="…"/>` per
+new component, sorted with the others, once `gpg --verify` of each new file's `.asc` (the commands above) gives this
+subkey and a signature time before 2027-04-11. Pins for Kotlin versions the build no longer resolves can be removed.
+A Kotlin release signed after 2027-04-11 needs the key's extended expiry or a new key. With an extended expiry,
+`--export-keys` brings the new binding signature into `verification-keyring.keys`, and the primary key's new date goes
+into `gradle/verification-key-expiry.txt`, where its line comes back if the key returns to group-wide trust. A new key
+is admitted like any other: checked against JetBrains' published key.
 
 ## The seed job's oldest supported release
 

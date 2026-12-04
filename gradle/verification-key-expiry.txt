@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The expiry of the primary key of every key that gradle/verification-metadata.xml trusts beyond exact versions (a
+# group, a name or a regex), as the newest self-signature on keyserver.ubuntu.com gives it: "never" when it sets none.
+# gradle/verification-keyring.keys cannot give it, because Gradle's export keeps no self-signatures. verifyKeyExpiry
+# (on check and in the nightly) fails when such a key, or its subkey per the keyring, is expired or expires within
+# 90 days, and when this file lists a key no wide trust needs or misses one that does (docs/dev/deps.md, #468).
+# Checked on 2026-12-04.
+#
+# <primary key fingerprint> <yyyy-mm-dd | never>   # user ID
+03C123038C20AAE9E286C857479D601F3A7B5C1A never      # AJ Alt <ajalt@users.noreply.github.com>
+06A4D15D9FA796BA5DECF592CE8B1D1D2530EDC5 2028-10-02 # Eclipse Implementation of JAXB Project <jaxb-impl-dev@eclipse.org>
+0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5 never      # Oleg Kalnichevski <oleg@ok2consulting.com>
+09939C73246B4BA7444CAA453D002DBC5EA9615F never      # Drew Hamilton <drew.hamilton.0@gmail.com>
+0CC641C3A62453AB390066C4A41F13C999945293 never      # Thomas Neidhart <thomas.neidhart@gmail.com>
+18CD85CBC5C1DB1684C5E59FA8E3B39F19E1CCE7 2029-01-01 # Henry Coles <henry.coles@googlemail.com>
+190D5A957FF22273E601F7A7C92C5FEC70161C62 never      # Herve Boutemy <hboutemy@apache.org>
+19BEAB2D799C020F17C69126B16698A4ADF4D638 never      # Checker Framework (Official Release) <checker-framework-dev@googlegroups.com>
+1A55F091AD28C07F831FA44D7905DE25C78AD456 never      # Protobuf Release <protobuf@googlegroups.com>
+2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB never      # Gary David Gregory (Code signing key) <ggregory@apache.org>
+2E92113263FC31C74CCBAAB20E91C2DE43B72BB1 never      # Peter Palaga <ppalaga@apache.org>
+31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C never      # Michael Schierl (Maven Project Release Key) <schierlm@users.sourceforge.net>
+32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA never      # Sylwester Lachiewicz <slachiewicz@apache.org>
+394CB436C56916FC01EEA4A77C30F7B1329DBA87 2028-09-26 # Ktor Release <ktor@jetbrains.com>
+41CD49B4EF5876F9E9F691DABAC30622339994C4 never      # Chris Povirk <cpovirk@google.com>
+44FBDBBC1A00FE414F1C1873586654072EAD6677 never      # Joel Orlina (Sonatype, Inc.) <jorlina@sonatype.com>
+475F3B8E59E6E63AA78067482C7B12F2A511E325 never      # Ceki Gulcu <ceki@qos.ch>
+47EB6836245D2D40E89DFB4136D4E9618F3ADAB5 never      # Ohad Shai <ohadshai@gmail.com>
+517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD never      # Paul Holser <pholser@alumni.rice.edu>
+56ED3B4843DAACC79DE555557457CA33C3CE9E15 never      # Colin Decker <cgdecker@google.com>
+5767F9CDE920750621875079A40E24B5B408DBD5 never      # Robolectric Developers <robolectric@googlegroups.com>
+5897253BEA3046AEEA95A067E93671C7272B7B3F never      # Rolf Lear (JDOM) (Used to sign JDOM Packages) <jdom@tuis.net>
+5DD80B0DDCCBE005F0A47FD66751E1A6E2001B8D 2076-07-08 # lysine.dev <project-lysine@commonhaus.org>
+5F6C2148AD4911FE308110E5F0D0AE433308B042 never      # abosch (bintray) <arturbosch@gmx.de>
+60200AC4AE761F1614D6C46766D68DAA073BE985 never      # Ceki Gulcu <ceki@qos.ch>
+638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C 2028-09-10 # Jens Nyman <jnyman@google.com>
+6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E never      # David P. Baker <dpb@google.com>
+7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E never      # TensorFlow Authors <tensorflow-sonatype-authors@google.com>
+7616EB882DAF57A11477AAF559A252FB1199D873 never      # Tagir Valeev <lany@ngs.ru>
+7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896 never      # Eddie Aftandilian <eaftan@google.com>
+84789D24DF77A32433CE1F079EB80E92EB2135B1 never      # Slawomir Jaranowski <sjaranowski@apache.org>
+90EE19787A7BCF6FD37A1E9180C08B1C29100955 never      # Jake Wharton <jakewharton@gmail.com>
+A5BD02B93E7A40482EB1D66A5F69AD087600B22C never      # Eric Bruneton <ebruneton@free.fr>
+ADBC987D1A7B91DB6B0AAA81995EFBF4A3D20BEB never      # Ktlint (ktlint signing key) <ktlint-admin@pinterest.com>
+B46DC71E03FEEB7F89D1F2491F7A8F87B9D8F501 2029-03-15 # Download <download@jetbrains.com>
+BC900CD2FC9A9D906ECBA48BE3822B59020A349D 2028-09-26 # Kotlin Libraries Release <kt-libraries@jetbrains.com>
+BCC135FC7ED8214F823D73E97FE9900F412D622E never      # Wouter van Oortmerssen <aardappel@gmail.com>
+BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE never      # Christopher Povirk <cpovirk@google.com>
+C3259D20DAEC4ACE6D57CC83340B090F727518D8 2028-08-12 # Thomas Ball <tball@google.com>
+C3F530A8FDE7926E0F6C71475796E91EE6619C69 2028-05-29 # Eclipse EE4J Project <ee4j-dev@eclipse.org>
+C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7 never      # Eamonn McManus <eamonn@mcmanus.net>
+CAE38BC93D90B852D88465DD3A1959EEF8726006 2028-10-02 # Eclipse Project for JAF <jaf-dev@eclipse.org>
+D233B6C6E7EDC0866D486C166054D87C226DFDC2 2028-06-18 # Code Intelligence GmbH - Signing <fuzzing@code-intelligence.com>
+D6F1BC78607808EC8E9F69437A8860944FAD5F62 never      # Sebastian Bazley (ASF CODE SIGNING KEY) <sebb@apache.org>
+DBD744ACE7ADE6AA50DD591F66B50994442D2D40 2041-07-04 # Square Clippy <opensource@squareup.com>
+DD46DEC275B1F230ACCE4EEB083891AD4774845A 2028-10-02 # Eclipse Project for JAXB <jaxb-dev@eclipse.org>
+EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 never      # Google Inc. (Linux Packages Signing Authority) <linux-packages-keymaster@google.com>
+EE0CA873074092F806F59B65D364ABAA39A47320 never      # Liam Miller-Cushon (Error Prone releases) <cushon@google.com>
+F254B35617DC255D9344BCFA873A8E86B4372146 never      # Olivier Lamy <olamy@apache.org>
+FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A never      # Herve Boutemy <hboutemy@apache.org>
+FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD never      # Matthias Bläsing <mblaesing@doppel-helix.eu>
+FF6E2C001948C5F2F38B0CC385911F425EC61B51 never      # Marc Philipp <mail@marcphilipp.de>
