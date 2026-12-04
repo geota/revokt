@@ -168,7 +168,9 @@ class RecordsTest {
         r: CorpusRecord,
         withJustification: Boolean,
     ): String {
-        val own = r.oracles.filter { !isPlatform(it) || isCurrent(it) }
+        // In the writer's order (sortOracles), so a computed record, whose platform entries follow PlatformReplay.all
+        // (the emulator images in matrix order), compares equal to its committed form.
+        val own = sortOracles(r.oracles.filter { !isPlatform(it) || isCurrent(it) })
         val justification = if (withJustification) r.justification else ""
         return r.copy(oracles = own, justification = justification, added = "").toJson().write()
     }
