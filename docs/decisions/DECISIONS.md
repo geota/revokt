@@ -1331,7 +1331,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   an external bucket, which spends money. The core's §11 still says "mirrored into project storage"; a spec revision
   follows. Neither upki nor webpki has an Android tier. Firefox builds its emulator and system images as Taskcluster
   toolchain artifacts, a mirror in its own storage, which a personal account does not have.
-- 2026-12-04 (maintainer, #386): **the SPKI re-encoding allow-list covers the encapsulated RSAPublicKey (B89).**
+- 2026-12-04 (maintainer, #386): **the SPKI re-encoding allow-list covers the encapsulated RSAPublicKey (B90).**
   Android 34's and 36's platform Conscrypt return `getPublicKey().getEncoded()` as the whole SPKI in DER, the
   RSAPublicKey inside the BIT STRING included, so 13 committed inputs whose RSAPublicKey header (or its n or e header)
   is long-form with a superfluous leading zero failed D2's normalised `spki` field; the uber Conscrypt on the JVM hands

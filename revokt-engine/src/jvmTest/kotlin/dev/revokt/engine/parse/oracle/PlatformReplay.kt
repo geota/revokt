@@ -474,7 +474,7 @@ internal class PlatformReplay(
         /**
          * The re-encoding allow-list's first rule: the platform's `getPublicKey().getEncoded()` is [rawSpki] with every
          * header minimal, including those of the RSAPublicKey the BIT STRING of an `rsaEncryption` key encapsulates
-         * (spec §9.2; maintainer, 2026-12-04, B89: Android's platform Conscrypt re-encodes that key).
+         * (spec §9.2; maintainer, 2026-12-04, B90: Android's platform Conscrypt re-encodes that key).
          */
         fun reencodesSpki(
             rawSpki: ByteArray,
@@ -522,7 +522,7 @@ internal class PlatformReplay(
 
         private const val BIT_STRING = 0x03
 
-        /** The first rule as it stood before B89: the headers outside the BIT STRING alone made minimal. */
+        /** The first rule as it stood before B90: the headers outside the BIT STRING alone made minimal. */
         fun reencodesOuterOnly(
             rawSpki: ByteArray,
             platform: ByteArray,

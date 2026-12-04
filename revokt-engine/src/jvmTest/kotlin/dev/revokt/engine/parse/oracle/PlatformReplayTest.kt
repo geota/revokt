@@ -102,7 +102,7 @@ abstract class PlatformReplayTest internal constructor(
         assertEquals(emptyList(), javaFields, "normalised Java fields that differ from ${replay.oracle.label}'s")
         assertEquals(emptyMap(), unavailable, "${replay.oracle.label} getters that threw on the committed corpus")
         // The re-encoding allow-list (§9.2): the platform re-encodes every non-minimal header of an SPKI outside the key the
-        // BIT STRING encapsulates, and may also re-encode an encapsulated RSAPublicKey (B89, Android's platform Conscrypt),
+        // BIT STRING encapsulates, and may also re-encode an encapsulated RSAPublicKey (B90, Android's platform Conscrypt),
         // and nothing else: an input it re-encodes beyond the first set has an RSAPublicKey that is not minimal.
         val spkiMutants =
             accepted

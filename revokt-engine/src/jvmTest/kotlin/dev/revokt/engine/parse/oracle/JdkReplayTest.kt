@@ -72,7 +72,7 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
                     ProducerCorpus.inputs.first { it.name == name }.der,
                 ) as CertificateParse.Parsed
             ).certificate.rawSpki()
-        // The boundary input is www.mozilla.org-1's RSA key under a non-minimal RSAPublicKey header (B89).
+        // The boundary input is www.mozilla.org-1's RSA key under a non-minimal RSAPublicKey header (B90).
         val nonMinimalKey = spki("boundary/reject-rsa-key-header-non-minimal")
         val minimal = spki("certs/www.mozilla.org-1")
         assertTrue(PlatformReplay.reencodesSpki(nonMinimalKey, minimal), "the encapsulated key made minimal")
