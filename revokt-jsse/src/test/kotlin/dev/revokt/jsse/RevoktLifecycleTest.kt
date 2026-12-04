@@ -164,7 +164,8 @@ class RevoktLifecycleTest {
             val revokt = seedOnly(ScriptedSeed(bytes).source).policy(notRequired).open(StubEngine())
             revokt.start()
             assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
-            assertTrue(revokt.state.value.warnings.any { it.code == WarningCode.SEED_UNREADABLE })
+            val warnings = revokt.state.value.warnings
+            assertTrue(warnings.any { it.code == WarningCode.SEED_UNREADABLE })
         }
     }
 
