@@ -6,6 +6,7 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.ChainSource
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
@@ -48,6 +49,7 @@ internal class PathWant {
     private var reason: PathReason? = null
     private var walkerReason: NoIssuerReason? = null
     private var keyabilityClause: KeyabilityClause? = null
+    private var derClause: DerClause? = null
     internal var terminalKind: TerminalKind? = null
         private set
     private var anchorSnapshotId = WalkerHarness.SNAPSHOT_ID
@@ -72,6 +74,8 @@ internal class PathWant {
     fun walkerReason(reason: NoIssuerReason?) = apply { walkerReason = reason }
 
     fun keyabilityClause(clause: KeyabilityClause?) = apply { keyabilityClause = clause }
+
+    fun derClause(clause: DerClause?) = apply { derClause = clause }
 
     fun terminalKind(kind: TerminalKind?) = apply { terminalKind = kind }
 
@@ -111,6 +115,7 @@ internal class PathWant {
             reported,
             candidatesDropped,
             walkStats,
+            derClause = derClause,
         )
 }
 
@@ -193,6 +198,19 @@ internal fun cutDecision(
 }
 
 internal fun garbage(size: Int): ByteArray = ByteArray(size) { 0x30 }
+
+/**
+ * [der] with a DER NULL after it: TLVs that are all strict DER, so not `NOT_DER`, but bytes after `Certificate`, so
+ * `PARSE_FAILED(STRUCTURE)` (spec §5.1 decision step 3).
+ */
+internal fun trailingNull(der: ByteArray): ByteArray = der + byteArrayOf(0x05, 0x00)
+
+/**
+ * A one-RDN name whose value is a TeletexString: strict DER, and outside §9.2's K5 (`KeyabilityClause.NAME`), so a leaf
+ * named so is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, where a K6 time is now `NOT_DER(TIME)`.
+ */
+internal fun k5Name(cn: String): ByteArray =
+    TestDer.seq(TestDer.tlv(0x31, TestDer.seq(TestDer.oid("2.5.4.3"), TestDer.tlv(0x14, TestDer.ascii(cn)))))
 
 /** A `Validity` whose `UTCTime` has no seconds: parseable, and outside §9.2's K6 (`KeyabilityClause.TIME`). */
 internal val K6_VALIDITY: ByteArray =

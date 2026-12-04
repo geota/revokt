@@ -7,6 +7,7 @@ import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.runtime.PlatformCertificates
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.ExpectedWalk
@@ -172,8 +173,9 @@ class HandshakeEvaluationTest {
         val rig = EvaluatorRig(honest)
         var parsed = 0
 
-        // An issuer the parser rejects as STRUCTURE goes to the canon, which counts the read; it then reads as nothing.
-        fun junk(size: Int) = FakeX509Certificate({ ByteArray(size) }, tbs = { parsed++.let { null } })
+        // An issuer the parser rejects as STRUCTURE, its TLVs strict DER (§9.2), goes to the canon, which counts the
+        // read; it then reads as nothing.
+        fun junk(size: Int) = FakeX509Certificate({ derJunk(size) }, tbs = { parsed++.let { null } })
         val leaf = leafOf(h.leaf.der)
         val byCount = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { junk(8) }))
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, byCount.path.status)
@@ -301,6 +303,16 @@ class HandshakeEvaluationTest {
         val v = rig.handshakeOf(PlatformCertificates(listOf(counted, leafOf(h.intermediate.der))))
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(1, encodes)
+    }
+
+    /** [size] bytes of strict-DER TLVs that are not a Certificate: a SEQUENCE holding one OCTET STRING. */
+    private fun derJunk(size: Int): ByteArray {
+        var inner = size - 4
+        while (true) {
+            val der = TestDer.tlv(0x30, TestDer.tlv(0x04, ByteArray(inner)))
+            if (der.size == size) return der
+            inner -= der.size - size
+        }
     }
 
     /** A platform certificate whose `getEncoded()` is [der]. */

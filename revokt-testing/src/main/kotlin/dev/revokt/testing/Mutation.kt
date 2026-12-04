@@ -37,6 +37,7 @@ public sealed interface Mutation {
                 { r -> Permute(r.nextLong()) },
                 { r -> Duplicate(r.nextInt(), r.nextInt()) },
                 { r -> DepthPad(r.nextInt(), r.nextInt(1, DepthPad.MAX + 1)) },
+                { r -> ReEncode(r.nextInt(), r.nextBoolean()) },
             )
 
         /** A random mutation drawn from [rng], every kind equally likely. */
@@ -322,5 +323,27 @@ public data class DepthPad(
     @RevoktTestingApi
     public companion object {
         public const val MAX: Int = 32
+    }
+}
+
+/**
+ * Re-encodes the outer `signatureAlgorithm` header of an honest leaf or intermediate the server presents ([target])
+ * with a long-form length, which the signature does not cover: the copy still verifies wherever the certificate did,
+ * and is not strict DER (spec §9.2). With [replace] it takes the certificate's place in the presented chain, as a
+ * network attacker can rewrite it; otherwise it is presented in addition, right after the leaf. Applies only where an
+ * honest leaf or intermediate is presented.
+ */
+@RevoktTestingApi
+public data class ReEncode(
+    public val target: Int = 0,
+    public val replace: Boolean = false,
+) : AttackerMutation {
+    override fun applyTo(model: WorldModel): Boolean {
+        val candidates = model.honestChildren.filter { it in model.presented }
+        if (candidates.isEmpty()) return false
+        val c = candidates.pick(target)
+        val copy = c.copy(outerLongLength = true)
+        if (replace) model.presented[model.presented.indexOf(c)] = copy else model.insertAfterLeaf(copy)
+        return true
     }
 }

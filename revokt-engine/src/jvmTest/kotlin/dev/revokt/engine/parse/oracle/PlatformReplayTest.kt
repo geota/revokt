@@ -3,9 +3,14 @@
 
 package dev.revokt.engine.parse.oracle
 
+import dev.revokt.PathStatus
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import dev.revokt.engine.evaluate.Run
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.Span
@@ -13,6 +18,9 @@ import dev.revokt.engine.parse.oracle.PlatformReplay.Accepted
 import dev.revokt.engine.parse.producer.D7Corpus
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.parse.records.CorpusRecord
+import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.WalkerFixture
+import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -40,7 +48,13 @@ abstract class PlatformReplayTest internal constructor(
         val dom = HashMap<String, MutableSet<String>>()
         val violations = ArrayList<String>()
         var inside = 0
+        var notDer = 0
         for (a in accepted) {
+            // Not strict DER: revokt rejects it (NOT_DER), so it is never unchecked, which is D1's concern.
+            if (!a.strictDer) {
+                notDer++
+                continue
+            }
             val reason = replay.outsideDomain(a)
             if (reason != null) {
                 dom.getOrPut(reason) { HashSet() } += a.name
@@ -50,7 +64,10 @@ abstract class PlatformReplayTest internal constructor(
             }
         }
         val counts = dom.mapValues { it.value.size }
-        println("D1 on ${replay.oracle.label}: ${accepted.size} accepted, $inside in the domain; D1-dom $counts")
+        println(
+            "D1 on ${replay.oracle.label}: ${accepted.size} accepted, $notDer not strict DER, $inside in the domain; " +
+                "D1-dom $counts",
+        )
         assertEquals(emptyList(), violations, "D1 violations")
         assertTrue(inside > d1Floor, "D1 exercised on only $inside inputs")
         // The by-rule classes are pinned, so a locator or `[0]` regression cannot move inputs out of the domain unseen.
@@ -62,7 +79,7 @@ abstract class PlatformReplayTest internal constructor(
     fun `no platform-accepted input lacks a raw-byte reference, outside the unparsed inputs the producer cannot key`() {
         val missing =
             accepted
-                .filter { it.reference == null }
+                .filter { it.reference == null && it.strictDer }
                 .filterNot {
                     it.certificate == null &&
                         replay.outsideDomain(it) in
@@ -78,8 +95,9 @@ abstract class PlatformReplayTest internal constructor(
         val divergences = HashMap<String, MutableSet<String>>()
         val javaFields = ArrayList<String>()
         val reencoded = HashSet<String>()
+        // Not strict DER: revokt rejects it (NOT_DER), so no field it extracts is ever keyed or reported.
         for (a in accepted) {
-            val c = a.certificate ?: continue
+            val c = a.certificate?.takeIf { a.strictDer } ?: continue
             val r = a.reference ?: fail("${a.name}: revokt parses it and it has no raw-byte reference")
             val parts = a.readInput.canonParts ?: fail("${a.name}: revokt parses it and canon cannot be located")
             compared++
@@ -101,29 +119,11 @@ abstract class PlatformReplayTest internal constructor(
         println("D2 on ${replay.oracle.label}: $compared compared; unavailable $unavailable; divergences $divergences")
         assertEquals(emptyList(), javaFields, "normalised Java fields that differ from ${replay.oracle.label}'s")
         assertEquals(emptyMap(), unavailable, "${replay.oracle.label} getters that threw on the committed corpus")
-        // The re-encoding allow-list (§9.2): the platform re-encodes every non-minimal header of an SPKI outside the key the
-        // BIT STRING encapsulates, and may also re-encode an encapsulated RSAPublicKey (B90, Android's platform Conscrypt),
-        // and nothing else: an input it re-encodes beyond the first set has an RSAPublicKey that is not minimal.
-        val spkiMutants =
-            accepted
-                .filter { it.certificate != null && SPKI_PATH in it.name && "$SPKI_PATH/1:03~" !in it.name }
-                .map { it.name }
-        assertEquals(emptySet(), spkiMutants.toSet() - reencoded, "outer SPKI mutants the platform does not re-encode")
-        val innerKey =
-            accepted
-                .filter { a ->
-                    a.certificate?.rawSpki()?.let { raw ->
-                        !PlatformReplay.minimalSpki(raw).contentEquals(DerNode.parse(raw).encode())
-                    } == true
-                }.map { it.name }
-                .toSet()
-        assertEquals(
-            emptySet(),
-            reencoded - spkiMutants.toSet() - innerKey,
-            "inputs whose SPKI the platform re-encodes",
-        )
+        // The re-encoding allow-list's first rule (§9.2) re-encodes only an SPKI with a non-minimal header, which is not
+        // strict DER, so it holds on no input compared here.
+        assertEquals(emptySet(), reencoded, "strict-DER inputs whose SPKI the platform re-encodes")
         // The divergence classes among the inputs compared are the committed D3_DIVERGENCE records (spec §9.2 D3).
-        val parsed = accepted.filter { it.certificate != null }.map { it.name }.toSet()
+        val parsed = accepted.filter { it.certificate != null && it.strictDer }.map { it.name }.toSet()
         val recorded =
             CorpusRecord
                 .divergences(on = replay.oracle)
@@ -217,6 +217,29 @@ abstract class PlatformReplayTest internal constructor(
         assertEquals(spki, PlatformReplay.sha(c.rawSpki()), "${a.name}: SHA-256(rawSpki) against oracle 4")
     }
 
+    /**
+     * Strict DER on this platform (spec §9.2, §5.1 decision step 3): every input it accepts whose bytes as read are not
+     * strict DER is `NOT_DER` as a leaf, rejected in `DEFAULT` and `STRICT`; on an emulator image, its recording's reads.
+     */
+    @OptIn(RevoktTestingApi::class)
+    @Test
+    fun `strict DER every accepted input whose bytes read are not strict DER is rejected in every preset`() {
+        val h = Honest()
+        var rejected = 0
+        for (a in accepted.filter { !it.strictDer }) {
+            val der = a.readInput.der
+            for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+                val walk = ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND)
+                val f = WalkerFixture("not-der", a.name, listOf(der), listOf(h.root.der), h.w.ok, walk)
+                val v = Run.of(f, policy).evaluate().verdict
+                assertEquals(PathStatus.NOT_DER, v.path.status, "${a.name} on ${replay.oracle.label}")
+                assertEquals(Rule.NOT_DER, (v as? Verdict.Rejected)?.rule, "${a.name} on ${replay.oracle.label}")
+            }
+            rejected++
+        }
+        println("strict DER on ${replay.oracle.label}: $rejected accepted inputs not strict DER, each rejected")
+    }
+
     @Test
     fun `D6 - parse is deterministic, its offsets re-slice Cert tbs and b, and parse(encoded) equals parse(b)`() {
         var resliced = 0
@@ -227,8 +250,9 @@ abstract class PlatformReplayTest internal constructor(
             if (assertOffsets(input.name, c)) resliced++
         }
         var roundTrips = 0
+        // The round trip compares strict-DER encodings only: one that is not is NOT_DER, whatever revokt parses.
         val bothParsed =
-            accepted.mapNotNull { a ->
+            accepted.filter { it.strictDer }.mapNotNull { a ->
                 CertificateParser
                     .parse(a.presented)
                     .takeIf { it is CertificateParse.Parsed && a.parse is CertificateParse.Parsed }
@@ -307,10 +331,5 @@ abstract class PlatformReplayTest internal constructor(
                 c.steps,
             )
         return (if (presented) fields + offsets else fields).joinToString(" | ")
-    }
-
-    private companion object {
-        /** The length-mutant path of a header in the SPKI, its own included (`LengthMutants`). */
-        const val SPKI_PATH = "/0:30/0:30/6:30"
     }
 }

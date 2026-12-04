@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.parse
 
+import dev.revokt.DerClause
 import dev.revokt.FakeX509Certificate
 import dev.revokt.ParseReason
 import dev.revokt.PkixPki
@@ -44,16 +45,27 @@ class PlatformReadTest {
         assertContentEquals(x509.encoded, read.read)
     }
 
+    /**
+     * A certificate whose `getEncoded()` is strict DER but not a Certificate (a NULL after it), so revokt's parser
+     * rejects it as STRUCTURE, with a real certificate's TBS and signature: the read fallback's input.
+     */
+    private fun derCleanStructure(): FakeX509Certificate {
+        val real = PkixPki.root("Read Root").x509
+        val encoded = checkNotNull(real.encoded) + byteArrayOf(0x05, 0x00)
+        return FakeX509Certificate(encoded = { encoded }, tbs = { real.tbsCertificate }, sig = { real.signature })
+    }
+
     @Test
     fun `read a STRUCTURE getEncoded is read through the platform canon, which parses`() {
-        val x509 = PkixPki.x509(indefinite)
-        val encoded = x509.encoded
+        val x509 = derCleanStructure()
+        val encoded = checkNotNull(x509.encoded)
         val structure = assertIs<CertificateParse.Failed>(CertificateParser.parse(encoded))
         assertEquals(ParseReason.STRUCTURE, structure.reason)
         val read = checkNotNull(PlatformRead.of(x509))
         assertTrue(read.platformCanon)
         assertContentEquals(encoded, read.encoded)
-        val expected = checkNotNull(Oracle1.platformCanon(x509.tbsCertificate, x509.signature)).canon()
+        val expected =
+            checkNotNull(Oracle1.platformCanon(checkNotNull(x509.tbsCertificate), checkNotNull(x509.signature))).canon()
         assertContentEquals(expected, read.read)
         val parsed = assertIs<CertificateParse.Parsed>(CertificateParser.parse(read.read))
         assertFalse(parsed.certificate.envelope.algorithmIdMismatch, "no AlgorithmIdMismatch on a minimal TBS AlgId")
@@ -62,10 +74,20 @@ class PlatformReadTest {
     @Test
     fun `read the identity keys stay over getEncoded, the engine's bytes are the bytes read`() {
         // §5.3: bytesHash is over the bytes read; the chain hash (0.3's cache key) is over getEncoded().
-        val read = checkNotNull(PlatformRead.of(PkixPki.x509(indefinite)))
+        val read = checkNotNull(PlatformRead.of(derCleanStructure()))
         val cert = CandidateIndex(emptyList()).cert(WalkerCertsForRead.parse(read.read))
         assertEquals(read.read.toByteString().sha256(), cert.bytesHash)
         assertFalse(read.encoded.contentEquals(read.read))
+    }
+
+    @Test
+    fun `read a getEncoded that is not strict DER is read as it is, never through the canon`() {
+        // The JDK accepts it; decide rejects it as NOT_DER (§5.1 step 3), and a candidate is skipped.
+        val x509 = PkixPki.x509(indefinite)
+        assertEquals(DerClause.HEADER, StrictDer.encodingViolation(x509.encoded))
+        val read = checkNotNull(PlatformRead.of(x509))
+        assertFalse(read.platformCanon)
+        assertContentEquals(x509.encoded, read.read)
     }
 
     @Test
@@ -115,7 +137,9 @@ class PlatformReadTest {
                 tbs()
             }, sig = { byteArrayOf(1) })
         assertSame(oversize, checkNotNull(PlatformRead.of(big)).read)
-        val atCap = ByteArray(RevoktLimits.MAX_CERT_BYTES)
+        // At the cap: strict-DER TLVs that are not a Certificate, a SEQUENCE holding one OCTET STRING.
+        val atCap = TestDer.tlv(0x30, TestDer.tlv(0x04, ByteArray(RevoktLimits.MAX_CERT_BYTES - 10)))
+        check(atCap.size == RevoktLimits.MAX_CERT_BYTES)
         val capped =
             FakeX509Certificate(encoded = { atCap }, tbs = {
                 calls++

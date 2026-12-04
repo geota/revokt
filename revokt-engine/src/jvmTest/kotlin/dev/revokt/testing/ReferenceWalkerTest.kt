@@ -100,7 +100,25 @@ class ReferenceWalkerTest {
         assertUnchanged { seed -> listOf(Stuff(Stuff.MAX, related = true, at = seed.toInt())) }
         assertUnchanged { listOf(Stuff(40, related = false)) }
         assertUnchanged { seed -> listOf(SelfSignedNonAnchor(seed.toInt())) }
-        assertUnchanged { seed -> listOf(NameEncoding(seed.toInt()), AlgMismatch(seed.toInt() + 1)) }
+        assertUnchanged { seed -> listOf(NameEncoding(seed.toInt())) }
+        // A copy of an honest certificate that is not strict DER, presented beside it: the clean one still links.
+        assertUnchanged { seed -> listOf(ReEncode(seed.toInt(), replace = false)) }
+    }
+
+    @Test
+    fun `a certificate that is not strict DER is no candidate, the leaf excepted`() {
+        // Spec §9.2: the walker skips a candidate that is not strict DER and takes the leaf as given; so does the oracle.
+        for (seed in 0L until 20) {
+            val honest = ChainGenerator.generate(seed, depth = 2, anchors = 3)
+
+            fun keys(m: Mutation): Set<String> {
+                val w = ChainGenerator.generate(seed, listOf(m), depth = 2, anchors = 3)
+                return ReferenceWalker(w.anchors, w.verifier()).walk(w.presented)
+            }
+            assertEquals(setOf(honest.honestKey), keys(AlgMismatch(0)), "seed $seed: the leaf")
+            assertEquals(emptySet(), keys(AlgMismatch(1)), "seed $seed: the leaf's issuer")
+            assertEquals(emptySet(), keys(ReEncode(1, replace = true)), "seed $seed: the leaf's issuer rewritten")
+        }
     }
 
     @Test

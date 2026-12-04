@@ -8,6 +8,7 @@ package dev.revokt.engine.walker
 import dev.revokt.AnchorSnapshot
 import dev.revokt.ChainSource
 import dev.revokt.CrliteSct
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
@@ -27,6 +28,7 @@ import dev.revokt.WalkStats
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.StrictDer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -100,7 +102,8 @@ internal class StepFour(
  *
  * - **Step 2:** a leaf equal by bytes to a parsed anchor is `FOUND` with the path `[leaf]`, keyed by its own SPKI.
  * - **Step 3:** the leaf is parsed once (§5.5): over `MAX_CERT_BYTES` is `PARSE_FAILED(OVERSIZE)` (checked before the
- *   parse), unparseable `PARSE_FAILED(STRUCTURE)`, outside the §9.2 keyability profile
+ *   parse), not strict DER (§9.2, [StrictDer]) `NOT_DER` with its clause, before step 2 (an anchor is held to the same
+ *   rule), unparseable `PARSE_FAILED(STRUCTURE)` when its TLVs are strict DER, outside the §9.2 keyability profile
  *   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its clause (D8). Then more than `MAX_PRESENTED` certificates or more than
  *   `MAX_PRESENTED_BYTES` of encodings as presented ([PresentedCertificates.encodedSize], measured without parsing) is
  *   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with no walk. Only then are the other certificates read and parsed; one
@@ -113,11 +116,17 @@ internal class StepFour(
  *   leaf's. A null (no verified chain for this delegate), or a retry that fails too, goes on to step 5. Its leaf-issuer
  *   key is the path's second certificate's SPKI hash, or the leaf's own for a one-certificate path (as step 2); an
  *   unparseable second certificate leaves no key, the boundary's `ENGINE_ERROR` in `evaluate`, as for a verified path.
- * - **Step 5:** [reconstruct]; a `Found` is final.
+ * - **Step 4 and strict DER:** a platform path holding a certificate that is not strict DER is not used; decide goes on to
+ *   step 5 and remembers that such a path existed.
+ * - **Step 5:** [reconstruct], which skips candidates that are not strict DER; a `Found` is final.
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
  *   caught, except a fatal error ([isFatal], §5.5), keeps an interrupt ([absorb]) and sets [PathDecision.buildThrew].
- *   Exactly one `FallbackNotUsed` is reported when no fallback path was evaluated.
+ *   Exactly one `FallbackNotUsed` is reported when no fallback path was evaluated. A fallback path holding a
+ *   certificate that is not strict DER is a failed fallback. When no strict-DER path was found, a path through a
+ *   certificate that is not strict DER (step 4's, step 6's, or a second walk's that does not skip them) makes the
+ *   decision `NOT_DER`, ahead of `NO_ISSUER` and `FALLBACK_LIMIT`, as webpki and mozilla::pkix fail such a chain with
+ *   the skipped candidate's error (webpki `verify_cert.rs` 761-776, pkix `pkixbuild.cpp` 95-124).
  *
  * Every exit carries `AlgorithmIdMismatch` once per certificate parsed here whose outer and TBS signature algorithms
  * differ, and every walk `UnsupportedAlgorithm(oid, PATH, outcomeDepended)` once per OID in `Walk.unsupportedOids`,
@@ -205,6 +214,55 @@ private sealed interface Fallback {
     ) : Fallback
 }
 
+/**
+ * Step 6 after no strict-DER path: whether a second walk over [candidates] (leaf first) that does not skip certificates
+ * that are not strict DER finds a path, and if so the first failing clause on it; null when it finds none, or when no
+ * candidate is not strict DER (the second walk would repeat the first). A second walk that spends its budget is
+ * [NotStrict.Budget]: whether only such a path exists is unknown, so the decision fails closed, as on the first walk's
+ * budget. Its findings and counters are not reported.
+ */
+private fun notStrictWalk(
+    candidates: List<Cert>,
+    index: CandidateIndex,
+    context: DecideContext,
+): NotStrict? {
+    if (candidates.all { it.strictDer } && !index.hasNotStrictDer) return null
+    val walk =
+        reconstruct(
+            candidates,
+            index,
+            context.verifier,
+            context.probe,
+            context.crossCallMemo,
+            context.requiredEku,
+            strictDer = false,
+        )
+    return when (walk) {
+        is Walk.Found -> {
+            walk.path.certs
+                .firstNotNullOfOrNull { it.derClause }
+                ?.let { NotStrict.Path(it) }
+        }
+
+        is Walk.Budget -> {
+            NotStrict.Budget
+        }
+
+        is Walk.NotFound -> {
+            null
+        }
+    }
+}
+
+/** What step 6 found beyond the strict-DER walk and fallback: a path only through a certificate that is not, or a spent budget. */
+private sealed interface NotStrict {
+    class Path(
+        val clause: DerClause,
+    ) : NotStrict
+
+    data object Budget : NotStrict
+}
+
 /** One decision's state: the findings so far, the dropped count and whether `build` threw. */
 @OptIn(RevoktInternalApi::class)
 private class Decider(
@@ -218,6 +276,12 @@ private class Decider(
     private var buildThrew = false
     private val parses = arrayOfNulls<ParsedCertificate>(chain.size)
 
+    /** The walk's candidates, leaf first, once step 5 has read them. */
+    private var candidates: List<Cert> = emptyList()
+
+    /** The first failing clause on a step-4 or step-6 path that was not used because it is not strict DER. */
+    private var notDerPath: DerClause? = null
+
     fun run(presentedCut: Boolean): PathDecision {
         require(chain.size > 0) { "decide needs the leaf: the presented chain is empty" }
         // Step 3's leaf parse runs first because step 2 compares the parsed leaf. A leaf the parser rejects is never
@@ -225,17 +289,25 @@ private class Decider(
         // parser checks MAX_CERT_BYTES before it parses.
         val leaf =
             when (val r = chain.parse(0)) {
-                is CertificateParse.Failed -> return parseFailed(r.reason, clause = null)
-                is CertificateParse.Parsed -> index.cert(r.certificate).also { parses[0] = r.certificate }
+                // Unparseable: NOT_DER when its TLVs fail a strict-DER encoding clause, else PARSE_FAILED.
+                is CertificateParse.Failed -> {
+                    return stopped(r.reason, null, unparsedClause(r, chain.bytes(0)))
+                }
+
+                is CertificateParse.Parsed -> {
+                    index.cert(r.certificate).also { parses[0] = r.certificate }
+                }
             }
         mismatch(leaf, 0)
+        leaf.derClause?.let { return stopped(null, null, it) }
         if (index.isAnchorBytes(leaf)) return anchorLeaf(leaf)
-        leaf.keyabilityClause?.let { return parseFailed(ParseReason.PRODUCER_UNKEYABLE, it) }
+        leaf.keyabilityClause?.let { return stopped(ParseReason.PRODUCER_UNKEYABLE, it, null) }
         if (presentedCut && overPresented()) return presentedCut(leaf)
         context.stepFour?.let { step -> platform(step, leaf)?.let { return it } }
+        candidates = presented(leaf)
         val walk =
             reconstruct(
-                presented(leaf),
+                candidates,
                 index,
                 context.verifier,
                 context.probe,
@@ -274,6 +346,11 @@ private class Decider(
                 }
             }
         val ders = path.ders
+        val notStrict = ders.firstNotNullOfOrNull { derViolation(it) }
+        if (notStrict != null) {
+            notDerPath = notDerPath ?: notStrict
+            return null
+        }
         val key =
             if (ders.size == 1) {
                 leaf.spkiHash
@@ -350,19 +427,26 @@ private class Decider(
 
     private fun base(status: PathStatus): Draft = Draft(status)
 
-    private fun parseFailed(
-        reason: ParseReason,
-        clause: KeyabilityClause?,
-    ): PathDecision =
-        result(
-            base(PathStatus.PARSE_FAILED).apply {
-                this.reason = parseReason(reason)
-                keyabilityClause = clause
-            },
-            keys = emptyList(),
-            reported = emptyList(),
-            leaf = null,
-        )
+    /**
+     * Step 3's exits before step 2: `NOT_DER` with [der] when it is set, else `PARSE_FAILED` with [reason] and its
+     * [keyability] clause. No key, no walk, nothing queried.
+     */
+    private fun stopped(
+        reason: ParseReason?,
+        keyability: KeyabilityClause?,
+        der: DerClause?,
+    ): PathDecision {
+        val draft =
+            if (der != null) {
+                base(PathStatus.NOT_DER).apply { derClause = der }
+            } else {
+                base(PathStatus.PARSE_FAILED).apply {
+                    this.reason = reason?.let(::parseReason)
+                    keyabilityClause = keyability
+                }
+            }
+        return result(draft, keys = emptyList(), reported = emptyList(), leaf = null)
+    }
 
     /** Step 2: `Found([WalkPath([leaf], terminal = ANCHOR)])`; no walk ran. */
     private fun anchorLeaf(leaf: Cert): PathDecision =
@@ -424,7 +508,14 @@ private class Decider(
                 notUsed = null,
             )
         }
-        if (chain.size > RevoktLimits.FALLBACK_MAX_PRESENTED) {
+        val second = notDerPath?.let { NotStrict.Path(it) } ?: notStrictWalk(candidates, index, context)
+        if (second is NotStrict.Path) {
+            draft.status = PathStatus.NOT_DER
+            draft.derClause = second.clause
+        } else if (second == NotStrict.Budget) {
+            draft.status = PathStatus.PATH_BUDGET_EXCEEDED
+            draft.reason = PathReason.EXPLORATION_BUDGET
+        } else if (chain.size > RevoktLimits.FALLBACK_MAX_PRESENTED) {
             draft.status = PathStatus.PATH_BUDGET_EXCEEDED
             draft.reason = PathReason.FALLBACK_LIMIT
         } else {
@@ -519,6 +610,11 @@ private class Decider(
         val ders = result.map { it ?: return null }
         if (ders.size < 2 || !ders[0].contentEquals(chain.bytes(0))) return null
         val parsed = issuersMayIssue(ders) ?: return null
+        val notStrict = parsed.firstNotNullOfOrNull { StrictDer.firstViolation(it) }
+        if (notStrict != null) {
+            notDerPath = notDerPath ?: notStrict
+            return null
+        }
         val key = parsed[1].rawSpki().toByteString().sha256()
         return Fallback.Path(ders.map { it.toByteString().sha256() }, key)
     }
@@ -613,6 +709,7 @@ private class Decider(
             PathDetail(
                 walkerReason = draft.walkerReason,
                 keyabilityClause = draft.keyabilityClause,
+                derClause = draft.derClause,
                 anchorSnapshotId = snapshot.id,
                 usedFallback = draft.usedFallback,
                 pathsFound = draft.pathsFound,
@@ -643,10 +740,27 @@ private class Draft(
     var reason: PathReason? = null
     var walkerReason: NoIssuerReason? = null
     var keyabilityClause: KeyabilityClause? = null
+    var derClause: DerClause? = null
     var usedFallback = false
     var pathsFound = 0
     var walkStats = WalkStats(0, 0)
 }
+
+/**
+ * The first failing strict-DER clause of [der] (§9.2): of its parse, or of its TLVs when the parser rejects it as
+ * `STRUCTURE`; null when it is strict DER, or the parser rejects it otherwise (`OVERSIZE`).
+ */
+internal fun derViolation(der: ByteArray): DerClause? =
+    when (val r = CertificateParser.parse(der)) {
+        is CertificateParse.Parsed -> StrictDer.firstViolation(r.certificate)
+        is CertificateParse.Failed -> unparsedClause(r, der)
+    }
+
+/** The strict-DER encoding clause [der] fails where the parser rejects it as `STRUCTURE` ([failed]); else null. */
+internal fun unparsedClause(
+    failed: CertificateParse.Failed,
+    der: ByteArray,
+): DerClause? = if (failed.reason == ParseReason.STRUCTURE) StrictDer.encodingViolation(der) else null
 
 /** The [PathReason] of a `PARSE_FAILED` leaf's [reason]. */
 internal fun parseReason(reason: ParseReason): PathReason =

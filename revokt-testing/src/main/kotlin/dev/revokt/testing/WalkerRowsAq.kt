@@ -24,7 +24,7 @@ public object WalkerRowsAq {
             "intermediate without basicConstraints" to emptyList(),
             "cA omitted (its DEFAULT FALSE)" to listOf(DerWriter.basicConstraints(ca = false)),
             "cA explicitly FALSE" to listOf(bc(DerWriter.tlv(0x01, DerWriter.bytes(0x00)))),
-            "cA 01, not DER: fails closed" to listOf(bc(DerWriter.tlv(0x01, DerWriter.bytes(0x01)))),
+            "cA 01, not DER: skipped" to listOf(bc(DerWriter.tlv(0x01, DerWriter.bytes(0x01)))),
             "two basicConstraints with cA TRUE: fails closed" to
                 List(2) { DerWriter.basicConstraints(ca = true) },
         )
@@ -35,7 +35,10 @@ public object WalkerRowsAq {
     public fun aq(): List<RecordedFixture> =
         intermediates() + signedByEndEntity() + attacker() + belowLeaf() + anchorWithoutBasicConstraints()
 
-    /** leaf → I → R with I not a CA: `ALL_CANDIDATES_INVALID`, no verification. */
+    /**
+     * leaf → I → R with I not a CA: `ALL_CANDIDATES_INVALID`, no verification. A `cA` of `01` is not strict DER (spec
+     * §9.2), so the walker skips I before exploring it: `NO_CANDIDATE`, nothing explored.
+     */
     private fun intermediates(): List<RecordedFixture> =
         notCa.map { (variant, extensions) ->
             val w = FixtureWorld()
@@ -55,7 +58,11 @@ public object WalkerRowsAq {
                 variant,
                 listOf(leaf, i),
                 listOf(root),
-                notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1),
+                if (variant.endsWith("skipped")) {
+                    notFound(PathReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0)
+                } else {
+                    notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
+                },
             )
         }
 

@@ -44,12 +44,13 @@ import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
+import dev.revokt.engine.walker.k5Name
+import dev.revokt.engine.walker.trailingNull
 import dev.revokt.testing.Honest
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -60,6 +61,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -601,15 +603,18 @@ class CacheTest {
     @Test
     fun `a path-cache hit's exemption sees each certificate's bytes as read, the read fallback's included`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
-        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
-        // A JDK-accepted issuer revokt's parser rejects (STRUCTURE): it is read through the platform canon, the bytes
-        // the CA signed (spec §9.2), and issues nothing here, so the walk is NO_ISSUER(PLATFORM_ONLY).
-        val indefinite =
-            ProducerCorpus.inputs.first { it.name == "envelope/letsencrypt.org-1/tbs-indefinite-serial-81" }.der
-        val canon = checkNotNull(PlatformRead.of(PkixPki.x509(indefinite))).read
-        check(!canon.contentEquals(indefinite)) { "read through the canon" }
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
+        // An issuer whose getEncoded() is strict DER but not a Certificate (a NULL after it): revokt's parser rejects it
+        // (STRUCTURE) and it is read through the platform canon, the bytes the CA signed (spec §9.2), which issues the
+        // leaf. Bytes that are not strict DER are never re-read (the next test).
+        val parsed = (CertificateParser.parse(h.intermediate.der) as CertificateParse.Parsed).certificate
+        val encoded = trailingNull(h.intermediate.der)
 
-        fun presented() = arrayOf(FakeX509Certificate({ h.leaf.der }), PkixPki.x509(indefinite))
+        fun issuer() = FakeX509Certificate({ encoded }, tbs = { parsed.tbsBytes }, sig = { parsed.envelope.signature })
+        val canon = checkNotNull(PlatformRead.of(issuer())).read
+        check(!canon.contentEquals(encoded)) { "read through the canon" }
+
+        fun presented() = arrayOf<X509Certificate>(FakeX509Certificate({ h.leaf.der }), issuer())
         r.handshake(presented(), host = "a.test")
         r.handshake(presented(), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
@@ -621,17 +626,25 @@ class CacheTest {
     }
 
     @Test
-    fun `Rule model the K6 leaf on a path-cache hit is the same PARSE_FAILED(PRODUCER_UNKEYABLE) clause`() {
+    fun `strict DER an issuer whose getEncoded() is not strict DER is not re-read through the canon`() {
+        // The JDK accepts it (an indefinite TBS); it is read as it is, so the walk skips it.
+        val indefinite =
+            ProducerCorpus.inputs.first { it.name == "envelope/letsencrypt.org-1/tbs-indefinite-serial-81" }.der
+        val read = checkNotNull(PlatformRead.of(PkixPki.x509(indefinite)))
+        assertContentEquals(indefinite, read.read)
+        assertFalse(read.platformCanon)
+    }
+
+    @Test
+    fun `Rule model the K5 leaf on a path-cache hit is the same PARSE_FAILED(PRODUCER_UNKEYABLE) clause`() {
         val leaf6 =
-            h.w.withValidity(K6_VALIDITY) {
-                h.w.cert(
-                    "L6",
-                    h.w.name("leaf.example"),
-                    h.intermediate.subject,
-                    signer = h.intermediate.key,
-                    key = h.w.leafKey(),
-                )
-            }
+            h.w.cert(
+                "L6",
+                k5Name("leaf.example"),
+                h.intermediate.subject,
+                signer = h.intermediate.key,
+                key = h.w.leafKey(),
+            )
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val r = Manager(engine)
         val k6 = certificates(leaf6.der, h.intermediate.der)
@@ -643,7 +656,7 @@ class CacheTest {
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertNull(v.crlite)
         }
-        assertTrue("keyabilityClause=${KeyabilityClause.TIME}" in r.lastDebug())
+        assertTrue("keyabilityClause=${KeyabilityClause.NAME}" in r.lastDebug())
         assertTrue("cacheHit=true" in r.lastDebug())
         assertEquals(emptyList(), engine.queries, "never queried, on the hit either")
         assertEquals(2, status().parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))

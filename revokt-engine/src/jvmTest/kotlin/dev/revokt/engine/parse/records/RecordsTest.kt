@@ -569,6 +569,11 @@ class RecordsTest {
                 "No platform canon can be built: D1-dom by rule (§9.2, revision 39)."
             }
 
+            PlatformReplay.NOT_STRICT_DER -> {
+                "The bytes read are not strict DER and have no canon: revokt rejects them (NOT_DER), so it is never " +
+                    "queried (§9.2 D1-dom)."
+            }
+
             else -> {
                 fail("${a.name}: unknown D1-dom reason $reason")
             }

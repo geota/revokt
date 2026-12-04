@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
@@ -76,19 +77,27 @@ class DecideTest {
     // Step 3.
 
     @Test
-    fun `step 3 checks MAX_CERT_BYTES before the parse`() {
+    fun `step 3 checks MAX_CERT_BYTES before the parse, and bytes that are not DER are NOT_DER`() {
+        val h0 = Honest()
         listOf(
-            "over the cap" to (RevoktLimits.MAX_CERT_BYTES + 1 to ParseReason.OVERSIZE),
-            "at the cap" to (RevoktLimits.MAX_CERT_BYTES to ParseReason.STRUCTURE),
-            "short" to (3 to ParseReason.STRUCTURE),
+            "over the cap" to (garbage(RevoktLimits.MAX_CERT_BYTES + 1) to ParseReason.OVERSIZE),
+            "at the cap" to (garbage(RevoktLimits.MAX_CERT_BYTES) to null),
+            "short" to (garbage(3) to null),
+            "DER-clean, after Certificate" to (trailingNull(h0.leaf.der) to ParseReason.STRUCTURE),
         ).forEach { (case, input) ->
-            val (size, reason) = input
+            val (leaf, reason) = input
             val h = Honest()
             val fallback = FakeFallback.fails()
             val f = h.fixture("step3", case, listOf(h.leaf), notFound(NoIssuerReason.NO_CANDIDATE))
-            val presented = listOf(garbage(size), h.intermediate.der)
+            val presented = listOf(leaf, h.intermediate.der)
             val d = WalkerHarness.decide(WalkerFixture(f.id, case, presented, f.snapshot, f.ok, f.walk), fallback)
-            assertPath(d, case) { status(PathStatus.PARSE_FAILED).parseReason(reason) }
+            assertPath(d, case) {
+                if (reason == null) {
+                    status(PathStatus.NOT_DER).derClause(DerClause.HEADER)
+                } else {
+                    status(PathStatus.PARSE_FAILED).parseReason(reason)
+                }
+            }
             assertNull(d.serial, case)
             assertEquals(emptyList(), d.scts, case)
             assertEquals(emptyList(), d.findings, case)
@@ -97,30 +106,29 @@ class DecideTest {
     }
 
     @Test
-    fun `a K6 leaf is PRODUCER_UNKEYABLE with clause TIME and never walked, and an unkeyable issuer is not dropped`() {
-        // §9 Rule model item (the verdict half, crlite == null, is #133's): UTCTime without seconds fails K6.
+    fun `a K5 leaf is PRODUCER_UNKEYABLE with clause NAME and never walked, and an unkeyable issuer is not dropped`() {
+        // §9 Rule model item (the verdict half, crlite == null, is #133's): a TeletexString name fails K5 (a K6 time is now
+        // NOT_DER, strict DER coming first).
         with(Honest()) {
             val leaf6 =
-                w.withValidity(K6_VALIDITY) {
-                    w.cert(
-                        "L6",
-                        w.name("leaf.example"),
-                        intermediate.subject,
-                        signer = intermediate.key,
-                        key = w.leafKey(),
-                    )
-                }
-            assertEquals(KeyabilityClause.TIME, WalkerCerts.cert(leaf6.der).keyabilityClause)
+                w.cert(
+                    "L6",
+                    k5Name("leaf.example"),
+                    intermediate.subject,
+                    signer = intermediate.key,
+                    key = w.leafKey(),
+                )
+            assertEquals(KeyabilityClause.NAME, WalkerCerts.cert(leaf6.der).keyabilityClause)
             val fallback = FakeFallback.finds(leaf6, intermediate, root)
             val (d, calls) =
                 cutDecision(
                     fixture("k6", "leaf", listOf(leaf6, intermediate), notFound(NoIssuerReason.NO_CANDIDATE)),
                     fallback,
                 )
-            assertPath(d, "K6 leaf") {
+            assertPath(d, "K5 leaf") {
                 status(
                     PathStatus.PARSE_FAILED,
-                ).parseReason(ParseReason.PRODUCER_UNKEYABLE).keyabilityClause(KeyabilityClause.TIME)
+                ).parseReason(ParseReason.PRODUCER_UNKEYABLE).keyabilityClause(KeyabilityClause.NAME)
             }
             assertEquals(0, calls, "never walked")
             assertEquals(0, fallback.calls, "no fallback")
@@ -129,15 +137,16 @@ class DecideTest {
         }
         val w = FixtureWorld()
         val root = w.root("R", "Root")
-        val i6 = w.withValidity(K6_VALIDITY) { w.cert("I6", w.name("Intermediate"), root.subject, signer = root.key) }
+        // An issuer under the fixtures' private-arc key fails K7; a K5 name would fail the leaf's issuer too.
+        val i6 = w.cert("I6", w.name("Intermediate"), root.subject, signer = root.key)
         val leaf = w.cert("L", w.name("leaf.example"), i6.subject, signer = i6.key, key = w.leafKey())
-        assertEquals(KeyabilityClause.TIME, WalkerCerts.cert(i6.der).keyabilityClause)
+        assertEquals(KeyabilityClause.KEY, WalkerCerts.cert(i6.der).keyabilityClause)
         val d =
             WalkerHarness.decide(
                 w.fixture("k6", "issuer", listOf(leaf, i6), listOf(root), notFound(NoIssuerReason.NO_CANDIDATE)),
                 null,
             )
-        assertPath(d, "K6 issuer") {
+        assertPath(d, "K5 issuer") {
             status(PathStatus.FOUND)
                 .pathsFound(1)
                 .reported(leaf, i6, root)
@@ -214,18 +223,22 @@ class DecideTest {
                     null,
                     harness = false,
                 )
-            assertPath(
-                d,
-                "unparseable leaf of 70",
-            ) { status(PathStatus.PARSE_FAILED).parseReason(ParseReason.STRUCTURE) }
-            // A leaf outside the keyability profile is PRODUCER_UNKEYABLE before the cut, too.
+            assertPath(d, "a leaf of 70 that is not DER") { status(PathStatus.NOT_DER).derClause(DerClause.HEADER) }
+            // A leaf outside the keyability profile is PRODUCER_UNKEYABLE before the cut, too, and one that is not
+            // strict DER is NOT_DER.
+            val leaf5 = w.cert("L5", k5Name("leaf.example"), intermediate.subject, key = w.leafKey())
+            val g = fixture("cut", "K5", listOf(leaf5) + junk(68) + intermediate, notFound(NoIssuerReason.NO_CANDIDATE))
+            val d5 = WalkerHarness.decide(g, null, harness = false)
+            assertEquals(PathReason.PRODUCER_UNKEYABLE, d5.path.reason, "K5 leaf of 70")
             val leaf6 =
                 w.withValidity(K6_VALIDITY) {
                     w.cert("L6", w.name("leaf.example"), intermediate.subject, key = w.leafKey())
                 }
-            val g = fixture("cut", "K6", listOf(leaf6) + junk(68) + intermediate, notFound(NoIssuerReason.NO_CANDIDATE))
-            val d6 = WalkerHarness.decide(g, null, harness = false)
-            assertEquals(PathReason.PRODUCER_UNKEYABLE, d6.path.reason, "K6 leaf of 70")
+            val g6 =
+                fixture("cut", "K6", listOf(leaf6) + junk(68) + intermediate, notFound(NoIssuerReason.NO_CANDIDATE))
+            val d6 = WalkerHarness.decide(g6, null, harness = false)
+            assertEquals(PathStatus.NOT_DER, d6.path.status, "K6 leaf of 70")
+            assertEquals(DerClause.TIME, d6.detail.derClause, "K6 leaf of 70")
         }
     }
 
@@ -254,20 +267,55 @@ class DecideTest {
 
     @Test
     fun `an unparseable candidate is dropped and counted, and AlgorithmIdMismatch keeps the presented index`() {
+        // Also the strict-DER skip with a clean alternative (#471): the mismatched copy of I is not strict DER, so the
+        // walker skips it and the path runs through I.
         with(Honest()) {
             val outer = TestDer.seq(TestDer.oid("1.3.6.1.4.1.99999.91.99"))
             val mismatched = w.withOuterAlgorithm(intermediate, outer)
-            val presented = listOf(leaf.der, garbage(40), mismatched.der)
+            val presented = listOf(leaf.der, garbage(40), mismatched.der, intermediate.der)
             val f = fixture("drop", "", listOf(leaf), notFound(NoIssuerReason.NO_CANDIDATE))
             val d = WalkerHarness.decide(WalkerFixture("drop", "", presented, f.snapshot, f.ok, f.walk), null)
             assertPath(d, "dropped") {
                 status(PathStatus.FOUND)
                     .pathsFound(1)
-                    .reported(leaf, mismatched, root)
+                    .reported(leaf, intermediate, root)
                     .keys(intermediate)
                     .candidatesDropped(1)
             }
             assertEquals(listOf(mismatch(2)), d.findings)
+        }
+    }
+
+    @Test
+    fun `strict DER the only path through a certificate that is not strict DER is NOT_DER, however it was found`() {
+        with(Honest()) {
+            val outer = TestDer.seq(TestDer.oid("1.3.6.1.4.1.99999.91.99"))
+            val mismatched = w.withOuterAlgorithm(intermediate, outer)
+            val f = fixture("not-der", "", listOf(leaf), notFound(NoIssuerReason.NO_CANDIDATE))
+            val only = WalkerFixture("not-der", "", listOf(leaf.der, mismatched.der), f.snapshot, f.ok, f.walk)
+            // The walker skips the copy (NO_CANDIDATE at the leaf); the second walk finds the path through it.
+            val walked = WalkerHarness.decide(only, null)
+            assertPath(walked, "second walk") {
+                status(PathStatus.NOT_DER).walkerReason(NoIssuerReason.NO_CANDIDATE).derClause(DerClause.ALGORITHM)
+            }
+            assertEquals(listOf(mismatch(1), notUsed(FallbackReason.DISABLED)), walked.findings)
+            // A fallback path through it is not used, and is the path that remains.
+            val fallback = FakeFallback.finds(leaf, mismatched, root)
+            val viaFallback = WalkerHarness.decide(only, fallback)
+            assertEquals(1, fallback.calls)
+            assertPath(viaFallback, "fallback path") {
+                status(PathStatus.NOT_DER).walkerReason(NoIssuerReason.NO_CANDIDATE).derClause(DerClause.ALGORITHM)
+            }
+            assertEquals(listOf(mismatch(1), notUsed(FallbackReason.FAILED)), viaFallback.findings)
+            // A clean walk path still wins over a fallback path that is not strict DER.
+            val clean = WalkerFixture("not-der", "clean", listOf(leaf.der, intermediate.der), f.snapshot, f.ok, f.walk)
+            assertEquals(
+                PathStatus.FOUND,
+                WalkerHarness.decide(clean, FakeFallback.finds(leaf, mismatched, root)).path.status,
+            )
+            // No path at all stays NO_ISSUER.
+            val none = WalkerFixture("not-der", "none", listOf(leaf.der), f.snapshot, f.ok, f.walk)
+            assertEquals(PathStatus.NO_ISSUER, WalkerHarness.decide(none, null).path.status)
         }
     }
 }
