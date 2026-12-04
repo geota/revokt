@@ -89,6 +89,14 @@ class RootPlugin : Plugin<Project> {
             catalog.set(layout.projectDirectory.file("gradle/libs.versions.toml"))
             upkiIndex.set(layout.projectDirectory.file("revokt-engine/src/jvmTest/resources/dev/revokt/engine/c2sp/upki-index.tsv"))
         }
+        val verifyKeyExpiry = tasks.register<VerifyKeyExpiryTask>("verifyKeyExpiry") {
+            description = "No key trusted beyond exact versions is expired or expires within 90 days (docs/dev/deps.md, #468)."
+            group = "verification"
+            keyring.set(layout.projectDirectory.file("gradle/verification-keyring.keys"))
+            metadata.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
+            ledger.set(layout.projectDirectory.file(KeyExpiry.LEDGER))
+            asOf.set(providers.gradleProperty("revokt.keyExpiryToday"))
+        }
         // Spec §9.1 and #115: the @FuzzTest methods fuzz.yml runs, one matrix entry each.
         registerFuzzTargets()
         tasks.register<WriteCorpusManifestTask>("writeCorpusManifest") {
@@ -154,7 +162,7 @@ class RootPlugin : Plugin<Project> {
         // until 0.3 (#211): it is a post-1.0 promise on a project with no release.
         val enforceGrowability = RuleGrowability.enforcedAt(providers.gradleProperty("revokt.version").getOrElse(""))
         tasks.named("check") {
-            dependsOn(specStatusCheck, verifyHeaders, verifyCorpus, verifyMatrix)
+            dependsOn(specStatusCheck, verifyHeaders, verifyCorpus, verifyMatrix, verifyKeyExpiry)
             if (enforceGrowability) dependsOn(verifyGrowability)
             // build-logic is an included build; its own tests (TestKit, the detekt rules) are part of the gate.
             dependsOn(gradle.includedBuild("build-logic").task(":convention:check"))

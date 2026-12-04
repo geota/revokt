@@ -415,7 +415,7 @@ the nightly blocks the release.**
 corpus replay with recorded oracle goldens (§9.2 D1–D3 and D8 offline), Jazzer regression inputs (`JAZZER_FUZZ`
 unset), the `Rule`/precedence/golden-fixture tests, ktlint, detekt (including `detektCommonMain`),
 `apiCheck`, animal-sniffer, `verifyPomLicenses`, `verifyDependencyScopes`, `verifyHeaderLocations`,
-`verifyCorpusManifest` and the Kover per-package floors. It needs no Android SDK, no Rust, no Go, no network.
+`verifyCorpusManifest`, `verifyKeyExpiry` and the Kover per-package floors. It needs no Android SDK, no Rust, no Go, no network.
 `-Prevokt.ci` adds the Android modules (lint `NewApi` fatal, Robolectric tests), the consumer builds
 (`consumers/*`; the Maven one runs `publishToMavenLocal` then `mvn -B verify`, online until `~/.m2` is pre-seeded) and the
 purity compile; `-Prevokt.native` adds `revokt-engine-upki` (JDK 22) and the native builds. The full local
@@ -655,7 +655,7 @@ ADR-0006). Done means merged.
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |
-| Dependency integrity | locking (`STRICT`), verification metadata + committed keyring, wrapper validation | `check`; PR job | yes | live |
+| Dependency integrity | locking (`STRICT`), verification metadata + committed keyring, wrapper validation; `verifyKeyExpiry` (no key trusted beyond exact versions expires within 90 days, `docs/dev/deps.md`) | `check`; PR job; nightly | yes | live |
 | Dependency updates and licences | Renovate (maintainer-completed); `dependency-review-action` | scheduled; PR | PRs; yes | `dependency-review` live; Renovate: `renovate.json` committed, no Renovate PR yet |
 | Vulnerable dependencies | OSV-Scanner (allow-list with expiry) | PR | yes | live |
 | SAST | CodeQL (own job, compile-only) | PR + weekly | yes (with the Kotlin-window exception) | live |

@@ -18,6 +18,7 @@
 /gradle/libs.versions.toml         @geota
 /gradle/verification-metadata.xml  @geota
 /gradle/verification-keyring.keys  @geota
+/gradle/verification-key-expiry.txt @geota
 /gradle/corpus-pin.properties      @geota
 /gradle/oracle-matrix.properties   @geota
 /**/*.lockfile                     @geota

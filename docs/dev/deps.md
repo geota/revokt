@@ -44,8 +44,9 @@ a fingerprint does not match it. If the owner later extends the key's expiry, th
 the usual check against the owner's published key.
 
 When a dependency update adds or widens a trusted key, check the key's expiry, and each file's signature time against
-it. Gradle's exported `verification-keyring.keys` carries no self-signatures, so it has no expiry to read: fetch the key
-from a key server into an empty GnuPG home, and read the signature time from `gpg --verify` of the repository's `.asc`:
+it. Gradle's exported `verification-keyring.keys` keeps each subkey's binding signature, which carries the subkey's
+expiry, but no self-signature of a primary key, so it has no primary-key expiry to read: fetch the key from a key server
+into an empty GnuPG home, and read the signature time from `gpg --verify` of the repository's `.asc`:
 
 ```
 export GNUPGHOME=$(mktemp -d)
@@ -53,6 +54,18 @@ curl -s "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x<fin
 gpg --list-keys <fingerprint>                  # [expires: ...] or [expired: ...] for the primary and each subkey
 gpg --status-fd 1 --verify <file>.asc <file>   # VALIDSIG <signing key> <date> <signature timestamp> ...
 ```
+
+`verifyKeyExpiry` enforces the rule (#468). It runs on `check` and in the nightly, needs no network, and fails when a
+key trusted beyond exact versions (a group, a name without a version, or a regex) is expired or expires within 90 days,
+the 90th day included. A key's expiry is the earlier of its own and its primary key's. A subkey's own expiry comes
+from its newest binding signature in `verification-keyring.keys`. A primary key's comes from
+`gradle/verification-key-expiry.txt`: one line per primary key of every such trusted key, `<fingerprint> <yyyy-mm-dd>`
+or `<fingerprint> never`, read with the commands above. The task also fails when that file misses a primary key that
+needs a line, or lists one that needs none. So a dependency update that adds or widens a trusted key adds the primary
+key's line in the same PR, and one that pins a key to exact versions removes its line.
+`-Prevokt.keyExpiryToday=<yyyy-mm-dd>` checks as of a later day; it ignores a date before today, so it can look ahead
+but never hide an expiry. Keys trusted only for exact versions are not checked: their files are pinned by version, and
+the signature times were checked when they were pinned.
 
 Checked on 2026-12-03 (#446) for every key in `verification-metadata.xml`, each fetched from `keyserver.ubuntu.com`
 (`10F3C7A0…` from `keys.openpgp.org`), by `gpg --verify` of the repository's `.asc` for every file in each expired or
