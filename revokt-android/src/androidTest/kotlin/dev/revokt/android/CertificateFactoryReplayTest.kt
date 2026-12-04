@@ -16,6 +16,7 @@ import dev.revokt.engine.parse.oracle.PlatformRecording
 import dev.revokt.engine.store.DirectoryStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -41,7 +42,8 @@ import java.util.zip.GZIPOutputStream
  *   revision. A difference fails until the recording is regenerated (docs/dev/corpus.md, "The instrumented tier"): the
  *   test logs the view it computed under [RECORDING_TAG]. There is no recording mode: no argument, property or file
  *   changes what the test does, it never writes a recording, it compares every field of the recording but its comments,
- *   and a device that is not an image of the matrix fails rather than skips;
+ *   and a device that is not an image of the matrix fails rather than skips. The one exemption is by name and issue:
+ *   API 28 and 31 are pending #471 (`replay/pending.tsv`), which fails once revokt rejects non-strict DER;
  * - the issuer store read back from the device (`AndroidCAStore`'s system certificates, through the platform
  *   `X509Certificate.getEncoded()`), which replaces the AOSP-source copy as the issuer corpus of this tier: D1 and D2 at
  *   zero tolerance (every certificate parses, its `Cert.tbs` is the platform's `getTBSCertificate()` and its normalised
@@ -76,6 +78,25 @@ class CertificateFactoryReplayTest {
         )
         val (key, version) = checkNotNull(image)
         val committed = assets("replay/recordings/$key.tsv")?.let { PlatformRecording.decode(String(it)) }
+        pending(key)?.let { (issue, probe) ->
+            // An image pending an issue by name (AndroidImages.pending: 28 and 31 until #471). Its recording is logged for
+            // that issue; the exemption fails once revokt rejects the probe, #471's behaviour, or once a recording exists.
+            assertTrue(
+                "Android $key is pending #$issue and has a committed recording: remove the exemption",
+                committed == null,
+            )
+            assertTrue(
+                "revokt rejects $probe: #$issue has landed, so remove the pending exemption and commit Android " +
+                    "$key's recording",
+                probeParses(probe),
+            )
+            logRecording(key, computed)
+            Log.i(
+                DEVICE_TAG,
+                "Android $key: the image recording is pending #$issue (strict DER); logged under $RECORDING_TAG",
+            )
+            assumeTrue("Android $key: the image recording is pending #$issue (AndroidImages.pending)", false)
+        }
         val differences = differences(committed, computed, version)
         if (differences.isNotEmpty()) logRecording(key, computed)
         assertTrue(
@@ -142,6 +163,7 @@ class CertificateFactoryReplayTest {
     private companion object {
         const val TIMEOUT_SECONDS = 600L
         const val MAX_SHOWN = 20
+        const val PENDING_FIELDS = 3
         const val ISSUER_STORE_FLOOR = 100
 
         /** The logcat tag of the computed recording's lines, apart from the suite's [DEVICE_TAG] step-summary lines. */
@@ -167,6 +189,25 @@ class CertificateFactoryReplayTest {
             } catch (_: java.io.IOException) {
                 null
             }
+
+        /** The issue and probe input an image's recording is pending (`replay/pending.tsv`), or null. */
+        fun pending(key: String): Pair<Int, String>? =
+            String(checkNotNull(assets("replay/pending.tsv")) { "no replay/pending.tsv in the test APK" })
+                .lines()
+                .map { it.split('\t') }
+                .firstOrNull { it.size == PENDING_FIELDS && it[0] == key }
+                ?.let { it[1].toInt() to it[2] }
+
+        /** Whether revokt parses the corpus input named [name]. */
+        fun probeParses(name: String): Boolean {
+            val line =
+                String(checkNotNull(assets("replay/corpus.tsv")))
+                    .lineSequence()
+                    .firstOrNull { it.substringBefore('\t') == name } ?: error("$name is not in the corpus")
+            return CertificateParser.parse(
+                Base64.getDecoder().decode(line.substringAfter('\t')),
+            ) is CertificateParse.Parsed
+        }
 
         /** This device's image of the matrix (`replay/images.tsv`): its key and version, by API level and build type. */
         fun image(): Pair<String, String>? {

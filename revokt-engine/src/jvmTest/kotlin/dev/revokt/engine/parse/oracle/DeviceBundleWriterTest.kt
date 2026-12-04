@@ -12,8 +12,9 @@ import kotlin.test.Test
  * `deviceReplayBundle` task runs it, and revokt-android's test APK carries the directory as its `replay/` assets.
  * `corpus.tsv` is the committed corpus (`<name> TAB <base64 DER>` per input, in corpus order; it is generated, so it
  * is built here rather than committed; the APK deflates it to about 175 KB), `images.tsv` the matrix's emulator images
- * (`<key> TAB <version>`), and `recordings/<key>.tsv` each image's committed recording, which
- * `CertificateFactoryReplayTest` compares its device's view with.
+ * (`<key> TAB <version>`), `pending.tsv` the images whose recording is pending an issue (#471), and
+ * `recordings/<key>.tsv` each image's committed recording, which `CertificateFactoryReplayTest` compares its device's
+ * view with.
  */
 class DeviceBundleWriterTest {
     @Test
@@ -35,6 +36,12 @@ class DeviceBundleWriterTest {
             }
         }
         File(dir, "images.tsv").writeText(AndroidImages.matrix.joinToString("") { "${it.key}\t${it.version}\n" })
+        // The images pending #471, with the probe the device test checks: `<key> TAB <issue> TAB <probe input name>`.
+        File(dir, "pending.tsv").writeText(
+            AndroidImages.pending.entries.joinToString(
+                "",
+            ) { "${it.key}\t${it.value}\t${AndroidImages.STRICT_DER_PROBE}\n" },
+        )
         val source = AndroidImages::class.java.getResource(AndroidImages.DIR)?.let { File(it.toURI()) }
         source?.listFiles { f -> f.name.endsWith(".tsv") }?.forEach { it.copyTo(File(dir, "recordings/${it.name}")) }
         println(

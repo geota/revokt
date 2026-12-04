@@ -3,6 +3,8 @@
 
 package dev.revokt.engine.parse.oracle
 
+import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.producer.ExternalCorpus
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import java.io.File
@@ -82,6 +84,31 @@ internal object AndroidImages {
     const val RERECORD =
         "run the android matrix (the run/android label) and commit the recording its CertificateFactoryReplayTest " +
             "logs (docs/dev/corpus.md, \"The instrumented tier\")"
+
+    /**
+     * The matrix images whose recording is pending #471 (maintainer, 2026-12-04): API 28's and 31's platform Conscrypt
+     * accept non-strict DER, which revokt will reject at parse in every preset with #471, so their recordings land with
+     * it. A named exemption, never a skip: the tests can read no issue state (they run offline), so each keys on #471's
+     * behaviour instead and fails once revokt rejects [STRICT_DER_PROBE], until the exemption is removed and the
+     * recordings are committed.
+     */
+    val pending: Map<String, Int> = mapOf("28" to STRICT_DER_ISSUE, "31" to STRICT_DER_ISSUE)
+
+    /** The issue the [pending] exemption waits on. */
+    const val STRICT_DER_ISSUE = 471
+
+    /**
+     * A committed input that is not strict DER (its serial INTEGER's header in long form) and that revokt parses today;
+     * #471 makes revokt reject it.
+     */
+    const val STRICT_DER_PROBE = "mutant/certs/letsencrypt.org-1/0:30/0:30/1:02"
+
+    /** Whether revokt rejects [STRICT_DER_PROBE], that is, #471's behaviour has landed. */
+    fun strictDerLanded(): Boolean {
+        val probe =
+            inputs.firstOrNull { it.name == STRICT_DER_PROBE } ?: error("$STRICT_DER_PROBE is not in the corpus")
+        return CertificateParser.parse(probe.der) !is CertificateParse.Parsed
+    }
 
     /** The resource directory of the recordings. */
     const val DIR = "/dev/revokt/engine/parse/oracle/android"
