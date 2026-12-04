@@ -30,7 +30,8 @@ object FakeRevokt {
 - `revocationEngine(…)` through the §3.2 seam, a fresh revokt-testing engine per call: its `name` is `"fake"`, its
   `formats` is empty and its `coverageEndMillis` null. An engine joins one `Revokt` only (§3.2), so a second `build()`
   of the same builder throws. With no format listed, a seed or a `remoteSettings` source added to the preset installs
-  nothing: a seed is `SEED_UNREADABLE` (§6.5) and V `FORMAT_UNSUPPORTED` applies (§4);
+  nothing: a seed is `SEED_UNREADABLE` (§6.5), a warning under every enforcement since no dataset is required (§4 S
+  bullet), and V `FORMAT_UNSUPPORTED` applies (§4);
 - every other setting is the builder's default, `signatureVerifier` and `platformTrust` included, so a handshake runs
   the real trust-manager flow (§5.1): a chain the delegate rejects is rejected as it is without revokt.
 

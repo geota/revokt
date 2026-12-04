@@ -325,10 +325,10 @@ public class CrliteRuntime internal constructor(
      * `start()`'s seed header step (spec §4 S bullet, §5.1), on the caller's thread under the binding's factory lock:
      * 1. the `seed.json` header, read in every configuration: a channel mismatch throws `IllegalStateException`
      *    (`SEED_CHANNEL_MISMATCH`);
-     * 2. under [soleSeed] (`ENFORCE`, `NO_DATA` rejecting, the seed the only local data source) the pointer and its
-     *    `live` generation file through Load's steps 1 and 2: one that passes leaves the seed to the start task
-     *    ([SeedStep.LOADER]), so the common cold start never decodes on the calling thread and a readable store masks a
-     *    bad seed; none leaves the whole load to `start()` ([SeedStep.DECODE]).
+     * 2. under [soleSeed] (`ENFORCE`, `NO_DATA` rejecting, `CRLITE` required, the seed the only local data source) the
+     *    pointer and its `live` generation file through Load's steps 1 and 2: one that passes leaves the seed to the
+     *    start task ([SeedStep.LOADER]), so the common cold start never decodes on the calling thread and a readable
+     *    store masks a bad seed; none leaves the whole load to `start()` ([SeedStep.DECODE]).
      *
      * Elsewhere an absent or unreadable seed is a logged `SEED_UNREADABLE` ([SeedStep.NONE]), and the instance runs
      * without it; under [soleSeed] it throws `IllegalStateException` (`SEED_UNREADABLE`). The messages name the code and

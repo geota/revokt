@@ -13,11 +13,12 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
 
 1. **The spec** is normative, in these files: `docs/spec/revokt-spec.md`, the core (the behaviour of the current
    milestone and what the next one builds on); `docs/spec/test-plan.md` (§9: the CI tiers, the fixture rows,
-   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and seven
+   §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and eight
    companions the core points to, each a self-contained block of one section: `docs/spec/testing.md` (§3's
    `FakeRevokt` and output-type factories), `docs/spec/name-constraints.md`
    (§5.1's nameConstraints rule), `docs/spec/trust-managers.md` (§5.1's trust managers per delegate and their caches),
    `docs/spec/android.md` (§5.2's Android binding), `docs/spec/ktor.md` (§5.4's Ktor adapters),
+   `docs/spec/store.md` (§6.5's store, with §3's storage seam it runs on),
    `docs/spec/seed-archive.md` (§6.5's seed archive and writer) and
    `docs/spec/x5u-chain.md` (§7.1's x5u chain). Beside them,
    `docs/spec/references.md` is the verification log (Appendix A), `docs/spec/CHANGELOG.md` holds the "Changes in
@@ -31,8 +32,8 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    core, counted by `wc -w docs/spec/revokt-spec.md`. Words, not lines, because the core mixes hard-wrapped prose
    with signature lines thousands of characters long, so a line count measures wrapping more than content; words
    rather than bytes, because bytes overweight long identifiers and the non-ASCII `§` and `→`. The 0.2 pass (#399)
-   left the core at about 37,300 words; the budget leaves room for 0.3's promotions (#355, #373), and the 0.3
-   pass brings the core back under it. Every other rule of this paragraph binds the seven
+   left the core at about 37,300 words; 0.3's promotions (#355, #373) took it to the budget, and the 0.3 pass (#442)
+   moved the store and the WorkManager worker into companions, leaving it at about 34,200. Every other rule of this paragraph binds the eight
    companions as it binds the core: a new sentence names its fixture id or test, the text states the present with
    no revision, issue or decision references, and rationale and pseudocode stay out. Only the word budget leaves
    them out, and they are no loophole: text moves to one only as a self-contained normative block that a core
@@ -379,7 +380,7 @@ a trailer rule is violated:
   review; it becomes a boundary at three.
 - Protected paths (CODEOWNERS and the `protected-paths` Action, one list, kept in `.github/protected-paths.txt`): `revokt-clubcard/**`,
   `**/verify/**`, `**/walker/**`, `**/RevoktTrustManager*`, `**/parser/**`, `**/parse/**`, `**/fetch/**`, `**/signature/**`,
-  `data/seed/**`, `.github/**`, `build-logic/**`, the dependency ingress files (section 3), `docs/spec/**`,
+  `revokt-testing/**` (the oracle the walker properties rest on), `data/seed/**`, `.github/**`, `build-logic/**`, the dependency ingress files (section 3), `docs/spec/**`,
   `gradle/corpus-pin.properties` (which corpus CI trusts) and `gradle/oracle-matrix.properties` (which oracle versions
   it replays).
 - Ordinary paths: one maintainer approval (0 during the solo-maintainer phase, ADR-0005, where the
