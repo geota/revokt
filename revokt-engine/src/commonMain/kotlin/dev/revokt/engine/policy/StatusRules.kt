@@ -15,6 +15,7 @@ internal fun PathStatus.firedRule(): Rule? =
         PathStatus.NO_ISSUER -> Rule.NO_ISSUER
         PathStatus.PATH_BUDGET_EXCEEDED -> Rule.PATH_BUDGET_EXCEEDED
         PathStatus.PARSE_FAILED -> Rule.PARSE_FAILED
+        PathStatus.NOT_DER -> Rule.NOT_DER
     }
 
 /**

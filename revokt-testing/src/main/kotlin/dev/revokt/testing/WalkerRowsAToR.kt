@@ -4,6 +4,7 @@
 package dev.revokt.testing
 
 import dev.revokt.PathReason
+import dev.revokt.PathStatus
 import dev.revokt.RevoktTestingApi
 import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
 import dev.revokt.testing.WalkColumn.Companion.budget
@@ -367,8 +368,10 @@ public object WalkerRowsAToR {
         }
 
     /**
-     * (r) A TBS/outer signature OID mismatch on the leaf, and a NULL-vs-absent pair: both walk to `Found`. The
-     * `AlgorithmIdMismatch` finding is decide's (#124, from `Cert.algorithmIdMismatch`), so the Walk carries none.
+     * (r) A TBS/outer signature OID mismatch on the leaf, and a NULL-vs-absent pair: both walk to `Found`, since the walk
+     * takes the leaf as given, and both are `NOT_DER` at decision step 3, since the outer `signatureAlgorithm` is not
+     * byte for byte the TBS one (spec §9.2). The `AlgorithmIdMismatch` finding is decide's (#124, from
+     * `Cert.algorithmIdMismatch`), so the Walk carries none.
      */
     public fun r(): List<RecordedFixture> =
         listOf(
@@ -389,6 +392,8 @@ public object WalkerRowsAToR {
                 listOf(leaf, i),
                 listOf(root),
                 found(listOf(leaf, i, root)).copy(verifications = 2, candidatesExplored = 2),
+                status = PathStatus.NOT_DER,
+                reason = null,
             )
         }
 }

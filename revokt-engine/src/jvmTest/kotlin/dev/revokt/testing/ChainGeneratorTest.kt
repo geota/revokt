@@ -321,9 +321,9 @@ class ChainGeneratorTest {
     private companion object {
         val GOLDEN: Map<Long, String> =
             mapOf(
-                0L to "990b51ec325b91a65f439eecd505680d0e15da99fa96e7553e9aa5cd097a4d2f",
-                1L to "1d0817b0ca6499cf747232bbdbfe2420b2d717da3fbeaa4bb8d136f382e800ac",
-                91L to "6bc4cc4529266b94f10928e03358626ab173b79bd08882f681cd5926955f230d",
+                0L to "ea894768099d1750a765866e573ab8bbbd086d69b322726e0720b354997db4cc",
+                1L to "0dbb89595bf7a538a43291580232a7b27b4394986f92680e83846ab05214f3ce",
+                91L to "38f653b295937340fbbc3b49d45ba6c42328299756fdf13a1fdd9cc3ec05dc09",
             )
     }
 }

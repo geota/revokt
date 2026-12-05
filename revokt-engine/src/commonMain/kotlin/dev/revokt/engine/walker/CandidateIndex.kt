@@ -35,6 +35,9 @@ internal class CandidateIndex(
 
     private val anchorBytes: Set<ByteString>
 
+    /** Whether the store holds a certificate that is not strict DER, which the walker skips (§9.2). */
+    val hasNotStrictDer: Boolean
+
     private val bySubjectRaw: Map<ByteString, Group>
     private val bySubjectCanonical: Map<String, Group>
     private val bySki: Map<ByteString, Group>
@@ -48,6 +51,7 @@ internal class CandidateIndex(
         }
         store = unique.values.toList()
         anchorBytes = unique.keys
+        hasNotStrictDer = store.any { !it.strictDer }
         val sorted = store.sortedBy { it.bytesHash }
         bySubjectRaw = sorted.groupByNotNull { it.subjectRaw.toByteString() }
         bySubjectCanonical = sorted.groupByNotNull { it.canonicalSubject }

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -149,10 +150,30 @@ class StepFourTest {
 
     @Test
     fun `a verified chain whose second certificate does not parse has no key - ENGINE_ERROR, never clean`() {
-        val verdict = handshake(platform = platform { listOf(verifiedPath[0], FakeX509Certificate({ ByteArray(4) })) })
+        // Strict-DER TLVs that are not a Certificate (a SEQUENCE holding a NULL): STRUCTURE, not NOT_DER.
+        val structure = FakeX509Certificate({ byteArrayOf(0x30, 0x02, 0x05, 0x00) })
+        val verdict = handshake(platform = platform { listOf(verifiedPath[0], structure) })
         assertEquals(ChainSource.PLATFORM, verdict.path.source)
         assertTrue(verdict.path.issuerSpkiSha256s.isEmpty())
         assertTrue(Rule.ENGINE_ERROR in verdict.rules, "${verdict.rules}")
+    }
+
+    @Test
+    fun `strict DER a verified chain holding a certificate that is not strict DER is not used - the walk decides`() {
+        // Four zero octets: universal tag 0, not DER. The walk then finds the presented chain's path.
+        val notDer = FakeX509Certificate({ ByteArray(4) })
+        val walked = handshake(platform = platform { listOf(verifiedPath[0], notDer, verifiedPath[2]) })
+        assertEquals(PathStatus.FOUND, walked.path.status)
+        assertEquals(ChainSource.RECONSTRUCTED, walked.path.source)
+        // With the leaf alone presented the walk finds nothing, and the platform's path that remains is not strict
+        // DER: NOT_DER, rejected under DEFAULT.
+        val only =
+            handshake(
+                platform = platform { listOf(verifiedPath[0], notDer, verifiedPath[2]) },
+                chain = certificates(h.leaf.der),
+            )
+        assertEquals(PathStatus.NOT_DER, only.path.status)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(only).rule)
     }
 
     @Test

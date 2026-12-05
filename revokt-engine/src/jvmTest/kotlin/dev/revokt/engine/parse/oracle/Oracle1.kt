@@ -6,6 +6,7 @@ package dev.revokt.engine.parse.oracle
 import dev.revokt.ParseReason
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
+import dev.revokt.engine.parse.StrictDer
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -39,8 +40,8 @@ internal object Oracle1 : PlatformOracle {
 
     /**
      * The bytes revokt reads for an accepted certificate (spec §9.2 revision 39) as a replay input: `getEncoded()`, or
-     * the platform canon where revokt's parse of that is `ParseFailed(STRUCTURE)`; null when no platform canon can be
-     * built. A getter that throws is `unavailable`, which the committed corpus must not contain, so it propagates.
+     * the platform canon where revokt's parse of that is `ParseFailed(STRUCTURE)` and its TLVs are strict DER (bytes
+     * that are not are `NOT_DER`, never re-read); null when no platform canon can be built. A getter that throws is `unavailable`, which the committed corpus must not contain, so it propagates.
      */
     override fun read(
         name: String,
@@ -48,7 +49,9 @@ internal object Oracle1 : PlatformOracle {
     ): ProducerCorpus.Input? {
         val encoded = certificate.encoded
         val parse = CertificateParser.parse(encoded)
-        if (parse !is CertificateParse.Failed || parse.reason != ParseReason.STRUCTURE) {
+        if (parse !is CertificateParse.Failed || parse.reason != ParseReason.STRUCTURE ||
+            StrictDer.encodingViolation(encoded) != null
+        ) {
             return ProducerCorpus.Input("$name (encoded)", encoded)
         }
         val parts = platformCanon(certificate.tbsCertificate, certificate.signature) ?: return null

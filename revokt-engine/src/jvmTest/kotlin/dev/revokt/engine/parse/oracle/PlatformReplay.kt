@@ -3,11 +3,13 @@
 
 package dev.revokt.engine.parse.oracle
 
+import dev.revokt.DerClause
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.producer.ProducerCorpus
+import dev.revokt.engine.walker.derViolation
 import okio.ByteString.Companion.toByteString
 import java.security.cert.X509Certificate
 import kotlin.test.fail
@@ -44,7 +46,15 @@ internal class PlatformReplay(
         val view: PlatformView,
         val read: ProducerCorpus.Input?,
         val parse: CertificateParse,
+        /**
+         * The first strict-DER clause `getEncoded()` fails (spec §9.2 "Strict DER"), null when it is strict DER: such an
+         * input is `NOT_DER` (decision step 3), never re-read, and outside D1, D2 and D6.
+         */
+        val notDer: DerClause?,
     ) {
+        /** Whether `getEncoded()` is strict DER: D1, D2 and D6 compare these inputs only. */
+        val strictDer: Boolean get() = notDer == null
+
         /** The reference view of the bytes read, built on each access from the goldens (#64: not retained). */
         val reference: ReferenceView? get() = read?.let { ReferenceView.of(sha(it.der)) }
 
@@ -197,7 +207,7 @@ internal class PlatformReplay(
             fail("$name: revokt parses the bytes ${oracle.label} read as ${o.parse} on the device, $here here")
         }
         val view = PlatformView.recorded(o, (parse as? CertificateParse.Parsed)?.certificate)
-        return Accepted(name, input.der, view, read, parse)
+        return Accepted(name, input.der, view, read, parse, derViolation(read.der))
     }
 
     private fun accepted(
@@ -222,14 +232,23 @@ internal class PlatformReplay(
         // Both platform oracles usually read the same bytes: one parse serves both (#64).
         val parse = parses.getOrPut(sha(bytes)) { CertificateParser.parse(bytes) }
         val view = PlatformView.of(x509, (parse as? CertificateParse.Parsed)?.certificate, oracle.ocspNoCheckEmpty)
-        return Accepted(name, input.der, view, read, parse)
+        return Accepted(name, input.der, view, read, parse, derViolation(x509.encoded))
     }
 
     /** Why a platform-accepted input is outside the D1 domain, or null when it is inside. */
     fun outsideDomain(a: Accepted): String? {
         val read = a.read ?: return NO_PLATFORM_CANON
-        // canon exists for every read: a platform canon is its own, and every other read is located by 3a or 3b.
-        val parts = read.canonParts ?: fail("${a.name}: canon cannot be located for the bytes read")
+        // canon exists for every strict-DER read: a platform canon is its own, and every other read is located by 3a or
+        // 3b. Bytes that are not strict DER are read as they are (never re-read), and may have none.
+        val parts =
+            read.canonParts
+                ?: if (!a.strictDer) {
+                    return NOT_STRICT_DER
+                } else {
+                    fail(
+                        "${a.name}: canon cannot be located for the bytes read",
+                    )
+                }
         return if (versionTrailing(Oracle3a.bytes(parts.tbs))) {
             VERSION_TRAILING
         } else {
@@ -334,6 +353,9 @@ internal class PlatformReplay(
 
         /** D1-dom by rule (spec §9.2 revision 39): the producer cannot key a TBS whose AlgorithmIdentifier is not located. */
         const val NO_PLATFORM_CANON = "rule: no platform canon"
+
+        /** Bytes read that are not strict DER and have no canon: `NOT_DER` (spec §9.2), so never unchecked or queried. */
+        const val NOT_STRICT_DER = "rule: not strict DER"
 
         /** revokt's parse of each byte string a platform oracle reads, by its SHA-256, shared across the oracles. */
         private val parses = HashMap<String, CertificateParse>()
@@ -473,59 +495,10 @@ internal class PlatformReplay(
 
         /**
          * The re-encoding allow-list's first rule: the platform's `getPublicKey().getEncoded()` is [rawSpki] with every
-         * header minimal, including those of the RSAPublicKey the BIT STRING of an `rsaEncryption` key encapsulates
-         * (spec §9.2; maintainer, 2026-12-04, B90: Android's platform Conscrypt re-encodes that key).
+         * header outside the BIT STRING minimal (spec §9.2). Only an SPKI that is not strict DER is so re-encoded, and D2
+         * compares strict-DER inputs only, so the rule holds on no input D2 compares.
          */
         fun reencodesSpki(
-            rawSpki: ByteArray,
-            platform: ByteArray,
-        ): Boolean = minimalSpki(rawSpki).contentEquals(platform)
-
-        /** [rawSpki] with every header minimal, the RSAPublicKey inside an `rsaEncryption` key's BIT STRING included. */
-        fun minimalSpki(rawSpki: ByteArray): ByteArray {
-            val spki = DerNode.parse(rawSpki)
-            // A BIT STRING with no unused bits and some key: the RSAPublicKey it encapsulates follows the first octet.
-            val bits = spki.children?.getOrNull(1)?.takeIf { it.tag == BIT_STRING && it.content.size > 1 }
-            // The AlgorithmIdentifier's first element is the OID itself (tag 06) and names rsaEncryption.
-            val algorithm =
-                spki.children
-                    ?.getOrNull(0)
-                    ?.children
-                    ?.getOrNull(0)
-            val rsa = algorithm?.tag == OID && algorithm.content.contentEquals(RSA_ENCRYPTION)
-            if (rsa && bits != null && bits.content[0] == 0.toByte()) {
-                val key = bits.content.copyOfRange(1, bits.content.size)
-                // A key that is not exactly one TLV is left as it is: the rule then allows only the outer headers'.
-                val inner = runCatching { DerNode.parse(key) }.getOrNull()
-                if (inner != null && headerSize(key) + inner.content.size == key.size) {
-                    bits.content = byteArrayOf(0) + inner.encode()
-                }
-            }
-            return spki.encode()
-        }
-
-        /** The size of the header at the start of [b] (one tag octet, a short or long length). */
-        private fun headerSize(b: ByteArray): Int =
-            (b[1].toInt() and 0xff).let {
-                if (it <
-                    0x80
-                ) {
-                    2
-                } else {
-                    2 + (it and 0x7f)
-                }
-            }
-
-        /** The content of the `rsaEncryption` OID (1.2.840.113549.1.1.1). */
-        private val RSA_ENCRYPTION =
-            byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x01)
-
-        private const val BIT_STRING = 0x03
-
-        private const val OID = 0x06
-
-        /** The first rule as it stood before B90: the headers outside the BIT STRING alone made minimal. */
-        fun reencodesOuterOnly(
             rawSpki: ByteArray,
             platform: ByteArray,
         ): Boolean = DerNode.parse(rawSpki).encode().contentEquals(platform)

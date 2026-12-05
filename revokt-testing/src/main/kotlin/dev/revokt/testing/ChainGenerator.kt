@@ -29,7 +29,8 @@ public object SymOids {
  * A symbolic key: its SPKI is [keyOid] (with [curveOid] as the parameters when set) and a BIT STRING holding the key's
  * identity, the world seed and the key's [ordinal] (spec §9.1: the generator writes the key id into the SPKI BIT
  * STRING), so distinct keys have distinct SPKIs and `KeyId = SHA-256(spki)` tells them apart. A [SymOids.ED25519] key
- * holds 32 octets instead, SHA-256 of that identity, with absent parameters: a well-formed RFC 8410 SPKI.
+ * holds 32 octets instead, SHA-256 of that identity, with absent parameters: a well-formed RFC 8410 SPKI; an
+ * `rsaEncryption` key a DER `RSAPublicKey` around it, so the SPKI is strict DER (spec §9.2).
  */
 @RevoktTestingApi
 public data class SymKey(
@@ -41,7 +42,16 @@ public data class SymKey(
     public val spki: ByteArray by lazy {
         val seedOctets = ByteArray(8) { (worldSeed ushr (56 - 8 * it)).toByte() }
         val identity = seedOctets + ByteArray(4) { (ordinal ushr (24 - 8 * it)).toByte() }
-        val bits = if (keyOid == SymOids.ED25519) sha256(identity) else identity
+        val bits =
+            when (keyOid) {
+                SymOids.ED25519 -> sha256(identity)
+
+                // An rsaEncryption key holds a DER RSAPublicKey (spec §9.2 strict DER, KEY): n is 01 ‖ identity, so it is
+                // positive and minimal, and e is 65537.
+                RSA_ENCRYPTION -> rsaPublicKey(identity)
+
+                else -> identity
+            }
         DerWriter.seq(
             DerWriter.seq(DerWriter.oid(keyOid), curveOid?.let { DerWriter.oid(it) } ?: ByteArray(0)),
             DerWriter.tlv(0x03, byteArrayOf(0) + bits),
@@ -72,7 +82,8 @@ public data class SymName(
 /**
  * One certificate of a world. It is signed by [signer] (its `(CertId, KeyId)` link is in [World.ok]), or carries a
  * signature no key verifies when [signer] is null. [sigOid] is the TBS and outer signature OID; [outerNullParameters]
- * writes NULL parameters in the outer `signatureAlgorithm` only (`AlgMismatch`). With [keyIdentifiers] it carries an
+ * writes NULL parameters in the outer `signatureAlgorithm` only (`AlgMismatch`), and [outerLongLength] writes its
+ * header with a long-form length (`ReEncode`): the signature covers neither, and neither is strict DER (spec §9.2). With [keyIdentifiers] it carries an
  * SKI of [key] and, unless self-signed or unsigned, an AKI keyIdentifier of [signer]. With [ca] (every certificate
  * but the leaf) it carries a critical basicConstraints `cA = TRUE` first.
  */
@@ -87,6 +98,7 @@ public data class CertSpec(
     public val sigOid: String = SymOids.SIGNATURE,
     public val outerNullParameters: Boolean = false,
     public val ca: Boolean = true,
+    public val outerLongLength: Boolean = false,
 ) {
     public val tbs: ByteArray by lazy {
         val extensions =
@@ -121,12 +133,14 @@ public data class CertSpec(
 
     public val der: ByteArray by lazy {
         val signature = sha256(tbs + (signer?.spki ?: ByteArray(0)))
+        val algorithm = DerWriter.oid(sigOid) + if (outerNullParameters) DerWriter.bytes(0x05, 0x00) else ByteArray(0)
         DerWriter.seq(
             tbs,
-            DerWriter.seq(
-                DerWriter.oid(sigOid),
-                if (outerNullParameters) DerWriter.bytes(0x05, 0x00) else ByteArray(0),
-            ),
+            if (outerLongLength) {
+                DerWriter.bytes(0x30, 0x81, algorithm.size) + algorithm
+            } else {
+                DerWriter.seq(algorithm)
+            },
             DerWriter.tlv(0x03, byteArrayOf(0) + signature),
         )
     }
@@ -230,6 +244,19 @@ public class WorldModel(
     /** Inserts [specs] right after the leaf, in order, ahead of every honest issuer the server sends. */
     public fun insertAfterLeaf(specs: List<CertSpec>) {
         presented.addAll(1, specs)
+    }
+
+    /**
+     * Presents [c] again with its outer `signatureAlgorithm` header in long form (`ReEncode`): in [c]'s place with
+     * [replace], else right after the leaf. The copy is one of the world's certificates, its link [c]'s.
+     */
+    internal fun reEncode(
+        c: CertSpec,
+        replace: Boolean,
+    ) {
+        val copy = c.copy(outerLongLength = true)
+        issued += copy
+        if (replace) presented[presented.indexOf(c)] = copy else insertAfterLeaf(copy)
     }
 
     /** A fresh key that verifies [child]'s signature (an ECDSA-recovered or RSA duplicate-signature key). */
@@ -405,3 +432,10 @@ public class SplitMix64(
         return out
     }
 }
+
+/** The `rsaEncryption` key OID (1.2.840.113549.1.1.1). */
+private const val RSA_ENCRYPTION = "1.2.840.113549.1.1.1"
+
+/** A DER `RSAPublicKey` whose modulus is 01 ‖ [identity] (positive and minimal) and whose exponent is 65537. */
+private fun rsaPublicKey(identity: ByteArray): ByteArray =
+    DerWriter.seq(DerWriter.tlv(0x02, byteArrayOf(1) + identity), DerWriter.tlv(0x02, byteArrayOf(1, 0, 1)))

@@ -93,7 +93,8 @@ class RevoktLifecycleTest {
         val revokt = bare().enforcement(Enforcement.OBSERVE).open()
         revokt.start()
         val verdict = revokt.evaluator.evaluate(request())
-        assertEquals(dev.revokt.PathStatus.PARSE_FAILED, verdict.path.status, "$verdict")
+        // One zero octet is not DER (§9.2 strict DER), so the leaf is NOT_DER.
+        assertEquals(dev.revokt.PathStatus.NOT_DER, verdict.path.status, "$verdict")
     }
 
     @Test

@@ -23,7 +23,8 @@ import javax.security.auth.x500.X500Principal
  * - **Candidates** of a node are the anchors and presented certificates related to it, other than the node; a
  *   certificate that is not related is never a candidate (§5.1). **Related** is spec §5.1's test: subject equal to the
  *   node's issuer as raw bytes or under [canonicalSubject] (null, or a throw, is no canonical match), or SKI equal to
- *   the node's AKI keyIdentifier; [walkByName] drops the SKI clause.
+ *   the node's AKI keyIdentifier; [walkByName] drops the SKI clause. A presented certificate or anchor that is not
+ *   strict DER ([CertSlice.strictDer], the generator's forms) is never a candidate, as the walker skips it (§9.2).
  * - **Loops:** a certificate with the leaf's raw subject and raw SPKI is never a candidate, as the walker skips a
  *   candidate repeating a certificate on its path and the leaf is on every path. A repeat higher up is not modelled:
  *   on name-related links it can always be cut out (the repeated certificate is related and verifies where its first
@@ -66,7 +67,8 @@ public class ReferenceWalker(
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
 ) {
-    private val anchors: Map<String, Node> = anchors.mapNotNull { node(it) }.associateBy { it.bytesHash }
+    private val anchors: Map<String, Node> =
+        anchors.mapNotNull { node(it)?.takeIf { n -> n.strictDer } }.associateBy { it.bytesHash }
 
     public fun walk(presented: List<ByteArray>): Set<String> = walk(presented, byName = false)
 
@@ -115,7 +117,8 @@ public class ReferenceWalker(
         init {
             val others = LinkedHashMap<String, Node>()
             for (der in presented.drop(1)) {
-                val n = node(der) ?: continue
+                // A candidate that is not strict DER is skipped, as the walker skips it (spec §9.2); the leaf never is.
+                val n = node(der)?.takeIf { it.strictDer } ?: continue
                 if (n.bytesHash != leaf.bytesHash) others.putIfAbsent(n.bytesHash, anchors[n.bytesHash] ?: n)
             }
             graph = Graph(others.values.toList(), leaf, byName)
@@ -229,6 +232,7 @@ public class ReferenceWalker(
         val signature: ByteArray = p.signature
         val spki: ByteArray = p.spki
         val bytesHash: String = sha256(der).hex()
+        val strictDer: Boolean = p.strictDer
         val spkiHash: String = sha256(spki).hex()
         val isCa: Boolean = jdkIsCa(der)
         private val spkiRaw = spki.hex()

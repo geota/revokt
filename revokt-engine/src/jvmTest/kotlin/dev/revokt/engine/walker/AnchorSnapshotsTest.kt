@@ -14,7 +14,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.PlatformRead
-import dev.revokt.engine.parse.producer.ProducerCorpus
+import dev.revokt.engine.parse.TestDer
 import dev.revokt.verify.JcaSignatureVerifier
 import okio.ByteString.Companion.toByteString
 import java.security.KeyStore
@@ -183,10 +183,11 @@ class AnchorSnapshotsTest {
 
     @Test
     fun `anchors an anchor read through the platform canon keeps its getEncoded for the PKIX fallback`() {
-        val bad =
-            PkixPki.x509(
-                ProducerCorpus.inputs.first { it.name == "envelope/letsencrypt.org-1/tbs-indefinite-serial-81" }.der,
-            )
+        // getEncoded() strict DER but not a Certificate (nested in another SEQUENCE), so read through the platform canon;
+        // bytes that are not strict DER are never re-read (PlatformReadTest).
+        val real = PkixPki.root("Snapshot Root Canon Bad").x509
+        val badEncoded = TestDer.seq(checkNotNull(real.encoded))
+        val bad = FakeX509Certificate(encoded = { badEncoded }, tbs = { real.tbsCertificate }, sig = { real.signature })
         val read = checkNotNull(PlatformRead.of(bad))
         assertTrue(read.platformCanon)
         val root = PkixPki.root("Snapshot Root Canon").x509
@@ -197,7 +198,7 @@ class AnchorSnapshotsTest {
             },
             built.snapshot.anchors.map { it.toByteString() },
         )
-        assertEquals(listOf(bad.encoded, root.encoded).map { it.toByteString() }, built.snapshot.platformEncodings)
+        assertEquals(listOf(badEncoded, root.encoded).map { it.toByteString() }, built.snapshot.platformEncodings)
         assertTrue(
             built.index.isAnchorBytes(
                 built.index.cert(

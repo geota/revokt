@@ -13,10 +13,10 @@ import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
+import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
@@ -74,35 +74,31 @@ class EvaluatorRuleModelTest {
     }
 
     @Test
-    fun `a K6 leaf is PARSE_FAILED(PRODUCER_UNKEYABLE) with clause TIME and crlite null, and a K6 issuer is kept`() {
+    fun `a K5 leaf is PARSE_FAILED(PRODUCER_UNKEYABLE) with clause NAME and crlite null, and a K5 issuer is kept`() {
         val leaf6 =
-            h.w.withValidity(K6_VALIDITY) {
-                h.w.cert(
-                    "L6",
-                    h.w.name("leaf.example"),
-                    h.intermediate.subject,
-                    signer = h.intermediate.key,
-                    key = h.w.leafKey(),
-                )
-            }
+            h.w.cert(
+                "L6",
+                k5Name("leaf.example"),
+                h.intermediate.subject,
+                signer = h.intermediate.key,
+                key = h.w.leafKey(),
+            )
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val rig = EvaluatorRig(honest, engine = engine)
         val v = rig.presented(listOf(leaf6.der, h.intermediate.der))
         assertEquals(PathStatus.PARSE_FAILED, v.path.status)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
-        assertEquals(KeyabilityClause.TIME, rig.detail(v).keyabilityClause)
+        assertEquals(KeyabilityClause.NAME, rig.detail(v).keyabilityClause)
         assertNull(v.crlite)
         assertEquals(emptyList(), engine.queries, "never queried")
         assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
         assertIs<Verdict.Accepted>(v)
         // An issuer candidate outside the profile is not dropped: the path is found through it and queried under it.
         val w = h.w
-        val i6 =
-            w.withValidity(
-                K6_VALIDITY,
-            ) { w.cert("I6", w.name("Intermediate 6"), h.root.subject, signer = h.root.key) }
+        // An issuer under the fixtures' private-arc key fails K7; a K5 name would fail the leaf's issuer too.
+        val i6 = w.cert("I6", w.name("Intermediate 6"), h.root.subject, signer = h.root.key)
         val leaf = w.cert("L", w.name("leaf.example"), i6.subject, signer = i6.key, key = w.leafKey())
-        assertEquals(KeyabilityClause.TIME, WalkerCerts.cert(i6.der).keyabilityClause)
+        assertEquals(KeyabilityClause.KEY, WalkerCerts.cert(i6.der).keyabilityClause)
         val f =
             w.fixture(
                 "k6",

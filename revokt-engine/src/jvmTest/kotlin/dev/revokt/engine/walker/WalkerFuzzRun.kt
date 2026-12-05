@@ -17,6 +17,7 @@ import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
+import dev.revokt.WalkStats
 import dev.revokt.engine.evaluate.Run
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.parse.CertificateParse
@@ -27,6 +28,7 @@ import dev.revokt.testing.AttackerMutation
 import dev.revokt.testing.ChainGenerator
 import dev.revokt.testing.DropIntermediate
 import dev.revokt.testing.NameEncoding
+import dev.revokt.testing.ReEncode
 import dev.revokt.testing.Recover
 import dev.revokt.testing.ReferenceWalker
 import dev.revokt.testing.SplitMix64
@@ -100,6 +102,15 @@ internal class WalkerFuzzRun(
     /** The reference and the fake fallback built on it, with their own verifier, which never sets the flag back. */
     private val reference = ReferenceWalker(world.anchors, Throwing(counted = false))
 
+    /**
+     * Whether the presented leaf is strict DER (spec §9.2): one that is not (`AlgMismatch` or `ReEncode` on it) is
+     * `NOT_DER` at decision step 3, before any walk, while [walk] still walks it, since the walker takes the leaf as given.
+     */
+    private val leafStrict: Boolean by lazy {
+        val parsed = CertificateParser.parse(world.presented[0]) as? CertificateParse.Parsed ?: fail("the leaf fails")
+        index.cert(parsed.certificate).strictDer
+    }
+
     /** Recover with an anchor-certified key on any child, and on the leaf. */
     private val certified = world.mutations.filterIsInstance<Recover>().filter { it.certifiedBy != null }
     private val leafCertified = certified.any { it.child.mod(world.depth + 1) == 0 }
@@ -163,10 +174,18 @@ internal class WalkerFuzzRun(
         return result
     }
 
-    /** P1: the found path is sound under the fuzzer's verifier, a throwing link never verified. */
+    /**
+     * P1: the found path is sound under the fuzzer's verifier, a throwing link never verified, and every certificate on
+     * it above the leaf is strict DER (the walker skips the others, §9.2).
+     */
     private fun p1(walk: Walk) {
         if (walk !is Walk.Found) return
         ensure(walk.leafKey == walk.path.certs[1].spkiHash) { "P1: the leaf key is not the path's second" }
+        ensure(
+            walk.path.certs
+                .drop(1)
+                .all { it.strictDer },
+        ) { "P1: a path certificate is not strict DER" }
         WalkSoundness.assertSound(walk.path, walk.path.certs[0], index, { child, issuer ->
             !(throwing != null && issuer.spki.contentEquals(throwing)) &&
                 sym.verify(child.tbsSigAlg, issuer.spki, child.tbs, child.sig) == VerifyResult.VERIFIED
@@ -248,6 +267,15 @@ internal class WalkerFuzzRun(
     ) {
         val decision = d.decision
         val status = decision.path.status
+        // A leaf that is not strict DER is NOT_DER at step 3: decide never walks or falls back.
+        if (!leafStrict) {
+            ensure(status == PathStatus.NOT_DER && decision.detail.walkStats == WalkStats(0, 0)) {
+                "a leaf that is not strict DER decided $status, ${decision.detail.walkStats}"
+            }
+            ensure(d.fallbackCalls == 0) { "P5: the fallback ran for a leaf that is not strict DER" }
+            ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
+            return
+        }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
         if (walk is Walk.Found) {
             ensure(status == PathStatus.FOUND && !decision.detail.usedFallback) { "P1: Found walk decided $status" }
@@ -278,7 +306,12 @@ internal class WalkerFuzzRun(
         val within =
             world.presented.size <= RevoktLimits.MAX_PRESENTED &&
                 world.presented.sumOf { it.size.toLong() } <= RevoktLimits.MAX_PRESENTED_BYTES
-        if (within) {
+        if (!leafStrict) {
+            // Step 3's leaf checks precede its cut: a leaf that is not strict DER is NOT_DER however long the chain.
+            ensure(prod.path.status == PathStatus.NOT_DER && fallback.calls == 0) {
+                "decide ${prod.path.status} for a leaf that is not strict DER, fallback ${fallback.calls}"
+            }
+        } else if (within) {
             ensure(prod.path.status == harness.path.status && prod.path.reason == harness.path.reason) {
                 "decide ${prod.path.status}(${prod.path.reason}) differs from the harness's ${harness.path.status}"
             }
@@ -348,8 +381,9 @@ internal class WalkerFuzzRun(
         val small = world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED
         val dropped = applied.filterIsInstance<DropIntermediate>()
         val unsupported = applied.any { it is UnsupportedOwnSig }
+        if (applied.any { it is AlgMismatch }) return p8NotDer(walk, d, applied, small)
         when {
-            applied.all { it is NameEncoding || it is AlgMismatch } -> {
+            applied.all { it is NameEncoding } -> {
                 honestAccepted(walk, d)
             }
 
@@ -388,6 +422,36 @@ internal class WalkerFuzzRun(
         ensure(path.status == PathStatus.FOUND) { "P8: honest world decided ${path.status}" }
         ensure((d.verdict is Verdict.Rejected) == input.revoked) { "P8: verdict ${d.verdict}" }
         if (d.verdict is Verdict.Rejected) ensure(d.verdict.rule == Rule.REVOKED) { "P8: ${d.verdict.rule}" }
+    }
+
+    /**
+     * P8 with `AlgMismatch`, which makes its certificate not strict DER (§9.2): on the leaf it is `NOT_DER` at step 3; on
+     * an intermediate the walker skips it and the only path left runs through it, so `NOT_DER` after step 6. With a
+     * dropped or unsupported certificate too, whether such a path remains depends on which; the walk still finds none.
+     */
+    private fun p8NotDer(
+        walk: Walk,
+        d: Decided,
+        applied: List<dev.revokt.testing.Mutation>,
+        small: Boolean,
+    ) {
+        if (!leafStrict) return rejectedNotDer(d)
+        ensure(walk is Walk.NotFound) { "P8: AlgMismatch on an intermediate $walk" }
+        if (applied.all { it is NameEncoding || it is AlgMismatch }) return rejectedNotDer(d)
+        val allowed =
+            if (small) {
+                setOf(PathStatus.NOT_DER, PathStatus.NO_ISSUER)
+            } else {
+                setOf(PathStatus.NOT_DER, PathStatus.PATH_BUDGET_EXCEEDED)
+            }
+        val status = d.decision.path.status
+        ensure(status in allowed) { "P8: AlgMismatch with other world mutations decided $status" }
+    }
+
+    /** P8's strict-DER clause: `NOT_DER`, rejected under `DEFAULT` whatever the honest key's CRLite answer. */
+    private fun rejectedNotDer(d: Decided) {
+        ensure(d.decision.path.status == PathStatus.NOT_DER) { "P8: not strict DER, decided ${d.decision.path.status}" }
+        ensure(d.verdict is Verdict.Rejected && d.verdict.rule == Rule.NOT_DER) { "P8: verdict ${d.verdict}" }
     }
 
     /** A2: `NO_ISSUER(reason)` within `FALLBACK_MAX_PRESENTED`, `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` above it. */
@@ -429,11 +493,19 @@ internal class WalkerFuzzRun(
             }
             return
         }
-        val h = evaluate(honest, honestSym, ReferenceWalker(honest.anchors, honestSym))
+        neverImproved(walk, evaluate(honest, honestSym, ReferenceWalker(honest.anchors, honestSym)), d)
+    }
+
+    /** P3's two clauses on the honest world's decision [h] and the mutated world's [d]. */
+    private fun neverImproved(
+        walk: Walk,
+        h: Decided,
+        d: Decided,
+    ) {
         val hv = h.verdict
         val mv = d.verdict
         if (hv is Verdict.Rejected) {
-            ensure(mv is Verdict.Rejected && mv.rule in setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED)) {
+            ensure(mv is Verdict.Rejected && mv.rule in setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NOT_DER)) {
                 "P3: honest $hv, mutated $mv"
             }
         }
@@ -441,12 +513,20 @@ internal class WalkerFuzzRun(
             walk is Walk.Budget ||
                 h.decision.path.status == PathStatus.PATH_BUDGET_EXCEEDED ||
                 d.decision.path.status == PathStatus.PATH_BUDGET_EXCEEDED
-        if (!limit) {
+        if (!limit && !rewrittenNotDer(mv)) {
             ensure((mv is Verdict.Rejected) == (hv is Verdict.Rejected) && mv.rule == hv.rule) {
                 "P3: honest $hv, mutated $mv with no limit hit"
             }
         }
     }
+
+    /**
+     * Whether [mv] is a `NOT_DER` rejection under a rewrite of an honest certificate's unsigned envelope (`ReEncode`
+     * replacing it): a rejection, never an improvement, which a network attacker could cause by dropping the
+     * connection anyway, so P3's equality does not bind it.
+     */
+    private fun rewrittenNotDer(mv: Verdict): Boolean =
+        world.mutations.any { it is ReEncode && it.replace } && mv is Verdict.Rejected && mv.rule == Rule.NOT_DER
 
     private companion object {
         fun throwable(kind: ThrowKind): Throwable =
