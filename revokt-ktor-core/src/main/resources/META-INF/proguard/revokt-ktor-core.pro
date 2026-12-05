@@ -23,4 +23,3 @@
 }
 -keepnames class okhttp3.internal.tls.OkHostnameVerifier
 -keepclassmembernames class okhttp3.internal.tls.OkHostnameVerifier { *** INSTANCE; }
--keepnames class dev.revokt.okhttp.ContextSocketFactory

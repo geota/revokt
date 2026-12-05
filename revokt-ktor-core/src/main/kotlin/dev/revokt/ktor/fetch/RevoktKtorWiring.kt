@@ -4,15 +4,18 @@
 // The public FQN is dev.revokt.ktor.RevoktKtorWiring, and the file sits under fetch/ so that the protected path
 // **/fetch/** covers it (CONTRIBUTING §5): it decides which clients the fetcher refuses.
 @file:Suppress("InvalidPackageDeclaration")
+@file:OptIn(RevoktInternalApi::class)
 
 package dev.revokt.ktor
 
 import dev.revokt.RevoktInternalApi
+import dev.revokt.jsse.RevoktSocketFactories
 import dev.revokt.jsse.RevoktTrustManager
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineConfig
 import java.lang.reflect.InvocationTargetException
 import java.util.WeakHashMap
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Which Ktor clients run a revokt trust manager, for the self-lockout R (spec §4 `http`, §5.4 "The fetcher", §10 "No
@@ -23,10 +26,10 @@ import java.util.WeakHashMap
  * consumer block that replaces the TLS leaves the mark, so such a client stays refused (failing closed). Two engine
  * settings are read directly too, by reflection, so a client wired by hand is refused without the adapter: a CIO
  * engine's `https.trustManager` that is a `RevoktTrustManager`, and an OkHttp engine's `preconfigured` client wired
- * with `.revokt(...)` (its `x509TrustManager` a `RevoktTrustManager`, or its socket factory revokt-okhttp's), which
- * the engine builds its own client from. A trust manager set inside an engine's `config { }` lambda (OkHttp's, Java's)
- * or Android's `sslManager` is out of reach: a consumer that wires a revokt trust manager there by hand is not
- * detected.
+ * with revokt (its `x509TrustManager` a `RevoktTrustManager`, or its socket factory one revokt made: `.revokt(...)`'s
+ * or a bare `sslContext()` one), which the engine builds its own client from. A trust manager set inside an engine's
+ * `config { }` lambda (OkHttp's, Java's) or Android's `sslManager` is out of reach: a consumer that wires a revokt
+ * trust manager there by hand is not detected.
  *
  * `@RevoktInternalApi`: the adapters call it; a consumer has nothing to mark.
  */
@@ -68,9 +71,10 @@ internal fun okHttpPreconfigured(config: HttpClientEngineConfig): Any? {
 }
 
 /**
- * Whether the `OkHttpClient` [client] is wired with revokt-okhttp's `.revokt(...)`: its `x509TrustManager` is a
- * `RevoktTrustManager`, or its socket factory is revokt-okhttp's, whatever trust manager it is paired with (as
- * `OkHttpFetcher`'s self-lockout R reads a base client, B46). A cleartext-only client has no socket factory.
+ * Whether the `OkHttpClient` [client] is wired with revokt: its `x509TrustManager` is a `RevoktTrustManager`, or its
+ * socket factory is one revokt made ([RevoktSocketFactories]: revokt-okhttp's `.revokt(...)` factory, or one a revokt
+ * instance's `sslContext()` handed out), whatever trust manager it is paired with (as `OkHttpFetcher`'s self-lockout R
+ * reads a base client, B46). A cleartext-only client has no socket factory.
  */
 private fun isRevoktWired(client: Any): Boolean {
     if (client.javaClass.getMethod("x509TrustManager").invoke(client) is RevoktTrustManager) return true
@@ -82,7 +86,7 @@ private fun isRevoktWired(client: Any): Boolean {
             if (e.cause !is IllegalStateException) throw e
             null
         }
-    return factory?.javaClass?.name == CONTEXT_SOCKET_FACTORY
+    return factory is SSLSocketFactory && RevoktSocketFactories.isRevokts(factory)
 }
 
 /**
@@ -102,5 +106,4 @@ internal fun preconfiguredVerifierReplaced(config: HttpClientEngineConfig): Bool
 
 private const val CIO_ENGINE_CONFIG = "io.ktor.client.engine.cio.CIOEngineConfig"
 private const val OKHTTP_ENGINE_CONFIG = "io.ktor.client.engine.okhttp.OkHttpConfig"
-private const val CONTEXT_SOCKET_FACTORY = "dev.revokt.okhttp.ContextSocketFactory"
 private const val OK_HOSTNAME_VERIFIER = "okhttp3.internal.tls.OkHostnameVerifier"

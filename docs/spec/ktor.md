@@ -80,10 +80,11 @@ class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
   one the client's engine is built from, and the fetcher refuses a client whose engine configuration is marked; a
   later block that replaces revokt's TLS leaves the mark, so that client stays refused. Without the mark the fetcher
   refuses a CIO engine whose `https.trustManager` is a `RevoktTrustManager`, and an OkHttp engine whose
-  `preconfigured` client is wired with `.revokt(...)`, as `OkHttpFetcher`'s R reads a base client: its
-  `x509TrustManager` is a `RevoktTrustManager`, or its socket factory is revokt-okhttp's whatever trust manager it is
-  paired with; the engine builds its own client from `preconfigured`, so a later `config { }` that replaces the TLS
-  leaves that client refused too (`KtorHttpFetcherBuildTest`).
+  `preconfigured` client is wired with revokt, as `OkHttpFetcher`'s R reads a base client: its `x509TrustManager` is
+  a `RevoktTrustManager`, or its socket factory is one revokt made (revokt-okhttp's, or a bare `sslContext()` one;
+  trust-managers.md) whatever trust manager it is paired with; the engine builds its own client from
+  `preconfigured`, so a later `config { }` that replaces the TLS leaves that client refused too
+  (`KtorHttpFetcherBuildTest`).
 - **The hostname verifier R:** an OkHttp engine whose `preconfigured` client replaces OkHttp's default
   `hostnameVerifier` fails `build()`, as `OkHttpFetcher`'s base client does (§4 `http`; `KtorHttpFetcherBuildTest`).
 - **At each fetch:** a client any of these R checks refuses (the self-lockout R, the hostname verifier R,

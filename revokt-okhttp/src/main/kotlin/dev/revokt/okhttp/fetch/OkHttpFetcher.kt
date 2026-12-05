@@ -12,8 +12,8 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.CheckedHttpFetcher
+import dev.revokt.jsse.RevoktSocketFactories
 import dev.revokt.jsse.RevoktTrustManager
-import dev.revokt.okhttp.ContextSocketFactory
 import dev.revokt.okhttp.fetch.ChallengeRefused
 import dev.revokt.okhttp.fetch.RecheckHost
 import dev.revokt.okhttp.fetch.RefuseChallenges
@@ -42,12 +42,12 @@ import javax.net.ssl.SSLSocketFactory
  *   trust policy (§3 `HttpFetcher`).
  * - **No self-lockout** (§4 `http` R, §10, trust-managers.md): `build()` throws `IllegalArgumentException` for a
  *   base client wired with revokt, one whose `x509TrustManager` is a `RevoktTrustManager` or whose `sslSocketFactory`
- *   is the binding's (`.revokt(...)`'s, whatever trust manager it was paired with): the feed would wait on the data it
- *   produces, and a revocation of the feed host would stop its own fetches. A fetch over such a client throws
- *   `IOException` too, for a fetcher that reached `build()` wrapped in another one. Residual: a socket factory or
- *   trust manager not made by the binding, whose context or delegate chain holds a `RevoktTrustManager` (a bare
- *   `sslContext(...)` factory, a consumer `SSLContext` over `revokt.trustManager`, or a wrapper around either), paired
- *   with a plain trust manager, cannot be told from the platform's.
+ *   revokt made (`.revokt(...)`'s, or one a revokt instance's `sslContext()` handed out), whatever trust manager it is
+ *   paired with: the feed would wait on the data it produces, and a revocation of the feed host would stop its own
+ *   fetches. A fetch over such a client throws `IOException` too, for a fetcher that reached `build()` wrapped in
+ *   another one. Residual: a socket factory or trust manager revokt did not make, whose context or delegate chain
+ *   holds a `RevoktTrustManager` (a consumer `SSLContext` over `revokt.trustManager`, or a wrapper around a revokt
+ *   factory), paired with a plain trust manager, cannot be told from the platform's.
  * - **Forced:** `followRedirects(false)` and `followSslRedirects(false)`, so a 3xx is returned unfollowed (§7.1);
  *   `authenticator(NONE)`, `cookieJar(NO_COOKIES)` and `cache(null)`, so no consumer disk cache serves a request that
  *   carries no `If-None-Match` (a fresh install, after `resetState()`) from its own `max-age`.
@@ -74,7 +74,8 @@ public class OkHttpFetcher(
 ) : CheckedHttpFetcher {
     private val defaultVerifier = baseClient.hostnameVerifier === OkHostnameVerifier
     private val behindRevokt =
-        baseClient.x509TrustManager is RevoktTrustManager || tlsFactory(baseClient) is ContextSocketFactory
+        baseClient.x509TrustManager is RevoktTrustManager ||
+            tlsFactory(baseClient)?.let(RevoktSocketFactories::isRevokts) == true
 
     private val client: OkHttpClient =
         baseClient

@@ -511,8 +511,9 @@ public class Revokt private constructor(
      * [trustManager]. Memoised: the same delegate and the same key managers (the same array length, and `===` at every
      * index; `null` and an empty array are distinct) return the same context while a client holds it, since the memo
      * holds each context weakly. [close] drops every context, and a context created after it is not memoised. A
-     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher` and
-     * `AndroidHttpFetcher` refuse a socket factory this context hands out (spec §10 "No self-lockout").
+     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
+     * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
+     * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout").
      */
     @JvmOverloads
     public fun sslContext(

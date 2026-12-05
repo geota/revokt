@@ -138,6 +138,8 @@ class KtorHttpFetcherBuildTest {
                 wired,
                 // revokt's socket factory, paired with a plain trust manager.
                 OkHttpClient.Builder().sslSocketFactory(wired.sslSocketFactory, platform).build(),
+                // A bare socket factory from revokt's sslContext(), paired with a plain trust manager (#480).
+                OkHttpClient.Builder().sslSocketFactory(revokt.sslContext().socketFactory, platform).build(),
                 // A plain socket factory, paired with revokt's trust manager.
                 OkHttpClient
                     .Builder()
