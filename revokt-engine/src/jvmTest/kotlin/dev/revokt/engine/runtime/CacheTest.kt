@@ -19,7 +19,6 @@ import dev.revokt.Outcome
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
-import dev.revokt.PkixPki
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
@@ -39,10 +38,8 @@ import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
-import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.WalkerCerts
@@ -61,7 +58,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -581,58 +577,47 @@ class CacheTest {
     fun `a path-cache hit's exemption reads what the miss's decide read, a certificate read but not parsed included`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
-        // An issuer whose getEncoded() revokt's parser rejects (STRUCTURE) and whose platform canon is built but does
-        // not parse either: decide reads it, through the canon, and drops it, so its bytes as read are the canon.
+        // An issuer whose getEncoded() revokt's parser rejects (STRUCTURE): decide reads it once, as it is, and drops it.
         val encoded = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01)
-        val tbs = byteArrayOf(0x30, 0x08, 0x02, 0x01, 0x01, 0x30, 0x03, 0x06, 0x01, 0x00)
 
-        fun issuer() = FakeX509Certificate({ encoded }, tbs = { tbs }, sig = { byteArrayOf(1) })
-        val canon = checkNotNull(PlatformRead.of(issuer())).read
-        check(!canon.contentEquals(encoded)) { "read through the canon" }
-        check(CertificateParser.parse(canon) is CertificateParse.Failed) { "the canon does not parse" }
+        fun issuer() = FakeX509Certificate({ encoded })
         r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "a.test")
         r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
         assertEquals(2, seen.size)
         for ((n, entries) in seen.withIndex()) {
-            assertContentEquals(canon, entries[1].first, "the bytes decide read, not getEncoded() ($n)")
+            assertContentEquals(encoded, entries[1].first, "the bytes decide read ($n)")
             assertEquals(false, entries[1].second, "dropped, not parsed ($n)")
         }
     }
 
     @Test
-    fun `a path-cache hit's exemption sees each certificate's bytes as read, the read fallback's included`() {
+    fun `a strict-DER issuer that is not a Certificate is never rebuilt from its TBS and signature`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
-        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
-        // An issuer whose getEncoded() is strict DER but not a Certificate (nested in a SEQUENCE): revokt's parser rejects it
-        // (STRUCTURE) and it is read through the platform canon, the bytes the CA signed (spec §9.2), which issues the
-        // leaf. Bytes that are not strict DER are never re-read (the next test).
+        val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
+        // The real issuer nested in a SEQUENCE, with its own TBS and signature behind the getters: revokt parses the
+        // presented encoding once (STRUCTURE) and drops it, as webpki and mozilla::pkix do, so the leaf has no issuer.
         val parsed = (CertificateParser.parse(h.intermediate.der) as CertificateParse.Parsed).certificate
         val encoded = nestedInSequence(h.intermediate.der)
+        var getters = 0
 
-        fun issuer() = FakeX509Certificate({ encoded }, tbs = { parsed.tbsBytes }, sig = { parsed.envelope.signature })
-        val canon = checkNotNull(PlatformRead.of(issuer())).read
-        check(!canon.contentEquals(encoded)) { "read through the canon" }
+        fun issuer() =
+            FakeX509Certificate(
+                { encoded },
+                tbs = { parsed.tbsBytes.also { getters++ } },
+                sig = { parsed.envelope.signature.also { getters++ } },
+            )
 
         fun presented() = arrayOf<X509Certificate>(FakeX509Certificate({ h.leaf.der }), issuer())
         r.handshake(presented(), host = "a.test")
         r.handshake(presented(), host = "b.test")
         assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(2, seen.size)
+        assertEquals(2, seen.size, "NO_ISSUER fired on the miss and on the hit")
         for ((n, entries) in seen.withIndex()) {
-            assertContentEquals(canon, entries[1].first, "the canon, not the presented encoding ($n)")
-            assertTrue(entries[1].second)
+            assertContentEquals(encoded, entries[1].first, "the presented encoding ($n)")
+            assertEquals(false, entries[1].second, "dropped, not parsed ($n)")
         }
-    }
-
-    @Test
-    fun `strict DER an issuer whose getEncoded() is not strict DER is not re-read through the canon`() {
-        // The JDK accepts it (an indefinite TBS); it is read as it is, so the walk skips it.
-        val indefinite =
-            ProducerCorpus.inputs.first { it.name == "envelope/letsencrypt.org-1/tbs-indefinite-serial-81" }.der
-        val read = checkNotNull(PlatformRead.of(PkixPki.x509(indefinite)))
-        assertContentEquals(indefinite, read.read)
-        assertFalse(read.platformCanon)
+        assertEquals(0, getters, "getTBSCertificate() and getSignature() are never read")
     }
 
     @Test

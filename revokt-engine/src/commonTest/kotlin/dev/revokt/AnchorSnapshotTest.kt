@@ -9,10 +9,8 @@ import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** `AnchorSnapshot` as spec §4 declares it (#104): a value type with fresh copies and the platform encodings kept. */
 @OptIn(RevoktTestingApi::class)
@@ -37,18 +35,16 @@ class AnchorSnapshotTest {
         assertEquals(s.hashCode(), snapshot().hashCode())
         assertEquals(s, s.newBuilder().build())
         assertEquals(s.hashCode(), s.newBuilder().build().hashCode())
-        // Every field away from its default, the internal encodings included, so a round trip that drops one shows.
+        // Every field away from its default, so a round trip that drops one shows.
         val full =
             s
                 .newBuilder()
                 .preloadGenerationId("g")
-                .platformEncodings(listOf(b, a))
                 .build()
         val again = full.newBuilder().build()
         assertEquals(full, again)
         assertEquals(full.toString(), again.toString())
         assertEquals("g", again.preloadGenerationId)
-        assertEquals(full.platformEncodings, again.platformEncodings)
         assertNotEquals(s, s.newBuilder().id(4).build())
         assertNotEquals(s, s.newBuilder().sha256(ByteArray(32)).build())
         assertNotEquals(s, s.newBuilder().anchors(listOf(b, a)).build())
@@ -84,34 +80,6 @@ class AnchorSnapshotTest {
         s.sha256[0] = 9
         assertContentEquals(a, s.anchors.single())
         assertContentEquals(digest, s.sha256)
-    }
-
-    @Test
-    fun `the platform encodings default to the bytes read and survive newBuilder`() {
-        assertEquals(listOf(a.toByteString(), b.toByteString()), snapshot().platformEncodings)
-        val platform = listOf(byteArrayOf(0x30, 0x81.toByte(), 1, 1), b)
-        val s =
-            snapshot()
-                .newBuilder()
-                .platformEncodings(platform)
-                .build()
-        assertEquals(platform.map { it.toByteString() }, s.platformEncodings)
-        assertEquals(platform.map { it.toByteString() }, s.newBuilder().build().platformEncodings)
-        assertEquals(snapshot(), s, "the platform encodings are the same anchors, so not part of equality")
-        assertEquals(
-            listOf(a.toByteString()),
-            s
-                .newBuilder()
-                .anchors(listOf(a))
-                .build()
-                .platformEncodings,
-            "new anchors drop the old anchors' encodings",
-        )
-        val e =
-            assertFailsWith<IllegalArgumentException> {
-                snapshot().newBuilder().platformEncodings(listOf(a)).build()
-            }
-        assertTrue("2 anchors, 1 encodings" in e.message!!)
     }
 
     @Test

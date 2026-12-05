@@ -10,8 +10,7 @@ import java.security.cert.X509Certificate
 
 /**
  * Oracle 2 of spec §9.2: Conscrypt's `CertificateFactory` (BoringSSL) from `conscrypt-openjdk-uber`, the stand-in for
- * the platform Conscrypt on Android. Its `getEncoded()` is `i2d_X509` of the parsed object; it parses strict DER, so it
- * needs no read fallback.
+ * the platform Conscrypt on Android. Its `getEncoded()` is `i2d_X509` of the parsed object.
  */
 internal object Oracle2 : PlatformOracle {
     private val provider = Conscrypt.newProvider()

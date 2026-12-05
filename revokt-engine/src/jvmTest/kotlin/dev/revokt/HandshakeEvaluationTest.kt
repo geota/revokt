@@ -156,11 +156,7 @@ class HandshakeEvaluationTest {
             assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule, "$v")
             assertEquals(1, rig.detail(v).candidatesDropped)
         }
-        // On the platform's certificates: an issuer whose canon read throws an Error.
-        val bad = FakeX509Certificate({ ByteArray(8) }, tbs = { raise(AssertionError("canon")) })
-        val certificates = PlatformCertificates(listOf(leafOf(h.leaf.der), leafOf(h.intermediate.der), bad))
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(certificates)).rule)
-        // And one whose getEncoded() throws an Error, which step 3's size count meets first.
+        // On the platform's certificates: one whose getEncoded() throws an Error, which step 3's size count meets first.
         val unsized = FakeX509Certificate({ raise(AssertionError("encoded")) })
         val sized = PlatformCertificates(listOf(leafOf(h.leaf.der), leafOf(h.intermediate.der), unsized))
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(sized)).rule)
@@ -171,25 +167,28 @@ class HandshakeEvaluationTest {
     @Test
     fun `step 3 cuts on the presented encodings before any issuer is parsed, by count and by bytes`() {
         val rig = EvaluatorRig(honest)
-        var parsed = 0
 
-        // An issuer the parser rejects as STRUCTURE, its TLVs strict DER (§9.2), goes to the canon, which counts the
-        // read; it then reads as nothing.
-        fun junk(size: Int) = FakeX509Certificate({ derJunk(size) }, tbs = { parsed++.let { null } })
+        // An issuer the parser rejects as STRUCTURE, its TLVs strict DER (§9.2): read once, then dropped.
+        fun junk(size: Int) = FakeX509Certificate({ derJunk(size) })
+
+        fun parsedIssuers(c: PlatformCertificates) = (1 until c.size).count { c.wasRead(it) }
         val leaf = leafOf(h.leaf.der)
-        val byCount = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { junk(8) }))
+        val count = PlatformCertificates(listOf(leaf) + List(RevoktLimits.MAX_PRESENTED) { junk(8) })
+        val byCount = rig.handshakeOf(count)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, byCount.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, byCount.path.reason)
-        assertEquals(0, parsed, "no issuer parsed over MAX_PRESENTED")
+        assertEquals(0, parsedIssuers(count), "no issuer parsed over MAX_PRESENTED")
         // Five issuers of 250,000 bytes (under MAX_CERT_BYTES each) are over MAX_PRESENTED_BYTES together.
-        val byBytes = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(5) { junk(250_000) }))
+        val bytes = PlatformCertificates(listOf(leaf) + List(5) { junk(250_000) })
+        val byBytes = rig.handshakeOf(bytes)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, byBytes.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, byBytes.path.reason)
-        assertEquals(0, parsed, "no issuer parsed over MAX_PRESENTED_BYTES")
-        // Under both caps every issuer is read: each junk one through the canon, then dropped.
-        val under = rig.handshakeOf(PlatformCertificates(listOf(leaf) + List(4) { junk(250_000) }))
+        assertEquals(0, parsedIssuers(bytes), "no issuer parsed over MAX_PRESENTED_BYTES")
+        // Under both caps every issuer is read and parsed, then dropped.
+        val within = PlatformCertificates(listOf(leaf) + List(4) { junk(250_000) })
+        val under = rig.handshakeOf(within)
         assertEquals(PathStatus.NO_ISSUER, under.path.status)
-        assertEquals(4, parsed)
+        assertEquals(4, parsedIssuers(within))
         assertEquals(4, rig.detail(under).candidatesDropped)
     }
 
@@ -208,16 +207,16 @@ class HandshakeEvaluationTest {
                     },
                 ).build()
         val rig = EvaluatorRig(honest, policy = policy, generation = snapshot(noGeneration()))
-        var parsed = 0
-        val junk = FakeX509Certificate({ ByteArray(8) }, tbs = { parsed++.let { null } })
-        val v =
-            rig.handshakeOf(
-                PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { junk }),
-            )
+        val junk = FakeX509Certificate({ ByteArray(8) })
+        val certificates = PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { junk })
+        val v = rig.handshakeOf(certificates)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
         assertTrue(Rule.NO_DATA in v.rules, "$v")
         val chainSeen = seen.single()
-        assertEquals(0, parsed, "neither decide nor the exemption chain parsed an issuer past the cut")
+        assertTrue(
+            (1 until certificates.size).none { certificates.wasRead(it) },
+            "neither decide nor the exemption chain parsed an issuer past the cut",
+        )
         assertEquals(RevoktLimits.MAX_PRESENTED + 1, chainSeen.size)
         assertTrue(chainSeen.parsed(0))
         assertFalse(chainSeen.parsed(1))
@@ -266,17 +265,13 @@ class HandshakeEvaluationTest {
     @Test
     fun `getEncoded() is asked once, so an issuer step 3 counted as no bytes is never read later`() {
         var calls = 0
-        var parsed = 0
         // Throws on the first call, then answers: the read must keep the first answer, a dropped issuer.
-        val flaky =
-            FakeX509Certificate(
-                { if (calls++ == 0) raise(AssertionError("first")) else ByteArray(8) },
-                tbs = { parsed++.let { null } },
-            )
+        val flaky = FakeX509Certificate({ if (calls++ == 0) raise(AssertionError("first")) else ByteArray(8) })
         val rig = EvaluatorRig(honest)
-        val v = rig.handshakeOf(PlatformCertificates(listOf(leafOf(h.leaf.der), flaky)))
+        val certificates = PlatformCertificates(listOf(leafOf(h.leaf.der), flaky))
+        val v = rig.handshakeOf(certificates)
         assertEquals(1, calls)
-        assertEquals(0, parsed)
+        assertFalse(certificates.wasRead(1), "never parsed")
         assertEquals(1, rig.detail(v).candidatesDropped)
     }
 

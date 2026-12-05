@@ -769,3 +769,16 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `public_key_alg_id()` equals the SPKI's (line 237). rustls-pki-types 1.15.1 `src/alg_id.rs` lines 221, 265 and 309
     load `data/alg-rsa-pss-sha{256,384,512}.der`, the contents of mozilla::pkix's three encodings byte for byte
     (`RsaPss`). There is no `id-RSASSA-PSS` key algorithm, so a PSS key is refused.
+- **#478 sources** (§9.2: a certificate's presented bytes are parsed once, and a parse failure fails it; read
+  2026-12-05):
+  - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, through the GitHub contents
+    API): `security/nss/lib/mozpkix/lib/pkixbuild.cpp` `BuildCertChain` reads the end-entity's DER with
+    `BackCert::Init` and returns its error (lines 374 to 378); a candidate issuer whose `Init` fails is recorded and
+    skipped (lines 141 to 146). `pkixcert.cpp` `BackCert::Init` reads the one `Input` it was given, with nothing
+    after the `Certificate` (lines 29 to 56). There is no second read of another encoding.
+  - **upki and webpki:** upki v1.0.1 (`9821cce2`) hands the presented `CertificateDer` to
+    `webpki::EndEntityCert::try_from` and fails on its error (`upki/src/revocation/mod.rs` lines 187 and 188;
+    `rustls-upki/src/lib.rs` line 149). rustls-webpki 0.104.0-alpha.7's `EndEntityCert::try_from` is
+    `Cert::from_der` over those bytes (`src/end_entity.rs` lines 68 to 72), which reads them once with
+    `read_all` (`src/cert.rs` lines 58 to 77); a candidate issuer whose `Cert::from_der` fails is skipped
+    (`src/verify_cert.rs` lines 112 and 113). There is no second read either.
