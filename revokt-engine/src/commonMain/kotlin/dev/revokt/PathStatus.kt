@@ -10,4 +10,7 @@ public enum class PathStatus {
     PATH_BUDGET_EXCEEDED,
     PARSE_FAILED,
     NOT_WALKED,
+
+    /** The leaf is not strict DER, or no strict-DER path remains where one through a certificate that is not does (spec §5.1). */
+    NOT_DER,
 }

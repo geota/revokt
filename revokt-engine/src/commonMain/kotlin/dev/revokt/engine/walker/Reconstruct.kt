@@ -22,6 +22,10 @@ import okio.ByteString
  * - **Candidates** of a node are [CandidateIndex.related]'s, in its order at every depth: the store's anchors, then the
  *   presented certificates by index. A store anchor that issues a node is therefore always tried first, whatever the
  *   server presents. No other certificate is a candidate.
+ * - **Strict DER:** a candidate that is not strict DER ([Cert.strictDer], §9.2) is skipped like an unparseable one,
+ *   before any work is charged, as webpki's `Cert::from_der` and mozilla::pkix's `BackCert::Init` fail it before the
+ *   name test (webpki `verify_cert.rs` 112-113, pkix `pkixbuild.cpp` 141-146), unless [strictDer] is false: decide's
+ *   second walk, which asks only whether a path through such a certificate exists (decision step 6).
  * - **Loops:** a candidate whose raw subject and raw SPKI equal those of a certificate on the path, the leaf and the
  *   node included, is skipped like a certificate already on the path, before any work is charged (RFC 4158 §5.2, as
  *   webpki and mozilla::pkix compare).
@@ -56,9 +60,10 @@ internal fun reconstruct(
     probe: Set<String>,
     crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     requiredEku: RequiredEku = RequiredEku.SERVER_AUTH,
+    strictDer: Boolean = true,
 ): Walk {
     require(presented.isNotEmpty()) { "reconstruct needs the leaf: the presented chain is empty" }
-    return Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku).run()
+    return Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, strictDer).run()
 }
 
 /**
@@ -101,6 +106,7 @@ private class Reconstruction(
     private val probe: Set<String>,
     private val crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     private val requiredEku: RequiredEku,
+    private val strictDer: Boolean,
 ) {
     private val budget = WalkBudget()
     private val unsupported = LinkedHashSet<String>()
@@ -177,7 +183,9 @@ private class Reconstruction(
         val isLeaf = path.size == 1
         // The candidate sequence reads `presented` and `seen` lazily; neither is changed while it is iterated. A loop
         // is filtered out like a certificate on the path: never related at the leaf, never charged.
-        for (candidate in index.related(presented, child, seen).filterNot { loops(it, path) }) {
+        // A candidate that is not strict DER is skipped the same way, before it is counted or charged.
+        val candidates = index.related(presented, child, seen).filter { !strictDer || it.strictDer }
+        for (candidate in candidates.filterNot { loops(it, path) }) {
             if (isLeaf) relatedAtLeaf = true
             if (!budget.explore()) return Step.Spent
             val step = explore(candidate, path, seen, isLeaf)

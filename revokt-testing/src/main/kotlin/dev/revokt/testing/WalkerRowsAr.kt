@@ -109,14 +109,15 @@ public object WalkerRowsAr {
 
     /**
      * leaf → I → R with keyUsage on I: `keyCertSign` (with digitalSignature and cRLSign, the usual CA value) passes;
-     * digitalSignature alone, no bits at all, and a BIT STRING with bad padding are dead ends.
+     * digitalSignature alone and no bits at all are dead ends. A BIT STRING with bad padding is not strict DER (spec
+     * §9.2), so the walker skips I before exploring it.
      */
     private fun keyUsages(): List<RecordedFixture> =
         listOf(
             Triple("keyUsage with keyCertSign", intArrayOf(0x01, 0x86), true),
             Triple("keyUsage without keyCertSign", intArrayOf(0x07, 0x80), false),
             Triple("keyUsage with no bits", intArrayOf(0x00), false),
-            Triple("keyUsage with 8 unused bits: malformed", intArrayOf(0x08, 0x04), false),
+            Triple("keyUsage with 8 unused bits: not DER, skipped", intArrayOf(0x08, 0x04), false),
         ).map { (variant, content, passes) -> leafIssuerCase(variant, listOf(keyUsageOf(content)), passes) }
 
     /**
@@ -143,10 +144,14 @@ public object WalkerRowsAr {
         val i = w.cert("I", w.name("Intermediate"), root.subject, signer = root.key, extensions = extensions)
         val leaf = w.cert("L", w.name("leaf.example"), i.subject, signer = i.key, key = w.leafKey())
         val walk =
-            if (passes) {
-                found(listOf(leaf, i, root)).copy(verifications = 2, candidatesExplored = 2)
-            } else {
-                notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
+            when {
+                passes -> found(listOf(leaf, i, root)).copy(verifications = 2, candidatesExplored = 2)
+
+                variant.endsWith(
+                    "skipped",
+                ) -> notFound(PathReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0)
+
+                else -> notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
             }
         return w.fixture("ar", variant, listOf(leaf, i), listOf(root), walk)
     }

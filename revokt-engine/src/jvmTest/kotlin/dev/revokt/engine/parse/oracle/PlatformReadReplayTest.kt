@@ -5,6 +5,7 @@ package dev.revokt.engine.parse.oracle
 
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.parse.PlatformRead
+import dev.revokt.engine.parse.StrictDer
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
@@ -32,9 +33,14 @@ class PlatformReadReplayTest {
             assertEquals(expected.toByteString(), ours.read.toByteString(), input.name)
             val oracleCanon = oracle?.name?.endsWith(Oracle1.PLATFORM_CANON) == true
             assertEquals(oracleCanon, ours.platformCanon, "${input.name}: read through the platform canon")
-            if (ours.platformCanon) canon++
+            if (ours.platformCanon) {
+                canon++
+                assertEquals(null, StrictDer.encodingViolation(ours.encoded), "${input.name}: re-read bytes not DER")
+            }
         }
         assertTrue(accepted > 1000, "$accepted accepted inputs")
-        assertTrue(canon >= 9, "$canon platform-canon reads (the nine indefinite-TBS inputs at least)")
+        // Strict DER: the nine indefinite-TBS inputs the canon once read are NOT_DER, so they are not re-read; the
+        // canon reads left are of DER-clean STRUCTURE encodings (a [0] holding more than its INTEGER), none parsing.
+        println("platform-canon reads: $canon")
     }
 }

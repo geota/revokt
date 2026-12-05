@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.DerClause
 import dev.revokt.KeyabilityClause
 import dev.revokt.NoIssuerReason
 import dev.revokt.TerminalKind
@@ -15,7 +16,9 @@ import okio.ByteString
  * carries.
  *
  * - [walkerReason]: the walker's own `NoIssuerReason`, before the `UNSUPPORTED_ALGORITHM` label or `PLATFORM_ONLY`
- *   promotion; [keyabilityClause]: the first failing §9.2 clause of a `PRODUCER_UNKEYABLE` leaf.
+ *   promotion; [keyabilityClause]: the first failing §9.2 clause of a `PRODUCER_UNKEYABLE` leaf; [derClause]: the first
+ *   failing strict-DER clause of a `NOT_DER` decision's leaf, or of the first certificate not strict DER on the path
+ *   that remained.
  * - [reportedPathSha256s]: the reported path's DER hashes, leaf to terminal (the walker's path, else the fallback
  *   path), and [terminalKind], null when it is empty.
  * - [cacheHit]: whether the decision came from the trust manager's path cache (spec §5.1 "Caches", [hit]);
@@ -34,6 +37,7 @@ internal class PathDetail(
     val candidatesDropped: Int = 0,
     val walkStats: WalkStats = WalkStats(0, 0),
     val cacheHit: Boolean = false,
+    val derClause: DerClause? = null,
 ) {
     /** The reported path's terminal: every M1 terminal is an anchor; M2's preload-only terminal will need its own. */
     val terminalKind: TerminalKind? get() = if (reportedPathSha256s.isEmpty()) null else TerminalKind.ANCHOR
@@ -43,6 +47,7 @@ internal class PathDetail(
         PathDetail(
             walkerReason = walkerReason,
             keyabilityClause = keyabilityClause,
+            derClause = derClause,
             cacheHit = true,
             anchorSnapshotId = id,
             usedFallback = usedFallback,
@@ -57,6 +62,7 @@ internal class PathDetail(
         listOf(
             "walkerReason" to walkerReason,
             "keyabilityClause" to keyabilityClause,
+            "derClause" to derClause,
             "terminalKind" to terminalKind,
             "cacheHit" to cacheHit,
             "anchorSnapshotId" to anchorSnapshotId,

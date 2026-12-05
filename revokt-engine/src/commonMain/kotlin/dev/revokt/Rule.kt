@@ -24,6 +24,7 @@ public enum class Rule(
     ENGINE_ERROR(RuleClass.UNEVALUABLE, null, false),
     PARSE_FAILED(RuleClass.UNEVALUABLE, Layer.PATH, false),
     NO_ISSUER(RuleClass.UNEVALUABLE, Layer.PATH, true),
+    NOT_DER(RuleClass.UNEVALUABLE, Layer.PATH, false),
     NOT_ENROLLED(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NO_SCTS(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NOT_COVERED(RuleClass.NON_ANSWER, Layer.CRLITE, false),

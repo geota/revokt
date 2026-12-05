@@ -22,14 +22,15 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerFixturesAr
 import dev.revokt.engine.walker.WalkerFixturesAs
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
+import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.keyHash
+import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
@@ -95,17 +96,15 @@ class EvaluateTest {
     }
 
     @Test
-    fun `a K6 leaf is PARSE_FAILED(PRODUCER_UNKEYABLE) with clause TIME and crlite null`() {
+    fun `a K5 leaf is PARSE_FAILED(PRODUCER_UNKEYABLE) with clause NAME and crlite null`() {
         val leaf6 =
-            h.w.withValidity(K6_VALIDITY) {
-                h.w.cert(
-                    "L6",
-                    h.w.name("leaf.example"),
-                    h.intermediate.subject,
-                    signer = h.intermediate.key,
-                    key = h.w.leafKey(),
-                )
-            }
+            h.w.cert(
+                "L6",
+                k5Name("leaf.example"),
+                h.intermediate.subject,
+                signer = h.intermediate.key,
+                key = h.w.leafKey(),
+            )
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val run =
             Run.of(
@@ -120,7 +119,7 @@ class EvaluateTest {
         val v = evaluated.verdict
         assertEquals(PathStatus.PARSE_FAILED, v.path.status)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
-        assertEquals(KeyabilityClause.TIME, checkNotNull(evaluated.decision).detail.keyabilityClause)
+        assertEquals(KeyabilityClause.NAME, checkNotNull(evaluated.decision).detail.keyabilityClause)
         assertNull(v.crlite)
         assertEquals(emptyList(), engine.queries, "never queried")
         assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
@@ -203,7 +202,7 @@ class EvaluateTest {
             WalkerFixture(
                 "ab",
                 "",
-                listOf(garbage(64), h.intermediate.der),
+                listOf(nestedInSequence(h.leaf.der), h.intermediate.der),
                 honest.snapshot,
                 honest.ok,
                 ExpectedWalk(ExpectedWalk.Kind.FOUND),
@@ -494,15 +493,13 @@ class EvaluateTest {
             )
         h.w.verifies(leafU, h.intermediate.key)
         val leaf6 =
-            h.w.withValidity(K6_VALIDITY) {
-                h.w.cert(
-                    "L6",
-                    h.w.name("leaf.example"),
-                    h.intermediate.subject,
-                    signer = h.intermediate.key,
-                    key = h.w.leafKey(),
-                )
-            }
+            h.w.cert(
+                "L6",
+                k5Name("leaf.example"),
+                h.intermediate.subject,
+                signer = h.intermediate.key,
+                key = h.w.leafKey(),
+            )
         val junk = h.junk(RevoktLimits.MAX_PRESENTED)
         val unrelated =
             List(RevoktLimits.FALLBACK_MAX_PRESENTED) { h.w.cert("U$it", h.w.name("U $it"), h.w.name("UI $it")) }
@@ -513,7 +510,12 @@ class EvaluateTest {
         ) = WalkerFixture(id, "", presented, honest.snapshot, h.w.ok, ExpectedWalk(ExpectedWalk.Kind.FOUND))
         val cases =
             listOf(
-                Triple("PARSE_FAILED(STRUCTURE)", f("pf", listOf(garbage(64), h.intermediate.der)), Rule.PARSE_FAILED),
+                Triple(
+                    "PARSE_FAILED(STRUCTURE)",
+                    f("pf", listOf(nestedInSequence(h.leaf.der), h.intermediate.der)),
+                    Rule.PARSE_FAILED,
+                ),
+                Triple("NOT_DER", f("nd", listOf(garbage(64), h.intermediate.der)), Rule.NOT_DER),
                 Triple(
                     "PARSE_FAILED(OVERSIZE)",
                     f("pf", listOf(garbage(RevoktLimits.MAX_CERT_BYTES + 1), h.intermediate.der)),
@@ -551,14 +553,14 @@ class EvaluateTest {
                 assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Crlite>(), case)
                 assertNull(v.crlite, case)
                 assertEquals(setOf(rule), v.rules, "$case: only the status rule")
-                if (policy == RevoktPolicy.STRICT || rule == Rule.PATH_BUDGET_EXCEEDED) {
+                if (policy == RevoktPolicy.STRICT || rule == Rule.PATH_BUDGET_EXCEEDED || rule == Rule.NOT_DER) {
                     assertEquals(rule, assertIs<Verdict.Rejected>(v, case).rule, case)
                 } else {
                     assertIs<Verdict.Accepted>(v, case)
                 }
             }
         }
-        assertEquals(PathReason.NO_CANDIDATE, verdictOf(cases[5].second).path.reason)
+        assertEquals(PathReason.NO_CANDIDATE, verdictOf(cases[6].second).path.reason)
     }
 
     @Test

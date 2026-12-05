@@ -14,6 +14,7 @@ import dev.revokt.testing.Loop
 import dev.revokt.testing.Mutation
 import dev.revokt.testing.NameEncoding
 import dev.revokt.testing.Permute
+import dev.revokt.testing.ReEncode
 import dev.revokt.testing.Recover
 import dev.revokt.testing.SameKeyDecoy
 import dev.revokt.testing.SelfSignedNonAnchor
@@ -73,6 +74,7 @@ class WalkerFuzzCorpusTest {
                 // P6 and P8 on unmutated worlds: the deepest generated chain under the most anchors, and a root-issued leaf.
                 "honest-depth9-200-anchors" to input(1, 9, 200),
                 "honest-depth0-accepted" to input(2, 0, 5, revoked = false),
+                // P8: AlgMismatch makes the leaf not strict DER, so NOT_DER at step 3 (it was an honest world before #471).
                 "honest-name-encoding-alg-mismatch" to input(3, 3, 10, NameEncoding(1), AlgMismatch(0)),
                 // Rounds 1–2: Recover + P3; round 2's OID case: UnsupportedOwnSig + P1 and P8.
                 "round1-recover-leaf" to input(4, 2, 8, Recover(0)),
@@ -113,6 +115,13 @@ class WalkerFuzzCorpusTest {
                 "a3-drop-higher-intermediate" to input(16, 4, 4, DropIntermediate(2)),
                 // P8 with both: a NotFound walk, never Budget.
                 "p8-unsupported-and-dropped" to input(19, 3, 4, UnsupportedOwnSig(2), DropIntermediate(0)),
+                // Strict DER (§9.2): AlgMismatch on the leaf's issuer is skipped, and the only path left runs through it
+                // (P8, NOT_DER); ReEncode presents a copy beside the honest issuer (P3: the clean path wins) or rewrites it
+                // (P3: NOT_DER, a rejection), or rewrites the leaf (NOT_DER at step 3).
+                "strict-der-alg-mismatch-intermediate" to input(21, 3, 8, AlgMismatch(1)),
+                "strict-der-reencode-beside" to input(22, 3, 8, ReEncode(1, replace = false)),
+                "strict-der-reencode-replace" to input(23, 3, 8, ReEncode(1, replace = true), revoked = false),
+                "strict-der-reencode-leaf" to input(24, 2, 8, ReEncode(0, replace = true)),
                 // Dead ends: a pad past MAX_DEPTH, a loop, a duplicate and refused end-entity issuers.
                 "dead-ends" to
                     input(

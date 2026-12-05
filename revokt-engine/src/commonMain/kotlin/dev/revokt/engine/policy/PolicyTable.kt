@@ -41,12 +41,12 @@ internal object PolicyTable {
     private const val DAY_MILLIS = 24L * 60 * 60 * 1_000
 
     /**
-     * `DEFAULT` rejects only the evidence, the budget and missing data. `STALE` never fires in it, and allows (spec
+     * `DEFAULT` rejects only the evidence, the budget, missing data and a chain that is not strict DER. `STALE` never fires in it, and allows (spec
      * revision 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes `rule(…, REJECT)` as well.
      */
     private fun defaultOutcome(rule: Rule): Outcome =
         when (rule) {
-            Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA -> Outcome.REJECT
+            Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER -> Outcome.REJECT
 
             Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED,
             Rule.STALE,
@@ -59,7 +59,7 @@ internal object PolicyTable {
             Rule.NOT_COVERED -> Outcome.ALLOW
 
             Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED,
-            Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.STALE,
+            Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.STALE,
             -> Outcome.REJECT
         }
 
@@ -95,7 +95,7 @@ internal object PolicyTable {
     fun introducedIn(rule: Rule): String =
         when (rule) {
             Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED,
-            Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.STALE,
+            Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.STALE,
             -> "0.1"
         }
 

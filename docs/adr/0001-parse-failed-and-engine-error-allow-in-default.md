@@ -1,6 +1,6 @@
 # ADR-0001: `PARSE_FAILED` and `ENGINE_ERROR` allow in `DEFAULT`
 
-- Status: accepted, 2026-10-22
+- Status: accepted, 2026-10-22; amended 2026-12-04 (B91)
 - Deciders: maintainer
 
 ## Context
@@ -18,3 +18,9 @@ and `fired[ENGINE_ERROR]` from `OBSERVE` and `shadowPolicy` deployments.
 
 A leaf the platform accepts and the Kotlin parser rejects is unchecked under `DEFAULT` (spec §10 item 8; the §9.2
 differential oracle is the mitigation). A revokt bug never rejects traffic under `DEFAULT`. Nothing in the spec changes now.
+
+## Amendment (2026-12-04, B91)
+
+A certificate that is not strict DER (test-plan.md §9.2) is no longer `PARSE_FAILED`: it fires `NOT_DER`, which
+rejects in `DEFAULT` and `STRICT`, as webpki and Firefox reject it. `PARSE_FAILED`'s `DEFAULT` allow stands for what
+remains of it: strict-DER bytes that are not a Certificate, oversize input and `PRODUCER_UNKEYABLE`.

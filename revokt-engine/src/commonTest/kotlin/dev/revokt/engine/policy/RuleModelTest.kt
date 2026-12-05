@@ -40,7 +40,7 @@ class RuleModelTest {
 
     @Test
     fun `the DEFAULT preset is the spec 8 table`() {
-        val rejected = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA)
+        val rejected = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER)
         for (rule in Rule.entries) {
             val expected = if (rule in rejected) Outcome.REJECT else Outcome.ALLOW
             assertEquals(expected, PolicyTable.DEFAULT.outcome(rule), "$rule")
@@ -80,6 +80,7 @@ class RuleModelTest {
                 PathStatus.NO_ISSUER to Rule.NO_ISSUER,
                 PathStatus.PATH_BUDGET_EXCEEDED to Rule.PATH_BUDGET_EXCEEDED,
                 PathStatus.PARSE_FAILED to Rule.PARSE_FAILED,
+                PathStatus.NOT_DER to Rule.NOT_DER,
             )
         assertEquals(PathStatus.entries.toSet(), expected.keys)
         for ((status, rule) in expected) assertEquals(rule, status.firedRule(), "$status")

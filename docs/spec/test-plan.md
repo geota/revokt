@@ -307,7 +307,8 @@ tests; **live checks** are informational.
   `Found` through it, its key alone in `issuerSpkiSha256s`, not `REVOKED` when only the honest key is; the honest
   intermediate first → its key alone, `REVOKED`; (p) PrintableString/UTF8String
   issuer-name mismatch → `Found` via canonical ordering; (q) depth-9 bridge → `Found`; (r) TBS/outer
-  signature OID mismatch → `Found` with the finding, and a NULL-vs-absent pair → `Found` with no finding;
+  signature OID mismatch on the leaf → `NOT_DER` (§9.2 strict DER, `ALGORITHM`; the walk `Found`) with the finding, and
+  a NULL-vs-absent pair → `NOT_DER` with no finding;
   **(s1)** (o) with 62 related junk ahead of the honest intermediate and the attacker CA last → `Found` through the
   honest intermediate, `candidatesExplored = 64`, `REVOKED`; **(s2)** the same with 255 junk → `Budget`, no path,
   `Rejected` with `rule ∈ {REVOKED, PATH_BUDGET_EXCEEDED}`, and `REVOKED ⇔ honestKey ∈ issuerSpkiSha256s` (only a
@@ -326,7 +327,7 @@ tests; **live checks** are informational.
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
-  (ab) `PARSE_FAILED` leaf with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`;
+  (ab) `PARSE_FAILED` leaf (strict-DER TLVs, a `Certificate` nested in a SEQUENCE) with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`;
   (ac) a custom delegate's misclassification (on both default delegates every honest issuer
   is related, since `X500Principal`'s canonical form hex-encodes TeletexString and both platforms
   chain by it): issuer unrelated by encoding, the TeletexString difference on the issuer certificate's subject, not
@@ -375,8 +376,9 @@ tests; **live checks** are informational.
   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, `usedFallback = true` and only the fallback's key
   evaluated; with the fallback disabled, `usedFallback = false`, `FallbackNotUsed(DISABLED)` and no key evaluated;
   (aq) a non-anchor issuer must be a CA: leaf → I → R with I having no basicConstraints, `cA` omitted, `cA` explicitly
-  FALSE, a `cA` of `01`, or two basicConstraints → `NotFound(ALL_CANDIDATES_INVALID)`, `verifications = 0`,
-  `candidatesExplored = 1`. Three cases use an end-entity certificate E under the real root, named like I: E's key
+  FALSE, or two basicConstraints → `NotFound(ALL_CANDIDATES_INVALID)`, `verifications = 0`,
+  `candidatesExplored = 1`; a `cA` of `01`, not strict DER (§9.2), → skipped, `NotFound(NO_CANDIDATE)`,
+  `candidatesExplored = 0`. Three cases use an end-entity certificate E under the real root, named like I: E's key
   verifies the leaf and `[L, E, I]` is presented → `Found` through I alone, `verifications = 2`,
   `candidatesExplored = 3`; `[L, E]` → `ALL_CANDIDATES_INVALID`; E signs itself with a probe-listed OID → the OID is
   still recorded. The attack the check closes: `[L, C, F]`, where F is an end-entity certificate under the real root
@@ -388,8 +390,8 @@ tests; **live checks** are informational.
   basicConstraints still terminates → `Found`.
   (ar) (#237) a non-anchor issuer within its `pathLenConstraint`, with `keyCertSign` and the request's purpose:
   `pathLenConstraint` on I2 in leaf → I1 → I2 → R, 0 → `UNANCHORED`, 1 → `Found`, 128 → not a CA; 0 on the leaf's
-  issuer → `Found`; keyUsage on I with `keyCertSign` → `Found`, without it, with no bits or with bad padding →
-  `ALL_CANDIDATES_INVALID`; extKeyUsage on I listing `serverAuth`, alone or beside `clientAuth` → `Found`,
+  issuer → `Found`; keyUsage on I with `keyCertSign` → `Found`, without it or with no bits →
+  `ALL_CANDIDATES_INVALID`, with bad padding (not strict DER, §9.2) → skipped, `NO_CANDIDATE`; extKeyUsage on I listing `serverAuth`, alone or beside `clientAuth` → `Found`,
   `emailProtection`, `anyExtendedKeyUsage` alone or empty → `ALL_CANDIDATES_INVALID`; a sub-CA S under the real root
   signing C, a CA for a key recovered from the leaf's signature, `[L, C, S]`: limited by `pathLen 0` or to
   `emailProtection` → `UNANCHORED`, unconstrained → `Found` through C (§10 residual 15).
@@ -458,9 +460,11 @@ tests; **live checks** are informational.
   finding kept and no third query.
 - **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, caches, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
   additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rule` is the
-  first fired non-exempted `REJECT` rule; a leaf failing K6 →
-  `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = TIME` in the decision's detail and `crlite == null`, and an issuer candidate
-  outside the profile not dropped; per-dataset
+  first fired non-exempted `REJECT` rule; a leaf failing K5 →
+  `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = NAME` in the decision's detail and `crlite == null` (a
+  leaf failing K6 is `NOT_DER`, strict DER coming first), and an issuer candidate outside the profile not dropped;
+  `NOT_DER` → `Rejected(NOT_DER)` under `DEFAULT` and `STRICT`, `Accepted` under `rule(NOT_DER, ALLOW)`
+  (`StrictDerTest`); per-dataset
   `NO_DATA` and `STALE` with a fresh CRLite and a 30-day-old OneCRL generation (M2) fire nothing;
   `DEFAULT.newBuilder().rule(STALE, REJECT)` with 4-day-old data → `Accepted`, `DataState.stale`,
   `rules` empty; the same with `rejectStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
@@ -468,8 +472,8 @@ tests; **live checks** are informational.
   `requiredDatasets = {CRLITE}`, no generation after the start task completed (`pending == false`), and a walker that throws → `Rejected(NO_DATA)` with
   `rules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
   once per rule and preset and rejects a second; [0.3] the parts of former [0.2] items that need 0.3
-  machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; the K6 leaf
-  above on a path-cache hit → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
+  machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
+  `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed` (`StatusCountersTest`); the K5 leaf above on a path-cache hit → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
@@ -852,8 +856,8 @@ tests; **live checks** are informational.
     recording, which the device must reproduce (the large corpus is not on this tier). `AndroidImageReplayTest` [JVM]
     runs D1, D2, D3 and D6 over each recording as oracle 2 at the image's system-image revision
     (`<tag>/x86_64-<api>_r<n>`), and `RecordsTest` records the classes that hold on it under that version. The issuer
-    store read back from the device (`AndroidCAStore`'s system certificates through `getEncoded()`) is under D1 and D2
-    at zero tolerance (every certificate parses, its `Cert.tbs` is the platform's `getTBSCertificate()` and its
+    store read back from the device (`AndroidCAStore`'s system certificates through `getEncoded()`) is under D1, D2 and
+    strict DER at zero tolerance (every certificate parses and is strict DER, its `Cert.tbs` is the platform's `getTBSCertificate()` and its
     normalised Java fields are the platform's), its SHA-256 set in the recording. The default file system lists the
     `unix` attribute view, and `JvmStorage`'s owner check reads the process uid there.
   - `MinifiedConsumerTest` [emulator, one image (the newest API's Play image), nightly and `run/android`; the
@@ -907,14 +911,17 @@ corpus capped at a few MB, overflow in a corpus repository.
 Set<String>)` (dotted OIDs), which implements `SignatureVerifier.verify(sigAlg, spki, message, signature)` over bytes with `KeyId = SHA-256(spki)` and `CertId = SHA-256(message)` (the TBS); the generator emits real DER and writes the key id into the SPKI BIT STRING under a private-arc key OID, and `unsupported` is matched against `tbsSigOid`/`keyOid`/`curveOid` exactly as the startup probe does, so recovered and duplicate-signature keys are free to generate. Generator (every certificate carries a critical basicConstraints `cA = TRUE` except the leaf and
 `EndEntityIssuer`'s end-entity certificate, so the relatedness invariant covers CAs only): an honest
 world (1–200 anchors, some with unsupported OIDs; chain depth 0–9, depth = the number of intermediates; cross-signs only between
-snapshot roots), then **world mutations** (`NameEncoding`, `AlgMismatch`, `UnsupportedOwnSig` on
-honest certificates, `DropIntermediate`) and **attacker mutations** (`Recover(child)` with a fresh key
+snapshot roots), then **world mutations** (`NameEncoding`, `AlgMismatch` (whose certificate is not §9.2 strict DER),
+`UnsupportedOwnSig` on honest certificates, `DropIntermediate`) and **attacker mutations** (`Recover(child)` with a fresh key
 in `ok`, optionally `CertifiedBy(anchor)`; `SameKeyDecoy`; `CrossCertToNonAnchor`; `Stuff(n ≤ 300,
 related)`; `SelfSignedNonAnchor`; `Loop`; `Permute`; `Duplicate`; `EndEntityIssuer(child, certifiedBy, unrelated)`, a recovered key
 in an end-entity certificate issued by a snapshot anchor, named like the child's issuer or, with `unrelated`, a fresh
 name no walker offers as a candidate, which leaves the result unchanged and is the one generated certificate that
-verifies a child without being related to it; `DepthPad`, junk certificates off the honest path that never lengthen it, so P3 is not tripped by a dead end). **Oracle**: a
-**relation-aware, uncapped reference walker** (a non-anchor candidate must be a CA as the JDK reads it; #237's other
+verifies a child without being related to it; `DepthPad`, junk certificates off the honest path that never lengthen it, so P3 is not tripped by a dead end;
+`ReEncode(target, replace)`, an honest presented leaf or intermediate with its outer `signatureAlgorithm` header in
+long form, which the signature does not cover, presented beside it or in its place). **Oracle**: a
+**relation-aware, uncapped reference walker** (a non-anchor candidate must be a CA as the JDK reads it; a candidate
+that is not strict DER, in the generator's two forms, is never one, the leaf excepted; #237's other
 issuer rules are not modelled, since the generator writes none of those extensions and `pathLenConstraint` and
 nameConstraints depend on the path below a certificate, so fixtures (ar) and (as) carry them; at every node the
 related candidates only, a certificate repeating the leaf's raw subject and raw SPKI never one; every key with a path,
@@ -923,14 +930,16 @@ walkers with the platform canonicaliser) → `refKeys`, and `refKeysByName` over
 walker's loop skip can cut a path whose repeated certificate was related to its child by SKI alone, a path neither
 reference builds; over name-related links a repeat can always be cut out, so `refKeysByName` is exact); a CRLite stub mapping the honest key to `REVOKED` in half the runs and every other key to `NOT_ENROLLED` (so `rules` is predictable under `Recover(CertifiedBy)`); a fake
 `PathBuilderFallback` equal to the reference. Properties:
-- **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot.
+- **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot; every
+  certificate on it above the leaf strict DER.
 - **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅`; a
   `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with
-  `rule ∈ {REVOKED, PATH_BUDGET_EXCEEDED}`; if no limit was hit, `(mutated is Rejected, mutated.rule) == (honest is
-  Rejected, honest.rule)`, where a limit is a `Budget` walk or a `PATH_BUDGET_EXCEEDED` decision of either world, of
+  `rule ∈ {REVOKED, PATH_BUDGET_EXCEEDED, NOT_DER}`; if no limit was hit, `(mutated is Rejected, mutated.rule) ==
+  (honest is Rejected, honest.rule)`, unless the mutated decision is `NOT_DER` under a `ReEncode` that replaces a
+  certificate (a rewrite of the unsigned envelope, which an on-path attacker can cause and which only rejects), where a limit is a `Budget` walk or a `PATH_BUDGET_EXCEEDED` decision of either world, of
   either reason (`FALLBACK_LIMIT` included: attacker certificates can take a chain without a path past
   `FALLBACK_MAX_PRESENTED`). Not under `Recover(leaf, CertifiedBy(anchor))`: an anchor-certified CA for a recovered key
   can win the first path and hide the honest key, §10 residual 15 (such a key holder can mint a fresh leaf anyway);
@@ -949,8 +958,11 @@ reference builds; over name-related links a repeat can always be cut out, so `re
 - **P7 no throw**: no attacker mutation produces `ENGINE_ERROR`, run with the real `X500Principal`
   canonicaliser and a verifier that throws on a configurable candidate.
 - **P8 honest acceptance** (goal 3's core guarantee): an unmutated world, or one with only
-  `NameEncoding`/`AlgMismatch`, ⇒ `Found` with `PathStatus.FOUND`, never `Budget`, and
-  `Rejected ⇔ the CRLite stub maps the honest key to REVOKED`; `UnsupportedOwnSig` on a non-anchor certificate ⇒ a
+  `NameEncoding`, ⇒ `Found` with `PathStatus.FOUND`, never `Budget`, and
+  `Rejected ⇔ the CRLite stub maps the honest key to REVOKED`; `AlgMismatch` ⇒ `Rejected(NOT_DER)`, on the leaf at
+  decision step 3 and on an intermediate after a `NotFound` walk (the walker skips it, and the only path left runs
+  through it), and with `UnsupportedOwnSig` or `DropIntermediate` too a `NotFound` walk decided `NOT_DER`, `NO_ISSUER`
+  or `PATH_BUDGET_EXCEEDED`; `UnsupportedOwnSig` on a non-anchor certificate ⇒ a
   `NotFound` walk, never `Budget`, with the OID in `unsupportedOids` (an anchor's self-signature is never verified, so
   the mutation is applied to non-anchors only); `DropIntermediate` ⇒ a `NotFound` walk, never `Budget`, whose reason
   is the leaf level's: `NO_CANDIDATE` when the leaf's own issuer was dropped, `UNANCHORED` when a higher intermediate
@@ -968,7 +980,8 @@ P3. Run under Jazzer with the mutation list as the structured input, plus the co
 the platform: presented chain, platform-built chain, anchors and preloads all arrive as platform
 `X509Certificate`s and are re-read through `getEncoded()` (SunJSSE returns the stored bytes;
 Conscrypt returns `i2d_X509` of the parsed object). **The read fallback**: on the JDK, a certificate whose
-`getEncoded()` is `ParseFailed(STRUCTURE)` is read once more through the **platform canon**, `SEQUENCE {
+`getEncoded()` is `ParseFailed(STRUCTURE)` with strict-DER TLVs and nothing after them (below; any other is `NOT_DER`,
+never re-read, `PlatformReadTest`) is read once more through the **platform canon**, `SEQUENCE {
 getTBSCertificate(), the signature AlgorithmIdentifier TLV located in it, BIT STRING { 00, getSignature() } }` with
 minimal new headers and the padding bits cleared, as `getSignature()` returns them. The locator reads one-octet
 identifiers and definite lengths of at most four octets: after the TBS header it skips a first element with
@@ -984,8 +997,9 @@ platform canon is defined as its own `canon(encoded)`, and the replay asserts th
 locates it, yields the same. A certificate so read carries no `AlgorithmIdMismatch` finding unless its TBS
 AlgorithmIdentifier is not minimal DER. Where the bytes read stand for the certificate, and where `getEncoded()`
 still does, is §5.3's. Conscrypt needs no fallback: its TLV parse is strict DER (no indefinite or non-minimal lengths).
-`PARSE_FAILED` on the leaf allows in `DEFAULT` and an unparseable candidate is dropped (decision, §10 item 8). Two
-failure classes matter: (i) a certificate the platform accepts and revokt rejects is unchecked (a leaf) or invisible
+`PARSE_FAILED` on the leaf allows in `DEFAULT` and an unparseable candidate is dropped (decision, §10 item 8); a
+certificate that is not strict DER is rejected or skipped instead (below). Two
+failure classes matter: (i) a certificate the platform accepts and revokt rejects is unchecked (a `PARSE_FAILED` leaf) or invisible
 as an issuer (a dropped candidate ends the walk `NO_ISSUER`, which allows in `DEFAULT` for every leaf under that CA),
 and a leaf revokt parses but cannot show producer-keyable is a sub-case, unchecked but never mis-answered (the D8
 gap); (ii) a certificate from which revokt extracts **different bytes** than Mozilla's producer used to form the key
@@ -1019,7 +1033,8 @@ suffices" and SCTs never enter the key).
 - **Inside `[3]`,** the bytes after the `Extensions` SEQUENCE are ignored unparsed.
 - **Inside an `Extension`,** the bytes after `extnValue` are ignored unparsed.
 
-- **Inside `[0]` the parse stays strict:** nothing may follow the version INTEGER, and anything there is `STRUCTURE`. The JDK accepts it, but ct-go's explicit-tag walk does not bound `[0]` by its length (`parseField` advances by the inner element only), so ct-go reads the elements after the INTEGER as the next TBS fields. It rejects most such inputs. One it accepts carries an SPKI and other fields the JDK does not read, which matter when the certificate is an issuer, while the keyed serial comes from the length-bounded stdlib re-parse (Appendix A) and is the JDK's. Whether the producer keys the same bytes therefore depends on crafted content, and the case is excluded by rule: such input is D1-dom (D1 below), never queried. Confirmed by running the producer (Appendix A).
+- **Inside `[0]` the parse stays strict:** nothing may follow the version INTEGER, and anything there is `STRUCTURE`
+  for the parser and `NOT_DER` for the leaf (strict DER's `SHAPE`, below). The JDK accepts it, but ct-go's explicit-tag walk does not bound `[0]` by its length (`parseField` advances by the inner element only), so ct-go reads the elements after the INTEGER as the next TBS fields. It rejects most such inputs. One it accepts carries an SPKI and other fields the JDK does not read, which matter when the certificate is an issuer, while the keyed serial comes from the length-bounded stdlib re-parse (Appendix A) and is the JDK's. Whether the producer keys the same bytes therefore depends on crafted content, and the case is excluded by rule: such input is D1-dom (D1 below), never queried. Confirmed by running the producer (Appendix A).
 
 Ignored bytes contribute no field. Their offsets are recorded, and any ignored element makes the leaf unkeyable (K2). For example, `subjectUniqueID` before `issuerUniqueID` ends the read at the second, so the `extensions` after it are not read, as the JDK reads it. A constructed `[1]` then `[3]` yields the JDK's extensions where ct-go's struct walk yields none (outside the profile under K2, and a D8-gap entry where oracle 4 keys it); revokt takes the JDK's view, which only adds extensions and SCTs.
 
@@ -1179,7 +1194,52 @@ A pin bump re-runs the audit as a diff of those files. Oracle 4 and fuzzing test
 violation of D8's gated direction is a P0, fixed by narrowing the profile or adding the missed check, never by
 weakening D8. A widening is allowed only under D8. Extraction is semantically lenient: unknown OIDs, unknown critical extensions, non-DER
 times, any string type, negative or oversize serials and duplicate extensions are accepted and
-reported, never rejected as `ParseFailed`; whether such a leaf is queried is the profile's. Result: `Parsed | ParseFailed(reason)`; no other exception may escape.
+reported, never rejected as `ParseFailed`; whether such a leaf is queried is the profile's, and whether a certificate
+is used at all is strict DER's (below). Result: `Parsed | ParseFailed(reason)`; no other exception may escape.
+
+**Strict DER** (`StrictDer`; `StrictDerTest`, `DecideTest`, `EvaluatorTest`, `StepFourTest`, `PlatformReplayTest`):
+a certificate is strict DER when its bytes as read, the unsigned envelope included, fail none of these clauses
+(`DerClause`, first failing in this order; on the `DEBUG` line as `derClause`). The walk covers every TLV of
+`Certificate`, descending into constructed elements and into the `extnValue` of each extension on K8's list; every
+other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no other extension.
+- `HEADER`: every TLV header has a single-octet tag (no high-tag-number form), a definite length (no indefinite form)
+  and a minimal one, and the content fits; no universal tag 0 (end-of-contents); no constructed universal type but
+  SEQUENCE and SET (webpki `der.rs`, mozilla::pkix `pkixder.cpp` `ReadTagAndGetValue`).
+- `BOOLEAN`: one octet, `00` or `FF`; an explicit FALSE is allowed, as both references allow it.
+- `INTEGER`: non-empty, with no redundant leading `00` or `FF` (mozilla::pkix `IntegralBytes`; webpki reads the serial
+  without that check, and revokt takes the stricter reading).
+- `BIT_STRING`: an unused-bits octet of at most 7, `00` when it is alone, with zero padding bits; and the
+  `signatureValue`'s and the key's BIT STRING with no unused bits (webpki `bit_string_with_no_unused_bits`,
+  mozilla::pkix `BitStringWithNoUnusedBits`).
+- `SHAPE`: no element the parse ignored, no constructed `issuerUniqueID` or `subjectUniqueID`, no fourth element in
+  `Certificate`, nothing after the version INTEGER in `[0]`, and no bytes after
+  `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`).
+- `TIME`: both times `YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ` with a valid date and time and a year of 1970 or later, as
+  webpki (`time.rs`) and mozilla::pkix (`TimeChoice`) read them, both of which reject an earlier year.
+- `ALGORITHM`: the outer `signatureAlgorithm` byte for byte the TBS `signature` (webpki `cert.rs`; mozilla::pkix compares
+  parsed values, and revokt takes the stricter reading).
+- `KEY`: the `subjectPublicKeyInfo` an AlgorithmIdentifier and a BIT STRING, and an `rsaEncryption` or `id-RSASSA-PSS`
+  key a DER `RSAPublicKey { INTEGER, INTEGER }` with minimal headers and INTEGERs (mozilla::pkix
+  `CheckSubjectPublicKeyInfo`; aws-lc and ring at webpki's signature verification).
+
+An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) and
+for `SHAPE`'s three structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
+after the version INTEGER in `[0]`) only: failing one, it is not strict DER (so a certificate followed by
+bytes is `NOT_DER`, `StrictDerTest`, `EvaluatorTest`); otherwise, as with no bytes at all, it stays
+`ParseFailed(STRUCTURE)`. Every certificate is held to the rule, the leaf, every issuer candidate and the anchors
+alike, as both references hold them; an issuer the parser rejects is dropped before either walk, as before, so one
+whose bytes are not strict DER ends a walk without it like any dropped candidate (`NO_ISSUER` when no other path).
+A leaf that is not strict DER is `NOT_DER` at decision step 3, before step 2. The walker skips a candidate that is
+not, before charging it, as webpki skips a candidate whose parse fails (`verify_cert.rs` 112-113) and mozilla::pkix
+one whose `BackCert::Init` fails (`pkixbuild.cpp` 141-146), so a strict-DER path through other candidates wins. A
+platform path (step 4) or a fallback path (step 6) holding such a certificate is not used. When no strict-DER path
+is found and one runs through such a certificate (that platform or fallback path, or a second walk that does not
+skip them), the decision is `NOT_DER`, ahead of `NO_ISSUER` and `FALLBACK_LIMIT`, as both references fail the chain
+with the skipped candidate's error (webpki `verify_cert.rs` 761-776, mozilla::pkix `RecordResult`); a second walk
+that spends its budget is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`. A `verifiedPath` is the only path: any
+certificate on it that is not strict DER makes it `NOT_DER`. The parser itself is unchanged: strict DER reads its
+parse, and the oracle properties below compare strict-DER inputs only, since a certificate that is not is never
+keyed, queried or reported.
 
 **Oracles.** Each is wrapped to `Accept(fields, encoded) | Reject | Crash` by the rules in the table.
 
@@ -1200,9 +1260,8 @@ the secondary corpus fails the job as infrastructure. A Rust or Go abort that ki
 attributed by re-running the input through the out-of-process CLI before it is filed against revokt.
 Java field normalisation: `getSerialNumber()` by value (`BigInteger` drops padding and sign-extends);
 `getPublicKey().getEncoded()` by SHA-256 against `rawSpki` with a recorded allow-list of
-re-encoding cases, two rules on the bytes alone: `rawSpki` with every header minimal, including those of the
-RSAPublicKey an `rsaEncryption` key's BIT STRING encapsulates (Java re-encodes RSA parameters; Android's platform
-Conscrypt re-encodes the whole key),
+re-encoding cases, two rules on the bytes alone: `rawSpki` with every header outside the BIT STRING minimal (Java
+re-encodes RSA parameters; no strict-DER input has such a header, so the rule holds on none D2 compares),
 and `rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
 else differing (a generic key of an algorithm the platform does not know, revision 41); the getter is never hashed for
 a lookup, since every SPKI hash revokt computes is `SHA-256(rawSpki)`; `getIssuerX500Principal()` and
@@ -1220,7 +1279,8 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
 
 **Properties.** For each platform oracle *i* ∈ {1, 2} and each version *v* in the matrix:
 - **D1 leniency (security)**: `Accept_i,v(b)` ⇒ `parse(encoded_i,v)` is `Parsed`, for every input in
-  the D1 domain: platform-accepted and producer-keyable (oracle 4 `Accept` on `canon(encoded)`, through any path (`ct`, `lax` or `zc`), with serial and SPKI equal to the
+  the D1 domain: platform-accepted, strict DER (one that is not is `NOT_DER`, rejected, never unchecked) and
+  producer-keyable (oracle 4 `Accept` on `canon(encoded)`, through any path (`ct`, `lax` or `zc`), with serial and SPKI equal to the
   reference view's, 3a else 3b). This is the producer's keyability, not revokt's profile, so the domain includes the D8 gap
   and every issuer; over its end-entity inputs each is exactly one of: keyable as a leaf (`producerKeyable`), a D8-gap
   entry, or a D1 violation. An input with any bytes after the version INTEGER inside `[0]` is D1-dom whatever
@@ -1228,11 +1288,12 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
   a security advisory class once the input is CA/B-lint clean.
 - **D1-dom (recorded)**: platform-accepted inputs on whose `canon(encoded)` oracle 4 rejects, or accepts with key bytes other than the
   reference view's, and any input with content after the INTEGER inside `[0]`, excluded by rule (the `[0]`
-  flattening above). That case is excluded conservatively, not because its key is outside the universe. It costs
-  `PARSE_FAILED` for such a leaf and a dropped candidate for such an intermediate, both allowing in `DEFAULT`; such
-  certificates are not CA/B-conformant. Also by rule, a JDK-accepted input for which no platform canon can be built
+  flattening above). That case is excluded conservatively, not because its key is outside the universe. Such a leaf
+  is `NOT_DER` (strict DER's `SHAPE`) and such an intermediate a dropped candidate; such certificates are not
+  CA/B-conformant. Also by rule, a JDK-accepted input for which no platform canon can be built
   (the read fallback above) is D1-dom: the producer's parse needs at least the forms the locator reads up to the
-  signature AlgorithmIdentifier, so it cannot key a TBS in which the locator finds none. A getter that throws there is
+  signature AlgorithmIdentifier, so it cannot key a TBS in which the locator finds none; and bytes read that are not
+  strict DER and have no canon. A getter that throws there is
   counted `unavailable`, not D1-dom: D1 is skipped for that input, which counts toward the 0.1 % infrastructure
   threshold. For the other D1-dom inputs, no filter can contain such a certificate and its key is outside the filter's
   universe, so it must never be queried (a query would answer arbitrarily, a false `REVOKED` at about 2^-(rank+1) and
@@ -1288,7 +1349,7 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
 - **D1-raw (informational)**: inputs where `encoded ≠ b`, or `parse(b)` fails while
   `parse(encoded)` succeeds. This is the `EvaluationRequest.presented` raw-DER surface (§4), documented,
   not gated.
-- **D2 extraction agreement (security)**: on `parse(encoded_i,v)`: `Cert.tbs` equals `canon(encoded)`'s first element
+- **D2 extraction agreement (security)**: on `parse(encoded_i,v)` of a strict-DER `encoded`: `Cert.tbs` equals `canon(encoded)`'s first element
   and oracle 1's `getTBSCertificate()`, while a difference from oracle 2's is recorded as a divergence, not a violation
   (Conscrypt verifies over the presented TBS TLV, so a difference marks an input it cannot verify); `Cert.sig` equals
   `canon(encoded)`'s signature octets with the last octet's u low bits cleared, u being `encoded`'s unused-bits
@@ -1334,7 +1395,7 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
 - **D6 determinism and round trip**: `parse(b) == parse(b)`; offsets of TBS fields index `Cert.tbs` from its tag
   octet and re-slice it to the reported values, and, shifted by the TBS content's start in `b` less `Cert.tbs`'s header
   length, also re-slice `b` when the TBS header is definite; `parse(encoded_i,v)` has the same status and fields as
-  `parse(b)` whenever both are `Parsed`, for oracle 1 and for oracle 2 on the uber artifact and on the platform tier.
+  `parse(b)` whenever both are `Parsed` and both are strict DER, for oracle 1 and for oracle 2 on the uber artifact and on the platform tier.
 - **D7 leniency corpus**: a committed corpus of real-world oddities, each entry carrying the
   recorded outcome of every oracle version and revokt's required outcome (the SCT-list outcomes named below, which
   follow from the rule above, and every outcome stated with an entry are normative; for an entry with no stated

@@ -11,14 +11,16 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
-import dev.revokt.engine.walker.K6_VALIDITY
 import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerFixturesS1ToAj
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
+import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.keyHash
+import dev.revokt.engine.walker.nestedInSequence
+import dev.revokt.engine.walker.trailingNull
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
 import okio.ByteString
@@ -236,15 +238,13 @@ class EvaluatorTest {
     @Test
     fun `a verified leaf that does not parse or is outside the keyability profile is PARSE_FAILED, never queried`() {
         val leaf6 =
-            h.w.withValidity(K6_VALIDITY) {
-                h.w.cert("L6", h.w.name("leaf.example"), h.intermediate.subject, signer = h.intermediate.key)
-            }
+            h.w.cert("L6", k5Name("leaf.example"), h.intermediate.subject, signer = h.intermediate.key)
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val rig = EvaluatorRig(honest, engine = engine)
         val k6 = rig.evaluate(request(verified = listOf(leaf6, h.intermediate, h.root)))
         assertEquals(PathStatus.PARSE_FAILED, k6.path.status)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, k6.path.reason)
-        assertEquals(KeyabilityClause.TIME, rig.detail(k6).keyabilityClause)
+        assertEquals(KeyabilityClause.NAME, rig.detail(k6).keyabilityClause)
         assertEquals(ChainSource.PLATFORM, k6.path.source)
         assertEquals(0, rig.detail(k6).anchorSnapshotId)
         assertNull(k6.crlite)
@@ -252,13 +252,45 @@ class EvaluatorTest {
             rig.evaluate(
                 EvaluationRequest
                     .Builder()
-                    .verifiedPath(listOf(garbage(40), h.intermediate.der))
+                    .verifiedPath(listOf(nestedInSequence(h.leaf.der), h.intermediate.der))
                     .build(),
             )
         assertEquals(PathStatus.PARSE_FAILED, broken.path.status)
         assertEquals(PathReason.STRUCTURE, broken.path.reason)
         assertEquals(emptyList(), engine.queries, "never queried")
         assertIs<Verdict.Accepted>(broken, "PARSE_FAILED allows under DEFAULT")
+        // A leaf with bytes after its Certificate is not strict DER: NOT_DER, rejected under DEFAULT and STRICT.
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val trailing =
+                EvaluatorRig(honest, policy, engine = engine).evaluate(
+                    EvaluationRequest
+                        .Builder()
+                        .verifiedPath(listOf(trailingNull(h.leaf.der), h.intermediate.der))
+                        .build(),
+                )
+            assertEquals(PathStatus.NOT_DER, trailing.path.status, "$policy")
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(trailing, "$policy").rule)
+        }
+        assertEquals(emptyList(), engine.queries, "never queried")
+    }
+
+    @Test
+    fun `strict DER a presented leaf with bytes after its Certificate is NOT_DER through the byte API`() {
+        // The platform's CertificateFactory accepts a certificate followed by bytes and drops them from getEncoded();
+        // an integrator passing the TLS bytes to Evaluator.evaluate must not get an unqueried allow for them.
+        val engine = StubEngine.always(CrliteQueryResult.REVOKED)
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val v =
+                EvaluatorRig(honest, policy, engine = engine).evaluate(
+                    EvaluationRequest
+                        .Builder()
+                        .presented(listOf(trailingNull(h.leaf.der), h.intermediate.der))
+                        .build(),
+                )
+            assertEquals(PathStatus.NOT_DER, v.path.status, "$policy")
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, "$policy").rule)
+        }
+        assertEquals(emptyList(), engine.queries, "never queried")
     }
 
     @Test
@@ -267,7 +299,7 @@ class EvaluatorTest {
         val request =
             EvaluationRequest
                 .Builder()
-                .verifiedPath(listOf(h.leaf.der, garbage(40), h.root.der))
+                .verifiedPath(listOf(h.leaf.der, nestedInSequence(h.intermediate.der), h.root.der))
                 .build()
         val v = EvaluatorRig(honest, engine = engine).evaluate(request)
         assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
@@ -277,6 +309,25 @@ class EvaluatorTest {
         assertEquals(ChainSource.PLATFORM, v.path.source)
         val strict = EvaluatorRig(honest, RevoktPolicy.STRICT, engine = engine).evaluate(request)
         assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rule)
+    }
+
+    @Test
+    fun `strict DER a verified path holding a certificate not strict DER is NOT_DER in every preset`() {
+        val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
+        val paths =
+            listOf(
+                "leaf" to listOf(garbage(40), h.intermediate.der, h.root.der),
+                "issuer" to listOf(h.leaf.der, garbage(40), h.root.der),
+            )
+        for ((what, path) in paths) {
+            for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+                val request = EvaluationRequest.Builder().verifiedPath(path).build()
+                val v = EvaluatorRig(honest, policy, engine = engine).evaluate(request)
+                assertEquals(PathStatus.NOT_DER, v.path.status, what)
+                assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule, what)
+            }
+        }
+        assertEquals(emptyList(), engine.queries, "never queried")
     }
 
     @Test
