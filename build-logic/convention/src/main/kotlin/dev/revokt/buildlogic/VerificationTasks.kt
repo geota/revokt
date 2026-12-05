@@ -180,8 +180,8 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
         }
         val forbidden = all.filter { it.startsWith("dev.revokt:revokt-engine-upki") || it.startsWith("dev.revokt:revokt-oracle") }
         if (forbidden.isNotEmpty()) fail("verifyDependencyScopes: $name reaches a CI-only oracle or engine $forbidden; oracles are tools, never shipped (CONTRIBUTING §3).")
-        // JMH is GPL-2.0 with the Classpath Exception; its licence exception, scoped to the benchmark source set, is pending
-        // in security.yml (#146's PR, Open questions).
+        // JMH is GPL-2.0 with the Classpath Exception; security.yml waives its licence check by package on the
+        // condition this rule enforces: it never reaches a published variant, POM or module file (#146).
         val benchmarkOnly = (all + constraints.get()).filter { isBenchmarkOnly(it) }
         if (benchmarkOnly.isNotEmpty()) {
             fail("verifyDependencyScopes: $name's published variants declare $benchmarkOnly; JMH and kotlinx-benchmark belong only in the unpublished benchmark source set (#146).")
