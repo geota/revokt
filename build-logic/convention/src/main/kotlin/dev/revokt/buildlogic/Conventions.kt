@@ -100,6 +100,21 @@ internal fun configureTestJdk(project: Project, test: Test) {
 }
 
 /**
+ * revokt-jsse's lock and thread guards (#462, `dev.revokt.jsse.LockChecks`): on in every test JVM of a module that runs
+ * a `Revokt`, so the suites prove each `…Locked` call and each guarded write holds its lock; off in production, where
+ * nothing sets the property. `-Prevokt.lockChecks=false` runs a suite with them off.
+ *
+ * The limit: only revokt-jsse's tests register `LockChecksExtension`, which fails a test in which a guard fired on any
+ * thread. Elsewhere (revokt-okhttp, revokt-ktor-*, revokt-bc, revokt-testing, and revokt-android under Robolectric,
+ * whose sandbox loads its own copy of `LockChecks`) a guard that fires on the loader is swallowed by its executor, and
+ * one that fires on a test thread surfaces only when nothing catches its `IllegalStateException`. Those suites are a
+ * weaker check than revokt-jsse's, which is the one that proves the guards.
+ */
+internal fun configureLockChecks(project: Project, test: Test) {
+    test.systemProperty("revokt.lockChecks", project.providers.gradleProperty("revokt.lockChecks").getOrElse("true"))
+}
+
+/**
  * CI logs: with the `CI` environment variable set (GitHub Actions sets `CI=true`) and not `false`, every test task
  * prints each test's result, `<class> > <method> PASSED`, `SKIPPED` or `FAILED`, so a log shows which tests ran on
  * each leg of the matrix without an uploaded report. Local runs keep Gradle's default, failures only.

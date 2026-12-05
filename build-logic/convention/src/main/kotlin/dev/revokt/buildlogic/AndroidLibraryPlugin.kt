@@ -166,6 +166,7 @@ class AndroidLibraryPlugin : Plugin<Project> {
             systemProperty("robolectric.offline", "true")
             jvmArgumentProviders.add(RobolectricDependencyDir(dir.get().asFile))
             configureTestLogging(project, this)
+            configureLockChecks(project, this)
         }
     }
 

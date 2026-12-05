@@ -135,6 +135,7 @@ internal class LoaderRebuilds(
         refresh: AnchorRefresh,
         future: CompletableFuture<Void>,
     ) {
+        checkGuard("LoaderRebuilds.refreshTask") { owner.onLoader() }
         val tm = manager.get()
         // How the rebuild ends, settled in the finally on every exit path: "closed" unless a step below says otherwise.
         var outcome: Throwable? = IllegalStateException("closed")
