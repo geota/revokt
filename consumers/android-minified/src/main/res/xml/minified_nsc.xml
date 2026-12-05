@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- MinifiedConsumerTest's network security config (#389): the system CAs and the build's test CA (build.gradle.kts,
+     minifiedTestPki), as the emulator suite's base config trusts its own (#385). -->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/minified_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
