@@ -1544,3 +1544,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   rustls-webpki 0.103.15's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`ring_algs.rs` lines 175, 187, 199), which
   pair rustls-pki-types 1.15.1's `alg_id::RSA_PSS_SHA256/384/512` (`alg_id.rs` lines 221, 265, 309) with
   `alg_id::RSA_ENCRYPTION`. Neither reference accepts any other PSS encoding or a PSS key (Appendix A, "#158 sources").
+- 2026-12-05 (lead, #132, for the maintainer to confirm): **`revokt-engine-upki` is built and tested on JDK 25 with
+  JDK 22's API and bytecode (B109).** The spec's module table keeps "jvm 22+": the module compiles with
+  `-Xjdk-release=22` and `jvmTarget` 22 (Panama is final from 22), on a JDK 25 toolchain, and the nightly `native` job
+  runs its tests on Temurin 25. #132's text said `jvmToolchain(22)` and a JDK 22 install; JDK 22's support has ended, so
+  under the matrix's roll rule (gradle/oracle-matrix.properties) it would not be kept, while 25 is the matrix's LTS
+  and already installed wherever the matrix runs. The pattern is the project's own: JDK 17 bytecode built on 21. Neither
+  reference has a JVM side: upki and Firefox are native code.
+- 2026-12-05 (lead, #132, for the maintainer to confirm): **the upki shim reuses upki's own `ffi.rs` mapping
+  through its `capi` feature (B110).** `revokt_upki_check` returns `upki::ffi::upki_result`, `Store::check`'s statuses
+  mapped line for line as `upki_check_revocation` maps them and its errors through upki's `From<Error> for
+  upki_result`, so no code table is copied and a variant upki adds is mapped as upki maps it. The feature adds no crate;
+  it also exports upki's `upki_check_revocation` and `upki_config_*` from the cdylib, which the engine never binds
+  (`PanamaUpkiShim` looks up the three `revokt_upki_*` symbols only). Cargo resolves upki's dependencies to the newest
+  compatible versions, which cargo-deny's advisory and yanked checks then judge; the crates on the verdict path
+  (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
+  upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
