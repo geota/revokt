@@ -1105,7 +1105,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Declined: a copy of the context-holding socket factory in the adapter, two copies of TLS wiring that the checks would
   not recognise. Neither reference has an OkHttp or Ktor binding (B54); upki's client integrations build on its one
   shared verifier crate, `rustls-upki`, rather than re-implementing it, the closest analogue.
-- 2026-11-30 (lead, #377; for the maintainer to confirm): **`KtorCioRefusalTest` runs in revokt-android's unit tests
+- 2026-11-30 (lead, #377; confirmed by the maintainer 2026-12-04): **`KtorCioRefusalTest` runs in revokt-android's unit tests
   (B64).** Robolectric runs only under the android-library convention, and `revokt-ktor-cio` is a JVM module (§3), so
   the Robolectric class lives in revokt-android's test source set, which takes `revokt-ktor-cio` and Ktor's OkHttp
   engine as `testImplementation`; the engine's OkHttp 5 is excluded there, so `PlainDelegateChainTest` keeps OkHttp
@@ -1283,7 +1283,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
   `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
   interface's lambdas cannot be compared for. Neither reference has a counterpart (B83).
-- 2026-12-02 (lead, #383; for the maintainer to confirm): **the WorkManager worker's open readings (B88).** §3's
+- 2026-12-02 (lead, #383; confirmed by the maintainer 2026-12-04): **the WorkManager worker's open readings (B88).** §3's
   `revokt-android-work` row fixes the request, the outcome mapping and the cancelling cases; the builder took these
   readings where it is silent (`android.md` "The WorkManager worker", `RevoktSyncWorkerTest`):
   - **Logging.** Every line goes to `RevoktAndroid.logger()`, B85's choice for the observer, since the worker has no
@@ -1362,8 +1362,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-04 (maintainer, the #442 review of pending items): **every lead decision taken from 2026-11-29 to 2026-12-03
   is confirmed.** The entries above marked "confirmed by the maintainer 2026-12-04" carried "for the maintainer to
   confirm" until then. The lead decisions below had no entry here; each is logged as confirmed, with the references it
-  was compared against. Two entries are not covered and still wait: #377's `KtorCioRefusalTest` placement (B64) and
-  #383's worker readings (B88).
+  was compared against. #377's `KtorCioRefusalTest` placement (B64) and #383's worker readings (B88), which the notes
+  did not list, are lead decisions of the same kind and are confirmed too.
   - **#361, `shadowPolicy` readings (B93).** The builder's `shadowPolicy(p)` is validated and its diagnostics logged at
     `WARN` at `build()`, where §4 names only the setter; only the policy-dependent codes are logged with the
     `shadowPolicy:` prefix (the maintainer's 2026-11-29 answer); the shadow reuses the enforced evaluation's clock read
@@ -1455,3 +1455,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-04 (maintainer): **`check (macos)` keeps running on every PR and on pushes to `main`, but is no longer a
   required status check (B105)**, since runner shortages kept stalling merges. The maintainer edits ruleset 25692310;
   CONTRIBUTING Appendix B's list follows. No reference to compare: upki and Firefox run their own CI.
+- 2026-12-04 (maintainer, #442): **the core's 0.3 deletion pass moves text, cutting no behaviour (B106).** Approved
+  move list: a new companion `store.md` takes §3's storage seam (`RevoktStorage`, `OwnershipCheck`, `NewerLayout`,
+  `JvmStorage.directory`, `AndroidStorage` and the storage default) and §6.5's store (layout, Load, the order of an
+  install, prune, crash recovery, the allocation budgets and the seed-load rule), and android.md "The WorkManager worker"
+  takes §3's `revokt-android-work` row, each verbatim but one duplicate sentence. The core goes from 39,973 to 34,188
+  words (`wc -w`), and the normative-clause list of the core and its companions is unchanged by the moves. Declined:
+  moving §3's verifier contract as well (the next candidate when headroom is needed). Neither reference keeps a word
+  budget: upki's spec is the C2SP format, and Firefox documents its code in place.
