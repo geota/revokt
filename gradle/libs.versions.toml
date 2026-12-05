@@ -54,6 +54,11 @@ robolectric-android-all = "16-robolectric-13921718-2-i7"
 # Oracle 2 of spec §9.2 (test only): the current and the previous minor, both named in gradle/oracle-matrix.properties.
 conscrypt = "2.8.0"
 conscrypt-previous = "2.7.0"
+# The per-handshake benchmarks (#146, spec §2 goal 5, §9): revokt-engine's jvmBenchmark compilation only, never
+# published (verifyDependencyScopes asserts it). kotlinx-benchmark 0.5.0 (2026-09-01), the newest stable; JMH 1.37,
+# its default, is GPL-2.0 with the Classpath Exception, admitted for that source set only (security.yml).
+kotlinx-benchmark = "0.5.0"
+jmh = "1.37"
 
 [libraries]
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
@@ -94,6 +99,7 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "android
 robolectric-android-all = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectric-android-all" }
 conscrypt-openjdk-uber = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }
 conscrypt-openjdk-uber-previous = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt-previous" }
+kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinx-benchmark" }
 
 # Plugin artifacts consumed by build-logic (convention plugins) and the detekt rule set.
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
@@ -105,6 +111,7 @@ ktlint-gradle-plugin = { module = "org.jlleitschuh.gradle:ktlint-gradle", versio
 bcv-gradle-plugin = { module = "org.jetbrains.kotlinx:binary-compatibility-validator", version.ref = "bcv" }
 kover-gradle-plugin = { module = "org.jetbrains.kotlinx:kover-gradle-plugin", version.ref = "kover" }
 animalsniffer-gradle-plugin = { module = "ru.vyarus:gradle-animalsniffer-plugin", version.ref = "animalsniffer" }
+kotlinx-benchmark-gradle-plugin = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-plugin", version.ref = "kotlinx-benchmark" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

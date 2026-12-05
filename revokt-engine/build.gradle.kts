@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import kotlinx.benchmark.gradle.JvmBenchmarkTarget
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import java.util.Properties
 
 plugins {
     id("revokt.kmp-library")
+    // The per-handshake benchmarks (#146): the jvmBenchmark compilation below, never published.
+    id("org.jetbrains.kotlinx.benchmark")
 }
 
 kotlin {
@@ -379,4 +382,86 @@ class DeviceReplayOutput(
 configurations.consumable("deviceReplayBundle") {
     description = "The instrumented tier's replay bundle, for revokt-android's test APK (#386)."
     outgoing.artifact(deviceReplayDir) { builtBy(deviceReplayBundle) }
+}
+
+// The per-handshake benchmarks (#146; spec §2 goal 5, test-plan.md "benchmarks"; docs/dev/benchmarks.md): JMH through
+// kotlinx-benchmark, over a compilation of their own (src/jvmBenchmark) that sees main's internals and is never
+// published: no publication holds it, and verifyDependencyScopes fails a published variant that declares JMH or
+// kotlinx-benchmark. Their inputs are the committed honest chains and the corpus's compat generation, copied in as
+// resources. `check` compiles them; `./gradlew :revokt-engine:benchmarkBaseline` runs them.
+val benchmarkInputs =
+    tasks.register<Sync>("benchmarkInputs") {
+        description = "The benchmarks' committed inputs: the honest chains and the compat generation (#146)."
+        from("src/jvmTest/resources/dev/revokt/engine/parse/certs") {
+            include("github.com-*.der", "letsencrypt.org-*.der", "www.google.com-*.der", "www.mozilla.org-*.der")
+            into("dev/revokt/bench/chains")
+        }
+        from(rootProject.file("corpus/clubcard")) {
+            include("compat-full/*.filter", "compat-delta/*.filter.delta")
+            eachFile { path = "dev/revokt/bench/compat/$name" }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("benchmarkInputs"))
+    }
+
+kotlin {
+    jvm {
+        val main = compilations.getByName("main")
+        compilations.create("benchmark") {
+            associateWith(main)
+            defaultSourceSet {
+                dependencies { implementation(libs.kotlinx.benchmark.runtime) }
+                resources.srcDir(benchmarkInputs)
+            }
+        }
+    }
+}
+
+// kotlinx-benchmark's source generator for Kotlin/Native and JS benchmarks (KSP and KotlinPoet), which JMH's JVM
+// benchmarks never run: emptied, so it adds nothing to resolve, lock or verify.
+configurations.named("benchmarkGenerator") { withDependencies { clear() } }
+
+benchmark {
+    targets {
+        register("jvmBenchmark") { (this as JvmBenchmarkTarget).jmhVersion = libs.versions.jmh.get() }
+    }
+    // `./gradlew :revokt-engine:benchmark`, JMH's report alone. The mode and unit are each class's (sampled time, which
+    // kotlinx-benchmark's configuration cannot set); benchmarkBaseline below is the one command.
+    configurations {
+        named("main") {
+            warmups = 5
+            iterations = 5
+            iterationTime = 1
+            iterationTimeUnit = "s"
+            reportFormat = "json"
+        }
+    }
+}
+
+// The one command (docs/dev/benchmarks.md): counts the verifications per honest handshake, runs every benchmark under
+// JMH and writes build/reports/benchmarks/baseline.json, perf/baseline.json's schema. `-Prevokt.bench.args="--warmups 1
+// --iterations 1"` passes arguments through (Baseline.kt). Never part of `check`, which only builds the benchmarks.
+val benchmarkBaseline =
+    tasks.register<JavaExec>("benchmarkBaseline") {
+        description = "Runs the per-handshake benchmarks and writes build/reports/benchmarks/baseline.json (#146)."
+        group = "benchmark"
+        mainClass.set("dev.revokt.bench.BaselineKt")
+        javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+        val out = layout.buildDirectory.file("reports/benchmarks/baseline.json")
+        outputs.file(out)
+        outputs.upToDateWhen { false }
+        args("--out", out.get().asFile.absolutePath, "--version", projectVersion)
+        providers
+            .gradleProperty("revokt.bench.args")
+            .orNull
+            ?.let { args(it.trim().split(Regex("\\s+"))) }
+    }
+
+// kotlinx-benchmark registers its tasks in an afterEvaluate of its own, which runs before this one.
+afterEvaluate {
+    val benchmarkJar = tasks.named<AbstractArchiveTask>("jvmBenchmarkBenchmarkJar")
+    benchmarkBaseline.configure {
+        classpath(benchmarkJar.flatMap { it.archiveFile }, configurations.named("jvmBenchmarkRuntimeClasspath"))
+    }
+    tasks.named("check") { dependsOn(benchmarkJar) }
 }

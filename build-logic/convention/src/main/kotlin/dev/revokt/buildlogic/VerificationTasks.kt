@@ -122,7 +122,8 @@ abstract class VerifySeedJarTask : DefaultTask() {
 /**
  * Spec §3 "Dependency scopes": Okio and revokt-clubcard are `implementation` (never in an api variant); kotlinx-coroutines
  * is `api` in revokt-engine; revokt-engine is `api` in revokt-jsse; OkHttp, Ktor and bcprov appear only in their own binding; nothing under native/ or the upki
- * engine is reachable from a published module.
+ * engine is reachable from a published module; JMH and kotlinx-benchmark stay in the unpublished benchmark source set
+ * (#146).
  */
 abstract class VerifyDependencyScopesTask : DefaultTask() {
     @get:Input
@@ -165,6 +166,11 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
         }
         val forbidden = all.filter { it.startsWith("dev.revokt:revokt-engine-upki") || it.startsWith("dev.revokt:revokt-oracle") }
         if (forbidden.isNotEmpty()) fail("verifyDependencyScopes: $name reaches a CI-only oracle or engine $forbidden; oracles are tools, never shipped (CONTRIBUTING §3).")
+        // JMH is GPL-2.0 with the Classpath Exception, admitted by security.yml for the benchmark source set only (#146).
+        val benchmarkOnly = all.filter { it.startsWith("org.openjdk.jmh:") || it.startsWith("org.jetbrains.kotlinx:kotlinx-benchmark") }
+        if (benchmarkOnly.isNotEmpty()) {
+            fail("verifyDependencyScopes: $name's published variants declare $benchmarkOnly; JMH and kotlinx-benchmark belong only in the unpublished benchmark source set (#146).")
+        }
     }
 }
 
