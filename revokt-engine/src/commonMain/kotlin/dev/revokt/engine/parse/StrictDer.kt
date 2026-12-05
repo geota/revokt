@@ -18,6 +18,8 @@ internal object StrictDer {
     private const val BIT_STRING = 0x03
     private const val OCTET_STRING = 0x04
     private const val SEQUENCE = 0x30
+    private const val VERSION = 0xa0
+    private const val CERTIFICATE_ELEMENTS = 3
     private const val SET = 0x31
     private const val CONSTRUCTED = 0x20
     private const val CLASS_MASK = 0xc0
@@ -52,8 +54,8 @@ internal object StrictDer {
 
     /**
      * The first failing clause of bytes the parser rejects: an encoding clause (HEADER, BOOLEAN, INTEGER, BIT_STRING), or
-     * SHAPE for bytes after the top-level element, which webpki (`TrailingData`) and mozilla::pkix (`der::End`) reject
-     * too. Null when their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when
+     * SHAPE for bytes after the top-level element, a fourth element in `Certificate` or an element after the version
+     * INTEGER in `[0]`, which webpki (`TrailingData`) and mozilla::pkix (`der::End`) reject too. Null when their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when
      * there are no bytes at all (a platform certificate whose `getEncoded()` gave none), which hold no encoding to judge.
      */
     fun encodingViolation(der: ByteArray): DerClause? {
@@ -67,7 +69,7 @@ internal object StrictDer {
      * Walks [der] as one top-level TLV, adding each failing encoding clause to [failed]: a header that is not
      * single-octet, definite and minimal; universal tag 0 (end-of-contents, BER's only); a constructed universal type other
      * than SEQUENCE and SET; a BOOLEAN, INTEGER
-     * or BIT STRING whose content is not DER; bytes after the element (SHAPE). [walked] holds the input offsets of the
+     * or BIT STRING whose content is not DER; bytes after the element, or a `Certificate` [overfull] (SHAPE). [walked] holds the input offsets of the
      * OCTET STRING contents also descended into.
      */
     private fun encoding(
@@ -81,11 +83,34 @@ internal object StrictDer {
             val certificate = top.readAny(HeaderSite.CERTIFICATE)
             if (top.hasMore()) failed += DerClause.SHAPE
             visit(der, certificate, failed)
-            if (certificate.tag and CONSTRUCTED != 0) walk(der, top.child(certificate), walked, failed)
+            if (certificate.tag and CONSTRUCTED != 0) {
+                if (certificate.tag == SEQUENCE && overfull(top.child(certificate))) failed += DerClause.SHAPE
+                walk(der, top.child(certificate), walked, failed)
+            }
         } catch (_: DerException) {
             failed += DerClause.HEADER
         }
         if (ctx.nonMinimal.isNotEmpty()) failed += DerClause.HEADER
+    }
+
+    /**
+     * Whether `Certificate`'s content [r] holds more than its three elements, or its first element (the TBS) opens with a
+     * `[0]` holding more than the version INTEGER: elements X.509's DER grammar has no place for, which webpki
+     * (`read_all`, `TrailingData`) and mozilla::pkix (`der::End`) reject, and the JDK reads past.
+     */
+    private fun overfull(r: DerReader): Boolean {
+        var count = 0
+        var tbs: Tlv? = null
+        while (r.hasMore()) {
+            val t = r.readAny(HeaderSite.CERTIFICATE)
+            if (count++ == 0) tbs = t
+        }
+        if (count > CERTIFICATE_ELEMENTS) return true
+        val first = tbs?.takeIf { it.tag == SEQUENCE }?.let { r.child(it) } ?: return false
+        if (first.peekTag() != VERSION) return false
+        val version = first.child(first.readAny(HeaderSite.VERSION))
+        if (version.hasMore()) version.readAny(HeaderSite.VERSION_INTEGER)
+        return version.hasMore()
     }
 
     /** Visits every TLV under [root], depth first with an explicit stack (no recursion, spec §9.2 D5). */

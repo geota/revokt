@@ -20,7 +20,10 @@ internal enum class DerClause {
     /** A BIT STRING's unused-bits octet is over 7, or not 0 when it is alone, or its padding bits are not zero; or the signature's or the key's BIT STRING has unused bits. */
     BIT_STRING,
 
-    /** An element X.509's DER grammar has no place for: bytes the parse ignored, a constructed unique id, or bytes after `Certificate`. */
+    /**
+     * An element X.509's DER grammar has no place for: bytes the parse ignored, a constructed unique id, a fourth element
+     * in `Certificate`, an element after the version INTEGER in `[0]`, or bytes after `Certificate`.
+     */
     SHAPE,
 
     /** A validity time is not `YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ` with a valid date and time from 1970. */

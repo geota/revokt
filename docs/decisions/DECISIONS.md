@@ -1401,9 +1401,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     141-146), and webpki parses anchors with the same reader (`trust_anchor.rs` 39, `cert.rs` 54-55). No platform
     anchor in the corpus fails.
   - An input the parser rejects is `NOT_DER` when its TLVs fail an encoding clause (`HEADER`, `BOOLEAN`, `INTEGER`,
-    `BIT_STRING`) or bytes follow its top-level element (`SHAPE`: webpki `TrailingData`, mozilla::pkix `der::End`; the
-    JDK's `CertificateFactory` accepts a certificate followed by bytes, so the byte API would otherwise allow it,
-    review r476); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
+    `BIT_STRING`) or fails `SHAPE`'s structural forms: bytes after its top-level element, a fourth element in
+    `Certificate`, or an element after the version INTEGER in `[0]` (webpki `read_all`/`TrailingData`, mozilla::pkix
+    `der::End`; the JDK's `CertificateFactory` accepts a certificate followed by bytes and reads past the `[0]` one,
+    so the byte API and revokt-jsse would otherwise allow them, review r476); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
   - Every INTEGER walked is minimal: Firefox checks the serial, webpki does not (`cert.rs` 292-306); the producer
     rejects it too.
   - Times from 1970: both references reject an earlier year as a DER time error, though the floor is not a DER rule.

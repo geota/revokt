@@ -191,6 +191,14 @@ class StrictDerTest {
             // mozilla::pkix der::End), so the leaf is NOT_DER, never PARSE_FAILED.
             Triple("a NULL after Certificate", TestCert(outerTrailing = tlv(0x05)).der, DerClause.SHAPE),
             Triple("one byte after Certificate", TestCert().der + bytes(0x00), DerClause.SHAPE),
+            // Elements Certificate and [0] have no place for, which the parser rejects and the JDK reads past: webpki
+            // (read_all, TrailingData) and mozilla::pkix (der::End) reject them.
+            Triple("a fourth element in Certificate", TestCert(certificateTrailing = tlv(0x05)).der, DerClause.SHAPE),
+            Triple(
+                "an element after the version INTEGER in [0]",
+                TestCert(version = tlv(0xa0, tlv(0x02, bytes(2)), tlv(0x05))).der,
+                DerClause.SHAPE,
+            ),
             // Times: YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ, a valid date, from 1970 (webpki time.rs, pkixder.cpp TimeChoice).
             Triple(
                 "a UTCTime without seconds",

@@ -1025,7 +1025,8 @@ suffices" and SCTs never enter the key).
 - **Inside `[3]`,** the bytes after the `Extensions` SEQUENCE are ignored unparsed.
 - **Inside an `Extension`,** the bytes after `extnValue` are ignored unparsed.
 
-- **Inside `[0]` the parse stays strict:** nothing may follow the version INTEGER, and anything there is `STRUCTURE`. The JDK accepts it, but ct-go's explicit-tag walk does not bound `[0]` by its length (`parseField` advances by the inner element only), so ct-go reads the elements after the INTEGER as the next TBS fields. It rejects most such inputs. One it accepts carries an SPKI and other fields the JDK does not read, which matter when the certificate is an issuer, while the keyed serial comes from the length-bounded stdlib re-parse (Appendix A) and is the JDK's. Whether the producer keys the same bytes therefore depends on crafted content, and the case is excluded by rule: such input is D1-dom (D1 below), never queried. Confirmed by running the producer (Appendix A).
+- **Inside `[0]` the parse stays strict:** nothing may follow the version INTEGER, and anything there is `STRUCTURE`
+  for the parser and `NOT_DER` for the leaf (strict DER's `SHAPE`, below). The JDK accepts it, but ct-go's explicit-tag walk does not bound `[0]` by its length (`parseField` advances by the inner element only), so ct-go reads the elements after the INTEGER as the next TBS fields. It rejects most such inputs. One it accepts carries an SPKI and other fields the JDK does not read, which matter when the certificate is an issuer, while the keyed serial comes from the length-bounded stdlib re-parse (Appendix A) and is the JDK's. Whether the producer keys the same bytes therefore depends on crafted content, and the case is excluded by rule: such input is D1-dom (D1 below), never queried. Confirmed by running the producer (Appendix A).
 
 Ignored bytes contribute no field. Their offsets are recorded, and any ignored element makes the leaf unkeyable (K2). For example, `subjectUniqueID` before `issuerUniqueID` ends the read at the second, so the `extensions` after it are not read, as the JDK reads it. A constructed `[1]` then `[3]` yields the JDK's extensions where ct-go's struct walk yields none (outside the profile under K2, and a D8-gap entry where oracle 4 keys it); revokt takes the JDK's view, which only adds extensions and SCTs.
 
@@ -1202,7 +1203,8 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
 - `BIT_STRING`: an unused-bits octet of at most 7, `00` when it is alone, with zero padding bits; and the
   `signatureValue`'s and the key's BIT STRING with no unused bits (webpki `bit_string_with_no_unused_bits`,
   mozilla::pkix `BitStringWithNoUnusedBits`).
-- `SHAPE`: no element the parse ignored, no constructed `issuerUniqueID` or `subjectUniqueID`, and no bytes after
+- `SHAPE`: no element the parse ignored, no constructed `issuerUniqueID` or `subjectUniqueID`, no fourth element in
+  `Certificate`, nothing after the version INTEGER in `[0]`, and no bytes after
   `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`).
 - `TIME`: both times `YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ` with a valid date and time and a year of 1970 or later, as
   webpki (`time.rs`) and mozilla::pkix (`TimeChoice`) read them, both of which reject an earlier year.
@@ -1213,7 +1215,8 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   `CheckSubjectPublicKeyInfo`; aws-lc and ring at webpki's signature verification).
 
 An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) and
-for bytes after its top-level element (`SHAPE`) only: failing one, it is not strict DER (so a certificate followed by
+for `SHAPE`'s three structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
+after the version INTEGER in `[0]`) only: failing one, it is not strict DER (so a certificate followed by
 bytes is `NOT_DER`, `StrictDerTest`, `EvaluatorTest`); otherwise, as with no bytes at all, it stays
 `ParseFailed(STRUCTURE)`. Every certificate is held to the rule, the leaf, every issuer candidate and the anchors
 alike, as both references hold them; an issuer the parser rejects is dropped before either walk, as before, so one
@@ -1277,9 +1280,9 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
   a security advisory class once the input is CA/B-lint clean.
 - **D1-dom (recorded)**: platform-accepted inputs on whose `canon(encoded)` oracle 4 rejects, or accepts with key bytes other than the
   reference view's, and any input with content after the INTEGER inside `[0]`, excluded by rule (the `[0]`
-  flattening above). That case is excluded conservatively, not because its key is outside the universe. It costs
-  `PARSE_FAILED` for such a leaf and a dropped candidate for such an intermediate, both allowing in `DEFAULT`; such
-  certificates are not CA/B-conformant. Also by rule, a JDK-accepted input for which no platform canon can be built
+  flattening above). That case is excluded conservatively, not because its key is outside the universe. Such a leaf
+  is `NOT_DER` (strict DER's `SHAPE`) and such an intermediate a dropped candidate; such certificates are not
+  CA/B-conformant. Also by rule, a JDK-accepted input for which no platform canon can be built
   (the read fallback above) is D1-dom: the producer's parse needs at least the forms the locator reads up to the
   signature AlgorithmIdentifier, so it cannot key a TBS in which the locator finds none; and bytes read that are not
   strict DER and have no canon. A getter that throws there is
