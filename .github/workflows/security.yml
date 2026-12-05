@@ -77,6 +77,7 @@ jobs:
           WAIVER_UNTIL: "2027-04-30"
         run: |
           echo "Licence check waived for pkg:golang/golang.org/x/net and pkg:golang/golang.org/x/text until ${WAIVER_UNTIL} (#33)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Licence check waived for pkg:maven/org.openjdk.jmh/jmh-core, jmh-generator-asm, jmh-generator-bytecode and jmh-generator-reflection, with no expiry (#146)." >> "$GITHUB_STEP_SUMMARY"
           if [ "$(date -u +%F)" \> "${WAIVER_UNTIL}" ]; then
             echo "::error::the licence waiver of #33 expired on ${WAIVER_UNTIL}: renew it with a reason or remove it"
             exit 1
@@ -90,5 +91,10 @@ jobs:
           # standard Go PATENTS grant. Only their licence check is waived, repo-wide and for any version; the
           # vulnerability check still applies. It expires on the previous step's WAIVER_UNTIL; remove it with the
           # oracles.
-          allow-dependencies-licenses: pkg:golang/golang.org/x/net, pkg:golang/golang.org/x/text
+          # Licence waiver (maintainer, 2026-11-05, #146): JMH is GPL-2.0 with the Classpath Exception, which
+          # allow-licenses must not list (that would admit the licence for every dependency). These JMH packages reach
+          # only revokt-engine's jvmBenchmark compilation, which is never published (verifyDependencyScopes fails a
+          # published variant, POM or module file that names JMH). Only their licence check is waived; the
+          # vulnerability check still applies. It has no expiry: the benchmarks stay (maintainer, 2026-12-05).
+          allow-dependencies-licenses: pkg:golang/golang.org/x/net, pkg:golang/golang.org/x/text, pkg:maven/org.openjdk.jmh/jmh-core, pkg:maven/org.openjdk.jmh/jmh-generator-asm, pkg:maven/org.openjdk.jmh/jmh-generator-bytecode, pkg:maven/org.openjdk.jmh/jmh-generator-reflection
           comment-summary-in-pr: on-failure

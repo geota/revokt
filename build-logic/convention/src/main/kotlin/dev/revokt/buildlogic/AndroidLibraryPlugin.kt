@@ -134,6 +134,8 @@ class AndroidLibraryPlugin : Plugin<Project> {
             projectName.set(project.name)
             apiDependencies.set(project.provider { declaredDependencies(project, "api") })
             runtimeDependencies.set(project.provider { declaredDependencies(project, "implementation", "runtimeOnly") })
+            constraints.set(project.provider { declaredConstraints(project, "api", "implementation", "runtimeOnly") })
+            publicationFilesOf(project, this)
         }
         tasks.named("check") { dependsOn(verifyPomLicenses, verifyDependencyScopes) }
     }
