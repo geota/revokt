@@ -18,8 +18,11 @@ import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.TestSeed
 import org.junit.jupiter.api.Timeout
 import java.io.BufferedReader
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStreamReader
+import java.io.PrintStream
 import java.lang.reflect.Modifier
 import java.net.InetAddress
 import java.net.Socket
@@ -115,14 +118,27 @@ class JdkHttpFetcherLockoutTest {
         // nothing has read it yet: a child JVM, which also keeps the replaced default out of this one.
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val probe =
-            ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), SetDefaultProbe::class.java.name)
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
+            // The child's stdout set to Windows' Cp1252 everywhere (JDK 19+ read it), so every platform checks the
+            // UTF-8 exchange below.
+            ProcessBuilder(
+                java,
+                "-Dstdout.encoding=Cp1252",
+                "-cp",
+                System.getProperty("java.class.path"),
+                SetDefaultProbe::class.java.name,
+            ).redirectError(ProcessBuilder.Redirect.INHERIT)
                 .start()
         try {
-            val lines = BufferedReader(InputStreamReader(probe.inputStream)).readLines()
+            // UTF-8 both ways: the refusals carry a '§', and a child's stdout defaults to the platform's encoding
+            // (Cp1252 on Windows).
+            val lines = BufferedReader(InputStreamReader(probe.inputStream, Charsets.UTF_8)).readLines()
             assertTrue(probe.waitFor(30, TimeUnit.SECONDS), "the probe exited")
             assertEquals(0, probe.exitValue(), "$lines")
-            assertEquals(listOf("default: $BUILD_REFUSAL", "fetcher: $BUILD_REFUSAL", "fetch: $FETCH_REFUSAL"), lines)
+            assertEquals(
+                listOf("default: $BUILD_REFUSAL", "fetcher: $BUILD_REFUSAL", "fetch: $FETCH_REFUSAL"),
+                lines,
+                "$lines",
+            )
         } finally {
             // A probe that hangs past the @Timeout is not left running.
             probe.destroyForcibly()
@@ -269,6 +285,8 @@ class JdkHttpFetcherLockoutTest {
 object SetDefaultProbe {
     @JvmStatic
     fun main(args: Array<String>) {
+        // The parent reads UTF-8, whatever this platform's stdout encoding is.
+        val out = PrintStream(FileOutputStream(FileDescriptor.out), true, "UTF-8")
         // A fetcher that never reads the default factory, so the instance's build() leaves it unread.
         val revokt =
             Revokt
@@ -280,9 +298,9 @@ object SetDefaultProbe {
         try {
             SSLContext.setDefault(revokt.sslContext())
             val default = assertFailsWith<IllegalArgumentException> { Revokt.builder().seed(SeedSource.none()).build() }
-            println("default: ${default.message}")
+            out.println("default: ${default.message}")
             val fetcher = JdkHttpFetcher()
-            println("fetcher: ${assertFailsWith<IllegalArgumentException> { fetcher.requireBuildable() }.message}")
+            out.println("fetcher: ${assertFailsWith<IllegalArgumentException> { fetcher.requireBuildable() }.message}")
             val request =
                 FetchRequest
                     .Builder()
@@ -291,7 +309,7 @@ object SetDefaultProbe {
                     .timeoutMillis(10_000)
                     .build()
             val fetch = assertFailsWith<IOException> { fetcher.fetch(request) }
-            println("fetch: ${fetch.message}")
+            out.println("fetch: ${fetch.message}")
         } finally {
             SSLContext.setDefault(previous)
             revokt.close()
