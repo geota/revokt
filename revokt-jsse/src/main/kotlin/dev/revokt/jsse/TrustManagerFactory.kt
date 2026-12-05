@@ -40,16 +40,24 @@ internal class TrustManagerFactory(
      */
     @Volatile
     var defaultTrustManager: RevoktTrustManager? = null
-        private set
+        private set(value) {
+            checkGuard("TrustManagerFactory.defaultTrustManager written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /** The thread building a trust manager's anchor snapshot under [Revokt.lock], so a delegate calling back throws. */
     private var factoryThread: Thread? = null
+        set(value) {
+            checkGuard("TrustManagerFactory.factoryThread written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /**
      * `trustManager(delegate)` under [Revokt.lock] (spec trust-managers.md): the queues drained and cleared entries purged, then
      * the `===` instance, else a new one, checked, capped, given its snapshot in `STARTED` and only then registered.
      */
     fun trustManagerLocked(delegate: X509TrustManager): RevoktTrustManager {
+        checkGuard("TrustManagerFactory.trustManagerLocked") { lock.isHeldByCurrentThread }
         purgeLocked()
         registry.find(delegate)?.let { return it }
         check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
@@ -77,6 +85,7 @@ internal class TrustManagerFactory(
 
     /** Both factory queues drained (spec trust-managers.md: on every factory call), under [Revokt.lock]. */
     fun purgeLocked() {
+        checkGuard("TrustManagerFactory.purgeLocked") { lock.isHeldByCurrentThread }
         registry.purge()
         contexts.purge()
     }
@@ -117,6 +126,7 @@ internal class TrustManagerFactory(
         snapshots: MutableMap<RevoktTrustManager, IndexedSnapshot>,
         defaultIndex: IndexedSnapshot?,
     ) {
+        checkGuard("TrustManagerFactory.snapshotsLocked") { lock.isHeldByCurrentThread }
         for (manager in registry.live()) {
             if (manager in snapshots) continue
             val reused = if (manager === defaultTrustManager) defaultIndex else null

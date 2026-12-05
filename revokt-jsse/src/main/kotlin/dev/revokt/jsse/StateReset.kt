@@ -34,6 +34,10 @@ internal class StateReset(
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
     private var currentReset: CompletableFuture<Void>? = null
+        set(value) {
+            checkGuard("StateReset.currentReset written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /**
      * The reset a `resetState()` call gets (spec §4): in `STARTED`, the reset queued or running, or else a new one queued
@@ -126,7 +130,10 @@ internal class StateReset(
 
     /** [Revokt.close]'s pending reset, under [Revokt.lock]: the reset queued or running, detached. */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    fun takeLocked(): CompletableFuture<Void>? = currentReset.also { currentReset = null }
+    fun takeLocked(): CompletableFuture<Void>? {
+        checkGuard("StateReset.takeLocked") { lock.isHeldByCurrentThread }
+        return currentReset.also { currentReset = null }
+    }
 
     private fun nowMillis(): Long = owner.nowMillis()
 

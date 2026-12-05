@@ -100,6 +100,7 @@ class JvmLibraryPlugin : Plugin<Project> {
             useJUnitPlatform()
             configureTestJdk(project, this)
             configureTestLogging(project, this)
+            configureLockChecks(project, this)
         }
     }
 }

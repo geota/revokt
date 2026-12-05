@@ -213,6 +213,8 @@ tests; **live checks** are informational.
   `FeedHostRevokedTest`); [0.3] an
   OkHttp base client whose trust manager is revokt's (wired with `.revokt(...)`) → `build()` throws
   `IllegalArgumentException` (`OkHttpFetcherBuildTest`; the message names the rule and never a URL, `RevoktBuilderTest`);
+  [0.3] a JDK fetcher over a socket factory revokt's `sslContext()` made → `build()` throws `IllegalArgumentException`,
+  and once the default is replaced after `build()` a sync → `FAILED` with `CHANGESET_FETCH` (`JdkHttpFetcherLockoutTest`);
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size

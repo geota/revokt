@@ -24,7 +24,8 @@ import javax.net.ssl.SSLSocketFactory
  *
  * - **TLS:** every handshake uses `HttpsURLConnection.getDefaultSSLSocketFactory()`, read at each fetch, and so the
  *   platform's trust manager; revokt adds no trust policy. A socket that is not an `SSLSocket`, or that comes with an
- *   endpoint identification algorithm already set, fails the fetch, as on the JDK.
+ *   endpoint identification algorithm already set, fails the fetch, as on the JDK, and so does a factory a revokt
+ *   instance's `sslContext()` made (§10 "No self-lockout"), before any request.
  * - **Host:** a per-connection verifier, OkHttp's `OkHostnameVerifier` ported, which Android's `HttpsURLConnection` asks
  *   on every new connection, resumed ones included; a consumer's `HttpsURLConnection.setDefaultHostnameVerifier` never
  *   applies. Subject alternative names only.
