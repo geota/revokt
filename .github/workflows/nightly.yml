@@ -3,10 +3,10 @@
 #
 # Nightly (CONTRIBUTING §6): the native oracle job, the EA replay, fuzzing, the Android matrix and the minified-build
 # tests. Each job is added with its milestone; today the native build skeleton, the EA replay, the signing-key expiry
-# check, the two release watches and the Android emulator matrix run. Never a PR gate; the `run/android` label runs the Android matrix alone
-# on a PR. The nightly goes red only when something breaks: a newer upstream release is news, not a failure, so the
-# release watches open, update or close one issue each and stay green (#211). The purity compile runs in ci-extras on
-# every PR and push, so it has no nightly job.
+# check, the two release watches and the Android emulator matrix, with the minified-build test on one of its images, run.
+# Never a PR gate; the `run/android` label runs the Android matrix alone on a PR. The nightly goes red only when
+# something breaks: a newer upstream release is news, not a failure, so the release watches open, update or close one
+# issue each and stay green (#211). The purity compile runs in ci-extras on every PR and push, so it has no nightly job.
 name: nightly
 
 on:
@@ -230,6 +230,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.list.outputs.images }}
+      minified: ${{ steps.list.outputs.minified }}
     steps:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
@@ -245,11 +246,21 @@ jobs:
             .github/scripts/android_images.sh
             gradle/oracle-matrix.properties
           sparse-checkout-cone-mode: false
-      - name: the image names
+      # MinifiedConsumerTest (#389, consumers/android-minified) runs on one image, the newest API's Play image: the
+      # job fails when a matrix roll drops it rather than skipping the test everywhere.
+      - name: the image names, and the minified-build test's image
         id: list
+        env:
+          MINIFIED: "36"
         run: |
+          set -euo pipefail
           images=$(bash .github/scripts/android_images.sh images)
+          if ! jq -e --arg i "$MINIFIED" 'index($i) != null' <<<"$images" > /dev/null; then
+            echo "::error::the minified-build test's image '$MINIFIED' is not in the matrix $images"
+            exit 1
+          fi
           echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "minified=$MINIFIED" >> "$GITHUB_OUTPUT"
 
   android:
     name: android (${{ matrix.image }})
@@ -264,6 +275,8 @@ jobs:
         image: ${{ fromJSON(needs.android-images.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
+      # The image MinifiedConsumerTest runs on (#389); every other image skips its APKs and its run.
+      MINIFIED_IMAGE: ${{ needs.android-images.outputs.minified }}
     steps:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
@@ -391,7 +404,11 @@ jobs:
           cache-cleanup: never   # as in ci.yml's check (#275)
       # While the emulator boots.
       - name: build the test APKs
-        run: ./gradlew -Prevokt.ci assembleAndroidTest --no-daemon
+        run: |
+          set -euo pipefail
+          skip=()
+          if [ "$IMAGE" != "$MINIFIED_IMAGE" ]; then skip=(-x :android-minified:assembleReleaseAndroidTest); fi
+          ./gradlew -Prevokt.ci assembleAndroidTest "${skip[@]}" --no-daemon
       - name: wait for the boot
         run: |
           set -euo pipefail
@@ -430,12 +447,43 @@ jobs:
             echo "- image: \`$fingerprint\`, ro.build.type \`$type\`"
             echo "- Conscrypt APEX: \`$apex\`"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: connectedCheck (the Android modules' instrumented tests)
+      # On MINIFIED_IMAGE also android-minified's MinifiedConsumerTest, against its R8-minified release build (#389).
+      - name: connectedCheck (the Android modules' instrumented tests, and on one image the minified-build test)
         run: |
           set -euo pipefail
           # A larger main log buffer, so the suite's revokt-device records (#385) are still there afterwards.
           "$ANDROID_HOME/platform-tools/adb" logcat -G 16M
-          ./gradlew -Prevokt.ci connectedCheck --no-daemon
+          skip=()
+          if [ "$IMAGE" != "$MINIFIED_IMAGE" ]; then skip=(-x :android-minified:connectedReleaseAndroidTest); fi
+          ./gradlew -Prevokt.ci connectedCheck "${skip[@]}" --no-daemon
+      # AGP 9.5.3 reports an instrumentation run whose process crashed before any test (a `testRunFailed` case, exit
+      # code 0) as a passing task (#389). Every module's results must hold tests and no crashed run, and on MINIFIED_IMAGE
+      # android-minified's results must be there.
+      - name: every instrumented run completed and ran tests
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          results=(**/build/outputs/androidTest-results/connected/**/TEST-*.xml)
+          if [ "${#results[@]}" -eq 0 ]; then echo "::error::no instrumented test results"; exit 1; fi
+          failed=0
+          echo "#### instrumented results ($IMAGE)" >> "$GITHUB_STEP_SUMMARY"
+          for f in "${results[@]}"; do
+            tests=$(sed -n 's/.*<testsuites tests="\([0-9]*\)".*/\1/p' "$f")
+            echo "- ${f%%/build/*}: ${tests:-0} tests" >> "$GITHUB_STEP_SUMMARY"
+            if grep -q 'name="testRunFailed"' "$f"; then
+              echo "::error::$f: the instrumentation run did not complete: $(grep -o '<failure>[^<]*' "$f" | head -n 1)"
+              failed=1
+            elif [ "${tests:-0}" -eq 0 ]; then
+              echo "::error::$f: no test ran"
+              failed=1
+            fi
+          done
+          minified=(consumers/android-minified/build/outputs/androidTest-results/connected/**/TEST-*.xml)
+          if [ "$IMAGE" = "$MINIFIED_IMAGE" ] && [ "${#minified[@]}" -eq 0 ]; then
+            echo "::error::MinifiedConsumerTest left no results on $IMAGE"
+            failed=1
+          fi
+          exit "$failed"
       - name: the device suite's records (the 5-arg probe, the PKIX builder, the trust-store change)
         if: success() || failure()
         run: |

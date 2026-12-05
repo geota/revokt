@@ -62,6 +62,10 @@ project(":revokt-seed").projectDir = file("data/seed")
 if (providers.gradleProperty("revokt.ci").isPresent) {
     include(":revokt-android")
     include(":revokt-android-work")
+    // MinifiedConsumerTest's app (#389): a minified release build over the shipped consumer R8 rules, which the nightly
+    // runs on one emulator image. Not published.
+    include(":android-minified")
+    project(":android-minified").projectDir = file("consumers/android-minified")
 }
 
 // CI-only: the upki-backed engine needs JDK 22 and the native shim (native/). Never part of `./gradlew check`.

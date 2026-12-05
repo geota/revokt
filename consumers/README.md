@@ -17,3 +17,13 @@ repository's Gradle 9, so it is an independent build with its own Gradle 8.x wra
 versions it signs here and `dev.revokt` resolves only from `mavenLocal()`. `consumerAndroid` runs its `check`:
 `checkAarMetadata`, a debug build that `verifyDex` checks holds a class of each artifact, a minified release build that
 R8 links, and lint with `NewApi` fatal. Its verification metadata is regenerated as `docs/dev/deps.md` describes.
+
+`android-minified` is `MinifiedConsumerTest`'s app (#389, test-plan.md): a release build that R8 minifies with the rules
+the Android artifacts ship, whose own `proguard-rules.pro` keeps `MinifiedProbe`, the instrumented test's entry point,
+and the classes androidx.test's runner takes from the app, nothing of revokt's. The test (`testBuildType = "release"`)
+hands the probe every revokt name as a string R8 never sees, runs one handshake through the app's instance, has
+WorkManager run `RevoktSyncWorker` by its name and starts an activity so the lifecycle observer calls the provider.
+Unlike the four builds above it is a module of the root build, included under `-Prevokt.ci` on project dependencies, so
+the nightly emulator job builds it with the Android modules on the repository's AGP and its verification metadata; it
+has AndroidX Lifecycle, which `android-consumer` leaves out to link the observer's `-dontwarn` case. Nothing is
+published. The nightly runs it on one emulator image.
