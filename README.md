@@ -28,10 +28,11 @@ it into a Web PKI client-policy library: OneCRL, Chrome CRLSets, Certificate Tra
 Certificates.
 
 > [!WARNING]
-> **revokt is not production ready.** Nothing is published to Maven Central, and the API below is a design sketch
-> that may change in any 0.x release; binary compatibility is promised from 1.0. Milestones 0.1, the engine's
-> foundations, and 0.2, the first working `Revokt` facade, are built; neither is released yet. 0.3 is in progress: the
-> durable store is in, and the OkHttp, Ktor and Android bindings come next. See the [roadmap](ROADMAP.md) for progress.
+> **revokt is not production ready.** Nothing is published to Maven Central, and the API below may change in any 0.x
+> release; binary compatibility is promised from 1.0. Milestones 0.1, the engine's foundations, and 0.2, the first
+> working `Revokt` facade, are built; neither is released yet. 0.3 is in progress: the durable store, the OkHttp, Ktor
+> and Android bindings and WorkManager sync are in, and the Baseline Profile and the benchmarks are not. See the
+> [roadmap](ROADMAP.md) for progress.
 
 ## Why
 
@@ -62,8 +63,9 @@ flowchart LR
 ```
 
 1. **The platform decides acceptance first, and revokt only adds rejections.** In the default policy revokt never
-   rejects because of its own failures, with two stated exceptions: a chain stuffed beyond any honest chain's size,
-   and missing data you configured revokt to have.
+   rejects because of its own failures, with three stated exceptions: a chain stuffed beyond any honest chain's size,
+   missing data you configured revokt to have, and a certificate that is not strict DER (`NOT_DER`), which webpki and
+   Firefox reject too; an operator can set that rule to allow.
 2. **Revocation data is local.** Mozilla publishes compact filters of the revocations by CRLite-enrolled CAs, in two
    channels:
    - `DEFAULT`, about 6 MB, holds every revocation reason;
@@ -81,63 +83,205 @@ flowchart LR
    An `OBSERVE` mode runs a policy without enforcing it, so you can measure what `STRICT` would reject before turning
    it on.
 
-## Planned usage
+## Quickstart
 
 > [!NOTE]
-> This is the API the [spec](docs/spec/revokt-spec.md) (§4) designs. On `main`, `revokt-jsse` has
-> `Revokt.Builder`, `build()`, `validate()`, `start()`, `close()` and the storage API (`JvmStorage.directory(…)`,
-> `Revokt.Builder.storage`). The bindings, Android and the rest of this sketch are 0.3.
+> Nothing is on Maven Central yet: these are the coordinates 0.3 will publish. The code below is compiled by the
+> consumer builds in [`consumers/`](consumers/README.md), and `.github/scripts/test_readme_snippets.py` fails when this
+> page and that code differ; in the Gradle blocks it checks each artifact name.
+
+An app needs a binding, the seed jar of its channel and one started `Revokt` per store:
+
+- **The channel.** `DEFAULT` holds every revocation reason (about 6 MB) and suits backends; `COMPAT` holds three
+  (about 1.6 MB) and suits Android apps.
+- **The seed jar.** `revokt-seed-<channel>` holds a Mozilla-signed filter, so the first start has data before the
+  first sync. Seeds are GitHub release assets, not on Maven Central: download the jar of your channel from the newest
+  [`seed-*` release](https://github.com/geota/revokt/releases), verify it as [`data/seed`](data/seed/README.md) shows,
+  and add it beside the binding. `SeedSource.bundled()`, the default seed, finds it on the class path. Without it,
+  `start()` throws under the default policy (`NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`), since every handshake would be
+  rejected until the first sync.
+- **The feed.** revokt opens no connection unasked: `remoteSettings(MozillaRemoteSettings.DEFAULT)` turns on Mozilla's
+  feed, from `firefox.settings.services.mozilla.com` and hosts under `cdn.mozilla.net`.
+
+### OkHttp on the JVM
 
 ```kotlin
-// Gradle: the binding plus a seed for the channel, so SeedSource.bundled() finds a filter on first launch.
-//   implementation("dev.revokt:revokt-okhttp:<version>")
-//   implementation("dev.revokt:revokt-android:<version>")     // AndroidStorage, AndroidPlatformTrust
-//   implementation("dev.revokt:revokt-seed-compat:<date>")
-
-// One instance per storage directory, started when the application starts.
-val revokt = Revokt {
-    channel = CrliteChannel.COMPAT                       // the smaller channel: three revocation reasons
-    storage = AndroidStorage.noBackup(context, "revokt")
-    sources {
-        remoteSettings(MozillaRemoteSettings.DEFAULT)    // Mozilla's signed feed
-        seed(SeedSource.bundled())                       // a bundled filter for the first launch
-    }
-    policy = RevoktPolicy.DEFAULT                        // or RevoktPolicy.STRICT
+dependencies {
+    implementation(platform("dev.revokt:revokt-bom:<version>"))
+    implementation("dev.revokt:revokt-okhttp")
+    implementation(files("libs/revokt-seed-default-<date>.jar"))   // from the newest seed-* release
 }
-revokt.start()
-
-// OkHttp: one line.
-val client = OkHttpClient.Builder()
-    .revokt(revokt)
-    .build()
 ```
 
-revokt can fetch its own data through your client too: `http = OkHttpFetcher(baseClient)`. That client's application
-and network interceptors see every revokt request, so attach no interceptor that adds credentials to it. On OkHttp 5 an
-application interceptor's per-call overrides (`Interceptor.Chain.withCache`, `withCookieJar`, `withSslSocketFactory`
-and the rest) apply to revokt's requests as well, and keeping them off is yours: revokt rechecks only the hostname, with
-OkHttp's default verifier, and never answers a 401 or 407. That includes a per-call `withSslSocketFactory` over a revokt
-trust manager, which would put revokt's own fetches behind revokt; `build()` refuses a base client wired with
-`.revokt(...)`, but cannot see a per-call override. Nor can it tell a socket factory or trust manager not made by the
-binding, whose context or delegate chain holds a `RevoktTrustManager` (a bare `sslContext(...)` factory, a consumer
-`SSLContext` over `revokt.trustManager`, or a wrapper around either), paired with a plain trust manager, from the
-platform's: keep revokt out of the fetcher's client.
+<!-- snippet: consumers/kotlin-consumer/src/main/kotlin/dev/revokt/consumer/quickstart/OkHttpQuickstart.kt#okhttp-jvm -->
+```kotlin
+import dev.revokt.CrliteChannel
+import dev.revokt.JvmStorage
+import dev.revokt.MozillaRemoteSettings
+import dev.revokt.SeedSource
+import dev.revokt.jsse.Revokt
+import dev.revokt.okhttp.revokt
+import dev.revokt.okhttp.revoktTrustManager
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.nio.file.Path
 
-Ktor gets one adapter per engine: OkHttp, CIO, Java and Android. A revoked certificate fails the handshake with a
-`RevoktCertificateException` carrying the `Verdict`: which rule fired, the path revokt verified and the findings
-behind it.
+fun main() {
+    // One instance per store directory, for the life of the process.
+    val revokt =
+        Revokt {
+            channel = CrliteChannel.DEFAULT // every revocation reason; COMPAT is the smaller channel
+            storage = JvmStorage.directory(Path.of("/var/lib/myapp/revokt-default"))
+            sources {
+                remoteSettings(MozillaRemoteSettings.DEFAULT) // Mozilla's signed feed
+                seed(SeedSource.bundled()) // the default: the seed jar, for the first start
+            }
+        }
+    revokt.start()
+
+    val client =
+        OkHttpClient
+            .Builder()
+            // ... your own settings first ...
+            .revokt(revokt) // last: a later sslSocketFactory(...) would replace revokt
+            .build()
+    checkNotNull(client.revoktTrustManager()) { "something replaced revokt's TLS" }
+
+    client.newCall(Request.Builder().url("https://example.com/").build()).execute().use { println(it.code) }
+
+    revokt.close() // at shutdown, after the clients are done
+}
+```
+
+A revoked certificate fails the handshake with a `RevoktCertificateException` carrying the `Verdict`: which rule fired,
+the path revokt verified and the findings behind it. From Java, build with `Revokt.builder()` and wire with
+`RevoktOkHttp.install(builder, revokt)`. [Storage](#storage) covers the directory.
+
+### Android
+
+```kotlin
+dependencies {
+    implementation(platform("dev.revokt:revokt-bom:<version>"))
+    implementation("dev.revokt:revokt-okhttp")
+    implementation("dev.revokt:revokt-android")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.0")   // for observeLifecycle
+    implementation(files("libs/revokt-seed-compat-<date>.jar"))     // from the newest seed-* release
+}
+```
+
+The app needs API 28 or later and AGP 8.10.0 or later. On Android revokt verifies after the platform's own trust
+manager, the network security config's: `AndroidPlatformTrust` is detected, so there is nothing to wire, and its
+`<domain-config>` and `<trust-anchors>` apply as they do without revokt. With `revokt-okhttp` on the class path,
+revokt's own fetches go through a fresh `OkHttpClient`. Register the class as `android:name` of the `<application>`.
+
+<!-- snippet: consumers/android-minified/src/main/kotlin/dev/revokt/consumer/quickstart/MyApp.kt#android -->
+```kotlin
+import android.app.Application
+import dev.revokt.CrliteChannel
+import dev.revokt.MozillaRemoteSettings
+import dev.revokt.SeedSource
+import dev.revokt.android.AndroidStorage
+import dev.revokt.android.RevoktAndroid
+import dev.revokt.jsse.Revokt
+import dev.revokt.okhttp.revokt
+import okhttp3.OkHttpClient
+
+class MyApp :
+    Application(),
+    Revokt.Provider {
+    private lateinit var revokt: Revokt
+    lateinit var client: OkHttpClient
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        // Building and wiring touch no disk, so both are fine on the main thread.
+        revokt =
+            Revokt {
+                channel = CrliteChannel.COMPAT // the smaller channel, the one Firefox for Android uses
+                storage = AndroidStorage.noBackup(this@MyApp, "revokt-compat")
+                sources {
+                    remoteSettings(MozillaRemoteSettings.DEFAULT) // Mozilla's signed feed
+                    seed(SeedSource.bundled()) // the default: the seed jar, for the first launch
+                }
+            }
+        client = OkHttpClient.Builder().revokt(revokt).build() // .revokt(...) last on the builder
+        // start() reads the disk, so it never runs here: at each foreground the observer starts the instance on its
+        // own thread, then syncs when one is due. It needs androidx.lifecycle:lifecycle-process.
+        RevoktAndroid.observeLifecycle(this)
+    }
+
+    // The app's one instance, for the observer and the WorkManager worker.
+    override fun revokt(): Revokt = revokt
+}
+```
+
+Until the observer has started the instance, a handshake gets the platform's verdict alone. Never close the instance on
+the main thread; an app normally keeps it for the life of the process.
+
+**WorkManager (optional).** Add `dev.revokt:revokt-android-work` for a sync every 6 hours while the device is
+connected, even when the app is not in the foreground:
+
+<!-- snippet: consumers/android-minified/src/main/kotlin/dev/revokt/consumer/quickstart/MyWorkApp.kt#android-work -->
+```kotlin
+// In onCreate, instead of RevoktAndroid.observeLifecycle(this): the same observer, and a sync every 6 h.
+RevoktWork.install(this, this)
+```
+
+WorkManager keeps the work, and the worker's class name, across app updates. A release that drops the worker, or the
+last release before you remove `revokt-android-work`, calls `uninstall` once:
+
+<!-- snippet: consumers/android-minified/src/main/kotlin/dev/revokt/consumer/quickstart/MyWorkApp.kt#android-work-uninstall -->
+```kotlin
+RevoktWork.uninstall(this) // cancels dev.revokt.sync.default and removes the observer
+```
+
+Once the library is gone, cancel the work by its name, which is fixed from 0.3; otherwise WorkManager tries to
+instantiate the missing class every period ([android.md](docs/spec/android.md), "The WorkManager worker"):
+
+<!-- snippet: consumers/android-minified/src/main/kotlin/dev/revokt/consumer/quickstart/MyWorkApp.kt#android-work-cancel -->
+```kotlin
+WorkManager.getInstance(this).cancelUniqueWork("dev.revokt.sync.default")
+```
+
+### Ktor
+
+`revokt-ktor-okhttp`, `revokt-ktor-java`, `revokt-ktor-cio` and `revokt-ktor-android` each add one `revokt(…)` to their
+engine's configuration, with no Ktor plugin; CIO is refused on Android ([ktor.md](docs/spec/ktor.md)).
+
+<!-- snippet: consumers/kotlin-consumer/src/main/kotlin/dev/revokt/consumer/quickstart/KtorQuickstart.kt#ktor -->
+```kotlin
+val client =
+    HttpClient(OkHttp) {
+        // ... your own engine { } blocks first ...
+        revokt(revokt) // last, as with OkHttp
+    }
+```
+
+### What to know before you ship
+
+- **Established connections stay open.** A rejection applies to new handshakes. Connections already in OkHttp's pool
+  are not torn down when new data revokes their certificate; they are used until they close
+  ([§8](docs/spec/revokt-spec.md#8-policy), "Established connections").
+- **HTTP/2 coalescing.** OkHttp reuses host A's HTTP/2 connection for host B when A's certificate covers B, so no
+  handshake runs for B: B inherits A's verdict, exemptions and `<domain-config>`. Per-host policy needs a separate
+  `OkHttpClient` or `ConnectionPool` per host ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").
+- **Your client as revokt's fetcher.** `http = OkHttpFetcher(baseClient)` sends revokt's requests through your client,
+  and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
+  OkHttp 5 an application interceptor's per-call overrides (`withCookieJar`, `withSslSocketFactory` and the rest) apply
+  to revokt's requests too; revokt rechecks only the hostname and never answers a 401 or 407. Keep revokt out of that
+  client: `build()` refuses one wired with `.revokt(...)`, but cannot see a per-call override or a socket factory you
+  built yourself over a revokt trust manager ([§4](docs/spec/revokt-spec.md#4-public-api-sketch-m1-surface), `http`).
+- **Call `.revokt(...)` last.** A later `sslSocketFactory(...)` on the same builder, from a debug proxy or pinning
+  module, replaces revokt silently. `client.revoktTrustManager()` answers null then, for a startup check, and
+  `client.withRevokt(revokt)` wires a client another module built
+  ([§4](docs/spec/revokt-spec.md#4-public-api-sketch-m1-surface)).
 
 ### Storage
 
-revokt keeps its filters in a store. On the JVM, give it a directory of its own:
-
-```kotlin
-val revokt = Revokt {
-    channel = CrliteChannel.COMPAT
-    storage = JvmStorage.directory(Path.of("/var/lib/myapp/revokt"))   // Java: .storage(JvmStorage.directory(path))
-    sources { remoteSettings(MozillaRemoteSettings.DEFAULT) }
-}
-```
+revokt keeps its filters in a store. On the JVM, give it a directory of its own, as the
+[quickstart](#okhttp-on-the-jvm) does with `JvmStorage.directory(path)` (Java: `.storage(JvmStorage.directory(path))`);
+on Android, `AndroidStorage.noBackup(context, name)` picks one in the app's no-backup directory.
 
 Without `storage`, the store is in memory: every restart downloads the filters again, and `validate()` warns once a
 fetching source is configured. `start()` creates the directory (rwx------); building the instance touches no file.
@@ -152,7 +296,8 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 - **Ownership.** On Linux and macOS the directory and every directory under it must belong to the process's user and
   be writable by no one else (`OwnershipCheck.STRICT`, the default), or the instance runs in memory.
   `OwnershipCheck.OWNER_OR_GROUP` also accepts a group-writable directory, the Kubernetes `fsGroup` case: every member
-  of that group is then inside the store's trust boundary, so use a group that holds nothing else.
+  of that group is then inside the store's trust boundary, so use a group that holds nothing else
+  ([store.md](docs/spec/store.md)).
 - **The directories above it.** revokt checks the directory and everything under it, not the path leading to it.
   Whoever can write a parent can swap the directory after revokt has resolved it, so every ancestor must be writable
   only by the owner (or root).
@@ -172,7 +317,8 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | `RevocationEngine` and the Kotlin engine, JSON and canonical JSON, the walker's test infrastructure | 0.1 |
 | ✅ | Path walker, Mozilla Remote Settings with content-signature verification, in-memory updater, seeds (not released yet) | 0.2 |
 | ✅ | Durable store: crash-safe, locked between processes, content-addressed | 0.3 |
-| ⏳ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `status()` | 0.3 |
+| ✅ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `status()` | 0.3 |
+| 🚧 | Baseline Profile, benchmarks, the cross-engine suite against upki | 0.3 |
 | ⏳ | Intermediate preloading, OneCRL, Chrome CRLSets | M2 (0.4 → 1.0) |
 | ⏳ | Certificate Transparency policy | M3 |
 | ⏳ | Per-anchor distrust | M4 |
@@ -205,7 +351,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 
 ## Progress
 
-0.1 and 0.2 are built, and 0.3's durable store is in; nothing is released yet. 0.1's parser's bar is a
+0.1 and 0.2 are built, and most of 0.3 is in; nothing is released yet. 0.1's parser's bar is a
 **differential oracle** (spec §9.2): every certificate is parsed by revokt and by independent implementations, and a
 disagreement that could change a revocation answer fails the build unless it is recorded with a written
 justification.
