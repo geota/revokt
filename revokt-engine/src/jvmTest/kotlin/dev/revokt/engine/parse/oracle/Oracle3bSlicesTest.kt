@@ -20,18 +20,20 @@ import kotlin.test.fail
  * wherever 3a accepts, outside 3a's recorded divergence classes (`3A_HEADER_LAX`, `3A_TBS_LAX`), which 3b decides.
  */
 class Oracle3bSlicesTest {
+    /** One input; its reply is decoded from the goldens on each access, not held for every row (#490). */
     private class Row(
         val name: String,
         val der: ByteArray,
-        val reply: String,
-    )
+        val sha: String,
+    ) {
+        val reply: String get() = checkNotNull(Oracle3b.reply(sha))
+    }
 
     private val rows: List<Row> by lazy {
         ProducerCorpus.inputs.map { input ->
-            val reply =
-                Oracle3b.reply(sha(input.der))
-                    ?: fail("${input.name}: no 3b golden; run native/revokt-oracle/record-goldens.sh")
-            Row(input.name, input.der, reply)
+            val sha = sha(input.der)
+            Oracle3b.reply(sha) ?: fail("${input.name}: no 3b golden; run native/revokt-oracle/record-goldens.sh")
+            Row(input.name, input.der, sha)
         }
     }
 
@@ -39,19 +41,21 @@ class Oracle3bSlicesTest {
 
     @Test
     fun `3b locates every input revokt parses, with revokt's fields`() {
-        val parsed =
-            rows.mapNotNull { row ->
-                (CertificateParser.parse(row.der) as? CertificateParse.Parsed)?.certificate?.let { row to it }
-            }
-        for ((row, c) in parsed) {
-            val b = Oracle3b.located(row.reply) ?: fail("${row.name}: revokt parses, 3b answers ${row.reply.take(160)}")
-            assertRevoktFields(row.name, c, b)
+        // One row at a time: every input's parse and 3b walk held at once took over 1 GB (#490).
+        val parsedNames = HashSet<String>()
+        val locatedNames = ArrayList<String>()
+        for (row in rows) {
+            val reply = row.reply
+            val b = Oracle3b.located(reply)
+            if (b != null) locatedNames += row.name
+            val c = (CertificateParser.parse(row.der) as? CertificateParse.Parsed)?.certificate ?: continue
+            assertRevoktFields(row.name, c, b ?: fail("${row.name}: revokt parses, 3b answers ${reply.take(160)}"))
+            parsedNames += row.name
         }
-        assertTrue(parsed.size > 1000, "only ${parsed.size} inputs compared")
+        assertTrue(parsedNames.size > 1000, "only ${parsedNames.size} inputs compared")
         // The other direction: 3b locates only what revokt parses, but for a Certificate header of five or more
         // length octets, which 3b's envelope reads (the reference view) and revokt and the JDK reject.
-        val parsedNames = parsed.map { it.first.name }.toSet()
-        val locatedOnly = rows.filter { Oracle3b.located(it.reply) != null && it.name !in parsedNames }.map { it.name }
+        val locatedOnly = locatedNames.filter { it !in parsedNames }
         assertEquals(LOCATED_NOT_PARSED, locatedOnly.toSet(), "inputs 3b locates and revokt rejects")
     }
 
@@ -83,20 +87,26 @@ class Oracle3bSlicesTest {
     @Test
     fun `3b's slices equal 3a's wherever 3a accepts, outside 3a's divergence classes`() {
         val goldens = Oracle3a.goldens()
-        val accepted =
-            rows.mapNotNull { row ->
-                goldens[sha(row.der)]?.let { Oracle3a.accepted(it) }?.let { row to it }
-            }
-        val located = accepted.mapNotNull { (row, a) -> Oracle3b.located(row.reply)?.let { Triple(row.name, a, it) } }
+        // One row at a time: both oracles' replies parsed for every input would hold about 1.5 GB at once (#490).
+        var located = 0
         val divergences = HashMap<String, MutableList<String>>()
-        for ((name, a, b) in located) compareSlices(name, a, b, divergences)
-        val walkFailed = accepted.filter { (row, _) -> Oracle3b.located(row.reply) == null }.map { it.first.name }
+        val walkFailed = ArrayList<String>()
+        for (row in rows) {
+            val a = goldens[row.sha]?.let { Oracle3a.accepted(it) } ?: continue
+            val b = Oracle3b.located(row.reply)
+            if (b == null) {
+                walkFailed += row.name
+            } else {
+                compareSlices(row.name, a, b, divergences)
+                located++
+            }
+        }
         assertEquals(WALK_FAILS_WHERE_3A_ACCEPTS, walkFailed.toSet(), "inputs 3a accepts and 3b's walk does not")
         // The divergence classes are the committed D3_DIVERGENCE records (spec §9.2 D3, RecordsTest); 3b decides two.
         val recorded = CorpusRecord.divergences().filterKeys { it in setOf("3A_HEADER_LAX", "3A_TBS_LAX") }
         assertEquals(setOf("3A_HEADER_LAX", "3A_TBS_LAX"), recorded.keys, "both 3b-decided classes are recorded")
         assertEquals(recorded, divergences.mapValues { it.value.toSet() }, "divergence classes")
-        assertTrue(located.size > 1000, "only ${located.size} inputs compared")
+        assertTrue(located > 1000, "only $located inputs compared")
     }
 
     private fun compareSlices(

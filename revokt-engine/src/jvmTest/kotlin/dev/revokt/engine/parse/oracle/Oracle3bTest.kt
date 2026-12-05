@@ -25,12 +25,15 @@ import kotlin.test.fail
  * re-encoding is checked against the platform and not only against code written to the same reading.
  */
 class Oracle3bTest {
+    /** One input; its reply and parts are decoded from the goldens on each access, not held for every row (#490). */
     private class Row(
         val name: String,
         val der: ByteArray,
-        val reply: String,
-        val parts: Oracle3b.Parts?,
-    )
+        val sha: String,
+    ) {
+        val reply: String get() = checkNotNull(Oracle3b.reply(sha))
+        val parts: Oracle3b.Parts? get() = Oracle3b.parts(reply)
+    }
 
     private val rows: List<Row> by lazy {
         ProducerCorpus.inputs.map { input ->
@@ -39,9 +42,8 @@ class Oracle3bTest {
                     .toByteString()
                     .sha256()
                     .hex()
-            val reply =
-                Oracle3b.reply(sha) ?: fail("${input.name}: no 3b golden; run native/revokt-oracle/record-goldens.sh")
-            Row(input.name, input.der, reply, Oracle3b.parts(reply))
+            Oracle3b.reply(sha) ?: fail("${input.name}: no 3b golden; run native/revokt-oracle/record-goldens.sh")
+            Row(input.name, input.der, sha)
         }
     }
 
@@ -62,27 +64,29 @@ class Oracle3bTest {
     @Test
     fun `3b's canon parts agree with 3a's wherever both have them`() {
         val goldens = Oracle3a.goldens()
-        val acceptedByThreeA =
-            rows.mapNotNull { row ->
-                val sha =
-                    row.der
-                        .toByteString()
-                        .sha256()
-                        .hex()
-                goldens[sha]?.let { Oracle3a.accepted(it) }?.let { row to it.canon }
+        // One row at a time: both oracles' parts for every input would hold about 1 GB of hex at once (#490).
+        var both = 0
+        val notLocated = ArrayList<String>()
+        for (row in rows) {
+            val accepted = goldens[row.sha]?.let { Oracle3a.accepted(it) } ?: continue
+            val a = accepted.canon
+            when (val b = row.parts) {
+                null -> {
+                    notLocated += row.name
+                }
+
+                else -> {
+                    assertEquals(a.tbs, b.tbs, "${row.name} tbs")
+                    assertEquals(a.tbsSignature, b.tbsSignature, "${row.name} TBS signature")
+                    assertEquals(a.signature, b.signature, "${row.name} signature octets")
+                    both++
+                }
             }
-        val (both, notLocated) = acceptedByThreeA.partition { (row, _) -> row.parts != null }
-        for ((row, a) in both) {
-            val b = row.parts!!
-            assertEquals(a.tbs, b.tbs, "${row.name} tbs")
-            assertEquals(a.tbsSignature, b.tbsSignature, "${row.name} TBS signature")
-            assertEquals(a.signature, b.signature, "${row.name} signature octets")
         }
         // 3a also accepts bytes after signatureValue and after Certificate, which 3b's envelope rule does not locate;
         // canon takes 3a's parts there (the reference view, ProducerCorpus.Input.canon).
-        val names = notLocated.map { (row, _) -> row.name }.toSet()
-        assertEquals(THREE_B_NOT_LOCATED, names, "inputs 3a accepts and 3b does not locate")
-        assertTrue(both.size > 1000, "only ${both.size} inputs compared")
+        assertEquals(THREE_B_NOT_LOCATED, notLocated.toSet(), "inputs 3a accepts and 3b does not locate")
+        assertTrue(both > 1000, "only $both inputs compared")
     }
 
     @Test

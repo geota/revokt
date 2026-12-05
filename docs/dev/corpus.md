@@ -23,7 +23,7 @@ Two kinds (CONTRIBUTING §3):
 ### The large corpus in the replay
 
 With `-Prevokt.corpus=<checkout>` the build passes the checkout to the tests (`ExternalCorpus` in `revokt-engine`'s
-jvmTest; the tree but its `.git` is a test input, and the test heap is 8 GB). The replay then covers its inputs too:
+jvmTest; the tree but its `.git` is a test input, and the test heap is 4 GB). The replay then covers its inputs too:
 
 - **Inputs**: each distinct certificate of `x509-limbo/limbo.json`'s testcases (trusted, intermediates and peer), named
   `x509-limbo/<sha256>`; one the committed corpus already holds keeps its committed name and goldens.
