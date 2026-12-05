@@ -10,6 +10,7 @@
 /**/parse/                         @geota
 /**/fetch/                         @geota
 /**/signature/                     @geota
+/revokt-testing/                   @geota
 /data/seed/                        @geota
 /.github/                          @geota
 /.github/workflows/release-seed.yml @geota

@@ -28,6 +28,9 @@ dependencies {
 // Conscrypt loads its JNI library; JDK 24+ warn and a later release blocks it without this (JDK 17+), as in revokt-engine.
 tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // LockChecksExtension (#462), from src/test/resources/META-INF/services: fails a test in which a lock guard failed
+    // on the loader, whose executor swallows the throw.
+    systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
     // The STARTING racers (#367) decode a real seed, which the tests build with the engine's SeedJob from data/seed's
     // committed test-signed fixture and the corpus filters it routes to. The trees are inputs; their paths reach the
     // tests without entering the cache key.

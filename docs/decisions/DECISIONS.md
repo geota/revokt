@@ -923,12 +923,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     - With several datasets, the gate and the next scheduled time use the earliest dataset's success.
     - After the start task's skip, as after a scheduled sync's, the next sync is at the success + `POLL_INTERVAL` +
       the jitter.
-    - **Lead decisions, for the maintainer to confirm:** (1) the gate skips only when the success is younger than
+    - **Lead decisions, confirmed by the maintainer 2026-12-04:** (1) the gate skips only when the success is younger than
       `POLL_INTERVAL` − 1 h, the worker's WorkManager flex, for every trigger, so a worker run early by the flex still
       polls and a worker-only app polls about every 6 h rather than every 10 to 12 h; (2) `SKIPPED` with
       `ROLLBACK_REFUSED` writes `datasetLastSuccessAtMillis` as `INSTALLED` and `UNCHANGED` do, as the schedule
       already counts it a sync that did not fail, so a rolled-back server is not polled on every foreground.
-  - **Lead decisions at #426 (PR #429 and its independent review), for the maintainer to confirm:**
+  - **Lead decisions at #426 (PR #429 and its independent review), confirmed by the maintainer 2026-12-04:**
     - **When the not-served-live condition ends.** At the first sync after the store step that writes
       `datasetLastSuccessAtMillis`. A fetching sync's `INSTALLED` or `UNCHANGED` already repairs the pointer to the
       served generation (the re-flip and the heal-install); `ROLLBACK_REFUSED` and a seed re-check that skips under
@@ -944,7 +944,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
       attempt follows the install.
     - **A malformed `datasetLastSuccessAtMillis`** reads as absent (the trigger due) and never makes `updater.json`
       malformed, so a bad scheduling hint never costs the rollback watermark (§10).
-- 2026-11-30 (lead, #373, the N3 note on the issue; for the maintainer to confirm): **over a plain delegate on Android,
+- 2026-11-30 (lead, #373, the N3 note on the issue; confirmed by the maintainer 2026-12-04): **over a plain delegate on Android,
   the 3-arg overload returns the path OkHttp's `BasicCertificateChainCleaner` would build (B45).** After flow step 1
   (the delegate's 2-arg call), it returns the list `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
   .clean(chain, host)` returns (`okhttp3/internal/tls/BasicCertificateChainCleaner.kt:48-96`, OkHttp 4.12), over the
@@ -982,7 +982,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   reverses the 9.9.2 bump. The consumer floor is unchanged: consumers still need the AGP 8.5.2 or later that Kotlin 2.4
   requires (spec §3, #388's fixture build). Neither upki nor Firefox builds with Gradle or AGP, so there is no
   reference to compare.
-- 2026-11-30 (lead, #378, for the maintainer to confirm): **the build and lint classpaths take fixed versions of what
+- 2026-11-30 (lead, #378; confirmed by the maintainer 2026-12-04): **the build and lint classpaths take fixed versions of what
   AGP 9.5.3 and Android lint pull in with advisories (B47).** OSV-Scanner reads every lockfile, build-logic's and the
   Android lint tool's included, and AGP 9.5.3 and lint 32.5.3 resolve guava 33.4.0-jre (GHSA-xxph-c9ww-hj94),
   commons-lang3 3.16.0 (GHSA-j288-q9x7-2f5v), httpclient 4.5.6 on lint's classpath (GHSA-7r82-7xv7-xcpj), jose4j 0.9.5
@@ -993,18 +993,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   before. The constraints sit in build-logic's `implementation` (the plugin classpath, which the root buildscript
   inherits) and on `androidLintTool` from the android-library convention. Declined: `osv-scanner.toml` entries, which
   CONTRIBUTING §6 keeps for findings with no fix. Neither upki nor Firefox builds with Gradle or AGP.
-- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **the self-lockout R also refuses revokt's socket
+- 2026-11-30 (lead, #374, PR #430; confirmed by the maintainer 2026-12-04): **the self-lockout R also refuses revokt's socket
   factory (B48).** `OkHttpFetcher`'s §4 `http` R refuses a base client whose `sslSocketFactory` is the binding's
   `ContextSocketFactory` (a `.revokt(...)` client's), whatever `x509TrustManager` it is paired with, as well as one
   whose `x509TrustManager` is a `RevoktTrustManager`; the wrapper type is how it is detected (trust-managers.md,
   `OkHttpFetcherBuildTest`). Failing closed: such a client's fetches run behind revokt whatever OkHttp's trust manager
   says. Neither upki nor Firefox has a comparable check: both fetch over their own stack, outside the verifier
   (B38).
-- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **a fetch over a base client the self-lockout R
+- 2026-11-30 (lead, #374, PR #430; confirmed by the maintainer 2026-12-04): **a fetch over a base client the self-lockout R
   refuses throws (B49).** `OkHttpFetcher.fetch()` re-checks the trust manager and the socket factory and throws
   `IOException` before any request, for a fetcher that reached `build()` wrapped in another `HttpFetcher`, as the
   hostname-verifier R does (trust-managers.md, `OkHttpFetcherTest`). Neither reference has a fetcher seam to wrap.
-- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **the self-lockout residuals are documented, not
+- 2026-11-30 (lead, #374, PR #430; confirmed by the maintainer 2026-12-04): **the self-lockout residuals are documented, not
   detected (B50).** On OkHttp 5 a per-call `Interceptor.Chain.withSslSocketFactory` over a revokt trust manager is the
   consumer's, under §4 `http`'s existing text on the `with*` overrides: `Handshake` does not expose which trust manager
   ran, so no network interceptor can tell. Likewise a socket factory or trust manager not made by the binding, whose
@@ -1013,11 +1013,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   platform's without reflection. Both are named in `OkHttpFetcher`'s KDoc and the README. A thread-local marking the
   engine's fetch thread, so that `RevoktTrustManager` runs only flow step 1 there, would close every variant; it is a
   spec change, left to the maintainer. Neither reference uses OkHttp (B38, B39).
-- 2026-11-30 (lead, #374, PR #430; for the maintainer to confirm): **`withRevokt(revokt)` wires the default delegate
+- 2026-11-30 (lead, #374, PR #430; confirmed by the maintainer 2026-12-04): **`withRevokt(revokt)` wires the default delegate
   (B51).** It is `newBuilder().revokt(revokt).build()`, so its trust manager is `revokt.trustManager`, per §4's "a null
   delegate on every binding resolves to revokt.trustManager"; it does not front a trust manager the client already
   had (`RevoktOkHttpTest`). No reference has an OkHttp binding.
-- 2026-11-30 (lead, #374, the N2 review note on PR #430; for the maintainer to confirm): **`revoktTrustManager()`
+- 2026-11-30 (lead, #374, the N2 review note on PR #430; confirmed by the maintainer 2026-12-04): **`revoktTrustManager()`
   fails closed (B52).** It answers the client's `x509TrustManager` only when that is a `RevoktTrustManager` and the
   client's `sslSocketFactory` is the binding's `ContextSocketFactory`, else null, so a client whose factory was
   replaced while revokt's trust manager was kept, which runs no revokt check, fails the startup assertion it exists
@@ -1032,7 +1032,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   signature file), and the trust line moves to the new artifact. The consumer floor's AGP is unchanged: the AGP 8.5.2
   `android-consumer` fixture now builds at minSdk 28. Declined: staying at 26, which keeps the pre-28 paths and the
   API-26 emulator image.
-- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher's engine settings are the consumer's
+- 2026-11-30 (lead, #375; confirmed by the maintainer 2026-12-04): **the Ktor fetcher's engine settings are the consumer's
   (B54).** `KtorHttpFetcher` forces what the Ktor client layer reaches, and the engine's own configuration (a redirect
   policy in OkHttp's `config { }` or `preconfigured` or Java's `config { }`, an authenticator, a cookie store, a cache,
   a replaced hostname verifier, and the JVM defaults Android's `HttpURLConnection` reads) is a documented residual
@@ -1041,11 +1041,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Ktor binding or fetches over a consumer's client: upki v1.0.1's `fetch.rs` builds its own reqwest client
   (`Client::builder().use_rustls_tls()`, a timeout and a user agent), and Firefox fetches Remote Settings over its own
   network stack.
-- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor fetcher sends through a client of its own (B55).**
+- 2026-11-30 (lead, #375; confirmed by the maintainer 2026-12-04): **the Ktor fetcher sends through a client of its own (B55).**
   `HttpClient(client.engine) { followRedirects = false; expectSuccess = false }`, so no consumer plugin (cookies, cache,
   auth, default request, retry, logging) sees a revokt request (`KtorHttpFetcherMockTest`); `client.config { }` was
   declined because Ktor cannot remove an installed plugin. No reference fetches over a consumer client (B54).
-- 2026-11-30 (lead, #375; for the maintainer to confirm): **the Ktor self-lockout R is detected by a mark (B56).** Each
+- 2026-11-30 (lead, #375; confirmed by the maintainer 2026-12-04): **the Ktor self-lockout R is detected by a mark (B56).** Each
   adapter's `engine { }` block marks the engine configuration it receives (`RevoktKtorWiring`, `@RevoktInternalApi`),
   and the fetcher refuses a marked client at `build()` and at each fetch; a later block that replaces revokt's TLS
   leaves the mark, failing closed. A CIO engine's `https.trustManager` and an OkHttp engine's `preconfigured` client
@@ -1053,7 +1053,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   are read by reflection, from the independent review of PR #436. A revokt trust manager wired by hand into an
   engine's `config { }`, `requestConfig` or `sslManager` lambda is not detected (ktor.md). Each adapter's "wired
   client → `build()` throws" row lives in its own test class (#376, #377). No reference has a Ktor binding (B54).
-- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **a plain delegate's 3-arg return is cleaned
+- 2026-11-30 (lead, #379, PR #437; confirmed by the maintainer 2026-12-04): **a plain delegate's 3-arg return is cleaned
   against the anchor snapshot (B57).** `PlatformTrust.cleanedChain(delegate, chain, host)` takes no anchors, so
   `RevoktTrustManager` passes a view of the delegate whose `getAcceptedIssuers()` answers its anchor snapshot's anchors
   (their platform encodings), and the delegate itself before it has a snapshot, as `android.md` states; the §3
@@ -1061,39 +1061,39 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `WebPkiServerVerifier` over an `Arc<RootCertStore>`), which is a snapshot; Firefox reads the NSS certificate database
   at each verification and checks pins against the chain mozilla::pkix built. Declined: a live read at every call,
   which the signature alone suggests and which diverges from the walker's anchors after a trust-store change.
-- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`AndroidPlatformTrust.verifiedChain` passes the
+- 2026-11-30 (lead, #379, PR #437; confirmed by the maintainer 2026-12-04): **`AndroidPlatformTrust.verifiedChain` passes the
   authType `UNKNOWN` (B58).** `verifiedChain` has no authType parameter; the overload's own authType already reached the
   delegate at flow step 1, and Conscrypt's `TrustManagerImpl` only refuses an empty one, so the extension call passes
   `UNKNOWN`, as `Revokt.evaluate` does (§4; `android.md`). #381's `AcceptanceMemoTest` row ("an authType of `x` reaches
   the delegate unvalidated") therefore holds for the 2-arg call, not the extension call. Neither reference has an
   authType: webpki checks key usage by role (`KeyUsage::server_auth`), and mozilla::pkix by EKU and KU per role.
   Declined: an authType parameter on `PlatformTrust.verifiedChain`, a core §3 change.
-- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **`STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`
+- 2026-11-30 (lead, #379, PR #437; confirmed by the maintainer 2026-12-04): **`STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`
   reads "`STRICT`" as `outcome(NO_ISSUER) == REJECT` (B59).** It warns on `AndroidPlatformTrust` when the policy rejects
   `NO_ISSUER` and has no exemption registered on it, whatever preset it derives from, since that is when the §5.2 gap
   rejects (`AndroidPlatformTrustTest`). Declined: "derives from the `STRICT` preset", which misses `DEFAULT` with
   `NO_ISSUER` raised to `REJECT` and warns for `STRICT` with it lowered. Neither reference has a counterpart.
-- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **an unusable step-4 chain is a failed step 4
+- 2026-11-30 (lead, #379, PR #437; confirmed by the maintainer 2026-12-04): **an unusable step-4 chain is a failed step 4
   (B60).** A `verifiedChain` list that is empty, holds a null or does not start with the presented leaf's bytes counts
   as a throw at decision step 4: the null-host retry, then step 5. Otherwise the path is read as a verified path is
   (`decideVerified`): the second certificate's key, the leaf's own for one certificate, and no key (the boundary's
   `ENGINE_ERROR`) when the second does not parse (`android.md`, `StepFourTest`). Used as it is, a list not starting with
   the leaf would pair the presented leaf's serial with another chain's issuer key. webpki and mozilla::pkix build the
   path from the end-entity, so theirs always starts with it.
-- 2026-11-30 (lead, #379, PR #437; for the maintainer to confirm): **the Android unit tests run on JUnit 4, with no
+- 2026-11-30 (lead, #379, PR #437; confirmed by the maintainer 2026-12-04): **the Android unit tests run on JUnit 4, with no
   junit-vintage-engine (B61).** Robolectric's runner is JUnit 4's, so the android-library convention sets `useJUnit()` on
   the unit-test tasks and each Robolectric test class bounds its tests with a JUnit 4 `Timeout` rule of at most 60 s;
   revokt-android takes `junit:junit` 4.13.2 (and hamcrest-core 1.3) as `testImplementation`, since Robolectric 4.18 does
   not bring it, reusing #374's verification entries. Declined: junit-vintage-engine on the JUnit Platform, a further
   dependency that pulls the same JUnit 4. Neither reference builds with Gradle.
-- 2026-11-30 (lead, #379, PR #437 push review; for the maintainer to confirm): **`AndroidPlatformTrust
+- 2026-11-30 (lead, #379, PR #437 push review; confirmed by the maintainer 2026-12-04): **`AndroidPlatformTrust
   .isSameTrustConfiguration` fails closed (B62).** Where `X509TrustManagerExtensions` cannot wrap the delegate (a plain
   delegate), it answers `false`, not the `true` B45's N2 gave, so a consumer that coalesces or shares results by trust
   configuration never does so across hosts on a configuration revokt cannot read (`android.md`, `PlainDelegateChainTest`).
   The cost: no HTTP/2 coalescing across hosts over a plain delegate where a client asks. `X509TrustManagerExtensions`
   itself answers `true` for a delegate without the method, and the JVM binding keeps that answer (§3). Neither reference
   has a counterpart, since neither calls Android's platform trust manager.
-- 2026-11-30 (lead, #376; for the maintainer to confirm): **the Ktor OkHttp adapter wires the engine with the OkHttp
+- 2026-11-30 (lead, #376; confirmed by the maintainer 2026-12-04): **the Ktor OkHttp adapter wires the engine with the OkHttp
   binding (B63).** `revokt-ktor-okhttp`'s `engine { }` block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)`
   in the engine's `config { }`, so the engine's clients hold their `SSLContext` through revokt-okhttp's
   `ContextSocketFactory`, their `x509TrustManager` is revokt's (pins clean over it), and the class-name checks that
@@ -1105,7 +1105,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Declined: a copy of the context-holding socket factory in the adapter, two copies of TLS wiring that the checks would
   not recognise. Neither reference has an OkHttp or Ktor binding (B54); upki's client integrations build on its one
   shared verifier crate, `rustls-upki`, rather than re-implementing it, the closest analogue.
-- 2026-11-30 (lead, #377; for the maintainer to confirm): **`KtorCioRefusalTest` runs in revokt-android's unit tests
+- 2026-11-30 (lead, #377; confirmed by the maintainer 2026-12-04): **`KtorCioRefusalTest` runs in revokt-android's unit tests
   (B64).** Robolectric runs only under the android-library convention, and `revokt-ktor-cio` is a JVM module (§3), so
   the Robolectric class lives in revokt-android's test source set, which takes `revokt-ktor-cio` and Ktor's OkHttp
   engine as `testImplementation`; the engine's OkHttp 5 is excluded there, so `PlainDelegateChainTest` keeps OkHttp
@@ -1120,7 +1120,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   module. Neither reference has a Ktor binding or a Robolectric tier (B54).
 
 
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher` verifies the host with a port of
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidHttpFetcher` verifies the host with a port of
   OkHttp's `OkHostnameVerifier` (B65).** Android's `HttpsURLConnection` has no host match of its own: it asks the
   connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`
   `RealConnection.connectTls`), so `JdkHttpFetcher`'s refusing verifier would refuse every host there. The fetcher sets,
@@ -1131,38 +1131,38 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   with the JDK fetcher. Firefox matches the name inside mozilla::pkix (`CheckCertHostname`), and upki inside rustls's
   webpki verifier; neither is replaceable by process-global state. Declined: the per-connection
   `HttpsURLConnection.getDefaultHostnameVerifier()`, which a consumer can make lax.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **§10 residual 12 covers a 401 Basic challenge too (B66).**
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **§10 residual 12 covers a 401 Basic challenge too (B66).**
   Android's `HttpsURLConnection` answers a server's Basic 401 from `Authenticator.getDefault()` (`RequestorType.SERVER`)
   as it answers a proxy's 407, with no per-connection switch (AOSP `external/okhttp` `AuthenticatorAdapter.authenticate`),
   so §3's "no fetcher ever answers a challenge" does not hold for `AndroidHttpFetcher` in an app that sets a default
   authenticator. `android.md` states it; §10 picks it up at the next cut, the core being at its word budget
   (`AndroidHttpFetcherTest`). Firefox (necko) and upki (reqwest) run their own HTTP stacks, which answer no challenge
   unasked. Declined: a raw-socket HTTP client in revokt-android.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidHttpFetcher`'s self-lockout check waits for #432
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidHttpFetcher`'s self-lockout check waits for #432
   (B67).** The fetcher takes no client, so its only lockout surface is `HttpsURLConnection.getDefaultSSLSocketFactory()`;
   revokt-android cannot see revokt-jsse's `sslContext` memo, and Conscrypt and SunJSSE return a new factory at each
   `getSocketFactory()`, so no identity check works without a revokt-jsse hook. One mechanism for the JDK and the Android
   fetchers is decided under #432. Neither reference has a pluggable default context.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage.deviceProtected` is the device-protected
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidStorage.deviceProtected` is the device-protected
   context's `noBackupFilesDir`, `STRICT` and `REBUILD` (B68).** §3 gives only `noBackup`'s formula. One package owns the
   directory, so `REBUILD` holds there for the same reason, and the no-backup directory keeps Auto Backup from restoring
   a store (`android.md`, `AndroidStorageTest`). Firefox for Android keeps its profile in credential-encrypted storage,
   and upki takes a cache directory from its caller.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **`AndroidStorage` resolves its directory at the store's first
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidStorage` resolves its directory at the store's first
   use (B69).** `Context.getNoBackupFilesDir()` stats, and on first use creates, its directory (AOSP `ContextImpl`), so a
   factory that read it would put disk I/O on the main thread, where the (h) StrictMode row wires revokt. The factories
   keep the application `Context` and look the directory up in `start()`'s store step, which reads the disk anyway; a
   lookup that throws there is `STORE_UNREADABLE` (`android.md`, `AndroidStorageTest`, `StoreOpenTest`), through an
   internal `JvmStorage.deferred(…)`. Declined: reading it under `StrictMode.allowThreadDiskWrites()`, which hides the
   I/O rather than moving it. Neither reference has a counterpart.
-- 2026-11-30 (lead, #380; for the maintainer to confirm): **on `AndroidHttpFetcher` with no proxy configured a 407 is
+- 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **on `AndroidHttpFetcher` with no proxy configured a 407 is
   `FAILED` with no `httpStatus` (B70).** With no HTTP proxy on the route, Android's `HttpsURLConnection` throws
   `ProtocolException` on an origin's 407 (AOSP `external/okhttp` `HttpEngine.followUpRequest`); through a proxy, a 407
   to the `CONNECT` the default authenticator does not answer throws `IOException` (`RealConnection.createTunnel`), and a
   407 from inside the tunnel is returned with its status. Each is `FAILED` and none a success; the test-plan rows say
   so (`AndroidFetcherDeviceTest`, with and without a proxy). Firefox (necko) and upki (reqwest) report the status from their own stacks. Declined:
   synthesising a 407 response from those exceptions' messages, which are not API.
-- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`RevoktAndroid.logger()` is the default only
+- 2026-11-30 (lead, #380, PR #441; confirmed by the maintainer 2026-12-04): **`RevoktAndroid.logger()` is the default only
   on an Android runtime, and logs where `Log.isLoggable("revokt", priority)` (B71).** §3 makes it the default when
   revokt-android resolves by class name; it is so only where §4's `android.os.Build` probe also passes, so a JVM with
   revokt-android over `android.jar` stubs, whose `Log` would swallow every line, keeps JUL (`DefaultLoggerJvmTest`). Android's convention: a tag logs `INFO` and above unless
@@ -1170,12 +1170,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `RevoktLoggers.jul()` at JUL's default `INFO` level (`android.md`, `RevoktAndroidLoggerTest`). Firefox for Android
   gates its logs by build and pref; upki leaves the level to the `log` crate's logger. Declined: `Log.println` at every
   level, which writes every `DEBUG` line to logcat.
-- 2026-11-30 (lead, #380, PR #441; for the maintainer to confirm): **`AndroidStorage`'s `name` is one path segment
+- 2026-11-30 (lead, #380, PR #441; confirmed by the maintainer 2026-12-04): **`AndroidStorage`'s `name` is one path segment
   (B72).** §3's formula resolves `name` against `noBackupFilesDir`, where an absolute or `..` name would leave it; both
   factories throw `IllegalArgumentException` for an empty name, one holding a `/`, `.` or `..`, before any lookup (fail
   closed; `android.md`, `AndroidStorageTest`). upki and Firefox take a directory from their caller and resolve nothing
   beneath it.
-- 2026-12-01 (lead, #381; for the maintainer to confirm): **with no host' the 3-arg overload takes no null-host retry
+- 2026-12-01 (lead, #381; confirmed by the maintainer 2026-12-04): **with no host' the 3-arg overload takes no null-host retry
   (B73).** §5.1 flow step 1 gives a memo hit "the extension call with host' and, on a throw, the null-host retry of
   decision step 4", and decision step 4 runs only with a host', so a null or empty `host` argument meeting an entry a
   Socket or SSLEngine overload wrote with no peer host gets the one extension call, and its throw propagates
@@ -1183,7 +1183,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   literal reading, which repeats the identical null-host call within the two-validation cap and buys nothing. Neither
   reference has a counterpart: webpki (and upki over it) runs one verification and returns its one error, and Firefox
   checks pins and CT inside one mozilla::pkix build at one hostname, never re-validating without one.
-- 2026-12-01 (lead, #381; for the maintainer to confirm): **when the null-host retry fails too, the host' throw
+- 2026-12-01 (lead, #381; confirmed by the maintainer 2026-12-04): **when the null-host retry fails too, the host' throw
   propagates (B74).** The 3-arg overload throws the extension call's throw at host', with the retry's throw (or nothing,
   for a retry that returned null) added as suppressed (`android.md`, `AcceptanceMemoTest`): it names the real refusal,
   a CT or pin failure, where the retry on an app with a `<domain-config>` only says that the hostname must be provided;
@@ -1209,7 +1209,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   test signing route; and recorded fixtures alone, which cannot revoke a consumer's own chain. Firefox's tests take
   this shape: they install revocations and filters through `nsICertStorage`'s own setters (`setRevocations`,
   `setFullCRLiteFilter`, `addCRLiteDelta`), not through a signed Remote Settings feed. upki's tests use fixture
-  directories, closer to the recorded-fixture option. Two lead decisions, for the maintainer to confirm:
+  directories, closer to the recorded-fixture option. Two lead decisions, confirmed by the maintainer 2026-12-04:
   - **The member publishes a generation as well.** Decision step 7 queries no engine for a dataset whose snapshot has
     no generation (spec §4 status-to-rule table), so installing into the engine alone would never fire `REVOKED`. The
     member also publishes a `CRLITE` snapshot (`generationEpoch++`, so the verdict cache misses as on any install)
@@ -1223,7 +1223,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     which carries no SCTs, and revokt-testing has no SCT builder. Declined: the full §3.2 precedence, which needs an
     SCT list on every chain a test revokes. Firefox's `setRevocations` takes the same shape: it is the OneCRL store,
     keyed by issuer and serial with no SCT, while its CRLite path, like revokt's, needs the SCTs to pick a filter.
-- 2026-12-02 (lead, #390; for the maintainer to confirm): **the output-type test factories are one `TestOutputs`
+- 2026-12-02 (lead, #390; confirmed by the maintainer 2026-12-04): **the output-type test factories are one `TestOutputs`
   object in revokt-testing, each taking what revokt's builder requires (B77).** A type with few properties gets a
   function that returns the value; a larger one gets a builder nested in `TestOutputs`, with one setter per remaining
   §4 property. Each builds through revokt-engine's own builder, so it checks exactly what that builder checks and no
@@ -1234,7 +1234,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   construction on the production artifact that #221 kept it off; and a Kotlin-only factory with default arguments,
   which Java could call only positionally. Neither reference publishes output-type factories: upki and webpki are Rust
   crates whose tests build their own types from inside the crate, and Firefox's tests read results through XPCOM.
-- 2026-12-02 (lead, #449; for the maintainer to confirm): **`close()` wakes a step-0 waiter only once the loader has
+- 2026-12-02 (lead, #449; confirmed by the maintainer 2026-12-04): **`close()` wakes a step-0 waiter only once the loader has
   stopped and `pending` is cleared (B82).** `close()` completed `dataReady` before it stopped the loader, so a waiter it
   woke while the start task was still queued (dropped unrun by the loader's `shutdownNow()`), or still in its seed load
   or first sync, read `pending = true` and was allowed under `ENFORCE`: a fail-open path, against the #367 decision that
@@ -1250,7 +1250,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   still be writing; and failing the waiter as `CLOSED`, which a handshake that read `STARTED` never is. Neither
   reference has the case: upki has no loader and no readiness wait (`rustls-upki/src/lib.rs:70-75`), and Firefox never
   waits for CRLite data (`security/manager/ssl/cert_storage/src/lib.rs:1152-1158`).
-- 2026-12-01 (lead, #382; for the maintainer to confirm): **the lifecycle observer runs its work on one
+- 2026-12-01 (lead, #382; confirmed by the maintainer 2026-12-04): **the lifecycle observer runs its work on one
   `revokt-observer` daemon thread per process (B83).** `ProcessLifecycleOwner` calls `onStart` on the main thread,
   while §5.1 has `start()` run off it (it reads the disk, and the sole-seed decode runs on its calling thread) and §3's
   worker runs `Provider.revokt()` off it; android.md named no thread for the observer. Its `onStart` hands the provider,
@@ -1260,7 +1260,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   provider. Neither reference has a lifecycle trigger: Firefox syncs on one 24 h timer plus Push, and upki leaves
   scheduling to its packager; AndroidX itself splits the same way, lifecycle callbacks on the main thread and
   WorkManager's workers on a background executor.
-- 2026-12-01 (lead, #382; for the maintainer to confirm): **a `CLOSED` instance makes the observer skip that foreground
+- 2026-12-01 (lead, #382; confirmed by the maintainer 2026-12-04): **a `CLOSED` instance makes the observer skip that foreground
   (B84).** The worker answers a `CLOSED` instance with `Result.failure()` and cancels its work (§3); android.md said
   nothing for the observer, whose `syncIfDue()` throws `IllegalStateException` at once there. It is logged at `WARN` and
   that foreground skipped, as a provider or `start()` that throws is, and the observer stays registered: there is no
@@ -1269,13 +1269,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   failing (a `CLOSED` one, or a `start()` that cannot succeed, such as `SEED_CHANNEL_MISMATCH`), each later foreground
   logs at `DEBUG`, until a foreground succeeds (#382 review). Declined: removing the observer, which would end the
   foreground syncs of an app whose provider replaces a closed instance. Neither reference has a counterpart (B83).
-- 2026-12-01 (lead, #382; for the maintainer to confirm): **the observer logs through `RevoktAndroid.logger()` (B85).**
+- 2026-12-01 (lead, #382; confirmed by the maintainer 2026-12-04): **the observer logs through `RevoktAndroid.logger()` (B85).**
   android.md's `WARN` named no logger. A provider that throws leaves no instance, so its line can only go to the
   Android default; a `start()` throw goes there too, since `Revokt` does not expose its configured logger and an
   accessor would widen revokt-jsse for one line (`android.md`, `RevoktLifecycleObserverTest`). The worker (#383) meets
   the same choice. Declined: a `@RevoktInternalApi` logger accessor on `Revokt`. Firefox logs through its own console
   per module; upki through the `log` crate's global logger, which the packager sets.
-- 2026-12-01 (lead, #382; for the maintainer to confirm): **`observeLifecycle` registers on the main thread and adds
+- 2026-12-01 (lead, #382; confirmed by the maintainer 2026-12-04): **`observeLifecycle` registers on the main thread and adds
   one observer per call (B86).** `LifecycleRegistry.addObserver` throws `IllegalStateException` off the main thread,
   and android.md said nothing of the calling thread or of a second call. It registers at once on the main thread and
   otherwise posts the registration to the main looper; it returns `Unit`; each call adds an observer, two meaning two
@@ -1283,7 +1283,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   without AndroidX Lifecycle it returns silently, logging nothing (`android.md`, `RevoktLifecycleObserverTest`,
   `RevoktLifecycleAbsentTest`). Declined: throwing off the main thread, and deduplicating providers, which a fun
   interface's lambdas cannot be compared for. Neither reference has a counterpart (B83).
-- 2026-12-02 (lead, #383; for the maintainer to confirm): **the WorkManager worker's open readings (B88).** §3's
+- 2026-12-02 (lead, #383; confirmed by the maintainer 2026-12-04): **the WorkManager worker's open readings (B88).** §3's
   `revokt-android-work` row fixes the request, the outcome mapping and the cancelling cases; the builder took these
   readings where it is silent (`android.md` "The WorkManager worker", `RevoktSyncWorkerTest`):
   - **Logging.** Every line goes to `RevoktAndroid.logger()`, B85's choice for the observer, since the worker has no
@@ -1359,7 +1359,114 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse and rejects the key at signature verification (aws-lc's and ring's RSAPublicKey parsers require minimal DER);
   mozilla::pkix rejects the certificate in `CheckSubjectPublicKeyInfo` during path building; the producer rejects it;
   upki and Firefox hash the issuer's raw SPKI bytes for CRLite, as revokt does (sources with file and line in #469).
-  Declined: keeping the narrow rule and recording the 13 as a divergence class per image.
+  Declined: keeping the narrow rule and recording the 13 as a divergence class per image.<<<<<<< ours
+- 2026-12-04 (maintainer, the #442 review of pending items): **every lead decision taken from 2026-11-29 to 2026-12-03
+  is confirmed.** The entries above marked "confirmed by the maintainer 2026-12-04" carried "for the maintainer to
+  confirm" until then. The lead decisions below had no entry here; each is logged as confirmed, with the references it
+  was compared against. #377's `KtorCioRefusalTest` placement (B64) and #383's worker readings (B88), which the notes
+  did not list, are lead decisions of the same kind and are confirmed too.
+  - **#361, `shadowPolicy` readings (B93).** The builder's `shadowPolicy(p)` is validated and its diagnostics logged at
+    `WARN` at `build()`, where §4 names only the setter; only the policy-dependent codes are logged with the
+    `shadowPolicy:` prefix (the maintainer's 2026-11-29 answer); the shadow reuses the enforced evaluation's clock read
+    and computes the data states outside the shadow boundary; and `Revokt.setterLock` serialises the setters, so each
+    (value, epoch) pair publishes atomically. Neither upki nor Firefox has a report-only policy.
+  - **#362, the runtime policy setter refuses `NO_ISSUER` `ALLOW` with `pkixFallback(false)` (B94; maintainer).** As
+    `build()` does: `IllegalStateException` in every enforcement mode (§10 item 1, fail closed; `OFF` stays the kill
+    switch); the setters take `Revokt.setterLock` (B93). Declined: allowing it, and a V code that is an `ERROR` under
+    `ENFORCE` only. upki and webpki cannot change policy at runtime (a new verifier for a new policy); Firefox always
+    builds paths, so it has no such toggle.
+  - **#363, the air-gapped seed re-check (B95).** Every re-check that does not fail writes the attempt to
+    `updater.json`, an older seed's included, and no generation, blob or pointer; an absent seed or a channel mismatch is
+    `FAILED` with `SEED_UNREADABLE` (the mismatch named in the log), a store read that throws is `STORE_FAILED`, and a
+    failure after `activate` is the install's failure, with no sticky `RevoktState` warning; an outcome that adopts a
+    stored generation at sync time is served (Load, `prepare`, `activate`, publish) and reported `INSTALLED`, with no
+    prune; the unresolved-read gate applies, `seedAge` stays session-sticky, and the watermark is never lowered while a
+    generation is live. No reference has a re-check: Firefox's packaged dump compares timestamps before an import.
+  - **#367, the loader thread and `close()` (B96).** The loader thread is `revokt-loader-<build sequence>` (a storage
+    identity would leak a path into thread names); `close()`'s drain is a two-slot epoch, switched after the flip and
+    waiting only for the old slot, which cannot starve under constant load as one counter could; `close()` from a thread
+    holding the factory lock, or with a handshake in flight on its own thread (a direct-executor listener, the logger,
+    the engine or the verifier), throws `IllegalStateException` rather than deadlock in its own drain; a second
+    `start()` waiting on `STARTING` waits uninterruptibly, keeps its interrupt, and throws a new
+    `IllegalStateException` with the first's cause when the first threw; outcome (iii) reads as the code does (the retry
+    keeps serving the activated generation, the start task skips the chain, no second seed verification); the
+    per-delegate racer rows moved to #368, and the jsse tests build a real seed from `data/seed`'s test-signed fixture;
+    a step-0 waiter `close()` wakes under `ENFORCE` is rejected `NO_DATA` (fail closed), counted before the counters
+    freeze (B82 makes it hold in production). upki and Firefox have no loader thread or drain: an in-flight check holds
+    its data through `Arc` or reference counts.
+  - **#368, `Revokt.evaluate` outside `STARTED` or under `OFF` (B97).** It runs step 1 (a step-1 reject propagates),
+    counts `unevaluated[reason]` as a handshake does, then throws `IllegalStateException` with no verdict. Readings: an
+    `sslContext` after `close()` is fresh and not memoised; `close()` leaves the registry alone; the default delegate's
+    trust manager is held strongly and takes one cap slot; null and the default delegate share a memo key;
+    `MAX_TRUST_MANAGERS` = 16 is internal, and below 1 is `IllegalArgumentException`. Declined: throwing before step 1,
+    as `Evaluator.evaluate` does, and returning a verdict under `OFF`. rustls-upki maps missing data to
+    `policy.missing_data` (default `Error`) and has no lifecycle or evaluate API; Firefox's `CheckRevocation` was not
+    verified (its source returned 404).
+  - **#369, the path and verdict caches (B98).** A path-cache entry is `decide`'s result minus the presented parses (the
+    path, its detail, the issuer keys, the serial, the SCTs and `decide`'s findings verbatim), never a presented non-leaf
+    certificate and, after the #369 review, not the leaf's DER either; a hit's verdict equals the miss's; a non-`FOUND`
+    decision carrying a `VerifierError` is cached in neither cache. `caches { pathEntries; verdictEntries }` are each at
+    least 1 (`IllegalArgumentException` in `build()`, no off value; Java `pathCacheEntries`/`verdictCacheEntries` and a
+    `Caches` scope); a verdict-cache hit logs no `DEBUG` line. webpki and upki have no path cache; Firefox's
+    mozilla::pkix rebuilds every time and keeps only an `OCSPCache` (issuer, serial, origin attributes; 1024 entries; no
+    certificates).
+  - **#370, `refreshAnchors()` (B99).** Calls within the 60 s window share one deferred rebuild at the window's end (the
+    walker's trigger drops), an in-flight call returns that future, and a call during an in-flight rebuild gets the
+    deferred one, started at the later of the in-flight rebuild's end and the window's end; `close()` cancels it with
+    `IllegalStateException("closed")`; a failed rebuild completes the future exceptionally with an
+    `IllegalStateException` cause, logs a `WARN`, counts and records its time; `CREATED` and `CLOSED` throw
+    `IllegalStateException` synchronously; the trigger fires on every step-3 result whose walker reason is
+    `NO_CANDIDATE` or `UNANCHORED`, cache hits included (`Revokt.evaluate` counts, `revokt.evaluator` does not); a
+    rebuild whose anchor set is byte-identical (SHA-256) keeps the current snapshot and id, with no cache flush. webpki
+    and upki fix anchors per verifier; Firefox and Chromium reload on an OS signal, with no rate limit.
+  - **#371, `resetState()` (B100).** It re-runs as a fresh loader into a private snapshot view (nothing served, the
+    watermark at the seed's `<ts>`), then publishes with `generationEpoch++`; a delete that throws stops it, re-runs
+    nothing, keeps the live generations, counts `storeFailures`, logs a `WARN`, fails the future with an
+    `IllegalStateException` cause and still schedules the first sync; "schedules the first sync" queues it as the start
+    task's first sync (gated, `sync()` joins it), and the gate needs no reset case (`updater.json` deleted reads due); a
+    `resetState()` during a queued or running reset joins it; deletes run `*/current`, `generations/*`, `blobs/*`, the
+    rest, and `updater.json` last. Firefox clears `cert_storage` and imports into an empty store; upki removes its cache
+    directory.
+  - **#391, the revokt-testing kit (B101).** The kit has its own DER reader and writer and `isFatal`, so its oracle is
+    independent of revokt's parser (not the `@RevoktInternalApi` parser, not friend paths); `SymVerifier`, `CertId`,
+    `KeyId` and `ReferenceWalker` are public in the API dump (`CertId` and `KeyId` final classes with a private
+    constructor, `of()` and content equality; dotted `String` OIDs, so the test plan's `Set<Oid>` reads
+    `Set<String>`), and `ChainGenerator`, `World`, `SymOids` and `Mutation` are under `@RevoktTestingApi`; recorded
+    fixtures are a public record type built at runtime (the Walk column as a string, plus `PathStatus` and
+    `PathReason`), with no committed DER assets, while the path, findings and verdict stay in the engine until #392;
+    `RecordedFixture` and `RecordedFixtures` are public in the dump, their builders under `@RevoktTestingApi`; two
+    sequential PRs (the module and kit, then the fixtures). webpki's tests use rcgen and x509-parser, upki's
+    revoke-test uses x509-parser; x509-limbo and webpki record a result and a reason, upki's revoke-test records a status
+    per site, and Firefox asserts in code.
+  - **#394, revokt-bc (B102).** `public class BcSignatureVerifier() : SignatureVerifier` in `dev.revokt.bc.verify`
+    delegates to `JcaSignatureVerifier` over a private `BouncyCastleProvider` and never calls `Security.addProvider`
+    (detekt.yml's `allowedClasses` gains one line); bcprov-jdk18on 1.87 (2026-11-11), its key
+    `7B121B76A7ED6CE6E60AD51784E913A8E3A748C0` matched against bouncycastle.org's published key, MIT text. rustls and
+    upki take their verification algorithms from a pluggable `CryptoProvider` value; Firefox has NSS only.
+- 2026-12-04 (maintainer, #452): **the S `SEED_UNREADABLE` rule applies only when a required dataset is affected
+  (B103).** §4's S bullet made `start()` throw under `ENFORCE` with `NO_DATA` rejecting whenever the seed was the only
+  local data source, without asking whether its dataset is required; V `NO_DATA_AT_FLIP` asks for "a required dataset".
+  The S rule now takes V's condition. It is fail-safe: a dataset that is not required never produces `NO_DATA`, so its
+  unreadable seed is a warning on `RevoktState.warnings` and `start()` succeeds (`FakeRevoktTest`, whose preset requires
+  no dataset, `RevoktLifecycleTest`). upki's `ServerVerifier::new` fails only on `NoData` (B26), and Firefox never
+  waits for CRLite data (B82).
+- 2026-12-04 (maintainer, #417): **`revokt-testing/**` is a protected path (B104)**, in CODEOWNERS and
+  `.github/protected-paths.txt`: it holds the published oracle that the walker properties P1 to P8 rest on
+  (`SymVerifier`, `ReferenceWalker`, `ChainGenerator`), beside the protected `**/walker/**`. Neither reference has a protected-path rule to compare.
+- 2026-12-04 (maintainer): **`check (macos)` keeps running on every PR and on pushes to `main`, but is no longer a
+  required status check (B105)**, since runner shortages kept stalling merges. The maintainer changed ruleset 25692310 on
+  2026-12-05 (14 required checks remain); CONTRIBUTING Appendix B and `docs/dev/rulesets/` follow. No reference to compare: upki and Firefox run their own CI.
+- 2026-12-04 (maintainer, #442): **the core's 0.3 deletion pass moves text, cutting no behaviour (B106).** Approved
+  move list: a new companion `store.md` takes §3's storage seam (`RevoktStorage`, `OwnershipCheck`, `NewerLayout`,
+  `JvmStorage.directory`, `AndroidStorage` and the storage default) and §6.5's store (layout, Load, the order of an
+  install, prune, crash recovery, the allocation budgets and the seed-load rule), and android.md "The WorkManager worker"
+  takes §3's `revokt-android-work` row, each verbatim but one duplicate sentence. The core goes from 39,973 to 34,188
+  words (`wc -w`), and the normative-clause list of the core and its companions is unchanged by the moves. Declined:
+  moving §3's verifier contract as well (the next candidate when headroom is needed). Neither reference keeps a word
+  budget: upki's spec is the C2SP format, and Firefox documents its code in place.
+||||||| original
+
+=======
 - 2026-12-04 (maintainer, #471): **revokt rejects a certificate that is not strict DER, in every preset (B91).** A
   new rule `NOT_DER` (`UNEVALUABLE`, `PATH`, not exemptable) rejects in `DEFAULT` and `STRICT`, fired by
   `PathStatus.NOT_DER`; `rule(NOT_DER, ALLOW)` is the operator's override, `OBSERVE` counts it, and the failing clause
@@ -1413,3 +1520,4 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     cap, the content of context-specific IMPLICIT primitives (an AKI `[2]` serial, unique-id padding, a nameConstraints
     minimum) and a primitive SEQUENCE or SET tag inside opaque content, none of which either reference checks where it
     does not parse.
+>>>>>>> theirs

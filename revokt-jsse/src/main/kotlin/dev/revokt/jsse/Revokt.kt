@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.CrliteChannel
+import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.Evaluator
 import dev.revokt.HttpFetcher
@@ -95,16 +96,30 @@ public class Revokt private constructor(
     /** `STARTING` and the cancel flag (spec §5.1 lifecycle), under [lock]. */
     private val starting = Starting(lock)
 
+    /** The lifecycle (spec §5.1), read without the lock and flipped under [lock] by [start] and [close]. */
     @Volatile
     private var lifecycle: RevoktLifecycle = RevoktLifecycle.CREATED
+        set(value) {
+            checkGuard("Revokt.lifecycle written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /**
      * The default delegate's anchor snapshot and its index, which [evaluator] and [trustManager] share: published by
      * [start], or by [trustManager]'s creation in `STARTED` when [start] could build none; null before, after [close],
-     * or while none could be built.
+     * or while none could be built. Written under [lock] ([start], [TrustManagerFactory.trustManagerLocked]), on the
+     * loader ([LoaderRebuilds]' rebuild), and by [close] once the loader has stopped ([closingAfterStop]). The loader's
+     * write needs no lock: it writes only for [TrustManagerFactory.defaultTrustManager], which exists only after the
+     * factory's one write (its `@Volatile` write orders that one first), and the factory never writes it again; so this
+     * holds only while [TrustManagerFactory.defaultTrustManager] is held strongly and never reset. The guard's loader
+     * allowance ([onLoader]) is thread-wide: it lets any loader task write, not only the rebuild.
      */
     @Volatile
     internal var indexed: IndexedSnapshot? = null
+        set(value) {
+            checkGuard("Revokt.indexed written") { lock.isHeldByCurrentThread || onLoader() || closingAfterStop() }
+            field = value
+        }
 
     /** The thread running [start]'s seed steps, so a call back into [start] or [close] from it throws. */
     @Volatile
@@ -117,7 +132,10 @@ public class Revokt private constructor(
      */
     @Volatile
     internal var loader: ScheduledExecutorService? = null
-        private set
+        private set(value) {
+            checkGuard("Revokt.loader written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /** The `refreshAnchors()` rebuilds and the test-data publishes on the loader (spec §5.1, testing.md). */
     internal val rebuilds = LoaderRebuilds(this)
@@ -128,6 +146,10 @@ public class Revokt private constructor(
 
     /** Counted down when the start task ends, or by [close]: what [start]'s join waits on. Guarded by [lock]. */
     private var startTaskDone: CountDownLatch? = null
+        set(value) {
+            checkGuard("Revokt.startTaskDone written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /** The sync schedule and its request plumbing (spec §4 `sync`, §5.1 "The sync schedule"). */
     internal val schedule = SyncSchedule(this)
@@ -146,6 +168,10 @@ public class Revokt private constructor(
      */
     @Volatile
     private var settings: Settings = Settings(config.enforcement, PolicyPair(config.policy, 0), emptyList())
+        set(value) {
+            checkGuard("Revokt.settings written") { Thread.holdsLock(setterLock) }
+            field = value
+        }
 
     /** The last reading of the wall clock ([nowMillis]); null before the first. */
     @Volatile
@@ -252,6 +278,10 @@ public class Revokt private constructor(
      */
     @Volatile
     private var shadow: PolicyPair<RevoktPolicy?> = PolicyPair(config.shadowPolicy, 0)
+        set(value) {
+            checkGuard("Revokt.shadow written") { Thread.holdsLock(setterLock) }
+            field = value
+        }
 
     init {
         // The runtime's evaluator, start task and diagnostics read the policy this instance publishes.
@@ -541,11 +571,12 @@ public class Revokt private constructor(
      *    of the process, with the warning logged (`STORE_LOCKED`, `STORE_UNREADABLE`, `STORE_NEWER_LAYOUT`);
      * 4. the seed's `seed.json` header: a seed for another channel throws [IllegalStateException]
      *    (`SEED_CHANNEL_MISMATCH`);
-     * 5. under `ENFORCE` with `NO_DATA` rejecting, where the seed is the only local data source and the store has no
-     *    pointer and `live` that pass Load's steps 1 and 2, the seed's whole load on this thread, **with the factory lock
-     *    released**, so a [trustManager] read meanwhile waits only for the lock's short holds: a seed that is absent,
-     *    unreadable, or does not install throws [IllegalStateException] (`SEED_UNREADABLE`) instead of every handshake
-     *    being rejected. Then the lock is taken again, and a [trustManager] created meanwhile gets its snapshot;
+     * 5. under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` required, where the seed is the only local data source
+     *    and the store has no pointer and `live` that pass Load's steps 1 and 2, the seed's whole load on this thread,
+     *    **with the factory lock released**, so a [trustManager] read meanwhile waits only for the lock's short holds:
+     *    a seed that is absent, unreadable, or does not install throws [IllegalStateException] (`SEED_UNREADABLE`)
+     *    instead of every handshake being rejected. Then the lock is taken again, and a [trustManager] created
+     *    meanwhile gets its snapshot;
      * 6. the flip to `STARTED`, and one task on the loader thread `revokt-loader-<n>`: the seed's load unless step 5 ran
      *    it, then, with a fetching source, the first sync, then the data's `pending` cleared. The loader then syncs on
      *    its schedule (spec §5.1, §7.1, #147): 6 h plus a jitter of up to 36 min after a poll that did not fail, the
@@ -611,6 +642,7 @@ public class Revokt private constructor(
      * deregistered.
      */
     private fun startLocked(): Pair<CountDownLatch, TimeMark> {
+        checkGuard("Revokt.startLocked") { lock.isHeldByCurrentThread }
         // Once the loader runs it owns the store: only close(), after stopping the loader, releases it (spec §5.1).
         var loaderOwnsStore = false
         try {
@@ -825,8 +857,10 @@ public class Revokt private constructor(
     }
 
     /** [close]'s pending calls, under [lock]: the sync and the reset queued or running, each detached. */
-    private fun takePendingLocked(): List<CompletableFuture<*>> =
-        listOfNotNull(schedule.takeLocked(), resets.takeLocked())
+    private fun takePendingLocked(): List<CompletableFuture<*>> {
+        checkGuard("Revokt.takePendingLocked") { lock.isHeldByCurrentThread }
+        return listOfNotNull(schedule.takeLocked(), resets.takeLocked())
+    }
 
     /**
      * Syncs now (spec §4 `sync`, §5.1), ignoring the poll interval and the due-time gate, and returns how the sync
@@ -1043,11 +1077,14 @@ public class Revokt private constructor(
 
     /**
      * The sole-seed `ENFORCE` configuration (spec §4 S bullet) for [settings]' pair: `ENFORCE`, `NO_DATA` rejecting,
-     * and a seed, which in 0.2 is always the only local data source (the store is in memory, fresh at every build).
+     * `CRLITE` (the seed's dataset) required, and a seed, which in 0.2 is always the only local data source (the store
+     * is in memory, fresh at every build). A dataset that is not required never produces `NO_DATA`, so its unreadable
+     * seed is a warning, as V `NO_DATA_AT_FLIP` reads it.
      */
     private fun soleSeed(settings: Settings): Boolean =
         settings.enforcement == Enforcement.ENFORCE &&
             settings.policy.policy.outcome(Rule.NO_DATA) == Outcome.REJECT &&
+            Dataset.CRLITE in settings.policy.policy.requiredDatasets &&
             config.seed != null
 
     /** [start]'s wait for the start task: up to `awaitData` from the flip, measured on the configured time source. */
@@ -1112,6 +1149,18 @@ public class Revokt private constructor(
             }
         return pool
     }
+
+    /** Whether this thread is the loader's (by identity, never by name): a guard's writer on the loader (#462). */
+    internal fun onLoader(): Boolean = Thread.currentThread() === loaderThread
+
+    /**
+     * Whether this thread is [close]'s, past the flip to `CLOSED`: a guard's writer once nothing else writes (#462).
+     * [close] writes [SyncSchedule.nextSyncAtMillis] in a `finally` that runs even when stopping the loader threw.
+     */
+    internal fun closingThread(): Boolean = lifecycle == RevoktLifecycle.CLOSED && closing === Thread.currentThread()
+
+    /** [closingThread], once the loader thread has ended: [close] is then [indexed]'s one writer (#462). */
+    private fun closingAfterStop(): Boolean = closingThread() && loaderThread?.isAlive != true
 
     private fun checkNotFromStart(what: String = "start()/close()") {
         check(Thread.currentThread() !== startThread) { "re-entrant $what from the start() thread" }

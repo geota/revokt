@@ -118,25 +118,24 @@ class FakeRevoktTest {
 
     @Test
     fun `a seed added to the preset is SEED_UNREADABLE, the engine listing no format, and installs nothing`() {
-        fun withSeed(enforcement: Enforcement): Revokt =
-            FakeRevokt
-                .builder()
-                .enforcement(enforcement)
-                .channel(CrliteChannel.DEFAULT)
-                .seed(SeedSource.of { seedArchive(CrliteChannel.DEFAULT, "V3").inputStream() })
-                .open()
-        // The preset keeps DEFAULT's NO_DATA = REJECT, so under ENFORCE the seed is the sole local source, and start()
-        // throws (spec §4 S bullet).
-        val enforced = withSeed(Enforcement.ENFORCE)
-        val thrown = assertFailsWith<IllegalStateException> { enforced.start() }
-        assertTrue("SEED_UNREADABLE" in thrown.message.orEmpty(), thrown.message)
-        val observed = withSeed(Enforcement.OBSERVE)
-        observed.start()
-        val state = observed.state.value
-        val warning = state.warnings.single { it.code == WarningCode.SEED_UNREADABLE }
-        // The archive's header is well formed and its filter format is V3: what stops it is the engine's empty list.
-        assertTrue("filterFormat" in warning.message, warning.message)
-        assertNull(state.dataStates.getValue(Dataset.CRLITE).generationId)
+        // The preset keeps DEFAULT's NO_DATA = REJECT but requires no dataset, so the seed is never the sole local
+        // source of a required dataset and start() succeeds with a warning under every enforcement, ENFORCE included
+        // (spec §4 S bullet): a dataset that is not required never produces NO_DATA.
+        for (enforcement in listOf(Enforcement.ENFORCE, Enforcement.OBSERVE)) {
+            val revokt =
+                FakeRevokt
+                    .builder()
+                    .enforcement(enforcement)
+                    .channel(CrliteChannel.DEFAULT)
+                    .seed(SeedSource.of { seedArchive(CrliteChannel.DEFAULT, "V3").inputStream() })
+                    .open()
+            revokt.start()
+            val state = revokt.state.value
+            val warning = state.warnings.single { it.code == WarningCode.SEED_UNREADABLE }
+            // The archive's header is well formed and its filter format is V3: the engine's empty list stops it.
+            assertTrue("filterFormat" in warning.message, "$enforcement: ${warning.message}")
+            assertNull(state.dataStates.getValue(Dataset.CRLITE).generationId, "$enforcement")
+        }
     }
 
     @Test
