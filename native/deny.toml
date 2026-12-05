@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# cargo-deny over revokt-upki-shim's dependency graph (#132; DECISIONS #9: CI-only, with cargo-deny and licence checks).
+# The nightly native job runs, from native/:
+#   cargo deny --manifest-path revokt-upki-shim/Cargo.toml --locked check
+# The shim is the graph's only root, so revokt-oracle's dependencies are not checked here.
+
+[graph]
+# Every platform the shim may be built on: an advisory or licence on a Windows-only crate fails too.
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# The licences of the shim's graph today (`cargo deny --manifest-path revokt-upki-shim/Cargo.toml list`); a crate
+# under any other fails the check and is reviewed before it is added here.
+allow = ["Apache-2.0", "MIT", "ISC", "MPL-2.0", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+[licenses.private]
+# The workspace's own crates are `publish = false`.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# upki only, at its pinned tag (gradle/oracle-matrix.properties `upki`); Cargo.lock pins the tag's commit.
+allow-git = ["https://github.com/rustls/upki"]
+required-git-spec = "tag"

@@ -15,9 +15,6 @@
   -Prevokt.purityGate -Prevokt.native -Prevokt.ci --no-configuration-cache
 ```
 
-`-Prevokt.native` includes `revokt-engine-upki`, which does not exist until the 0.2 upki issue; until then the command
-fails at settings evaluation with it, so drop that flag.
-
 The first command adds trusted keys, and checksums only for the artifacts it cannot verify by signature. The second
 adds a SHA-256 beside every signature: when the `.asc` file cannot be fetched (Maven Central's rate limit), Gradle falls
 back to the checksum, and an artifact with neither fails verification (#275). Gradle's writer drops the comment in

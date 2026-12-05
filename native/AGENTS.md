@@ -6,6 +6,8 @@ Rules that differ from the root `AGENTS.md`:
   pinned in `rust-toolchain.toml`.
 - These are oracles: they decide what revokt must agree with and are never shipped. Changing an oracle's behaviour is a
   `spec` PR when it changes an equivalence class (spec §3.2, §9.2).
+- `revokt-upki-shim` adds no crate beyond upki's graph; `cargo deny --manifest-path revokt-upki-shim/Cargo.toml --locked
+  check` (native/deny.toml) passes before a change to it or to `Cargo.lock` is pushed.
 - Every panic is caught at the FFI boundary (`catch_unwind`); a crash in an oracle never fails revokt's gate, it is
   reported upstream (spec §9.2).
 - Go is not installed on the PR tier, and no CI job builds the Go oracles yet (`producer-oracle`, `zlint-oracle`, each its

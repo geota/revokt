@@ -31,6 +31,9 @@
 "area/bom":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bom/**"]
+"area/upki":
+  - changed-files:
+      - any-glob-to-any-file: ["native/revokt-upki-shim/**", "revokt-engine-upki/**"]
 "area/seed":
   - changed-files:
       - any-glob-to-any-file: ["data/seed/**", ".github/workflows/release-seed.yml", ".github/scripts/seed_*", "docs/attestation/seed-*"]

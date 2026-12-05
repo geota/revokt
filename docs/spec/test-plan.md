@@ -1570,8 +1570,10 @@ Moved here from the spec's §3.2 at revision 59 (#216), verbatim; references to 
 Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` pins the git tag) `ffi.rs`, `revocation/mod.rs` and `rustls-upki` (Appendix A).
 - *Name*: `"upki"`, the `engineName` of its `ENGINE_ERROR` findings.
 - *Formats*: `{V3, V4}`. upki's `clubcard-crlite` dependency (`bincode` feature) decodes both version bytes (`Encoding::read` accepts 3 and 4), so Mozilla's v3 filters are read as served; the C2SP spec says v4 and the crate is laxer than the spec. The engine never transcodes.
-- *Lifecycle*: `prepare` writes the files verbatim into a fresh directory, writes a TOML config whose
-  `cache_dir` is that directory and calls `revokt_upki_config_new`; the returned `PreparedGeneration`
+- *Lifecycle*: `prepare` writes the files verbatim into a fresh directory's `revocation/` (upki reads
+  `<cache-dir>/revocation/`), writes a TOML config whose `cache-dir` is that directory (with upki's default
+  `[revocation] fetch-url`, which its config requires and the shim never uses) and calls
+  `revokt_upki_config_new`, a refused config failing `prepare`; the returned `PreparedGeneration`
   owns that handle and directory and its `query` runs `revokt_upki_check` against the handle, so the
   engine probes below exercise the real native path; `activate` publishes the handle with a `@Volatile`
   swap and frees the previous handle with `revokt_upki_config_free` once in-flight queries on it drain
@@ -1588,8 +1590,9 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   IssuerSpkiHash, Vec<CtTimestamp>)` + `Store::check` (verified in upki 1.0.1 `revocation/mod.rs`),
   and returns ffi.rs's result codes, mapping `Store::check`'s `Result` exactly as
   `upki_check_revocation` does, so the table below is unchanged; upstreaming the check function to
-  rustls/upki is attempted but not required. upki takes no time. Panics surface as
-  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim.
+  rustls/upki is attempted but not required. The shim enables upki's `capi` feature and returns
+  `ffi.rs`'s own `upki_result`, errors through its `From<Error>`. upki takes no time. Panics surface as
+  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim; a throw from the native call is `ENGINE_ERROR`.
 - *Result mapping* (fixed; the suite asserts the table):
 
 | upki result | `CrliteQueryResult` | Suite treatment |
