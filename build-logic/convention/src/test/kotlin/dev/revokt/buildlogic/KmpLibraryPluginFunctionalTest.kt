@@ -56,7 +56,15 @@ class KmpLibraryPluginFunctionalTest {
         GradleRunner.create()
             .withProjectDir(dir)
             .withPluginClasspath()
-            .withArguments("verifyDependencyScopes", "--offline", "--stacktrace")
+            // Generating the POMs and module files resolves the probe's classpaths, which an offline probe cannot lock: the
+            // declared dependencies and constraints are checked here, and the scan of the generated files in
+            // VerifyDependencyScopesTaskTest and by every module's check.
+            .withArguments(
+                listOf("verifyDependencyScopes", "--offline", "--stacktrace") +
+                    listOf("Jvm", "KotlinMultiplatform").flatMap { p ->
+                        listOf("-x", "generatePomFileFor${p}Publication", "-x", "generateMetadataFileFor${p}Publication")
+                    },
+            )
 
     @Test
     fun `verifyDependencyScopes passes JMH declared in an unpublished benchmark compilation`() {
@@ -88,6 +96,23 @@ class KmpLibraryPluginFunctionalTest {
             } finally {
                 dir.deleteRecursively()
             }
+        }
+    }
+
+    @Test
+    fun `verifyDependencyScopes fails a JMH constraint on a published variant`() {
+        // A constraint resolves nothing here but is published, in the POM's dependencyManagement and in module.json.
+        val dir = project(
+            """
+            dependencies { constraints { add("jvmMainImplementation", "$JMH") } }
+            """.trimIndent(),
+        )
+        try {
+            val result = scopes(dir).buildAndFail()
+            assertEquals(TaskOutcome.FAILED, result.task(":verifyDependencyScopes")?.outcome, result.output)
+            assertTrue(result.output.contains("[org.openjdk.jmh:jmh-core]"), result.output)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

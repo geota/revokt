@@ -56,7 +56,8 @@ conscrypt = "2.8.0"
 conscrypt-previous = "2.7.0"
 # The per-handshake benchmarks (#146, spec §2 goal 5, §9): revokt-engine's jvmBenchmark compilation only, never
 # published (verifyDependencyScopes asserts it). kotlinx-benchmark 0.5.0 (2026-09-01), the newest stable; JMH 1.37,
-# its default, is GPL-2.0 with the Classpath Exception, admitted for that source set only (security.yml).
+# its default, is GPL-2.0 with the Classpath Exception; its licence exception, scoped to that source set, is pending in
+# security.yml (#146's PR, Open questions).
 kotlinx-benchmark = "0.5.0"
 jmh = "1.37"
 

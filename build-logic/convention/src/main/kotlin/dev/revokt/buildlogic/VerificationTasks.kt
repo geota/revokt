@@ -123,7 +123,8 @@ abstract class VerifySeedJarTask : DefaultTask() {
  * Spec §3 "Dependency scopes": Okio and revokt-clubcard are `implementation` (never in an api variant); kotlinx-coroutines
  * is `api` in revokt-engine; revokt-engine is `api` in revokt-jsse; OkHttp, Ktor and bcprov appear only in their own binding; nothing under native/ or the upki
  * engine is reachable from a published module; JMH and kotlinx-benchmark stay in the unpublished benchmark source set
- * (#146).
+ * (#146): neither declared as a dependency or a constraint on a published variant, nor named in a generated POM or Gradle
+ * module file (the BOM's included).
  */
 abstract class VerifyDependencyScopesTask : DefaultTask() {
     @get:Input
@@ -136,6 +137,19 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
     /** `group:name` of every dependency declared on the runtime variants. */
     @get:Input
     abstract val runtimeDependencies: SetProperty<String>
+
+    /** `group:name` of every dependency constraint on the api and runtime variants (a BOM's are all constraints). */
+    @get:Input
+    abstract val constraints: SetProperty<String>
+
+    /** The publications' generated POMs and Gradle module files, which carry constraints and platforms as published. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val publicationFiles: ConfigurableFileCollection
+
+    init {
+        constraints.convention(emptySet())
+    }
 
     @TaskAction
     fun verify() {
@@ -166,11 +180,24 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
         }
         val forbidden = all.filter { it.startsWith("dev.revokt:revokt-engine-upki") || it.startsWith("dev.revokt:revokt-oracle") }
         if (forbidden.isNotEmpty()) fail("verifyDependencyScopes: $name reaches a CI-only oracle or engine $forbidden; oracles are tools, never shipped (CONTRIBUTING §3).")
-        // JMH is GPL-2.0 with the Classpath Exception, admitted by security.yml for the benchmark source set only (#146).
-        val benchmarkOnly = all.filter { it.startsWith("org.openjdk.jmh:") || it.startsWith("org.jetbrains.kotlinx:kotlinx-benchmark") }
+        // JMH is GPL-2.0 with the Classpath Exception; its licence exception, scoped to the benchmark source set, is pending
+        // in security.yml (#146's PR, Open questions).
+        val benchmarkOnly = (all + constraints.get()).filter { isBenchmarkOnly(it) }
         if (benchmarkOnly.isNotEmpty()) {
             fail("verifyDependencyScopes: $name's published variants declare $benchmarkOnly; JMH and kotlinx-benchmark belong only in the unpublished benchmark source set (#146).")
         }
+        val published = publicationFiles.files.filter { f -> f.isFile && BENCHMARK_ONLY.any { f.readText().contains(it) } }
+        if (published.isNotEmpty()) {
+            fail("verifyDependencyScopes: ${published.map { it.name }} of $name name JMH or kotlinx-benchmark; they belong only in the unpublished benchmark source set (#146).")
+        }
+    }
+
+    private companion object {
+        /** The coordinates prefixes of the benchmark-only dependencies, as `group:name` and as published text. */
+        val BENCHMARK_ONLY = listOf("org.openjdk.jmh", "kotlinx-benchmark")
+
+        fun isBenchmarkOnly(coordinates: String): Boolean =
+            coordinates.startsWith("org.openjdk.jmh:") || coordinates.startsWith("org.jetbrains.kotlinx:kotlinx-benchmark")
     }
 }
 
