@@ -1561,7 +1561,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
   upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
 - 2026-12-05 (lead, #118, for the maintainer to confirm): **the `revokt-oracle` Panama binding is a jvm compilation of
-  revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B111).** Of #118's two layouts it is the
+  revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B112).** Of #118's two layouts it is the
   source set of revokt-engine's tests rather than a module beside `revokt-engine-upki`: the compilation is associated
   with the jvm tests, so the binding's tests replay the corpus `ProducerCorpus` builds and the goldens `Oracle3a`,
   `Oracle3b` and `canonical-json.tsv` hold, and #100's differential target can call revokt's JSON code, without a

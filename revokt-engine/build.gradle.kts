@@ -384,7 +384,7 @@ configurations.consumable("deviceReplayBundle") {
 }
 
 // The Panama binding of native/revokt-oracle (spec §9.1 "Harness": differential oracles in process; #118, DECISIONS
-// B111): a jvm compilation `oracle` (src/jvmOracle) associated with the tests, so it reads the replay corpus, the
+// B112): a jvm compilation `oracle` (src/jvmOracle) associated with the tests, so it reads the replay corpus, the
 // goldens and the JSON code as they do, and its task jvmOracleTest, part of `check` under -Prevokt.native only:
 // `./gradlew check` neither compiles nor loads it. JDK 22 API and bytecode, built and run on JDK 25, as
 // revokt-engine-upki (DECISIONS B109). In no publication: a compilation other than main is never published, and
