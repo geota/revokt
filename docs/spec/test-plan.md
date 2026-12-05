@@ -213,6 +213,12 @@ tests; **live checks** are informational.
   `FeedHostRevokedTest`); [0.3] an
   OkHttp base client whose trust manager is revokt's (wired with `.revokt(...)`) → `build()` throws
   `IllegalArgumentException` (`OkHttpFetcherBuildTest`; the message names the rule and never a URL, `RevoktBuilderTest`);
+  [0.3] a JDK fetcher over a socket factory revokt's `sslContext()` made → `build()` throws `IllegalArgumentException`,
+  and once the default is replaced after `build()` a sync → `FAILED` with `CHANGESET_FETCH` (`JdkHttpFetcherLockoutTest`);
+  [0.3] an OkHttp base client over a bare socket factory revokt's `sslContext()` made, with a plain trust manager →
+  `build()` throws `IllegalArgumentException` (`OkHttpFetcherBuildTest`), and a sync over it, wrapped → `FAILED` with
+  `CHANGESET_FETCH` (`OkHttpFetcherTest`); a `.revokt(...)` client's socket factory as `HttpsURLConnection`'s default →
+  the JDK fetcher's `build()` throws `IllegalArgumentException` (`RevoktOkHttpTest`);
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
@@ -674,11 +680,11 @@ tests; **live checks** are informational.
     reaches the engine; `timeoutMillis` and an interrupt end a request that never answers. `KtorHttpFetcherBuildTest`
     [JVM] (§4 self-lockout R, R `CIO_ON_ANDROID`): a client whose engine configuration an adapter marked, or a CIO
     client whose `https.trustManager` is a `RevoktTrustManager`, or an OkHttp engine whose `preconfigured` client is
-    wired with `.revokt(...)` (as wired; revokt's socket factory with a plain trust manager; a plain factory with
-    revokt's trust manager), → `build()` throws `IllegalArgumentException`, and a fetch over it, wrapped, throws
-    `IOException` before any request; a `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws;
-    the OkHttp engine with no, a plain or a cleartext-only `preconfigured` client builds and fetches; CIO with the
-    probe answering Android → `build()`
+    wired with revokt (as wired; revokt's socket factory with a plain trust manager; a bare `sslContext()` factory
+    with a plain trust manager; a plain factory with revokt's trust manager), → `build()` throws
+    `IllegalArgumentException`, and a fetch over it, wrapped, throws `IOException` before any request; a
+    `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws; the OkHttp engine with no, a plain or
+    a cleartext-only `preconfigured` client builds and fetches; CIO with the probe answering Android → `build()`
     throws naming `CIO_ON_ANDROID`, another engine on Android and CIO on the JVM build. A fetcher over a client wired by
     each adapter of §5.4 → `build()` throws `IllegalArgumentException`: a row of that adapter's test class.
   - `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorCioTest`, `RevoktKtorAndroidTest` [JVM; one class per
@@ -803,7 +809,9 @@ tests; **live checks** are informational.
     work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider → failure and the
     work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry, except
     `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the work
-    and removes the provider; on an instance running on the in-memory fallback the worker's sync installs in memory;
+    and removes the provider; the default name's unique work is `dev.revokt.sync.default`, written out in the test, and
+    `WorkManager.cancelUniqueWork` by that name alone cancels it; on an instance running on the in-memory fallback the
+    worker's sync installs in memory;
     the request is periodic at 6 h with a 1 h flex, `CONNECTED`, exponential from 30 s, and carries its name under
     `dev.revokt.sync.name`; WorkManager creates the worker by its class name from the enqueued request and its run syncs;
     a missing provider and a `CLOSED` instance are logged at `ERROR`; `install` registers one lifecycle observer per name,

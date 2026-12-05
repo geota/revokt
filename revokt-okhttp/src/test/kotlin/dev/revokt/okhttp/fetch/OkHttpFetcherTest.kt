@@ -4,11 +4,16 @@
 package dev.revokt.okhttp.fetch
 
 import com.sun.net.httpserver.HttpExchange
+import dev.revokt.CrliteChannel
+import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
+import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
+import dev.revokt.SyncFailure
+import dev.revokt.SyncOutcome
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.OkHttpFetcher
 import dev.revokt.okhttp.revokt
@@ -29,6 +34,7 @@ import java.io.InterruptedIOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -44,6 +50,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -458,6 +465,8 @@ class OkHttpFetcherTest {
                     wired,
                     // revokt's socket factory with a plain trust manager.
                     base().sslSocketFactory(wired.sslSocketFactory, trustManager).build(),
+                    // A bare socket factory from revokt's sslContext() with a plain trust manager (#480).
+                    base().sslSocketFactory(revokt.sslContext(trustManager).socketFactory, trustManager).build(),
                     // A RevoktTrustManager with the platform's socket factory.
                     base()
                         .sslSocketFactory(
@@ -482,6 +491,48 @@ class OkHttpFetcherTest {
             }
         } finally {
             revokt.close()
+        }
+    }
+
+    @Test
+    fun `a wrapped fetcher over a bare sslContext() factory fails the sync, FAILED with CHANGESET_FETCH`() {
+        // #480: the loader maps the refusal as it does JdkHttpFetcher's (JdkHttpFetcherLockoutTest). The refusal comes
+        // before any request; the base client resolves no host either, so a regression fails here without the network.
+        val other =
+            Revokt
+                .builder()
+                .seed(SeedSource.none())
+                .http(HttpFetcher { throw IOException("unused") })
+                .build()
+        try {
+            val noDns =
+                object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> = throw UnknownHostException(hostname)
+                }
+            val inner =
+                fetcher(base().sslSocketFactory(other.sslContext().socketFactory, trustManager).dns(noDns).build())
+            val wrapped = HttpFetcher { inner.fetch(it) }
+            Revokt
+                .builder()
+                .seed(SeedSource.none())
+                .channel(CrliteChannel.COMPAT)
+                .remoteSettings(MozillaRemoteSettings.DEFAULT)
+                .enforcement(Enforcement.OBSERVE)
+                .http(wrapped)
+                .build()
+                .use { revokt ->
+                    // The start task's first sync is the one to read: a later one is held back by the backoff.
+                    revokt.start()
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                    while (revokt.state.value.lastSync == null && System.nanoTime() < deadline) Thread.sleep(10)
+                    val synced = checkNotNull(revokt.state.value.lastSync) { "no first sync" }
+                    assertEquals(SyncOutcome.FAILED, synced.outcome, "$synced")
+                    assertEquals(SyncFailure.CHANGESET_FETCH, synced.failure, "$synced")
+                    val cause = assertIs<IOException>(synced.cause, "$synced")
+                    assertEquals("OkHttpFetcher's base client is wired with revokt", cause.message)
+                }
+        } finally {
+            other.close()
         }
     }
 

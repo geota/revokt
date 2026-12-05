@@ -5,8 +5,12 @@ package dev.revokt.android.fetch
 
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
+import dev.revokt.HttpFetcher
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktStorage
+import dev.revokt.SeedSource
 import dev.revokt.android.AndroidHttpFetcher
+import dev.revokt.jsse.Revokt
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -87,6 +91,28 @@ class AndroidHttpFetcherTest {
     fun `android fetcher fetches https only and names no URL beyond its scheme`() {
         val e = assertThrows(IOException::class.java) { fetcher.fetch(request("http://127.0.0.1:1/x")) }
         assertEquals("AndroidHttpFetcher fetches https only, got http", e.message)
+    }
+
+    @Test
+    fun `android fetcher a socket factory from revokt's sslContext fails every fetch before any request`() {
+        // Spec §10 "No self-lockout": the check JdkHttpFetcher shares, at fetch time (JdkHttpFetcherLockoutTest).
+        val revokt =
+            Revokt
+                .builder()
+                .seed(SeedSource.none())
+                .storage(RevoktStorage.inMemory())
+                .http(HttpFetcher { throw IOException("unused") })
+                .build()
+        try {
+            val wired = AndroidHttpFetcher { revokt.sslContext().socketFactory }
+            LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
+                val e = assertThrows(IOException::class.java) { wired.fetch(request(server.url("/ok"))) }
+                assertEquals("AndroidHttpFetcher's socket factory is wired with revokt", e.message)
+                assertEquals(0, server.hits("/ok"))
+            }
+        } finally {
+            revokt.close()
+        }
     }
 
     @Test

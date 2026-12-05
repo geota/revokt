@@ -11,8 +11,8 @@ import dev.revokt.RevoktInternalApi
  * (spec §4 R): a client the spec refuses fails the build, not a later fetch. `build()` calls [requireBuildable] once,
  * after its own checks and before it creates anything, and lets the `IllegalArgumentException` through.
  *
- * `@RevoktInternalApi`: the bindings' fetchers (`OkHttpFetcher`) implement it; a consumer's own fetcher has nothing
- * for revokt to check.
+ * `@RevoktInternalApi`: the bindings' fetchers (`OkHttpFetcher`) and `JdkHttpFetcher` implement it; a consumer's own
+ * fetcher has nothing for revokt to check.
  */
 @RevoktInternalApi
 public interface CheckedHttpFetcher : HttpFetcher {
