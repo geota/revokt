@@ -16,12 +16,14 @@ import dev.revokt.upki.UpkiFixtures.generation
 import dev.revokt.upki.UpkiFixtures.query
 import dev.revokt.upki.UpkiFixtures.sct
 import okio.ByteString.Companion.toByteString
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.test.Test
@@ -38,6 +40,9 @@ class UpkiEngineLifecycleTest {
     @TempDir lateinit var work: Path
 
     private val shim = StubShim()
+
+    @AfterEach
+    fun noShimMisuse() = shim.assertNoViolations()
 
     private fun engine(drainMillis: Long = 1_000) = UpkiRevocationEngine(shim, work, drainMillis)
 
@@ -85,7 +90,7 @@ class UpkiEngineLifecycleTest {
             // Discarded: it answers ENGINE_ERROR without reaching the shim, and close() again is a no-op.
             assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(query(sct(1, 1))))
             prepared.close()
-            assertEquals(0, shim.checks.size)
+            assertEquals(0, shim.checkCalls.get())
             assertFailsWith<IllegalStateException> { engine.activate(prepared) }
         }
     }
@@ -123,6 +128,55 @@ class UpkiEngineLifecycleTest {
                 release.countDown()
                 pool.shutdownNow()
             }
+        }
+    }
+
+    @Test
+    fun `a generation released by the engine's close() answers ENGINE_ERROR without reaching the shim`() {
+        val engine = engine()
+        val active = engine.prepare(generation("a"))
+        engine.activate(active)
+        val pending = engine.prepare(generation("b"))
+        engine.close()
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, pending.query(query(sct(1, 1))))
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, active.query(query(sct(1, 1))))
+        assertEquals(0, shim.checkCalls.get())
+    }
+
+    @Test
+    fun `a superseded generation answers ENGINE_ERROR without reaching the shim`() {
+        engine().use { engine ->
+            val first = engine.prepare(generation("a"))
+            engine.activate(first)
+            engine.activate(engine.prepare(generation("b")))
+            assertEquals(listOf(shim.handles.first()), shim.freed)
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, first.query(query(sct(1, 1))))
+            assertEquals(0, shim.checkCalls.get())
+        }
+    }
+
+    @Test
+    fun `a query whose generation is swapped out before it enters the handle reads the new one`() {
+        lateinit var engine: UpkiRevocationEngine
+        lateinit var next: dev.revokt.PreparedGeneration
+        val swapped = AtomicBoolean(false)
+        // Between the query's read of the live generation and its entry into that handle, activate() swaps in the
+        // next one and frees the one the query read: the query must not enter it, and answers from the new one.
+        engine =
+            UpkiRevocationEngine(shim, work, 1_000) {
+                if (swapped.compareAndSet(false, true)) engine.activate(next)
+            }
+        engine.use {
+            engine.activate(engine.prepare(generation("a")))
+            next = engine.prepare(generation("b"))
+            val (first, second) = shim.handles
+            shim.answer = { UpkiResult.REVOCATION_REVOKED }
+            assertEquals(CrliteQueryResult.REVOKED, engine.query(query(sct(1, 1))))
+            assertTrue(swapped.get())
+            assertEquals(listOf(first), shim.freed)
+            assertEquals(listOf(second), shim.checks.map { it.handle })
+            assertEquals(1, shim.checkCalls.get())
         }
     }
 

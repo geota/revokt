@@ -14,9 +14,15 @@ import dev.revokt.RevoktInternalApi
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/** A stand-in for the native shim: records every call and answers [answer]'s code. */
+/**
+ * A stand-in for the native shim: records every call and answers [answer]'s code. A free of a handle it did not hand
+ * out or already freed, and a check on such a handle (a use-after-free over the real shim), is recorded in
+ * [violations] and thrown as an [AssertionError], which the engine's `RuntimeException` catch cannot turn into
+ * `ENGINE_ERROR`; [assertNoViolations] runs after every test.
+ */
 internal class StubShim : UpkiShim {
     class Check(
         val handle: Long,
@@ -35,6 +41,24 @@ internal class StubShim : UpkiShim {
     val freed = CopyOnWriteArrayList<Long>()
     val checks = CopyOnWriteArrayList<Check>()
 
+    /** Every check call, counted before the handle is validated, so a refused check still counts. */
+    val checkCalls = AtomicInteger(0)
+    val violations = CopyOnWriteArrayList<String>()
+
+    private fun require(
+        ok: Boolean,
+        what: () -> String,
+    ) {
+        if (ok) return
+        val message = what()
+        violations += message
+        throw AssertionError(message)
+    }
+
+    fun assertNoViolations() {
+        if (violations.isNotEmpty()) throw AssertionError("shim misuse: $violations")
+    }
+
     /** The code configNew answers; anything but 0 refuses the config. */
     @Volatile var openCode = 0
 
@@ -50,7 +74,7 @@ internal class StubShim : UpkiShim {
     }
 
     override fun configFree(handle: Long) {
-        check(handle in handles && handle !in freed) { "free of $handle, handed out $handles, freed $freed" }
+        require(handle in handles && handle !in freed) { "free of $handle, handed out $handles, freed $freed" }
         freed += handle
     }
 
@@ -60,7 +84,8 @@ internal class StubShim : UpkiShim {
         issuerSpkiHash: ByteArray,
         scts: List<UpkiShim.Sct>,
     ): Int {
-        check(handle in handles && handle !in freed) { "check on $handle after it was freed" }
+        checkCalls.incrementAndGet()
+        require(handle in handles && handle !in freed) { "check on $handle, handed out $handles, freed $freed" }
         return Check(handle, serial, issuerSpkiHash, scts).also { checks += it }.let(answer)
     }
 }

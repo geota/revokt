@@ -78,14 +78,29 @@ kotlin.sourceSets.named("test") {
     kotlin.srcDir(engineProbes.map { layout.buildDirectory.dir("generated/engineProbes/kotlin").get() })
 }
 
-// The shim, built by cargo from native/ with its pinned toolchain and Cargo.lock. Cargo decides what is up to date.
+// The shim, built by cargo from native/ with its pinned toolchain and Cargo.lock. Cargo decides what is up to date. The
+// target directory and profile are named here, so CARGO_TARGET_DIR or a cargo config's build.target-dir cannot move
+// the library away from the path the tests load: cargo's dev profile writes to <target-dir>/debug.
 val nativeDir = rootProject.layout.projectDirectory.dir("native")
-val shimLibrary = nativeDir.file("target/debug/${System.mapLibraryName("revokt_upki_shim")}")
+val cargoTargetDir = nativeDir.dir("target")
+val cargoProfile = "dev"
+val cargoProfileDir = "debug"
+val shimLibrary = cargoTargetDir.file("$cargoProfileDir/${System.mapLibraryName("revokt_upki_shim")}")
 val buildUpkiShim =
     tasks.register<Exec>("buildUpkiShim") {
         description = "Builds native/revokt-upki-shim (cargo build --locked), the one native artifact the engine loads."
         workingDir = nativeDir.asFile
-        commandLine("cargo", "build", "--locked", "-p", "revokt-upki-shim")
+        commandLine(
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "revokt-upki-shim",
+            "--profile",
+            cargoProfile,
+            "--target-dir",
+            cargoTargetDir.asFile.absolutePath,
+        )
         doNotTrackState("cargo tracks the native build")
     }
 

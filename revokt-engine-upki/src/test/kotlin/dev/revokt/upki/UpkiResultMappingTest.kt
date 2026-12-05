@@ -10,6 +10,7 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.upki.UpkiFixtures.generation
 import dev.revokt.upki.UpkiFixtures.query
 import dev.revokt.upki.UpkiFixtures.sct
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
@@ -19,11 +20,18 @@ import kotlin.test.assertEquals
 class UpkiResultMappingTest {
     @TempDir lateinit var work: Path
 
+    private val shims = mutableListOf<StubShim>()
+
+    private fun stub(): StubShim = StubShim().also { shims += it }
+
+    @AfterEach
+    fun noShimMisuse() = shims.forEach { it.assertNoViolations() }
+
     /** The live engine's answer when the shim answers [code]. */
     private fun answer(code: Int): CrliteQueryResult = answer { code }
 
     private fun answer(shimAnswer: (StubShim.Check) -> Int): CrliteQueryResult {
-        val shim = StubShim().apply { answer = shimAnswer }
+        val shim = stub().apply { answer = shimAnswer }
         return UpkiRevocationEngine(shim, work, 1_000).use { engine ->
             engine.activate(engine.prepare(generation()))
             engine.query(query(sct(1, 1_500))).also { assertEquals(1, shim.checks.size) }
@@ -32,7 +40,7 @@ class UpkiResultMappingTest {
 
     @Test
     fun `the name is upki`() {
-        UpkiRevocationEngine(StubShim(), work, 1_000).use { assertEquals("upki", it.name) }
+        UpkiRevocationEngine(stub(), work, 1_000).use { assertEquals("upki", it.name) }
     }
 
     @Test
@@ -85,7 +93,7 @@ class UpkiResultMappingTest {
 
     @Test
     fun `the prepared generation maps by the same table`() {
-        val shim = StubShim()
+        val shim = stub()
         UpkiRevocationEngine(shim, work, 1_000).use { engine ->
             engine.prepare(generation()).use { prepared ->
                 for ((code, expected) in listOf(

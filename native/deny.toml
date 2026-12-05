@@ -7,7 +7,8 @@
 # The shim is the graph's only root, so revokt-oracle's dependencies are not checked here.
 
 [graph]
-# Every platform the shim may be built on: an advisory or licence on a Windows-only crate fails too.
+# No `targets` key, so the graph covers every platform: an advisory or licence on a Windows-only crate fails too. The
+# shim's own features only (upki with `capi`), not every optional feature of its dependencies.
 all-features = false
 
 [advisories]
@@ -35,6 +36,9 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# upki only, at its pinned tag (gradle/oracle-matrix.properties `upki`); Cargo.lock pins the tag's commit.
+# upki only, and only by a tag. cargo-deny matches git sources by URL and cannot name the tag, so the pin itself is
+# held by revokt-upki-shim/Cargo.toml (`tag = "v1.0.1"`, `version = "=1.0.1"`, the `upki` pin of
+# gradle/oracle-matrix.properties) and by Cargo.lock, which records the commit that tag points at; --locked refuses
+# any other.
 allow-git = ["https://github.com/rustls/upki"]
 required-git-spec = "tag"
