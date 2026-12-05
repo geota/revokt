@@ -153,6 +153,8 @@ jobs:
       # (2.9-3.3 GB): the job peaked at 15.1-15.7 GB used of the runner's 16 GB, and some attempts lost the runner.
       # The compiler's live heap (0.5 GB after GC) fits in the Gradle daemon's -Xmx3g.
       - name: check
+        env:
+          MALLOC_ARENA_MAX: "2"
         run: |
           # TEMPORARY (#484 measurement, removed before review): every 20 s, the runner's memory and each JVM's RSS.
           (
