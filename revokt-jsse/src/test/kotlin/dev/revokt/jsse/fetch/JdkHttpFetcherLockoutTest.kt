@@ -271,8 +271,8 @@ class JdkHttpFetcherLockoutTest {
     internal companion object {
         const val BUILD_REFUSAL: String =
             "http: JdkHttpFetcher's socket factory (HttpsURLConnection.getDefaultSSLSocketFactory()) is wired with " +
-                "revokt (a revokt instance's sslContext() made it); revokt's own fetches must not run behind a " +
-                "revokt trust manager (spec §4, §10 \"No self-lockout\")"
+                "revokt (revokt made it: a revokt instance's sslContext() or revokt-okhttp's .revokt(...)); revokt's " +
+                "own fetches must not run behind a revokt trust manager (spec §4, §10 \"No self-lockout\")"
         const val FETCH_REFUSAL: String = "JdkHttpFetcher's socket factory is wired with revokt"
     }
 }

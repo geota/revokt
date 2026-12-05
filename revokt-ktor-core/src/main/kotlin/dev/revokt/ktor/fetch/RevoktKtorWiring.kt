@@ -27,9 +27,9 @@ import javax.net.ssl.SSLSocketFactory
  * settings are read directly too, by reflection, so a client wired by hand is refused without the adapter: a CIO
  * engine's `https.trustManager` that is a `RevoktTrustManager`, and an OkHttp engine's `preconfigured` client wired
  * with revokt (its `x509TrustManager` a `RevoktTrustManager`, or its socket factory one revokt made: `.revokt(...)`'s
- * or a bare `sslContext()` one), which the engine builds its own client from. A trust manager set inside an engine's
- * `config { }` lambda (OkHttp's, Java's) or Android's `sslManager` is out of reach: a consumer that wires a revokt
- * trust manager there by hand is not detected.
+ * or a bare `sslContext()` one), which the engine builds its own client from. A trust manager or socket factory set
+ * inside an engine's `config { }` lambda (OkHttp's, Java's) or Android's `sslManager` is out of reach: a consumer that
+ * wires a revokt one there by hand is not detected.
  *
  * `@RevoktInternalApi`: the adapters call it; a consumer has nothing to mark.
  */

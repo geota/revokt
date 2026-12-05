@@ -103,7 +103,8 @@ class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
     default `CookieHandler` and `Authenticator`, which `HttpURLConnection` reads; the default `ResponseCache` only
     where `requestConfig` turns caching back on.
 
-  A revokt trust manager the consumer wires by hand into one of these lambdas, without the adapter, is not detected.
+  A revokt trust manager or socket factory the consumer wires by hand into one of these lambdas, without the adapter,
+  is not detected.
 
 **CIO on Android.** On an Android runtime, detected as R `PLATFORM_TRUST_MISMATCH` detects it (§4), CIO is refused at
 wiring, since `RootTrustManager`'s 2-arg overload throws with any `<domain-config>` (§5.2):

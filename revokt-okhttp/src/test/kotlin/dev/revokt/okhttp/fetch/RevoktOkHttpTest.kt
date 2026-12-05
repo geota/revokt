@@ -247,7 +247,13 @@ class RevoktOkHttpTest {
                         .http(fetcher)
                         .build()
                 }
-            assertTrue("JdkHttpFetcher's socket factory" in e.message.orEmpty(), "${e.message}")
+            assertEquals(
+                "http: JdkHttpFetcher's socket factory (HttpsURLConnection.getDefaultSSLSocketFactory()) is " +
+                    "wired with revokt (revokt made it: a revokt instance's sslContext() or revokt-okhttp's " +
+                    ".revokt(...)); revokt's own fetches must not run behind a revokt trust manager (spec §4, §10 " +
+                    "\"No self-lockout\")",
+                e.message,
+            )
             val request =
                 FetchRequest
                     .Builder()

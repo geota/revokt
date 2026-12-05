@@ -68,8 +68,8 @@ public class JdkHttpFetcher internal constructor(
     override fun requireBuildable() {
         require(!RevoktSocketFactories.isRevokts(socketFactory())) {
             "http: JdkHttpFetcher's socket factory (HttpsURLConnection.getDefaultSSLSocketFactory()) is wired with " +
-                "revokt (a revokt instance's sslContext() made it); revokt's own fetches must not run behind a " +
-                "revokt trust manager (spec §4, §10 \"No self-lockout\")"
+                "revokt (revokt made it: a revokt instance's sslContext() or revokt-okhttp's .revokt(...)); revokt's " +
+                "own fetches must not run behind a revokt trust manager (spec §4, §10 \"No self-lockout\")"
         }
     }
 
