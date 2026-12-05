@@ -179,6 +179,7 @@ jobs:
             -Prevokt.testJdk=${{ matrix.jdk }} \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64 \
             -Pkotlin.compiler.execution.strategy=in-process \
+            --no-build-cache \
             --no-daemon
       - name: test results on failure
         if: failure()
