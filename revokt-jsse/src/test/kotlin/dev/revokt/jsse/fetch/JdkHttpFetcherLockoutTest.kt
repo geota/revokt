@@ -20,12 +20,14 @@ import org.junit.jupiter.api.Timeout
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
+import java.lang.reflect.Modifier
 import java.net.InetAddress
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLContextSpi
 import javax.net.ssl.SSLSocketFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -116,10 +118,15 @@ class JdkHttpFetcherLockoutTest {
             ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), SetDefaultProbe::class.java.name)
                 .redirectError(ProcessBuilder.Redirect.INHERIT)
                 .start()
-        val lines = BufferedReader(InputStreamReader(probe.inputStream)).readLines()
-        assertTrue(probe.waitFor(30, TimeUnit.SECONDS), "the probe exited")
-        assertEquals(0, probe.exitValue(), "$lines")
-        assertEquals(listOf("default: $BUILD_REFUSAL", "fetcher: $BUILD_REFUSAL", "fetch: $FETCH_REFUSAL"), lines)
+        try {
+            val lines = BufferedReader(InputStreamReader(probe.inputStream)).readLines()
+            assertTrue(probe.waitFor(30, TimeUnit.SECONDS), "the probe exited")
+            assertEquals(0, probe.exitValue(), "$lines")
+            assertEquals(listOf("default: $BUILD_REFUSAL", "fetcher: $BUILD_REFUSAL", "fetch: $FETCH_REFUSAL"), lines)
+        } finally {
+            // A probe that hangs past the @Timeout is not left running.
+            probe.destroyForcibly()
+        }
     }
 
     @Test
@@ -188,6 +195,19 @@ class JdkHttpFetcherLockoutTest {
             assertEquals(provided.socketFactory.javaClass, context.socketFactory.javaClass)
             assertNotSame(context.socketFactory, context.socketFactory)
         }
+    }
+
+    @Test
+    fun `revokt's context overrides every SSLContextSpi engine method, so none falls back to the base class`() {
+        // A method a later JDK adds to SSLContextSpi would otherwise run the base implementation, not the provider's.
+        val spi = Class.forName("dev.revokt.jsse.RevoktSslContext\$Spi")
+        val declared = spi.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
+        val missing =
+            SSLContextSpi::class.java.declaredMethods
+                .filter { it.name.startsWith("engine") && !Modifier.isPrivate(it.modifiers) }
+                .map { it.name to it.parameterTypes.toList() }
+                .filterNot { it in declared }
+        assertEquals(emptyList(), missing)
     }
 
     /** A consumer's factory around [inner], forwarding every call. */

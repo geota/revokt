@@ -58,8 +58,9 @@ internal class RevoktSslContext(
 }
 
 /**
- * The socket factories every [RevoktSslContext] has handed out, process-wide and from any revokt instance, matched by
- * identity and held weakly: a factory its client dropped is forgotten. The providers return a new factory on every
+ * The socket factories every [RevoktSslContext] has handed out, from any revokt instance of this copy of revokt-jsse
+ * (one record per class loader that loaded it, so a shaded copy or another webapp's keeps its own), matched by identity
+ * and held weakly: a factory its client dropped is forgotten. The providers return a new factory on every
  * `getSocketFactory()`, so the factory itself is recorded, not its context.
  */
 internal object RevoktSocketFactories {

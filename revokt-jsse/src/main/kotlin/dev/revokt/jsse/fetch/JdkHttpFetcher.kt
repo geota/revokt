@@ -34,10 +34,13 @@ import javax.net.ssl.SSLSocketFactory
  * - **No self-lockout** (§4 `http` R, §10, trust-managers.md): `build()` throws `IllegalArgumentException` when that
  *   default factory is one a revokt instance's `sslContext()` handed out: set with
  *   `HttpsURLConnection.setDefaultSSLSocketFactory`, or the default after `SSLContext.setDefault(revokt.sslContext())`
- *   when nothing had read it before (`HttpsURLConnection` keeps the first default factory it reads). The feed would
- *   wait on the data it produces, and a revocation of the feed host would stop its own fetches. A fetch over such a factory throws `IOException` too, for a default replaced after `build()`
- *   or a fetcher wrapped in another. Residual: a factory that wraps revokt's, or one from a consumer's own
- *   `SSLContext` over `revokt.trustManager`, cannot be told from the platform's.
+ *   when nothing had read it before (`HttpsURLConnection` keeps the first default factory it reads, for the whole JVM,
+ *   so this `build()` check pins that default: a later `SSLContext.setDefault` no longer reaches `HttpsURLConnection`).
+ *   The feed would wait on the data it produces, and a revocation of the feed host would stop its own fetches. A fetch
+ *   over such a factory throws `IOException` too, for a default replaced after `build()` or a fetcher wrapped in
+ *   another. Residual: a factory that wraps revokt's (revokt-okhttp's `ContextSocketFactory` included), one from a
+ *   consumer's own `SSLContext` over `revokt.trustManager`, or one another copy of revokt-jsse (another class loader)
+ *   made cannot be told from the platform's.
  * - **Proxy:** `ProxySelector.getDefault()`; revokt configures none. A per-connection authenticator answers
  *   `RequestorType.PROXY` from `Authenticator.getDefault()` and never answers a server, so a 401 never reaches the
  *   JVM's default credentials. Basic auth to an HTTPS tunnel stays disabled by the JDK unless
