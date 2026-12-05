@@ -298,6 +298,13 @@ jobs:
       - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
       - name: reuse lint
         run: pipx run reuse==6.2.0 lint
+      # A merge that left its conflict markers in a tracked file (#477 merged DECISIONS.md with them). The `<<<<<<<`
+      # case also matches mid-line, where an editor joined it to the line above.
+      - name: no merge-conflict markers
+        run: |
+          if git grep -nE '(^|[^<])<{7} |^>{7} |^[|]{7} |^={7}$'; then
+            echo "::error::merge-conflict markers in tracked files"; exit 1
+          fi
       - name: actionlint (download script pinned by commit)
         run: |
           curl -sSfL -o download-actionlint.bash https://raw.githubusercontent.com/rhysd/actionlint/03d0035246f3e81f36aed592ffb4bebf33a03106/scripts/download-actionlint.bash
