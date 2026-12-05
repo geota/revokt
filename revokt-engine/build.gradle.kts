@@ -3,6 +3,8 @@
 
 import kotlinx.kover.gradle.plugin.dsl.CoverageUnit
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.util.Properties
 
 plugins {
@@ -379,4 +381,75 @@ class DeviceReplayOutput(
 configurations.consumable("deviceReplayBundle") {
     description = "The instrumented tier's replay bundle, for revokt-android's test APK (#386)."
     outgoing.artifact(deviceReplayDir) { builtBy(deviceReplayBundle) }
+}
+
+// The Panama binding of native/revokt-oracle (spec §9.1 "Harness": differential oracles in process; #118, DECISIONS
+// B111): a jvm compilation `oracle` (src/jvmOracle) associated with the tests, so it reads the replay corpus, the
+// goldens and the JSON code as they do, and its task jvmOracleTest, part of `check` under -Prevokt.native only:
+// `./gradlew check` neither compiles nor loads it. JDK 22 API and bytecode, built and run on JDK 25, as
+// revokt-engine-upki (DECISIONS B109). In no publication: a compilation other than main is never published, and
+// verifyDependencyScopes fails a published module that reaches dev.revokt:revokt-oracle*.
+if (providers.gradleProperty("revokt.native").isPresent) {
+    val oracleJdkBuild = 25
+    val oracleJdkRelease = 22
+    val oracleLauncher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(oracleJdkBuild)) }
+    val oracleCompilation =
+        kotlin.jvm().compilations.create("oracle") {
+            associateWith(kotlin.jvm().compilations.getByName("test"))
+            compileTaskProvider.configure {
+                compilerOptions {
+                    jvmTarget.set(JvmTarget.fromTarget(oracleJdkRelease.toString()))
+                    freeCompilerArgs.set(
+                        freeCompilerArgs.get().filterNot { it.startsWith("-Xjdk-release=") } +
+                            "-Xjdk-release=$oracleJdkRelease",
+                    )
+                }
+                (this as KotlinJvmCompile).kotlinJavaToolchain.toolchain.use(oracleLauncher)
+            }
+        }
+    kotlin.sourceSets.named("jvmOracle") { languageSettings.optIn("dev.revokt.RevoktTestingApi") }
+
+    // The cdylib and the CLI, built by cargo from native/ with its pinned toolchain and Cargo.lock, at a path the
+    // target directory and profile name here (as revokt-engine-upki builds its shim). Cargo decides what is up to date.
+    val nativeDir = rootProject.layout.projectDirectory.dir("native")
+    val cargoTargetDir = nativeDir.dir("target")
+    val oracleLibrary = cargoTargetDir.file("debug/${System.mapLibraryName("revokt_oracle")}")
+    val oracleCli = cargoTargetDir.file("debug/revokt-oracle")
+    val buildRevoktOracle =
+        tasks.register<Exec>("buildRevoktOracle") {
+            description = "Builds native/revokt-oracle (cargo build --locked): the binding's cdylib and the CLI."
+            workingDir = nativeDir.asFile
+            commandLine(
+                "cargo",
+                "build",
+                "--locked",
+                "-p",
+                "revokt-oracle",
+                "--profile",
+                "dev",
+                "--target-dir",
+                cargoTargetDir.asFile.absolutePath,
+            )
+            doNotTrackState("cargo tracks the native build")
+        }
+    val jvmOracleTest =
+        tasks.register<Test>("jvmOracleTest") {
+            description = "The revokt-oracle Panama binding's tests (#118), on JDK $oracleJdkBuild."
+            group = "verification"
+            testClassesDirs = oracleCompilation.output.classesDirs
+            classpath = oracleCompilation.output.allOutputs + oracleCompilation.runtimeDependencyFiles
+            useJUnitPlatform()
+            javaLauncher.set(oracleLauncher)
+            dependsOn(buildRevoktOracle)
+            jvmArgumentProviders.add(OracleNative(oracleLibrary.asFile, oracleCli.asFile))
+        }
+    tasks.named("check") { dependsOn(jvmOracleTest) }
+}
+
+class OracleNative(
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val library: File,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val cli: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> =
+        listOf("-Drevokt.oracleLibrary=${library.absolutePath}", "-Drevokt.oracleCli=${cli.absolutePath}")
 }

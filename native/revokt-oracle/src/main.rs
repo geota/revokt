@@ -20,15 +20,6 @@
 //! Query line: `issuer_spki_hash_hex \t serial_hex \t scts \t expected`, where `scts` is a comma-separated list of
 //! `log_id_hex:timestamp` (empty allowed) and `expected` is one of `Good`, `Revoked`, `NotCovered`, `NotEnrolled`.
 
-mod canon;
-mod locate;
-mod walk;
-mod x509;
-
-#[cfg(test)]
-#[path = "test/support.rs"]
-mod test_support;
-
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -41,6 +32,7 @@ use clubcard_crlite::{
     CRLiteClubcard, CRLiteCoverage, CRLiteKey, CRLiteQuery, CRLiteStatus, Encoding, IssuerSpkiHash,
     LogId, Timestamp, TimestampInterval,
 };
+use revokt_oracle::{canon, locate, x509, Rng};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -62,32 +54,6 @@ fn status_name(status: &CRLiteStatus) -> &'static str {
         CRLiteStatus::Revoked => "Revoked",
         CRLiteStatus::NotCovered => "NotCovered",
         CRLiteStatus::NotEnrolled => "NotEnrolled",
-    }
-}
-
-/// xorshift64*: deterministic, dependency-free; the seed is recorded in the corpus record.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        if n == 0 {
-            0
-        } else {
-            self.next() % n
-        }
-    }
-
-    fn bytes(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.next() as u8).collect()
     }
 }
 

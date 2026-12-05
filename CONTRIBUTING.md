@@ -273,8 +273,9 @@ manifest's SHA-256, cached by the pin, and read by the replay (#14) from a Gradl
 
 **Oracles are tools, never shipped** (FilmCraft's rule for FFmpeg, stated for ours): `revokt-oracle`, the
 Go producer CLI, `rust-query-crlite`, `clubcard-crlite` and the upki engine are test oracles and fixture
-generators; nothing under `native/` or `revokt-engine-upki` is linked, bundled, published or reachable from
-a published module's dependency graph, and `verifyDependencyScopes` asserts it.
+generators; nothing under `native/`, `revokt-engine-upki` or revokt-engine's `jvmOracle` compilation (the
+`revokt-oracle` Panama binding, compiled only under `-Prevokt.native`) is linked, bundled, published or reachable
+from a published module's dependency graph, and `verifyDependencyScopes` asserts it.
 
 **Ratchets never go down** (PhotoCraft's `FLOOR` rule): the count of implemented §9 fixture ids in
 `docs/dev/status.md` may not decrease (`specStatus` fails `check` if it does, and the quarantine rule in
@@ -419,7 +420,8 @@ unset), the `Rule`/precedence/golden-fixture tests, ktlint, detekt (including `d
 `verifyCorpusManifest`, `verifyKeyExpiry` and the Kover per-package floors. It needs no Android SDK, no Rust, no Go, no network.
 `-Prevokt.ci` adds the Android modules (lint `NewApi` fatal, Robolectric tests), the consumer builds
 (`consumers/*`; the Maven one runs `publishToMavenLocal` then `mvn -B verify`, online until `~/.m2` is pre-seeded) and the
-purity compile; `-Prevokt.native` adds `revokt-engine-upki` (JDK 25, and cargo for its shim) and the native builds. The full local
+purity compile; `-Prevokt.native` adds `revokt-engine-upki` (JDK 25, and cargo for its shim), revokt-engine's
+`jvmOracle` compilation and its `jvmOracleTest` (JDK 25, and cargo for `revokt-oracle`) and the native builds. The full local
 approximation of a PR run is `./gradlew check -Prevokt.ci` plus `reuse lint`, `actionlint` and
 `npx commitlint` on the intended title; measured durations are published in `docs/dev/local.md` after the
 bootstrap. If a local tool is missing, say so in the PR and push; **CI is authoritative, and "green" means
@@ -474,7 +476,8 @@ every required check in Appendix B passes**.
 **Nightly and on release branches (blocking for a release, informational on `main`):** the nightly goes red only
 when something breaks. An upstream release is news, not breakage: the two release watches below open one issue
 each, rewrite it while the news holds, close it once the pins are current, and stay green (#211).
-- The native job: builds `native/` (Rust cdylib, Go CLI) and `revokt-engine-upki`, runs the §9 oracles, the
+- The native job: builds `native/` (Rust cdylib, Go CLI) and `revokt-engine-upki`, runs the §9 oracles and the
+  `revokt-oracle` Panama binding's tests (`jvmOracleTest`), the
   end-to-end CRLite oracle over the pinned corpus, the cross-engine suite (0.2+), and regenerates oracle
   goldens for corpus admission.
 - The producer job (spec §9.2; weekly, on every producer, certificate-transparency-go, zcrypto or Go pin change, and
