@@ -6,6 +6,7 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.CrliteQueryResult
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
 import dev.revokt.NoIssuerReason
@@ -70,6 +71,9 @@ internal enum class Verdicts(
         VerdictWant(setOf(Rule.PATH_BUDGET_EXCEEDED), Rule.PATH_BUDGET_EXCEEDED),
     ),
 
+    /** `NOT_DER`, no key evaluated: rejected in every preset whatever the honest key's state, row (r). */
+    NOT_DER(VerdictWant(setOf(Rule.NOT_DER), Rule.NOT_DER), VerdictWant(setOf(Rule.NOT_DER), Rule.NOT_DER)),
+
     /** A `PARSE_FAILED` leaf with no CRLite generation, row (ab). */
     PARSE_FAILED_NO_DATA(
         VerdictWant(setOf(Rule.PARSE_FAILED, Rule.NO_DATA), Rule.NO_DATA),
@@ -93,6 +97,7 @@ internal data class Want(
     val path: List<String>? = emptyList(),
     val notUsed: FallbackReason? = null,
     val findings: List<Finding> = emptyList(),
+    val derClause: DerClause? = null,
 ) {
     /**
      * The same row on the disabled path, where the fallback never runs: a walk that is final ([usedFallback] false)
@@ -198,6 +203,7 @@ internal object WalkerDecisionRunner {
         assertPath(d, at) {
             status(want.status)
                 .reason(want.reason)
+                .derClause(want.derClause)
                 .walkerReason(want.walkerReason)
                 .usedFallback(want.usedFallback)
                 .pathsFound(if (want.status == PathStatus.FOUND) 1 else 0)

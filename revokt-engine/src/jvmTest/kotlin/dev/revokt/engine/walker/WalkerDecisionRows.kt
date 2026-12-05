@@ -5,7 +5,9 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
+import dev.revokt.Finding
 import dev.revokt.NoIssuerReason
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
@@ -91,12 +93,19 @@ internal object WalkerDecisionRows {
 
     fun q(): List<DecisionRow> = WalkerFixturesAToR.q().rows("I1") { found("L", *Array(9) { n -> "I${n + 1}" }, "R") }
 
-    /** (r): the OID mismatch carries `AlgorithmIdMismatch` for the leaf; NULL vs absent carries none. */
+    /**
+     * (r): both leaves are `NOT_DER` at step 3, since the outer `signatureAlgorithm` is not byte for byte the TBS one
+     * (spec §9.2), so nothing is walked or queried; the OID mismatch carries `AlgorithmIdMismatch` for the leaf, NULL vs
+     * absent none.
+     */
     fun r(): List<DecisionRow> {
         val (oid, nullAbsent) = WalkerFixturesAToR.r()
+
+        fun notDer(findings: List<Finding>) =
+            Want(PathStatus.NOT_DER, Verdicts.NOT_DER, findings = findings, derClause = DerClause.ALGORITHM)
         return listOf(
-            DecisionRow(oid, found(*honestPath, findings = listOf(mismatch(0)))),
-            DecisionRow(nullAbsent, found(*honestPath)),
+            DecisionRow(oid, notDer(listOf(mismatch(0))), noWalk = true),
+            DecisionRow(nullAbsent, notDer(emptyList()), noWalk = true),
         )
     }
 
@@ -153,7 +162,7 @@ internal object WalkerDecisionRows {
             WalkerFixture(
                 "ab",
                 "",
-                listOf(garbage(64), h.intermediate.der),
+                listOf(nestedInSequence(h.leaf.der), h.intermediate.der),
                 listOf(h.root.der),
                 h.w.ok,
                 ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND),

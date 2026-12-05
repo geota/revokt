@@ -124,18 +124,21 @@ class RecordsTest {
                 .filter { it.recordClass == RecordClass.KEYABILITY_GAP }
                 .filter { g -> independent.any { it.sha256 == g.sha256 } }
         assertEquals(emptyList(), gapAlongside.map { it.path }, "KEYABILITY_GAP records of inputs admitted otherwise")
-        // Keyability on an oracle-independent record must hold on every JDK: the input is accepted wherever it is recorded.
+        // Keyability on an oracle-independent record must hold alike on every JDK: every JDK accepts the input, or none
+        // does and an emulator image does (API 28's and 31's platform Conscrypt accept v1 and v2 certificates with
+        // extensions, which the JDK rejects), so the gap is the same whichever JDK records it.
         val unevenGap =
             independent.filter {
-                it.keyability != null &&
-                    it.oracles.any { o -> o.id == "1" && o.outcome != "Accept" }
+                val jdk = it.oracles.filter { o -> o.id == "1" }
+                it.keyability != null && jdk.any { o -> o.outcome == "Accept" } &&
+                    jdk.any { o -> o.outcome != "Accept" }
             }
         assertEquals(
             emptyList(),
             unevenGap.map {
                 it.path
             },
-            "D8-gap inputs of an oracle-independent class not in the gap on every JDK",
+            "D8-gap inputs of an oracle-independent class in the gap on some JDKs only",
         )
         val gap = computed.values.mapNotNull { it.keyability?.let { k -> "${k.clause}/${k.parser}" } }
         println("D8 gap on $run (clause/path → inputs): ${gap.groupingBy { it }.eachCount().toSortedMap()}")
@@ -567,6 +570,11 @@ class RecordsTest {
 
             PlatformReplay.NO_PLATFORM_CANON -> {
                 "No platform canon can be built: D1-dom by rule (§9.2, revision 39)."
+            }
+
+            PlatformReplay.NOT_STRICT_DER -> {
+                "The bytes read are not strict DER and have no canon: revokt rejects them (NOT_DER), so it is never " +
+                    "queried (§9.2 D1-dom)."
             }
 
             else -> {

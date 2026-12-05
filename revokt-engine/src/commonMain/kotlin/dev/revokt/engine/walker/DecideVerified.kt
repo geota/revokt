@@ -7,6 +7,7 @@ package dev.revokt.engine.walker
 
 import dev.revokt.AnchorSnapshot
 import dev.revokt.ChainSource
+import dev.revokt.DerClause
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
 import dev.revokt.ParseReason
@@ -16,6 +17,7 @@ import dev.revokt.TerminalKind
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.StrictDer
 import okio.ByteString.Companion.toByteString
 
 /**
@@ -28,6 +30,8 @@ import okio.ByteString.Companion.toByteString
  *   keyability check, as decide's step 2 does; any other leaf is gated like every leaf (the maintainer's decision on
  *   #195). This is the only route that consults the snapshot, so `anchorSnapshotId` is [snapshot]'s id for a
  *   one-certificate path and 0 for a longer one.
+ * - **Strict DER** (§9.2): the path is the only one, so when any certificate on it is not strict DER, the leaf
+ *   first, the decision is `NOT_DER` with that certificate's clause, as webpki and mozilla::pkix fail such a chain.
  * - **Step 3's leaf checks** run on the path's leaf: unparseable or over `MAX_CERT_BYTES` is `PARSE_FAILED`, outside
  *   the §9.2 keyability profile `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried. The `MAX_PRESENTED` cut is over a
  *   presented chain that is walked, so it does not apply. The leaf carries `AlgorithmIdMismatch` at index 0 when its
@@ -51,8 +55,14 @@ internal fun decideVerified(
     val snapshotId = verifiedAnchorSnapshotId(path, snapshot)
     val leafParse =
         when (val r = CertificateParser.parse(path[0])) {
-            is CertificateParse.Failed -> return parseFailed(base, snapshotId, r.reason, null, emptyList(), parses)
-            is CertificateParse.Parsed -> r.certificate.also { parses[0] = it }
+            is CertificateParse.Failed -> {
+                derViolation(path[0])?.let { return notDer(base, snapshotId, it, emptyList(), parses) }
+                return parseFailed(base, snapshotId, r.reason, null, emptyList(), parses)
+            }
+
+            is CertificateParse.Parsed -> {
+                r.certificate.also { parses[0] = it }
+            }
         }
     val leaf = index.cert(leafParse)
     val findings =
@@ -66,6 +76,9 @@ internal fun decideVerified(
         } else {
             emptyList()
         }
+    (StrictDer.firstViolation(leafParse) ?: path.drop(1).firstNotNullOfOrNull { derViolation(it) })?.let {
+        return notDer(base, snapshotId, it, findings, parses)
+    }
     // Step 2: only a leaf that is an anchor by bytes in the snapshot read at entry skips the keyability check.
     if (!(path.size == 1 && index.isAnchorBytes(leaf))) {
         leaf.keyabilityClause?.let {
@@ -95,6 +108,25 @@ internal fun decideVerified(
         )
     return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, false, parses.toList())
 }
+
+/** A `NOT_DER` decision for the verified path: no key, no reported path, nothing queried. */
+private fun notDer(
+    base: Finding.Path.Builder,
+    snapshotId: Long,
+    clause: DerClause,
+    findings: List<Finding>,
+    parses: Array<ParsedCertificate?>,
+): PathDecision =
+    PathDecision(
+        base.status(PathStatus.NOT_DER).build(),
+        PathDetail(derClause = clause, anchorSnapshotId = snapshotId),
+        emptyList(),
+        null,
+        emptyList(),
+        findings,
+        false,
+        parses.toList(),
+    )
 
 /** A `PARSE_FAILED` decision for the verified leaf: no key, no reported path, nothing queried. */
 private fun parseFailed(

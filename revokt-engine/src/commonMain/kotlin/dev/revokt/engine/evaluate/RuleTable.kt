@@ -90,6 +90,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
         RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED },
         RuleRow(Rule.NO_ISSUER) { it.pathRule == Rule.NO_ISSUER },
+        RuleRow(Rule.NOT_DER) { it.pathRule == Rule.NOT_DER },
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },

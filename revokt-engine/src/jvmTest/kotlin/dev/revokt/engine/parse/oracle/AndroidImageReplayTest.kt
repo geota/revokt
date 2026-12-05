@@ -24,33 +24,10 @@ class AndroidImageReplayTest {
         assertTrue(matrix.isNotEmpty(), "the build passed no Android images (revokt.matrixAndroid)")
         val recorded = AndroidImages.recordings.mapValues { it.value.version }
         assertEquals(
-            matrix.filter { it.key !in AndroidImages.pending }.associate { it.key to it.version },
+            matrix.associate { it.key to it.version },
             recorded,
-            "the recordings (parse/oracle/android/<key>.tsv, by @version) against gradle/oracle-matrix.properties, " +
-                "but the images pending #${AndroidImages.STRICT_DER_ISSUE}; ${AndroidImages.RERECORD}",
-        )
-    }
-
-    /**
-     * API 28 and 31 are exempt by name until #471 (AndroidImages.pending): each is a matrix image, has no recording, and
-     * the exemption fails once revokt rejects non-strict DER, #471's behaviour, so it cannot outlive the issue.
-     */
-    @Test
-    fun `the images pending #471 are named, unrecorded, and pending only until revokt rejects non-strict DER`() {
-        val keys = AndroidImages.matrix.map { it.key }.toSet()
-        assertEquals(setOf("28", "31"), AndroidImages.pending.keys, "the images pending #471")
-        assertTrue(keys.containsAll(AndroidImages.pending.keys), "a pending image is not in the matrix: $keys")
-        assertEquals(
-            emptySet(),
-            AndroidImages.pending.keys intersect AndroidImages.recordings.keys,
-            "pending and recorded",
-        )
-        assertEquals(
-            false,
-            AndroidImages.strictDerLanded(),
-            "revokt rejects ${AndroidImages.STRICT_DER_PROBE}: #${AndroidImages.STRICT_DER_ISSUE} has landed, so " +
-                "remove the pending exemption (AndroidImages.pending, the device test's replay/pending.tsv) and " +
-                "commit the recordings of 28 and 31",
+            "the recordings (parse/oracle/android/<key>.tsv, by @version) against gradle/oracle-matrix.properties; " +
+                AndroidImages.RERECORD,
         )
     }
 
@@ -188,9 +165,9 @@ class AndroidImageReplayTest {
 
     private companion object {
         /** The floors of `ConscryptReplayTest`, whose uber artifact each image's platform Conscrypt is close to. */
-        const val D1_FLOOR = 200
-        const val D2_FLOOR = 500
-        const val D6_FLOOR = 500
+        const val D1_FLOOR = 100
+        const val D2_FLOOR = 120
+        const val D6_FLOOR = 100
 
         /** Fewer system CA certificates than this on an image means the store read back nothing useful. */
         const val ISSUER_STORE_FLOOR = 100

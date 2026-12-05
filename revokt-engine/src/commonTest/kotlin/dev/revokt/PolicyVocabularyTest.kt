@@ -26,6 +26,7 @@ class PolicyVocabularyTest {
                 "ENGINE_ERROR",
                 "PARSE_FAILED",
                 "NO_ISSUER",
+                "NOT_DER",
                 "NOT_ENROLLED",
                 "NO_SCTS",
                 "NOT_COVERED",
@@ -48,6 +49,7 @@ class PolicyVocabularyTest {
                         "PATH_BUDGET_EXCEEDED",
                         "PARSE_FAILED",
                         "NOT_WALKED",
+                        "NOT_DER",
                     ),
                 "NoIssuerReason" to
                     listOf(
