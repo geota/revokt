@@ -1528,9 +1528,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   custom verifier and no revocation check on its own fetches (`upki/src/revocation/fetch.rs`), so it cannot lock itself
   out. For Firefox, whether Remote Settings' own download goes through CRLite was not confirmed from source (absence of
   evidence; no exemption asserted either way).
-- 2026-12-05 (lead, #158, for the maintainer to confirm): **the TLS verifier accepts `id-RSASSA-PSS` only in
-  mozilla::pkix's and webpki's three encodings, and runs Conscrypt's `<hash>withRSA/PSS` (B108).** It supersedes the
-  2026-11-07 note under #170 that "the general TLS verifier (§3, rev51) keeps any SHA-2 pair": §3 now takes the same
+- 2026-12-05 (maintainer, #158, PR #489): **the TLS verifier accepts `id-RSASSA-PSS` only in mozilla::pkix's and
+  webpki's three encodings on every provider, and runs Conscrypt's `<hash>withRSA/PSS` (B108).** It supersedes the
+  2026-11-07 note's "keeps any SHA-2 pair" (the general TLS verifier, §3, rev51), under #170: §3 now takes the same
   three encodings the x5u floor takes (SHA-256, SHA-384 or SHA-512 with NULL hash parameters, MGF1 on the same hash, a
   salt of the hash length, `trailerField` omitted), matched byte for byte, under an `rsaEncryption` key; anything else
   is `INVALID`, and an `id-RSASSA-PSS` key leaves the key table (`INVALID`, never `UNSUPPORTED`). With the salt fixed,
