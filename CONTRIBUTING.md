@@ -897,12 +897,12 @@ over the PR body), not commitlint's, because they depend on the type and on the 
 recent reviewable push; require review from code owners (in the solo-maintainer phase, ADR-0005: 0 approvals, and the
 last-push-approval, code-owner-review and unattributed-changes rules off, since each needs an approver other than the
 single owner);
-required status checks `check (17)`, `check (21)`, `check (lts)`, `check (feature)`, `check (macos)`,
+required status checks `check (17)`, `check (21)`, `check (lts)`, `check (feature)`,
 `check (windows)` (on a documentation-only PR, a pass-through job reports these names, section 6), `ci-extras`,
 `static`, `commitlint`, `pr-lint` (includes `trailers` and, in the solo phase, the `Independent review` comment),
 `protected-paths` (passes at once in the solo phase), `DCO` (the app's exact check name; added once the app is installed), `codeql`, `osv`, `dependency-review`,
 `cooling` (reports success at once unless the PR touches `data/seed/**`, the release workflows or
-`**/verify/**`; paused throughout the solo phase, section 8); require branches to be up to date before merging; squash merge only (repository
+`**/verify/**`; paused throughout the solo phase, section 8); `check (macos)` runs on every PR and push to `main` but is not required, since runner shortages kept stalling merges; require branches to be up to date before merging; squash merge only (repository
 setting: allow squash merging only, default message "pull request title and description", auto-merge enabled);
 require conversation resolution; require linear history; block force pushes and deletions; bypass list empty
 (the repository owner included; the owner can still edit the ruleset, which the weekly Scorecard run and the

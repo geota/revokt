@@ -1453,8 +1453,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `.github/protected-paths.txt`: it holds the published oracle that the walker properties P1 to P8 rest on
   (`SymVerifier`, `ReferenceWalker`, `ChainGenerator`), beside the protected `**/walker/**`. Neither reference has a protected-path rule to compare.
 - 2026-12-04 (maintainer): **`check (macos)` keeps running on every PR and on pushes to `main`, but is no longer a
-  required status check (B105)**, since runner shortages kept stalling merges. The maintainer edits ruleset 25692310;
-  CONTRIBUTING Appendix B's list follows. No reference to compare: upki and Firefox run their own CI.
+  required status check (B105)**, since runner shortages kept stalling merges. The maintainer changed ruleset 25692310 on
+  2026-12-05 (14 required checks remain); CONTRIBUTING Appendix B and `docs/dev/rulesets/` follow. No reference to compare: upki and Firefox run their own CI.
 - 2026-12-04 (maintainer, #442): **the core's 0.3 deletion pass moves text, cutting no behaviour (B106).** Approved
   move list: a new companion `store.md` takes §3's storage seam (`RevoktStorage`, `OwnershipCheck`, `NewerLayout`,
   `JvmStorage.directory`, `AndroidStorage` and the storage default) and §6.5's store (layout, Load, the order of an
