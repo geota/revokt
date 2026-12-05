@@ -148,6 +148,10 @@ jobs:
           ref: refs/tags/${{ steps.corpus.outputs.tag }}
           path: build/corpus
           persist-credentials: false
+      # Kotlin compiles inside the Gradle daemon, with no Kotlin daemon (#484). The Kotlin daemon stayed resident at
+      # 1.9-2.2 GB, idle, through revokt-engine's corpus jvmTest (about 8.9 GB, its 8g heap) beside the Gradle daemon
+      # (2.9-3.3 GB): the job peaked at 15.1-15.7 GB used of the runner's 16 GB, and some attempts lost the runner.
+      # The compiler's live heap (0.5 GB after GC) fits in the Gradle daemon's -Xmx3g.
       - name: check
         run: |
           # TEMPORARY (#484 measurement, removed before review): every 20 s, the runner's memory and each JVM's RSS.
@@ -174,6 +178,7 @@ jobs:
             -Prevokt.corpus=build/corpus \
             -Prevokt.testJdk=${{ matrix.jdk }} \
             -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64 \
+            -Pkotlin.compiler.execution.strategy=in-process \
             --no-daemon
       - name: test results on failure
         if: failure()

@@ -73,8 +73,10 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(ClubcardCorpus(rootProject.file("corpus/clubcard")))
     corpus?.let {
         jvmArgumentProviders.add(CorpusDir(it, fileTree(it) { exclude(".git", ".git/**") }))
-        // About 178 000 more inputs (x509-limbo, the issuer corpus, the CT seed of revokt-corpus v6), their goldens
-        // held in memory: about 6.7 GB live at the peak, measured locally on JDK 21.
+        // About 178 000 more inputs (x509-limbo, the issuer corpus, the CT seed), their goldens held in memory. Measured
+        // on revokt-corpus v7, JDK 21 (#484): about 3.3 GB live for most of the run, above 5 GB once Oracle3bTest loads
+        // 3b's goldens beside 3a's (about 720 MB of text each), so 5g fails with OutOfMemoryError; 8g fills, with eight
+        // evacuation failures. The JVM's RSS is about 8.9 GB on CI's 16 GB runner, the largest part of the `check` job.
         maxHeapSize = "8g"
     }
 }
