@@ -803,7 +803,9 @@ tests; **live checks** are informational.
     work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider → failure and the
     work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry, except
     `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the work
-    and removes the provider; on an instance running on the in-memory fallback the worker's sync installs in memory;
+    and removes the provider; the default name's unique work is `dev.revokt.sync.default`, written out in the test, and
+    `WorkManager.cancelUniqueWork` by that name alone cancels it; on an instance running on the in-memory fallback the
+    worker's sync installs in memory;
     the request is periodic at 6 h with a 1 h flex, `CONNECTED`, exponential from 30 s, and carries its name under
     `dev.revokt.sync.name`; WorkManager creates the worker by its class name from the enqueued request and its run syncs;
     a missing provider and a `CLOSED` instance are logged at `ERROR`; `install` registers one lifecycle observer per name,

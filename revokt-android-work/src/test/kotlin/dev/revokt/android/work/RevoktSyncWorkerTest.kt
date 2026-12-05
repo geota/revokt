@@ -587,6 +587,22 @@ class RevoktSyncWorkerTest {
         assertEquals("a run after it finds no provider", failure, run("gone"))
     }
 
+    @Test
+    fun `the default name's unique work is dev_revokt_sync_default, which WorkManager cancels by name alone`() {
+        RevoktWork.install(context, { error("unused") })
+        installed += "default"
+        // The name an app that has removed revokt-android-work cancels by (android.md, the README): written out, never
+        // through RevoktWork's constants, since WorkManager persists it, so it is fixed from 0.3.
+        val name = "dev.revokt.sync.default"
+        val workManager = WorkManager.getInstance(context)
+        val info = workManager.getWorkInfosForUniqueWork(name).get().single()
+        assertEquals(WorkInfo.State.ENQUEUED, info.state)
+        assertEquals(RevoktSyncWorker::class.java.name, checkNotNull(workSpec(info.id.toString())).workerClassName)
+        workManager.cancelUniqueWork(name).result.get()
+        val cancelled = workManager.getWorkInfosForUniqueWork(name).get().single()
+        assertEquals(WorkInfo.State.CANCELLED, cancelled.state)
+    }
+
     private val registry: LifecycleRegistry get() = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
 
     @Test
