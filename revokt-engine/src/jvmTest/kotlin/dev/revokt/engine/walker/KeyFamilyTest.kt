@@ -31,7 +31,7 @@ class KeyFamilyTest {
     @Test
     fun `key family tables name the spec's keys and signatures`() {
         assertEquals(KeyFamily.RSA, KeyFamily.ofKey("1.2.840.113549.1.1.1"))
-        assertEquals(KeyFamily.RSA, KeyFamily.ofKey("1.2.840.113549.1.1.10"))
+        assertEquals(KeyFamily.UNKNOWN, KeyFamily.ofKey("1.2.840.113549.1.1.10"), "an id-RSASSA-PSS key has no family")
         assertEquals(KeyFamily.EC, KeyFamily.ofKey("1.2.840.10045.2.1"))
         for (oid in rsaSignatures) assertEquals(KeyFamily.RSA, KeyFamily.ofSignature(oid), oid)
         for (oid in ecdsaSignatures) assertEquals(KeyFamily.EC, KeyFamily.ofSignature(oid), oid)
@@ -91,7 +91,6 @@ class KeyFamilyTest {
         val keys =
             mapOf(
                 "1.2.840.113549.1.1.1" to "RSA",
-                "1.2.840.113549.1.1.10" to "RSASSA-PSS",
                 "1.2.840.10045.2.1" to "EC",
             )
         for ((oid, standard) in keys) jdkName("KeyFactory", oid)?.let { assertEquals(standard, it.uppercase(), oid) }
@@ -115,13 +114,13 @@ class KeyFamilyTest {
             mapOf(
                 sha256Rsa to setOf(rsa, pss, unknown),
                 pssSig to setOf(rsa, pss, unknown),
-                ecdsa to setOf(ec, unknown),
-                "1.3.101.112" to setOf(ed25519, unknown),
-                "1.3.101.113" to setOf(unknown),
-                "2.16.840.1.101.3.4.3.17" to setOf(mlDsa44, unknown),
-                "2.16.840.1.101.3.4.3.18" to setOf(unknown),
-                "2.16.840.1.101.3.4.3.20" to setOf(slhDsa, unknown),
-                "2.16.840.1.101.3.4.3.21" to setOf(unknown),
+                ecdsa to setOf(ec, pss, unknown),
+                "1.3.101.112" to setOf(ed25519, pss, unknown),
+                "1.3.101.113" to setOf(pss, unknown),
+                "2.16.840.1.101.3.4.3.17" to setOf(mlDsa44, pss, unknown),
+                "2.16.840.1.101.3.4.3.18" to setOf(pss, unknown),
+                "2.16.840.1.101.3.4.3.20" to setOf(slhDsa, pss, unknown),
+                "2.16.840.1.101.3.4.3.21" to setOf(pss, unknown),
                 "1.3.6.1.4.1.99999.91.2" to keys.toSet(),
                 "" to keys.toSet(),
             )

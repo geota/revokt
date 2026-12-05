@@ -80,6 +80,22 @@ class JcaPssProvidersTest {
     }
 
     @Test
+    fun `verifier PSS under Conscrypt enforces the SHA-256 encoding's salt and MGF1 hash`() {
+        // Conscrypt itself checks the parameters: a real signature under the SHA-256 hash but salt 20, or MGF1 on SHA-1,
+        // which the JDK verifies under its own parameters, is INVALID declared as the SHA-256 encoding (salt 32, MGF1 on
+        // SHA-256).
+        val v = JcaSignatureVerifier(Conscrypt.newProvider())
+        for ((what, spec) in listOf(
+            "salt 20" to pssSpec("SHA-256", "SHA-256", 20),
+            "MGF1 on SHA-1" to pssSpec("SHA-256", "SHA-1", 32),
+        )) {
+            val signature = sign("RSASSA-PSS", rsa.private, params = spec)
+            assertTrue(jdkVerifies("RSASSA-PSS", rsa.public, signature, params = spec), "$what: the JDK verifies it")
+            assertEquals(INVALID, v.verify(exactPss(SHA256, 32), rsa.public.encoded, MESSAGE, signature), what)
+        }
+    }
+
+    @Test
     fun `verifier PSS under Conscrypt keeps every other rejection INVALID`() {
         val v = JcaSignatureVerifier(Conscrypt.newProvider())
         // Each signature is valid under its declared parameters (the JDK verifies it); none is a supported encoding.

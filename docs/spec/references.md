@@ -194,7 +194,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
       `INVALID` with one bit flipped. A SHA-1 PSS signature was `UNSUPPORTED` over Conscrypt and `INVALID` over the
       JDK's providers, which verify it themselves; it is now `INVALID` under both.
     - **PSS through `<hash>withRSA/PSS`** (2026-12-05, `JcaPssProvidersTest`, JDK 21.0.13, under 2.8.0 in `jvmTest`
-      and 2.7.0 in `jvmTestConscryptPrevious`): with the encoding's `PSSParameterSpec` set after `initVerify`,
+      and 2.7.0 in `jvmTestConscryptPrevious`): with the encoding's `PSSParameterSpec` set (before or after `initVerify`: both releases accept either order),
       `SHA256withRSA/PSS`, `SHA384withRSA/PSS` and `SHA512withRSA/PSS` verify a SunRsaSign-made signature and a
       Conscrypt-made one over a 2048-bit `rsaEncryption` key, each `INVALID` with one bit of the signature or the
       message flipped, and `unsupportedOids()` is exactly the 20 OIDs above. Printed in full:

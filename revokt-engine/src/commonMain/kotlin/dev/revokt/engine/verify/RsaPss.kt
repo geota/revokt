@@ -8,7 +8,7 @@ import okio.ByteString.Companion.decodeHex
 
 /**
  * The only `id-RSASSA-PSS` signature `AlgorithmIdentifier`s revokt verifies, matched byte for byte as mozilla::pkix
- * (`pkixder.cpp` at Firefox `cac25a6`, lines 186 to 250) and webpki (rustls-pki-types' `alg_id::RSA_PSS_SHA256/384/512`,
+ * (`pkixder.cpp` at Firefox `cac25a6`, lines 186 to 256) and webpki (rustls-pki-types' `alg_id::RSA_PSS_SHA256/384/512`,
  * compared whole in `signed_data.rs`) match them: SHA-256, SHA-384 or SHA-512 with NULL parameters, MGF1 on the same
  * hash, a salt of the hash's length and `trailerField` omitted for its DEFAULT 1. Spec §3 "`id-RSASSA-PSS`" (#158) and
  * x5u-chain.md's algorithm floor both read this table.

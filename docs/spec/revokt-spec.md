@@ -126,7 +126,7 @@ SHA-2, Ed25519/448, ML-DSA-44/65/87 (RFC 9881), SLH-DSA, composite as drafts set
 is never in `unsupportedOids()` and is `INVALID`, as `sha1WithRSAEncryption` is. Key OIDs:
 `rsaEncryption`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA; an `id-RSASSA-PSS` key is outside
 them, so `INVALID` under every provider.
-Key families (ordering only, used by `CandidateIndex.related()`, §5.1): RSA = {`rsaEncryption`, `id-RSASSA-PSS`} ↔ {RSA PKCS#1, PSS}; EC ↔
+Key families (ordering only, used by `CandidateIndex.related()`, §5.1): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
 ECDSA; EdDSA, ML-DSA, SLH-DSA, composite: key OID equals signature OID; unknown compatible with
 everything. Composite signatures are delegated to a provider owning the composite OID (BC; Conscrypt 2.7.0 and
 2.8.0 register 15 of them, Appendix A) or `UNSUPPORTED`.

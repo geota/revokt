@@ -262,7 +262,8 @@ tests; **live checks** are informational.
   flag clear is still delivered without a further handshake.
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
-  (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`; each `INVALID` though the JDK verifies
+  (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
+  signature under the SHA-256 hash, declared as the SHA-256 encoding, → `INVALID` from Conscrypt itself; each `INVALID` though the JDK verifies
   the signature: a SHA-1 message hash, the all-default parameters included, SHA-224, MGF1 on SHA-1 or on another SHA-2
   hash, a salt other than the hash length, `trailerField` 1 written out, hash parameters left out; absent or NULL
   parameters, a mask generation function other than `id-mgf1` and `trailerField` 2 → `INVALID`; an `id-RSASSA-PSS`

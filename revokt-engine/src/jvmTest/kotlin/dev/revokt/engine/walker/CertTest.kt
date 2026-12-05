@@ -273,7 +273,7 @@ class CertTest {
             )
         assertEquals("1.2.840.113549.1.1.10", pss.keyOid)
         assertNull(pss.curveOid)
-        assertEquals(KeyFamily.RSA, pss.keyFamily)
+        assertEquals(KeyFamily.UNKNOWN, pss.keyFamily, "an id-RSASSA-PSS key has no family (spec §3)")
     }
 
     @Test
