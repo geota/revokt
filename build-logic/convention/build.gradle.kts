@@ -48,6 +48,8 @@ dependencies {
     implementation(libs.kover.gradle.plugin)
     implementation(libs.animalsniffer.gradle.plugin)
     implementation(libs.android.gradle.plugin)
+    // revokt-engine's per-handshake benchmarks (#146): applied there, to its unpublished jvmBenchmark compilation only.
+    implementation(libs.kotlinx.benchmark.gradle.plugin)
 
     testImplementation(gradleTestKit())
     testImplementation(platform(libs.junit.bom))

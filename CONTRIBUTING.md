@@ -254,7 +254,8 @@ the android-library convention syncs to the directory Robolectric reads); runner
   chosen for grouping and digest pinning.)
 - `verifyDependencyScopes` (build-logic task on `check`) inspects the outgoing `apiElements`/`jvmApiElements`
   and `runtimeElements` variants: Okio and `revokt-clubcard` never in an api variant; kotlinx-coroutines in
-  `revokt-engine`'s api variant; `revokt-engine` in `revokt-jsse`'s api variant; OkHttp, Ktor and bcprov only in their own binding (§3 "Dependency scopes").
+  `revokt-engine`'s api variant; `revokt-engine` in `revokt-jsse`'s api variant; OkHttp, Ktor and bcprov only in their own binding (§3 "Dependency scopes");
+  JMH and kotlinx-benchmark in no published variant, only in revokt-engine's unpublished `jvmBenchmark` compilation (#146).
 - The dependency ingress files (`libs.versions.toml`, `verification-metadata.xml`, `verification-keyring.keys`,
   every lockfile, `renovate.json`, `.commitlintrc.cjs`, `REUSE.toml`, `detekt*.yml`) are CODEOWNERS paths.
 
@@ -605,6 +606,9 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   `consumers/android-minified`, whose own R8 rules keep nothing of revokt's. The other images skip it.
 - The reproducible-build check (two clean builds on different runner images and dates, byte-identical jars), SBOM
   generation.
+- **JVM benchmarks** (#146, `docs/dev/benchmarks.md`): `./gradlew :revokt-engine:benchmarkBaseline` runs JMH over
+  `Evaluator.evaluate`, the path-cached handshake, the engine's query and `prepare`, and writes the verifications per
+  honest handshake and the p50, p95 and p99 in `perf/baseline.json`'s schema; `check` only builds them.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
   account): a personal account has no runner groups, and a self-hosted runner attached to a public
   repository is reachable by any fork's `pull_request` workflow, which GitHub's own hardening guide says
