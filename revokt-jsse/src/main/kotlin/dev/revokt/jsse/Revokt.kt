@@ -107,7 +107,11 @@ public class Revokt private constructor(
      * The default delegate's anchor snapshot and its index, which [evaluator] and [trustManager] share: published by
      * [start], or by [trustManager]'s creation in `STARTED` when [start] could build none; null before, after [close],
      * or while none could be built. Written under [lock] ([start], [TrustManagerFactory.trustManagerLocked]), on the
-     * loader ([LoaderRebuilds]' rebuild), and by [close] once the loader has stopped ([closingAfterStop]).
+     * loader ([LoaderRebuilds]' rebuild), and by [close] once the loader has stopped ([closingAfterStop]). The loader's
+     * write needs no lock: it writes only for [TrustManagerFactory.defaultTrustManager], which exists only after the
+     * factory's one write (its `@Volatile` write orders that one first), and the factory never writes it again; so this
+     * holds only while [TrustManagerFactory.defaultTrustManager] is held strongly and never reset. The guard's loader
+     * allowance ([onLoader]) is thread-wide: it lets any loader task write, not only the rebuild.
      */
     @Volatile
     internal var indexed: IndexedSnapshot? = null

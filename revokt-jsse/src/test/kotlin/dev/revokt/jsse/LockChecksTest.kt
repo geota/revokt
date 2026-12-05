@@ -111,8 +111,18 @@ class LockChecksTest {
             assertSame(revokt.trustManager, factory.trustManagerLocked(delegate))
             factory.snapshotsLocked(LinkedHashMap(), null)
             assertNull(resets.takeLocked())
-            takePending.invoke(revokt)
-            revokt.schedule.firstQueuedLocked(null)
+        }
+        // The schedule's and close()'s takes run on an instance in CREATED: on the live one they would detach the
+        // start task's first sync, which then never completes.
+        val created = bare().enforcement(Enforcement.OBSERVE).revocationEngine(StubEngine()).build()
+        try {
+            created.lock.withLock {
+                created.schedule.firstQueuedLocked(null)
+                assertNull(created.schedule.takeLocked())
+                assertTrue((takePending.invoke(created) as List<*>).isEmpty())
+            }
+        } finally {
+            created.close()
         }
         assertNull(LockChecks.takeFailure())
     }
