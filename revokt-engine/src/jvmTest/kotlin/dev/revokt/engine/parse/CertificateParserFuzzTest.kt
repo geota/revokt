@@ -4,6 +4,7 @@
 package dev.revokt.engine.parse
 
 import com.code_intelligence.jazzer.junit.FuzzTest
+import dev.revokt.DerClause
 import dev.revokt.engine.walker.CandidateIndex
 
 /**
@@ -20,6 +21,10 @@ class CertificateParserFuzzTest {
     }
 
     companion object {
+        /** The clauses strict DER can name on bytes the parser rejects: the encoding clauses and trailing bytes. */
+        private val UNPARSED_CLAUSES =
+            setOf(DerClause.HEADER, DerClause.BOOLEAN, DerClause.INTEGER, DerClause.BIT_STRING, DerClause.SHAPE)
+
         /** An empty index: only its canonicaliser (the platform's, §3) is used, to build each `Cert`. */
         private val index = CandidateIndex(emptyList())
 
@@ -56,6 +61,12 @@ class CertificateParserFuzzTest {
                 check(cert.producerKeyable == (cert.keyabilityClause == null)) { "walker view: producerKeyable" }
             } else {
                 first as CertificateParse.Failed
+                // Strict DER on bytes the parser rejects (§9.2): a total, deterministic answer, never a throw.
+                val clause = StrictDer.encodingViolation(data)
+                check(clause == StrictDer.encodingViolation(data)) { "strict DER: a second answer differs" }
+                check(
+                    clause == null || clause in UNPARSED_CLAUSES,
+                ) { "strict DER: $clause on bytes the parser rejects" }
                 check(
                     second is CertificateParse.Failed && second.reason == first.reason && second.detail == first.detail,
                 ) {

@@ -763,7 +763,7 @@ internal fun derViolation(der: ByteArray): DerClause? =
         is CertificateParse.Failed -> unparsedClause(r, der)
     }
 
-/** The strict-DER encoding clause [der] fails where the parser rejects it as `STRUCTURE` ([failed]); else null. */
+/** The strict-DER clause [der] fails where the parser rejects it as `STRUCTURE` ([failed]); else null. */
 internal fun unparsedClause(
     failed: CertificateParse.Failed,
     der: ByteArray,

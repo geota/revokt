@@ -46,12 +46,12 @@ class PlatformReadTest {
     }
 
     /**
-     * A certificate whose `getEncoded()` is strict DER but not a Certificate (a NULL after it), so revokt's parser
-     * rejects it as STRUCTURE, with a real certificate's TBS and signature: the read fallback's input.
+     * A certificate whose `getEncoded()` is strict DER but not a Certificate (one nested in another SEQUENCE), so revokt's
+     * parser rejects it as STRUCTURE, with a real certificate's TBS and signature: the read fallback's input.
      */
     private fun derCleanStructure(): FakeX509Certificate {
         val real = PkixPki.root("Read Root").x509
-        val encoded = checkNotNull(real.encoded) + byteArrayOf(0x05, 0x00)
+        val encoded = TestDer.seq(checkNotNull(real.encoded))
         return FakeX509Certificate(encoded = { encoded }, tbs = { real.tbsCertificate }, sig = { real.signature })
     }
 
@@ -78,6 +78,18 @@ class PlatformReadTest {
         val cert = CandidateIndex(emptyList()).cert(WalkerCertsForRead.parse(read.read))
         assertEquals(read.read.toByteString().sha256(), cert.bytesHash)
         assertFalse(read.encoded.contentEquals(read.read))
+    }
+
+    @Test
+    fun `read a getEncoded with bytes after its Certificate is read as it is, never through the canon`() {
+        // A non-JDK X509Certificate may keep them; the JDK's getEncoded() drops them. Either way they are never clean.
+        val real = PkixPki.root("Read Root Trailing").x509
+        val encoded = checkNotNull(real.encoded) + byteArrayOf(0x05, 0x00)
+        val x509 = FakeX509Certificate(encoded = { encoded }, tbs = { real.tbsCertificate }, sig = { real.signature })
+        assertEquals(DerClause.SHAPE, StrictDer.encodingViolation(encoded))
+        val read = checkNotNull(PlatformRead.of(x509))
+        assertFalse(read.platformCanon)
+        assertSame(encoded, read.read)
     }
 
     @Test

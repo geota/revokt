@@ -162,7 +162,7 @@ internal object WalkerDecisionRows {
             WalkerFixture(
                 "ab",
                 "",
-                listOf(trailingNull(h.leaf.der), h.intermediate.der),
+                listOf(nestedInSequence(h.leaf.der), h.intermediate.der),
                 listOf(h.root.der),
                 h.w.ok,
                 ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND),

@@ -19,6 +19,7 @@ import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
 import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.keyHash
+import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.engine.walker.trailingNull
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
@@ -251,13 +252,45 @@ class EvaluatorTest {
             rig.evaluate(
                 EvaluationRequest
                     .Builder()
-                    .verifiedPath(listOf(trailingNull(h.leaf.der), h.intermediate.der))
+                    .verifiedPath(listOf(nestedInSequence(h.leaf.der), h.intermediate.der))
                     .build(),
             )
         assertEquals(PathStatus.PARSE_FAILED, broken.path.status)
         assertEquals(PathReason.STRUCTURE, broken.path.reason)
         assertEquals(emptyList(), engine.queries, "never queried")
         assertIs<Verdict.Accepted>(broken, "PARSE_FAILED allows under DEFAULT")
+        // A leaf with bytes after its Certificate is not strict DER: NOT_DER, rejected under DEFAULT and STRICT.
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val trailing =
+                EvaluatorRig(honest, policy, engine = engine).evaluate(
+                    EvaluationRequest
+                        .Builder()
+                        .verifiedPath(listOf(trailingNull(h.leaf.der), h.intermediate.der))
+                        .build(),
+                )
+            assertEquals(PathStatus.NOT_DER, trailing.path.status, "$policy")
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(trailing, "$policy").rule)
+        }
+        assertEquals(emptyList(), engine.queries, "never queried")
+    }
+
+    @Test
+    fun `strict DER a presented leaf with bytes after its Certificate is NOT_DER through the byte API`() {
+        // The platform's CertificateFactory accepts a certificate followed by bytes and drops them from getEncoded();
+        // an integrator passing the TLS bytes to Evaluator.evaluate must not get an unqueried allow for them.
+        val engine = StubEngine.always(CrliteQueryResult.REVOKED)
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val v =
+                EvaluatorRig(honest, policy, engine = engine).evaluate(
+                    EvaluationRequest
+                        .Builder()
+                        .presented(listOf(trailingNull(h.leaf.der), h.intermediate.der))
+                        .build(),
+                )
+            assertEquals(PathStatus.NOT_DER, v.path.status, "$policy")
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, "$policy").rule)
+        }
+        assertEquals(emptyList(), engine.queries, "never queried")
     }
 
     @Test
@@ -266,7 +299,7 @@ class EvaluatorTest {
         val request =
             EvaluationRequest
                 .Builder()
-                .verifiedPath(listOf(h.leaf.der, trailingNull(h.intermediate.der), h.root.der))
+                .verifiedPath(listOf(h.leaf.der, nestedInSequence(h.intermediate.der), h.root.der))
                 .build()
         val v = EvaluatorRig(honest, engine = engine).evaluate(request)
         assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)

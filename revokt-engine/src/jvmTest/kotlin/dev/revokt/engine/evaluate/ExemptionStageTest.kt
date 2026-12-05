@@ -23,7 +23,7 @@ import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
 import dev.revokt.engine.walker.keyHash
-import dev.revokt.engine.walker.trailingNull
+import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.or
 import dev.revokt.testing.Honest
 import kotlin.test.Test
@@ -204,7 +204,7 @@ class ExemptionStageTest {
                 .newBuilder()
                 .exempt(Rule.NO_DATA, recording)
                 .build()
-        val presented = listOf(trailingNull(h.leaf.der), h.intermediate.der)
+        val presented = listOf(nestedInSequence(h.leaf.der), h.intermediate.der)
         val f =
             dev.revokt.engine.walker
                 .WalkerFixture("pf", "", presented, honest.snapshot, honest.ok, honest.walk)

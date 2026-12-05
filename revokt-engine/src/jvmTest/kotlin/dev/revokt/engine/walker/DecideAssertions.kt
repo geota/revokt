@@ -200,9 +200,12 @@ internal fun cutDecision(
 internal fun garbage(size: Int): ByteArray = ByteArray(size) { 0x30 }
 
 /**
- * [der] with a DER NULL after it: TLVs that are all strict DER, so not `NOT_DER`, but bytes after `Certificate`, so
- * `PARSE_FAILED(STRUCTURE)` (spec §5.1 decision step 3).
+ * [der] nested in one more SEQUENCE: TLVs that are all strict DER with nothing after them, so not `NOT_DER`, but not a
+ * `Certificate`, so `PARSE_FAILED(STRUCTURE)` (spec §5.1 decision step 3).
  */
+internal fun nestedInSequence(der: ByteArray): ByteArray = TestDer.seq(der)
+
+/** [der] with a DER NULL after it: bytes after `Certificate`, not strict DER (`SHAPE`), so `NOT_DER`. */
 internal fun trailingNull(der: ByteArray): ByteArray = der + byteArrayOf(0x05, 0x00)
 
 /**

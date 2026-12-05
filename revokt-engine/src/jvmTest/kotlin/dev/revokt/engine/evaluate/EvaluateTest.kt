@@ -30,7 +30,7 @@ import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
 import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.keyHash
-import dev.revokt.engine.walker.trailingNull
+import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
@@ -202,7 +202,7 @@ class EvaluateTest {
             WalkerFixture(
                 "ab",
                 "",
-                listOf(trailingNull(h.leaf.der), h.intermediate.der),
+                listOf(nestedInSequence(h.leaf.der), h.intermediate.der),
                 honest.snapshot,
                 honest.ok,
                 ExpectedWalk(ExpectedWalk.Kind.FOUND),
@@ -512,7 +512,7 @@ class EvaluateTest {
             listOf(
                 Triple(
                     "PARSE_FAILED(STRUCTURE)",
-                    f("pf", listOf(trailingNull(h.leaf.der), h.intermediate.der)),
+                    f("pf", listOf(nestedInSequence(h.leaf.der), h.intermediate.der)),
                     Rule.PARSE_FAILED,
                 ),
                 Triple("NOT_DER", f("nd", listOf(garbage(64), h.intermediate.der)), Rule.NOT_DER),

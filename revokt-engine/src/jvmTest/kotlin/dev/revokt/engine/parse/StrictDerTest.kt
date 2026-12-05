@@ -187,6 +187,10 @@ class StrictDerTest {
                 TestCert(uniqueIds = tlv(0xa1, tlv(0x03, bytes(0)))).der,
                 DerClause.SHAPE,
             ),
+            // Bytes after Certificate: the parser rejects them, and strict DER names them (webpki TrailingData,
+            // mozilla::pkix der::End), so the leaf is NOT_DER, never PARSE_FAILED.
+            Triple("a NULL after Certificate", TestCert(outerTrailing = tlv(0x05)).der, DerClause.SHAPE),
+            Triple("one byte after Certificate", TestCert().der + bytes(0x00), DerClause.SHAPE),
             // Times: YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ, a valid date, from 1970 (webpki time.rs, pkixder.cpp TimeChoice).
             Triple(
                 "a UTCTime without seconds",
@@ -304,7 +308,8 @@ class StrictDerTest {
     @Test
     fun `strict DER DER-clean bytes that are not a Certificate stay PARSE_FAILED(STRUCTURE), and no bytes too`() {
         for ((name, der) in listOf(
-            "a NULL after Certificate" to TestCert(outerTrailing = tlv(0x05)).der,
+            "a Certificate nested in a SEQUENCE" to seq(TestCert().der),
+            "a SEQUENCE holding a NULL" to seq(tlv(0x05)),
             "no bytes" to ByteArray(0),
         )) {
             assertEquals(null, derViolation(der), name)

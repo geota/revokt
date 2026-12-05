@@ -50,7 +50,7 @@ import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.k5Name
-import dev.revokt.engine.walker.trailingNull
+import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.testing.Honest
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -604,11 +604,11 @@ class CacheTest {
     fun `a path-cache hit's exemption sees each certificate's bytes as read, the read fallback's included`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
-        // An issuer whose getEncoded() is strict DER but not a Certificate (a NULL after it): revokt's parser rejects it
+        // An issuer whose getEncoded() is strict DER but not a Certificate (nested in a SEQUENCE): revokt's parser rejects it
         // (STRUCTURE) and it is read through the platform canon, the bytes the CA signed (spec §9.2), which issues the
         // leaf. Bytes that are not strict DER are never re-read (the next test).
         val parsed = (CertificateParser.parse(h.intermediate.der) as CertificateParse.Parsed).certificate
-        val encoded = trailingNull(h.intermediate.der)
+        val encoded = nestedInSequence(h.intermediate.der)
 
         fun issuer() = FakeX509Certificate({ encoded }, tbs = { parsed.tbsBytes }, sig = { parsed.envelope.signature })
         val canon = checkNotNull(PlatformRead.of(issuer())).read

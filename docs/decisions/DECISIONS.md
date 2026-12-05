@@ -1401,10 +1401,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     141-146), and webpki parses anchors with the same reader (`trust_anchor.rs` 39, `cert.rs` 54-55). No platform
     anchor in the corpus fails.
   - An input the parser rejects is `NOT_DER` when its TLVs fail an encoding clause (`HEADER`, `BOOLEAN`, `INTEGER`,
-    `BIT_STRING`); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
+    `BIT_STRING`) or bytes follow its top-level element (`SHAPE`: webpki `TrailingData`, mozilla::pkix `der::End`; the
+    JDK's `CertificateFactory` accepts a certificate followed by bytes, so the byte API would otherwise allow it,
+    review r476); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
   - Every INTEGER walked is minimal: Firefox checks the serial, webpki does not (`cert.rs` 292-306); the producer
     rejects it too.
   - Times from 1970: both references reject an earlier year as a DER time error, though the floor is not a DER rule.
   - The TBS/outer algorithms byte for byte, as webpki (and the Baseline Requirements); Firefox compares parsed values.
-  - Not adopted, outside the scope: an explicit `[0]` v1, `SET OF` order, OID minimality and Firefox's 64 KiB length
-    cap.
+  - Not adopted, outside the scope: an explicit `[0]` v1, `SET OF` order, OID minimality, Firefox's 64 KiB length
+    cap, the content of context-specific IMPLICIT primitives (an AKI `[2]` serial, unique-id padding, a nameConstraints
+    minimum) and a primitive SEQUENCE or SET tag inside opaque content, none of which either reference checks where it
+    does not parse.

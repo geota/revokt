@@ -12,7 +12,8 @@ import java.security.cert.X509Certificate
  * `getEncoded()`, over which the identity keys stay (the chain hash and the cache keys built on it). [read] is the bytes
  * the engine parses and hashes (`Cert.der`, `bytesHash`, the anchor-by-bytes check, `AnchorSnapshot.anchors`): the same
  * array as [encoded], or the **platform canon** where revokt's parse of [encoded] is `ParseFailed(STRUCTURE)` and its
- * TLVs are strict DER ([StrictDer.encodingViolation]); bytes that are not are read as they are, for decide's `NOT_DER`.
+ * TLVs are strict DER with nothing after them ([StrictDer.encodingViolation]); bytes that are not are read as they
+ * are, for decide's `NOT_DER`.
  *
  * The platform canon is `SEQUENCE { getTBSCertificate(), the TBS signature AlgorithmIdentifier TLV, BIT STRING { 00,
  * getSignature() } }` under minimal new headers: the bytes the JDK verifies the signature over, so a valid signature

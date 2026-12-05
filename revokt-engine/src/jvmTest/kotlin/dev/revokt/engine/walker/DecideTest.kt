@@ -83,7 +83,7 @@ class DecideTest {
             "over the cap" to (garbage(RevoktLimits.MAX_CERT_BYTES + 1) to ParseReason.OVERSIZE),
             "at the cap" to (garbage(RevoktLimits.MAX_CERT_BYTES) to null),
             "short" to (garbage(3) to null),
-            "DER-clean, after Certificate" to (trailingNull(h0.leaf.der) to ParseReason.STRUCTURE),
+            "DER-clean, not a Certificate" to (nestedInSequence(h0.leaf.der) to ParseReason.STRUCTURE),
         ).forEach { (case, input) ->
             val (leaf, reason) = input
             val h = Honest()

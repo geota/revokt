@@ -51,15 +51,15 @@ internal object StrictDer {
     }
 
     /**
-     * The first failing encoding clause (HEADER, BOOLEAN, INTEGER, BIT_STRING) of bytes the parser rejects, or null when
-     * their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when there are no
-     * bytes at all (a platform certificate whose `getEncoded()` gave none), which hold no encoding to judge.
+     * The first failing clause of bytes the parser rejects: an encoding clause (HEADER, BOOLEAN, INTEGER, BIT_STRING), or
+     * SHAPE for bytes after the top-level element, which webpki (`TrailingData`) and mozilla::pkix (`der::End`) reject
+     * too. Null when their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when
+     * there are no bytes at all (a platform certificate whose `getEncoded()` gave none), which hold no encoding to judge.
      */
     fun encodingViolation(der: ByteArray): DerClause? {
         if (der.isEmpty()) return null
         val failed = HashSet<DerClause>()
         encoding(der, emptySet(), failed)
-        failed -= DerClause.SHAPE
         return DerClause.entries.firstOrNull { it in failed }
     }
 

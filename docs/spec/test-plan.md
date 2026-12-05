@@ -327,7 +327,7 @@ tests; **live checks** are informational.
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
-  (ab) `PARSE_FAILED` leaf (strict-DER TLVs, a NULL after `Certificate`) with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`;
+  (ab) `PARSE_FAILED` leaf (strict-DER TLVs, a `Certificate` nested in a SEQUENCE) with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`;
   (ac) a custom delegate's misclassification (on both default delegates every honest issuer
   is related, since `X500Principal`'s canonical form hex-encodes TeletexString and both platforms
   chain by it): issuer unrelated by encoding, the TeletexString difference on the issuer certificate's subject, not
@@ -972,8 +972,8 @@ P3. Run under Jazzer with the mutation list as the structured input, plus the co
 the platform: presented chain, platform-built chain, anchors and preloads all arrive as platform
 `X509Certificate`s and are re-read through `getEncoded()` (SunJSSE returns the stored bytes;
 Conscrypt returns `i2d_X509` of the parsed object). **The read fallback**: on the JDK, a certificate whose
-`getEncoded()` is `ParseFailed(STRUCTURE)` with strict-DER TLVs (below; one without is `NOT_DER`, never re-read,
-`PlatformReadTest`) is read once more through the **platform canon**, `SEQUENCE {
+`getEncoded()` is `ParseFailed(STRUCTURE)` with strict-DER TLVs and nothing after them (below; any other is `NOT_DER`,
+never re-read, `PlatformReadTest`) is read once more through the **platform canon**, `SEQUENCE {
 getTBSCertificate(), the signature AlgorithmIdentifier TLV located in it, BIT STRING { 00, getSignature() } }` with
 minimal new headers and the padding bits cleared, as `getSignature()` returns them. The locator reads one-octet
 identifiers and definite lengths of at most four octets: after the TBS header it skips a first element with
@@ -1212,9 +1212,12 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   key a DER `RSAPublicKey { INTEGER, INTEGER }` with minimal headers and INTEGERs (mozilla::pkix
   `CheckSubjectPublicKeyInfo`; aws-lc and ring at webpki's signature verification).
 
-An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) only:
-failing one, it is not strict DER; otherwise, as with no bytes at all, it stays `ParseFailed(STRUCTURE)`. Every
-certificate is held to the rule, the leaf, every issuer candidate and the anchors alike, as both references hold them.
+An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) and
+for bytes after its top-level element (`SHAPE`) only: failing one, it is not strict DER (so a certificate followed by
+bytes is `NOT_DER`, `StrictDerTest`, `EvaluatorTest`); otherwise, as with no bytes at all, it stays
+`ParseFailed(STRUCTURE)`. Every certificate is held to the rule, the leaf, every issuer candidate and the anchors
+alike, as both references hold them; an issuer the parser rejects is dropped before either walk, as before, so one
+whose bytes are not strict DER ends a walk without it like any dropped candidate (`NO_ISSUER` when no other path).
 A leaf that is not strict DER is `NOT_DER` at decision step 3, before step 2. The walker skips a candidate that is
 not, before charging it, as webpki skips a candidate whose parse fails (`verify_cert.rs` 112-113) and mozilla::pkix
 one whose `BackCert::Init` fails (`pkixbuild.cpp` 141-146), so a strict-DER path through other candidates wins. A
