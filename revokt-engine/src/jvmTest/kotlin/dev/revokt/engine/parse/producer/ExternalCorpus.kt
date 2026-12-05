@@ -175,11 +175,11 @@ internal object ExternalCorpus {
 
     /**
      * The goldens `replay/<name>`: the 16 shards `replay/<name>/<0-f>.tsv.gz`, keyed by the first hex digit of the key
-     * (#64), or the single file `replay/<name>.tsv.gz` of an older tag. Key → rest of line; empty without a checkout or
-     * before they are recorded.
+     * (#64), or the single file `replay/<name>.tsv.gz` of an older tag. Key → rest of line, held packed (#490); empty
+     * without a checkout or before they are recorded.
      */
-    fun tsv(name: String): Map<String, String> {
-        val out = HashMap<String, String>()
+    fun tsv(name: String): PackedGoldens {
+        val out = PackedGoldens.Builder()
         for (file in goldenFiles(name)) {
             GZIPInputStream(file.inputStream()).bufferedReader().useLines { lines ->
                 val shard = file.name.removeSuffix(".tsv.gz").takeIf { file.parentFile.name == name }
@@ -188,11 +188,11 @@ internal object ExternalCorpus {
                     check(
                         shard == null || key.startsWith(shard),
                     ) { "$name/${file.name}: key $key in another digit's shard" }
-                    check(out.put(key, line.substringAfter('\t')) == null) { "$name: key $key twice" }
+                    check(out.put(key, line.substringAfter('\t'))) { "$name: key $key twice" }
                 }
             }
         }
-        return out
+        return out.build()
     }
 
     /** The first line of `replay/<name>`'s goldens, which every shard must carry, or null before they are recorded. */

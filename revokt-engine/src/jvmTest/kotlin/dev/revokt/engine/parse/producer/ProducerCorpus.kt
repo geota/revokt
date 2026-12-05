@@ -106,18 +106,22 @@ internal object ProducerCorpus {
          */
         val canon: ByteArray? by lazy { canonParts?.canon() }
 
-        /** The parts [canon] is built from: its TBS, TBS signature AlgorithmIdentifier and signature octets. */
-        val canonParts: Oracle3b.Parts? by lazy { parts ?: referenceParts }
+        /**
+         * The parts [canon] is built from: its TBS, TBS signature AlgorithmIdentifier and signature octets. Built from the
+         * goldens on each access, not retained: as hex for every input they took about 0.5 GB of the corpus heap (#490).
+         */
+        val canonParts: Oracle3b.Parts? get() = parts ?: referenceParts
 
-        /** The parts as the reference view locates them (3a, else 3b), whatever [parts] says. */
-        val referenceParts: Oracle3b.Parts? by lazy {
-            val sha = der.toByteString().sha256().hex()
-            val missing = "$name: no %s golden; run native/revokt-oracle/record-goldens.sh"
-            val a = checkNotNull(Oracle3a.reply(sha)) { missing.format("3a") }
-            val b = checkNotNull(Oracle3b.reply(sha)) { missing.format("3b") }
-            val parts = Oracle3a.accepted(a)?.canon?.let { Oracle3b.Parts(it.tbs, it.tbsSignature, it.signature) }
-            parts ?: Oracle3b.parts(b)
-        }
+        /** The parts as the reference view locates them (3a, else 3b), whatever [parts] says; built on each access. */
+        val referenceParts: Oracle3b.Parts?
+            get() {
+                val sha = der.toByteString().sha256().hex()
+                val missing = "$name: no %s golden; run native/revokt-oracle/record-goldens.sh"
+                val a = checkNotNull(Oracle3a.reply(sha)) { missing.format("3a") }
+                val b = checkNotNull(Oracle3b.reply(sha)) { missing.format("3b") }
+                val parts = Oracle3a.accepted(a)?.canon?.let { Oracle3b.Parts(it.tbs, it.tbsSignature, it.signature) }
+                return parts ?: Oracle3b.parts(b)
+            }
         val canonSha256: String? by lazy { canon?.toByteString()?.sha256()?.hex() }
     }
 
@@ -201,8 +205,9 @@ internal object ProducerCorpus {
     fun zlint(): Map<String, String> = zlintResults
 
     /**
-     * The committed goldens at [path] and the large corpus's `replay/<external>.tsv.gz` (ExternalCorpus), merged. The
-     * recorders file each golden in the corpus that holds its input, so a key in both is a stale recording and fails.
+     * The committed goldens at [path] and the large corpus's `replay/<external>.tsv.gz` (ExternalCorpus), merged and
+     * held packed (#490). The recorders file each golden in the corpus that holds its input, so a key in both is a stale
+     * recording and fails.
      */
     fun goldens(
         path: String,
@@ -215,7 +220,7 @@ internal object ProducerCorpus {
             "$path and the large corpus's replay/$external.tsv.gz both hold ${both.size} keys (${both.first()}): " +
                 "re-record both with REVOKT_CORPUS (docs/dev/corpus.md)"
         }
-        return committed + large
+        return PackedGoldens.concat(PackedGoldens.of(committed), large)
     }
 
     private fun tsv(path: String): Map<String, String> =
