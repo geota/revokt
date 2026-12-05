@@ -52,6 +52,27 @@ socket factory is a `.revokt(...)` client's, whatever trust manager it is paired
 fetch over a base client either R check refuses throws `IOException` before any request, for a fetcher that reached
 `build()` wrapped in another (`OkHttpFetcherTest`).
 
+`sslContext()` returns a façade over the provider's context that forwards every call and records, process-wide and
+weakly, each socket factory it hands out; its provider, protocol and factories are the provider's
+(`JdkHttpFetcherLockoutTest` "revokt's context keeps the provider and protocol, and hands out the provider's own
+factories"). `JdkHttpFetcher`'s self-lockout R refuses, at `build()`, a socket factory so recorded: one passed to it
+(`JdkHttpFetcherLockoutTest` "a socket factory from revokt's sslContext fails build() and every fetch, before any
+request"), one set with `HttpsURLConnection.setDefaultSSLSocketFactory` ("a revokt factory set as
+HttpsURLConnection's default fails build() of the default fetcher and its fetches"), and the default factory after
+`SSLContext.setDefault(revokt.sslContext())` when nothing had read it before, `HttpsURLConnection` keeping the first
+default factory it reads ("SSLContext setDefault to revokt's context fails build() of the default fetcher and its
+fetches"). A fetch over such a factory throws `IOException("JdkHttpFetcher's socket factory is wired with revokt")`
+before any request, also for a default replaced after `build()`, and the sync is `FAILED` with `CHANGESET_FETCH`, as
+for `OkHttpFetcher` ("a default replaced by revokt's after build() fails the next fetch, and the sync is FAILED");
+`AndroidHttpFetcher` shares that fetch check (`AndroidHttpFetcherTest` "android fetcher a socket factory from revokt's
+sslContext fails every fetch before any request"). A context revokt did not make builds and fetches
+(`JdkHttpFetcherLockoutTest` "a context revokt did not make builds and fetches, beside revokt's own").
+
+Residual, for both fetchers: a socket factory or trust manager revokt did not make, whose context or delegate chain
+holds a `RevoktTrustManager`, cannot be told from the platform's: a factory that wraps revokt's
+(`JdkHttpFetcherLockoutTest` "a factory that wraps revokt's is not recognised, the residual"), a consumer `SSLContext`
+over `revokt.trustManager`, and, on OkHttp, a bare `sslContext()` factory paired with a plain trust manager.
+
 **Caches.** Per trust manager, LRU-bounded at `caches { pathEntries; verdictEntries }` (§4; `PATH_CACHE_ENTRIES`,
 `VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Each size is at least 1, with no value that turns
 a cache off: `build()` throws `IllegalArgumentException` below it; Java sets them with `pathCacheEntries(int)` and

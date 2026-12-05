@@ -31,6 +31,13 @@ import javax.net.ssl.SSLSocketFactory
  *   default factory whose sockets come with an endpoint identification algorithm already set would bypass that check,
  *   so the fetch refuses them. The match is the JDK's two-argument `HostnameChecker` (RFC 2818), which lacks the trust
  *   manager's public-suffix wildcard rule.
+ * - **No self-lockout** (§4 `http` R, §10, trust-managers.md): `build()` throws `IllegalArgumentException` when that
+ *   default factory is one a revokt instance's `sslContext()` handed out: set with
+ *   `HttpsURLConnection.setDefaultSSLSocketFactory`, or the default after `SSLContext.setDefault(revokt.sslContext())`
+ *   when nothing had read it before (`HttpsURLConnection` keeps the first default factory it reads). The feed would
+ *   wait on the data it produces, and a revocation of the feed host would stop its own fetches. A fetch over such a factory throws `IOException` too, for a default replaced after `build()`
+ *   or a fetcher wrapped in another. Residual: a factory that wraps revokt's, or one from a consumer's own
+ *   `SSLContext` over `revokt.trustManager`, cannot be told from the platform's.
  * - **Proxy:** `ProxySelector.getDefault()`; revokt configures none. A per-connection authenticator answers
  *   `RequestorType.PROXY` from `Authenticator.getDefault()` and never answers a server, so a 401 never reaches the
  *   JVM's default credentials. Basic auth to an HTTPS tunnel stays disabled by the JDK unless
@@ -48,9 +55,19 @@ import javax.net.ssl.SSLSocketFactory
  */
 public class JdkHttpFetcher internal constructor(
     private val socketFactory: () -> SSLSocketFactory,
-) : HttpFetcher {
+) : CheckedHttpFetcher {
     /** A fetcher over the platform's default TLS. */
     public constructor() : this(HttpsURLConnection::getDefaultSSLSocketFactory)
+
+    /** Spec §4 `http` R: the default socket factory is not revokt's (§10 "No self-lockout"). */
+    @RevoktInternalApi
+    override fun requireBuildable() {
+        require(!RevoktSocketFactories.isRevokts(socketFactory())) {
+            "http: JdkHttpFetcher's socket factory (HttpsURLConnection.getDefaultSSLSocketFactory()) is wired with " +
+                "revokt (a revokt instance's sslContext() made it); revokt's own fetches must not run behind a " +
+                "revokt trust manager (spec §4, §10 \"No self-lockout\")"
+        }
+    }
 
     override fun fetch(request: FetchRequest): FetchResponse =
         HttpsUrlConnectionFetch.fetch(

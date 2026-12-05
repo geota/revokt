@@ -481,7 +481,8 @@ public class Revokt private constructor(
      * [trustManager]. Memoised: the same delegate and the same key managers (the same array length, and `===` at every
      * index; `null` and an empty array are distinct) return the same context while a client holds it, since the memo
      * holds each context weakly. [close] drops every context, and a context created after it is not memoised. A
-     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing.
+     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher` and
+     * `AndroidHttpFetcher` refuse a socket factory this context hands out (spec §10 "No self-lockout").
      */
     @JvmOverloads
     public fun sslContext(
@@ -493,8 +494,10 @@ public class Revokt private constructor(
             factory.purgeLocked()
             contexts.find(resolved, keyManagers)?.let { return it }
             val manager = factory.trustManagerLocked(resolved)
-            val context = SSLContext.getInstance("TLS")
-            context.init(keyManagers, arrayOf(manager), null)
+            val provided = SSLContext.getInstance("TLS")
+            provided.init(keyManagers, arrayOf(manager), null)
+            // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10).
+            val context: SSLContext = RevoktSslContext(provided)
             if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
             context
         }

@@ -124,7 +124,10 @@ handshake over `HttpsURLConnection.getDefaultSSLSocketFactory()`, read at each f
 `SSLSocket` or comes with an endpoint identification algorithm set refused, https only, no redirect followed, no
 response cache, `Accept-Encoding: gzip` and the body inflated under `maxBodyBytes`, any other `Content-Encoding`
 refused, `timeoutMillis` as the connect and read timeout, the interrupt checks, and `Connection: close` with a
-disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator, which Android's libcore lacks.
+disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator, which Android's libcore lacks. A
+fetch over a socket factory revokt's `sslContext()` made throws `IOException` before any request, as on the JDK
+(trust-managers.md; `AndroidHttpFetcherTest` "android fetcher a socket factory from revokt's sslContext fails every
+fetch before any request").
 - **The host check.** Android's `HttpsURLConnection` asks the connection's `HostnameVerifier` on every new connection,
   resumed ones included, with no match of its own (AOSP `external/okhttp` `RealConnection.connectTls`). The fetcher
   sets, per connection, a port of OkHttp 5.5.1's `OkHostnameVerifier` (`okhttp3/internal/tls/OkHostnameVerifier.kt` and
