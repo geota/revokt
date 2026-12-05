@@ -9,13 +9,17 @@ a published module** (CONTRIBUTING §3 "Oracles are tools, never shipped"); `ver
   corpus goldens (docs/dev/corpus.md "Clubcard corpus"); `canonical-json`, `signed-payload` and `gen-numbers` over
   `canonical_json 0.7.0`, which `revokt-oracle/record-canonical-json.sh` records the canonical JSON goldens with
   (spec §7.1, §9); the cdylib is still the ABI-version skeleton.
-- `revokt-upki-shim`: Rust cdylib statically linking the `upki` crate; exposes `revokt_upki_config_new/free` and
-  `revokt_upki_check` (spec §3.2).
+- `revokt-upki-shim`: Rust cdylib statically linking the `upki` crate (the git tag of the `upki` pin in
+  `gradle/oracle-matrix.properties`, with an exact version check, and its `capi` feature for `ffi.rs`'s `upki_result`
+  codes); exposes `revokt_upki_config_new/free` and `revokt_upki_check` over `RevocationCheckInput::new` +
+  `Store::check`, for `revokt-engine-upki` (test-plan.md §9.3). With `capi` the library also exports upki's own
+  `upki_*` functions, which the engine never binds. `deny.toml` is its cargo-deny configuration (advisories, bans,
+  licences, and sources limited to crates.io and the upki tag), run by the nightly `native` job.
 - `producer-oracle`: a Go CLI over Mozilla's `crlite/go/types` (`ParseCertificate`, `NewSerialFromCertificate`), run
   out of process over a pipe (spec §9.1).
 - `zlint-oracle`: a Go CLI over zlint, recording the pinned zlint result of every D8-gap entry (spec §9.2). It is its
   own module so that zlint's zcrypto never moves the producer's pin.
 
 The Rust crates are built by the nightly `native` job and the Go CLIs only by `native/producer-oracle/record-goldens.sh`;
-none is built by `./gradlew check`. `revokt-upki-shim` is a skeleton until the 0.1 oracle
-issue.
+none is built by `./gradlew check`. `./gradlew :revokt-engine-upki:check -Prevokt.native` builds the shim itself
+(`cargo build --locked -p revokt-upki-shim`) before its tests.

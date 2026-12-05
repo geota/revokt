@@ -149,7 +149,7 @@ revokt/
   gradle/*.lockfile, settings-gradle.lockfile, buildscript-gradle.lockfile, build-logic/**.lockfile
   revokt-clubcard/ revokt-engine/ revokt-jsse/ revokt-bc/ revokt-okhttp/ revokt-ktor-core/ revokt-ktor-*/
   revokt-android/ revokt-android-work/ revokt-testing/ revokt-bom/
-  revokt-engine-upki/          included in settings only under -Prevokt.native (needs JDK 22; CI-only, never published)
+  revokt-engine-upki/          included in settings only under -Prevokt.native (JDK 22 API, built on JDK 25, and cargo; CI-only, never published)
   native/                      Cargo workspace (revokt-upki-shim, revokt-oracle) and the Go producer and zlint CLIs; NOT Gradle modules; the Rust crates built by the native CI job, the Go CLIs by their golden recorder
   consumers/                   maven-consumer, java-consumer, kotlin-consumer, android-consumer (the §3.1/§9 consumer builds; run under -Prevokt.ci), android-minified (MinifiedConsumerTest's app, a root-build module under -Prevokt.ci)
   data/seed/                   the weekly seed job (builds the revokt-seed-<channel> jars, GitHub release assets in 0.2; section 9)
@@ -420,7 +420,7 @@ unset), the `Rule`/precedence/golden-fixture tests, ktlint, detekt (including `d
 `verifyCorpusManifest`, `verifyKeyExpiry` and the Kover per-package floors. It needs no Android SDK, no Rust, no Go, no network.
 `-Prevokt.ci` adds the Android modules (lint `NewApi` fatal, Robolectric tests), the consumer builds
 (`consumers/*`; the Maven one runs `publishToMavenLocal` then `mvn -B verify`, online until `~/.m2` is pre-seeded) and the
-purity compile; `-Prevokt.native` adds `revokt-engine-upki` (JDK 22) and the native builds. The full local
+purity compile; `-Prevokt.native` adds `revokt-engine-upki` (JDK 25, and cargo for its shim) and the native builds. The full local
 approximation of a PR run is `./gradlew check -Prevokt.ci` plus `reuse lint`, `actionlint` and
 `npx commitlint` on the intended title; measured durations are published in `docs/dev/local.md` after the
 bootstrap. If a local tool is missing, say so in the PR and push; **CI is authoritative, and "green" means

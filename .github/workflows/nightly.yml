@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Nightly (CONTRIBUTING §6): the native oracle job, the EA replay, fuzzing, the Android matrix and the minified-build
-# tests. Each job is added with its milestone; today the native build skeleton, the EA replay, the signing-key expiry
-# check, the two release watches and the Android emulator matrix, with the minified-build test on one of its images, run.
+# tests. Each job is added with its milestone; today the native build with the upki engine, the EA replay, the
+# signing-key expiry check, the two release watches and the Android emulator matrix, with the minified-build test on one
+# of its images, run.
 # Never a PR gate; the `run/android` label runs the Android matrix alone on a PR. The nightly goes red only when
 # something breaks: a newer upstream release is news, not a failure, so the release watches open, update or close one
 # issue each and stay green (#211). The purity compile runs in ci-extras on every PR and push, so it has no nightly job.
@@ -23,16 +24,47 @@ jobs:
     name: native (oracles, upki shim)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # rustup reads native/rust-toolchain.toml from the working directory, so every cargo step runs in native/.
       - name: rust toolchain (pinned in native/rust-toolchain.toml)
+        working-directory: native
         run: rustup show
       - name: build the native workspace
-        run: cargo build --locked --manifest-path native/Cargo.toml
+        working-directory: native
+        run: cargo build --locked
       - name: test the native workspace
-        run: cargo test --locked --manifest-path native/Cargo.toml
+        working-directory: native
+        run: cargo test --locked
+      # The upki shim's supply-chain check (#132, DECISIONS #9): advisories, bans, licences and sources (crates.io and
+      # the pinned upki tag) over the shim's graph, per native/deny.toml. cargo-deny at an exact version, --locked.
+      - name: cargo-deny over the upki shim
+        working-directory: native
+        run: |
+          cargo install --locked --version =0.22.3 cargo-deny
+          cargo deny --manifest-path revokt-upki-shim/Cargo.toml --locked check
+      # revokt-engine-upki (#132): JDK 22 API, built and tested on JDK 25 (DECISIONS B109); Gradle runs on 21.
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}   # saved from main, read elsewhere (#262)
+          cache-cleanup: never   # as in ci.yml's check (#275)
+      # The upki engine's tests over the shim the steps above built (its buildUpkiShim task reruns cargo, a no-op here):
+      # the result mapping, the lifecycle, and #130's engine probes on corpus/clubcard through the native path.
+      - name: the upki engine
+        run: >
+          ./gradlew :revokt-engine-upki:check -Prevokt.native
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon
 
   ea-replay:
     name: ea replay (D1 on the newest JDK EA)
@@ -168,7 +200,7 @@ jobs:
             printf '%s\n' "$pinned" | grep -qxE "$semver" || return 0
             if [ -z "$latest" ]; then problem "cannot read the $name versions"; return; fi
             if [ "$(printf '%s\n' "${pinned#v}" "$latest" | sort -V | tail -n 1)" != "${pinned#v}" ]; then
-              news "$name v$latest is released and the pin is $pinned: admit it (a spec change: re-verify spec Appendix A, roll $key in gradle/oracle-matrix.properties, re-record the index golden with native/revokt-oracle/record-upki-index.sh, re-run the cross-engine suite)"
+              news "$name v$latest is released and the pin is $pinned: admit it (a spec change: re-verify spec Appendix A, roll $key in gradle/oracle-matrix.properties and, for upki, the shim's tag and version in native/revokt-upki-shim/Cargo.toml, re-record the index golden with native/revokt-oracle/record-upki-index.sh, re-run the cross-engine suite)"
             fi
           }
           upki=$(pin upki)

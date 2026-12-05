@@ -12,4 +12,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-# upki (spec §3.2): added by the 0.2 cross-engine issue, at the git tag of the `upki` pin in gradle/oracle-matrix.properties.
+# upki (test-plan.md §9.3, #132): the git tag of the `upki` pin in gradle/oracle-matrix.properties (crates.io lags it),
+# with the exact version Cargo checks against the tag's package; rolled with the pin. `capi` compiles upki's ffi.rs, whose
+# `upki_result` and `From<Error>` the shim returns, so every code is mapped exactly as upki maps it.
+upki = { git = "https://github.com/rustls/upki", tag = "v1.0.1", version = "=1.0.1", features = ["capi"] }

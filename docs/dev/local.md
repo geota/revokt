@@ -31,7 +31,7 @@ build-logic's own tests. No Android SDK, no Rust, no Go, no network.
 
 `-Prevokt.ci` adds: the purity compile (`linuxX64`, downloads the Kotlin/Native toolchain once into `~/.konan`), the
 consumer builds under `consumers/`, and from 0.3 the Android modules. `-Prevokt.native` includes `revokt-engine-upki`
-(JDK 22) and expects `native/` built.
+(a JDK 25 toolchain, and cargo: its tests build `native/revokt-upki-shim` with `cargo build --locked`).
 
 ## Dependencies
 
