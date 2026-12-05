@@ -149,12 +149,32 @@ jobs:
           path: build/corpus
           persist-credentials: false
       - name: check
-        run: >
-          ./gradlew check
-          -Prevokt.corpus=build/corpus
-          -Prevokt.testJdk=${{ matrix.jdk }}
-          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64
-          --no-daemon
+        run: |
+          # TEMPORARY (#484 measurement, removed before review): every 20 s, the runner's memory and each JVM's RSS.
+          (
+            start=$(date +%s); peak=0
+            while sleep 20; do
+              read -r used avail < <(free -m | awk '/^Mem:/{print $3, $7}')
+              swap=$(free -m | awk '/^Swap:/{print $3}')
+              [ "$used" -gt "$peak" ] && peak=$used
+              procs=$(ps -eo rss=,args= --sort=-rss | awk 'NR<=40 && $1>100000 {
+                a=$0; n="other:" $2
+                if (a ~ /KotlinCompileDaemon/) n="kotlin-daemon"
+                else if (a ~ /Gradle Test Executor/) n="test"
+                else if (a ~ /GradleWorkerMain/) n="worker"
+                else if (a ~ /GradleDaemon/) n="gradle-daemon"
+                else if (a ~ /GradleWrapperMain/) n="client"
+                if (match(a, /-Xmx[0-9]+[mgMG]/)) n=n substr(a, RSTART, RLENGTH)
+                sub(/.*\//, "", n); printf "%s=%dM ", n, $1/1024 }')
+              echo "[mem484 +$(( $(date +%s) - start ))s] used=${used}M avail=${avail}M swap=${swap}M peak=${peak}M | $procs"
+            done
+          ) &
+          trap 'kill $!' EXIT
+          ./gradlew check \
+            -Prevokt.corpus=build/corpus \
+            -Prevokt.testJdk=${{ matrix.jdk }} \
+            -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64 \
+            --no-daemon
       - name: test results on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
