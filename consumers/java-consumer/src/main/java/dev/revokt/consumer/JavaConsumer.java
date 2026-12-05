@@ -52,9 +52,9 @@ import javax.net.ssl.X509TrustManager;
  * rows). It sees the limits as static fields and the closed enums as plain enums; builds a policy with
  * {@code staleness} and {@code rejectStaleAfter(Dataset, Duration)} and an {@link Exemption} written as a lambda over
  * {@link ExemptionContext}; registers a {@link RevoktListener} that implements only {@code onVerdict}; reads
- * {@code verdict.getRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code trustManager},
- * {@code trustManager(d)}, {@code sslContext}, {@code readyFuture}, {@code syncBlocking}, {@code addListener} and
- * {@code status()}. Every preset passes {@code validate(ENFORCE)} with no {@code ERROR} on the live builder, and the
+ * {@code verdict.getRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code startAsync},
+ * {@code trustManager}, {@code trustManager(d)}, {@code sslContext}, {@code readyFuture}, {@code syncBlocking},
+ * {@code addListener} and {@code status()}. Every preset passes {@code validate(ENFORCE)} with no {@code ERROR} on the live builder, and the
  * {@code @JvmSynthetic} members stay out of Java's reach.
  */
 public final class JavaConsumer {
@@ -148,7 +148,8 @@ public final class JavaConsumer {
                         .verdictCacheEntries(16)
                         .build()) {
             revokt.addListener(listener, listenerExecutor);
-            revokt.start();
+            // start() on revokt's own thread; the future fails with what start() throws.
+            revokt.startAsync().get(30, TimeUnit.SECONDS);
             revokt.readyFuture().get(30, TimeUnit.SECONDS);
 
             RevoktTrustManager defaultManager = revokt.getTrustManager();

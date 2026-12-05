@@ -1560,3 +1560,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   compatible versions, which cargo-deny's advisory and yanked checks then judge; the crates on the verdict path
   (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
   upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
+- 2026-12-05 (maintainer, #483): **`Revokt` gains `startAsync(): CompletableFuture<Unit>`, `start()` on a thread of
+  revokt's own (B111).** It completes when `start()` returns and fails with `start()`'s exception, is idempotent as
+  `start()` is, and meets `close()` as `start()` does; the future completes on `ioExecutor`, as `syncAsync()`'s and
+  `resetStateAsync()`'s do. It follows those two, Guava's `Service.startAsync()` and the JDK's `...Async` convention.
+  The API stays dual, Java futures and blocking calls beside Kotlin `suspend` functions, and does not move to
+  suspend-only, because of Java callers and the synchronous trust-manager callback; `start()` has no `suspend` form, so
+  `startAsync()` adds none. The thread is a daemon `revokt-start-<build sequence>` that each call in `CREATED` starts,
+  not the loader itself: `start()` creates the loader and then waits on the start task it queued there, so `start()`
+  on the loader would wait out `awaitData` for its own task (lead, for the maintainer to confirm). upki and Firefox:
+  not applicable (no Java lifecycle API).

@@ -76,9 +76,9 @@ import kotlin.time.TimeSource
  *
  * [Builder.build] runs the spec §4 R checks and throws [IllegalArgumentException] on the first that fails;
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
- * [start] loads the data and [close] releases it, both idempotent; [trustManager] checks each handshake's chain once
- * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
- * [state] publishes what changed, and [status] counts the verdicts.
+ * [start] (or [startAsync], on a thread of its own) loads the data and [close] releases it, both idempotent;
+ * [trustManager] checks each handshake's chain once the platform accepted it, [evaluator] evaluates in `STARTED`, [sync],
+ * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [status] counts the verdicts.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
@@ -635,6 +635,45 @@ public class Revokt private constructor(
         // After the lock is released, never under it (spec §5.1).
         publish()
         join(begun.first, begun.second)
+    }
+
+    /**
+     * [start] on a thread of revokt's own (spec §4 `startAsync`): it returns at once, so it may be called on the Android
+     * main thread. Each call in `CREATED` starts one daemon thread `revokt-start-<build sequence>`, never the caller's
+     * nor a pool's, which runs [start] and ends. The future completes on the I/O executor (`ioExecutor`) as [syncAsync]'s
+     * does: normally when [start] returns, exceptionally with what [start] throws (`SEED_CHANNEL_MISMATCH`, a validate()
+     * `ERROR`, `IllegalStateException("closed")` after or during [close], ...), or with what starting the thread threw.
+     * Idempotent as [start] is: in `STARTED` it returns a completed future and starts no thread; a call while another
+     * [start] is in progress ends as that one does. A [close] while its [start] waits for the start task lets it
+     * complete normally, on a `CLOSED` instance whose [readyFuture] has failed. Cancelling or completing it touches only
+     * this future, never the start.
+     */
+    public fun startAsync(): CompletableFuture<Unit> {
+        if (lifecycle == RevoktLifecycle.STARTED) return CompletableFuture.completedFuture(Unit)
+        val started = CompletableFuture<Unit>()
+        val starter =
+            Thread({
+                try {
+                    start()
+                    started.complete(Unit)
+                } catch (
+                    // Every throwable to the future: rethrown here it would reach the default handler, which on
+                    // Android kills the process.
+                    @Suppress("TooGenericExceptionCaught") t: Throwable,
+                ) {
+                    started.completeExceptionally(t)
+                }
+            }, "revokt-start-${config.sequence}")
+        starter.isDaemon = true
+        try {
+            starter.start()
+        } catch (
+            // No thread (OutOfMemoryError, a refusing security manager): the caller's future still completes.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            started.completeExceptionally(t)
+        }
+        return io.dependent(started)
     }
 
     /**

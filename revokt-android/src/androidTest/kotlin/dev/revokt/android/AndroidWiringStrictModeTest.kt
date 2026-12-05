@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
@@ -20,6 +21,7 @@ import android.security.KeyChain
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.revokt.RevoktLifecycle
+import dev.revokt.SeedSource
 import dev.revokt.android.DevicePki.baseCa
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.revokt
@@ -41,6 +43,7 @@ import java.security.Security
 import java.security.cert.X509Certificate
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
@@ -148,6 +151,31 @@ class AndroidWiringStrictModeTest {
         val reads = DiskReads()
         onMain { reads.on { readOwnFile(context) } }
         assertTrue("no violation reported for a read of the app's own file", reads.violations.isNotEmpty())
+    }
+
+    // --- startAsync on the main thread ---
+
+    @Test
+    fun startAsyncOnTheMainThreadReadsNothingThereAndStartsOnARevoktStartThread() {
+        // A noBackup store, so the start itself reads the disk: on its own thread, which the probe does not watch.
+        val starter = AtomicReference<Thread>()
+        val revokt =
+            deviceBuilder()
+                .storage(AndroidStorage.noBackup(context, "start-async"))
+                .seed(
+                    SeedSource.of {
+                        starter.compareAndSet(null, Thread.currentThread())
+                        null
+                    },
+                ).open()
+        val reads = DiskReads()
+        val future = onMain { reads.on { revokt.startAsync() } }
+        future.get(WAIT_SECONDS, TimeUnit.SECONDS)
+        assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
+        assertEquals(emptyList<String>(), reads.violations)
+        val thread = checkNotNull(starter.get()) { "start() never read the seed's header" }
+        assertNotEquals(Looper.getMainLooper().thread, thread)
+        assertTrue(thread.name, thread.name.startsWith("revokt-start-"))
     }
 
     // --- a Conscrypt TrustManagerImpl over AndroidCAStore ---

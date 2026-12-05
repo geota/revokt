@@ -497,6 +497,14 @@ tests; **live checks** are informational.
   `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, non-null on a live `Rejected`, implements `Exemption` as a
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
 - **0.3 API rows** (0.3 gates; each group is one test class):
+  - `RevoktStartAsyncTest`: `startAsync()` returns before `start()` does, which runs on a daemon `revokt-start-<n>`
+    thread, neither the caller's nor a `ForkJoinPool`'s, that then ends; the future completes after `start()`'s wait of
+    `awaitData`, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH` fails it with `start()`'s
+    `IllegalStateException`, `CREATED`, no loader, and a retry fails the same way; in `STARTED` → a fresh completed
+    future and no `revokt-start` thread; a second call during the sole-seed decode ends as the first did, one decode,
+    its failure `SEED_UNREADABLE` with the first's throwable as cause; a `close()` during `start()`'s join → completed
+    normally, `CLOSED`, `readyFuture()` failed; a `close()` during the decode → `IllegalStateException("closed")`; after
+    `close()` → failed with `IllegalStateException`; a cancel touches only that future.
   - `RevoktSyncTest`: `sync()` in `CREATED` and after `close()` → `IllegalStateException`; a `sync()` during the start
     task returns after it, with one fetch; a `sync()` while a scheduled or explicit sync is queued or running → that
     sync's `SyncResult`, one fetch and no further sync; under a persisted `backoffUntilMillis` → `SKIPPED` with
@@ -810,6 +818,9 @@ tests; **live checks** are informational.
     AndroidX Lifecycle on the classpath nothing is registered and nothing throws (`RevoktLifecycleAbsentTest`, under
     `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); a removal posted off the main thread runs behind the
     registration before it.
+  - `RevoktStartAsyncMainThreadTest` [Robolectric] (android.md "Starting off the main thread"): `startAsync()` on the
+    main thread returns while `start()` is held in its seed step on a `revokt-start-<n>` thread, the instance still
+    `CREATED`; once released the future completes, `STARTED`.
   - `RevoktSyncWorkerTest` [Robolectric; `WorkManagerTestInitHelper`] (§3 `revokt-android-work`): `INSTALLED`,
     `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry; the gate's skip: a worker run within `POLL_INTERVAL` − 1 h of
     a successful sync → `syncIfDue()` completes with `null`, `Result.success()`, nothing fetched or written; one unique
@@ -850,7 +861,8 @@ tests; **live checks** are informational.
     lookup); after a trust-store change (`KeyChain.ACTION_TRUST_STORE_CHANGED` broadcast as root, on the userdebug
     image only, an assumption skipping it elsewhere; the change is first seen to clear the network security config's
     caches); and with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate, whose own unguarded call is
-    seen to read; (h)'s custom-delegate rows.
+    seen to read; `startAsync()` on the main thread over a `noBackup` store reads nothing there and starts the instance on
+    a `revokt-start-<n>` thread; (h)'s custom-delegate rows.
   - `AndroidFetcherDeviceTest` [emulator] ((g), android.md "The fetcher"): on `AndroidHttpFetcher`, a 401 → `FAILED`
     with `httpStatus` set; with no proxy configured a 407 → `FAILED` with no `httpStatus` (the platform throws:
     `NullPointerException` for an empty body, `ProtocolException` for one with a body); through an HTTP proxy a 407 to
@@ -865,7 +877,7 @@ tests; **live checks** are informational.
     first, so only the device shows the last two. Each row is an instance's first sync against a loopback server under
     the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
-    `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
+    `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
   - `AndroidPssVerifierDeviceTest` [emulator] (§3 "`id-RSASSA-PSS`"): `JcaSignatureVerifier` over the platform
     `AndroidOpenSSL` alone and over the installed providers: `id-RSASSA-PSS` is not in `unsupportedOids()`, a

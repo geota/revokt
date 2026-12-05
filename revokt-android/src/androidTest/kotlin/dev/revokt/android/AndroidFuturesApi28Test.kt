@@ -19,9 +19,10 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
- * `AndroidFuturesApi28Test` of test-plan.md "0.3 Android, OkHttp and Ktor rows" [emulator, API 28] ((h)): `close()` with a
- * pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, with
- * no `NoSuchMethodError` from a `CompletableFuture` method API 28's libcore lacks (its `CompletableFuture` is Java 8's).
+ * `AndroidFuturesApi28Test` of test-plan.md "0.3 Android, OkHttp and Ktor rows" [emulator, API 28] ((h)): `startAsync()`
+ * completes, then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every
+ * future completes exceptionally, with no `NoSuchMethodError` from a `CompletableFuture` method API 28's libcore lacks
+ * (its `CompletableFuture` is Java 8's).
  * It runs on every image of the matrix; API 28 is the one where a Java 9 method would throw.
  */
 class AndroidFuturesApi28Test {
@@ -50,7 +51,8 @@ class AndroidFuturesApi28Test {
         val fetch = HeldFetch()
         val revokt = deviceBuilder().http(fetch).build()
         try {
-            revokt.start()
+            // startAsync() too: it completes on API 28's Java 8 CompletableFuture, with no linkage error.
+            revokt.startAsync().get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertTrue(
                 "the start task's first sync is in its fetch",
                 fetch.entered.await(WAIT_SECONDS, TimeUnit.SECONDS),
