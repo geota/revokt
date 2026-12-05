@@ -116,37 +116,34 @@ interface PlatformTrust {
 **Verifier contract.** The engine never hands the verifier a non-X.509 encoding and always passes
 the signed TBS `signature` field. An implementation must not modify its arguments: the engine passes a certificate's
 own arrays, shared by every handshake on the anchor snapshot. `JcaSignatureVerifier(provider: Provider? = null)` selects
-`KeyFactory` by the SPKI key OID, creates `Signature`/`KeyFactory` per call, honours RSASSA-PSS
-parameters, caches parsed `PublicKey`s by SPKI hash in an LRU of 1,024 entries holding only keys that
+`KeyFactory` by the SPKI key OID, creates `Signature`/`KeyFactory` per call, verifies `id-RSASSA-PSS` in three
+encodings (below), caches parsed `PublicKey`s by SPKI hash in an LRU of 1,024 entries holding only keys that
 produced `VERIFIED` (presented junk keys are server-chosen; entry count exposed), and classifies by the startup probe, never by a
 server-chosen exception: an OID in `unsupportedOids()` → `UNSUPPORTED`; any
 `GeneralSecurityException` on a supported OID → `INVALID`; any `RuntimeException` from the provider
 → `INVALID` plus `Finding.VerifierError`. Signature OIDs: RSA PKCS#1 SHA-2, `id-RSASSA-PSS`, ECDSA
 SHA-2, Ed25519/448, ML-DSA-44/65/87 (RFC 9881), SLH-DSA, composite as drafts settle. An OID outside these tables
 is never in `unsupportedOids()` and is `INVALID`, as `sha1WithRSAEncryption` is. Key OIDs:
-`rsaEncryption`, `id-RSASSA-PSS`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA.
-Key families (ordering only, used by `CandidateIndex.related()`, §5.1): RSA = {`rsaEncryption`, `id-RSASSA-PSS`} ↔ {RSA PKCS#1, PSS}; EC ↔
+`rsaEncryption`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA; an `id-RSASSA-PSS` key is outside
+them, so `INVALID` under every provider.
+Key families (ordering only, used by `CandidateIndex.related()`, §5.1): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
 ECDSA; EdDSA, ML-DSA, SLH-DSA, composite: key OID equals signature OID; unknown compatible with
 everything. Composite signatures are delegated to a provider owning the composite OID (BC; Conscrypt 2.7.0 and
 2.8.0 register 15 of them, Appendix A) or `UNSUPPORTED`.
 
-**`id-RSASSA-PSS` parameters**. The `RSASSA-PSS-params` must be present. The message hash and the
-MGF1 hash must each be a SHA-2 hash, the family RSA PKCS#1 takes above. The mask generation function must be
-`id-mgf1`, and `trailerField` must be 1. A field left out takes its RFC 4055 DEFAULT, so an omitted hash or
-mask-generation field means SHA-1.
-
-**Salt length:** a salt longer than 2,048 bytes is `INVALID`, decided before the provider is called (`MAX_SALT_LENGTH`;
-why 2,048: [core-rationale.md §3](../design/core-rationale.md#3-modules-dependencies-and-licensing)).
-
-A PSS signature with other parameters is `INVALID`, whatever the provider would answer. That covers:
-- a SHA-1 message or MGF1 hash, including the all-default parameters (SHA-1, MGF1 with SHA-1);
-- a SHA-2 message hash under MGF1 with SHA-1, which the JDK verifies;
-- any mask generation function other than `id-mgf1`;
-- absent parameters.
+**`id-RSASSA-PSS`**. The signature `AlgorithmIdentifier` must be, byte for byte, one of three encodings: SHA-256,
+SHA-384 or SHA-512 with NULL hash parameters, MGF1 on the same hash, a salt length equal to the hash length (32, 48 or
+64 bytes) and `trailerField` omitted for its DEFAULT 1. These are mozilla::pkix's three and webpki's
+`RSA_PSS_SHA256/384/512` (Appendix A), and the key must be `rsaEncryption`, as both require. Anything else is
+`INVALID`, decided before the provider is called, whatever the provider would answer. That covers:
+- a SHA-1 or SHA-224 message or MGF1 hash, including the all-default parameters (SHA-1, MGF1 with SHA-1);
+- MGF1 on another hash than the message hash, which the JDK verifies;
+- a salt length other than the hash length, and a `trailerField` written out, even as 1;
+- hash parameters left out rather than NULL, a mask generation function other than `id-mgf1`, and absent or NULL
+  `RSASSA-PSS-params`.
 
 The probe decides first. When `id-RSASSA-PSS` is in `unsupportedOids()`, every PSS signature is `UNSUPPORTED`,
-whatever its parameters, a SHA-1 one included. A verifier over the Conscrypt provider alone is such a case
-(Appendix A).
+whatever its encoding, a SHA-1 one included.
 
 **ECDSA range check**. The curve probe decides first, as for PSS: a
 curve the provider does not support is `UNSUPPORTED`, never `INVALID`. Then, after the provider's `KeyFactory` has
@@ -171,11 +168,14 @@ OID unsupported when the provider has no service under that name. A named curve 
 unsupported unless a key on it decodes through the provider's EC `KeyFactory` and its ECDSA `Signature` runs over
 that key. The names are:
 - RSA PKCS#1 and ECDSA: their standard names, such as `SHA256withRSA` and `SHA256withECDSA`.
-- `id-RSASSA-PSS`: `RSASSA-PSS`.
+- `id-RSASSA-PSS`: `RSASSA-PSS`, with the encoding's parameters set through `PSSParameterSpec`. A provider without it
+  but with `SHA256withRSA/PSS`, `SHA384withRSA/PSS` and `SHA512withRSA/PSS`, as Conscrypt registers PSS, runs the one
+  for the encoding's hash, with the same `PSSParameterSpec`. A provider with neither the generic name nor all three
+  hash-specific ones has `id-RSASSA-PSS` unsupported.
 - Ed25519/448, ML-DSA and SLH-DSA: their names, such as `ML-DSA-44` and `SLH-DSA-SHA2-128s`.
 - Each composite: its bare OID string, so only a provider registering that OID verifies one.
 
-What these lookups give under Conscrypt 2.7.0 and 2.8.0, and the 21 OIDs `unsupportedOids()` then lists, is in
+What these lookups give under Conscrypt 2.7.0 and 2.8.0, and the 20 OIDs `unsupportedOids()` then lists, is in
 Appendix A. **Composite encoding, unverified:** the probe checks only that a service exists, so if Conscrypt's
 composite key and signature encodings differ from draft -19 (not checked, Appendix A), the probe reports the OID supported and a real draft-19 certificate is
 `INVALID` (its key does not decode or its signature does not verify), not `UNSUPPORTED`.

@@ -1528,3 +1528,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   custom verifier and no revocation check on its own fetches (`upki/src/revocation/fetch.rs`), so it cannot lock itself
   out. For Firefox, whether Remote Settings' own download goes through CRLite was not confirmed from source (absence of
   evidence; no exemption asserted either way).
+- 2026-12-05 (maintainer, #158, PR #489): **the TLS verifier accepts `id-RSASSA-PSS` only in mozilla::pkix's and
+  webpki's three encodings on every provider, and runs Conscrypt's `<hash>withRSA/PSS` (B108).** It supersedes the
+  2026-11-07 note's "keeps any SHA-2 pair" (the general TLS verifier, §3, rev51), under #170: §3 now takes the same
+  three encodings the x5u floor takes (SHA-256, SHA-384 or SHA-512 with NULL hash parameters, MGF1 on the same hash, a
+  salt of the hash length, `trailerField` omitted), matched byte for byte, under an `rsaEncryption` key; anything else
+  is `INVALID`, and an `id-RSASSA-PSS` key leaves the key table (`INVALID`, never `UNSUPPORTED`). With the salt fixed,
+  `MAX_SALT_LENGTH` and the `RSASSA-PSS-params` reader are gone. A provider without `RSASSA-PSS` but with all three
+  `<hash>withRSA/PSS` (Conscrypt 2.7.0 and 2.8.0) verifies PSS through the one for the encoding's hash, with the same
+  `PSSParameterSpec`; `RSASSA-PSS` is preferred where both exist (the JDK has only it, BC both). Firefox: `pkixder.cpp`
+  lines 186 to 214 and 244 to 256 at `cac25a6` accept the three encodings by `MatchRest` and nothing else, `pkixnss.cpp`
+  lines 137 to 181 verify with the same hash for MGF1 and `sLen` the hash length, and `pkixcheck.cpp` line 365 refuses
+  every key algorithm but `rsaEncryption` and `id-ecPublicKey`. upki v1.0.1 on rustls-webpki 0.104.0-alpha.7:
+  `signed_data.rs` lines 178 and 237 compare the signature and key `AlgorithmIdentifier`s byte for byte against
+  rustls-webpki 0.103.15's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`ring_algs.rs` lines 175, 187, 199), which
+  pair rustls-pki-types 1.15.1's `alg_id::RSA_PSS_SHA256/384/512` (`alg_id.rs` lines 221, 265, 309) with
+  `alg_id::RSA_ENCRYPTION`. Neither reference accepts any other PSS encoding or a PSS key (Appendix A, "#158 sources").

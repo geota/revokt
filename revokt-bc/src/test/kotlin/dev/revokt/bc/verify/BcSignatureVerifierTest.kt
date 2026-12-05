@@ -306,7 +306,7 @@ class BcSignatureVerifierTest {
                 // An EC key under an RSA OID, and an RSA key under an ECDSA OID.
                 Triple(Case(BcFixtures.SHA256_RSA, "SHA256withRSA", rsa, NULL), ec, "EC key, RSA OID"),
                 Triple(Case(BcFixtures.ECDSA_SHA256, "SHA256withECDSA", ec), rsa, "RSA key, ECDSA OID"),
-                // An id-RSASSA-PSS key signs PSS only (RFC 4055 §1.2).
+                // An id-RSASSA-PSS key is outside the key table (spec §3, #158), under PKCS#1 and PSS alike.
                 Triple(Case(BcFixtures.SHA256_RSA, "SHA256withRSA", pssKey, NULL), pssKey, "PSS key, PKCS#1 OID"),
                 // EdDSA and ML-DSA: the key OID is the signature OID.
                 Triple(Case(BcFixtures.ED25519, "Ed25519", ed), BcFixtures.pair("Ed448"), "Ed448 key, Ed25519 OID"),
@@ -338,38 +338,63 @@ class BcSignatureVerifierTest {
     }
 
     @Test
-    fun `verifier PSS parameters under BouncyCastle`() {
-        val pss = {
-            hash: String?,
-            mgf: String?,
-            salt: Int?,
+    fun `verifier PSS under BouncyCastle accepts only the three encodings`() {
+        val exact = {
+            hash: String,
+            salt: Int,
             ->
-            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, BcFixtures.pssParams(hash, mgf, salt))
+            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, BcFixtures.exactParams(hash, salt))
         }
         val sha = mapOf(BcFixtures.SHA256 to "SHA-256", BcFixtures.SHA384 to "SHA-384", BcFixtures.SHA512 to "SHA-512")
-        // SHA-2 message and MGF1 hashes, explicit: VERIFIED, for BouncyCastle's and the rsaEncryption key.
+        // SHA-256, SHA-384 and SHA-512, MGF1 on the same hash, salt of the hash length (spec §3, #158): VERIFIED.
         for ((oid, name) in sha) {
             val salt = name.substringAfter('-').toInt() / 8
             val signature = sign("RSASSA-PSS", rsa.private, params = BcFixtures.pssSpec(name, name, salt))
-            assertEquals(VERIFIED, pss(oid, oid, salt).verify(signature = signature), name)
-            assertEquals(INVALID, pss(oid, oid, salt).verify(signature = flip(signature)), name)
+            assertEquals(VERIFIED, exact(oid, salt).verify(signature = signature), name)
+            assertEquals(INVALID, exact(oid, salt).verify(signature = flip(signature)), name)
         }
-        // Each INVALID whatever the provider would answer (spec §3 "id-RSASSA-PSS parameters"), each signature
-        // really made under the parameters it names: BouncyCastle signs the SHA-1 ones, and SunRsaSign the SHA-256
-        // ones under MGF1 with SHA-1, a mix BouncyCastle refuses to sign but the JDK verifies (spec §9's row).
-        val sha1 = BcFixtures.pssSpec("SHA-1", "SHA-1", 20)
-        val mixed = BcFixtures.pssSpec("SHA-256", "SHA-1", 32)
+        // Each INVALID whatever the provider would answer, each signature really made under the parameters it names:
+        // BouncyCastle signs most, and SunRsaSign the two under MGF1 on another hash, a mix BouncyCastle refuses to
+        // sign but the JDK verifies (spec §9's row).
+        val pss = { params: ByteArray -> Case(BcFixtures.PSS, "RSASSA-PSS", rsa, params) }
         val sunRsaSign = Security.getProvider("SunRsaSign")
         val cases =
             listOf(
-                Triple(pss(BcFixtures.SHA1, BcFixtures.SHA1, 20), sha1 to BC, "SHA-1 message and MGF1 hashes"),
-                Triple(pss(null, null, null), sha1 to BC, "the all-default parameters (SHA-1)"),
                 Triple(
-                    pss(BcFixtures.SHA256, BcFixtures.SHA1, 32),
-                    mixed to sunRsaSign,
+                    pss(BcFixtures.pssParams(BcFixtures.SHA1, BcFixtures.SHA1, 20)),
+                    BcFixtures.pssSpec("SHA-1", "SHA-1", 20) to BC,
+                    "SHA-1",
+                ),
+                Triple(
+                    pss(BcFixtures.pssParams()),
+                    BcFixtures.pssSpec("SHA-1", "SHA-1", 20) to BC,
+                    "the all-default parameters (SHA-1)",
+                ),
+                Triple(
+                    pss(BcFixtures.exactParams(BcFixtures.SHA256, 32, BcFixtures.SHA1)),
+                    BcFixtures.pssSpec("SHA-256", "SHA-1", 32) to sunRsaSign,
                     "SHA-256 under MGF1 with SHA-1",
                 ),
-                Triple(pss(BcFixtures.SHA256, null, 32), mixed to sunRsaSign, "SHA-256 with the default MGF1 (SHA-1)"),
+                Triple(
+                    pss(BcFixtures.exactParams(BcFixtures.SHA256, 32, BcFixtures.SHA384)),
+                    BcFixtures.pssSpec("SHA-256", "SHA-384", 32) to sunRsaSign,
+                    "SHA-256 under MGF1 with SHA-384",
+                ),
+                Triple(
+                    pss(BcFixtures.exactParams(BcFixtures.SHA256, 20)),
+                    BcFixtures.pssSpec("SHA-256", "SHA-256", 20) to BC,
+                    "salt 20",
+                ),
+                Triple(
+                    pss(BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32)),
+                    BcFixtures.pssSpec("SHA-256", "SHA-256", 32) to BC,
+                    "hash parameters absent",
+                ),
+                Triple(
+                    pss(BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, trailer = 1)),
+                    BcFixtures.pssSpec("SHA-256", "SHA-256", 32) to BC,
+                    "trailerField 1, written out",
+                ),
             )
         for ((case, made, what) in cases) {
             val (spec, provider) = made
@@ -379,36 +404,18 @@ class BcSignatureVerifierTest {
         }
         val sha256 = sign("RSASSA-PSS", rsa.private, params = BcFixtures.pssSpec("SHA-256", "SHA-256", 32))
         val otherMgf =
-            Case(
-                BcFixtures.PSS,
-                "RSASSA-PSS",
-                rsa,
-                BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, mgf = "${BcFixtures.PKCS1}.9"),
-            )
+            pss(BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, mgf = "${BcFixtures.PKCS1}.9"))
         assertEquals(INVALID, otherMgf.verify(signature = sha256), "a mask generation function other than id-mgf1")
         assertEquals(INVALID, Case(BcFixtures.PSS, "RSASSA-PSS", rsa).verify(signature = sha256), "absent parameters")
-        assertEquals(
-            INVALID,
-            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, NULL).verify(signature = sha256),
-            "NULL parameters",
-        )
-        assertEquals(
-            INVALID,
-            pss(BcFixtures.SHA256, BcFixtures.SHA256, 2_049).verify(signature = sha256),
-            "salt over 2,048",
-        )
-        val trailer = { field: Int ->
-            val params = BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, trailer = field)
-            Case(BcFixtures.PSS, "RSASSA-PSS", rsa, params)
-        }
-        assertEquals(VERIFIED, trailer(1).verify(signature = sha256), "trailerField 1, written out")
-        assertEquals(INVALID, trailer(2).verify(signature = sha256), "trailerField 2")
-        // BouncyCastle's id-RSASSA-PSS key verifies a PSS signature (RFC 4055 §1.2).
+        assertEquals(INVALID, pss(NULL).verify(signature = sha256), "NULL parameters")
+        val trailer2 = pss(BcFixtures.pssParams(BcFixtures.SHA256, BcFixtures.SHA256, 32, trailer = 2))
+        assertEquals(INVALID, trailer2.verify(signature = sha256), "trailerField 2")
+        // BouncyCastle's id-RSASSA-PSS key: INVALID, as mozilla::pkix and webpki refuse the key OID.
         val pssKey = BcFixtures.pair("RSASSA-PSS", size = 2048)
         val pssSignature = sign("RSASSA-PSS", pssKey.private, params = BcFixtures.pssSpec("SHA-384", "SHA-384", 48))
-        val onPssKey =
-            Case(BcFixtures.PSS, "RSASSA-PSS", pssKey, BcFixtures.pssParams(BcFixtures.SHA384, BcFixtures.SHA384, 48))
-        assertEquals(VERIFIED, onPssKey.verify(signature = pssSignature))
+        val onPssKey = Case(BcFixtures.PSS, "RSASSA-PSS", pssKey, BcFixtures.exactParams(BcFixtures.SHA384, 48))
+        assertTrue(verifies("RSASSA-PSS", pssKey, pssSignature, BcFixtures.pssSpec("SHA-384", "SHA-384", 48), BC))
+        assertEquals(INVALID, onPssKey.verify(signature = pssSignature))
     }
 
     @Test

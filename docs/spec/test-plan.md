@@ -260,9 +260,16 @@ tests; **live checks** are informational.
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
   `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
-- **Verifier**: OID harvest; key-OID gaps; PSS parameters (each `INVALID`: a SHA-1 message hash, the all-default
-  parameters included; a SHA-256 message hash with MGF1 over SHA-1, which the JDK verifies; a mask generation
-  function other than `id-mgf1`; each `UNSUPPORTED` instead under a provider without `id-RSASSA-PSS`); raw-to-DER
+- **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
+  `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
+  (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
+  signature under the SHA-256 hash, declared as the SHA-256 encoding, → `INVALID` from Conscrypt itself; each `INVALID` though the JDK verifies
+  the signature: a SHA-1 message hash, the all-default parameters included, SHA-224, MGF1 on SHA-1 or on another SHA-2
+  hash, a salt other than the hash length, `trailerField` 1 written out, hash parameters left out; absent or NULL
+  parameters, a mask generation function other than `id-mgf1` and `trailerField` 2 → `INVALID`; an `id-RSASSA-PSS`
+  key → `INVALID`, never `UNSUPPORTED`; PSS runs on the provider's `RSASSA-PSS` when it has one, else on the
+  encoding's `<hash>withRSA/PSS` with its `PSSParameterSpec`, and a provider missing `RSASSA-PSS` and any of the three
+  hash-specific services → `UNSUPPORTED`, whatever the parameters, SHA-1 included; raw-to-DER
   edge cases; an off-curve point
   on a supported OID → `INVALID`; [0.2, #172] ECDSA range (revision 54), on P-256, P-384 and P-521: r or s of 0,
   of n and of n + 1 → `INVALID` before `Signature` is called, and [0.3, #394] the same bounds on brainpoolP256r1,
@@ -860,6 +867,10 @@ tests; **live checks** are informational.
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
+  - `AndroidPssVerifierDeviceTest` [emulator] (§3 "`id-RSASSA-PSS`"): `JcaSignatureVerifier` over the platform
+    `AndroidOpenSSL` alone and over the installed providers: `id-RSASSA-PSS` is not in `unsupportedOids()`, a
+    platform-made PSS signature in each of the three encodings → `VERIFIED` and `INVALID` with one bit flipped, and a
+    SHA-1 PSS signature → `INVALID`.
   - `CertificateFactoryReplayTest` [emulator] (§9.2): the committed corpus replayed against the platform
     `CertificateFactory`, each input's outcome, `getEncoded()` and D2 platform view kept in the image's committed
     recording, which the device must reproduce (the large corpus is not on this tier). `AndroidImageReplayTest` [JVM]
@@ -895,7 +906,7 @@ Mandatory for every component that parses bytes it did not produce; measured by 
 yield. **Targets**: v3/v4 filter decoders (differential against `clubcard-crlite`), and the coverage-only read
 §6.5's Load uses (`ClubcardCoverageFuzzTest`, differential against the whole decode); `index.bin`
 round trip; JSON and canonical JSON (differential against `canonical_json`); the TBS/DER parser and
-SCT list (§9.2); DER ECDSA conversion and `AlgorithmIdentifier`/PSS parameters; seed archive and x5u
+SCT list (§9.2); DER ECDSA conversion and `AlgorithmIdentifier`; seed archive and x5u
 PEM; the nameConstraints and subjectAltName readers of the walker's issuer rules, with the directoryName comparison,
 the mailbox grammar, and the subject's emailAddress and CN-ID reader (`NameConstraintsFuzzTest`, #237); the store
 readers of what a disk can rot: `current`, `updater.json`, the generation file and `store.version`, size cap and

@@ -198,7 +198,8 @@ dependencies { add("conscryptPrevious", libs.conscrypt.openjdk.uber.previous) }
 
 // verifyOracleMatrix (build-logic VerificationTasks.kt, WIRED_CONSCRYPT) checks the matrix names exactly the two
 // catalog keys this build wires: `conscrypt` (jvmTest) and `conscrypt-previous` (here). Change both together.
-val conscryptPreviousTests = listOf("ConscryptReplayTest", "RecordsTest", "Oracle3aTest", "ProducerGoldensWriterTest")
+val conscryptPreviousTests =
+    listOf("ConscryptReplayTest", "RecordsTest", "Oracle3aTest", "ProducerGoldensWriterTest", "JcaPssProvidersTest")
 
 val jvmTestConscryptPrevious =
     tasks.register<Test>("jvmTestConscryptPrevious") {

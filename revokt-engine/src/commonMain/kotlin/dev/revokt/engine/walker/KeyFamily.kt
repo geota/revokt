@@ -8,7 +8,8 @@ package dev.revokt.engine.walker
  * candidate whose key can have produced the child's signature algorithm is tried first. Never a filter, so a table gap
  * costs verifications, not soundness.
  *
- * - [RSA]: the keys `rsaEncryption` and `id-RSASSA-PSS`, the signatures RSA PKCS#1 v1.5 and `id-RSASSA-PSS`.
+ * - [RSA]: the key `rsaEncryption`, the signatures RSA PKCS#1 v1.5 and `id-RSASSA-PSS`. An `id-RSASSA-PSS` key is
+ *   [UNKNOWN]: the verifier refuses it (spec §3), so it has no family to be ordered by.
  * - [EC]: the key `id-ecPublicKey`, the ECDSA signatures.
  * - [EDDSA], [ML_DSA], [SLH_DSA]: one OID names both the key and the signature, so a key is compatible with exactly
  *   its own OID.
@@ -31,7 +32,6 @@ internal enum class KeyFamily {
         private val KEYS: Map<String, KeyFamily> =
             mapOf(
                 "$PKCS1.1" to RSA, // rsaEncryption
-                RSASSA_PSS to RSA,
                 "1.2.840.10045.2.1" to EC, // id-ecPublicKey
             )
 

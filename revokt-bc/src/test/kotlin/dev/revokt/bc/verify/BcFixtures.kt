@@ -149,6 +149,21 @@ internal object BcFixtures {
             trailer?.let { tlv(0xa3, integer(BigInteger.valueOf(it.toLong()))) } ?: ByteArray(0),
         )
 
+    /**
+     * `RSASSA-PSS-params` with [hash] (NULL parameters), MGF1 on [mgfHash], salt [salt] and the trailer omitted: one of
+     * the three encodings mozilla::pkix and webpki accept when [mgfHash] is [hash] and [salt] its length.
+     */
+    fun exactParams(
+        hash: String,
+        salt: Int,
+        mgfHash: String = hash,
+    ): ByteArray =
+        seq(
+            tlv(0xa0, algId(hash, NULL)),
+            tlv(0xa1, algId(MGF1, algId(mgfHash, NULL))),
+            tlv(0xa2, integer(BigInteger.valueOf(salt.toLong()))),
+        )
+
     fun algId(
         oid: String,
         parameters: ByteArray? = null,
