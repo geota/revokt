@@ -435,16 +435,7 @@ internal open class X5uChainFixture {
             salt: Int,
             mgfHash: String = hash,
             trailer: Boolean = false,
-        ): ByteArray =
-            algId(
-                PSS,
-                TestDer.seq(
-                    TestDer.tlv(0xa0, algId(hash, NULL)),
-                    TestDer.tlv(0xa1, algId(JcaFixtures.MGF1, algId(mgfHash, NULL))),
-                    TestDer.tlv(0xa2, JcaFixtures.integer(salt)),
-                    if (trailer) TestDer.tlv(0xa3, JcaFixtures.integer(1)) else ByteArray(0),
-                ),
-            )
+        ): ByteArray = JcaFixtures.exactPss(hash, salt, mgfHash, trailer)
 
         /** A `GeneralSubtree` whose base is the dNSName [name]. */
         fun dnsTree(name: String): ByteArray = TestDer.seq(dns(name))

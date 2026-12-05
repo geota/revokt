@@ -170,17 +170,20 @@ Appendix A of the spec: what was verified against live sources and reference cod
     - **PSS:** there is no `RSASSA-PSS` `Signature` or `KeyFactory` and no `id-RSASSA-PSS` alias. PSS is registered
       only as `SHA1withRSA/PSS` to `SHA512withRSA/PSS`.
     - **`JcaSignatureVerifier` over Conscrypt** (at `5d419cc`): a scratch `jvmTest` on 21.0.13 ran under both
-      releases. Printed in full, `unsupportedOids()` is exactly the 21 OIDs below, identical under both releases.
+      releases. Printed in full, `unsupportedOids()` was exactly the 21 OIDs below, identical under both releases;
+      since `JcaSignatureVerifier` runs Conscrypt's hash-specific PSS services (re-checked below), it is the 20 that
+      remain once `id-RSASSA-PSS` leaves the list.
       Under §3's "From OID to JCA service" lookups, Conscrypt's registrations above (ML-DSA under its name, its bare
       OID and its `OID.`-prefixed OID; the composites under a name and a bare OID, an `OID.` lookup throwing;
       SLH-DSA-SHA2-128s under its name only) make the probe report ML-DSA-44/65/87, SLH-DSA-SHA2-128s (found by
       name, the lookup the table makes) and the 15 registered composites as supported, and everything else in the
       tables as well, except these 21 OIDs (37 table entries, since several OIDs fill both the signature and the key
-      role):
+      role; 20 OIDs and 35 entries now):
       - **RSA PKCS#1:** `SHA512/224withRSA` (`1.2.840.113549.1.1.15`) and `SHA512/256withRSA` (`.16`), signature
         only.
       - **`id-RSASSA-PSS`** (`1.2.840.113549.1.1.10`), as signature and key. Conscrypt registers PSS only as
-        `SHA1withRSA/PSS` to `SHA512withRSA/PSS`, with no `RSASSA-PSS` `Signature` or `KeyFactory`.
+        `SHA1withRSA/PSS` to `SHA512withRSA/PSS`, with no `RSASSA-PSS` `Signature` or `KeyFactory`. No longer listed:
+        the signature runs on the hash-specific services, and the key OID left the tables (§3).
       - **Ed448** (`1.3.101.113`), as signature and key.
       - **The other 11 SLH-DSA sets**, `2.16.840.1.101.3.4.3.21`–`.31`, as signature and key.
       - **The composites** `1.3.6.1.5.5.7.6.47`, `.50` and `.51`, as signature and key.
@@ -188,8 +191,15 @@ Appendix A of the spec: what was verified against live sources and reference cod
 
       ML-DSA-44/65/87,
       SLH-DSA-SHA2-128s and the 15 composites each give `VERIFIED` for a Conscrypt-made key and signature, and
-      `INVALID` with one bit flipped. A SHA-1 PSS signature is `UNSUPPORTED` over Conscrypt and `INVALID` over the
-      JDK's providers, which verify it themselves.
+      `INVALID` with one bit flipped. A SHA-1 PSS signature was `UNSUPPORTED` over Conscrypt and `INVALID` over the
+      JDK's providers, which verify it themselves; it is now `INVALID` under both.
+    - **PSS through `<hash>withRSA/PSS`** (2026-12-05, `JcaPssProvidersTest`, JDK 21.0.13, under 2.8.0 in `jvmTest`
+      and 2.7.0 in `jvmTestConscryptPrevious`): with the encoding's `PSSParameterSpec` set after `initVerify`,
+      `SHA256withRSA/PSS`, `SHA384withRSA/PSS` and `SHA512withRSA/PSS` verify a SunRsaSign-made signature and a
+      Conscrypt-made one over a 2048-bit `rsaEncryption` key, each `INVALID` with one bit of the signature or the
+      message flipped, and `unsupportedOids()` is exactly the 20 OIDs above. Printed in full:
+      `1.2.840.113549.1.1.15`, `.16`, `1.3.101.113`, `2.16.840.1.101.3.4.3.21`–`.31`, `1.3.6.1.5.5.7.6.47`, `.50`,
+      `.51`, and the three brainpool curves.
     - **Not probed:** the platform Conscrypt on Android, whose version is the device's.
   - **bcprov-jdk18on 1.87** under `BcSignatureVerifier` (`revokt-bc`; a provider instance of its own, never installed),
     on JDK 17, 21, 25 and 27: `unsupportedOids()` is exactly `1.2.840.113549.1.1.15` and `.16`, since BC registers
@@ -201,7 +211,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
     the installed providers, whose SunEC `AlgorithmParameters` and `KeyFactory` still know them on those JDKs (SunEC's
     `Signature` does not); a JDK that dropped them there would make them `UNSUPPORTED` under BC (`BcEcdsaRangeTest`).
     **Unverified:** whether BC's composite encodings match draft -19.
-  - **PSS salt on the JDK** (revision 51, a scratch `jvmTest` at `5d419cc` on 21.0.13, 2048-bit key, SHA-256 and MGF1
+  - **PSS salt on the JDK** (no longer reached: §3 fixes the salt at the hash length; revision 51, a scratch `jvmTest` at `5d419cc` on 21.0.13, 2048-bit key, SHA-256 and MGF1
     with SHA-256): `RSASSA-PSS` throws `InvalidAlgorithmParameterException` for salts of 2,048 and 2,049 bytes, and
     `ArithmeticException` from 2,147,483,614 up to `Int.MAX_VALUE`. The verifier gives `INVALID` for each.
 - Kotlin: `kotlin.time.Clock` stable since 2.3; `kotlin.concurrent.atomics` still experimental;
@@ -740,3 +750,22 @@ Appendix A of the spec: what was verified against live sources and reference cod
     "shortly after network-up events". `revocation/fetch.rs` sends `If-Modified-Since` (the local manifest's
     modification time) only when the local manifest parses (lines 64 to 80), and on a 304 still re-hashes every listed
     file and downloads any that is missing or differs (lines 202 to 211).
+- **#158 sources** (the §3 `id-RSASSA-PSS` rule for the TLS verifier, read 2026-12-05):
+  - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, through the GitHub contents
+    API): `security/nss/lib/mozpkix/lib/pkixder.cpp` lines 186 to 214 hold the three `RSASSA-PSS-params` encodings
+    (SHA-256, SHA-384 or SHA-512 with NULL hash parameters, MGF1 on the same hash, salt 32, 48 or 64, no
+    `trailerField`), and lines 244 to 256 match them with `MatchRest`, answering `ERROR_CERT_SIGNATURE_ALGORITHM_DISABLED`
+    for any other; `pkixnss.cpp` `VerifyRSAPSSSignedDataNSS` (lines 137 to 181) verifies with
+    `CKM_SHA{256,384,512}_RSA_PKCS_PSS`, the MGF1 of the same hash and `sLen` 32, 48 or 64; `pkixcheck.cpp`
+    `CheckSubjectPublicKeyInfoContents` takes `rsaEncryption` (line 329) and answers `ERROR_UNSUPPORTED_KEYALG` for any
+    key algorithm but it and `id-ecPublicKey` (line 365), an `id-RSASSA-PSS` key included.
+  - **upki and webpki:** upki v1.0.1 (`Cargo.toml` line 32, its `Cargo.lock`) builds paths with rustls-webpki
+    0.104.0-alpha.7 over rustls-pki-types 1.15.1, its verification algorithms from rustls 0.23.46's ring and aws-lc-rs
+    providers (`src/crypto/ring/mod.rs` lines 114 to 116, `src/crypto/aws_lc_rs/mod.rs` lines 171 to 173), which list
+    rustls-webpki 0.103.15's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`src/ring_algs.rs` lines 175, 187 and 199,
+    `src/aws_lc_rs_algs.rs` lines 233, 244 and 255): each pairs `alg_id::RSA_PSS_SHA256/384/512` with
+    `alg_id::RSA_ENCRYPTION`. webpki 0.104.0-alpha.7's `src/signed_data.rs` takes an algorithm only when its
+    `signature_alg_id()` equals the certificate's `AlgorithmIdentifier` contents byte for byte (line 178) and its
+    `public_key_alg_id()` equals the SPKI's (line 237). rustls-pki-types 1.15.1 `src/alg_id.rs` lines 221, 265 and 309
+    load `data/alg-rsa-pss-sha{256,384,512}.der`, the contents of mozilla::pkix's three encodings byte for byte
+    (`RsaPss`). There is no `id-RSASSA-PSS` key algorithm, so a PSS key is refused.

@@ -14,9 +14,10 @@ import dev.revokt.verify.JcaAlgorithms.ECDSA_ONE_ONE
 import dev.revokt.verify.JcaAlgorithms.EC_PUBLIC_KEY
 import dev.revokt.verify.JcaAlgorithms.KEYS
 import dev.revokt.verify.JcaAlgorithms.KEY_CACHE_ENTRIES
+import dev.revokt.verify.JcaAlgorithms.PSS_HASHES
+import dev.revokt.verify.JcaAlgorithms.RSASSA_PSS_NAME
 import dev.revokt.verify.JcaAlgorithms.SIGNATURES
 import dev.revokt.verify.JcaAlgorithms.ecdsaInRange
-import dev.revokt.verify.JcaAlgorithms.pssSpec
 import okio.ByteString.Companion.toByteString
 import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
@@ -29,7 +30,6 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPublicKeySpec
-import java.security.spec.PSSParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Collections
 
@@ -48,15 +48,20 @@ import java.util.Collections
  * - [verify] classifies by the probe, never by a server-chosen exception: a signature, key or curve OID in
  *   [unsupportedOids], each in its own role, is [VerifyResult.UNSUPPORTED]. Everything else that fails is
  *   [VerifyResult.INVALID]: an input that is not an `AlgorithmIdentifier` or an SPKI (an OID arc padded with `0x80`
- *   included), an OID outside the tables, a key that cannot have made the
- *   signature (an `id-RSASSA-PSS` key signs PSS only, RFC 4055 §1.2), parameters other than absent or NULL outside
- *   PSS, PSS parameters other than SHA-2 message and MGF1 hashes, trailer field 1 and a salt length some key has room
- *   for (spec revision 51, pending), an ECDSA signature that is not a DER `Ecdsa-Sig-Value` with `r` and `s` in
+ *   included), an OID outside the tables (an `id-RSASSA-PSS` key among them: PSS verifies under an `rsaEncryption`
+ *   key only, as in mozilla::pkix and webpki), a key that cannot have made the signature, parameters other than
+ *   absent or NULL outside PSS, a PSS `AlgorithmIdentifier` other than [dev.revokt.engine.verify.RsaPss]'s three
+ *   encodings (SHA-256, SHA-384 or SHA-512, MGF1 on the same hash, a salt of the hash length, trailer 1; spec §3,
+ *   #158), an ECDSA signature that is not a DER `Ecdsa-Sig-Value` with `r` and `s` in
  *   `[1, n − 1]`, `n` the order of the decoded key's curve (`ECPublicKey.params.order`; a key without one is
  *   `INVALID`), checked before the provider's `Signature` is created (spec §3 "ECDSA range check", revision 54;
  *   [JcaAlgorithms.ecdsaInRange]), and any `GeneralSecurityException`. A `RuntimeException` from the provider
  *   propagates, wrapped in a [ProviderException], so the caller records it as `INVALID` plus `Finding.VerifierError`
  *   (spec §5.1 decision list; [verifyClassified]).
+ * - PSS runs on the provider's `RSASSA-PSS` `Signature` when it has one, else on its `SHA256withRSA/PSS`,
+ *   `SHA384withRSA/PSS` or `SHA512withRSA/PSS` for the encoding's hash (Conscrypt registers only these), the
+ *   parameters set through `PSSParameterSpec` on either. A provider with neither the generic service nor all three
+ *   hash-specific ones has `id-RSASSA-PSS` in [unsupportedOids].
  * - `KeyFactory` is selected by the SPKI key OID; `Signature` and `KeyFactory` are created per call. Parsed keys are
  *   cached by SPKI SHA-256 in an LRU of [KEY_CACHE_ENTRIES] that holds only keys whose verification was `VERIFIED`, so
  *   a presented junk key (server-chosen) never takes an entry; [cachedKeyCount] is its entry count.
@@ -67,6 +72,18 @@ public class JcaSignatureVerifier
         private val provider: Provider? = null,
     ) : SignatureVerifier {
         private val keys = lruMap<okio.ByteString, PublicKey>(KEY_CACHE_ENTRIES)
+
+        /**
+         * The PSS `Signature` name for a parameter set: [RSASSA_PSS_NAME] when the provider has it, else the
+         * hash-specific service when the provider has all three; null when it has neither, and PSS is unsupported.
+         */
+        private val pssService: ((JcaAlgorithms.PssHash) -> String)? =
+            when {
+                probes { signature(RSASSA_PSS_NAME) } -> { _ -> RSASSA_PSS_NAME }
+                PSS_HASHES.values.all { hash -> probes { signature(hash.service) } } -> { hash -> hash.service }
+                else -> null
+            }
+
         private val unsupported: Set<String> = probe()
 
         /** The number of parsed keys in the cache: at most 1,024, each one that produced `VERIFIED`. */
@@ -85,14 +102,7 @@ public class JcaSignatureVerifier
             if (unsupportedIn(algorithm, key)) return VerifyResult.UNSUPPORTED
             val scheme = SIGNATURES[algorithm.oid]?.takeIf { it.accepts(key) } ?: return VerifyResult.INVALID
             val keyFactory = KEYS[key.oid] ?: return VerifyResult.INVALID
-            val pss =
-                if (scheme.pss) {
-                    pssSpec(
-                        VerifierInput.pss(algorithm.parameters),
-                    ) ?: return VerifyResult.INVALID
-                } else {
-                    null
-                }
+            val pss = if (scheme.pss) JcaAlgorithms.pss(sigAlg) ?: return VerifyResult.INVALID else null
             if (!scheme.pss && !algorithm.noParameters) return VerifyResult.INVALID
             return run(scheme, algorithm.oid, keyFactory, spki, message, signature, pss)
         }
@@ -106,15 +116,17 @@ public class JcaSignatureVerifier
             spki: ByteArray,
             message: ByteArray,
             signature: ByteArray,
-            pss: PSSParameterSpec?,
-        ): VerifyResult =
-            try {
+            pss: JcaAlgorithms.PssHash?,
+        ): VerifyResult {
+            // The probe found a PSS service whenever a PSS signature gets here (unsupportedIn).
+            val name = pss?.let { checkNotNull(pssService)(it) } ?: scheme.jcaName
+            return try {
                 val hash = spki.toByteString().sha256()
                 val publicKey = keys[hash] ?: keyFactory(keyFactory).generatePublic(X509EncodedKeySpec(spki))
                 if (scheme.ecdsa && !inRange(signature, publicKey)) return VerifyResult.INVALID
-                val verifier = signature(scheme.jcaName)
+                val verifier = signature(name)
                 verifier.initVerify(publicKey)
-                pss?.let { verifier.setParameter(it) }
+                pss?.let { verifier.setParameter(it.spec()) }
                 verifier.update(message)
                 if (verifier.verify(signature)) {
                     keys.put(hash, publicKey)
@@ -125,8 +137,9 @@ public class JcaSignatureVerifier
             } catch (_: GeneralSecurityException) {
                 VerifyResult.INVALID
             } catch (e: RuntimeException) {
-                throw ProviderException("${scheme.jcaName} on $oid threw ${e::class.java.name}", e)
+                throw ProviderException("$name on $oid threw ${e::class.java.name}", e)
             }
+        }
 
         /** Whether [publicKey] has a curve order `n` and [signature]'s `r` and `s` are in `[1, n − 1]` for it. */
         private fun inRange(
@@ -159,7 +172,10 @@ public class JcaSignatureVerifier
         /** The startup probe; any throw but a fatal error (spec §5.5) marks the OID unsupported. */
         private fun probe(): Set<String> {
             val out = LinkedHashSet<String>()
-            for ((oid, scheme) in SIGNATURES) if (!probes { signature(scheme.jcaName) }) out += oid
+            for ((oid, scheme) in SIGNATURES) {
+                val supported = if (scheme.pss) pssService != null else probes { signature(scheme.jcaName) }
+                if (!supported) out += oid
+            }
             for ((oid, name) in KEYS) if (!probes { keyFactory(name) }) out += oid
             for (oid in CURVES) if (!probes { curve(oid) }) out += oid
             return Collections.unmodifiableSet(out)

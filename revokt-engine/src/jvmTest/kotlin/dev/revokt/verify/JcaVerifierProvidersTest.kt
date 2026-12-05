@@ -18,6 +18,7 @@ import dev.revokt.verify.JcaFixtures.PSS
 import dev.revokt.verify.JcaFixtures.SHA256
 import dev.revokt.verify.JcaFixtures.SHA256_RSA
 import dev.revokt.verify.JcaFixtures.algId
+import dev.revokt.verify.JcaFixtures.exactPss
 import dev.revokt.verify.JcaFixtures.flip
 import dev.revokt.verify.JcaFixtures.generate
 import dev.revokt.verify.JcaFixtures.pssParams
@@ -218,7 +219,7 @@ class JcaVerifierProvidersTest {
     @Test
     fun `verifier the reject rules are the verifier's own, not the provider's`() {
         // A provider that accepts every signature: what is still INVALID is decided by the verifier's tables and rules.
-        // It has the RSASSA-PSS KeyFactory too: the PSS OID names a key and a signature, and one OID set covers both roles.
+        // It has the RSASSA-PSS KeyFactory too, which no PSS key reaches: the key OID is outside the table (#158).
         val key =
             object : PublicKey {
                 override fun getAlgorithm() = "any"
@@ -231,7 +232,6 @@ class JcaVerifierProvidersTest {
         for (name in listOf("RSASSA-PSS", "SHA256withRSA", "SHA1withRSA", "SHA256withECDSA", "SHA1withECDSA")) {
             accepting.signature(name) { AcceptingSignature() }
         }
-        // It has the RSASSA-PSS KeyFactory too: the PSS OID names a key and a signature, and one OID set covers both roles.
         for (name in listOf("RSA", "RSASSA-PSS", "EC")) {
             accepting.keyFactory(name) {
                 DelegatingKeyFactory(KeyFactory.getInstance(name)) { key }
@@ -240,24 +240,28 @@ class JcaVerifierProvidersTest {
         val v = JcaSignatureVerifier(accepting)
         val rsaKey = spki(algId(JcaFixtures.RSA_KEY, NULL), TestDer.bytes(1))
         val junk = TestDer.bytes(1)
-        assertEquals(VERIFIED, v.verify(algId(PSS, pssParams(SHA256, SHA256, 32)), rsaKey, MESSAGE, junk))
+        for ((hash, salt) in listOf(SHA256 to 32, JcaFixtures.SHA384 to 48, JcaFixtures.SHA512 to 64)) {
+            assertEquals(VERIFIED, v.verify(exactPss(hash, salt), rsaKey, MESSAGE, junk), "PSS $salt")
+        }
         assertEquals(VERIFIED, v.verify(algId(SHA256_RSA, NULL), rsaKey, MESSAGE, junk))
         val rejected =
             listOf(
                 "trailer field 2" to algId(PSS, pssParams(SHA256, SHA256, 32, 2)),
+                "trailer field 1 written out" to exactPss(SHA256, 32, trailer = true),
                 "SHA-1 PSS hash" to algId(PSS, pssParams(JcaFixtures.SHA1, SHA256, 32)),
-                "SHA-1 MGF1 hash" to algId(PSS, pssParams(SHA256, JcaFixtures.SHA1, 32)),
-                "salt past every key" to algId(PSS, pssParams(SHA256, SHA256, 2049)),
+                "SHA-1 MGF1 hash" to exactPss(SHA256, 32, JcaFixtures.SHA1),
+                "MGF1 on another SHA-2 hash" to exactPss(SHA256, 32, JcaFixtures.SHA384),
+                "SHA-224" to exactPss(JcaFixtures.SHA224, 28),
+                "salt other than the hash length" to exactPss(SHA256, 20),
+                "salt past every key" to exactPss(SHA256, 2049),
+                "hash parameters absent" to algId(PSS, pssParams(SHA256, SHA256, 32)),
                 "absent PSS parameters" to algId(PSS),
                 "PKCS#1 with parameters" to algId(SHA256_RSA, TestDer.oid(P256)),
                 "SHA-1 PKCS#1" to algId(JcaFixtures.SHA1_RSA, NULL),
             )
         for ((what, sigAlg) in rejected) assertEquals(INVALID, v.verify(sigAlg, rsaKey, MESSAGE, junk), what)
-        assertEquals(
-            VERIFIED,
-            v.verify(algId(PSS, pssParams(SHA256, SHA256, 2048)), rsaKey, MESSAGE, junk),
-            "salt at the cap",
-        )
+        val pssKey = spki(algId(PSS, NULL), TestDer.bytes(1))
+        assertEquals(INVALID, v.verify(exactPss(SHA256, 32), pssKey, MESSAGE, junk), "an id-RSASSA-PSS key")
         // The probe's junk signature verifies here, so no curve is supported; a curve outside the table is never tried.
         assertTrue(P256 in v.unsupportedOids())
         for (params in listOf(TestDer.oid(JcaFixtures.SECP256K1), NULL, ByteArray(0))) {
@@ -366,8 +370,9 @@ class JcaVerifierProvidersTest {
         val conscrypt = JcaSignatureVerifier(Conscrypt.newProvider())
         val jdk = JcaSignatureVerifier()
         val unsupported = conscrypt.unsupportedOids()
-        // Conscrypt names PSS `SHA256withRSA/PSS`, not `RSASSA-PSS`, and has no Ed448 nor brainpool.
-        assertTrue(PSS in unsupported)
+        // Conscrypt names PSS `SHA256withRSA/PSS`, not `RSASSA-PSS`, which the verifier runs (#158); it has no Ed448 nor
+        // brainpool.
+        assertFalse(PSS in unsupported)
         assertTrue(JcaFixtures.ED448 in unsupported)
         assertTrue(JcaFixtures.BRAINPOOL_P256 in unsupported)
         val rsa = JcaFixtures.rsa()
@@ -378,7 +383,7 @@ class JcaVerifierProvidersTest {
                 Triple(algId(ECDSA_SHA256), ec.public.encoded, sign("SHA256withECDSA", ec.private)),
                 Triple(algId(ED25519), ed.public.encoded, edSignature),
                 Triple(
-                    algId(PSS, pssParams(SHA256, SHA256, 32)),
+                    exactPss(SHA256, 32),
                     rsa.public.encoded,
                     sign("RSASSA-PSS", rsa.private, params = pssSpec("SHA-256", "SHA-256", 32)),
                 ),

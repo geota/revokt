@@ -9,7 +9,8 @@ import dev.revokt.engine.parse.DerReader
 import dev.revokt.engine.parse.HeaderSite
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.ParseContext
-import dev.revokt.engine.parse.PssParameters
+import dev.revokt.engine.verify.RsaPss
+import okio.ByteString.Companion.toByteString
 import java.math.BigInteger
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.PSSParameterSpec
@@ -37,32 +38,37 @@ internal object JcaAlgorithms {
     const val RSASSA_PSS = "$PKCS1.10"
     const val EC_PUBLIC_KEY = "1.2.840.10045.2.1"
     const val NIST_SIG = "2.16.840.1.101.3.4.3"
-    const val NIST_HASH = "2.16.840.1.101.3.4.2"
-
-    /**
-     * The longest PSS salt any RSA key can take: SunRsaSign's largest modulus is 16,384 bits, and RFC 8017 §9.1.1
-     * needs `emLen >= hLen + sLen + 2`. The JDK refuses a longer salt for the key anyway, except near `Int.MAX_VALUE`,
-     * where its `hLen + sLen + 2` overflows into an `ArithmeticException` (found by the §9.1 target): a
-     * CA-chosen length must not turn into a `VerifierError`.
-     */
-    const val MAX_SALT_LENGTH = 16_384 / 8
 
     /** DER `SEQUENCE { INTEGER 1, INTEGER 1 }`, the probe's ECDSA signature. */
     val ECDSA_ONE_ONE = byteArrayOf(0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01)
 
+    /** The JCA name of the generic PSS `Signature`, which takes its parameters through `setParameter`. */
+    const val RSASSA_PSS_NAME = "RSASSA-PSS"
+
     /**
-     * The PSS message and MGF1 hashes: the SHA-2 family, as JCA names. SHA-1, and so all-DEFAULT parameters, are
-     * `INVALID` (spec revision 51, pending: the maintainer's decision on #156).
+     * One of [RsaPss]'s three parameter sets: the hash [jcaName] for the message and MGF1, salt [saltLength] (the hash
+     * length), trailer field 1. [service] is the hash-specific `Signature` name Conscrypt registers in place of
+     * [RSASSA_PSS_NAME] (Appendix A); [spec] is the same parameters for `setParameter` on either.
      */
-    val SHA2: Map<String, String> =
-        mapOf(
-            "$NIST_HASH.4" to "SHA-224",
-            "$NIST_HASH.1" to "SHA-256",
-            "$NIST_HASH.2" to "SHA-384",
-            "$NIST_HASH.3" to "SHA-512",
-            "$NIST_HASH.5" to "SHA-512/224",
-            "$NIST_HASH.6" to "SHA-512/256",
-        )
+    class PssHash(
+        val jcaName: String,
+        val saltLength: Int,
+    ) {
+        val service: String get() = "${jcaName.replace("-", "")}withRSA/PSS"
+
+        fun spec(): PSSParameterSpec =
+            PSSParameterSpec(
+                jcaName,
+                "MGF1",
+                MGF1ParameterSpec(jcaName),
+                saltLength,
+                PSSParameterSpec.TRAILER_FIELD_BC,
+            )
+    }
+
+    /** [RsaPss]'s hash lengths, as JCA hashes. */
+    val PSS_HASHES: Map<Int, PssHash> =
+        listOf(PssHash("SHA-256", 32), PssHash("SHA-384", 48), PssHash("SHA-512", 64)).associateBy { it.saltLength }
 
     /** Ed25519, Ed448 (RFC 8410), ML-DSA-44/65/87 (RFC 9881) and the SLH-DSA sets: one OID for key and signature. */
     val SAME_OID: Map<String, String> =
@@ -92,7 +98,7 @@ internal object JcaAlgorithms {
             "$PKCS1.15" to "SHA512/224withRSA",
             "$PKCS1.16" to "SHA512/256withRSA",
         ).mapValues { Scheme(it.value, setOf(RSA_ENCRYPTION)) } +
-            mapOf(RSASSA_PSS to Scheme("RSASSA-PSS", setOf(RSA_ENCRYPTION, RSASSA_PSS), pss = true)) +
+            mapOf(RSASSA_PSS to Scheme(RSASSA_PSS_NAME, setOf(RSA_ENCRYPTION), pss = true)) +
             (1..4)
                 .associate { "1.2.840.10045.4.3.$it" to "SHA${listOf(224, 256, 384, 512)[it - 1]}withECDSA" }
                 .mapValues { Scheme(it.value, setOf(EC_PUBLIC_KEY)) } +
@@ -100,7 +106,7 @@ internal object JcaAlgorithms {
             COMPOSITE.associateWith { Scheme(it, setOf(it)) }
 
     val KEYS: Map<String, String> =
-        mapOf(RSA_ENCRYPTION to "RSA", RSASSA_PSS to "RSASSA-PSS", EC_PUBLIC_KEY to "EC") +
+        mapOf(RSA_ENCRYPTION to "RSA", EC_PUBLIC_KEY to "EC") +
             SAME_OID + COMPOSITE.associateWith { it }
 
     /** secp224r1, P-256, P-384, P-521 (RFC 5480) and brainpoolP256r1/384r1/512r1 (RFC 5639). */
@@ -160,15 +166,9 @@ internal object JcaAlgorithms {
     private const val SEQUENCE = 0x30
     private const val INTEGER = 0x02
 
-    /** The JCA form of [p], or null when it is absent, malformed or outside [JcaSignatureVerifier]'s PSS rules. */
-    fun pssSpec(p: PssParameters?): PSSParameterSpec? {
-        if (p == null || p.trailerField != PSSParameterSpec.TRAILER_FIELD_BC ||
-            p.saltLength > MAX_SALT_LENGTH
-        ) {
-            return null
-        }
-        val hash = SHA2[p.hashOid] ?: return null
-        val mgfHash = SHA2[p.mgfHashOid] ?: return null
-        return PSSParameterSpec(hash, "MGF1", MGF1ParameterSpec(mgfHash), p.saltLength, p.trailerField)
-    }
+    /**
+     * The parameters of the signature `AlgorithmIdentifier` TLV [sigAlg] when it is one of [RsaPss]'s three encodings,
+     * else null: every other `id-RSASSA-PSS` encoding is `INVALID` (spec §3 "`id-RSASSA-PSS`", #158).
+     */
+    fun pss(sigAlg: ByteArray): PssHash? = RsaPss.ENCODINGS[sigAlg.toByteString()]?.let { PSS_HASHES[it] }
 }

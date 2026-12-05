@@ -180,7 +180,7 @@ class JcaVerifierChainTest {
         val intermediate = JcaFixtures.ec("secp384r1")
         val leaf = generate("Ed25519")
         val pss = JcaFixtures.pssSpec("SHA-384", "SHA-384", 48)
-        val pssAlg = algId(JcaFixtures.PSS, JcaFixtures.pssParams(JcaFixtures.SHA384, JcaFixtures.SHA384, 48))
+        val pssAlg = JcaFixtures.exactPss(JcaFixtures.SHA384, 48)
         val intermediateDer = issue("EC Intermediate", intermediate, "RSA Root", root, pssAlg, "RSASSA-PSS", pss)
         val leafDer =
             issue(

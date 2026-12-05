@@ -24,14 +24,6 @@ stack, one line into OkHttp and every Ktor engine.
 
 ## 3. Modules, dependencies and licensing
 
-**Why the PSS salt cap is 2,048 bytes.** 2,048 bytes, the modulus bits / 8 at SunRsaSign's
-largest modulus of 16,384 bits, is an upper bound on any RSA key's salt. The real maximum is `emLen - hLen - 2`
-(RFC 8017 §9.1.1, `emLen >= hLen + sLen + 2`). The JDK refuses a
-longer salt for the key on its own, with a `GeneralSecurityException`, except near `Int.MAX_VALUE`. There its
-`hLen + sLen + 2` overflows into an `ArithmeticException`, which would otherwise become a `VerifierError` for a
-CA-chosen length. On JDK 21.0.13 with SHA-256, the overflow starts at 2,147,483,614 (Appendix A, "PSS salt on the
-JDK").
-
 **Why the ECDSA range check.** SEC 1 §4.1.4 step 1, which ring's verifier also performs. The JDK's own check was
 missing from JDK 15 to 17.0.2 and in 18 GA (CVE-2022-21449), which within revokt's JVM 17+ target is 17.0.0 to 17.0.2
 and 18 GA.

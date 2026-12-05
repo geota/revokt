@@ -11,7 +11,6 @@ import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParseContext
 import dev.revokt.engine.parse.Span
 import dev.revokt.engine.parse.VerifierInput
-import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 
 /**
@@ -21,7 +20,7 @@ import okio.ByteString.Companion.toByteString
  *
  * - **Signatures** (`der::SignatureAlgorithmIdentifierValue`, `CheckSignatureDigestAlgorithm`): RSA PKCS#1 v1.5 and
  *   ECDSA with SHA-256, SHA-384 or SHA-512, their parameters NULL or absent; `id-RSASSA-PSS` in exactly one of its
- *   three encodings ([PSS]). These are SHA-256, SHA-384 or SHA-512, MGF1 with the same hash, a salt of the hash
+ *   three encodings ([RsaPss]). These are SHA-256, SHA-384 or SHA-512, MGF1 with the same hash, a salt of the hash
  *   length and the default trailer: rustls-pki-types' `alg_id::RSA_PSS_SHA256/384/512`. SHA-1, SHA-224, SHA-512/t,
  *   SHA-3, any other PSS encoding and every other scheme are below the floor.
  * - **Keys** (`CheckSubjectPublicKeyInfo`): an SPKI of an `AlgorithmIdentifier` and a BIT STRING with no unused bits,
@@ -31,7 +30,7 @@ import okio.ByteString.Companion.toByteString
  *   P-256, P-384 or P-521 and an uncompressed point of exactly the curve's length. `id-RSASSA-PSS` keys (Firefox's
  *   `ERROR_UNSUPPORTED_KEYALG`), brainpool, P-224, EdDSA, ML-DSA and every other key are below it.
  *
- * Only this floor narrows: the walker's verifier keeps its wider rules (spec §3).
+ * Only this floor narrows: the walker's verifier keeps its wider rules (spec §3), but for PSS, where both read [RsaPss].
  */
 internal object X5uFloor {
     private const val PKCS1 = "1.2.840.113549.1.1"
@@ -62,26 +61,9 @@ internal object X5uFloor {
     /** sha256/384/512WithRSAEncryption and ecdsa-with-SHA256/384/512 (RFC 4055 §5, RFC 5758 §3.2). */
     private val SIGNATURES = (11..13).map { "$PKCS1.$it" }.toSet() + (2..4).map { "1.2.840.10045.4.3.$it" }
 
-    /**
-     * The three `id-RSASSA-PSS` `AlgorithmIdentifier` TLVs: SHA-256, SHA-384, SHA-512, each hash with NULL parameters,
-     * MGF1 on the same hash, salt 32, 48 or 64, trailer absent.
-     */
-    private val PSS =
-        listOf(
-            // SHA-256
-            "304106092a864886f70d01010a3034a00f300d06096086480165030402010500a11c" +
-                "301a06092a864886f70d010108300d06096086480165030402010500a203020120",
-            // SHA-384
-            "304106092a864886f70d01010a3034a00f300d06096086480165030402020500a11c" +
-                "301a06092a864886f70d010108300d06096086480165030402020500a203020130",
-            // SHA-512
-            "304106092a864886f70d01010a3034a00f300d06096086480165030402030500a11c" +
-                "301a06092a864886f70d010108300d06096086480165030402030500a203020140",
-        ).map { it.decodeHex() }.toSet()
-
     /** Whether the signed TBS `AlgorithmIdentifier` TLV [sigAlg] is in the floor. */
     fun signature(sigAlg: ByteArray): Boolean {
-        if (sigAlg.toByteString() in PSS) return true
+        if (sigAlg.toByteString() in RsaPss.ENCODINGS) return true
         val algorithm = VerifierInput.algorithm(sigAlg) ?: return false
         return algorithm.oid in SIGNATURES && algorithm.noParameters
     }

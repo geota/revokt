@@ -48,6 +48,7 @@ internal object JcaFixtures {
     const val SHA256 = "2.16.840.1.101.3.4.2.1"
     const val SHA384 = "2.16.840.1.101.3.4.2.2"
     const val SHA512 = "2.16.840.1.101.3.4.2.3"
+    const val SHA224 = "2.16.840.1.101.3.4.2.4"
     const val MGF1 = "$PKCS1.8"
 
     val NULL: ByteArray = TestDer.bytes(0x05, 0x00)
@@ -129,6 +130,27 @@ internal object JcaFixtures {
             mgfHash?.let { TestDer.tlv(0xa1, algId(MGF1, algId(it))) } ?: ByteArray(0),
             salt?.let { TestDer.tlv(0xa2, integer(it)) } ?: ByteArray(0),
             trailer?.let { TestDer.tlv(0xa3, integer(it)) } ?: ByteArray(0),
+        )
+
+    /**
+     * `id-RSASSA-PSS` with [hash] (NULL parameters), MGF1 on [mgfHash], salt [salt], and an explicit trailer 1 when
+     * [trailer]: one of the three encodings mozilla::pkix and webpki accept (`RsaPss`) when [mgfHash] is [hash], [salt]
+     * its length and [trailer] false.
+     */
+    fun exactPss(
+        hash: String,
+        salt: Int,
+        mgfHash: String = hash,
+        trailer: Boolean = false,
+    ): ByteArray =
+        algId(
+            PSS,
+            TestDer.seq(
+                TestDer.tlv(0xa0, algId(hash, NULL)),
+                TestDer.tlv(0xa1, algId(MGF1, algId(mgfHash, NULL))),
+                TestDer.tlv(0xa2, integer(salt)),
+                if (trailer) TestDer.tlv(0xa3, integer(1)) else ByteArray(0),
+            ),
         )
 
     fun pssSpec(
