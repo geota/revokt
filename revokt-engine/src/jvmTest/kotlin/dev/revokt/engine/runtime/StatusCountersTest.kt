@@ -228,6 +228,19 @@ class StatusCountersTest {
     }
 
     @Test
+    fun `NOT_DER counts as its own rule, wouldRejects under OBSERVE, and never in parseFailed`() {
+        val notDer = rejected(Rule.NOT_DER, path(PathStatus.NOT_DER))
+        counters.apply(notDer, Enforcement.OBSERVE)
+        counters.apply(notDer, Enforcement.ENFORCE)
+        val s = status()
+        assertEquals(1, s.wouldRejects.getValue(Rule.NOT_DER))
+        assertEquals(1, s.rejects.getValue(Rule.NOT_DER))
+        assertEquals(2, s.fired.getValue(Rule.NOT_DER))
+        assertEquals(0, s.fired.getValue(Rule.PARSE_FAILED))
+        assertEquals(0, s.parseFailed.values.sum(), "NOT_DER is no PARSE_FAILED reason")
+    }
+
+    @Test
     fun `the data states, chain sources and the decision's detail are counted per verdict`() {
         val noData = mapOf(Dataset.CRLITE to dataState(setOf(Rule.NO_DATA)))
         val stale = mapOf(Dataset.CRLITE to dataState(stale = true))

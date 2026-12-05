@@ -142,12 +142,6 @@ this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB
   comparing to writing, every field but the comments is compared (version, fingerprint, APEX, provider, observations,
   issuer store), a missing recording or a device outside the matrix fails, and a recording reaches the repository only
   by a commit. It also holds the issuer store's read-back to D1 and D2 at zero tolerance on the device.
-- **Pending #471:** API 28 and 31 have no recording yet. Their platform Conscrypt accepts non-strict DER, which revokt
-  will reject at parse in every preset with #471 (maintainer, 2026-12-04), so their recordings land with it. The
-  exemption is by name and issue (`AndroidImages.pending`, the APK's `replay/pending.tsv`): those two images' device test
-  logs its recording and is skipped with the issue named, and on both tiers the exemption fails once revokt rejects
-  `mutant/certs/letsencrypt.org-1/0:30/0:30/1:02` (a serial header in long form, #471's behaviour) or once a recording
-  exists. The tests run offline and cannot read the issue's state, so they key on the behaviour instead.
 - On the JVM, `AndroidImageReplayTest` runs every `PlatformReplayTest` check over each recording as oracle 2 at the image's
   version (`RecordedOracle`), and requires a recording for every matrix image; `RecordsTest` records the classes that hold
   on an image under its version, so the records writer must run after a recording changes. Its self-test records the uber

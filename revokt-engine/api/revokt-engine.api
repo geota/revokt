@@ -404,6 +404,7 @@ public final class dev/revokt/PathReason : java/lang/Enum {
 
 public final class dev/revokt/PathStatus : java/lang/Enum {
 	public static final field FOUND Ldev/revokt/PathStatus;
+	public static final field NOT_DER Ldev/revokt/PathStatus;
 	public static final field NOT_WALKED Ldev/revokt/PathStatus;
 	public static final field NO_ISSUER Ldev/revokt/PathStatus;
 	public static final field PARSE_FAILED Ldev/revokt/PathStatus;
@@ -636,6 +637,7 @@ public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field Companion Ldev/revokt/Rule$Companion;
 	public static final field ENGINE_ERROR Ldev/revokt/Rule;
 	public static final field NOT_COVERED Ldev/revokt/Rule;
+	public static final field NOT_DER Ldev/revokt/Rule;
 	public static final field NOT_ENROLLED Ldev/revokt/Rule;
 	public static final field NO_DATA Ldev/revokt/Rule;
 	public static final field NO_ISSUER Ldev/revokt/Rule;

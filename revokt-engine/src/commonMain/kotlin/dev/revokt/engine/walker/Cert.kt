@@ -6,11 +6,13 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.CrliteSct
+import dev.revokt.DerClause
 import dev.revokt.KeyabilityClause
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.StrictDer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -29,6 +31,8 @@ import okio.ByteString.Companion.toByteString
  * - [algorithmIdMismatch] is §5.1's per-certificate `AlgorithmIdMismatch`, computed by the parser after NULL/absent
  *   normalisation. §5.1 declares `findings: List<Finding>` here; decide turns this flag into that finding.
  * - [producerKeyable] and [keyabilityClause] are §9.2's keyability profile; only the leaf's are read (decision step 3).
+ * - [derClause] is §9.2's strict DER of the bytes as read, null when it holds ([strictDer]): a leaf that is not is
+ *   `NOT_DER` (decision step 3), and the walker skips a candidate that is not (webpki, mozilla::pkix).
  * - [issuer] is what the certificate offers as an issuer ([IssuerProfile]: `cA`, `pathLenConstraint`, `keyCertSign`
  *   and extKeyUsage, each failing closed), and [isCa] its basicConstraints half (#225). [reconstruct] reads it for
  *   every non-anchor candidate.
@@ -70,6 +74,8 @@ internal class Cert private constructor(
     val notAfter: Long? = p.tbs.validity.notAfterMillis
     val keyabilityClause: KeyabilityClause? = Keyability.firstFailing(p)
     val producerKeyable: Boolean = keyabilityClause == null
+    val derClause: DerClause? = StrictDer.firstViolation(p)
+    val strictDer: Boolean get() = derClause == null
     val algorithmIdMismatch: Boolean = p.envelope.algorithmIdMismatch
     val issuer: IssuerProfile = IssuerProfile.of(p)
 

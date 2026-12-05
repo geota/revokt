@@ -151,7 +151,7 @@ revokt/
   revokt-android/ revokt-android-work/ revokt-testing/ revokt-bom/
   revokt-engine-upki/          included in settings only under -Prevokt.native (needs JDK 22; CI-only, never published)
   native/                      Cargo workspace (revokt-upki-shim, revokt-oracle) and the Go producer and zlint CLIs; NOT Gradle modules; the Rust crates built by the native CI job, the Go CLIs by their golden recorder
-  consumers/                   maven-consumer, java-consumer, kotlin-consumer, android-consumer (the §3.1/§9 consumer builds; run under -Prevokt.ci)
+  consumers/                   maven-consumer, java-consumer, kotlin-consumer, android-consumer (the §3.1/§9 consumer builds; run under -Prevokt.ci), android-minified (MinifiedConsumerTest's app, a root-build module under -Prevokt.ci)
   data/seed/                   the weekly seed job (builds the revokt-seed-<channel> jars, GitHub release assets in 0.2; section 9)
   corpus/                      committed fixture corpora (small) with their SHA-256 manifest; the large corpus is the public revokt-corpus repository, pinned by tag + manifest
   docs/spec/ docs/adr/ docs/dev/
@@ -595,12 +595,16 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   read-only. Each job boots its image, checks its `ro.build.type` (`userdebug` for the variant, `user` otherwise),
   logs the image fingerprint and the Conscrypt APEX version, and runs `connectedCheck` for the Android modules, whose instrumented tests run on
   androidx.test's AndroidJUnitRunner (#385; androidx.test is `androidTestImplementation` only), and writes the suite's
-  `revokt-device` log records (the 5-arg probe among them) to the step summary. Robolectric on the
+  `revokt-device` log records (the 5-arg probe among them) to the step summary. A module whose instrumentation run
+  crashed before its tests, or ran none, fails the job: AGP reports such a run as passing (#389). Robolectric on the
   PR tier covers storage directories, WorkManager scheduling (`WorkManagerTestInitHelper`) and the lifecycle
   observer. Pure path-building and detection logic may run on Robolectric, and every assertion over platform trust
   runs on the emulator. Every parser, Conscrypt and StrictMode assertion is emulator-only.
-- Minified-build tests (R8 with the shipped consumer rules) and the reproducible-build check (two clean
-  builds on different runner images and dates, byte-identical jars), SBOM generation.
+- Minified-build tests (R8 with the shipped consumer rules): `MinifiedConsumerTest` (#389) runs on one image of the
+  emulator matrix (`36`, chosen in `nightly.yml`), nightly and on `run/android`, against the minified release build of
+  `consumers/android-minified`, whose own R8 rules keep nothing of revokt's. The other images skip it.
+- The reproducible-build check (two clean builds on different runner images and dates, byte-identical jars), SBOM
+  generation.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
   account): a personal account has no runner groups, and a self-hosted runner attached to a public
   repository is reachable by any fork's `pull_request` workflow, which GitHub's own hardening guide says
@@ -668,7 +672,7 @@ ADR-0006). Done means merged.
 | §9.2 version matrix | `gradle/oracle-matrix.properties`; `verifyOracleMatrix` (CI and the nightly match it); `jvmTestConscryptPrevious`; the nightly EA replay; the Conscrypt and upki release watches (an issue each, never red on news) | `check`; nightly | yes; for a release | live |
 | Independent review in the solo phase | PR-lint requires the `Independent review` comment (ADR-0005) | PR | yes while solo | live |
 | Fuzzing | Jazzer regression on PRs; `fuzz.yml` nightly, with the corpus pushed to the private corpus repository; OSS-Fuzz once admitted | `check`; nightly | nightly blocks release | Jazzer regression live; `fuzz.yml` nightly live from #213; OSS-Fuzz planned |
-| Oracles, cross-engine suite, emulator matrix, minified build | nightly jobs; `run/android` label; the emulator matrix's pins in `gradle/oracle-matrix.properties`, downloaded and verified per job (D13) | nightly | release | native oracles live; cross-engine suite planned (#142); emulator matrix live from #384 (`EmulatorSmokeTest` on every image; the device tests land with their issues); minified build planned (0.3) |
+| Oracles, cross-engine suite, emulator matrix, minified build | nightly jobs; `run/android` label; the emulator matrix's pins in `gradle/oracle-matrix.properties`, downloaded and verified per job (D13) | nightly | release | native oracles live; cross-engine suite planned (#142); emulator matrix live from #384 (`EmulatorSmokeTest` on every image; the device tests land with their issues); minified build live from #389 (`MinifiedConsumerTest` on one image) |
 | Producer drift and CT sample | the scheduled producer job (spec §9.2) | weekly; pin bumps; release | release | planned |
 | Device benchmarks | the private `revokt-bench` repository's scheduled job on the ephemeral device runner | nightly | release (regression threshold) | planned |
 | Reproducible builds, SBOM (CycloneDX, `jvmRuntimeClasspath` for KMP modules, attested), provenance (`actions/attest-build-provenance`, SLSA Build L2; L3 if the publish step moves to a reusable workflow), PGP signatures, release environment with a second maintainer's approval, tag ruleset | release workflow (section 9) | release | yes | planned: `release.yml` exists and is disabled in the solo phase |

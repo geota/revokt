@@ -3,15 +3,15 @@
 
 package dev.revokt.engine.parse.oracle
 
+import dev.revokt.DerClause
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.TestDer.ascii
 import dev.revokt.engine.parse.TestDer.bytes
 import dev.revokt.engine.parse.TestDer.oid
-import dev.revokt.engine.parse.TestDer.oidContent
 import dev.revokt.engine.parse.TestDer.seq
 import dev.revokt.engine.parse.TestDer.tlv
+import dev.revokt.engine.parse.TestDer.tlvWithLength
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,32 +21,22 @@ import kotlin.test.assertTrue
  * The replay against oracle 1, the test JDK's `SUN` factory: run it on every matrix JDK with `-Prevokt.testJdk`. It adds
  * what only oracle 1 has: the read fallback of spec §9.2 revision 39, and the SPKI re-encoding rule's own cases.
  */
-class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Floor = 1000, d6Floor = 1000) {
+class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Floor = 120, d6Floor = 100) {
     private val accepted get() = PlatformReplay.jdk.accepted
 
     /**
-     * The read fallback (spec §9.2 revision 39) is pinned: the nine indefinite-TBS inputs on every matrix JDK are read
-     * through the platform canon and parse, each platform canon is its own `canon` as the reference view locates it, and
-     * no platform-canon read reports an `AlgorithmIdMismatch` (their TBS AlgorithmIdentifiers are minimal DER).
+     * The read fallback (spec §9.2) never takes bytes that are not strict DER: the nine indefinite-TBS inputs, which it
+     * once read through their platform canon, are read as presented on every matrix JDK, and are `NOT_DER`. No canon
+     * read of the committed corpus parses any more.
      */
     @Test
-    fun `the read fallback parses the nine indefinite-TBS inputs through their platform canon`() {
-        val fallback = accepted.filter { it.platformCanon }
-        assertEquals(FALLBACK_PARSED, fallback.filter { it.certificate != null }.map { it.name }.toSet())
-        for (a in fallback) {
-            val read = a.readInput
-            read.referenceParts?.canon()?.let { located ->
-                assertEquals(Oracle3a.hex(read.der), Oracle3a.hex(located), "${a.name}: canon of its canon")
-            }
-            a.certificate?.let {
-                assertEquals(
-                    false,
-                    it.envelope.algorithmIdMismatch,
-                    "${a.name}: AlgorithmIdMismatch",
-                )
-            }
-        }
-        assertTrue(fallback.count { it.readInput.referenceParts != null } >= FALLBACK_PARSED.size, "canon checked")
+    fun `the read fallback reads the nine indefinite-TBS inputs as presented, which are not strict DER`() {
+        val canon = accepted.filter { it.platformCanon }
+        assertEquals(emptyList(), canon.filter { it.certificate != null }.map { it.name }, "parsed through the canon")
+        assertTrue(canon.all { it.strictDer }, "a re-read getEncoded() that is not strict DER")
+        val indefinite = accepted.filter { it.name in INDEFINITE_TBS }
+        assertEquals(INDEFINITE_TBS, indefinite.map { it.name }.toSet())
+        for (a in indefinite) assertEquals(DerClause.HEADER, a.notDer, a.name)
     }
 
     @Test
@@ -67,58 +57,22 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
     }
 
     @Test
-    fun `the first re-encoding rule makes an encapsulated RSAPublicKey minimal too, and nothing else`() {
+    fun `the first re-encoding rule makes the headers outside the BIT STRING minimal, never the key inside it`() {
         fun spki(name: String) =
             (
                 CertificateParser.parse(
                     ProducerCorpus.inputs.first { it.name == name }.der,
                 ) as CertificateParse.Parsed
             ).certificate.rawSpki()
-        // The boundary input is www.mozilla.org-1's RSA key under a non-minimal RSAPublicKey header (B90).
+        // www.mozilla.org-1's RSA key under a non-minimal RSAPublicKey header: the allowance for re-encoding it (B90) is
+        // gone, since such a key is not strict DER (§9.2 KEY) and D2 compares strict-DER inputs only.
         val nonMinimalKey = spki("boundary/reject-rsa-key-header-non-minimal")
-        val minimal = spki("certs/www.mozilla.org-1")
-        assertTrue(PlatformReplay.reencodesSpki(nonMinimalKey, minimal), "the encapsulated key made minimal")
-        assertEquals(false, PlatformReplay.reencodesOuterOnly(nonMinimalKey, minimal), "beyond the outer headers")
-        assertEquals(false, PlatformReplay.reencodesSpki(nonMinimalKey, spki("certs/www.mozilla.org-2")), "another key")
-        // Another algorithm whose BIT STRING happens to hold a non-minimal TLV is not re-encoded: id-RSASSA-PSS's
-        // RSAPublicKey and DSA's INTEGER stay as they are, so only the outer headers' re-encoding is allowed for them.
-        val nonMinimalSequence = bytes(0x30, 0x81, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03)
-        val nonMinimalInteger = bytes(0x02, 0x81, 0x01, 0x05)
-        val notRsa =
-            listOf(
-                Triple("id-RSASSA-PSS", seq(oid("1.2.840.113549.1.1.10")), nonMinimalSequence),
-                Triple("DSA", seq(oid("1.2.840.10040.4.1")), nonMinimalInteger),
-                // rsaEncryption's content under a tag other than OBJECT IDENTIFIER is not rsaEncryption.
-                Triple(
-                    "rsaEncryption's content as an OCTET STRING",
-                    seq(tlv(0x04, rsaOid), tlv(0x05)),
-                    nonMinimalSequence,
-                ),
-            )
-        for ((name, alg, key) in notRsa) {
-            val raw = seq(alg, tlv(0x03, bytes(0) + key))
-            val inner = seq(alg, tlv(0x03, bytes(0) + DerNode.parse(key).encode()))
-            assertEquals(false, PlatformReplay.reencodesSpki(raw, inner), "$name: the encapsulated TLV made minimal")
-            assertTrue(PlatformReplay.minimalSpki(raw).contentEquals(raw), "$name: unchanged")
-        }
-        val rsaAlg = seq(oid("1.2.840.113549.1.1.1"), tlv(0x05))
-        val minimalKey = DerNode.parse(nonMinimalSequence).encode()
+        assertEquals(false, PlatformReplay.reencodesSpki(nonMinimalKey, spki("certs/www.mozilla.org-1")), "the key")
+        val nonMinimalOuter = seq(tlvWithLength(0x30, bytes(0x81, 0x05), oid("1.3.101.112")), tlv(0x03, bytes(0, 1)))
         assertTrue(
-            PlatformReplay.reencodesSpki(
-                seq(rsaAlg, tlv(0x03, bytes(0) + nonMinimalSequence)),
-                seq(
-                    rsaAlg,
-                    tlv(
-                        0x03,
-                        bytes(0) + minimalKey,
-                    ),
-                ),
-            ),
-            "the same synthetic key under rsaEncryption",
+            PlatformReplay.reencodesSpki(nonMinimalOuter, seq(seq(oid("1.3.101.112")), tlv(0x03, bytes(0, 1)))),
+            "an outer header made minimal",
         )
-        // An EC key's BIT STRING holds a point, not a TLV to re-encode: the rule leaves it as it is.
-        val ec = spki("certs/letsencrypt.org-1")
-        assertTrue(PlatformReplay.minimalSpki(ec).contentEquals(ec), "an EC key is unchanged")
     }
 
     @Test
@@ -228,11 +182,8 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 300, d2Fl
     }
 
     private companion object {
-        /** The content of the rsaEncryption OID, 1.2.840.113549.1.1.1. */
-        val rsaOid: ByteArray = oidContent("1.2.840.113549.1.1.1")
-
-        /** The inputs read through the platform canon that parse, on every matrix JDK (spec §9.2 revision 39). */
-        val FALLBACK_PARSED: Set<String> =
+        /** The JDK-accepted inputs with an indefinite TBS, once read through the platform canon (spec §9.2). */
+        val INDEFINITE_TBS: Set<String> =
             ProducerCorpus.envelopeLeaves
                 .flatMap { (leaf, _) ->
                     listOf("serial-81", "serial-84", "spki-83").map { "envelope/$leaf/tbs-indefinite-$it" }
