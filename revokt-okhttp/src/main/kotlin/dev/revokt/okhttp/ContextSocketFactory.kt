@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.okhttp
 
+import dev.revokt.RevoktInternalApi
+import dev.revokt.jsse.RevoktSocketFactories
 import java.net.InetAddress
 import java.net.Socket
 import javax.net.ssl.SSLContext
@@ -15,11 +19,19 @@ import javax.net.ssl.SSLSocketFactory
  * memo entry die, and the next `sslContext(delegate)` would build a new context with its own TLS session cache. Every
  * `SocketFactory` method is the context's factory's, so the sockets are the context's own; the server-side
  * `createSocket(Socket, InputStream, Boolean)`, which API 28 does not have, keeps `SSLSocketFactory`'s default.
+ *
+ * It records itself in [RevoktSocketFactories], beside the factory it wraps, so every fetcher's self-lockout R refuses
+ * a `.revokt(...)` client's factory, whatever trust manager it is paired with or wherever it is set (spec §10 "No
+ * self-lockout", trust-managers.md).
  */
 internal class ContextSocketFactory(
     val context: SSLContext,
 ) : SSLSocketFactory() {
     private val factory: SSLSocketFactory = context.socketFactory
+
+    init {
+        RevoktSocketFactories.record(this)
+    }
 
     override fun getDefaultCipherSuites(): Array<String> = factory.defaultCipherSuites
 

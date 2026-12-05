@@ -79,6 +79,16 @@ class OkHttpFetcherBuildTest {
                                 .sslSocketFactory,
                             delegate,
                         ).build(),
+                    // A bare socket factory from revokt's sslContext(), with or without a delegate, paired with a plain
+                    // trust manager (#480: the factory record of #479).
+                    OkHttpClient
+                        .Builder()
+                        .sslSocketFactory(revokt.sslContext().socketFactory, delegate)
+                        .build(),
+                    OkHttpClient
+                        .Builder()
+                        .sslSocketFactory(revokt.sslContext(delegate).socketFactory, delegate)
+                        .build(),
                     // Any RevoktTrustManager as the base client's trust manager, set by hand.
                     OkHttpClient
                         .Builder()

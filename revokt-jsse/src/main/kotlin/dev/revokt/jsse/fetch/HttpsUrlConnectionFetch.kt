@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.jsse.fetch
 
 import dev.revokt.FetchRequest
@@ -16,8 +18,9 @@ import javax.net.ssl.SSLSocketFactory
 /**
  * One fetch over an `HttpsURLConnection` (spec §3 `HttpFetcher` and `FetchResponse`, §4 `http`): the part
  * `JdkHttpFetcher` and revokt-android's `AndroidHttpFetcher` share, so both keep the same guards. https only; the
- * platform's [socketFactory], read once per fetch before the connection opens and refused when a revokt
- * `sslContext()` made it ([RevoktSocketFactories], §10 "No self-lockout"), behind [TlsOnlySocketFactory], which
+ * platform's [socketFactory], read once per fetch before the connection opens and refused when revokt made it (a
+ * revokt instance's `sslContext()` or revokt-okhttp's `.revokt(...)`: [RevoktSocketFactories], §10 "No
+ * self-lockout"), behind [TlsOnlySocketFactory], which
  * refuses a plain socket and one with endpoint identification already set; the per-connection [hostnameVerifier]; no
  * redirect followed, no response cache; [FetchRequest.timeoutMillis] as the connect and read
  * timeout; the request's headers, then `Accept-Encoding: gzip` and `Connection: close`; a body read under
@@ -76,8 +79,9 @@ public object HttpsUrlConnectionFetch {
 }
 
 /**
- * [factory], or `IOException` when a revokt instance's `sslContext()` made it (§10 "No self-lockout"): the fetcher's
- * `build()` check runs once, and the default factory can be replaced after it, or the fetcher wrapped in another.
+ * [factory], or `IOException` when revokt made it, a revokt instance's `sslContext()` or revokt-okhttp's `.revokt(...)`
+ * (§10 "No self-lockout"): the fetcher's `build()` check runs once, and the default factory can be replaced after it,
+ * or the fetcher wrapped in another.
  */
 private fun notRevokts(
     fetcher: String,

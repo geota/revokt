@@ -1517,3 +1517,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   words (`wc -w`), and the normative-clause list of the core and its companions is unchanged by the moves. Declined:
   moving §3's verifier contract as well (the next candidate when headroom is needed). Neither reference keeps a word
   budget: upki's spec is the C2SP format, and Firefox documents its code in place.
+- 2026-12-05 (lead, #480, PR #486): **the self-lockout R reads the factory record (B107).** It supersedes B48's
+  wrapper-type detection: revokt-okhttp's `ContextSocketFactory` records itself in #479's `RevoktSocketFactories`, and
+  `OkHttpFetcher` and the Ktor OkHttp-engine check find a `.revokt(...)` client's factory through the record, as
+  `JdkHttpFetcher` and `AndroidHttpFetcher` now do too. It narrows B50: a bare `sslContext()` factory paired with a
+  plain trust manager is refused at `build()` and at fetch time in `OkHttpFetcher` and the Ktor OkHttp-engine check,
+  matching #479's `JdkHttpFetcher` (trust-managers.md, `OkHttpFetcherBuildTest`, `OkHttpFetcherTest`,
+  `KtorHttpFetcherBuildTest`). Residuals that remain: a per-call `withSslSocketFactory`, a factory that wraps revokt's,
+  and a consumer `SSLContext` over `revokt.trustManager`. upki v1.0.1 fetches over a plain `reqwest` client with no
+  custom verifier and no revocation check on its own fetches (`upki/src/revocation/fetch.rs`), so it cannot lock itself
+  out. For Firefox, whether Remote Settings' own download goes through CRLite was not confirmed from source (absence of
+  evidence; no exemption asserted either way).

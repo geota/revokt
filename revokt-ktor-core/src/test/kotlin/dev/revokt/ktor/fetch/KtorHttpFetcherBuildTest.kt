@@ -138,6 +138,8 @@ class KtorHttpFetcherBuildTest {
                 wired,
                 // revokt's socket factory, paired with a plain trust manager.
                 OkHttpClient.Builder().sslSocketFactory(wired.sslSocketFactory, platform).build(),
+                // A bare socket factory from revokt's sslContext(), paired with a plain trust manager (#480).
+                OkHttpClient.Builder().sslSocketFactory(revokt.sslContext().socketFactory, platform).build(),
                 // A plain socket factory, paired with revokt's trust manager.
                 OkHttpClient
                     .Builder()
@@ -152,7 +154,9 @@ class KtorHttpFetcherBuildTest {
             val e = assertFailsWith<IllegalArgumentException> { builder(fetcher).build() }
             assertTrue("self-lockout" in e.message.orEmpty(), "the message names the rule: ${e.message}")
             LoopbackHttps(handlers = mapOf("/x" to respond(200))).use { server ->
-                assertFailsWith<IOException> { fetcher.fetch(request(server.url("/x"))) }
+                // The refusal itself, not a TLS failure: these clients would reject the loopback certificate too.
+                val fetch = assertFailsWith<IOException> { fetcher.fetch(request(server.url("/x"))) }
+                assertEquals(e.message, fetch.message)
                 assertEquals(0, server.hits("/x"))
             }
         }

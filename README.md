@@ -270,8 +270,8 @@ val client =
   and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
   OkHttp 5 an application interceptor's per-call overrides (`withCookieJar`, `withSslSocketFactory` and the rest) apply
   to revokt's requests too; revokt rechecks only the hostname and never answers a 401 or 407. Keep revokt out of that
-  client: `build()` refuses one wired with `.revokt(...)`, but cannot see a per-call override or a socket factory you
-  built yourself over a revokt trust manager ([§4](docs/spec/revokt-spec.md#4-public-api-sketch-m1-surface), `http`).
+  client: `build()` refuses one wired with `.revokt(...)` or over a bare `sslContext()` factory, but cannot see a
+  per-call override or a socket factory you built yourself over a revokt trust manager ([§4](docs/spec/revokt-spec.md#4-public-api-sketch-m1-surface), `http`).
 - **Not the JVM's default TLS.** On the JVM revokt fetches its data with `JdkHttpFetcher` unless you set `http`, over
   `HttpsURLConnection`'s default socket factory. Never make revokt's context that default, through
   `HttpsURLConnection.setDefaultSSLSocketFactory(revokt.sslContext().socketFactory)` or

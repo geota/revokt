@@ -1,13 +1,17 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.okhttp.fetch
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Enforcement
+import dev.revokt.FetchRequest
 import dev.revokt.PathReason
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktEvent
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
@@ -16,6 +20,7 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
+import dev.revokt.jsse.JdkHttpFetcher
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.ContextSocketFactory
 import dev.revokt.okhttp.revokt
@@ -39,6 +44,7 @@ import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
@@ -221,6 +227,45 @@ class RevoktOkHttpTest {
                 .build()
                 .revoktTrustManager(),
         )
+    }
+
+    @Test
+    fun `a wired client's socket factory as HttpsURLConnection's default fails JdkHttpFetcher's build() and fetch`() {
+        // #480: ContextSocketFactory records itself, so the HttpsURLConnection fetchers refuse it too
+        // (trust-managers.md).
+        val revokt = builder().build().also { opened += it }
+        val wired = OkHttpClient.Builder().revokt(revokt, delegate()).build()
+        val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
+        HttpsURLConnection.setDefaultSSLSocketFactory(wired.sslSocketFactory)
+        try {
+            val fetcher = JdkHttpFetcher()
+            val e =
+                assertFailsWith<IllegalArgumentException> {
+                    Revokt
+                        .builder()
+                        .seed(SeedSource.none())
+                        .http(fetcher)
+                        .build()
+                }
+            assertEquals(
+                "http: JdkHttpFetcher's socket factory (HttpsURLConnection.getDefaultSSLSocketFactory()) is " +
+                    "wired with revokt (revokt made it: a revokt instance's sslContext() or revokt-okhttp's " +
+                    ".revokt(...)); revokt's own fetches must not run behind a revokt trust manager (spec §4, §10 " +
+                    "\"No self-lockout\")",
+                e.message,
+            )
+            val request =
+                FetchRequest
+                    .Builder()
+                    .url("https://127.0.0.1:9/x")
+                    .maxBodyBytes(1)
+                    .timeoutMillis(10_000)
+                    .build()
+            val fetch = assertFailsWith<IOException> { fetcher.fetch(request) }
+            assertEquals("JdkHttpFetcher's socket factory is wired with revokt", fetch.message)
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous)
+        }
     }
 
     /** A consumer's socket factory that hands every call to [inner]. */

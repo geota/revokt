@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.jsse
 
+import dev.revokt.RevoktInternalApi
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
@@ -61,9 +64,15 @@ internal class RevoktSslContext(
  * The socket factories every [RevoktSslContext] has handed out, from any revokt instance of this copy of revokt-jsse
  * (one record per class loader that loaded it, so a shaded copy or another webapp's keeps its own), matched by identity
  * and held weakly: a factory its client dropped is forgotten. The providers return a new factory on every
- * `getSocketFactory()`, so the factory itself is recorded, not its context.
+ * `getSocketFactory()`, so the factory itself is recorded, not its context. revokt-okhttp's `ContextSocketFactory`, the
+ * factory `.revokt(...)` wires, records itself too.
+ *
+ * `@RevoktInternalApi`: the fetchers read it for the self-lockout R (spec §4 `http`, §10 "No self-lockout",
+ * trust-managers.md): `JdkHttpFetcher`, `AndroidHttpFetcher`, `OkHttpFetcher` and `KtorHttpFetcher`'s OkHttp engine
+ * check. A consumer has nothing to record.
  */
-internal object RevoktSocketFactories {
+@RevoktInternalApi
+public object RevoktSocketFactories {
     /** A recorded factory, with the identity hash that names its bucket once the factory is collected. */
     private class Ref(
         factory: SSLSocketFactory,
@@ -74,8 +83,8 @@ internal object RevoktSocketFactories {
     private val queue = ReferenceQueue<SSLSocketFactory>()
     private val buckets = HashMap<Int, MutableList<Ref>>()
 
-    /** Records [factory] as one a revokt context made. */
-    fun record(factory: SSLSocketFactory) {
+    /** Records [factory] as one a revokt context made, or a wrapper revokt made around one. */
+    public fun record(factory: SSLSocketFactory) {
         synchronized(this) {
             purge()
             val hash = System.identityHashCode(factory)
@@ -83,8 +92,8 @@ internal object RevoktSocketFactories {
         }
     }
 
-    /** Whether a revokt context made [factory] (identity, not `equals`). */
-    fun isRevokts(factory: SSLSocketFactory): Boolean =
+    /** Whether a revokt context made [factory], or revokt wrapped one in it (identity, not `equals`). */
+    public fun isRevokts(factory: SSLSocketFactory): Boolean =
         synchronized(this) {
             purge()
             buckets[System.identityHashCode(factory)]?.any { it.get() === factory } == true
