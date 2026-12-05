@@ -32,7 +32,7 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`). CIO's TLS is ktor-network-tls, with no `SSLContext`: its adapter
   takes `trustManager(delegate)`. The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)`
   in the engine's `config { }`, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
-  OkHttp, since the engine brings its own; §3's row names it at the next cut) and the engine's client is a
+  OkHttp, since the engine brings its own; §3's row names it) and the engine's client is a
   `.revokt(...)` client, whose pins clean over revokt's trust manager (`RevoktKtorOkHttpTest`). Its published POM and
   module metadata carry the engine's OkHttp only (`verifyPublishedOkHttp`), and its tests run on that OkHttp
   (`OkHttpVersionTest`). Each engine-built client has a socket factory of its own, so a wired client never shares a

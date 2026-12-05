@@ -19,6 +19,7 @@ import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.UnevaluatedReason
 import dev.revokt.VerifyResult
+import dev.revokt.WarningCode
 import dev.revokt.jsse.fetch.TestPki
 import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.Timeout
@@ -148,6 +149,25 @@ class RevoktLifecycleTest {
                 .build()
         val revokt = seedOnly(ScriptedSeed({ null }).source).policy(allowing).open()
         revokt.start()
+    }
+
+    @Test
+    fun `under ENFORCE an unreadable seed for a dataset that is not required is logged and start succeeds`() {
+        // NO_DATA rejects, but CRLITE is not required, so it can never be NO_DATA: not the sole-seed configuration
+        // (spec §4 S bullet, V NO_DATA_AT_FLIP's condition), and the seed's failure is a warning, not a throw.
+        val notRequired =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .requiredDatasets(emptySet())
+                .build()
+        assertEquals(Outcome.REJECT, notRequired.outcome(Rule.NO_DATA))
+        for (bytes in listOf<() -> ByteArray?>({ byteArrayOf(1, 2, 3) }, { null })) {
+            val revokt = seedOnly(ScriptedSeed(bytes).source).policy(notRequired).open(StubEngine())
+            revokt.start()
+            assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+            val warnings = revokt.state.value.warnings
+            assertTrue(warnings.any { it.code == WarningCode.SEED_UNREADABLE })
+        }
     }
 
     @Test

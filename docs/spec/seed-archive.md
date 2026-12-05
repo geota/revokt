@@ -5,7 +5,7 @@
 
 Normative: §6.5's seed archive format, the loader's rules for reading it, and the writer, which §6.5 points to, so
 a citation of §6.5 "Seed archive" means this file. Section numbers here are the core's. "Every rule below"
-includes the core's §6.5 seed-load rule, and the layout and Load it names are the core's §6.5; "above" in the
+includes §6.5's seed-load rule, and the layout and Load it names are §6.5's, all in [store.md](store.md); "above" in the
 writer means `seed.json` in this file.
 
 **Seed archive** (`revokt-seed-<channel>`, weekly; **shipped by default**: `SeedSource.bundled()`, the builder default, resolves `/revokt/seed-<channel>.zip` from that artifact's jar on the classpath, which an app bundles in 0.2 (a GitHub release asset, §7.2), and the OkHttp and Android quickstarts say so): a zip with `seed.json` {`seedFormat`, `channel`,

@@ -37,7 +37,7 @@ same time, each in its own worktree. The coordinator reviews and merges; you nev
   issue or revision references. A larger or separable spec change is a `spec` PR first (CONTRIBUTING §1). The
   `## Spec` section, which pr-lint requires, cites the sections changed and names the fragment.
 - **Changelog fragments.** A PR that edits `revokt-spec.md`, `test-plan.md`, a companion (`testing.md`, `name-constraints.md`,
-  `trust-managers.md`, `android.md`, `ktor.md`, `seed-archive.md`, `x5u-chain.md`) or `references.md` adds `docs/spec/changes/<n>.md`, holding its changelog bullets as they will read in the revision's block
+  `trust-managers.md`, `android.md`, `ktor.md`, `store.md`, `seed-archive.md`, `x5u-chain.md`) or `references.md` adds `docs/spec/changes/<n>.md`, holding its changelog bullets as they will read in the revision's block
   (`- **#<n>:** …`). A second PR on the same issue appends to that file. Never edit `docs/spec/CHANGELOG.md`'s newest
   block or the core's `Status:` line: pr-lint fails a PR that does, unless it is the cut. **The cut** is the
   maintainer's: `uv run --no-project python -I tools/spec_cut.py --summary "…"` collects the fragments in issue order

@@ -7,6 +7,1024 @@ The "Changes in revision N" blocks of `revokt-spec.md`, newest first, moved here
 
 From revision 62 each block is cut from the fragments in `docs/spec/changes/`, one per issue (CONTRIBUTING §1).
 
+### Changes in revision 62 (the 0.3 trust manager, durable store, OkHttp, Ktor and Android bindings, revokt-testing and strict DER, with the store moved to store.md, 2026-12-04)
+
+- **#127, `JvmPlatformTrust`, the PKIX fallback and the read fallback:**
+  - §5.1 "PKIX fallback contract": the path lists the presented leaf's exact bytes first, each intermediate as the
+    bytes presented for it (its `getEncoded()` only for one found through AIA), and the anchor as the snapshot's bytes
+    read for it, which step 6 matches by exact bytes. A leaf `CertificateFactory` rejects, an anchor set none of which
+    it reads, and `CertPathBuilderException` are null; a presented intermediate or an anchor it rejects is left out.
+    Every other `PKIXBuilderParameters` member is the JDK default, as SunJSSE's `PKIXValidator` leaves it
+    (`maxPathLength` 5).
+  - §5.1 "Anchor snapshot": a null anchor set or a null anchor, and a set none of whose anchors the parser reads, are
+    build failures, `IllegalStateException`, beside a throwing `getAcceptedIssuers()` and an empty set.
+  - §4 `AnchorSnapshot`: `sha256` is over the distinct bytes read, sorted as unsigned bytes and concatenated; `anchors`
+    keeps the platform's order, duplicates and anchors the parser rejects, and leaves out an anchor whose
+    `getEncoded()` throws.
+  - §5.3: the default delegate is the default `TrustManagerFactory`'s `X509ExtendedTrustManager` (SunJSSE's on a stock
+    JDK), one per `JvmPlatformTrust`; `anchors(d)` reads a null `getAcceptedIssuers()` as the empty set;
+    `verifiedChain` is null; the fallback returns an anchor as its bytes read.
+  - §10 item 13: the JDK reads the AIA property once, at class initialisation; a fetched issuer comes back as its
+    `getEncoded()`, and step 6 applies its rules to it.
+  - §3, §4: `PlatformTrust`, `PkixPathBuilderFallback` and `JvmPlatformTrust` are `@RevoktInternalApi` in 0.2.
+    `Revokt` wires `JvmPlatformTrust()` itself, and the `platformTrust(…)` builder member is [0.3], public with the
+    Android binding, its first consumer.
+  - §4 diagnostics: the `IllegalStateException` from `trustManager(delegate)` and `start()` over an unusable anchor set
+    is [0.3]; in 0.2 the snapshot build throws it, `start()` succeeds and `Evaluator.evaluate` throws until an index
+    exists (§11).
+- **#128:** §4's `JdkHttpFetcher` comment states the rest of the JDK fetcher's transport rules.
+  - It sends `Accept-Encoding: gzip`, whatever the request's headers say, and inflates under `maxBodyBytes`. It drops
+    `Content-Encoding` and `Content-Length` from the response it returns, and any other `Content-Encoding` throws. §3's
+    `FetchRequest` says that a fetcher that inflates sets `Accept-Encoding` itself.
+  - It uses `setUseCaches(false)` and fetches over https only.
+  - Every handshake runs over `HttpsURLConnection.getDefaultSSLSocketFactory()`, read at each fetch.
+    `HttpsURLConnection` matches the host against the peer certificate after every handshake, resumed ones included,
+    with a per-connection hostname verifier that refuses any mismatch. Neither a global default hostname verifier nor
+    a session another connection cached can turn the check off. A default factory whose sockets come with an endpoint
+    identification algorithm already set, which would skip that check, is refused.
+  - `timeoutMillis` is its connect and read timeout. An interrupt seen before connecting or between body reads
+    disconnects and throws. It sends `Connection: close` and disconnects after each fetch, so no connection outlives its fetch where the server
+    honours the header.
+  - A JVM default `CookieHandler` and the JDK's transparent Negotiate or NTLM answer to a 401 have no per-connection
+    switch, and are stated as residuals.
+- **#139:** `Revokt.Builder`, `build()` and `validate()` in revokt-jsse (`dev.revokt.jsse.Revokt`).
+  - §4: the Java forms of `sources { }` and `limits { }` are the flat `remoteSettings`, `seed`, `maxFilterBytes`,
+    `maxJsonBytes`, `maxX5uBytes` and `maxChangesetRecords`; a later call replaces an earlier one.
+  - §4 `channel`: the default `SeedSource.bundled()` counts as a CRLite source, so only `seed(SeedSource.none())`
+    with no remote settings builds without a channel. R `CHANNEL_UNSET` is named in `build()`'s message only.
+  - §4 source URLs: absolute `https` (any case) whose host is a DNS name or IP literal (an underscore name is
+    refused: public CAs issue no certificate for one), no userinfo, no query or fragment, a port from 1 to
+    65535 or none, read by `java.net.URI`, the rule the default fetch path applies (the client joins paths to the
+    base and does not run the x5u `StrictUrl` on it). A query or fragment, or an out-of-range port, would build and
+    then fail every sync. `build()`'s message names the field and the rule, never the URL or any part of it.
+  - §4 `clock`: `kotlin.time.Clock` is stable from Kotlin 2.3. `timeSource` is internal, a test seam.
+  - §4 `awaitData`: 2 s on the JVM; whole milliseconds, truncated toward zero; any negative, an infinite and an
+    over-`Long` duration throw in both forms; the `AWAIT_DATA_<CHANNEL>` constants come with the Android measurement.
+  - §4 `validate()`: `validateOrThrow` throws `IllegalStateException` iff any `ERROR`; the order of the diagnostics;
+    `revocationEngine.formats` is read once, at `build()`; `FORMAT_UNSUPPORTED` carries
+    `dataset = CRLITE`. `pkixFallback` defaults to true.
+  - §3.2: an engine goes into one `Revokt` ever, compared by identity; a `build()` that throws registers nothing.
+  - §4 `DiagnosticCode` gains the codes whose producer this builds: `CHANNEL_UNSET`,
+    `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, `NO_REQUIRED_DATASETS`, `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`,
+    `FORMAT_UNSUPPORTED`, `NO_FETCHING_SOURCE`, `IO_DISPATCHER_UNCONFINED`.
+  - §11 0.2: the builder has no `storage` member; the store is `RevoktStorage.inMemory()`.
+- **#143:** `Revokt.start()`, `close()` and `evaluator` in revokt-jsse; `Revokt` is `AutoCloseable`.
+  - §4 `DiagnosticCode` gains the S codes whose producer this builds: `SEED_PAST_REJECT_THRESHOLD`,
+    `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`, `RULE_FLIPPED_THIS_MINOR`. No `WarningCode` joins (the `STORE_*` codes
+    come with the 0.3 store).
+  - §4 S `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`: `classicalOids` names the probe's signature, key and curve OIDs.
+  - §4 S `RULE_FLIPPED_THIS_MINOR`: "by inheritance" is the policy and its preset both rejecting the rule.
+  - §5.1 `close()`: a throw from `engine.close()` is rethrown once every other step has run; a later `close()` is a
+    no-op.
+  - §11 0.2: what `start()` returns (`validate()`'s `WARNING`s, then the S `DiagnosticCode`s; the `WarningCode`s are
+    logged), the one internal lock, the absent sole seed throwing `SEED_UNREADABLE`, the bounded join, the 0.2
+    `close()` order, and the loader thread's name.
+- **#144, the walker fuzzer's properties as the code after #226 meets them:**
+  - Test plan §9.1 P2: `Budget ⇒` no leaf key was true by construction; it is now stated on the decision: a
+    `PATH_BUDGET_EXCEEDED` decision's keys are empty or the fallback path's one key, which is in `refKeys`.
+  - P3 defines "honest" (the world with its world mutations only) and "a limit was hit" (a `Budget` walk or a
+    `PATH_BUDGET_EXCEEDED` decision of either world, `FALLBACK_LIMIT` included, which attacker certificates reach by
+    taking a chain without a path past `FALLBACK_MAX_PRESENTED`). Where the honest walk is `NotFound` and the mutated
+    walk is `Found` under a `Recover(child, CertifiedBy)`, the anchor-certified CA supplied the path that
+    `DropIntermediate` or `UnsupportedOwnSig` removed: the walk finds the honest key, and the verdict follows that
+    key's CRLite answer instead of the honest world's, in either direction.
+  - P8: `UnsupportedOwnSig` and `DropIntermediate` are `NotFound` walks, never `Budget`. `DropIntermediate`'s reason
+    is the leaf level's: `NO_CANDIDATE` when the leaf's own issuer was dropped, `UNANCHORED` when a higher
+    intermediate was, where the text said `NO_CANDIDATE` for both. The decision is `NO_ISSUER` for a chain of at most
+    `FALLBACK_MAX_PRESENTED` certificates and `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` above it, where the text said
+    "never `PATH_BUDGET_EXCEEDED`". A world with both is a `NotFound` walk, never `Budget`.
+  - §10 residual 16 (new), which follows from #226's `FALLBACK_MAX_PRESENTED`: a walk without a path over more than 8
+    presented certificates is `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)`, which `DEFAULT` rejects, on a trust-manager
+    binding too, since the check runs before `PLATFORM_ONLY`. mozilla::pkix caps the path it builds
+    (`MAX_SUBCA_COUNT`, 6 intermediates), not the count presented, so Firefox accepts a padded chain with a short path
+    the walker cannot build (an unsupported signature algorithm, a missing intermediate its preload supplies, a
+    misclassified honest issuer) that revokt rejects. An anchor-certified CA key holder can turn the rejection into an
+    accept (P3's bridge, residual 15).
+- **#145 (the seed writer and the data/seed build):**
+  - **The maintainer's decision (2026-11-23): in 0.2 a seed is a GitHub release asset with attestations, not on Maven
+    Central.** #149 attaches it, and an app bundles the `revokt-seed-<channel>` jar itself so that
+    `SeedSource.bundled()` resolves it. Maven publishing, with its separate namespace and Portal account, is a later
+    decision. This touches §3 (the module table, licensing), §6.5, §7.2, §11's 0.2 row, §13 item 5 and CONTRIBUTING
+    §3 and §9.
+  - §6.5 "Seed archive", the writer side: `buildSeed` and `SeedJob`, internal code in revokt-engine. They ship in the
+    `revokt-engine-jvm` jar, and only an explicit call reaches them. The job's entry (data/seed) ships nowhere.
+    - Entry order: `seed.json`, `records.json`, `signature`, `x5u.pem`, `index.bin`, then `attachments/<f>` in
+      placement order.
+    - `seed.json` is stored (the reader still accepts it deflated), and every other entry is raw deflate at level 9.
+    - Every entry is dated 1980-02-01 00:00, with no extra field, comment or data descriptor.
+    - `seed.json` is compact JSON, and its `filterFormat` is the full filter's decoded encoding. A delta may be in
+      another encoding the engine lists, and only an encoding the engine does not list is refused. This follows the
+      maintainer's #137 decision, as the sync and the loader do.
+    - The job verifies as a sync verifies the whole collection, loads the archive once from memory under the source's
+      pins, and only then writes it through a temporary file.
+    - Archive bytes are fixed for one changeset on the same Temurin 21 build: the deflate output is that JDK's zlib's.
+      The build asks for Temurin 21, and #149's job pins the exact build through its setup-java version.
+    - The signed `<ts>` must also be no older than the default CRLite `staleAfter` (3 days) before the version day: an
+      older changeset means a frozen source or a wrong version. #149 adds the monotonic check against the last
+      release's `<ts>`.
+  - §7.2 "Data artifacts":
+    - `YYYY.MM.DD` is the run's UTC date (`-Prevokt.seedVersion`). The signed `<ts>` must not be after it, nor more
+      than 3 days before it.
+    - "No build-time plugin" means none for a consumer: `data-artifact` is revokt's own build's.
+    - A seed jar holds only the manifest, `META-INF/LICENSE-DATA` and the stored `/revokt/seed-<channel>.zip`.
+  - §3: the data licence text travels in the seed jar, as the manifest's `Revokt-Data-License` and as
+    `META-INF/LICENSE-DATA`. There is no POM, so `verifyPomLicenses` is unchanged.
+- **#147, the sync schedule on the loader:**
+  - §5.1 Lifecycle: the start task runs the seed, then, with a fetching source, the first sync, then clears `pending`.
+    The JVM join stays bounded by `awaitData`, so a slow first sync never holds `start()` (lead, 2026-11-23). §4
+    `DataState.pending`, the §5.1 overload table and §8 now say "until the start task installs a generation or ends".
+  - §5.1 "The sync schedule" (new): after a sync that did not fail, the next is at `POLL_INTERVAL` (6 h) plus a jitter
+    uniform in `[0, POLL_JITTER)` (36 min), or the source's `backoffUntilMillis` when later. A `FAILED` sync waits its
+    `backoffUntilMillis` exactly, a `SKIPPED`/`BACKOFF` one the backoff it honoured, and a sync that wrote no
+    `updater.json` 15 min. Every delay is clamped to 60 s to 24 h, measured on `clock` and waited on the loader's
+    monotonic timer. The task reschedules in a `finally` and rethrows a fatal error after that, logged at `ERROR`
+    first, since the loader's task swallows it. A fatal error inside the timer's own `schedule` call ends polling
+    (an accepted residual). The scheduled sync never re-opens the seed.
+  - §5.1, §7.1: while the start task's store read is unresolved (the seed load's read threw, its install failed
+    before `activate`, or it found a stored generation 0.2 does not load), every sync first re-runs the seed load and
+    syncs only once the seed is live. Otherwise it fetches and writes nothing, and retries in 15 min (the #273 review,
+    moved from #143).
+  - §7.1: the cursor (`_since`, `If-None-Match`) is sent only while it equals the live generation's
+    `sourceTimestampMillis`; otherwise the whole collection is fetched, so a 304 never leaves a fallback live (#205's
+    review). Firefox keys `_since` on its local data's own timestamp.
+  - §7.1: `MIN_POLL_DELAY` (60 s) floors every wait between two syncs, so `503` with `Retry-After: 0` cannot loop the
+    loader. Firefox's update timer waits at least 120 s between two fires.
+  - §8: once a sync's `updater.json` write records an attempt since the seed's install, the loader publishes the
+    seed generation again with its `STALE` gate open and `generationEpoch++`.
+  - §5.1 limits: `POLL_INTERVAL`, `POLL_JITTER` and `MIN_POLL_DELAY`, internal. No `DiagnosticCode` or `WarningCode`
+    joins.
+  - §11 0.2: the schedule and its internal seams (the loader's timer and the jitter's random source).
+  - Appendix A: the #147 sources (Firefox's poll timer, backoff and conditional changeset; upki's `fetch`).
+  - Test plan §9: the schedule's rows in data-path (a), the store re-read, the conditional request after a fallback,
+    and the content-signature sequence through the schedule.
+  - 0.3 note: with a persisted store, a sync that `close()` cuts off should write nothing to `updater.json`, so it is
+    not a feed failure. Firefox starts no sync during shutdown and reports `SHUTDOWN_ERROR` for one it cuts off. In
+    0.2 the cut-off sync's failure write lands in the in-memory store, which `close()` discards.
+- **#149, the weekly seed job:**
+  - §7.2 data artifacts: a released seed is never older than the last released seed of its channel. The weekly job
+    refuses a signed `<ts>` older than that release's attested `<ts>`, and releases nothing when every channel's `<ts>`
+    equals it, as Firefox's Remote Settings client ignores a changeset older than its verified local data.
+  - §6.5 the writer: the weekly job pins the Temurin 21 build whose zlib deflates the archive, and records it in its
+    attestation.
+- **#220 (audit B-F6):** the `RevocationEngine` seam is internal, and the per-install self-check moves to the
+  cross-engine suite.
+  - §3.1 and §3.2: `RevocationEngine`, `PreparedGeneration`, `KotlinRevocationEngine` and
+    `Revokt.Builder.revocationEngine` are `@RevoktInternalApi`, for revokt's own tests and the CI-only upki engine;
+    publishing the seam is revisited only if a real second engine appears. §4 drops `KotlinRevocationEngine()` from
+    the public service types, and V `FORMAT_UNSUPPORTED` now fires only for another engine injected through the
+    internal seam.
+  - §6.5: the install no longer runs the engine self-check between `prepare` and `activate`, and no longer decodes
+    the filters itself: `engine.prepare` is the install's only decode. §4 drops `SyncStage.SELF_CHECK` and
+    `DiagnosticCode.ENGINE_SELF_CHECK_FAILED`; §4 S, §5.1 and §5.5 drop the self-check from the seed path, the
+    `close()` wait and the interrupt rule.
+  - Test plan §9.3: the probes the self-check ran are the cross-engine suite's engine probes, run on each engine's
+    prepared generation in CI, with the same named inputs; the Kotlin engine runs them in `check`.
+- **#221 (audit B-F3, B-F10), the public surface is what a caller of `evaluate` touches:**
+  - §4: the first-consumer rule. A type, member or enum value is public only once a public member produces or
+    consumes it. Until then it is `internal`, or `@RevoktInternalApi` where another revokt module uses it.
+  - §4: output types (`Verdict.*`, every `Finding`, `ExemptionContext`, `PresentedChain`, `PolicyDiagnostic`,
+    `FetchRequest`) have internal builders and `newBuilder()`; their test factories come with `revokt-testing` in
+    0.3. `FetchRequest`'s builder stays `@RevoktTestingApi` for fetcher tests. Input types (`RevoktPolicy`,
+    `MozillaRemoteSettings`, `EvaluationRequest`, `FetchResponse`) keep public builders. `AnchorSnapshot` leaves the
+    output-type list.
+  - §4, §11: `SyncResult`, `SyncOutcome`, `SyncFailure`, `RevoktWarning` and `WarningCode` are internal in 0.2,
+    since `sync()` is, and go public with it in 0.3. This supersedes the "ship public" part of DECISIONS #2
+    (revision 49, 2026-11-05).
+  - §4: `NoIssuerReason`, `ParseReason`, `KeyabilityClause` and `TerminalKind` are internal for good: they are the
+    DEBUG line's vocabulary. The 0.3 `RevoktStatus.noIssuer` and `parseFailed` counters are keyed by `PathReason`,
+    the one public reason type.
+  - §4: the values no main code produces are removed: `ChainSource.PRESENTED`, and `Freshness.LAST_VERIFIED_POLL`,
+    `SEQUENCE_TIME` and `ARTIFACT_DATE` (M2 brings them back with their datasets).
+  - §4: `CredentialType`, `ExemptionContext.credentialType` and `RevoktEvent.credentialType` are M5 additions.
+    Until then `ExemptionContext.chain` is never null.
+  - §4: `RevoktLimits` keeps public only the four caps the builder raises. `MAX_DEPTH` and the other limits are
+    internal, and `EvaluationRequest.build()`'s message states the 17-certificate path limit. `MiB` and the limits of
+    features not built yet (caches, events, read-only polling, `maxTrustManagers`, anchor refresh) are not declared.
+  - §4: `MozillaRemoteSettings` has no public getters; a mirror is `DEFAULT.newBuilder()` plus its overrides.
+  - §3: `RevoktStorage` is `@RevoktInternalApi` in 0.2 (no `storage(…)` setter). In 0.3 it is a sealed type built by
+    `inMemory()`, `JvmStorage.directory(…)` and `AndroidStorage`'s factories, with internal members, and never
+    implemented by a consumer. `StoreLockedException` is internal. The store design is unchanged.
+  - §3: `PathBuilderFallback` and `AnchorSnapshot` are `@RevoktInternalApi` with `PlatformTrust` (#127). §3.2: the
+    seam's data types (`FilterFormat`, `GenerationFiles`, `CrliteQuery`, `CrliteSct`, `JvmGenerationFiles`) are
+    `@RevoktInternalApi` with the seam. `RevoktLifecycle` is `@RevoktInternalApi` until `RevoktState`.
+  - §4's `@file:JvmName` rule now holds for `RevoktPolicy.kt` (`RevoktPolicyDurations`), `Staleness.kt`
+    (`StalenessDurations`) and revokt-jsse's `RevoktDsl.kt` (`RevoktDsl`).
+  - The test plan's `parseFailed` row is zero-filled over the `PARSE_FAILED` `PathReason`s.
+- **#222 (audit B-F9), one failure vocabulary for sync results:**
+  - §4: `SyncOutcome` is `INSTALLED`, `UNCHANGED`, `SKIPPED` and `FAILED`. A `SKIPPED` or `FAILED` sync carries one
+    growable `SyncFailure` code on `SyncResult.failure`, one code per step a sync can stop at, so `SyncStage` and
+    `SyncResult.stage` are removed. `BACKOFF` and `ROLLBACK_REFUSED` are the `SKIPPED` codes. `CLOCK_SKEW`,
+    `STORE_FAILED`, the fetch, signature, schema, index, attachment and engine failures are `FAILED` codes. A 401 or
+    407 is the code of the fetch it interrupted. `STORE_LOCKED` joins the enum with the store lock.
+  - §4: `DiagnosticCode` lists the configuration codes the engine produces. Runtime conditions are a new
+    `WarningCode` on a new `RevoktWarning` (code, dataset, message): `SyncResult.warnings` and the seed load carry
+    them. `SYNC_FAILED`, `SYNC_SCHEMA_REJECTED`, and `INDEX_INCONSISTENT`, `FORMAT_UNSUPPORTED` and `CAP_NEAR_LIMIT`
+    as failures, leave the warnings: why a sync stopped is its `SyncFailure`. A bullet's code joins its enum when its
+    producer is built, and each unbuilt bullet's code is assigned to the enum it will join. `RevoktState` carries
+    `warnings: List<RevoktWarning>` and `diagnostics: List<PolicyDiagnostic>`.
+  - §3, §3.2, §5.1, §5.2, §6.5 and §7.1 name each failure by its code, not by an outcome and a stage. A feed failure
+    is any `FAILED` sync; a `SKIPPED` one leaves `consecutiveFailures` unchanged. The Android worker maps `SKIPPED`
+    to success and `FAILED` to retry, as before.
+  - The test plan's rows name the codes.
+- **#222 (audit B-F9), part 2, the path finding:**
+  - §4: `Finding.Path` keeps `status`, `source`, one `reason`, `issuerSpkiSha256s` and `anchorSha256`. `reason` is a
+    new growable `PathReason`, the union of `NoIssuerReason`, `ParseReason` and the walk's budgets, plus
+    `FALLBACK_LIMIT` for a completed `NotFound` over `FALLBACK_MAX_PRESENTED`. It is set exactly for `NO_ISSUER`,
+    `PARSE_FAILED` and `PATH_BUDGET_EXCEEDED`, and is a reason of that status.
+  - §4: `walkerReason`, `keyabilityClause`, `terminalKind`, `endReason`, `endDepth`, `anchorSnapshotId`,
+    `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters move to the
+    evaluation's one `DEBUG` line, with the meanings they had. `rewalkEnd` (M2) and `cacheHit` (0.3) join the line
+    when built. `Finding.Path.credentialType` is dropped (`ExemptionContext` carries it).
+  - §4, §5.1: `platformOnly()` matches `reason == PLATFORM_ONLY`, `outcomeDepended` reads `reason`, and the step-6
+    fallback-limit exit is `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)`.
+  - The test plan reads a walker row's detail fields from the decision, and its reasons as `Finding.Path.reason`.
+- **#226 (audit B-F7, A-9), one work budget, the first sound path, no unrelated loop:**
+  - §5.1 limits: the walk has one work budget, as webpki's `Budget` and mozilla::pkix's `buildForwardCallBudget`:
+    `MAX_EXPLORED`, now 256, counts every candidate explored at any depth, anchors, memo hits and candidates the
+    issuer rules refuse included. Each exploration makes at most one verifier call, so the old 256-verification bound
+    stands. The 250,000 name-constraint comparisons are a second unit in the same budget. `MAX_VERIFICATIONS` and
+    `MAX_RELATED_PER_LEVEL` are removed.
+  - §4: `PathReason.EXPLORATION_BUDGET` is the one budget reason, for a spent walk and the step-3 presented cut.
+    `RELATED_BUDGET`, `VERIFICATION_BUDGET` and the public `WalkEnd` are removed, and with it `RevoktStatus.walkEnds`.
+    `endReason` and `endDepth` leave the `DEBUG` line, and `walkStats` keeps `verifications` and `candidatesExplored`.
+  - §5.1 termination rule: the first sound path ends the walk at every depth, the leaf included, as both references
+    stop. A walker `Found` carries one path and one leaf-issuer key. A `Budget` carries no path, so on a `Budget` only a
+    fallback path's key is evaluated. `pathsFound` is 0 or 1 in M1.
+  - §5.1 deferral rule: only related certificates are candidates, at every depth. The unrelated loop and
+    `CandidateIndex.customCanonicaliser` are removed; a custom delegate's misclassified issuer is left to the PKIX
+    fallback.
+  - §5.1: a candidate whose raw subject and raw SPKI match a certificate on the path, the leaf included, is a loop. It
+    is skipped like a certificate on the path, before any work is charged (RFC 4158 §5.2, as webpki and mozilla::pkix
+    compare).
+  - §10: the issuer-identity bullet, residual 1 (custom delegates), residual 4 (the budget) and residual 9 (CPU) follow.
+    Residual 15 widens: an unconstrained CA's certificate for a recovered key decides the one key whenever its path
+    comes first in candidate order, the honest intermediate presented after it included, as in mozilla::pkix (webpki
+    goes on past a revoked path). The same order picks between two SPKI encodings of one honest issuer key, and M2's
+    presented-before-preload order does not close it.
+  - Test plan: rows (e), (i), (k), (l), (m), (o), (s1), (s2), (t), (y), (y2), (z), (ac), (ad), (ag), (ah), (aj), (an),
+    (ap), (aq) and (as) follow the new rules, with loop cases added to (as); the reference walker offers related
+    candidates only and also reports its keys over name-related links. P2 becomes a bracket, P3 leaves
+    `Recover(leaf, CertifiedBy)` to residual 15, P4 lets the order pick the key under it, and P5 reads the one budget.
+- **#265:** §9.1: the nightly fuzzing tier starts each target from the private corpus repository as well as its committed inputs, and the repository is merged weekly with `-merge=1`, so it keeps the smallest set of units that covers each corpus.
+- **#266 (audit B-F12, phase 2 of #228):** the updater, the Remote Settings client, the store and the seed loader move
+  from `revokt-engine`'s commonMain to jvmMain, so the native compile checks only the common parts.
+  - §3: the module table moves the updater state machine and sync, the Remote Settings protocol and
+    `MozillaRemoteSettings`, the `RevoktStorage` interface with `inMemory()` and the store layout, the seed loader and
+    archive reader, and `SeedSource` to the jvmMain row. `SeedSource` is a plain JVM class with `none`, `of`,
+    `fromResource` and `bundled`. The expect/actual pairs of `SeedSource`, the raw inflater, the fetch timeout and the
+    in-memory store's lock are gone. The generation snapshot the rules read stays common.
+  - §3 "Purity gate": the walker and `verify/` stay common, and the pairs left (`lruMap`, `isFatal` and
+    `restoreInterrupt`, `canonicalSubject`) exist so that the native compile covers the walker and the
+    content-signature and x5u logic. `LruMap` is an internal interface made by `expect fun lruMap`, so commonMain has
+    no expect class.
+  - §4: the `SeedSource` sketch is marked jvmMain.
+- **#287, the content-addressed store:**
+  - §6.5 layout: `<dataset>/<channel>/blobs/<sha256>` holds every attachment, full or delta, under its signed SHA-256.
+    `generations/<sha256>` holds one generation file per generation, named by the SHA-256 of its own bytes:
+    `generationVersion`, `dataset`, `channel`, `freshness`, `seedFormat` (a seed's only), `signature`,
+    `signerLeafSha256` and the verified `records`. Everything else is derived at load. `current` names generation
+    files. The generation directories, `meta.json`, a stored `index.bin` and `records.json` go.
+  - §6.5 the generation file's cap is the configured `maxJsonBytes` plus 64 KiB, checked before the write and at every
+    read. An install over it is `FAILED` with `STORE_FAILED`, counted, and logged naming the cap.
+  - §6.5 Load: one function for the recovery chain, an install's load-back and the adopt scan. It re-hashes the
+    generation file against its name and every blob against its record, then rebuilds `index.bin`.
+  - §6.5 install order: the blobs, `index.bin`, the format check, the generation file, the load-back (keeping the index
+    just built), `prepare`, `activate`, publish, the flip, `updater.json`, prune. A failed install deletes nothing. The
+    delta base and parent are the served generation's file.
+  - §6.5 prune: keeps what the pointer names, any newer generation file that passes Load's steps 1 and 2, and their
+    blobs, and deletes generation files before blobs. It runs only after an `INSTALLED` sync install whose pointer read
+    `Found` before it with every generation it named loading through step 2, never after a seed load at `start()`, a
+    heal flip or at `start()`. It deletes nothing when the pointer, or a generation it names, does not read.
+  - §7.1: the `_since` cursor is sent only while the pointer also names the live generation, so a 304 never leaves a
+    pointer that does not name what is served unhealed.
+  - §6.5 the generation file reads only as its own canonical bytes; prune deletes nothing when any read it makes throws;
+    the adopt scan never counts twice a generation the start's chain already failed to load.
+  - §5.1: a pointer, or a `live`, that does not pass Load's steps 1 and 2 at `start()` counts `storeFailures` with no
+    warning; `STORE_UNREADABLE` means only the in-memory fallback.
+  - §6.5 the re-flip: an `UNCHANGED` sync against the served generation while `current` does not name it flips the
+    pointer to it, once its file and blobs pass Load's steps 1 to 3; when they do not, the heal-install installs the
+    collection as served. Both stay `UNCHANGED`, write `updater.json` as the install of that `<ts>` would, and are heal
+    flips that no prune follows; §7.1's `UNCHANGED` names them.
+  - §6.5 crash recovery: the chain decides on each candidate's `<ts>` against the seed's and loads only the winner.
+  - §6.5 the seed-load rule: (a) needs a `live` that passes steps 1 and 2. (b)'s adopt scan runs over
+    `generations/*`, newest first, ties by name, re-verifying the signature under the seed's leaf. No seed load at
+    `start()` prunes or deletes.
+  - §3, §4, §5.1, §8: an instance whose lock is held, whose store is unreadable, or that meets a newer layout under
+    `IN_MEMORY` runs on `inMemory()` for the life of the process, with `STORE_LOCKED`, `STORE_UNREADABLE` or
+    `STORE_NEWER_LAYOUT`, never retried. `RevoktState.readOnly`, `READONLY_POLL_INTERVAL`, promotion, the storage
+    retry, and the `STORE_LOCKED` sync result go. `JvmStorage` fsyncs every store directory at open and the parent of
+    each directory it creates, and sweeps its temp files at open (implemented in #330).
+  - §3.2, §7.3, §11: a stored generation's `index.bin` is rebuilt at load. §6.4: `MAX_CHANGESET_RECORDS` is 1,024.
+  - test-plan.md §9.1: the store readers are fuzz targets, the generation file among them.
+  - test-plan.md (e) and (f): the store and seed rows for the new layout, the crash rows and the in-memory second
+    process.
+  - §7.1's 304 rule names both repairs (the re-flip and the heal-install); test-plan.md (e)'s repair item asserts the
+    cursor, `lastVerified*` and the watermark at `<ts>`, and the heal-install's kept `generationId` under the next epoch.
+  - §6.5 and §7.1: an `UNCHANGED` against the served generation whose `updater.json` cursor or watermark is behind
+    `<ts>` writes it as the install of `<ts>` does, in 0.2 too (the #335 review); a repair that fails is `FAILED` with
+    its failure.
+  - test-plan.md (e)'s damaged-pointer item names `SeedLoaderStoreTest`, which checks its count; `CrliteRuntimeStartTest`
+    checks the missing warning and the heal.
+  - §6.5 the re-flip leaves a `current` alone whose `live` is newer than the served generation and passes Load's steps
+    1 and 2, so the pointer never moves back (the #335 review).
+  - §6.5 seed-load rule (b): the `previous` the chain fell back to is no adopt candidate, and with none to adopt, the
+    `previous` the chain fell back to is kept when not older than the seed, as rule (a) keeps it (#336: after that
+    fallback a newer stored generation is still adopted, and the `previous` is decoded once).
+- **#296, the PKIX fallback's anchor memo and path checks:** §5.1 "PKIX fallback contract": the memo of parsed anchors
+  holds the snapshot's `sha256` beside its id, and a snapshot that reuses an id with another `sha256` is parsed again.
+  The JDK's empty path for a leaf that is itself an anchor is null, and so is a result in which an element's issuer is
+  not the next element's subject under `X500Principal` equality, from the leaf to the anchor.
+- **#305:** §6.5 "Seed archive", `seed.json`: `filterFormat` must name the full filter's decoded encoding, else the seed
+  is `SEED_UNREADABLE`. The loader checked it only against the engine's formats, so a seed whose header named another
+  listed format installed, its header and `meta.json` disagreeing. The writer already writes the full's encoding, and
+  a delta may still be in another listed encoding.
+- **#308:** §7.2 data artifacts: before it compares the new seed with the last released one, the weekly job verifies
+  that release's content signature again and requires the verified `<ts>` to equal the attested one. It checks only
+  the parts that do not depend on the seed format, as Firefox re-verifies its local data: `seed.json`'s channel, the
+  x5u chain to Mozilla's pins, the raw signature over `records.json`, the canonical payload, and the x5u validity at
+  the signed `<ts>`. It checks no schema: the content signature names no collection, and the attestation binds the
+  jar to the job that fetched `cert-revocations` and schema-checked it in its full self-load. A previous release that
+  does not verify fails the job, where Firefox's client imports the older changeset.
+- **#309:** §7.2 data artifacts: the weekly job smoke-loads each seed jar with the oldest supported minor's
+  `revokt-jsse` release from Maven Central, under dependency verification, beside the load with its own commit. While no
+  minor is released, the oldest supported minor is the job's own commit. A release the build does not name as the
+  oldest supported one, or one that does not resolve or verify, fails the job instead of falling back.
+- **#309:** §6.5 seeds: the weekly job checks `buildIndex` against the oldest supported minor through that minor's smoke load, whose loader rebuilds `index.bin` and byte-compares it with the shipped one; the job builds the index with its own commit.
+- **#312 (maintainer, 2026-11-23), 0.2 scope:** §11 moves the CI-only upki engine and the cross-engine suite, and the
+  benchmarks, from the 0.2 row to the 0.3 row, so that 0.2 finishes sooner. The JSON target's differential fuzzing
+  (#100) moves with them. The §9.1 walker fuzzer stays the 0.2 release gate.
+- **#319, `_since` is the served generation's own `<ts>`:**
+  - §7.1: a delta poll sends `_since=<ts>`, where `<ts>` is the served generation's, read from the same file as the merge base. It does so only while that file loads, its `<ts>` is the live generation's `sourceTimestampMillis`, and the pointer names it as `live`. The `updater.json` cursor is never sent. After a seed install, or a fallback to the seed while the cursor names a newer generation, the sync is a delta from the seed's `<ts>`, as Firefox's is from its dump's (`CrliteRuntimePollTest` "after a seed fallback the seed's ts is sent, never the cursor", "the first sync after a seed install sends the seed's ts with no If-None-Match"). A served file whose `<ts>` is not the snapshot's fetches the whole collection (`CrliteRuntimePollTest` "a served file whose ts is not the snapshot's sends no _since").
+  - §7.1: `If-None-Match: "<ts>"` is sent only while `updater.json`'s cursor and watermark are at or past `<ts>`. While they are behind it, the changeset since `<ts>` verifies, and the `UNCHANGED` repair of §6.5 is written from it, never from an unsigned 304 (`CrliteDeltaSyncTest` "a cursor older than the live generation sends its ts with no If-None-Match", `CrliteDeltaBaseTest` "with no cursor the served ts is sent with no If-None-Match", `StoreCrashTest` row 4). This replaces the rule that sent `_since` only while the cursor equalled the live `<ts>` and otherwise fetched the whole collection.
+  - §3 `FetchRequest`: `If-None-Match` is the quoted `<ts>` of the generation served, not the cursor. §6.5: the cursor is no longer the `_since` value, and the whole collection is the fetch with no `_since`. §7.1's private-mirror note now says the delta path carries over.
+  - Appendix A: Firefox reads its merge base from the same database as its `_since` (`RemoteSettingsClient.sys.mjs` lines 747 to 749), takes the dump's timestamp after a dump import (lines 756 to 769), and verifies local data that has no metadata from `_fetchChangeset(expected, expected)` (lines 787 to 790).
+  - `test-plan.md`: the #147 row and the #141 row state the new request.
+  - Appendix A: the production changeset endpoint answers `If-None-Match: "<ts>"` at the current `<ts>` with a 200 and `changes: []`, never a 304, and sends no `ETag`. §3's in-memory fallback notes (`revokt-android-work`, `JvmStorage`) now say the instance syncs from its seed's `<ts>` each start, not "fetches in full".
+- **#321:** §9.1 Harness raises `-rss_limit_mb` from 1024 to 2560, ClusterFuzz's libFuzzer default (OSS-Fuzz's
+  2.5 GB per-input limit), which Jazzer targets run under: the test JVM's own footprint (1.1 to 1.8 GB with the heap
+  capped at `-Xmx256m`) went over 1024, for several targets before any input ran, so 8 targets a night failed as
+  out-of-memory. `-Xmx256m` stays the bound on what one input can allocate on the heap. §9.1 Findings: a nightly
+  failure is a finding only when its saved input, replayed alone under the harness, fails again (one attempt; any
+  non-zero exit) and the empty input passes, a control against systematic failures; anything else fails the run
+  without filing an advisory.
+- **#322 (fuzz finding, 2026-11-24), x5u host names:** §7.1's x5u URL grammar and §4's `MozillaRemoteSettings.Builder`
+  host rule require each label to start and end with a letter or digit, and the last label to start with a letter,
+  where a label could start or end with `-` and the last label could start with a digit. `java.net.URI` reads such an
+  authority as registry-based, with no host, so the grammar accepted a host the JDK did not read. The new last-label
+  rule covers the old "not all digits nor 0x-hex" one.
+- **#330, `JvmStorage`'s writes, lock and open:**
+  - §3 `RevoktStorage`: a write whose fsync, directory fsync or rename throws throws; on Windows the directory fsync is
+    skipped. `JvmStorage`'s `lock()`, once it holds the lock, deletes every temp file under its root, then fsyncs
+    every directory under it, the root included, in place of the three named store directories. The parent of every
+    directory it creates is fsynced, the root's included.
+  - §3 `names()` excludes every entry whose path is not a key; `JvmStorage` lists regular files only and follows no
+    link below its root's real path: a link in a key's path makes it not a key, so `names()` skips it and `read()`,
+    `write()` and `delete()` of it throw.
+  - §3 `identity()` is the absolute normalised directory, computed with no I/O; `JvmStorage.directory(…)` does no I/O,
+    and `lock()` creates the directory.
+  - §3 keys are lowercase, `[a-z0-9._-]` segments, so no two keys are one file on a case-insensitive file system and
+    no key is `.lock` there.
+  - §3 `lock()`: `FileChannel.tryLock` on `.lock`, tried every 100 ms for 1 s; one channel per `.lock` file in a
+    process, keyed on its file key, so a failed second attempt through any path to the file, a hard link or a bind
+    mount included, cannot drop the holder's fcntl lock; the ownership check runs before `.lock` is opened; `.lock` is
+    lstatted first and must be a regular file (a link or a FIFO is `STORE_UNREADABLE`), then opened for reading and
+    writing with no link followed; `.lock` is never deleted; any other failure in `lock()` is `STORE_UNREADABLE`.
+  - §3 the ownership check compares the directory's uid with a probe file's, a probe that cannot be deleted being
+    `STORE_UNREADABLE`, and is skipped without a unix view;
+    the root's mode is checked before the probe is written; every directory under the root, in `lock()`'s walk, gets
+    the same uid and mode rule, checked before the sweep deletes anything in it.
+  - §3 Windows: the rename over an open `current` is retried for up to 1 s, then the write throws.
+  - §6.5 temp files: the key's last segment, `~` and 32 random hex digits, with no pid; `~` keeps them out of the key
+    space. No link below the store's real root is followed.
+  - test-plan.md (e): the `JvmStorage` row names `JvmStorageTest`, `JvmStorageLockTest` and `JvmStorageContractTest`.
+- **#330, the store at `start()` and `close()`:**
+  - §4 `WarningCode` gains `STORE_UNREADABLE`, `STORE_MIGRATED`, `STORE_NEWER_LAYOUT` and `STORE_LOCKED`, logged at
+    `WARN` until 0.3's `state`.
+  - §3 `identity()` is read by `start()`, never by `build()`: `JvmStorage`'s is the root's file key, or its real path
+    where the file system has none, read after creating the root, so a link, a bind mount or another spelling meets
+    one registry entry; a failure is `STORE_UNREADABLE`. `isEmpty()` joins the members: no entry in the root but
+    `.lock` and temp files. `JvmStorage.directory(…)` still does no I/O.
+  - §3 keys: no segment is `.lock`, and `store.version` is a key only as the whole key. In `JvmStorage` a directory
+    below the root that holds a `.lock` is another store's root: `names()` does not enter it and the open's sweep
+    deletes nothing in it, while the open's ownership check and fsync still visit it; in a key's path it is treated as
+    a link, so `read()`, `write()` and `delete()` through it throw.
+  - §5.1 `start()`: a second instance on one store throws `IllegalStateException` before any lock is taken; a malformed
+    or unreadable `store.version`, or none beside other entries, is `STORE_UNREADABLE`; a `start()` that throws after
+    the lock and before its loader runs releases it and deregisters the identity, and once the loader runs only
+    `close()` releases them. `close()` releases both after the loader's exit and before `engine.close()`; if stopping
+    the loader throws, the lock stays held and a later instance on that store in the process throws.
+  - §6.5 `store.version`: ASCII decimal `[1-9][0-9]{0,8}`, read after the open's temp sweep; empty means no entry but
+    `.lock` and temp files. A non-empty store with no `store.version` is no longer rebuilt: it is `STORE_UNREADABLE`,
+    in memory and untouched, as is one that does not parse or whose read throws. The rebuild deletes every other key
+    first and writes `store.version` last, so a failed or interrupted rebuild keeps the old version and runs again at
+    the next start; a delete or write of it that throws is `STORE_UNREADABLE`.
+  - test-plan.md (e): the store-step items (`StoreOpenTest`, `CrliteRuntimeStoreTest`, `RevoktStoreTest`); §9.1 adds
+    `store.version` to the store readers (`StoreVersionFuzzTest`).
+- **#333, `start()`'s load after the store switch:**
+  - §6.5 Load step 4: at `start()` `buildIndex` reads each placed filter's coverage alone (the first field after the
+    2-byte prefix in v3 and v4, under §6.3's rules for it), which gives the whole decode's index for every filter that
+    decodes; `prepare` is the one decode, and a filter whose coverage reads but whose rest does not decode fails the
+    `prepare`, so the chain falls down as for a failed load. The adopt scan decodes every filter whole before it writes
+    `updater.json`, and an install decodes every placed filter whole, failing a sync with `FILTER_UNREADABLE` and a
+    seed with `SEED_UNREADABLE` before the generation file is written.
+  - §6.4: the load columns are measured on ART, emulator lower bounds: `compat` 73 ms cold, 28 ms warm and 190 ms
+    interpreted, `default` 86, 51 and 332 ms, with the method stated.
+  - test-plan.md §9.1: the coverage-only read is a fuzz target, differential against the whole decode.
+- **#334, `close()` waits for the loader thread:** §5.1 `close()`: after cancelling the loader and awaiting an
+  in-flight install, `close()` waits for the loader thread to exit, so no loader thread outlives it. A pool that has
+  terminated signals before its worker thread leaves, so awaiting the pool alone let `close()` return while that thread
+  was still alive.
+- **#338, the start chain's follow-ups:**
+  - §4 S `SEED_PAST_REJECT_THRESHOLD`: the seed is the seed generation the instance serves once the start task's store
+    step ends, so a restart that loads a stored seed generation (as `live`, as `previous` or adopted) reports it as a
+    first start does, from that generation's signed `<ts>`, and a step that ends on a synced generation reports none.
+    §11's 0.2 row logs it when the loader installs or loads a seed generation after `start()` returned.
+  - §4 S sole-seed bullet: a start task whose store step leaves no generation after `start()` returned (a `live` that
+    passed Load's steps 1 and 2 at `start()` fails step 3 or 4 beside a seed that does not install, or a store read
+    throws and stays unresolved) logs one `ERROR` naming `SEED_UNREADABLE` and `NO_DATA`, except while `close()`
+    interrupts the loader; with `state` it is `SEED_UNREADABLE` on `RevoktState.warnings` beside the dataset's
+    `generationId == null` and `pending == false`.
+  - §5.1 "The sync schedule": a sync whose re-read leaves the start task's store read unresolved waits §7.1's computed
+    failure backoff over the consecutive re-reads, 15 min doubled up to 6 h, reset once the read resolves, instead of a
+    flat 15 min.
+- **#340, the public storage:**
+  - §3 `RevoktStorage` is public, sealed, built by `inMemory()` and `JvmStorage.directory(…)`; its members are those
+    of the `@RevoktInternalApi` `StorageBackend` it wraps, with the `@RevoktInternalApi` `of(backend)` and
+    `isInMemory` for revokt's own modules. `OwnershipCheck` and `NewerLayout` are public, in jvmMain beside
+    `JvmStorage`.
+  - §3 `identity()`: `inMemory()`'s is the instance, so one in-memory value given to two instances throws at the
+    second `start()`, as one directory does.
+  - §3 the builder default is a fresh `inMemory()` at each `build()`; the `storage` property is null until set.
+  - §4 `storage` is a `RevoktStorage?` (Java: `storage(RevoktStorage)`), `JvmStorage.directory(path)` on the JVM.
+  - §4 V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE` fires for the default and an explicit `inMemory()` alike, under every
+    enforcement, and never for a directory store.
+  - test-plan.md (e): a `[0.3]` item for the public storage, and the sweep after a nested root in the `JvmStorage`
+    item; the Android instrumented suite asserts the default file system's `unix` view.
+- **#354, the 0.3 trust manager, sync and state surface:**
+  - §11's 0.3 row names the trust-manager surface §4 already specifies: `RevoktTrustManager` (flow steps 0 to 4),
+    `RevoktCertificateException`, `sslContext()`, the enforcement and policy setters, `resetState()`, listeners and
+    `refreshAnchors()`.
+  - §11 and test-plan.md's content-signature bullet drop the [0.3] "restart with the clock behind" item, which no
+    fixture carries since `clockBehind` was removed.
+  - §4 `start()`: from 0.3 it returns `Unit`, and its diagnostics are only on `state` (`RevoktState.diagnostics` and
+    `warnings`).
+  - §4 `sync()`: a call that arrives while a sync is queued or running, the start task's first sync included, gets that
+    sync's `SyncResult` and queues no sync of its own.
+  - §4 `Revokt.evaluate`: `Evaluator.evaluate` advances no `RevoktStatus` counter and emits no event; `Revokt.evaluate`
+    counts, emits and runs the shadow as a handshake does.
+  - §4 `RevoktListener.onStateChanged` is delivered as the `StateFlow` is: conflated and distinct.
+  - §4 `RevoktStatus.unsignedData` is removed: no source produces unsigned data.
+  - §4 S sole-seed bullet: the `SEED_UNREADABLE` triple on `state` names `RevoktStateTest`.
+  - test-plan.md: a "0.3 API rows" bullet with the rows of `RevoktSyncTest`, `RevoktStateTest`,
+    `RevoktTrustManagerTest`, `RevoktStatusTest`, `RevoktListenerTest`, `ShadowPolicyTest` and `RevoktSettersTest`.
+- **#355, the 0.3 trust-manager, readiness and listener notes promoted:**
+  - §5.1 "Readiness" (from `docs/design/readiness-and-store-modes.md`): the internal `dataReady` future completes
+    normally once the generation snapshot that leaves no required dataset `pending` is published, at `dataDeadline` if
+    still pending, and on `close()`, never exceptionally; a waiting overload's own bound ends its wait, so work in
+    flight on the loader never lengthens it.
+  - §5.1 "Listeners" (from `docs/design/listeners.md`): the ring, the side queue and the per-listener drain. Both
+    hold, count and evict only the entries some cursor has not passed. The overflow is stated: an `Accepted` event into a ring holding only `Rejected`-priority events is itself dropped, the
+    side queue takes the ring's oldest `Rejected`-priority event, and a full side queue drops its own oldest.
+  - The new companion `trust-managers.md` holds §5.1's "Trust managers per delegate" and "Caches" (from
+    `docs/design/trust-managers.md`), which §5.1 points to. Dropped on the way: the fetcher snapshot's per-sync retry
+    on the loader, which no longer exists, and `meta.json`, which the store no longer has; the factory lock's
+    lock-held reads are the pointer, its `live` generation file and the seed header.
+  - Read-only instances and the storage retry stay deferred in `docs/design/readiness-and-store-modes.md`; §5.1's
+    "Moved to design notes" sentence keeps only "HTTP/2 coalescing" and that deferral. The rationale the notes carried
+    moves to `docs/design/core-rationale.md` §5.1.
+  - test-plan.md's 0.3 API rows: the ring, side queue and drain rows join `RevoktListenerTest`, and `ReadinessTest`,
+    `TrustManagerRegistryTest` (the cap, `WeakReference` eviction, the `sslContext` memo) and `CacheTest` (the cache
+    keys, TTLs and LRU bounds) are new.
+  - CONTRIBUTING §1, the PR template, pr-lint and the builder brief list `trust-managers.md` among the companions.
+- **#356:** the public `sync()`, `syncAsync()` and `syncBlocking()` in revokt-jsse.
+  - §4: `SyncResult`, `SyncOutcome`, `SyncFailure`, `RevoktWarning` and `WarningCode` are public, `sync()` their
+    first consumer; their builders stay internal.
+  - §4 `sync`: a sync that throws before it ends is `FAILED` with `INTERNAL_ERROR` and the throwable as its cause; a
+    throw after it ended keeps its result, and the next sync is in 15 min. A call whose sync never ran (its clock read
+    threw, or the start task's store step threw a fatal error) completes with that throwable, a clock's
+    `InterruptedException` wrapped in `IllegalStateException`. A completion the I/O executor throws on, or would run
+    inline on the loader, runs on the common pool. `syncBlocking()` on the loader thread throws
+    `IllegalStateException` instead of waiting for itself, and an interrupt throws `InterruptedException` and leaves
+    the sync running. `close()` fails a pending call of every form with `IllegalStateException("closed")`, the suspend
+    `sync()` included.
+  - §5.1 "The sync schedule": a sync while the start task's store read stays unresolved ends `FAILED` with
+    `STORE_FAILED`. An explicit `sync()` during the re-read's backoff re-reads at once, and the next wait doubles
+    from it.
+- **#357:** `revokt.state` and `RevoktState` in revokt-jsse; `start()` returns `Unit`.
+  - §4 `state`: `CREATED` until `start()`; published by `start()` once its lock is released, by the loader once the
+    start task's store step has installed or served what it could and at each sync's end, before the `sync()` calls
+    that joined it complete, and by `close()` once it is done. A start task that ends within `awaitData` has published
+    its final state when `start()` returns. A publish reads no clock of its own.
+  - §4 `RevoktState`: `signedSourceFailingSinceMillis` is the time of the last verified data the source is failing
+    since (`lastVerifiedAtMillis`, else `seedInstalledAtMillis`), null while it is not failing (B37);
+    `nextSyncAtMillis` is the scheduled sync's wall-clock time; `dataStates` has an entry for every configured or
+    required dataset. `warnings` and `diagnostics` are empty outside `STARTED`; the sticky warnings are one per code
+    and dataset, the store's with no dataset, and the last sync's `CAP_NEAR_LIMIT` follows them until a sync that
+    raises none. `SEED_PAST_REJECT_THRESHOLD` is decided once, at the clock of the step that takes the served seed
+    generation's `<ts>`.
+  - §4: `RevoktLifecycle` is public.
+- **#358:** `RevoktTrustManager` over the default delegate, flow steps 1 to 4, and `RevoktCertificateException`.
+  - §3 module table: `RevoktCertificateException` is in revokt-engine's jvmMain, beside the `Rule → BasicReason` map.
+  - §4 `trustManager`: created in `STARTED`, it takes the snapshot `start()` built over the same delegate when there is
+    one, so it and `Evaluator.evaluate` walk against one snapshot.
+  - §5.1 flow step 2: the 2-arg overload, a socket that is not an `SSLSocket` and a peer-host read that throws give no
+    host.
+  - §5.1 overload table: on the JVM the 3-arg host overload's flow step 1 is the delegate's 2-arg call, and host' is its
+    `host` argument.
+  - §5.1 lifecycle: `unevaluated` reads the lifecycle first (`CREATED` counts `NOT_STARTED`, `CLOSED` counts `CLOSED`
+    under any enforcement); a handshake whose flow step 1 threw counts nothing.
+  - §5.3: presented certificates are read leaf first, then step 3's `MAX_PRESENTED` and `MAX_PRESENTED_BYTES` checks
+    over the `getEncoded()` sizes, then the issuers. A presented certificate whose `getEncoded()` throws an `Exception`
+    is read as an empty encoding; any other non-fatal throw reading one drops that issuer, and on the leaf is the catch
+    boundary's `ENGINE_ERROR`.
+  - §5.5: a candidate whose read or parse throws is dropped like an unparseable one, as webpki skips a failing
+    candidate and NSS ignores an unusable intermediate.
+- **#360:** §4 `addListener`: a listener already registered (the same instance, `===`) makes a second `addListener` a
+  no-op, so nothing is delivered or counted twice, and one `removeListener` removes it. `test-plan.md`'s
+  `RevoktListenerTest` row gains the case.
+- **#360, the listener drain** (the review of PR #408):
+  - §5.1 flow step 3b: all of it (the chain hash, the leaf serial, the clock read, the enqueue) runs under one catch, so
+    a non-fatal throw counts `listenerFailures` and never reaches step 4.
+  - §5.1 "Listeners": the drain advances its cursor when it copies the slice, which releases the slice's room, so a
+    drop counts only an event no drain had copied; the re-check also covers a state published meanwhile; after a
+    fatal error from a listener call the next drain delivers the rest of that slice first, from the event whose call
+    threw (at least once after a fatal error); the executor must hand the task off without blocking.
+  - `test-plan.md`'s `RevoktListenerTest` row gains these cases.
+- **#362:** the enforcement and policy setters.
+  - §4 `policy`: under `pkixFallback(false)` the setter also runs `build()`'s R check (`NO_ISSUER` allowing with the
+    PKIX fallback disabled) and throws `IllegalStateException`, under every enforcement, leaving the policy and
+    `policyEpoch` unchanged, so a runtime change cannot reach the state §10 item 1 rules out; `enforcement = OFF` stays
+    the escape hatch.
+  - §4 `enum class DiagnosticCode`: `NO_DATA_AT_FLIP` joins it, its producer (the setters' `validate(ENFORCE)` in
+    `STARTED`) now built.
+  - §4 `enforcement`: the enforcement and the (policy, policyEpoch) pair are one `@Volatile` holder, read once per
+    handshake; either setter from `start()`'s own thread throws `IllegalStateException`; `start()` re-reads the holder
+    before its flip and throws when a concurrent setter call changed whether the seed loads synchronously.
+  - §4 `revokt.state`: `SEED_PAST_REJECT_THRESHOLD` keeps its once-measured seed age but is evaluated under the
+    published policy, so a policy setter call raises or clears it.
+- **#363:** `sync()` with no fetching source re-checks the seed.
+  - §4 `sync`: the seed is loaded under the seed-load rule. A newer seed installs, `INSTALLED`; a stored generation
+    the adopt scan adopts is served, `INSTALLED` with its id; a served generation re-pointed to is `UNCHANGED`;
+    otherwise `UNCHANGED`, writing only the attempt to `updater.json`. The watermark is never lowered while a
+    generation is live. A seed that opens no archive or does not load, one for another channel included, is `FAILED` with the new `SyncFailure.SEED_UNREADABLE`: no
+    generation is installed, `updater.json` and the pointer are untouched, and the live generation is kept, logged
+    and never a `RevoktState` warning.
+  - §4 `SyncFailure`: `SEED_UNREADABLE` (`FAILED`) is appended.
+  - §6.5 seed-load rule: at the re-check every `updater.json` the load writes records the attempt, a skipped seed
+    writes only that, and its install prunes as a sync install does. An adoption is served before the pointer is
+    flipped to it, and a serve that fails leaves the store untouched. Beside a pointer that cannot be trusted, a
+    served generation not older than the seed is re-pointed to, with no `prepare`, `UNCHANGED`.
+- **#364, `OkHttpFetcher`:** §4 `http`: a fetch over a base client whose `hostnameVerifier` is not OkHttp's default
+  throws `IOException` as well as failing `build()`, so a wrapped fetcher fails closed; a network interceptor matches
+  the host against the leaf certificate with OkHttp's default verifier before each request is written; on OkHttp 5 the
+  other per-call `Interceptor.Chain.with*` overrides of an application interceptor are consumer-owned. The OkHttp
+  fetcher inherits the base client's `proxyAuthenticator` beside its proxy, fetches https only, and returns a 401 or 407
+  from the server with its status and headers and no body, stopped by a last network interceptor before OkHttp's
+  authenticators see it; a proxy's 407 to the `CONNECT` that the base client's `proxyAuthenticator` does not answer is
+  returned the same way. Any `Accept-Encoding` in the request is dropped, so OkHttp asks for gzip and inflates; the body
+  is read under `maxBodyBytes` after inflating, a body still marked gzip is inflated under it too, and any other
+  `Content-Encoding` throws. `timeoutMillis` is the call timeout, and an interrupt seen before the call or between body
+  reads throws `InterruptedIOException`.
+- **#365, the fetcher self-lockout R:** test-plan.md data-path (g) names its [0.3] tests: the feed host's own chain
+  revoked in the stored generation (`FeedHostRevokedSyncTest` for the install, `FeedHostRevokedTest` for the JDK
+  fetcher's handshake beside a revokt trust manager that rejects the host), and an OkHttp base client whose trust
+  manager is revokt's (`OkHttpFetcherBuildTest`, with `RevoktBuilderTest` for a message that names the rule and never
+  a URL).
+- **#366, the readiness counters:** §4 `RevoktStatus`: `readinessWaits` counts a flow step 0 wait only when it
+  blocked (the data not ready and `dataDeadline` ahead), and an interrupted wait counts as a wait, not a timeout;
+  `pendingAllows` counts per dataset whose data state is pending, whatever the verdict.
+- **#367, `start()` and `close()` under the factory lock (§4, §5.1):**
+  - A second `start()` waiting on `STARTING` waits uninterruptibly and keeps its interrupt; when the first threw, it
+    throws a new `IllegalStateException` whose cause is the first's throwable (`RevoktLifecycleTest` "fixture h a second
+    start during the sole-seed decode ends as the first did, with one prepare call").
+  - Outcome (iii): the retry keeps serving the activated generation, its start task skips the chain, and the seed is not
+    verified a second time (`RevoktLifecycleTest` "fixture h a gap trust manager whose snapshot fails throws after
+    activate, and the retry decodes nothing"); test-plan.md's (h) row reads the same.
+  - The loader thread is `revokt-loader-<build sequence>`: no storage identity reaches a thread name
+    (`RevoktLifecycleTest` "the start task runs on one daemon loader thread named by the build sequence").
+  - `close()` from a thread holding the factory lock throws `IllegalStateException`, as `start()` does
+    (`TrustManagerRegistryTest` "start and close from a thread holding the factory lock throw").
+  - The handshake drain counts in two slots: the drain makes the other slot current after the flip and waits only for
+    the old one, so handshakes that begin after the flip never hold `close()` (`RevoktLifecycleTest` "close finishes
+    while handshakes that began after the flip are still in flight"); the count is still taken before the lifecycle read
+    (`RevoktLifecycleTest` "a handshake parked before its lifecycle read is in flight, so a racing close waits for it").
+  - `close()` on a thread with a handshake in flight (a listener on a direct executor, the logger, an injected engine
+    or verifier called from a handshake) throws `IllegalStateException` instead of draining itself
+    (`RevoktLifecycleTest` "close from a thread with a handshake in flight throws instead of waiting for itself").
+- **#368, per-delegate trust managers and `Revokt.evaluate(…, delegate)`:** §4 `Revokt.evaluate` states what it does
+  in `CREATED`, after `close()` and under `OFF`, where a handshake has no verdict: flow step 1 runs (a reject there
+  still propagates unchanged), then `unevaluated[reason]` is counted as for a handshake and `IllegalStateException`
+  is thrown (lead decision, for the maintainer to confirm; `RevoktEvaluateTest`).
+  - §4 `Revokt.evaluate`: resolving the delegate's instance, and its throws, precede step 1; a caller that evaluates
+    repeatedly with a delegate holds `trustManager(delegate)` while it does (the registry holds instances weakly).
+  - trust-managers.md: the default delegate's memoised instance is returned without the lock and drains neither
+    queue; the `sslContext` memo's queue is drained on every factory call that takes the lock.
+- **#369, the path and verdict caches:**
+  - trust-managers.md "Caches" and the §5.1 limits row: a path-cache entry is `decide`'s result and holds no presented
+    certificate's bytes or parse: the path, the detail, the leaf-issuer keys, the leaf's `serial` and `scts`, `decide`'s
+    findings verbatim, and which presented certificates `decide` read. The reported path as (source, index) pairs and
+    the leaf's DER are dropped, since nothing reads them. A hit's verdict and counters equal the miss's but for the
+    detail's `cacheHit` and `anchorSnapshotId` and the timing, and its exemption reads, from the live chain, the
+    certificates the miss's `decide` read. Nothing is cached, as a path or a verdict, for a decision that fails the
+    leaf-issuer key check or that a `Finding.VerifierError` left short of `FOUND`.
+  - §4 `caches { }` and trust-managers.md: each size is at least 1, with no value that turns a cache off; `build()`
+    throws `IllegalArgumentException` below 1; Java's form is `pathCacheEntries(int)` and `verdictCacheEntries(int)`.
+  - trust-managers.md: a verdict-cache hit writes no `DEBUG` line.
+- **#370, `refreshAnchors()` and `TrustManagerStatus`:**
+  - trust-managers.md "Caches": the walker-reason trigger fires on every flow step 3 result, path-cache and
+    verdict-cache hits and `Revokt.evaluate` included, never on `Evaluator.evaluate`.
+  - trust-managers.md "Caches": `refreshAnchors()` starts a rebuild when none is in flight or deferred and the
+    interval has passed; otherwise calls share one deferred rebuild, started at the later of the in-flight rebuild's
+    end and the interval's end, and the walker-reason trigger drops its request. A rebuild over an unchanged anchor set
+    (`sha256`) keeps the snapshot and its id. A failed rebuild completes the future exceptionally;
+    `refreshAnchors()` throws `IllegalStateException` in `CREATED` and `CLOSED`; `close()` fails a pending or
+    deferred future with `IllegalStateException("closed")`.
+  - test-plan.md fixture (h): `anchorSnapshotId` advances after `refreshAnchors()` when the anchor set changed.
+- **#371, `resetState()`:**
+  - §4 `resetState`: the start task re-runs as with no generation loaded (so the seed-load rule does not keep the
+    generation the engine still serves), and a delete that throws, or a re-run left unresolved, keeps the live
+    generation and fails the call.
+  - test-plan.md's (h) rows gain `ResetStateTest` (with `CrliteRuntimeResetTest` for the data side): the three forms
+    throw in `CREATED` and `CLOSED`; a reset re-serves the seed at `generationEpoch` + 1 with every key but
+    `store.version` deleted and the watermark at the seed's `<ts>`; the old generation stays live during it and no
+    handshake is `NO_DATA`; with no local source the empty snapshot is published before `engine.clear()`; a delete
+    that throws re-runs nothing, keeps the live generation and still queues the first sync, due; the pointer is deleted
+    before any generation file; a re-run whose seed write throws, one `close()` interrupts and a fatal one swap
+    nothing and fail the call; a reset over a synced generation swaps it for the seed; the first sync runs unasked and a
+    `sync()` joins it; the futures complete on the io executor, a second call joins, and `close()` fails a pending
+    call.
+- **#373, the 0.3 Android, OkHttp and Ktor notes promoted, and one due-time gate for the automatic syncs:**
+  - The new companion `android.md` holds §5.2 (from `docs/design/android.md`): the platform trust, decision step 4's
+    verified chain, the CT gap, the named residual, `RevoktTrustManager` on Android, the lifecycle observer and the
+    consumer R8 rules. Over a plain delegate, the 3-arg overload returns the list OkHttp 4.12's
+    `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors)).clean(chain, host)` returns over the delegate's
+    accepted issuers, a failure thrown as `CertificateException`, never the presented list unless that is the path.
+    `isSameTrustConfiguration` on Android answers through `X509TrustManagerExtensions`, and `true` over a plain
+    delegate. The 5-arg `checkServerTrusted` is recorded per image and not called before M3. Pure path-building and
+    detection logic may run on Robolectric, and every assertion over platform trust runs on the emulator (also
+    CONTRIBUTING §6).
+  - §3 `PlatformTrust` gains `cleanedChain` (the 3-arg return where `verifiedChain` is null) and
+    `isSameTrustConfiguration`; `verifiedChain` returns null for an Android plain delegate. §5.1's 3-arg row points to
+    `android.md` for that case.
+  - The new companion `ktor.md` holds §5.4 (from `docs/design/okhttp-and-ktor.md`): one extension per engine config,
+    `HttpClientConfig<XConfig>.revokt(revokt, delegate = null)` for the OkHttp, Java, CIO and Android engines, and no
+    Ktor plugin; the overload each engine calls and whether it waits; the OkHttp engine's HTTP/2 coalescing; the Ktor
+    fetcher under the self-lockout R; CIO refused on Android at wiring, where the CIO adapter throws
+    `IllegalStateException`.
+  - §4: the new R `CIO_ON_ANDROID`, for `revokt-ktor-core`'s fetcher over a CIO engine on Android, and the Android
+    runtime probe: `android.os.Build` resolves with `Build.VERSION.SDK_INT > 0`.
+  - §5.1 "HTTP/2 coalescing" (from `docs/design/okhttp-and-ktor.md`): a coalesced host inherits the verdict of the host
+    the connection was made for. The "Moved to design notes" sentence becomes "Deferred", for read-only instances and
+    the storage retry only.
+  - §5.1 "The due-time gate": the in-process schedule, the start task's first sync, the WorkManager worker and the
+    lifecycle observer skip a sync within `POLL_INTERVAL` − 1 h (the worker's flex) of the earliest dataset's last
+    successful sync, with no fetch, no write and no `SyncResult`; after the start task's or a scheduled sync's skip,
+    the next is at that success + `POLL_INTERVAL` + the jitter. A trigger is due while the start task's store read is
+    unresolved and while the store step served no `live` generation. An explicit `sync()` is never gated, lifts the
+    gate for a queued automatic sync it joins, and queues its own sync after the start task skipped. The worker and the
+    observer call the internal `Revokt.syncIfDue()`. §6.5's `updater.json` gains the dataset-level
+    `datasetLastSuccessAtMillis`, written by every `INSTALLED`, `UNCHANGED` or `ROLLBACK_REFUSED` sync, the seed re-check's included, whose §6.5 rule (a) write is now "only the attempt and the success". §3's worker row
+    says the worker, observer, start task and schedule share the gate (it said "overlap with the worker is harmless").
+  - test-plan.md: `SyncGateTest` joins the 0.3 API rows, and a new group, "0.3 Android, OkHttp and Ktor rows", names a
+    test class for each row of the 0.3 Android, OkHttp and Ktor work, `PlainDelegateChainTest` among them. The row "a
+    restart under a persisted backoff after a newer seed installed" now has the precondition "with no successful sync
+    within `POLL_INTERVAL` − 1 h".
+  - CONTRIBUTING §1, the PR template, pr-lint and the builder brief list `android.md` and `ktor.md` among the
+    companions. The rationale moves to `docs/design/core-rationale.md` §5.1, §5.2 and §5.4, and the two design notes
+    are deleted.
+- **#374, the OkHttp binding wired:** trust-managers.md: a client wired by `.revokt(...)` holds its `SSLContext`, not
+  only its socket factory, so the weakly held `sslContext` memo returns that context, and its TLS session cache, while
+  the client lives. test-plan.md `RevoktOkHttpTest` adds two rows: a `CertificatePinner` pin matching only an extra
+  presented certificate fails the call while one on the path cleaned over the client's trust manager passes, and the
+  client keeps its `SSLContext` across a collection.
+  trust-managers.md also states, in a paragraph of its own, that `OkHttpFetcher`'s self-lockout R refuses a base client whose socket factory is a
+  `.revokt(...)` client's, whatever trust manager it is paired with, and that a fetch over a base client either R check
+  refuses throws `IOException` before any request, for a fetcher that reached `build()` wrapped in another.
+  The `RevoktOkHttpTest` row now names its rejected leaf (`NO_ISSUER(PLATFORM_ONLY)` under `STRICT`, `REVOKED` being
+  `HandshakeEvaluationTest`'s) and the test PKI, and adds that `revoktTrustManager()` is null for a client whose
+  socket factory is not the wired one, a consumer wrapper around it included.
+- **#375, `revokt-ktor-core` and `KtorHttpFetcher`:**
+  - ktor.md "The fetcher": `KtorHttpFetcher(client)` sends through a client of its own over the consumer's engine
+    (`followRedirects = false`, `expectSuccess = false`), so no consumer plugin sees a revokt request; https only; a 3xx
+    unfollowed and a 401 or 407 unanswered, with status and headers and no body; gzip asked for and inflated under
+    `maxBodyBytes`, as `JdkHttpFetcher` does; `timeoutMillis` bounds the whole fetch; an interrupt throws
+    `InterruptedIOException` with the flag left set. The self-lockout R is detected by a mark each adapter's
+    `engine { }` block sets on the engine configuration (kept when a later block replaces the TLS), by a CIO engine's
+    `https.trustManager`, and by an OkHttp engine's `preconfigured` client wired with `.revokt(...)`; that client's
+    replaced `hostnameVerifier` fails `build()` as `OkHttpFetcher`'s base client does; a fetch over a client an R check
+    refuses throws `IOException` before any request. The body is read on the fetch's thread under Ktor's
+    `useEngineDispatcher` too. The jar ships R8 consumer rules for the names the checks read. What the engines'
+    `config { }`, `requestConfig` and `sslManager` lambdas set, and the JVM defaults `HttpURLConnection` reads, are
+    consumer-owned residuals; the consumer keeps the client open for the `Revokt`'s lifetime.
+  - ktor.md "CIO on Android": the fetcher's half also runs on the JVM with the probe stubbed (`KtorHttpFetcherBuildTest`)
+    and the probe over stand-in classes (`AndroidRuntimeTest`).
+  - §4 `enum class DiagnosticCode`: `CIO_ON_ANDROID` joins it, its producer built (B43).
+  - test-plan.md `KtorHttpFetcherTest` runs over CIO, with `KtorHttpFetcherMockTest` (MockEngine) and
+    `KtorHttpFetcherBuildTest` and `EngineDispatcherTest` beside it; the row "a fetcher over a client wired by each adapter → `build()` throws"
+    moves to the adapter test classes.
+- **#376, `revokt-ktor-okhttp` and `revokt-ktor-java`:**
+  - ktor.md "The adapters": each adapter resolves its trust manager before it adds its `engine { }` block, so a refused
+    delegate throws with the config unchanged; the OkHttp, Java and Android adapters take `revokt.sslContext(delegate)`
+    and the block holds the context until the engine's client does (CIO, which has no `SSLContext`, takes
+    `trustManager(delegate)`). A wired client never shares a pooled connection with a plain one. Maven apps that also
+    depend on `revokt-okhttp` exclude its `okhttp` or declare OkHttp 5, or get both OkHttp jars.
+    The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt` in the engine's `config { }`, so
+    `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, its OkHttp excluded for the engine's) and
+    pins clean over revokt's trust manager (B63); §3's module row gains `revokt-okhttp` for that adapter at the next cut,
+    the core being frozen until then. Its published POM and module metadata carry the engine's OkHttp only
+    (`verifyPublishedOkHttp`), and its tests run on the OkHttp the engine brings (`OkHttpVersionTest`).
+  - test-plan.md `RevoktKtor*Test`: a flow-step-0 wait lasts until the start task ends (no adapter test installs data,
+    as in `ReadinessTest`); the wired client stays refused once a later block replaced the TLS, and a wrapped fetch over
+    it throws before any request; a refused delegate leaves the config unchanged; the client holds its `SSLContext`;
+    `NO_ISSUER(PLATFORM_ONLY)` under `STRICT` stands for the revoked leaf, and the null-delegate row sets the JVM's
+    default trust store to the test CA.
+- **#377, `revokt-ktor-cio` and `revokt-ktor-android`:**
+  - ktor.md "The adapters": the Android adapter gives every connection of a client the same socket factory and leaves
+    the hostname verifier as it is, so `HttpURLConnection`'s pool reuses the client's connections and never a plain
+    client's, and keeps the hostname check; a `requestConfig` that sets the socket factory or hostname verifier
+    replaces revokt's TLS whatever the block order (the mark stays).
+  - ktor.md "CIO on Android": the CIO adapter's `IllegalStateException` names `CIO_ON_ANDROID` and comes before any
+    trust manager is resolved; the adapter reads the fetcher's Android probe.
+  - test-plan.md: `KtorCioRefusalTest` runs in revokt-android's unit tests, the Robolectric tier, with Ktor's OkHttp
+    engine as the accepted engine (B64); its JVM half is `RevoktKtorCioTest`'s, which also runs the adapter with the
+    probe answering Android; both adapter classes run a certificate for another host, and `RevoktKtorAndroidTest` the
+    shared socket factory and the plain/wired pool control.
+- **#379, #431: `AndroidPlatformTrust`, the public `PlatformTrust`, decision step 4 and the 3-arg return:**
+  - test-plan.md "0.3 Android, OkHttp and Ktor rows": `PlainDelegateChainTest` gains the append-the-pin row (#431,
+    through OkHttp's `AndroidCertificateChainCleaner` and `CertificatePinner` over `RevoktTrustManager`) and the
+    extended-delegate rows (the 3-arg call returns the delegate's verified list asked at host'; decision step 4 on the
+    engine overload is `PLATFORM`); `StepFourTest` [JVM] is new: decision step 4's path, its null-host retry, a null
+    with no retry, and the path-cache key carrying host' exactly when step 4 can run.
+  - `android.md` "Verified chain": the extension call's authType is `UNKNOWN` (B58); a list that is empty, holds a
+    null or does not start with the presented leaf's bytes is a failed decision step 4, the null-host retry then step 5,
+    and otherwise it is read as a verified path is (B60). The plain delegate's anchors are the anchor snapshot's (B57).
+  - §4: `DiagnosticCode` lists `STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`, `PLATFORM_TRUST_MISMATCH` and
+    `STORAGE_UNSET`; V `STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION` fires on `outcome(NO_ISSUER) == REJECT` (B59).
+  - `android.md` "Over a plain delegate": the cleaner is OkHttp's as of OkHttp 5, with its basic-constraints check
+    (B45 as amended); `PlainDelegateChainTest` differs against OkHttp 5.5.1, and against 4.12 where every signer is a CA.
+  - `android.md`: `AndroidPlatformTrust.isSameTrustConfiguration` answers `false` over a plain delegate, failing closed
+    (B62), where B45's N2 said `true`.
+- **#380, `AndroidStorage`, `AndroidHttpFetcher` and the logger:**
+  - android.md "Storage": `deviceProtected` is `noBackup` over the device-protected storage context, `STRICT` and
+    `REBUILD` (DECISIONS B68); neither factory touches the disk, the directory being looked up in `start()`'s store step,
+    and a lookup that throws there is `STORE_UNREADABLE` (B69); a `name` that is not one non-empty path segment throws
+    `IllegalArgumentException` (B72).
+  - android.md "The fetcher": `AndroidHttpFetcher` shares `JdkHttpFetcher`'s guards and sets, per connection, a port of
+    OkHttp 5.5.1's `OkHostnameVerifier` (B65); its self-lockout check waits for #432 (B67).
+  - android.md "Challenges": Android's `HttpsURLConnection` answers a 401 Basic challenge from `Authenticator.getDefault()`
+    as it does a 407 (B66). §10 residual 12 picks this up at the next cut; the core is at its word budget.
+  - android.md "A 407 has no status", test-plan.md data-path (g) and `AndroidFetcherDeviceTest`: on `AndroidHttpFetcher`
+    a 407 is `FAILED` with no `httpStatus` with no proxy configured, since the platform throws, and never a success
+    through one (B70).
+  - android.md "The logger": `RevoktAndroid.logger()` is the default on an Android runtime where `revokt-android`
+    resolves, and logs where `Log.isLoggable("revokt", priority)`, a cause as its `toString()` where
+    `Log.getStackTraceString` returns nothing (B71).
+  - android.md "Consumer R8 rules": the rules also keep the constructors the default `http` is created through.
+  - test-plan.md: `AndroidStorageTest` and `AndroidHttpDefaultTest` widened, `AndroidHttpFetcherTest`, `HostVerifierTest`,
+    `DefaultLoggerJvmTest` and `RevoktAndroidLoggerTest` added, `AndroidWiringStrictModeTest` with and without
+    `revokt-okhttp`, `AndroidFetcherDeviceTest` with a proxied leg, no CN fallback and resumption, `MinifiedConsumerTest` keeps the default `http`'s constructors.
+- **#381, the acceptance memo:**
+  - test-plan.md `AcceptanceMemoTest`: the memo's key (chain hash, host'), its per-trust-manager scope, its TTL and
+    its bound are rows; the `authType` row holds for the delegate's Socket, SSLEngine and 2-arg calls, since the
+    extension call passes `UNKNOWN`.
+  - android.md "`RevoktTrustManager` on Android": with no host' the 3-arg overload takes no null-host retry, and when
+    the retry throws too or returns null the host' call's throw propagates, the retry's suppressed on it; both are
+    `AcceptanceMemoTest` rows.
+  - android.md narrows §5.1's memo write ("a Socket or SSLEngine overload whose flow step 1 returned"): over a
+    delegate that is not an `X509ExtendedTrustManager` that flow step 1 is the hostless 2-arg call and writes no entry,
+    and the SSLEngine overload keys its entry by the handshake session's peer host, else the engine's.
+- **#382:** `android.md` "The lifecycle observer" states what the text left open (DECISIONS B83–B86): the observer's
+  work runs on one daemon `revokt-observer` thread per process and `onStart` returns at once; a `CLOSED` instance, like
+  a provider or `start()` that throws, is logged through `RevoktAndroid.logger()` and that foreground skipped, the
+  observer staying registered, an instance's failure at `WARN` once and then at `DEBUG` while it keeps failing; `observeLifecycle` returns `Unit`, registers at once on the main thread and posts to
+  the main looper otherwise, one observer per call; and the observer's `start()` racing the app's during the sole-seed
+  decode ends as the app's did. test-plan.md's `RevoktLifecycleObserverTest` row gains those rows and names
+  `RevoktLifecycleAbsentTest` for the run without AndroidX Lifecycle.
+- **#383:** `android.md` gains "The WorkManager worker", stating what §3's `revokt-android-work` row left open
+  (DECISIONS B88): the worker logs through `RevoktAndroid.logger()`, a missing provider and a `CLOSED` instance at
+  `ERROR`; the name's input data key `dev.revokt.sync.name` and the backoff's 30 s start; one lifecycle observer per
+  name, replaced by a second `install` and removed by `uninstall` on the main thread; and the return from the wait on
+  the sync on `onStopped` or an interrupt. test-plan.md's `RevoktSyncWorkerTest` row gains those rows, and the observer's removal moves to it
+  from `RevoktLifecycleObserverTest`, which keeps the posted removal's order.
+- **#385, the instrumented trust-manager and StrictMode suite:**
+  - test-plan.md `AndroidTrustManagerDeviceTest`: the CT-gap path's two outcomes (`PLATFORM` without a
+    `<domain-config>`, `RECONSTRUCTED` with one), the memo leg's event count per connection, and how the device provides
+    each configuration: a build-minted CA in the base config, another as one host's own `<trust-anchors>`, the
+    platform's `RootTrustManager` over a key store for "without a `<domain-config>`", and the CT gap as a delegate over
+    the real `RootTrustManager`, since no test chain carries SCTs a CT log signed. The 5-arg probe is recorded in the
+    nightly's step summary (D12: probe and record only).
+  - test-plan.md `AndroidWiringStrictModeTest` and (h): a listener penalty rather than `penaltyDeath()`; the cold
+    process is a service in a process of its own; the leg without `revokt-okhttp` passes `AndroidHttpFetcher()`
+    explicitly, one test APK having one class path; the trust-store change runs as root on the userdebug image only,
+    skipped elsewhere by an assumption, after its effect on the network security config's caches is seen.
+  - test-plan.md `AndroidFuturesApi28Test` runs on every image; `AndroidFetcherDeviceTest` names its resumption setup
+    and its control row.
+  - android.md "407s" (one bullet in place of "A 407 has no status with no proxy configured"), with the AOSP okhttp
+    sources: an empty 407 is `FAILED` with no status wherever it comes from (a `NullPointerException` in
+    `HttpEngine.followUpRequest` once the fetcher's `Connection: close` released the connection), a 407 with a body on a
+    direct route a `ProtocolException`; after a 407 to the `CONNECT`, `HttpsURLConnection` retries the origin on a
+    direct route that bypasses the proxy (`RouteSelector` always appends one), which can succeed where the origin is
+    reachable directly; a tunnelled 407 with a body returns its status. `AndroidFetcherDeviceTest` gains the rows for
+    each.
+- **#386, the platform `CertificateFactory` replay (test-plan.md `CertificateFactoryReplayTest`, §9.2):** the row
+  states how each emulator image's view is kept: every committed corpus input's outcome, `getEncoded()` and D2
+  platform view in a committed per-image recording that the device must reproduce (`CertificateFactoryReplayTest`
+  `theImageRecordingIsThisDevicesViewOfTheCorpusAndItsIssuerStore`). D1, D2, D3 and D6 run over each recording as
+  oracle 2 at the image's system-image revision (`AndroidImageReplayTest` "the replay on each image's recording"),
+  and the classes that hold on an image are recorded under that revision (`RecordsTest` "the committed records equal
+  the replay's classes on this run"). The device's issuer-store read-back is held to D1 and D2 at zero tolerance
+  (`CertificateFactoryReplayTest` `theIssuerStoreReadBackParsesAndAgreesWithThePlatform`), and the `unix` view row
+  checks that `JvmStorage`'s owner check reads the process uid (`CertificateFactoryReplayTest`
+  `theDefaultFileSystemListsTheUnixAttributeView`).
+- **#386, the SPKI re-encoding allow-list (test-plan.md §9.2 "Java field normalisation"):** the first rule's minimal
+  headers include those of the RSAPublicKey an `rsaEncryption` key's BIT STRING encapsulates, since Android 34's and
+  36's platform Conscrypt return the whole key re-encoded from `getPublicKey().getEncoded()` (`JdkReplayTest` "the
+  first re-encoding rule makes an encapsulated RSAPublicKey minimal too, and nothing else"; `PlatformReplayTest` "D2
+  and D3 - on every parsed encoding revokt's fields equal canon, the platform's and the reference view", run per image
+  by `AndroidImageReplayTest`).
+- **#388, the Android consumer floor is AGP 8.10.0:** §3's dependency choices name AGP 8.10.0, the first release that
+  builds every Android artifact, measured by the 0.3 consumer fixture, where they said 8.5.2; §11's fixture is built with
+  AGP 8.10.0. test-plan.md's `consumers/android-consumer` row names AGP 8.10.0 and compileSdk 37, the seven artifacts
+  it depends on, `checkAarMetadata`, `verifyDex`, the R8-linked release build and lint `NewApi` fatal. references.md
+  records the measurement: WorkManager 2.12.0 needs AGP 8.6.0, OkHttp 5.5.0 needs compileSdk 37 (`android-37.0`),
+  which no AGP before 8.10.0 can name (DECISIONS.md, 2026-12-03, D15, B89).
+- **#389, the minified-build test runs on the emulator:** test-plan.md's `MinifiedConsumerTest` row runs on one image of
+  the matrix, nightly and on `run/android`, against the R8-minified release build of `consumers/android-minified`, an
+  app with AndroidX Lifecycle whose own rules keep nothing of revokt's (`MinifiedConsumerTest`). Each member §5.2's
+  consumer rules keep, the observer's `onStart` included, resolves by its original name, given as a string R8 never sees
+  (`MinifiedConsumerTest.everyKeptMemberResolvesByItsOriginalName`). One handshake through the app's instance on the
+  Android defaults, with no CRLite source and no required dataset, is `Accepted` on the platform's chain, and
+  `X509TrustManagerExtensions` over revokt's trust manager returns it
+  (`MinifiedConsumerTest.oneHandshakeThroughRevoktIsAcceptedOnThePlatformChain`). §3's "an obfuscated worker fails
+  silently" is tested: WorkManager runs `RevoktSyncWorker` from its original name, which tags the periodic work
+  (`MinifiedConsumerTest.workManagerInstantiatesTheSyncWorkerByItsOriginalName`). #385's deferred row is tested: the
+  process's `onStart` reaches the provider through the observer, so the `Class.forName` guard found
+  `ProcessLifecycleOwner` under its R8 name
+  (`MinifiedConsumerTest.theProcessOnStartReachesTheProviderThroughTheObserver`).
+- **#390, `FakeRevokt` and the output-type test factories:**
+  - The new companion `testing.md` holds §3's test kit: `FakeRevokt` and the output-type factories. §3's
+    `revokt-testing` row and §4's output-type paragraph point to it.
+  - `FakeRevokt.builder()` presets a fresh `RevoktStorage.inMemory()`, `SeedSource.none()`, no fetching source, a
+    policy of `DEFAULT` with `requiredDatasets` empty (so `NO_DATA` never fires), and a revokt-testing engine through
+    the §3.2 seam (`name` `"fake"`, no format listed). Every other setting is the builder's default, so a handshake runs
+    the real trust-manager flow (D16).
+  - `FakeRevokt.setRevoked(revokt, revoked)` (`@RevoktTestingApi`) replaces the engine's revoked (issuer SPKI hash,
+    serial) set and publishes it as the `CRLITE` generation `fake/<n>` with `generationEpoch++`. It never touches the
+    store, a seed, the pins or `updater.json`, and it reaches the instance only through `@RevoktInternalApi` members, so
+    no production configuration reaches it and no key material ships (D17). The engine answers `REVOKED` for a listed pair
+    whatever the SCTs and follows §3.2 for every other leaf, a stated non-conformance of a test engine that the engine
+    conformance tests do not run against. `RevokedSerial` names one pair.
+  - `TestOutputs` holds one factory per output type: both `Verdict`s, every `Finding`, `ExemptionContext`,
+    `PresentedChain`, `PolicyDiagnostic`, `RevoktEvent`, `RevoktStatus`, `RevoktState`, `TrustManagerStatus`,
+    `SyncResult`, `RevoktWarning` and `FetchRequest`. A factory takes the properties revokt's builder requires and
+    returns the value or a builder for the rest. It checks exactly what revokt's builder checks.
+  - `FetchRequest`'s builder leaves `@RevoktTestingApi`: it is internal like every output type's, and a fetcher's tests
+    use `TestOutputs.fetchRequest`. The definition of `@RevoktTestingApi` moves from §4 to `testing.md`.
+  - test-plan.md gains the group "0.3 test-kit rows": `FakeRevoktTest`, `FakeRevocationsTest`, `TestOutputsTest` and
+    `TestOutputsJavaTest`.
+  - The companion is registered as the others are: the core's companion list, CONTRIBUTING §1 ("seven companions"),
+    the builder brief, the PR template, and pr-lint's fragment rule with its test.
+- **#391, the walker test kit in `revokt-testing`:** §9.1's `SymVerifier` takes its unsupported OIDs as dotted
+  strings, `Set<String>`, the form the published kit takes, since revokt's `Oid` is internal.
+- **#391, the recorded fixtures:** §3's `revokt-testing` carries the recorded walker fixtures, `RecordedFixtures`: every
+  §9 walker row whose verifier is `SymVerifier`, each with its Walk column as a string, and its `PathStatus` and
+  `PathReason` in the walker-only harness with the fallback disabled, built at runtime. `RecordedFixtureTest` checks
+  each against the walker. The kit no longer lives in `revokt-engine`'s test source set.
+- **#391, the recorded Walk column's grammar:** test-plan §9 states the grammar of a recorded fixture's Walk string:
+  a `Found`, `NotFound(<reason>)` or `Budget` head, an optional path of the row's own certificates by label (each
+  label naming exactly one of them; a record's labels cover only its presented and snapshot certificates), and the
+  optional `leafKey` (on `Found` only), `unsupportedOids`, `verifications`, `maxVerifications` and `candidatesExplored`
+  fields in that order (`RecordedFixturesTest`).
+- **#393, the `Rule` model's Java rows:** test-plan §9 names `consumers/java-consumer`, run against the published
+  artifacts, for the Java compile row and for a live `Rejected` whose `getRule()` is non-null from Java, and names
+  `RevoktValidateTest` and the Java consumer for every preset passing `validate(ENFORCE)` with no `ERROR` on the live
+  builder.
+- **#394, `revokt-bc`:** test-plan §9's verifier row has the ECDSA range cases on brainpoolP256r1, P384r1 and P512r1
+  again, under BC in `revokt-bc` (`BcEcdsaRangeTest`), and the verifier rows that need no stub provider and the PQ
+  chain matrix under BC (`BcSignatureVerifierTest`, `BcChainTest`). Under BC an `id-ecPublicKey` key on a curve outside
+  the tables (secp256k1), with explicit `ECParameters`, or with NULL or absent parameters is `INVALID`, although BC
+  verifies all but the last (`BcSignatureVerifierTest`).
+- **#394, Appendix A:** what `BcSignatureVerifier`'s probe gives over bcprov-jdk18on 1.87, every table OID but
+  `SHA512/224withRSA` and `SHA512/256withRSA` (`BcSignatureVerifierTest`), and that its brainpool result rests on
+  SunEC's `AlgorithmParameters` and `KeyFactory` still knowing those curves (`BcEcdsaRangeTest`).
+- **#396, `GenerationFiles` built from Load's step 3:**
+  - §6.5 Load step 4: `GenerationFiles` is built from the very bytes step 3 re-hashed, with those hashes, so only
+    `index.bin` is hashed again; a blob changed after step 3 is refused by the next load's step 3.
+  - §6.4 (core-rationale.md): the load columns stand; on ART this takes about 6 to 7 ms off Load on `compat` and 14
+    to 15 ms on `default` in every column, measured interleaved against the previous Load on a loaded host, emulator
+    lower bounds.
+- **#399, the 0.2 deletion pass (CONTRIBUTING §1):** the core goes from 2,019 to 1,868 lines with no behaviour change.
+  Rationale, measurements, worked examples, history and the comparisons with Firefox, upki and webpki that the core's
+  sentences do not need move to the new `docs/design/core-rationale.md`, ordered by the core's sections, with a
+  one-line pointer left behind; sentences that restated another section give way to a cross-reference.
+  - Moved: §1 whole; §3's PSS salt derivation, the ECDSA range check's reason and the licence choice; §3.2's argument
+    for selection equivalence; §5.1's `MAX_CHANGESET_RECORDS` reasoning, step 6's reasons, the walk's soundness
+    argument, the worked cost example, the PKIX fallback's comparisons and the NSC caching detail; §6.3's observed
+    and validated notes; §6.4's resident and load measurements; §6.5's reasons for `previous` order, Load's steps 1
+    and 3, the two JSON bounds and the missing POM dependency; §7.1's reasons for the SPKI-only terminal and the x5u
+    order; §7.2's Phase-0 task; §8's "stated plainly" restatement; §10's surveys and reference comparisons in
+    residuals 3, 7, 8, 15 and 16 and the rollback and self-lockout bullets; §13's name verification and trademark
+    decision.
+  - §3's Conscrypt result (what the probe reports under Conscrypt 2.7.0 and 2.8.0, and the 21 OIDs of
+    `unsupportedOids()`) moves to Appendix A's Conscrypt entry in `references.md`.
+  - De-duplicated: the name-constraint comparison bound is stated once, under §5.1 Limits; the PKIX fallback contract
+    points to decision step 6 for its failed-build, skip and disable cases; §3.2's `NO_SCTS` points to
+    `CrliteQuery.scts`; the 3-arg overload row points to flow step 1; three §4 signature comments (`sources`, `limits`,
+    `http`) point to the V bullet, the limits table and §10 residual 12.
+  - §5.1's limits table no longer has a blank line splitting it in two, and §4's empty V bullet is removed.
+  - A second PR moves three self-contained normative blocks, unchanged, into companions beside test-plan.md, each
+    pointed to from its section: `name-constraints.md` (§5.1's nameConstraints rule), `seed-archive.md` (§6.5's seed
+    archive, the loader's rules for it and the writer) and `x5u-chain.md` (§7.1's x5u chain: PEM reading, URL
+    grammar, algorithm floor, pinned terminal, path order, leaf EKU and SAN, and the link profile).
+  - §3.1 (MPL containment), §13 (naming) and §14 (governance) move to CONTRIBUTING §10.1 to §10.3 with their item
+    numbers, so "§3.1 item 3" and "§13 item 1" still resolve; the core keeps each heading as a pointer.
+  - CONTRIBUTING §1's budget for the core is 40,000 words (`wc -w`), not 1,500 lines, so it no longer depends on
+    wrapping; its list of normative files, the changelog-fragment rule (pr-lint, the PR template, the builder brief)
+    and AGENTS.md name the companions. With both PRs the core is 1,715 lines and 37,331 words.
+- **#405, the revoked handshake row (test-plan.md `RevoktTrustManagerTest`):** the row now states that the
+  `Rejected` verdict is `REVOKED` and the exception's cause carries `BasicReason.REVOKED` (§4
+  `RevoktCertificateException`), and names its test, which revokes the loopback leaf through `FakeRevokt.setRevoked`
+  (testing.md) and runs a real TLS handshake over `revokt.trustManager`. No behaviour change.
+- **#426, the due-time gate built:** §5.1's gate also leaves a trigger due while `seedInstalledAtMillis` is after the
+  last success, so a skipped trigger never keeps a newly installed seed's §8 `STALE` gate shut. test-plan.md's
+  `SyncGateTest` adds that row, a malformed `datasetLastSuccessAtMillis` read as absent with the watermark kept, and
+  the fall back to `previous` whose failed first sync leaves the retry due until a sync succeeds.
+- **#434, minSdk 28 (Android 9):** §3's dependency choices, the `start()` futures note and the `java.time` note say
+  API 28 where they said 26, and the jvm modules' animal-sniffer check runs against an API-28 signature. The status
+  line's target moves to Android API 28+ at the next spec cut. §6.4's `AWAIT_DATA` device and §11's emulator matrix move to API 28 (28/31/34/36). test-plan.md's
+  instrumented rows, the futures fixture (`AndroidFuturesApi28Test`) and the AGP 8.5.2 `android-consumer` fixture use
+  API 28 (DECISIONS.md, 2026-11-30, B53).
+- **#442, the 0.3 deletion pass: text moved to companions, no behaviour cut:**
+  - New companion `store.md`, §6.5's store with §3's storage seam: the `RevoktStorage`, `OwnershipCheck`,
+    `NewerLayout`, `JvmStorage.directory` and `AndroidStorage` declarations with their contracts and the builder's
+    storage default (from §3's seams), and §6.5's layout, Load, the order of an install with the re-flip and the
+    heal-install, prune, crash recovery at `start()`, the allocation budgets and the seed-load rule with its adopt scan,
+    each moved verbatim. §3 and §6.5 point to it; seed-archive.md's references to the layout, Load and the seed-load
+    rule now name it. pr-lint, the PR template, CONTRIBUTING §1 and the builder brief list it with the companions.
+  - android.md "The WorkManager worker" takes §3's `revokt-android-work` row verbatim (the worker's request, outcome
+    mapping, stop semantics and cancelling cases), less a sentence its own text repeats (an instance on the in-memory
+    fallback still hosts the worker); §3's row points to it.
+  - The core is 34,188 words (`wc -w`), from 39,973; a script listing every MUST, SHALL, must, never, always and only
+    clause of the core and the companions finds none lost or changed by the moves.
+  - Folded in from earlier fragments: the status line's target is Android API 28+ (#434); §3's
+    `revokt-ktor-okhttp` row depends on `revokt-okhttp` too (#376); §3's `HttpFetcher` and §10 residual 12 state that
+    Android's `HttpsURLConnection` answers a server's 401 Basic challenge as well as a proxy's 407 from
+    `Authenticator.getDefault()` (`AndroidHttpFetcherTest`, #380); ktor.md drops its "at the next cut" note.
+  - §11's 0.3 row: the emulator matrix's pinned system images and emulator are downloaded from Google by each job and
+    SHA-256-verified before use, not mirrored into project storage.
+- **#449, `close()` wakes step-0 waiters only once the loader has stopped (§5.1 `close()`):** the readiness futures
+  are completed after the loader's exit and after every dataset still `pending` is published as not pending, so a
+  step-0 waiter that `close()` wakes under `ENFORCE` with no data meets `NO_DATA`, whether the start task never
+  ran, was loading the seed or was in its first sync (`ReadinessTest` "close before the start task ran wakes a step-0
+  waiter under ENFORCE to NO_DATA", "close during the seed load wakes a step-0 waiter under ENFORCE to NO_DATA",
+  "close during the first sync wakes a step-0 waiter under ENFORCE to NO_DATA"). A waiter stays bounded by its own
+  `dataDeadline` while `close()` waits for the loader (`ReadinessTest` "close over a loader ignoring its interrupt
+  leaves a waiter bounded by dataDeadline"). The clear-the-reference step drops its "only post-loader write" note.
+- **#452, the S `SEED_UNREADABLE` rule applies only to a required dataset (§4 S bullet):** `start()` throws
+  `SEED_UNREADABLE` under `ENFORCE` with `NO_DATA` rejecting only when the seed is the only local data source of a
+  dataset in `requiredDatasets`, V `NO_DATA_AT_FLIP`'s condition; for a dataset that is not required, which never
+  produces `NO_DATA`, the seed's failure is a warning on `RevoktState.warnings` and `start()` succeeds
+  (`RevoktLifecycleTest` "under ENFORCE an unreadable seed for a dataset that is not required is logged and start
+  succeeds"). `FakeRevoktTest`'s seed row, whose preset requires no dataset, now starts with the warning under
+  `ENFORCE` as under `OBSERVE` (`FakeRevoktTest` "a seed added to the preset is SEED_UNREADABLE, the engine listing no
+  format, and installs nothing"); testing.md's preset and test-plan.md's `FakeRevoktTest` and data-path (g) rows say
+  so.
+- **#471, strict DER (B91, B92), a `DEFAULT` behaviour change:**
+  - §4: a new rule `NOT_DER(UNEVALUABLE, PATH, false)`, appended to its class group, and `PathStatus.NOT_DER`, which
+    fires it; its failing clause is `derClause` on the `DEBUG` line (`RuleModelTest`, `PolicyVocabularyTest`,
+    `PathDetailTest`).
+  - §8: `NOT_DER` rejects in `DEFAULT` and `STRICT`, and `rule(NOT_DER, ALLOW)` allows it (`RuleModelTest`,
+    `StrictDerTest`); `OBSERVE` counts it in `wouldRejects[NOT_DER]` and never in `parseFailed`
+    (`StatusCountersTest`). Goal 3 lists it as its third stated exception (`StrictDerTest`).
+  - test-plan.md §9.2 "Strict DER": the clauses `HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`, `SHAPE`, `TIME`,
+    `ALGORITHM` and `KEY` on the bytes as read, each class rejected in `DEFAULT` and `STRICT` (`StrictDerTest`); an
+    input the parser rejects is `NOT_DER` when its TLVs fail an encoding clause, bytes follow its top-level element,
+    `Certificate` holds a fourth element or `[0]` holds more than the version INTEGER, and otherwise stays
+    `PARSE_FAILED(STRUCTURE)` (`StrictDerTest`, `DecideTest`, `EvaluatorTest`); D1-dom's `[0]` rule now costs such a
+    leaf `NOT_DER` (`StrictDerTest`).
+  - §5.1 step 3: a leaf that is not strict DER is `NOT_DER`, before step 2 (`DecideTest`, `StrictDerTest`).
+  - §5.1 steps 4 to 6: the walker skips a candidate that is not strict DER, so a clean alternative path wins
+    (`DecideTest`); with no strict-DER path, one through such a certificate, step 4's, the fallback's or a second
+    walk's, makes the decision `NOT_DER` (`DecideTest`, `StepFourTest`), and a second walk that spends its budget is
+    `PATH_BUDGET_EXCEEDED` (`DecideTest`); a `verifiedPath` holding such a certificate is `NOT_DER`
+    (`EvaluatorTest`).
+  - §5.3 and test-plan.md §9.2: the read fallback no longer re-reads a `getEncoded()` that is not strict DER
+    (`PlatformReadTest`, `JdkReplayTest`, `PlatformReadReplayTest`).
+  - §10 item 8: a leaf that is not strict DER is `NOT_DER`, so `PARSE_FAILED`'s allow covers strict-DER leaves only
+    (`StrictDerTest`).
+  - test-plan.md §9.2 D1, D2 and D6: they compare strict-DER inputs only, D2's re-encoding allowance for an
+    encapsulated `RSAPublicKey` is dropped (B90 superseded), and every accepted input that is not strict DER is rejected
+    on every platform oracle, each emulator image included (`PlatformReplayTest`, `AndroidImageReplayTest`,
+    `JdkReplayTest`).
+  - test-plan.md §9: the `CertificateFactoryReplayTest` row holds the issuer store's read-back to strict DER
+    (`CertificateFactoryReplayTest`); rows (r), (aq), (ar) and (ab) follow strict DER (`WalkerDecisionTest`,
+    `WalkerFixtureTest`, `RecordedFixtureTest`); the `Rule` model's keyability leaf fails K5, a K6 leaf being `NOT_DER`
+    (`DecideTest`, `EvaluateTest`).
+  - test-plan.md §9.1: `AlgMismatch` makes its certificate not strict DER and P8 expects `Rejected(NOT_DER)`; a new
+    attacker mutation `ReEncode` rewrites or adds an honest certificate's outer header; P1 requires every path
+    certificate above the leaf strict DER, P3 admits `NOT_DER` and a rewrite's rejection, and the reference walker
+    skips the generator's non-DER forms (`WalkerFuzzTest`, `ReferenceWalkerTest`, `ReconstructWorldTest`).
+
 ### Changes in revision 61 (the Firefox alignment of #219, #223, #224, #227, #237 and #261, 2026-11-20)
 
 - **#223 (audit A-1), Mozilla constants:**
