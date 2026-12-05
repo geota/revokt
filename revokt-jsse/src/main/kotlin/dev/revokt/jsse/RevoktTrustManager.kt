@@ -81,10 +81,14 @@ public class RevoktTrustManager internal constructor(
      * The anchor snapshot and its index (spec §5.1 "Anchor snapshot"): set before this instance can be seen in
      * `STARTED` (by `start()` for an instance created in `CREATED`, at creation in `STARTED`), then replaced whole by
      * each successful [refreshAnchors] rebuild; null for an instance that never ran in `STARTED`. Read once per
-     * handshake.
+     * handshake. Written under [Revokt.lock] (`start()` and the creation) or on the loader (the rebuild).
      */
     @Volatile
     internal var anchors: IndexedSnapshot? = null
+        set(value) {
+            checkGuard("RevoktTrustManager.anchors written") { owner.lock.isHeldByCurrentThread || owner.onLoader() }
+            field = value
+        }
 
     /**
      * This instance's path and verdict caches (spec §5.1 "Caches"), sized by `caches { }`, which its handshakes and

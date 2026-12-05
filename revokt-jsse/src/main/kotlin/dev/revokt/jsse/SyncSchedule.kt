@@ -40,23 +40,46 @@ internal class SyncSchedule(
      * skipped it (spec §5.1), which only an automatic sync can be. Guarded by [Revokt.lock].
      */
     private var current: CompletableFuture<SyncResult?>? = null
+        set(value) {
+            checkGuard("SyncSchedule.current written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /**
      * Whether an explicit `sync()` queued or joined [current], which lifts the due-time gate for it (spec §5.1 "The
      * due-time gate"). Guarded by [Revokt.lock].
      */
     private var currentExplicit = false
+        set(value) {
+            checkGuard("SyncSchedule.currentExplicit written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
     /**
      * The next scheduled sync's timer task, cancelled when a sync reschedules, and its token: a scheduled sync that
      * starts with an older token was superseded by a later sync's reschedule, and runs nothing. Guarded by [Revokt.lock].
      */
     private var scheduled: Future<*>? = null
+        set(value) {
+            checkGuard("SyncSchedule.scheduled written") { lock.isHeldByCurrentThread }
+            field = value
+        }
     private var scheduleToken = 0L
+        set(value) {
+            checkGuard("SyncSchedule.scheduleToken written") { lock.isHeldByCurrentThread }
+            field = value
+        }
 
-    /** When the scheduled sync runs, on the wall clock ([reschedule]); null when none is scheduled. */
+    /**
+     * When the scheduled sync runs, on the wall clock ([reschedule]); null when none is scheduled. Read without the lock
+     * ([Revokt.publish]); written under [Revokt.lock], and by [Revokt.close] once `CLOSED` ([Revokt.closingThread]).
+     */
     @Volatile
     var nextSyncAtMillis: Long? = null
+        set(value) {
+            checkGuard("SyncSchedule.nextSyncAtMillis written") { lock.isHeldByCurrentThread || owner.closingThread() }
+            field = value
+        }
 
     /**
      * The next sync on [executor], at [atMillis] (a wall-clock time the runtime returned; null after a sync step that
@@ -364,12 +387,16 @@ internal class SyncSchedule(
      * `sync`). Under [Revokt.lock].
      */
     fun firstQueuedLocked(first: CompletableFuture<SyncResult?>?) {
+        checkGuard("SyncSchedule.firstQueuedLocked") { lock.isHeldByCurrentThread }
         current = first
         currentExplicit = false
     }
 
     /** [Revokt.close]'s pending sync, under [Revokt.lock]: the sync queued or running, detached. */
-    fun takeLocked(): CompletableFuture<SyncResult?>? = current.also { current = null }
+    fun takeLocked(): CompletableFuture<SyncResult?>? {
+        checkGuard("SyncSchedule.takeLocked") { lock.isHeldByCurrentThread }
+        return current.also { current = null }
+    }
 
     private fun nowMillis(): Long = owner.nowMillis()
 
