@@ -148,41 +148,19 @@ jobs:
           ref: refs/tags/${{ steps.corpus.outputs.tag }}
           path: build/corpus
           persist-credentials: false
-      # Kotlin compiles inside the Gradle daemon, with no Kotlin daemon (#484). The Kotlin daemon stayed resident at
-      # 1.9-2.2 GB, idle, through revokt-engine's corpus jvmTest (about 8.9 GB, its 8g heap) beside the Gradle daemon
-      # (2.9-3.3 GB): the job peaked at 15.1-15.7 GB used of the runner's 16 GB, and some attempts lost the runner.
-      # The compiler's live heap (0.5 GB after GC) fits in the Gradle daemon's -Xmx3g.
+      # Kotlin compiles inside the Gradle daemon, with no Kotlin daemon (#484). Measured on this job's four legs: the
+      # Kotlin daemon stayed resident at 1.9-2.2 GB, idle, through revokt-engine's corpus jvmTest (about 9 GB, its 8g
+      # heap) beside the Gradle daemon (2.9-3.3 GB); the job peaked at 15.1-15.7 GB used of the runner's 16 GB and
+      # swapped, and some attempts lost the runner. In-process, the Gradle daemon grows to 3.6-4.2 GB and the job peaks
+      # at 13.9-14.5 GB with every task run (no build cache), 12.0-12.4 GB when the compiles come from the cache.
       - name: check
-        env:
-          MALLOC_ARENA_MAX: "2"
-        run: |
-          # TEMPORARY (#484 measurement, removed before review): every 20 s, the runner's memory and each JVM's RSS.
-          (
-            start=$(date +%s); peak=0
-            while sleep 20; do
-              read -r used avail < <(free -m | awk '/^Mem:/{print $3, $7}')
-              swap=$(free -m | awk '/^Swap:/{print $3}')
-              [ "$used" -gt "$peak" ] && peak=$used
-              procs=$(ps -eo rss=,args= --sort=-rss | awk 'NR<=40 && $1>100000 {
-                a=$0; n="other:" $2
-                if (a ~ /KotlinCompileDaemon/) n="kotlin-daemon"
-                else if (a ~ /Gradle Test Executor/) n="test"
-                else if (a ~ /GradleWorkerMain/) n="worker"
-                else if (a ~ /GradleDaemon/) n="gradle-daemon"
-                else if (a ~ /GradleWrapperMain/) n="client"
-                if (match(a, /-Xmx[0-9]+[mgMG]/)) n=n substr(a, RSTART, RLENGTH)
-                sub(/.*\//, "", n); printf "%s=%dM ", n, $1/1024 }')
-              echo "[mem484 +$(( $(date +%s) - start ))s] used=${used}M avail=${avail}M swap=${swap}M peak=${peak}M | $procs"
-            done
-          ) &
-          trap 'kill $!' EXIT
-          ./gradlew check \
-            -Prevokt.corpus=build/corpus \
-            -Prevokt.testJdk=${{ matrix.jdk }} \
-            -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64 \
-            -Pkotlin.compiler.execution.strategy=in-process \
-            --no-build-cache \
-            --no-daemon
+        run: >
+          ./gradlew check
+          -Prevokt.corpus=build/corpus
+          -Prevokt.testJdk=${{ matrix.jdk }}
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64,JAVA_HOME_25_X64,JAVA_HOME_27_X64
+          -Pkotlin.compiler.execution.strategy=in-process
+          --no-daemon
       - name: test results on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
