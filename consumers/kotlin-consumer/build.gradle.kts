@@ -19,6 +19,9 @@ dependencies {
     implementation("dev.revokt:revokt-engine")
     implementation("dev.revokt:revokt-jsse")
     implementation("dev.revokt:revokt-testing")
+    // The README quickstarts (#395, src/main/kotlin/dev/revokt/consumer/quickstart): compiled, never run.
+    implementation("dev.revokt:revokt-okhttp")
+    implementation("dev.revokt:revokt-ktor-okhttp")
 }
 
 application {

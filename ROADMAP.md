@@ -94,18 +94,27 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 
 **Goal:** everything an Android or JVM application needs to adopt revokt.
 
-- ✅ **A durable store** that survives crashes and is safe between processes, with a lock. ~~The C2SP mirror and the
-  system cache as bootstrap-only sources~~ are cut by #218.
-- **Bindings:** OkHttp, and one adapter per Ktor engine.
-- **Per-delegate trust managers** for private CAs, verdict and path caches, the lifecycle state machine and a
-  readiness future.
-- **Operability:** `OBSERVE` events, `status()` and `state`, to measure a policy before enforcing it.
-- **Android:**
-  - an instrumented test suite on API 28, 31, 34 and 36;
-  - WorkManager periodic sync;
-  - a Baseline Profile;
-  - a consumer build with AGP 8.10.0, the Android consumer floor.
-- **`revokt-testing`:** `FakeRevokt` and the fixtures, for consumers' tests.
+| | Deliverable | In plain language | Where |
+|---|---|---|---|
+| ✅ | Durable store | Filters kept on disk, crash-safe, locked between processes and content-addressed, loaded within §6.4's budget. ~~The C2SP mirror and the system cache as bootstrap-only sources~~ are cut by #218 | #287, #330, #340, #333, #372 |
+| ✅ | `RevoktTrustManager` and per-delegate trust managers | The trust manager a TLS client installs: it runs after the platform's, one per delegate for private CAs, with path and verdict caches, anchor refreshes and the acceptance memo Android's chain cleaner needs | #358, #368, #369, #370, #381, #431 |
+| ✅ | Lifecycle and readiness | `start()` and `close()` under one lock, the readiness future a handshake waits on for the first data, `resetState()` | #366, #367, #371, #449 |
+| ✅ | Sync | Public `sync()`, the due-time gate every automatic sync shares, the seed re-checked without a fetching source | #356, #363, #426 |
+| ✅ | Operability | `state`, `status()`, events to listeners, `OBSERVE`, a `shadowPolicy` measured beside the enforced one, enforcement and policy replaced at runtime | #357, #359, #360, #361, #362 |
+| ✅ | Strict DER | A certificate that is not strict DER is rejected in every preset (`NOT_DER`), as webpki and Firefox do | #471 |
+| ✅ | OkHttp binding | `OkHttpClient.Builder.revokt(...)` and `OkHttpFetcher`; a fetcher behind revokt's own trust manager is refused | #364, #374, #365 |
+| 🚧 | Self-lockout guards | `JdkHttpFetcher` and the OkHttp binding refuse a socket factory revokt's `sslContext()` made | #432, #480 |
+| ✅ | Ktor bindings | The Ktor fetcher and one adapter per engine: OkHttp, Java, CIO and Android | #375, #376, #377 |
+| ✅ | Android | `revokt-android`: platform trust over the network security config, storage, the fetcher, the logger and the foreground observer; minSdk 28 | #378, #379, #380, #382, #434 |
+| ✅ | WorkManager | `revokt-android-work`: a periodic sync every 6 h | #383 |
+| 🚧 | Android tests | The instrumented suite on API 28, 31, 34 and 36 from mirrored system images, the parser corpus on Android's `CertificateFactory`, the minified build with the shipped R8 rules. The large corpus on the emulator is open | #384, #385, #386, #389, #473; #472 |
+| ✅ | Android consumer floor | A consumer build that dexes, links and lints every artifact with AGP 8.10.0 | #388, #464 |
+| ⏳ | Baseline Profile | A Baseline Profile, and `AWAIT_DATA` measured on devices | #387 |
+| ✅ | `revokt-testing` | `FakeRevokt`, the output-type test factories and the walker test kit, for consumers' tests | #390, #391, #392 |
+| ✅ | `revokt-bc` | An optional BouncyCastle `SignatureVerifier`: ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves. Its release gating is open | #394; #422 |
+| ✅ | Quickstarts | The README's OkHttp, Android and Ktor quickstarts, compiled by the consumer builds | #395 |
+| ⏳ | Moved from 0.2 (#312) | The CI-only upki engine and the cross-engine suite, the per-handshake benchmarks, the JSON target's differential fuzzing | #132, #142, #116, #146, #100 |
+| ⏳ | Follow-ups | RSASSA-PSS under Conscrypt, the JDK read fallback dropped now that non-DER is rejected, a lock-held assertion | #158, #478, #462 |
 
 ## M2: 0.4 → 1.0, intermediates, OneCRL and CRLSets
 

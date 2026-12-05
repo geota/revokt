@@ -8,7 +8,8 @@ depend on the published artifacts through `mavenLocal()`. Run by `./gradlew chec
 `trustManager(d)`, `sslContext`, `readyFuture`, `syncBlocking`, `addListener`, `status()`) and checks the §9 `Rule`
 model's Java rows; the Kotlin consumer builds one through the `@JvmSynthetic` sugar (`Revokt { }`, the `kotlin.time`
 overloads, the `suspend` members) and collects `state`.
-Each grows with the API it consumes.
+Each grows with the API it consumes. The Kotlin consumer also compiles the README's JVM quickstarts (OkHttp, Ktor) under
+`dev.revokt.consumer.quickstart`, which it never runs: they write under `/var/lib` and fetch from Mozilla.
 
 `android-consumer` is the Android floor (spec §3, §11, Appendix A): an app at minSdk 28 built with the catalog's
 `agp-floor` (AGP 8.10.0, the first release that builds every Android artifact; DECISIONS B89). No AGP 8.x applies on the
@@ -26,4 +27,6 @@ WorkManager run `RevoktSyncWorker` by its name and starts an activity so the lif
 Unlike the four builds above it is a module of the root build, included under `-Prevokt.ci` on project dependencies, so
 the nightly emulator job builds it with the Android modules on the repository's AGP and its verification metadata; it
 has AndroidX Lifecycle, which `android-consumer` leaves out to link the observer's `-dontwarn` case. Nothing is
-published. The nightly runs it on one emulator image.
+published. The nightly runs it on one emulator image. It also compiles the README's Android quickstart
+(`dev.revokt.consumer.quickstart`), whose classes the manifest never names, so R8 drops them from the minified build.
+`.github/scripts/test_readme_snippets.py` keeps the README's blocks equal to both sets of quickstart sources (#395).

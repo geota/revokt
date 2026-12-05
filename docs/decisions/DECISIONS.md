@@ -1359,7 +1359,60 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse and rejects the key at signature verification (aws-lc's and ring's RSAPublicKey parsers require minimal DER);
   mozilla::pkix rejects the certificate in `CheckSubjectPublicKeyInfo` during path building; the producer rejects it;
   upki and Firefox hash the issuer's raw SPKI bytes for CRLite, as revokt does (sources with file and line in #469).
-  Declined: keeping the narrow rule and recording the 13 as a divergence class per image.<<<<<<< ours
+  Declined: keeping the narrow rule and recording the 13 as a divergence class per image.
+- 2026-12-04 (maintainer, #471): **revokt rejects a certificate that is not strict DER, in every preset (B91).** A
+  new rule `NOT_DER` (`UNEVALUABLE`, `PATH`, not exemptable) rejects in `DEFAULT` and `STRICT`, fired by
+  `PathStatus.NOT_DER`; `rule(NOT_DER, ALLOW)` is the operator's override, `OBSERVE` counts it, and the failing clause
+  (`DerClause`) is on the `DEBUG` line only. It carves non-DER out of ADR-0001's `DEFAULT` allow for `PARSE_FAILED`,
+  which stands for DER-clean bytes that are not a Certificate, oversize input and `PRODUCER_UNKEYABLE`. No `!`: no
+  compatibility concern before a release. Found by #386 (API 28 and 31 accept BER). Compared:
+  - webpki (upki's verifier, rustls-webpki 0.104.0-alpha.7): its DER reader rejects the high-tag-number form,
+    non-minimal and indefinite lengths on every TLV it reads (`der.rs` 160-210), a BOOLEAN other than `00`/`FF`
+    (444-466, an explicit FALSE allowed), a BIT STRING with unused bits where it reads the signature and the key
+    (335-349; `signed_data.rs` 127, 269), trailing data (`cert.rs` 79-80, 129-139) and a TBS/outer algorithm that is
+    not byte-equal (`cert.rs` 86-92); it reads only `YYYYMMDDHHMMSSZ` from 1970 (`time.rs` 24-87), and the key at
+    signature verification, where aws-lc and ring reject a non-minimal `RSAPublicKey` (#469 OQ2).
+  - Firefox (mozilla::pkix, NSS 8d3f542d): `ERROR_BAD_DER` on the high-tag-number form and on non-minimal or indefinite
+    lengths (`pkixder.cpp` 42-82), BOOLEAN `00`/`FF` only with an explicit FALSE allowed (`pkixder.h` 283-310),
+    minimal INTEGERs (`IntegralBytes`, `pkixder.cpp` 596-632, the serial through `pkixder.h` 416-429), no unused bits
+    in the signature or key BIT STRING (`pkixder.cpp` 397-419, `pkixcheck.cpp` 290), times `YYMMDDHHMMSSZ`/
+    `YYYYMMDDHHMMSSZ` from 1970 (`pkixder.cpp` 458-593), `der::End` after the TBS (`pkixcert.cpp` 181), the RSA key
+    of every non-distrusted certificate (`pkixcheck.cpp` 398-428, 1103-1110), and a parsed-value TBS/outer algorithm
+    comparison (`pkixcheck.cpp` 78-90).
+  - Which certificates: both skip a candidate that fails (webpki `verify_cert.rs` 112-113, 761-776; mozilla::pkix
+    `pkixbuild.cpp` 141-146 through `RecordResult`, 95-124) and fail the chain when no path remains; revokt's walker
+    skips such a candidate and `NOT_DER` fires when the leaf is not strict DER or no strict-DER path remains while
+    one through such a certificate does (step 4's, step 6's or a second walk's); a second walk that spends its budget
+    is `PATH_BUDGET_EXCEEDED`. Declined: rejecting on the reported path only (stricter than both, without the skip).
+  - Measured (revokt-corpus v6, inputs as v7): no certificate of the AOSP store (149), the JDK 17, 21, 25 and 27
+    cacerts (118 to 120), CCADB's unexpired Mozilla set (2660) or Mozilla's intermediates (1903) fails; 12 of the
+    10 335 all-time CCADB certificates do, every one expired or distrusted, and 4 of 137 203 CT leaves (eMudhra
+    `.invalid` test certificates with a notBefore in year 0 or 1, which both references reject).
+  - B90 is dropped: its 13 inputs fail `KEY`, and D1, D2 and D6 now compare strict-DER inputs only, so no allowance
+    for re-encoding an encapsulated `RSAPublicKey` is needed. The allow-list's first rule (outer headers made minimal)
+    holds on no strict-DER input either; it stays, documenting the `D2_REENCODE_ALLOW` records of the large corpus.
+  - The §9.2 read fallback no longer re-reads a `getEncoded()` that is not strict DER: the nine indefinite-TBS inputs
+    it rescued are `NOT_DER`, and on the committed corpus no input is rescued any more.
+- 2026-12-04 (lead decision, maintainer to confirm, #471): **how strict DER reads where the references differ or are
+  silent (B92).**
+  - Anchors are held to the rule: #469's note that Firefox skips its key check for anchors misread
+    `pkixcheck.cpp` 1093-1097, which skips only `CheckSignatureAlgorithm`; `CheckSubjectPublicKeyInfo` runs after the
+    trust switch for anchors too (1103-1110), `BackCert::Init` reads every candidate strictly (`pkixbuild.cpp`
+    141-146), and webpki parses anchors with the same reader (`trust_anchor.rs` 39, `cert.rs` 54-55). No platform
+    anchor in the corpus fails.
+  - An input the parser rejects is `NOT_DER` when its TLVs fail an encoding clause (`HEADER`, `BOOLEAN`, `INTEGER`,
+    `BIT_STRING`) or fails `SHAPE`'s structural forms: bytes after its top-level element, a fourth element in
+    `Certificate`, or an element after the version INTEGER in `[0]` (webpki `read_all`/`TrailingData`, mozilla::pkix
+    `der::End`; the JDK's `CertificateFactory` accepts a certificate followed by bytes and reads past the `[0]` one,
+    so the byte API and revokt-jsse would otherwise allow them, review r476); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
+  - Every INTEGER walked is minimal: Firefox checks the serial, webpki does not (`cert.rs` 292-306); the producer
+    rejects it too.
+  - Times from 1970: both references reject an earlier year as a DER time error, though the floor is not a DER rule.
+  - The TBS/outer algorithms byte for byte, as webpki (and the Baseline Requirements); Firefox compares parsed values.
+  - Not adopted, outside the scope: an explicit `[0]` v1, `SET OF` order, OID minimality, Firefox's 64 KiB length
+    cap, the content of context-specific IMPLICIT primitives (an AKI `[2]` serial, unique-id padding, a nameConstraints
+    minimum) and a primitive SEQUENCE or SET tag inside opaque content, none of which either reference checks where it
+    does not parse.
 - 2026-12-04 (maintainer, the #442 review of pending items): **every lead decision taken from 2026-11-29 to 2026-12-03
   is confirmed.** The entries above marked "confirmed by the maintainer 2026-12-04" carried "for the maintainer to
   confirm" until then. The lead decisions below had no entry here; each is logged as confirmed, with the references it
@@ -1464,63 +1517,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   words (`wc -w`), and the normative-clause list of the core and its companions is unchanged by the moves. Declined:
   moving §3's verifier contract as well (the next candidate when headroom is needed). Neither reference keeps a word
   budget: upki's spec is the C2SP format, and Firefox documents its code in place.
-||||||| original
-
-=======
-- 2026-12-04 (maintainer, #471): **revokt rejects a certificate that is not strict DER, in every preset (B91).** A
-  new rule `NOT_DER` (`UNEVALUABLE`, `PATH`, not exemptable) rejects in `DEFAULT` and `STRICT`, fired by
-  `PathStatus.NOT_DER`; `rule(NOT_DER, ALLOW)` is the operator's override, `OBSERVE` counts it, and the failing clause
-  (`DerClause`) is on the `DEBUG` line only. It carves non-DER out of ADR-0001's `DEFAULT` allow for `PARSE_FAILED`,
-  which stands for DER-clean bytes that are not a Certificate, oversize input and `PRODUCER_UNKEYABLE`. No `!`: no
-  compatibility concern before a release. Found by #386 (API 28 and 31 accept BER). Compared:
-  - webpki (upki's verifier, rustls-webpki 0.104.0-alpha.7): its DER reader rejects the high-tag-number form,
-    non-minimal and indefinite lengths on every TLV it reads (`der.rs` 160-210), a BOOLEAN other than `00`/`FF`
-    (444-466, an explicit FALSE allowed), a BIT STRING with unused bits where it reads the signature and the key
-    (335-349; `signed_data.rs` 127, 269), trailing data (`cert.rs` 79-80, 129-139) and a TBS/outer algorithm that is
-    not byte-equal (`cert.rs` 86-92); it reads only `YYYYMMDDHHMMSSZ` from 1970 (`time.rs` 24-87), and the key at
-    signature verification, where aws-lc and ring reject a non-minimal `RSAPublicKey` (#469 OQ2).
-  - Firefox (mozilla::pkix, NSS 8d3f542d): `ERROR_BAD_DER` on the high-tag-number form and on non-minimal or indefinite
-    lengths (`pkixder.cpp` 42-82), BOOLEAN `00`/`FF` only with an explicit FALSE allowed (`pkixder.h` 283-310),
-    minimal INTEGERs (`IntegralBytes`, `pkixder.cpp` 596-632, the serial through `pkixder.h` 416-429), no unused bits
-    in the signature or key BIT STRING (`pkixder.cpp` 397-419, `pkixcheck.cpp` 290), times `YYMMDDHHMMSSZ`/
-    `YYYYMMDDHHMMSSZ` from 1970 (`pkixder.cpp` 458-593), `der::End` after the TBS (`pkixcert.cpp` 181), the RSA key
-    of every non-distrusted certificate (`pkixcheck.cpp` 398-428, 1103-1110), and a parsed-value TBS/outer algorithm
-    comparison (`pkixcheck.cpp` 78-90).
-  - Which certificates: both skip a candidate that fails (webpki `verify_cert.rs` 112-113, 761-776; mozilla::pkix
-    `pkixbuild.cpp` 141-146 through `RecordResult`, 95-124) and fail the chain when no path remains; revokt's walker
-    skips such a candidate and `NOT_DER` fires when the leaf is not strict DER or no strict-DER path remains while
-    one through such a certificate does (step 4's, step 6's or a second walk's); a second walk that spends its budget
-    is `PATH_BUDGET_EXCEEDED`. Declined: rejecting on the reported path only (stricter than both, without the skip).
-  - Measured (revokt-corpus v6, inputs as v7): no certificate of the AOSP store (149), the JDK 17, 21, 25 and 27
-    cacerts (118 to 120), CCADB's unexpired Mozilla set (2660) or Mozilla's intermediates (1903) fails; 12 of the
-    10 335 all-time CCADB certificates do, every one expired or distrusted, and 4 of 137 203 CT leaves (eMudhra
-    `.invalid` test certificates with a notBefore in year 0 or 1, which both references reject).
-  - B90 is dropped: its 13 inputs fail `KEY`, and D1, D2 and D6 now compare strict-DER inputs only, so no allowance
-    for re-encoding an encapsulated `RSAPublicKey` is needed. The allow-list's first rule (outer headers made minimal)
-    holds on no strict-DER input either; it stays, documenting the `D2_REENCODE_ALLOW` records of the large corpus.
-  - The §9.2 read fallback no longer re-reads a `getEncoded()` that is not strict DER: the nine indefinite-TBS inputs
-    it rescued are `NOT_DER`, and on the committed corpus no input is rescued any more.
-- 2026-12-04 (lead decision, maintainer to confirm, #471): **how strict DER reads where the references differ or are
-  silent (B92).**
-  - Anchors are held to the rule: #469's note that Firefox skips its key check for anchors misread
-    `pkixcheck.cpp` 1093-1097, which skips only `CheckSignatureAlgorithm`; `CheckSubjectPublicKeyInfo` runs after the
-    trust switch for anchors too (1103-1110), `BackCert::Init` reads every candidate strictly (`pkixbuild.cpp`
-    141-146), and webpki parses anchors with the same reader (`trust_anchor.rs` 39, `cert.rs` 54-55). No platform
-    anchor in the corpus fails.
-  - An input the parser rejects is `NOT_DER` when its TLVs fail an encoding clause (`HEADER`, `BOOLEAN`, `INTEGER`,
-    `BIT_STRING`) or fails `SHAPE`'s structural forms: bytes after its top-level element, a fourth element in
-    `Certificate`, or an element after the version INTEGER in `[0]` (webpki `read_all`/`TrailingData`, mozilla::pkix
-    `der::End`; the JDK's `CertificateFactory` accepts a certificate followed by bytes and reads past the `[0]` one,
-    so the byte API and revokt-jsse would otherwise allow them, review r476); DER-clean bytes that are not a Certificate, and no bytes, stay `PARSE_FAILED(STRUCTURE)`.
-  - Every INTEGER walked is minimal: Firefox checks the serial, webpki does not (`cert.rs` 292-306); the producer
-    rejects it too.
-  - Times from 1970: both references reject an earlier year as a DER time error, though the floor is not a DER rule.
-  - The TBS/outer algorithms byte for byte, as webpki (and the Baseline Requirements); Firefox compares parsed values.
-  - Not adopted, outside the scope: an explicit `[0]` v1, `SET OF` order, OID minimality, Firefox's 64 KiB length
-    cap, the content of context-specific IMPLICIT primitives (an AKI `[2]` serial, unique-id padding, a nameConstraints
-    minimum) and a primitive SEQUENCE or SET tag inside opaque content, none of which either reference checks where it
-    does not parse.
->>>>>>> theirs
 - 2026-12-05 (lead, #480, PR #486): **the self-lockout R reads the factory record (B107).** It supersedes B48's
   wrapper-type detection: revokt-okhttp's `ContextSocketFactory` records itself in #479's `RevoktSocketFactories`, and
   `OkHttpFetcher` and the Ktor OkHttp-engine check find a `.revokt(...)` client's factory through the record, as
