@@ -272,6 +272,13 @@ val client =
   to revokt's requests too; revokt rechecks only the hostname and never answers a 401 or 407. Keep revokt out of that
   client: `build()` refuses one wired with `.revokt(...)`, but cannot see a per-call override or a socket factory you
   built yourself over a revokt trust manager ([§4](docs/spec/revokt-spec.md#4-public-api-sketch-m1-surface), `http`).
+- **Not the JVM's default TLS.** On the JVM revokt fetches its data with `JdkHttpFetcher` unless you set `http`, over
+  `HttpsURLConnection`'s default socket factory. Never make revokt's context that default, through
+  `HttpsURLConnection.setDefaultSSLSocketFactory(revokt.sslContext().socketFactory)` or
+  `SSLContext.setDefault(revokt.sslContext())`: revokt's own fetches would then run behind revokt, and a revocation of
+  Mozilla's feed host would stop them. `build()` refuses such a default, and a fetch refuses one set later, but neither
+  can see a factory that wraps revokt's or your own `SSLContext` over a revokt trust manager. Wire revokt into each
+  client instead ([trust-managers.md](docs/spec/trust-managers.md), "The fetcher over a wired client").
 - **Call `.revokt(...)` last.** A later `sslSocketFactory(...)` on the same builder, from a debug proxy or pinning
   module, replaces revokt silently. `client.revoktTrustManager()` answers null then, for a startup check, and
   `client.withRevokt(revokt)` wires a client another module built
