@@ -216,7 +216,7 @@ tests; **live checks** are informational.
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
-  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher;
+  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` not required, an unreadable or absent seed → `start()` succeeds with `SEED_UNREADABLE` on `warnings` (`RevoktLifecycleTest`); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher;
   (h) lifecycle: `close()` with a live client under `STRICT` → subsequent handshakes succeed on the
   platform verdict, `evaluations` frozen, no events; `close()` before ready → `readyFuture()` fails with
   `IllegalStateException`; `ready` is false in `CREATED` even with `requiredDatasets` empty; a
@@ -615,7 +615,8 @@ tests; **live checks** are informational.
     and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` empty, `build()` and `start()`
     succeed with no `channel`, and `state.value.ready` is true after `start()`; a second `build()` of one builder →
     throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
-    verdict; the preset with a `channel` and a seed added → `SEED_UNREADABLE` on `warnings` and no generation, and with
+    verdict; the preset with a `channel` and a seed added → `start()` succeeds under `ENFORCE` and `OBSERVE` with
+    `SEED_UNREADABLE` on `warnings` and no generation, and with
     a `channel` and `remoteSettings` added → `validate(ENFORCE)` holds V `FORMAT_UNSUPPORTED` as an `ERROR`.
   - `FakeRevocationsTest` [JVM; as `FakeRevoktTest`, the leaves carrying no SCT extension unless the row says
     otherwise]: `setRevoked` with the leaf's `RevokedSerial.of(leaf, issuer)` → the next handshake under `ENFORCE`

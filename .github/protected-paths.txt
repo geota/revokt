@@ -7,6 +7,7 @@ revokt-clubcard/**
 **/parse/**
 **/fetch/**
 **/signature/**
+revokt-testing/**
 data/seed/**
 .github/**
 .github/workflows/release-seed.yml
