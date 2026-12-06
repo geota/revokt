@@ -77,6 +77,13 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it before M3 (§11); the
   emulator matrix records, per API level, whether it is public (`AndroidTrustManagerDeviceTest` "the 5-arg probe").
 
+**Starting off the main thread.** `start()` reads the disk and takes the store lock (§5.1 "Lifecycle"), so an app
+starts the instance off the main thread by one of three routes: the lifecycle observer (`observeLifecycle`, below),
+the WorkManager worker (`RevoktWork.install`, below), or `startAsync()` (§4), which returns at once on the main thread,
+runs `start()` on revokt's own start thread `revokt-start-<build sequence>`, and reads nothing on the main thread under
+`StrictMode.detectDiskReads()` (`RevoktStartAsyncMainThreadTest`, `AndroidWiringStrictModeTest`). Until the instance
+is `STARTED`, a handshake gets the platform's verdict alone.
+
 **The lifecycle observer.** It is its own class, guarded on `androidx.lifecycle.ProcessLifecycleOwner` (AndroidX
 Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that class resolves, or by
 `RevoktAndroid.observeLifecycle(provider)` for consumers without WorkManager (`RevoktLifecycleObserverTest`).
