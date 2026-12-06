@@ -38,7 +38,8 @@ at load from the records; no key is named after an attachment. A seed's `attachm
 filename f, is looked up by it ([seed-archive.md](seed-archive.md)) and is mapped by this rule at load. Two attachments that map to
 one name fail the generation before any body is fetched: `SyncOutcome.FAILED` with `INDEX_INCONSISTENT`, and
 `SEED_UNREADABLE` for a seed (`buildIndex` refuses it). 0.2's in-memory store keeps its generation directories with
-`meta.json` until this layout replaces them in 0.3; no stored data depends on them. Path segments for dataset and
+`meta.json` until this layout replaces them in 0.3; no stored data depends on them. A dataset whose records carry no attachment (M2's `ONECRL`, [onecrl.md §2](onecrl.md#2-onecrl)) has generation files,
+`current` and `updater.json` only, with no blobs and no `index.bin`. Path segments for dataset and
 channel are lowercase enum names; persisted enum values are names, never ordinals:
 - `store.version`: integer, `1` in 0.3, read before anything else, after the open's temp sweep (§3); the file holds
   ASCII decimal `[1-9][0-9]{0,8}` and nothing else, no newline (`StoreVersionTest`, `StoreVersionFuzzTest`); an empty

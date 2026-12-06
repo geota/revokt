@@ -1689,17 +1689,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   waiver over adding the licence to `allow-licenses`; the lead applied it with the maintainer's authorization after the
   session's classifier refused the builder's edit. Neither reference has an equivalent: upki and Firefox do not use
   GitHub's dependency review.
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **`INTERMEDIATES` is a second dataset of the Remote
-  Settings sync, on by default, each dataset its own §7.1 sync (B118).** The source syncs `{CRLITE, INTERMEDIATES}`
-  unless `MozillaRemoteSettings.Builder.datasets(set)` narrows it; one sync fetches `monitor/changes` once and runs the
-  datasets in declaration order, each with its own `updater.json`, watermark, cursor, failure count and backoff, so one
-  dataset never stops or rolls back another; a `Backoff` or `Retry-After` on any response holds every dataset; the
-  `SyncResult` reports the first dataset that ended neither `INSTALLED` nor `UNCHANGED`, named by a new
-  `SyncResult.dataset`, and `installed` lists all. The dataset has no channel and uses `DEFAULT` where the store names
-  one (`intermediates/default/`), so the layout keeps one shape. Its record cap is its own, `MAX_PRELOAD_RECORDS` =
-  8,192 (the live collection held 1,851 records on 2026-12-06, the corpus changeset 1,903 on 2026-10-23, both over
-  `MAX_CHANGESET_RECORDS`' 1,024), and an attachment's cap is `min(size, MAX_X5U_BYTES)` (the largest of the 1,903 is
-  3,819 bytes).
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **`INTERMEDIATES` is the third dataset of the Remote
+  Settings sync, always synced, under the one sync model §7.1 now states for every dataset (B118).** One sync reads
+  `monitor/changes` once and syncs `CRLITE`, `ONECRL` and `INTERMEDIATES` in that order, each with its own
+  `updater.json`, watermark and cursor, so one dataset never stops or rolls back another; the source keeps one backoff
+  and one `consecutiveFailures`, and any `FAILED` dataset is a feed failure; the `SyncResult` follows onecrl.md's rule
+  (first `FAILED`, else first `SKIPPED`, else `INSTALLED` or `UNCHANGED`), and a new `SyncResult.dataset` names the
+  dataset the outcome comes from, which `installed` cannot say for a failure. That model, first written in onecrl.md
+  (#507), now sits in §7.1 "Datasets in one sync" and both companions point at it. There is no opt-out,
+  as for `ONECRL`, although Firefox has a pref for it. The dataset has no channel and is stored under `all`
+  (`intermediates/all/`), as `ONECRL` is, `default` being a CRLite channel name. Its record cap is its own,
+  `MAX_PRELOAD_RECORDS` = 8,192 (the live collection held 1,851 records on 2026-12-06, the corpus changeset 1,903 on
+  2026-10-23, both over `MAX_CHANGESET_RECORDS`' 1,024), and an attachment's cap is `min(size, MAX_X5U_BYTES)` (the
+  largest of the 1,903 is 3,819 bytes).
   - Firefox (`cac25a6`): one poll, `maybeSync` per changed collection, an error in one recorded and the loop going on
     (`services/settings/remote-settings.sys.mjs:531-556`), one server backoff for every collection (lines 506-515);
     intermediates are their own client on the same signer (`RemoteSecuritySettings.sys.mjs:10, 293-305`), enabled by
@@ -1795,6 +1797,80 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   serial; the corpus intermediates (2026-10-23) hold none of those subjects and no certificate issued by "emSign Root
   TLS CA - G3". Open for the maintainer: the six recorded leaves fail the keyability profile (four at TIME, two at
   EXTENSION, references.md revision 44), so decision step 3 stops before the walk and no L1/L2 layer sees them; whether
-  OneCRL should still run on such a leaf is §7.5's question (#507), and the suite records the outcome either way.
+  OneCRL should still run on such a leaf is followed up in #513, and the suite records the outcome either way.
   - Firefox and upki: no such suite; Firefox's OneCRL tests (`security/manager/ssl/tests/unit/test_blocklist_onecrl.js`)
     are the nearest, not read.
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **OneCRL is applied as Firefox applies it (B125).** Every
+  record is enforced, `enabled` and `details` unread; both forms, issuer and serial or subject and SPKI hash, match by
+  exact bytes (the raw issuer Name, the serial's content bytes as encoded, the raw subject Name, SHA-256 of the SPKI
+  TLV); every certificate on every path is tested, the leaf, every intermediate and the anchor (onecrl.md §2, §4).
+  Firefox at `cac25a6`: `RemoteSecuritySettings.sys.mjs:167-235` enforces each record with no `enabled` read (656 of
+  the bundled dump's 1,918 records carry `enabled = false`); `NSSCertDBTrustDomain.cpp:1770-1793` and
+  `cert_storage/src/lib.rs:405-440` key the lookup on those raw bytes; `GetCertTrust` (`NSSCertDBTrustDomain.cpp:477-517`)
+  runs first for every certificate mozilla::pkix builds through (`pkixcheck.cpp:961-967`), the anchor included, for
+  TLS server verification only, which is the only verification revokt does. upki v1.0.1 and webpki: no OneCRL (upki
+  checks CRLite for the leaf only). Chrome: no OneCRL; its CRLSet tests every certificate, the root included
+  (`revocation_checker.cc:340-381` at `87c0b533`).
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **the OneCRL schema refuses the changeset where Firefox
+  skips a record, and `MAX_CHANGESET_RECORDS` does not bound OneCRL (B126).** A record with neither form, half a form,
+  base64 that does not decode or a `pubKeyHash` that is not 32 bytes makes the changeset `SCHEMA_REJECTED`; a record
+  with both forms enforces both. Firefox falls through to nothing for a record with neither form
+  (`RemoteSecuritySettings.sys.mjs:207-229`), skips a part that does not decode (`cert_storage/src/lib.rs:388-395`)
+  and takes only issuer and serial when both forms are present. revokt refuses because the content signature binds no
+  collection id (§7.1): a sibling collection's changeset served as `onecrl` would otherwise install as an empty OneCRL
+  at a newer `<ts>` and wipe it, where refusing keeps the live generation. Enforcing both forms is a superset of
+  Firefox's. OneCRL has 1,918 records today, over the 1,024 of `MAX_CHANGESET_RECORDS`, which bounds attachment
+  fetches; a OneCRL record has none, so its changeset (1.1 MB) is bounded by `MAX_JSON_BYTES` (4 MiB). upki, webpki,
+  Chrome: not applicable.
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **OneCRL rides in the seed as `seedFormat` 2, syncs beside
+  CRLite in every sync, and has no staleness (B127).** The seed archive gains `onecrl/records.json`, `onecrl/signature`
+  and `onecrl/x5u.pem`, verified as a seed and loaded per dataset, a failure of one part leaving the other; a
+  `remoteSettings` source syncs `onecrl` with no opt-out, each dataset installing on its own, the sync's outcome the
+  first failing dataset's; `ONECRL` ages from the last verified poll and is in neither preset's `requiredDatasets` nor
+  staleness map. Firefox bundles `services/settings/dumps/security-state/onecrl.json` and loads it at init
+  (`RemoteSecuritySettings.sys.mjs:262-275`), registers the client with no pref to turn it off (lines 257-261; no
+  OneCRL pref in `all.js` or `StaticPrefList.yaml`), and enforces OneCRL whatever its age. upki: no OneCRL. Chrome: not
+  applicable (no OneCRL). Without a seed a fresh install would accept a listed intermediate until its first sync, and
+  a seed-only configuration would never have OneCRL.
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **the bundled denylist is the union of Chromium's and
+  webpki's compiled-in SPKI denylists, reproducible from inputs pinned by commit and checksum, and loaded from the
+  classpath with no configuration (B128).** It holds SHA-256 hashes of SPKI TLVs: Chromium's `kSPKIBlockList` (109 at
+  `87c0b533`, `net/cert/cert_verify_proc_blocklist.inc`, merged into every CRLSet, the built-in one included,
+  `crl_set.cc:350-365, 511-518`) and rustls-webpki 0.103.17's `DISTRUSTED_SPKIS` (8, eMudhra's, all also in Chromium's;
+  `src/verify_cert.rs:929-939`); neither verifier lets a local anchor exempt them (`cert_verify_proc_builtin.cc:685-697`;
+  webpki `src/end_entity.rs:119`), so `DENYLIST` is not exemptable. Firefox has no compiled-in SPKI list: its eMudhra
+  keys arrive through OneCRL (6 subject-and-key-hash records in the bundled dump), and NSS's distrust records are left
+  to M4, since a third-party root overrides them (`NSSCertDBTrustDomain.cpp:519-547`). upki v1.0.1's webpki
+  (0.104.0-alpha.7) has no list. The §7 table said "reproducible from signed public inputs"; neither a Chromium commit
+  nor a crates.io package is signed (the index checksum is a hash), so the row now says "pinned by commit and
+  checksum", and the artifact records both. Authenticity is the job's GitHub attestation, which revokt does not check
+  at run time; the file can only add hits (availability-only). `start()` reads `/revokt/denylist.json` synchronously
+  before the flip; an unreadable file is `SEED_UNREADABLE` with `dataset = DENYLIST` and `start()` continues, since
+  no preset requires the dataset.
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **L1 is the denylist, L2 OneCRL and the CRLSet, and a path is
+  clean only with no hit of any path-level rule (B129).** The rules fire when no aggregated path is clean, and those
+  fired are the ones with a hit on `Verdict.path`, the first hit path; cleanliness ignores the policy, whose outcomes
+  and exemptions apply to the rules fired. The earlier per-rule wording ("fires only when every found path carries a
+  hit") let a chain with a denylist hit on one path and a OneCRL hit on the only other fire nothing. Precedence:
+  `REVOKED`, `DENYLIST`, `ONECRL`, `CRLSET`. `ONECRL` stays exemptable per anchor (the §8 row) where Firefox tests
+  OneCRL before it trusts a third-party root (`NSSCertDBTrustDomain.cpp:481-533`); the exemption reads the reported
+  path's anchor, so with a denylist hit on path 1 and an exempted OneCRL hit on path 2 the chain is rejected (path 1
+  is reported), as Firefox, Chrome and webpki would reject it with no exemption at all. Firefox rejects a chain whose
+  every path holds a listed certificate (`pkixbuild.cpp:95-123, 205-210`); Chrome discards each failing path
+  (BoringSSL `pki/path_builder.cc:1016-1033`); webpki's `CertDistrusted` is non-fatal and moves on (`src/error.rs:363-381`).
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **the re-walk stops at the first clean `ANCHOR` path and
+  skips a leaf hit (B130).** It runs when no found path is clean and the hit is not on the leaf; it walks as step 5
+  under fresh budgets with the shared memo, yields every sound path in candidate order, and stops at the first clean
+  `ANCHOR`-terminal path, at exhaustion, or at a spent budget, which never demotes the first `Found`. A fallback path
+  and a `verifiedPath` are evaluated alone. A leaf hit is on every path, so it fires at once, as mozilla::pkix defers
+  an end-entity error and returns it once any chain is built (`pkixbuild.cpp:288-303, 354-358`). Stopping at the first
+  clean path is what each reference does: mozilla::pkix returns its first valid chain, BoringSSL's builder returns once
+  `valid_path_limit` valid paths are found (`pki/path_builder.cc:1023-1029`; the limit Chrome sets was not checked),
+  webpki returns its first anchor that verifies (`src/verify_cert.rs:80-100`); none enumerates past it. upki: not applicable (webpki builds its paths).
+- 2026-12-06 (lead, #507, for the maintainer to confirm): **the M2 rules ship `REJECT` at 0.4, and the one-minor rule
+  binds from 1.0 (B131).** §8's row said the M2 rows were "not subject to the one-minor rule" while §11 said "new
+  `REJECT` rows ship `ALLOW` for one minor", and the golden fixture's diff accepted a new rule only with `ALLOW`. Now:
+  `DENYLIST`, `ONECRL` and `CRLSET` enter at 0.4 with `REJECT` in both presets and `flippedIn` null; before 1.0 the diff
+  also accepts a new rule with `REJECT`; the one-minor rule binds rules introduced after a major's x.0, from 1.0;
+  `RULE_FLIPPED_THIS_MINOR` never fires for them. 0.x carries no compatibility promise (§11), and Firefox and Chrome
+  enforce OneCRL and the CRLSet with no observe period; upki has no such rules.

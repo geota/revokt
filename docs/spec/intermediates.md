@@ -12,27 +12,17 @@ here is M2 scope (0.4); the test rows are test-plan.md's "M2: intermediate prelo
 records each name one CA certificate attachment. It is signed by `onecrl.content-signature.mozilla.org`, like every
 security-state collection, and verified under §7.1 unchanged: `monitor/changes` and the changeset, `_expected`,
 `_since`, the content signature and its x5u chain, the reset-and-retry, and the rollback guard with its watermark
-(`PreloadSyncTest`). The Remote Settings source syncs it by default, as Firefox does on desktop and Android:
-`MozillaRemoteSettings.Builder.datasets(set)` names the datasets the source syncs, `{CRLITE, INTERMEDIATES}` by
-default, and `collection(INTERMEDIATES, name)` its collection, `intermediates` by default
-(`MozillaRemoteSettingsTest`). It has no channel: wherever the store names one (the key segment, the generation file's
-`channel`) it is `DEFAULT`, so its keys sit under `intermediates/default/` (`PreloadStoreTest`). It has no seed: the
+(`PreloadSyncTest`). The Remote Settings source syncs it in every sync, with no opt-out, as Firefox does on desktop
+and Android; `collection(INTERMEDIATES, name)` names its collection, `intermediates` by default
+(`MozillaRemoteSettingsTest`). It has no channel, so its keys sit under `intermediates/all/` (§7.1, `PreloadStoreTest`). It has no seed: the
 seed archive and the data artifact carry `CRLITE` only, and the dataset has no generation until its first install
 (data-path fixture (j)). The presets neither require it nor list it in the staleness map, so `NO_DATA` and `STALE`
 never fire for it unless a policy adds it (`RevoktPolicyTest`).
 
-**One sync, several datasets.** A sync runs the source's datasets one after the other in `Dataset` declaration order,
-`CRLITE` first, each as its own §7.1 sync with its own collection, `updater.json`, watermark, cursor, `lastVerified*`,
-`consecutiveFailures` and `backoffUntilMillis`; no dataset's outcome stops, advances or rolls back another's
-(`MultiDatasetSyncTest`). `monitor/changes` is fetched once per sync and gives each dataset its `_expected`; a response
-that does not list a dataset's collection exactly once fails that dataset with `CHANGESET_MALFORMED`. A `Backoff` or
-`Retry-After` read on any response of the sync is written to every dataset's `backoffUntilMillis`, and a dataset whose
-backoff is in the future is `SKIPPED` with `BACKOFF`. The `SyncResult` reports the first dataset in that order that
-ended neither `INSTALLED` nor `UNCHANGED`: its `outcome`, `failure`, `httpStatus` and `cause`, with `dataset` naming
-it; when every dataset ended so, `outcome` is `INSTALLED` if any dataset installed and `UNCHANGED` otherwise, and
-`dataset` is null; `installed` lists every dataset installed and `warnings` holds every dataset's. The schedule
-(§5.1) reads that result and its dataset's `backoffUntilMillis`; `signedSourceFailing` is set while any synced dataset
-meets its condition, and `signedSourceFailingSinceMillis` is the earliest of theirs (`MultiDatasetSyncTest`).
+**The sync.** `INTERMEDIATES` is the third dataset of each Remote Settings sync, after `CRLITE` and `ONECRL`, under
+§7.1 "Datasets in one sync": its own `updater.json`, watermark and cursor, the source's one backoff and
+`consecutiveFailures`, and `SyncResult.dataset` naming it when its outcome is the sync's (`MultiDatasetSyncTest`; data-path
+fixture (j)).
 
 **Records.** Every record of a verified changeset is schema-checked before any state change (§7.1;
 `PreloadSchemaTest`): `id` is a string, `derHash` is a string, and `attachment` is an object whose `hash` is 64
@@ -72,7 +62,7 @@ which a sync last verified the content signature over the served records, by an 
 changeset verified, kept as the dataset-level `datasetVerifiedPollAtMillis` in `updater.json` beside the watermark, and
 `ageMillis` is measured from it. A 304 verifies nothing, so this dataset never sends `If-None-Match`: every poll fetches
 the changeset, with `_since` the served `<ts>` while a generation is served, and a `_since` changeset with no changes
-verifies over the stored records. The rollback floor, `UNCHANGED` and `_since` (§7.1, the store) read the generation's
+verifies over the stored records (§7.1 "Datasets in one sync"). The rollback floor, `UNCHANGED` and `_since` (§7.1, the store) read the generation's
 signed `<ts>`, never `sourceTimestampMillis`. `fromSeed` is always false.
 
 **The preload set** (`PreloadIndexTest`). The loader reads each record's blob with the x5u body reader
