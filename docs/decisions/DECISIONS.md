@@ -1517,7 +1517,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   words (`wc -w`), and the normative-clause list of the core and its companions is unchanged by the moves. Declined:
   moving §3's verifier contract as well (the next candidate when headroom is needed). Neither reference keeps a word
   budget: upki's spec is the C2SP format, and Firefox documents its code in place.
-- 2026-12-05 (lead, #480, PR #486): **the self-lockout R reads the factory record (B107).** It supersedes B48's
+- 2026-12-05 (lead, #480, PR #486; confirmed by the maintainer 2026-12-05): **the self-lockout R reads the factory record (B107).** It supersedes B48's
   wrapper-type detection: revokt-okhttp's `ContextSocketFactory` records itself in #479's `RevoktSocketFactories`, and
   `OkHttpFetcher` and the Ktor OkHttp-engine check find a `.revokt(...)` client's factory through the record, as
   `JdkHttpFetcher` and `AndroidHttpFetcher` now do too. It narrows B50: a bare `sslContext()` factory paired with a
@@ -1544,14 +1544,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   rustls-webpki 0.103.15's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`ring_algs.rs` lines 175, 187, 199), which
   pair rustls-pki-types 1.15.1's `alg_id::RSA_PSS_SHA256/384/512` (`alg_id.rs` lines 221, 265, 309) with
   `alg_id::RSA_ENCRYPTION`. Neither reference accepts any other PSS encoding or a PSS key (Appendix A, "#158 sources").
-- 2026-12-05 (lead, #132, for the maintainer to confirm): **`revokt-engine-upki` is built and tested on JDK 25 with
+- 2026-12-05 (lead, #132; confirmed by the maintainer 2026-12-05): **`revokt-engine-upki` is built and tested on JDK 25 with
   JDK 22's API and bytecode (B109).** The spec's module table keeps "jvm 22+": the module compiles with
   `-Xjdk-release=22` and `jvmTarget` 22 (Panama is final from 22), on a JDK 25 toolchain, and the nightly `native` job
   runs its tests on Temurin 25. #132's text said `jvmToolchain(22)` and a JDK 22 install; JDK 22's support has ended, so
   under the matrix's roll rule (gradle/oracle-matrix.properties) it would not be kept, while 25 is the matrix's LTS
   and already installed wherever the matrix runs. The pattern is the project's own: JDK 17 bytecode built on 21. Neither
   reference has a JVM side: upki and Firefox are native code.
-- 2026-12-05 (lead, #132, for the maintainer to confirm): **the upki shim reuses upki's own `ffi.rs` mapping
+- 2026-12-05 (lead, #132; confirmed by the maintainer 2026-12-05): **the upki shim reuses upki's own `ffi.rs` mapping
   through its `capi` feature (B110).** `revokt_upki_check` returns `upki::ffi::upki_result`, `Store::check`'s statuses
   mapped line for line as `upki_check_revocation` maps them and its errors through upki's `From<Error> for
   upki_result`, so no code table is copied and a variant upki adds is mapped as upki maps it. The feature adds no crate;
@@ -1673,3 +1673,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
       ids are `alg_id::ECDSA_P256`/`P384`/`P521` (`src/aws_lc_rs_algs.rs:80-136`), each `id-ecPublicKey` with a
       named curve (pki-types `src/alg_id.rs:66-71`, `data/alg-ecdsa-p256.der`). x509-limbo's own expectation for
       `webpki::explicit-curve` is `FAILURE`.
+- 2026-12-05 (maintainer, #146, PR #493): **JMH's licence check is waived by package, with no expiry (B117).**
+  `security.yml`'s `allow-dependencies-licenses` names `org.openjdk.jmh` `jmh-core`, `jmh-generator-asm`,
+  `jmh-generator-bytecode` and `jmh-generator-reflection` (GPL-2.0 with the Classpath Exception); `allow-licenses` is
+  unchanged, so that licence is admitted for no other dependency. The packages reach only revokt-engine's unpublished
+  `jvmBenchmark` compilation, and `verifyDependencyScopes` fails a published variant, constraint, POM or Gradle module
+  file (the BOM's included) that names JMH or kotlinx-benchmark. Only the licence check is waived; the vulnerability check
+  still applies. Unlike #33's Go-oracle waiver (expiring 2027-04-30) it has no expiry, because the benchmarks and their
+  dependencies stay; the waiver step's summary names it beside #33's. The 2026-11-05 decision (#146) chose the scoped
+  waiver over adding the licence to `allow-licenses`; the lead applied it with the maintainer's authorization after the
+  session's classifier refused the builder's edit. Neither reference has an equivalent: upki and Firefox do not use
+  GitHub's dependency review.
