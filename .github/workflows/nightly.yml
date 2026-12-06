@@ -92,6 +92,14 @@ jobs:
           ./gradlew verifyCorpusManifest :revokt-engine-upki:check -Prevokt.native
           -Prevokt.corpus=build/corpus
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon
+      # The revokt-oracle Panama binding (#118): revokt-engine's jvmOracle compilation on JDK 25, its lint, and its tests
+      # (buildRevoktOracle reruns cargo, a no-op here): canonical_json, 3a and 3b in process against their recorded goldens
+      # and against the CLI on the same inputs.
+      - name: the revokt-oracle binding
+        run: >
+          ./gradlew :revokt-engine:jvmOracleTest :revokt-engine:detektJvmOracle
+          :revokt-engine:ktlintJvmOracleSourceSetCheck -Prevokt.native
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon
 
   ea-replay:
     name: ea replay (D1 on the newest JDK EA)
