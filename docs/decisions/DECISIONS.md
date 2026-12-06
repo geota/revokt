@@ -1560,7 +1560,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   compatible versions, which cargo-deny's advisory and yanked checks then judge; the crates on the verdict path
   (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
   upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
-- 2026-12-05 (lead, #142, for the maintainer to confirm): **the cross-engine suite's inputs and its non-answer oracle
+- 2026-12-05 (lead, #142, confirmed by the maintainer 2026-12-06): **the cross-engine suite's inputs and its non-answer oracle
   (B111).** The suite (`CrossEngineSuiteTest`, nightly `native` job) runs legs (i) and (iii) on two generations each,
   Mozilla's `compat` full filter of 2026-10-17 alone and with its delta of 2026-10-21 (`corpus/clubcard`), the states a
   signed channel passed through; a delta alone is not a generation, since a channel needs exactly one full (the
@@ -1575,7 +1575,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`index.rs` at `9821cce`) is the same aggregate over the filters whose index windows hold an SCT, folding
   `NotEnrolled` and `NotCovered` into one answer, which is why the split needs `clubcard-crlite` rather than upki;
   Firefox: not applicable (one engine, cert_storage, with no second engine to compare).
-- 2026-12-05 (lead, #118, for the maintainer to confirm): **the `revokt-oracle` Panama binding is a jvm compilation of
+  - 2026-12-06 (maintainer): **`NOT_ENROLLED` and `NOT_COVERED` stay separate rules.** `STRICT` treats them oppositely
+    (§8): `NOT_COVERED`, a certificate newer than every filter's coverage, allows and is not exemptable, while
+    `NOT_ENROLLED`, an issuer outside a covering filter's index, rejects and is exemptable by anchor. One rule would
+    either reject every fresh certificate until the next filter or let `STRICT` pass any issuer CRLite does not know,
+    upki's fold into `NOT_COVERED` (allow). `clubcard-crlite` 0.6.2 returns the two as separate statuses.
+- 2026-12-05 (lead, #118, confirmed by the maintainer 2026-12-06): **the `revokt-oracle` Panama binding is a jvm compilation of
   revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B112).** Of #118's two layouts it is the
   source set of revokt-engine's tests rather than a module beside `revokt-engine-upki`: the compilation is associated
   with the jvm tests, so the binding's tests replay the corpus `ProducerCorpus` builds and the goldens `Oracle3a`,
@@ -1619,7 +1624,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   every throw on it goes to the future, never to the default uncaught-exception handler, and `close()` returns only once
   it has ended. It is not the loader thread, because `start()` creates the loader and joins its start task. upki and
   Firefox: not applicable (no Java lifecycle API).
-- 2026-12-05 (lead, #100, for the maintainer to confirm): **the JSON differential is its own fuzz target in jvmOracle,
+- 2026-12-05 (lead, #100, confirmed by the maintainer 2026-12-06): **the JSON differential is its own fuzz target in jvmOracle,
   which `fuzz.yml` fuzzes nightly under `-Prevokt.native` (B115).** `JsonDifferentialFuzzTest.againstCanonicalJson`
   holds every input to `JsonFuzzTest`'s properties, then compares revokt with `canonical_json` 0.7.0 in process through
   B112's binding by `CanonicalJsonDifferential`, the comparison the recorded goldens now make too, so the two cannot
@@ -1638,7 +1643,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   compared at every length up to `-max_len`. `-max_len` stays a number in each target's KDoc, as `fuzzTargets` reads
   it; build-logic cannot read `RevoktLimits`, so `JsonFuzzLimitsTest` keeps both JSON targets' number at
   `MAX_JSON_BYTES + 1`. upki and Firefox: not applicable (neither runs a JVM fuzz target against an in-process oracle).
-- 2026-12-05 (lead, #472, for the maintainer to confirm): **the emulator images' large-corpus recordings are revokt-corpus
+- 2026-12-05 (lead, #472, confirmed by the maintainer 2026-12-06): **the emulator images' large-corpus recordings are revokt-corpus
   files the device writes and the job uploads (B116).** Each image's recording of the large corpus is
   `replay/android/<key>/<0-f>.tsv.gz` in revokt-corpus, sharded by the first hex digit of each input's SHA-256 like the
   goldens, each shard a whole recording in #386's format (its `@` fields, its digit's observations in corpus order, no
