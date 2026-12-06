@@ -179,6 +179,12 @@ class RevoktStartAsyncTest {
         val (revokt, blocked) = blocked(10_000)
         val first = revokt.startAsync()
         assertTrue(blocked.entered.await(5, TimeUnit.SECONDS))
+        // The loader may enter the start task before start() flips to STARTED: wait for the flip.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (revokt.lifecycleNow != RevoktLifecycle.STARTED) {
+            check(System.nanoTime() < deadline) { "start() never flipped to STARTED" }
+            Thread.sleep(5)
+        }
         val second = revokt.startAsync()
         assertTrue(second.isDone, "STARTED: as start() returns at once, without waiting")
         assertFalse(first.isDone)
