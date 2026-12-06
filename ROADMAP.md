@@ -103,18 +103,18 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 | ✅ | Operability | `state`, `status()`, events to listeners, `OBSERVE`, a `shadowPolicy` measured beside the enforced one, enforcement and policy replaced at runtime | #357, #359, #360, #361, #362 |
 | ✅ | Strict DER | A certificate that is not strict DER is rejected in every preset (`NOT_DER`), as webpki and Firefox do | #471 |
 | ✅ | OkHttp binding | `OkHttpClient.Builder.revokt(...)` and `OkHttpFetcher`; a fetcher behind revokt's own trust manager is refused | #364, #374, #365 |
-| 🚧 | Self-lockout guards | `JdkHttpFetcher` and the OkHttp binding refuse a socket factory revokt's `sslContext()` made | #432, #480 |
+| ✅ | Self-lockout guards | `JdkHttpFetcher`, the OkHttp binding and the Ktor OkHttp engine refuse a socket factory revokt's `sslContext()` made | #432, #480 |
 | ✅ | Ktor bindings | The Ktor fetcher and one adapter per engine: OkHttp, Java, CIO and Android | #375, #376, #377 |
-| ✅ | Android | `revokt-android`: platform trust over the network security config, storage, the fetcher, the logger and the foreground observer; minSdk 28 | #378, #379, #380, #382, #434 |
+| ✅ | Android | `revokt-android`: platform trust over the network security config, storage, the fetcher, the logger and the foreground observer; `startAsync()` off the main thread; minSdk 28 | #378, #379, #380, #382, #434, #483 |
 | ✅ | WorkManager | `revokt-android-work`: a periodic sync every 6 h | #383 |
-| 🚧 | Android tests | The instrumented suite on API 28, 31, 34 and 36 from mirrored system images, the parser corpus on Android's `CertificateFactory`, the minified build with the shipped R8 rules. The large corpus on the emulator is open | #384, #385, #386, #389, #473; #472 |
+| ✅ | Android tests | The instrumented suite on API 28, 31, 34 and 36 from mirrored system images, the parser corpus on Android's `CertificateFactory`, the minified build with the shipped R8 rules; the large corpus on every image | #384, #385, #386, #389, #473, #472 |
 | ✅ | Android consumer floor | A consumer build that dexes, links and lints every artifact with AGP 8.10.0 | #388, #464 |
 | ⏳ | Baseline Profile | A Baseline Profile, and `AWAIT_DATA` measured on devices | #387 |
 | ✅ | `revokt-testing` | `FakeRevokt`, the output-type test factories and the walker test kit, for consumers' tests | #390, #391, #392 |
 | ✅ | `revokt-bc` | An optional BouncyCastle `SignatureVerifier`: ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves. Its release gating is open | #394; #422 |
 | ✅ | Quickstarts | The README's OkHttp, Android and Ktor quickstarts, compiled by the consumer builds | #395 |
-| ⏳ | Moved from 0.2 (#312) | The CI-only upki engine and the cross-engine suite, the per-handshake benchmarks, the JSON target's differential fuzzing | #132, #142, #116, #146, #100 |
-| ⏳ | Follow-ups | RSASSA-PSS under Conscrypt, the JDK read fallback dropped now that non-DER is rejected, a lock-held assertion | #158, #478, #462 |
+| ✅ | Moved from 0.2 (#312) | The CI-only upki engine and the cross-engine suite, the per-handshake benchmarks, the JSON target's differential fuzzing | #132, #142, #116, #146, #100 |
+| ✅ | Follow-ups | RSASSA-PSS under Conscrypt, the JDK read fallback dropped now that non-DER is rejected, a lock-held assertion, the corpus test's heap | #158, #478, #462, #490 |
 
 ## M2: 0.4 → 1.0, intermediates, OneCRL and CRLSets
 

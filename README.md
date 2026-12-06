@@ -326,7 +326,8 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Path walker, Mozilla Remote Settings with content-signature verification, in-memory updater, seeds (not released yet) | 0.2 |
 | ✅ | Durable store: crash-safe, locked between processes, content-addressed | 0.3 |
 | ✅ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `status()` | 0.3 |
-| 🚧 | Baseline Profile, benchmarks, the cross-engine suite against upki | 0.3 |
+| ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
+| ⏳ | Baseline Profile | 0.3 |
 | ⏳ | Intermediate preloading, OneCRL, Chrome CRLSets | M2 (0.4 → 1.0) |
 | ⏳ | Certificate Transparency policy | M3 |
 | ⏳ | Per-anchor distrust | M4 |
