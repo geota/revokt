@@ -132,16 +132,18 @@ class RevoktStartAsyncTest {
         val future = revokt.startAsync()
         val completedOn = AtomicReference<Thread>()
         val lifecycleThen = AtomicReference<RevoktLifecycle>()
-        val stage =
-            future.whenComplete { _, _ ->
-                completedOn.set(Thread.currentThread())
-                lifecycleThen.set(revokt.lifecycleNow)
-            }
+        val ran = CountDownLatch(1)
+        future.whenComplete { _, _ ->
+            completedOn.set(Thread.currentThread())
+            lifecycleThen.set(revokt.lifecycleNow)
+            ran.countDown()
+        }
         assertTrue(blocked.entered.await(5, TimeUnit.SECONDS))
         assertFalse(future.isDone, "start() waits for the held start task")
         released.countDown()
+        // Waited on a latch, not get(): a thread blocked in get() may run a pending stage itself once the future is done.
+        assertTrue(ran.await(30, TimeUnit.SECONDS))
         assertEquals(null, future.failure())
-        stage.get(5, TimeUnit.SECONDS)
         assertEquals(RevoktLifecycle.STARTED, lifecycleThen.get())
         assertEquals("test-io", completedOn.get().name, "completed on the configured I/O executor")
     }
