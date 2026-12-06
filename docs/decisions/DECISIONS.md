@@ -1607,6 +1607,25 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `CertificateDer` (`revocation/mod.rs` 187-188, `rustls-upki/src/lib.rs` 149), which is `Cert::from_der` over those
     bytes (`end_entity.rs` 68-72, `cert.rs` 58-77); a failing candidate issuer is skipped (`verify_cert.rs` 112-113).
     Neither reads a certificate a second way.
+- 2026-12-05 (lead, #100, for the maintainer to confirm): **the JSON differential is its own fuzz target in jvmOracle,
+  which `fuzz.yml` fuzzes nightly under `-Prevokt.native` (B115).** `JsonDifferentialFuzzTest.againstCanonicalJson`
+  holds every input to `JsonFuzzTest`'s properties, then compares revokt with `canonical_json` 0.7.0 in process through
+  B112's binding by `CanonicalJsonDifferential`, the comparison the recorded goldens now make too, so the two cannot
+  drift. It admits the test plan's three declared differences and no other, and a `canonical_json` panic fails. The
+  duplicate-key class ("duplicate keys, which revokt rejects") is admitted only when `ReferenceDuplicateScan`, test code
+  that shares nothing with revokt's parser, finds two members of one object with the same name after unescaping, so a
+  duplicate revokt only claims is a finding; `CanonicalJsonDifferentialTest` holds every failing branch on made-up
+  oracle answers.
+  `JsonFuzzTest` stays the JDK-only target whose committed inputs the PR tier replays; the build copies them as the new
+  target's seeds rather than committing them twice. `fuzzTargets` also scans `src/jvmOracle/kotlin` and marks such a
+  target `oracle`. For it `fuzz.yml` installs the pinned Rust toolchain, runs `jvmOracleTest` with `-Prevokt.native`,
+  and passes the flag to `fuzzReplay`, `fuzzMinimize` and `fuzzMerge`, which under it run on the jvmOracle classpath
+  with `jvmOracleTest`'s JVM settings on top of jvmTest's. So the oracle target gets the nightly's corpus, reproduce,
+  sealing and advisory path unchanged, at the cost of a cargo build in its jobs; fuzzing in the nightly `native` job
+  instead would print a finding into a public log. The comparison parses without the input cap, so the parser is
+  compared at every length up to `-max_len`. `-max_len` stays a number in each target's KDoc, as `fuzzTargets` reads
+  it; build-logic cannot read `RevoktLimits`, so `JsonFuzzLimitsTest` keeps both JSON targets' number at
+  `MAX_JSON_BYTES + 1`. upki and Firefox: not applicable (neither runs a JVM fuzz target against an in-process oracle).
 - 2026-12-05 (lead, #472, for the maintainer to confirm): **the emulator images' large-corpus recordings are revokt-corpus
   files the device writes and the job uploads (B116).** Each image's recording of the large corpus is
   `replay/android/<key>/<0-f>.tsv.gz` in revokt-corpus, sharded by the first hex digit of each input's SHA-256 like the

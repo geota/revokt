@@ -15,7 +15,9 @@ import java.math.BigDecimal
  * `BigDecimal` reads it as zero, the one property a record's `deleted` takes from it. The parse stays within spec §6.5's 20·len + 64 KiB ([JsonBudget]): checked in replay,
  * not under Jazzer's instrumentation (see `instrumented`) or where the JVM has no allocation counter.
  * `-max_len=4194305`, `RevoktLimits.MAX_JSON_BYTES` + 1, so the over-cap rejection is reached. With `JAZZER_FUZZ`
- * unset JUnit replays the committed inputs in `JsonFuzzTestInputs/`.
+ * unset JUnit replays the committed inputs in `JsonFuzzTestInputs/`, JDK-only. The differential against
+ * `canonical_json` is `JsonDifferentialFuzzTest` (jvmOracle, #100), which runs these properties first and has these
+ * inputs as its seeds.
  */
 class JsonFuzzTest {
     @FuzzTest(maxDuration = "60s")

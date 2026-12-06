@@ -558,8 +558,21 @@ if (providers.gradleProperty("revokt.native").isPresent) {
             javaLauncher.set(oracleLauncher)
             dependsOn(buildRevoktOracle)
             jvmArgumentProviders.add(OracleNative(oracleLibrary.asFile, oracleCli.asFile))
+            // Spec §9.1 harness heap while fuzz.yml fuzzes this compilation's target (#100), as for jvmTest above.
+            if (jazzerFuzz == "1" || jazzerFuzz == "true" || jazzerFuzz == "yes") maxHeapSize = "256m"
         }
     tasks.named("check") { dependsOn(jvmOracleTest) }
+    // #100: the differential JSON target's seeds are JsonFuzzTest's committed inputs, copied rather than committed twice,
+    // so jvmOracleTest replays them through both implementations and the nightly starts its corpus from them.
+    val differentialSeeds =
+        tasks.register<Sync>("jsonDifferentialSeeds") {
+            description = "JsonFuzzTest's committed inputs as JsonDifferentialFuzzTest's seeds (#100)."
+            from("src/jvmTest/resources/dev/revokt/engine/json/JsonFuzzTestInputs") {
+                into("dev/revokt/engine/json/JsonDifferentialFuzzTestInputs")
+            }
+            into(layout.buildDirectory.dir("generated/jvmOracleSeeds"))
+        }
+    kotlin.sourceSets.named("jvmOracle") { resources.srcDir(differentialSeeds) }
 }
 
 class OracleNative(
