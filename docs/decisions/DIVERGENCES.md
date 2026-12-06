@@ -299,7 +299,30 @@ audit. Rows with a follow-up issue change when that issue lands.
 | L3 | OneCRL's changeset is bounded by `MAX_JSON_BYTES`, not `MAX_CHANGESET_RECORDS` | n/a | No record cap | aligned in effect | OneCRL records carry no attachment; 1,918 records today | DECISIONS B126 | kept |
 | L4 | The denylist is the union of Chromium's `kSPKIBlockList` and webpki 0.103.17's `DISTRUSTED_SPKIS`, by SPKI SHA-256, on every certificate and anchor, not exemptable | v1.0.1's webpki (0.104.0-alpha.7) has no list; 0.103.17 has the 8 eMudhra SPKIs, by SPKI contents (`src/verify_cert.rs:929-939`) | No compiled-in SPKI list; its eMudhra keys are OneCRL records | stricter than each | The union of both deployed lists; neither has an exemption | DECISIONS B128 | kept |
 
-## 9. Intermediate preloading (§7.4, M2; #506)
+## 9. Chrome CRLSet (#508, spec crlset.md)
+
+Rows from the #508 spec promotion. References: Chromium at `87c0b533` ("CS" = `net/cert/crl_set.cc`, "RC" =
+`net/cert/internal/revocation_checker.cc`, "CV" = `components/crx_file/crx_verifier.cc`, "CVSF" =
+`services/cert_verifier/cert_verifier_service_factory.cc`); Firefox at cac25a6 and upki v1.0.1 have no CRLSet, so
+their cells name the nearest counterpart or "none". Every Chromium cell is src, read 2026-12-06 (Appendix A, "#508
+sources").
+
+| # | revokt | Chromium | Firefox / upki | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| CS1 | Update check by `GET update2/crx?response=redirect`; the `302`'s `Location` read as data and fetched under `allowedDomains`, https only | `update2/json` with "always signed" responses and an `http` fallback; the CRLSet component needs no encryption (`component_updater_url_constants.cc:9-21`, `configurator_impl.cc:78-90`, `crl_set_component_installer.cc:119-121`) | Remote Settings (§7.1) / none | different | `HttpFetcher` is GET-only; integrity is the CRX | spec (crlset.md), B132 | open |
+| CS2 | `NotAfter` required, an integer | optional (0 = never expires), a double truncated (CS:272-278) | none | stricter | without it the dataset has no freshness | B134, B135 | open |
+| CS3 | A hash list or `LimitedSubjects` of a type other than array, object or `null` is refused | read as absent (CS:163-232) | none | stricter | absent would drop every block | B134 | open |
+| CS4 | No trailing comma, no duplicate key in the header | `JSON_ALLOW_TRAILING_COMMAS` (CS:82-83) | none | stricter | §7.1's JSON rules | B134 | open |
+| CS5 | `Sequence` 0 to 2^31 − 1 | `int` cast to `uint32`, so a negative one outranks all (CS:267-277) | none | stricter | | B134 | open |
+| CS6 | A parent listed twice is refused | the last record's serials replace the earlier (CS:309-310, 323-324) | none | stricter | dropping serials fails open | B134 | open |
+| CS7 | Each hash exactly 32 bytes of padded base64 | any base64; a hash of another length never matches (CS:163-192) | none | stricter | | B134 | open |
+| CS8 | An expired CRLSet keeps firing `CRLSET`; `DataState.stale` is the expiry | the same: expiry ends only the leaf `GOOD` (RC:378-396, CVSF:404-414) | OneCRL has no freshness gate (`cert_storage/src/lib.rs:405-441`) / none | — | | B135 | aligned |
+| CS9 | `KnownInterceptionSPKIs` fire nothing | a status flag for the interstitial (`cert_verify_proc.cc:498-515`) | none | different | no interstitial in a library | B136 | open |
+| CS10 | Chromium's compiled-in `kSPKIBlockList` and `kKnownInterceptionList` are not part of `CRLSET` | appended to every parsed CRLSet (CS:350-360) | Firefox's built-in OneCRL dump / none | different | not in the signed component; `kSPKIBlockList` is in the bundled denylist (onecrl.md §3, B128) | B136 | open |
+| CS11 | CRX3: a 64 KiB header cap, at most 8 proofs, `crx_id` must be the CRLSet key's id | no header cap but `INT_MAX`, no proof cap, any proof whose key's id is the declared one (CV:128-136, 204-244) | content signature (§7.1) / none | stricter | bounds work on unsigned input | B133 | open |
+| CS12 | The stored CRX is verified again at every load | the unpacked `crl-set` is read back unverified (`crl_set_component_installer.cc:43-52`) | none | stricter | everything stored stays signed | B138 | open |
+
+## 10. Intermediate preloading (§7.4, M2; #506)
 
 References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.104.0-alpha.7, Firefox at cac25a6
 ("RSS" = `RemoteSecuritySettings.sys.mjs`, "NSSTD" = `NSSCertDBTrustDomain.cpp`). Every reference cell was read for #506.
@@ -315,10 +338,11 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 | I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
 
 ## Log
-- 2026-12-06 (#506): I1 to I7 added for the M2 intermediate preload, against Firefox at cac25a6
+- 2026-12-06 (#506): §10 added, I1 to I7 for the M2 intermediate preload, against Firefox at cac25a6
   (`RemoteSecuritySettings.sys.mjs`, `Attachments.sys.mjs`, `remote-settings.sys.mjs`, `cert_storage/src/lib.rs`,
   `NSSCertDBTrustDomain.cpp`, `services/settings/dumps/security-state/moz.build`) and upki v1.0.1 at 9821cce
   (`upki-mirror/src/bin/intermediates.rs`, `upki/src/revocation/index.rs`) with rustls-webpki 0.104.0-alpha.7.
+- 2026-12-06 (#508): §9 added, the Chrome CRLSet rows CS1 to CS12 from the spec promotion (crlset.md, B132 to B138).
 - 2026-12-06 (#507): L1 to L4 added, OneCRL, the denylist and the L1/L2 layer, against Firefox at cac25a6
   (`RemoteSecuritySettings.sys.mjs:167-275`, `cert_storage/src/lib.rs:388-440`, `NSSCertDBTrustDomain.cpp:477-547`),
   Chromium at 87c0b533 (`crl_set.cc:350-376, 511-518`, `revocation_checker.cc:340-381`) and rustls-webpki 0.103.17.

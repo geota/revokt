@@ -1026,6 +1026,57 @@ tests; **live checks** are informational.
     `NO_ISSUER(PLATFORM_ONLY)`); a stand-in leaf whose issuer key is in no preload, with the engine answering
     `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
     keys. No fixture holds a key recovered from the incident.
+- **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys
+  standing in for the two pins through `ChromeCrlSet.Builder`, plus the low-memory production CRX of Appendix A's
+  "#508 sources" (38,525 bytes, its archive under BSD-3-Clause), committed under `corpus/crlset/`, which verifies under
+  the default pins):
+  - `ChromeCrlSetBuilderTest`: no preset and no default configuration names a CRLSet source; `FULL` and
+    `ANDROID_LOW_MEMORY` differ only in the cohort, which `newBuilder()` keeps; `updateUrl` follows §4's R source-URL
+    rule and `allowedDomains` `MozillaRemoteSettings.Builder`'s checks (a single label, a host outside the grammar).
+  - `Crx3VerifierTest` (each → `CRX_INVALID` unless stated): the production file verifies; `CrOD`, `Cr24` version 2
+    or 4, a header length of 64 KiB + 1, a file shorter than its header; each of the three ZIP tokens inside the header;
+    a header that is not a `CrxFileHeader`, a `signed_header_data` that is not a `SignedData`, a `crx_id` other than the
+    CRLSet key's id; no proof under the CRLSet key; no proof under the publisher key; a proof under Chromium's test
+    publisher key in place of it; nine proofs; a field-2 proof under an EC key and a field-3 proof under an RSA key; a
+    proof whose key does not parse; one flipped bit in each proof's signature, in `signed_header_data` and in the
+    archive, each also with every other proof valid; a fourth proof under an unknown key that verifies → verifies; an
+    unknown header field and a `signed_header_data` given twice, the last one valid → verifies; a verifier answering
+    `UNSUPPORTED` → `CRX_INVALID`.
+  - `CrlSetArchiveTest` (each → `CRLSET_MALFORMED` unless stated): the production archive's extra entries are left
+    unread; no `crl-set`, two `crl-set`, `CRL-SET` alone, a local header naming another file than its central entry;
+    a deflated `crl-set` → reads; an entry that inflates past `MAX_CRX_BYTES`; a manifest that is not an object, has no
+    `version`, a numeric `version`, `"1.02"`, `"1.2.3.4.5"`, `"4294967296"` or `""`; `"10968"` and `"1.0.0.0"` → read.
+  - `CrlSetParseTest` (each → `CRLSET_MALFORMED` unless stated): the production file parses to Appendix A's low-memory counts; a
+    header length past the file; a trailing comma, a duplicate key; `ContentType` absent or `"crlset"`; `Version` 1, or
+    `0.0`; `Sequence` absent, -1, 2^31, `1.5`; `NotAfter` absent, -1, 2^53, `1.5`; `BlockedSPKIs` a string, an object,
+    holding a number, a 31-byte or unpadded hash; `KnownInterceptionSPKIs` `null` → empty; `LimitedSubjects` an array,
+    a value that is not an array, a key that is not a 32-byte hash; a record cut inside its parent, its count or a
+    serial; a count of 2^25 + 1; a parent listed twice; `DeltaFrom` 7 and an unknown member → parse, unread; an empty
+    body → no serials; `BlockedInterceptionSPKIs` entries block as `BlockedSPKIs` do.
+  - `CrlSetSyncTest` [`FakeHttpFetcher`]: the update check's URL for each cohort with and without a live generation;
+    `204` beside a live generation → `UNCHANGED` with no CRX fetched, and with none → `FAILED` with `UPDATE_CHECK`; a
+    `302` whose `Location` is `http`, has a port other than 443, a query, userinfo, a host outside `allowedDomains`, or is missing or
+    doubled → `FAILED` with `UPDATE_CHECK`, nothing fetched; a `500`, a thrown fetcher and a `200` to the check →
+    `UPDATE_CHECK`; the CRX fetch `404`, thrown, or over `MAX_CRX_BYTES` → `CRX_FETCH`; with `Sequence` 100 live, 99 →
+    `SKIPPED` with `ROLLBACK_REFUSED`, 100 with other bytes → `UNCHANGED` keeping the stored file, 101 → installs and the
+    watermark is 101; with no generation loaded and a watermark of 100, 90 → installs and the watermark is 90; a
+    `Location` swapped to an older signed CRX → `ROLLBACK_REFUSED`; `Retry-After: 60` on the check → a 60 s wait; each
+    `FAILED` code advances `consecutiveFailures` and installs nothing; the source's state is its own `sourceId` entry
+    beside Remote Settings'.
+  - `CrlSetStoreTest`: an install writes the CRX as `crlset/<cohort>/generations/<sha256>` and the pointer; a restart
+    loads it, verifying and parsing again; a stored file with one flipped bit, or over `MAX_CRX_BYTES`, is a failed load
+    and the recovery chain takes `previous`; a cohort change neither reads nor floors on the other cohort's state.
+  - `CrlSetEvaluateTest` (each over §4's path aggregation): a blocked SPKI on the leaf, an intermediate and the anchor
+    → a hit on that certificate; a `LimitedSubjects` subject with its key listed → no hit, with another key → a hit; a
+    serial listed under the issuer's SPKI hash → a hit, under another parent → none; the DER serial `00 80 01` matches
+    the listed `80 01`, `80 01` (negative) matches nothing, `00` matches `00`; the anchor's serial is never looked up;
+    each hit's `Finding.PathHit` carries its `recordId`; a hit on one path and a clean
+    second path → `CRLSET` does not fire; an expired CRLSet (`NotAfter` one second before now) still fires `CRLSET` with
+    `ageMillis` 1000, its `DataState.stale` false under the presets and true under a `CRLSET` staleness entry of
+    `staleAfter` 0, while one expiring one second after now has `ageMillis` 0 and is not stale under that entry; a required `CRLSET` with no generation → `NO_DATA` once not pending, and V
+    `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for it; a known-interception SPKI on the path → no rule and no finding;
+    a key of Chromium's compiled-in `kSPKIBlockList` absent from the file → no `CRLSET` hit (it is a `DENYLIST` hit,
+    onecrl.md §3).
 
 ### 9.1 Fuzzing requirement
 
@@ -1038,7 +1089,9 @@ PEM; the nameConstraints and subjectAltName readers of the walker's issuer rules
 the mailbox grammar, and the subject's emailAddress and CN-ID reader (`NameConstraintsFuzzTest`, #237); the store
 readers of what a disk can rot: `current`, `updater.json`, the generation file and `store.version`, size cap and
 re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFuzzTest`);
-the path walker (below); [M2] CRX3, zip, `crl-set`, OneCRL records, the denylist JSON, preload DER; [M3] precert TBS, log
+the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
+(`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
+the denylist JSON, preload DER; [M3] precert TBS, log
 list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through

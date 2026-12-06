@@ -20,8 +20,9 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    `docs/spec/android.md` (§5.2's Android binding), `docs/spec/ktor.md` (§5.4's Ktor adapters),
    `docs/spec/store.md` (§6.5's store, with §3's storage seam it runs on),
    `docs/spec/seed-archive.md` (§6.5's seed archive and writer),
-   `docs/spec/x5u-chain.md` (§7.1's x5u chain), `docs/spec/intermediates.md` (§7.4's intermediate preloading) and
-   `docs/spec/onecrl.md` (§7.5's OneCRL and denylist, with §5.5's L1/L2 layer). Beside them,
+   `docs/spec/x5u-chain.md` (§7.1's x5u chain), `docs/spec/intermediates.md` (§7.4's intermediate preloading),
+   `docs/spec/onecrl.md` (§7.5's OneCRL and denylist, with §5.5's L1/L2 layer) and `docs/spec/crlset.md` (§7.5's
+   Chrome CRLSets). Beside them,
    `docs/spec/references.md` is the verification log (Appendix A), `docs/spec/CHANGELOG.md` holds the "Changes in
    revision N" blocks, and `docs/design/` holds non-normative notes for later milestones and cut features, each
    promoted into the core when its milestone starts. A code PR that implements a section says so with the `Spec:`
