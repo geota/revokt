@@ -1560,6 +1560,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   compatible versions, which cargo-deny's advisory and yanked checks then judge; the crates on the verdict path
   (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
   upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
+- 2026-12-05 (lead, #142, for the maintainer to confirm): **the cross-engine suite's inputs and its non-answer oracle
+  (B111).** The suite (`CrossEngineSuiteTest`, nightly `native` job) runs legs (i) and (iii) on two generations each,
+  Mozilla's `compat` full filter of 2026-10-17 alone and with its delta of 2026-10-21 (`corpus/clubcard`), the states a
+  signed channel passed through; a delta alone is not a generation, since a channel needs exactly one full (the
+  2026-11-08 buildIndex entry, Firefox's rule). Its chains are revokt-corpus's CT seed leaves of index issuers, each
+  with the issuer `CtSeedTest` pairs it with (subject and a JDK signature check against an issuer-corpus certificate whose SPKI is an
+  index key): spec §11's "the issuer taken from the corpus chain's presented order" assumes chains, and the corpus holds
+  leaves. Leaves of other issuers are left out, since no recorded pairing names their issuer. The committed
+  `compat-full` and `compat-delta` goldens' queries run too, so the suite has `REVOKED` answers without the large corpus.
+  The finer split of the non-answer class is judged against `revokt-oracle goldens` (`clubcard-crlite` 0.6.2) per
+  filter, aggregated over the generation's filters by spec §6.2 (`NOT_ENROLLED` when a filter covers an SCT,
+  `NOT_COVERED` when none does), with `NO_SCTS` expected exactly when the query has no SCT. upki: `Index::check`
+  (`index.rs` at `9821cce`) is the same aggregate over the filters whose index windows hold an SCT, folding
+  `NotEnrolled` and `NotCovered` into one answer, which is why the split needs `clubcard-crlite` rather than upki;
+  Firefox: not applicable (one engine, cert_storage, with no second engine to compare).
 - 2026-12-05 (maintainer, #478): **the JDK read fallback is deleted: each platform certificate's `getEncoded()` is
   parsed once, and a parse failure fails it (B113).** It supersedes the 0.2 note's "Read fallback" (the §9.2 canon on
   a `STRUCTURE` failure) and narrows #127. With B91 rejecting non-DER as `NOT_DER`, the fallback could still rebuild

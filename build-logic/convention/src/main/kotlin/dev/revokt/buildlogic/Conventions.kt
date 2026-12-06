@@ -86,6 +86,26 @@ internal fun declaredDependencies(project: Project, vararg configurationNames: S
         .map { "${it.group}:${it.name}" }
         .toSet()
 
+/** `group:name` of every dependency constraint on the named outgoing configurations (read at configuration time). */
+internal fun declaredConstraints(project: Project, vararg configurationNames: String): Set<String> =
+    configurationNames.mapNotNull { project.configurations.findByName(it) }
+        .flatMap { it.allDependencyConstraints }
+        .map { "${it.group}:${it.name}" }
+        .toSet()
+
+/**
+ * [task]'s view of [project]'s publications as published (#146): every generated POM and Gradle module file, each
+ * generated first.
+ */
+internal fun publicationFilesOf(project: Project, task: VerifyDependencyScopesTask) {
+    task.publicationFiles.from(
+        project.layout.buildDirectory.dir("publications").map { dir ->
+            dir.asFileTree.matching { include("**/pom-default.xml", "**/module.json") }
+        },
+    )
+    task.dependsOn(project.tasks.matching { it.name.startsWith("generatePomFileFor") || it.name.startsWith("generateMetadataFileFor") })
+}
+
 /**
  * CI matrix (CONTRIBUTING §6): the build always runs on JDK 21; `-Prevokt.testJdk=<n>` runs the tests on another
  * installed JDK (detected through `org.gradle.java.installations.fromEnv` in CI, never auto-downloaded).

@@ -51,11 +51,23 @@ class JvmLibraryPluginFunctionalTest {
     private fun runner(dir: File, vararg args: String): GradleRunner =
         GradleRunner.create().withProjectDir(dir).withPluginClasspath().withArguments(*args, "--offline", "--stacktrace")
 
+    /**
+     * `verifyDependencyScopes` on the probe's revokt-jsse, without generating its POM and module file (which resolves its
+     * classpath, which an offline probe cannot lock); VerifyDependencyScopesTaskTest covers the scan of those files.
+     */
+    private fun scopes(dir: File): GradleRunner =
+        runner(
+            dir,
+            ":revokt-jsse:verifyDependencyScopes",
+            "-x", ":revokt-jsse:generatePomFileForMavenPublication",
+            "-x", ":revokt-jsse:generateMetadataFileForMavenPublication",
+        )
+
     @Test
     fun `revokt-engine as api in revokt-jsse passes verifyDependencyScopes`() {
         val dir = project("api")
         try {
-            val result = runner(dir, ":revokt-jsse:verifyDependencyScopes").build()
+            val result = scopes(dir).build()
             assertEquals(TaskOutcome.SUCCESS, result.task(":revokt-jsse:verifyDependencyScopes")?.outcome, result.output)
         } finally {
             dir.deleteRecursively()
@@ -66,7 +78,7 @@ class JvmLibraryPluginFunctionalTest {
     fun `revokt-engine as implementation in revokt-jsse fails verifyDependencyScopes`() {
         val dir = project("implementation")
         try {
-            val result = runner(dir, ":revokt-jsse:verifyDependencyScopes").buildAndFail()
+            val result = scopes(dir).buildAndFail()
             assertEquals(TaskOutcome.FAILED, result.task(":revokt-jsse:verifyDependencyScopes")?.outcome, result.output)
             assertTrue(result.output.contains("revokt-engine must be api in revokt-jsse"), result.output)
         } finally {

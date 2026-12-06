@@ -63,6 +63,10 @@ jvmTest; the tree but its `.git` is a test input, and the test heap is 4 GB). Th
   a new tag. Then regenerate the corpus's manifest (its README, "Manifest"), commit and tag the corpus, and update the
   pin with the new manifest hash in one revokt PR. D8-gap entries no rule justifies get their written justification
   from the corpus's `tools/limbo-gap-justifications/`; the writer keeps it on every later run.
+- **Cross-engine suite** (#142, test-plan.md §9.3; nightly `native` job): `revokt-engine-upki`'s `CrossEngineSuiteTest`
+  reads `ct-seed/` and `issuer/` under `-Prevokt.corpus` and turns each CT seed leaf of an index issuer into one
+  `CrliteQuery` (the index key, revokt's `rawSerial` and §9.2 SCTs), asked of the Kotlin and the upki engine. The issuer
+  is the leaf's pairing as `CtSeedTest` makes it (no walk: the corpus holds leaves, not chains).
 - **Remote Settings** (`remote-settings/`, #113): `cert-revocations/2026-11-19/changeset.json`, the CRLite changeset as
   served (both channels' records), and `x5u.pem`, the x5u chain its signature names, as served. They are not replay
   inputs. `JsonAllocationTest` holds the changeset to the 4·len + 64 KiB budget beside the intermediates changeset, and
