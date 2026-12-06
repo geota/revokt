@@ -1575,6 +1575,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`index.rs` at `9821cce`) is the same aggregate over the filters whose index windows hold an SCT, folding
   `NotEnrolled` and `NotCovered` into one answer, which is why the split needs `clubcard-crlite` rather than upki;
   Firefox: not applicable (one engine, cert_storage, with no second engine to compare).
+  - 2026-12-06 (maintainer): **`NOT_ENROLLED` and `NOT_COVERED` stay separate rules.** `STRICT` treats them oppositely
+    (§8): `NOT_COVERED`, a certificate newer than every filter's coverage, allows and is not exemptable, while
+    `NOT_ENROLLED`, an issuer outside a covering filter's index, rejects and is exemptable by anchor. One rule would
+    either reject every fresh certificate until the next filter or let `STRICT` pass any issuer CRLite does not know,
+    upki's fold into `NOT_COVERED` (allow). `clubcard-crlite` 0.6.2 returns the two as separate statuses.
 - 2026-12-05 (lead, #118, confirmed by the maintainer 2026-12-06): **the `revokt-oracle` Panama binding is a jvm compilation of
   revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B112).** Of #118's two layouts it is the
   source set of revokt-engine's tests rather than a module beside `revokt-engine-upki`: the compilation is associated
