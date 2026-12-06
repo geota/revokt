@@ -107,7 +107,7 @@ const cases = {
   'a spec edit without a fragment fails, and passes with the fragment of the Why issue': async () => {
     assert.equal(fragmentFailures(await lintFiles([specEdit])).length, 1);
     assert.deepEqual(fragmentFailures(await lintFiles([specEdit, fragment(1)])), []);
-    for (const f of ['docs/spec/test-plan.md', 'docs/spec/testing.md', 'docs/spec/name-constraints.md', 'docs/spec/trust-managers.md', 'docs/spec/android.md', 'docs/spec/ktor.md', 'docs/spec/store.md', 'docs/spec/seed-archive.md', 'docs/spec/x5u-chain.md', 'docs/spec/references.md']) {
+    for (const f of ['docs/spec/test-plan.md', 'docs/spec/testing.md', 'docs/spec/name-constraints.md', 'docs/spec/trust-managers.md', 'docs/spec/android.md', 'docs/spec/ktor.md', 'docs/spec/store.md', 'docs/spec/seed-archive.md', 'docs/spec/x5u-chain.md', 'docs/spec/intermediates.md', 'docs/spec/onecrl.md', 'docs/spec/crlset.md', 'docs/spec/references.md']) {
       assert.equal(fragmentFailures(await lintFiles([{ ...specEdit, filename: f }])).length, 1, f);
     }
   },
