@@ -12,7 +12,7 @@ import org.gradle.kotlin.dsl.register
  * (CONTRIBUTING §6). Each is its own build so it resolves the artifacts the way a consumer would.
  */
 internal fun Project.registerConsumerBuilds() {
-    val version = providers.gradleProperty("revokt.version").getOrElse("0.1.0-SNAPSHOT")
+    val version = providers.gradleProperty("revokt.version").getOrElse("0.4.0-SNAPSHOT")
     val publishAll = tasks.register("publishAllToMavenLocal") {
         description = "publishToMavenLocal on every published module, for the consumer builds."
         group = "revokt"

@@ -24,6 +24,24 @@ internal class GenerationSnapshot(
     /** One entry per configured dataset. */
     val datasets: Map<Dataset, DatasetGeneration> = buildMap { putAll(datasets) }
 
+    init {
+        for ((dataset, generation) in this.datasets) {
+            if (generation.pathEvidence == null) continue
+            require(dataset in PATH_LAYER_RULES) { "$dataset is not an L1/L2 dataset, so it has no path evidence" }
+            require(generation.generationId != null) { "$dataset has path evidence without a generation" }
+        }
+    }
+
+    /**
+     * The L1/L2 datasets the path layer tests (onecrl.md §4 "Where it runs"): each one with a generation and its
+     * [PathEvidence], in `Rule.PRECEDENCE` order of their rules. A dataset with no generation tests nothing.
+     */
+    val pathEvidence: Map<Dataset, PathEvidence>
+        get() =
+            buildMap {
+                for (dataset in PATH_LAYER_RULES.keys) datasets[dataset]?.pathEvidence?.let { put(dataset, it) }
+            }
+
     override fun equals(other: Any?): Boolean =
         other is GenerationSnapshot &&
             generationEpoch == other.generationEpoch &&
@@ -47,6 +65,9 @@ internal class GenerationSnapshot(
  * - [generationFile]: the name of the stored generation file the engine was given this generation from (spec §6.5: the
  *   loader keeps the served generation's name beside the snapshot), null when it has none. A hash name cannot be
  *   derived from [generationId], so the next install's `previous`, the delta base and a retried flip read it here.
+ * - [pathEvidence]: an L1/L2 dataset's matcher over this generation (onecrl.md §4), null for every other dataset and
+ *   whenever [generationId] is null. It lives on the generation so that a republication carrying the generation
+ *   carries its evidence, and an install replacing it replaces both.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -57,4 +78,5 @@ internal data class DatasetGeneration(
     val pending: Boolean,
     val staleGateOpen: Boolean,
     val generationFile: String? = null,
+    val pathEvidence: PathEvidence? = null,
 )

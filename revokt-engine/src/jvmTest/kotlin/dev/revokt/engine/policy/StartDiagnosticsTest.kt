@@ -64,6 +64,22 @@ class StartDiagnosticsTest {
     }
 
     @Test
+    fun `the rules that entered rejecting at 0_4 raise no RULE_FLIPPED_THIS_MINOR (onecrl md section 5)`() {
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val explicit =
+                policy
+                    .newBuilder()
+                    .rule(Rule.ONECRL, Outcome.REJECT)
+                    .rule(Rule.ISSUER_UNKNOWN_TO_MOZILLA, Outcome.REJECT)
+                    .build()
+            for (p in listOf(policy, explicit)) {
+                val codes = startDiagnostics(p.form, emptySet(), null, now).map { it.code }
+                assertTrue(DiagnosticCode.RULE_FLIPPED_THIS_MINOR !in codes, "${p.form.preset}")
+            }
+        }
+    }
+
+    @Test
     fun `RULE_FLIPPED_THIS_MINOR fires for a row flipped this minor that the policy rejects as its preset does`() {
         val table: (Preset, Rule) -> String? = { preset, rule ->
             when {

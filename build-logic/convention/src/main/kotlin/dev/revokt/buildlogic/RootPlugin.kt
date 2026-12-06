@@ -130,7 +130,7 @@ class RootPlugin : Plugin<Project> {
             fixture.set(layout.projectDirectory.file(RULE_FIXTURE))
             this.baseRef.set(baseRef)
             required.set(explicitBase.isPresent)
-            projectVersion.set(providers.gradleProperty("revokt.version").orElse("0.1.0-SNAPSHOT"))
+            projectVersion.set(providers.gradleProperty("revokt.version").orElse("0.4.0-SNAPSHOT"))
             baseVersion.set(
                 baseRef.flatMap { ref ->
                     val show =
@@ -182,7 +182,7 @@ class RootPlugin : Plugin<Project> {
 
         allprojects {
             group = Conventions.GROUP
-            version = rootProject.providers.gradleProperty("revokt.version").getOrElse("0.1.0-SNAPSHOT")
+            version = rootProject.providers.gradleProperty("revokt.version").getOrElse("0.4.0-SNAPSHOT")
             val perProject = tasks.register<ResolveAndLockAllTask>("resolveAndLockAllProject") {
                 group = "revokt"
                 notCompatibleWithConfigurationCache("resolves configurations from a task action")

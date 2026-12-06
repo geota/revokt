@@ -21,6 +21,9 @@ class PolicyVocabularyTest {
         assertEquals(
             setOf(
                 "REVOKED",
+                "DENYLIST",
+                "ONECRL",
+                "CRLSET",
                 "PATH_BUDGET_EXCEEDED",
                 "NO_DATA",
                 "ENGINE_ERROR",
@@ -30,6 +33,7 @@ class PolicyVocabularyTest {
                 "NOT_ENROLLED",
                 "NO_SCTS",
                 "NOT_COVERED",
+                "ISSUER_UNKNOWN_TO_MOZILLA",
                 "STALE",
             ),
             Rule.entries.mapTo(HashSet()) { it.name },
@@ -41,7 +45,7 @@ class PolicyVocabularyTest {
         val expected =
             mapOf(
                 "RuleClass" to listOf("EVIDENCE", "UNEVALUABLE", "NON_ANSWER", "DATA_QUALITY"),
-                "Layer" to listOf("PATH", "CRLITE"),
+                "Layer" to listOf("PATH", "CRLITE", "DENYLIST", "ONECRL", "CRLSET"),
                 "PathStatus" to
                     listOf(
                         "FOUND",
@@ -59,7 +63,7 @@ class PolicyVocabularyTest {
                         "UNSUPPORTED_ALGORITHM",
                         "PLATFORM_ONLY",
                     ),
-                "Dataset" to listOf("CRLITE"),
+                "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST"),
                 "ChainSource" to listOf("PLATFORM", "RECONSTRUCTED"),
                 "ParseReason" to listOf("STRUCTURE", "OVERSIZE", "PRODUCER_UNKEYABLE"),
                 "KeyabilityClause" to
