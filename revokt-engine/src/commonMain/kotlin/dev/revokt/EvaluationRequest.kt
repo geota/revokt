@@ -10,9 +10,8 @@ import okio.ByteString.Companion.toByteString
  * What [Evaluator.evaluate] is asked about (spec §4): a presented chain, which is walked (decision steps 2 to 6), or
  * one platform-verified path, which is trusted without re-verification and skips the walk, or both, the path then
  * starting with the presented leaf; plus the host and the evaluation time. Raw DER here is presumed to come from a
- * platform-accepted chain: `PARSE_FAILED` on caller-fabricated bytes is the caller's to police (§9.2), and these bytes
- * get no §9.2 read fallback. A value with a private constructor and a builder; equality is by content, and the DER is
- * copied when it is set.
+ * platform-accepted chain: `PARSE_FAILED` on caller-fabricated bytes is the caller's to police (§9.2). A value with a
+ * private constructor and a builder; equality is by content, and the DER is copied when it is set.
  */
 public class EvaluationRequest private constructor(
     builder: Builder,

@@ -89,16 +89,12 @@ internal object ProducerCorpus {
                 "tbs-signature-long5",
             ).map { "envelope/letsencrypt.org-1/$it" }
 
-    /**
-     * One replay input; [base] names the certificate a mutant came from and [path] the mutated header. A platform canon
-     * (spec §9.2 revision 39, the read fallback) carries the [parts] it was built from: it is its own `canon(encoded)`.
-     */
+    /** One replay input; [base] names the certificate a mutant came from and [path] the mutated header. */
     class Input(
         val name: String,
         val der: ByteArray,
         val base: String? = null,
         val path: String? = null,
-        private val parts: Oracle3b.Parts? = null,
     ) {
         /**
          * `canon(encoded)` (spec §9.2), its parts located by the reference view: 3a where it accepts, else 3b; null when
@@ -107,13 +103,11 @@ internal object ProducerCorpus {
         val canon: ByteArray? by lazy { canonParts?.canon() }
 
         /**
-         * The parts [canon] is built from: its TBS, TBS signature AlgorithmIdentifier and signature octets. Built from the
-         * goldens on each access, not retained: as hex for every input they took about 0.5 GB of the corpus heap (#490).
+         * The parts [canon] is built from: its TBS, TBS signature AlgorithmIdentifier and signature octets, as the
+         * reference view locates them (3a, else 3b). Built from the goldens on each access, not retained: as hex for every
+         * input they took about 0.5 GB of the corpus heap (#490).
          */
-        val canonParts: Oracle3b.Parts? get() = parts ?: referenceParts
-
-        /** The parts as the reference view locates them (3a, else 3b), whatever [parts] says; built on each access. */
-        val referenceParts: Oracle3b.Parts?
+        val canonParts: Oracle3b.Parts?
             get() {
                 val sha = der.toByteString().sha256().hex()
                 val missing = "$name: no %s golden; run native/revokt-oracle/record-goldens.sh"
@@ -230,8 +224,8 @@ internal object ProducerCorpus {
             .associate { line -> line.substringBefore('\t') to line.substringAfter('\t') }
 
     /**
-     * The bytes revokt reads for each input a platform oracle on this run accepts: oracle 1's `getEncoded()` or platform
-     * canon (the test JDK), and oracle 2's `getEncoded()` (Conscrypt, and each emulator image's recording, #386).
+     * The bytes revokt reads for each input a platform oracle on this run accepts: oracle 1's `getEncoded()` (the test
+     * JDK), and oracle 2's `getEncoded()` (Conscrypt, and each emulator image's recording, #386).
      */
     fun readInputs(): List<Input> =
         PlatformOracle.all.flatMap { oracle ->

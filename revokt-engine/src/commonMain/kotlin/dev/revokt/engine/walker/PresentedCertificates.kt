@@ -10,9 +10,9 @@ import dev.revokt.engine.parse.CertificateParser
  * The presented chain as `decide` reads it (spec §5.1 decision steps 2 and 3, §5.3), leaf first. `decide` asks for
  * each certificate's encoded size before it parses any but the leaf, so step 3's `MAX_PRESENTED` and
  * `MAX_PRESENTED_BYTES` cut bounds parsing; it reads the leaf first and each issuer only after that cut. A trust
- * manager's chain reads the platform's certificates on demand (`getEncoded()`, then the §9.2 read fallback), so its
- * reads may throw: on the leaf the throw is the catch boundary's (§5.5), and on an issuer `decide` drops that
- * candidate. [ByteChain] is a chain already in bytes, which never throws.
+ * manager's chain reads the platform's certificates on demand (`getEncoded()`, then its parse), so its reads may
+ * throw: on the leaf the throw is the catch boundary's (§5.5), and on an issuer `decide` drops that candidate.
+ * [ByteChain] is a chain already in bytes, which never throws.
  */
 internal interface PresentedCertificates {
     /** How many certificates were presented. */

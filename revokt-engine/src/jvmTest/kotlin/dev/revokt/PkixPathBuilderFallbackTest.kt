@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 /**
  * Spec §5.1 "PKIX fallback contract" on the JVM's [PkixPathBuilderFallback] over really signed chains: the path lists
- * the presented leaf's exact bytes first and the snapshot's bytes read for the anchor last; no path, a malformed leaf
+ * the presented leaf's exact bytes first and the snapshot's bytes for the anchor last; no path, a malformed leaf
  * and an anchor set the factory cannot read are null, never a throw; the anchors are parsed once per snapshot id and
  * digest; the path links by name from the leaf to the anchor; the date is the caller's; and the AIA property is left
  * alone (§10 item 13).
@@ -31,7 +31,6 @@ class PkixPathBuilderFallbackTest {
 
     private fun snapshot(
         vararg anchors: Issued,
-        read: List<ByteArray> = anchors.map { it.der },
         id: Long = ids++,
         sha256: ByteArray = ByteArray(32),
     ): AnchorSnapshot =
@@ -39,8 +38,7 @@ class PkixPathBuilderFallbackTest {
             .Builder()
             .id(id)
             .sha256(sha256)
-            .anchors(read)
-            .platformEncodings(anchors.map { it.der })
+            .anchors(anchors.map { it.der })
             .createdMillis(0)
             .build()
 
@@ -75,19 +73,6 @@ class PkixPathBuilderFallbackTest {
         assertTrue(path[0].contentEquals(presentedLeaf), "element 0 is the presented leaf's exact bytes")
         assertTrue(path[1].contentEquals(presentedIntermediate), "an intermediate is the bytes presented for it")
         assertContentEquals(root.der, path[2])
-    }
-
-    @Test
-    fun `fallback the anchor is the snapshot's bytes read, not its platform encoding`() {
-        val read = TestDer.bytes(0x30, 0x03, 0x02, 0x01, 0x07)
-        val path =
-            PkixPathBuilderFallback().build(
-                listOf(leaf.der, intermediate.der),
-                snapshot(root, read = listOf(read)),
-                PkixPki.NOW,
-            )
-        assertNotNull(path)
-        assertContentEquals(read, path.last(), "the anchor as revokt reads it, which decide matches by bytes")
     }
 
     @Test
