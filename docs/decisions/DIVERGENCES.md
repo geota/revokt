@@ -290,7 +290,26 @@ audit. Rows with a follow-up issue change when that issue lands.
 |---|---|---|---|---|---|---|---|
 | TM1 | A trust manager runs flow step 1 only (the platform verdict alone) in `CREATED` before `start()` and after `close()`, counting `unevaluated[NOT_STARTED]` or `[CLOSED]`; once `STARTED`, a dataset with no generation and not `pending` fires `NO_DATA` (`RevoktTrustManager.kt`) | No such window: `ServerVerifier::new` returns an error on `NoData` under `missing_data = Error`, so there is no verifier to handshake with (`rustls-upki/src/lib.rs:44, 70-75`, src, via B30) | Before a filter loads, CRLite has no filter, which is `Success`, and the check falls to OCSP (NSSTD:712-715, as R1); no not-started state was read | looser than upki | Creating trust managers before `start()` is the recommended main-thread pattern (§4 `NOT_STARTED` bullet), and clients that outlive `close()` keep working (§5.1 lifecycle); the window is counted, never silent | spec §4, §5.1; reviewer (#404 N7) | kept |
 
+## 9. Intermediate preloading (§7.4, M2; #506)
+
+References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.104.0-alpha.7, Firefox at cac25a6
+("RSS" = `RemoteSecuritySettings.sys.mjs`, "NSSTD" = `NSSCertDBTrustDomain.cpp`). Every reference cell was read for #506.
+
+| # | revokt | upki / webpki | Firefox | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| I1 | Every bundle entry is hashed against its signed record's size and SHA-256 before use | no client preload; the mirror checks each PEM's SHA-256 against CCADB's (`upki-mirror/src/bin/intermediates.rs:64-71`) | A cached bundle entry is used when its own `meta.json` matches the signed record's `last_modified`, `size` and `hash`, with no hash of the bytes (`Attachments.sys.mjs:83-91`) | stricter | The bundle is unsigned | B119 | kept |
+| I2 | All-or-nothing install: a failed fetch or mismatch fails the sync; a verified body that is not one readable certificate drops its record | none | A failed download or decode skips the record, retried next poll (RSS:418-423, 492-534) | stricter (transport); none (content) | Generations are immutable (S9); a bad signed record must not freeze the dataset | B119 | kept |
+| I3 | No preload before the first install: no seed | none | Desktop ships the records dump without certificates; Android ships nothing (`services/settings/dumps/security-state/moz.build:10-14`) | none | A seed would cost about 4 MB per app for the time until the first sync | B120 | kept |
+| I4 | A verified preload candidate with no anchor reachable is a `PRELOAD` terminal, used only after the fallback and only when no `ANCHOR` path exists | none (no preload; anchors then presented, webpki-104 `verify_cert.rs:73-112`) | No such terminal: a path ending at a preloaded intermediate is `ERROR_UNKNOWN_ISSUER` (NSSTD:296-319) | looser (evaluation only; the platform has accepted the chain) | CRLite needs the leaf's issuer key, which the preload certificate supplies | B123 | kept |
+| I5 | Preload candidates related by raw name, canonical name or SKI, as other store certificates (W4) | n/a | Exact subject bytes (`cert_storage/src/lib.rs:716-748`) | looser (candidate set) | One relation for every candidate | B123 | kept |
+| I6 | `NOT_ENROLLED` split by the preload's SPKI hashes into `NOT_ENROLLED` and `ISSUER_UNKNOWN_TO_MOZILLA` | `NotEnrolled` collapsed into `NotCoveredByRevocationData` (`upki/src/revocation/index.rs:339`) | No split; `NOT_ENROLLED` falls to OCSP (NSSTD:701-705) | different | `STRICT` can tell an unknown issuer from a known, unenrolled one | B122 | kept |
+| I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
+
 ## Log
+- 2026-12-06 (#506): I1 to I7 added for the M2 intermediate preload, against Firefox at cac25a6
+  (`RemoteSecuritySettings.sys.mjs`, `Attachments.sys.mjs`, `remote-settings.sys.mjs`, `cert_storage/src/lib.rs`,
+  `NSSCertDBTrustDomain.cpp`, `services/settings/dumps/security-state/moz.build`) and upki v1.0.1 at 9821cce
+  (`upki-mirror/src/bin/intermediates.rs`, `upki/src/revocation/index.rs`) with rustls-webpki 0.104.0-alpha.7.
 - 2026-11-28 (#358, #404 review N7): TM1 added, the trust manager's step-1-only window in `CREATED` and `CLOSED`,
   against upki at 9821cce (`rustls-upki/src/lib.rs:44, 70-75`) and Firefox as R1 records it.
 - 2026-11-25 (#287): T1 restated for the content-addressed store (blobs, generation files, the pointer). T2 widened:

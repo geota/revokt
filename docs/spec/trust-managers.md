@@ -117,6 +117,7 @@ monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
   `ANCHOR_REFRESH_MIN_INTERVAL`; otherwise every call shares one deferred rebuild, started at the later of the
   in-flight rebuild's end and the interval's end, and the walker-reason trigger drops its request (`RefreshAnchorsTest`,
   `CacheTest`). A rebuild whose snapshot `sha256` equals the current one keeps the current snapshot and id
-  (`RefreshAnchorsTest`). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
+  (`RefreshAnchorsTest`); [M2] a rebuild keeps the published preload set, and keeps the id only when the
+  `preloadGenerationId` is unchanged too ([intermediates.md](intermediates.md) "The preload set"). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
   `refreshAnchors()` throws `IllegalStateException` in `CREATED` and `CLOSED`, and `close()` fails a pending or
   deferred future with `IllegalStateException("closed")` (`RefreshAnchorsTest`).

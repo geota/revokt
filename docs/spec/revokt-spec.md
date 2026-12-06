@@ -11,10 +11,10 @@ builds on. Its companions:
 - [test-plan.md](test-plan.md): §9, the fixture rows, §9.1 fuzzing and the walker properties, §9.2 the differential
   parser oracle (normative);
 - [testing.md](testing.md), [name-constraints.md](name-constraints.md), [trust-managers.md](trust-managers.md),
-  [android.md](android.md), [ktor.md](ktor.md), [store.md](store.md), [seed-archive.md](seed-archive.md) and
-  [x5u-chain.md](x5u-chain.md): §3's test kit, §5.1's nameConstraints rule, §5.1's trust managers per delegate and
-  their caches, §5.2's Android binding, §5.4's Ktor adapters, §6.5's store with §3's storage seam, §6.5's seed archive
-  and writer, and §7.1's x5u chain (normative);
+  [android.md](android.md), [ktor.md](ktor.md), [store.md](store.md), [seed-archive.md](seed-archive.md),
+  [x5u-chain.md](x5u-chain.md) and [intermediates.md](intermediates.md): §3's test kit, §5.1's nameConstraints rule,
+  §5.1's trust managers per delegate and their caches, §5.2's Android binding, §5.4's Ktor adapters, §6.5's store with
+  §3's storage seam, §6.5's seed archive and writer, §7.1's x5u chain, and §7.4's intermediate preloading (normative);
 - [references.md](references.md): Appendix A, the verification log;
 - [CHANGELOG.md](CHANGELOG.md): what each revision changed, and why;
 - [`docs/design/`](../design/): non-normative notes for later milestones and cut features, each promoted into this
@@ -330,7 +330,7 @@ val revokt.evaluator: Evaluator; fun Revokt.Builder.pkixFallback(enabled: Boolea
 class SeedSource internal constructor(…) { companion object { fun none(): SeedSource } }   // jvmMain; internal open(): okio.Source? (Okio never appears in a public signature)
 // jvmMain: fun interface SeedOpener { fun open(): java.io.InputStream? }   // one functional type, usable from Java as a lambda; the companion also has @JvmStatic fun of(opener: SeedOpener): SeedSource /* asset packs, a downloaded seed; re-opened on every start task and sync() seed re-check; wrapped into okio internally */, @JvmStatic fun fromResource(path: String): SeedSource and @JvmStatic fun bundled(): SeedSource /* resolve through SeedSource::class.java.classLoader, then the thread context loader, in that order (app servers) */
 // jvmMain: object JvmSeedSource { @JvmStatic fun fromPath(path: java.nio.file.Path): SeedSource }   // mirrors JvmStorage
-class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations */; fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
+class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations; M2: intermediates */; /* M2: fun datasets(datasets: Set<Dataset>): Builder, the datasets the source syncs, default {CRLITE, INTERMEDIATES}, §7.4 */ fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
 @JvmOverloads fun revokt.sslContext(delegate: X509TrustManager? = null, keyManagers: Array<KeyManager>? = null): SSLContext
 fun RevoktTrustManager.status(): TrustManagerStatus; suspend fun RevoktTrustManager.awaitReady(); fun RevoktTrustManager.readyFuture(): CompletableFuture<Void>   // = the owning Revokt's; kept so a binding that holds only the trust manager can wait
 fun RevoktTrustManager.refreshAnchors(): CompletableFuture<Void>   // rebuilds the anchor snapshot on the loader (rate-limited by ANCHOR_REFRESH_MIN_INTERVAL; a failed rebuild keeps the snapshot); for delegates that reload their trust store
@@ -360,7 +360,7 @@ enum class Rule(val ruleClass: RuleClass, val layer: Layer?, val exemptable: Boo
     PATH_BUDGET_EXCEEDED(UNEVALUABLE, PATH, false), NO_DATA(UNEVALUABLE, null, true), ENGINE_ERROR(UNEVALUABLE, null, false),
     PARSE_FAILED(UNEVALUABLE, PATH, false), NO_ISSUER(UNEVALUABLE, PATH, true), NOT_DER(UNEVALUABLE, PATH, false),
     NOT_ENROLLED(NON_ANSWER, CRLITE, true), NO_SCTS(NON_ANSWER, CRLITE, true), NOT_COVERED(NON_ANSWER, CRLITE, false),
-                                                                        /* M2: ISSUER_UNKNOWN_TO_MOZILLA(NON_ANSWER, PATH, true); M3: CT_UNVERIFIED */
+                                                                        /* M2: ISSUER_UNKNOWN_TO_MOZILLA(NON_ANSWER, CRLITE, true), §7.4; M3: CT_UNVERIFIED */
     STALE(DATA_QUALITY, null, true);   // Rule.NO_DATA is driven by requiredDatasets, never by CrliteQueryResult.NO_DATA. The two data rules (NO_DATA, STALE) are exemptable: under STRICT a feed outage must not take down traffic under a private anchor the operator already exempted from CRLite; ExemptionContext carries path.anchorSha256 and host for the data rules too (the walk still runs)
     companion object { @JvmField val PRECEDENCE: List<Rule> = entries }                 // declaration order; a test asserts entries == entries.sortedBy { it.ruleClass }
 }
@@ -431,7 +431,7 @@ sealed class Finding {
     //   candidatesDropped: Int — presented or platform-built certificates the parser rejected and the walker never saw (§9.2 issuer corpus); also RevoktStatus.candidatesDropped
     //   walkStats — verifications (verifier calls) and candidatesExplored (the work budget's count): the walker's counters
     class Crlite : Finding() { val result: CrliteQueryResult; val issuerSpkiSha256: ByteArray?; val coverageEndMillis: Long? }
-    class DataState : Finding() { val dataset: Dataset; val generationId: String?   // "<changeset timestamp>/<last applied record id>", the last filter in buildIndex placement order (the full, then deltas by (effectiveTimestamp, id)); seed: seed id; null ⇔ no generation
+    class DataState : Finding() { val dataset: Dataset; val generationId: String?   // "<changeset timestamp>/<last applied record id>", the last filter in buildIndex placement order (the full, then deltas by (effectiveTimestamp, id)); seed: seed id; M2 INTERMEDIATES: "<changeset timestamp>" (§7.4); null ⇔ no generation
         val freshness: Freshness?; val fromSeed: Boolean; val sourceTimestampMillis: Long?; val ageMillis: Long?   // now − sourceTimestampMillis, clamped at 0 when the signed timestamp is ahead of the local clock (§7.1: no rule reads the local clock against signed data)
         val pending: Boolean                             // true until the loader's start task installs a generation for this dataset or ends (the seed step, then the first sync when a fetching source is configured, §5.1; in-process; the §8 STALE gate is the persisted one); false at the end of the start task whatever it found, a fetching source configured or not (`CrliteRuntimePollTest` "with no seed pending holds through the first sync"); Rule.NO_DATA never fires while pending (§5.1 overload table)
         val seedFormat: Int?                             // when fromSeed
@@ -454,8 +454,8 @@ fun interface Exemption { fun isExempt(context: ExemptionContext): Boolean   // 
         @JvmStatic fun platformOnly(): Exemption } }                         // context.path.reason == PLATFORM_ONLY; a null host or anchorSha256 never matches hostIn/anchorIn
 // Exemptions.kt, @file:JvmName("Exemptions"): infix fun Exemption.and(other: Exemption): Exemption; infix fun Exemption.or(other: Exemption): Exemption   // Java: Exemptions.and(a, b). CEL's && and ||: short-circuiting but commutative; the side that decides the result wins whatever the other side did (true or broken = broken or true = exempt; false and broken = broken and false = not exempt), and its partner's throw is absorbed and not recorded; with no deciding side the first throw propagates and is recorded as not exempt plus the EXEMPTION engine error (when both throw, the left operand's); a fatal error (§5.5's catch rule) propagates at once; the outcome and findings never depend on operand order
 class ExemptionContext private constructor(…) { val rule: Rule; val chain: PresentedChain? /* never null before M5; null for a non-X.509 credential */; val path: Finding.Path; val host: String? /* normalised */; val nowMillis: Long; val dataStates: Map<Dataset, Finding.DataState> }   // growable: new evidence (M3 SCTs, M4 distrust record) lands as new nullable properties, and M5 adds credentialType: CredentialType with enum class CredentialType { X509, MTC } (growable), the enum M5's EvaluationRequest.credentialType takes; internal builder
-@RevoktInternalApi class AnchorSnapshot private constructor(…) { val id: Long /* process-local counter, like generationEpoch; not stable across processes */; val sha256: ByteArray /* SHA-256 of the distinct anchor DERs as read (§5.3), sorted as unsigned bytes and concatenated, so neither the platform's order nor a duplicate changes it; stable */; val anchors: List<ByteArray> /* each anchor's getEncoded() (§5.3), in the platform's order, duplicates and anchors the parser rejects kept (the index drops them), an anchor whose getEncoded() throws left out; the PKIX fallback re-parses them */; val createdMillis: Long; val preloadGenerationId: String? /* null in M1; M2: the INTERMEDIATES generation the index holds; an INTERMEDIATES install rebuilds every live index and advances id, so both caches miss */ }   // @RevoktInternalApi with PathBuilderFallback, its one consumer (§3)
-class SyncResult private constructor(…) { val outcome: SyncOutcome; val atMillis: Long; val installed: Map<Dataset, String> /* each dataset this sync installed, with the installed generation's id */; val sourceId: String? /* the source the outcome is about */; val failure: SyncFailure? /* why a SKIPPED or FAILED sync stopped; set exactly for those outcomes, and a code of that outcome */; val httpStatus: Int? /* the last response status when a fetch was involved */; @Transient val cause: Throwable? /* the fetcher's or loader's throwable; not persisted, null when read back; not part of equality or toString */; val warnings: List<RevoktWarning> /* CAP_NEAR_LIMIT */ }   // internal in 0.2, public from 0.3 with sync() (§11, #221)
+@RevoktInternalApi class AnchorSnapshot private constructor(…) { val id: Long /* process-local counter, like generationEpoch; not stable across processes */; val sha256: ByteArray /* SHA-256 of the distinct anchor DERs as read (§5.3), sorted as unsigned bytes and concatenated, so neither the platform's order nor a duplicate changes it; stable */; val anchors: List<ByteArray> /* each anchor's getEncoded() (§5.3), in the platform's order, duplicates and anchors the parser rejects kept (the index drops them), an anchor whose getEncoded() throws left out; the PKIX fallback re-parses them */; val createdMillis: Long; val preloadGenerationId: String? /* null in M1; M2: the INTERMEDIATES generation the index holds; an INTERMEDIATES install republishes every live index, its anchors unchanged, and advances id, so both caches miss (§7.4) */ }   // @RevoktInternalApi with PathBuilderFallback, its one consumer (§3)
+class SyncResult private constructor(…) { val outcome: SyncOutcome; val atMillis: Long; val installed: Map<Dataset, String> /* each dataset this sync installed, with the installed generation's id */; val sourceId: String? /* the source the outcome is about */; /* M2: val dataset: Dataset?, the dataset outcome and failure are about, null when every dataset installed or was unchanged, §7.4 */ val failure: SyncFailure? /* why a SKIPPED or FAILED sync stopped; set exactly for those outcomes, and a code of that outcome */; val httpStatus: Int? /* the last response status when a fetch was involved */; @Transient val cause: Throwable? /* the fetcher's or loader's throwable; not persisted, null when read back; not part of equality or toString */; val warnings: List<RevoktWarning> /* CAP_NEAR_LIMIT */ }   // internal in 0.2, public from 0.3 with sync() (§11, #221)
 class RevoktEvent private constructor(…) { val sequence: Long; val atMillis: Long; val policyEpoch: Long; val host: String? /* M5 adds credentialType */; val chainSha256: ByteArray; val leafSerial: ByteArray? /* rawSerial */; val verdict: Verdict; val shadowVerdict: Verdict? /* null when no shadowPolicy is set, and when the enforced evaluate threw before the shadow ran */; val enforcement: Enforcement; val enforced: Boolean /* = verdict is Rejected && enforcement == ENFORCE */ }
 interface RevoktListener { fun onVerdict(event: RevoktEvent); fun onStateChanged(state: RevoktState) {} }   // second method has a default body; Java alternative to the state flow, delivered as it is: conflated and distinct, so a slow listener gets the latest state and may skip intermediate ones (`RevoktListenerTest`)
 class RevoktStatus private constructor(…) {            // snapshot; counters monotonic since build() for unevaluated, since start() for every other; maps zero-filled over Rule.entries
@@ -499,7 +499,7 @@ budget, CT, distrust or `STRICT` rejection is never triaged as a revocation.
 
 | `CrliteQueryResult` | fires |
 |---|---|
-| `REVOKED`, `NOT_COVERED`, `NOT_ENROLLED`, `NO_SCTS` | the same-named rule |
+| `REVOKED`, `NOT_COVERED`, `NOT_ENROLLED`, `NO_SCTS` | the same-named rule; [M2] `NOT_ENROLLED` for a key outside the preload keys fires `ISSUER_UNKNOWN_TO_MOZILLA` instead (§7.4) |
 | `NOT_REVOKED` | nothing |
 | `NO_DATA` | nothing when `dataStates[dataset].generationId == null` (step 7 does not query an engine for such a dataset; the finding is synthesised; the §3.2 precedence puts `NO_DATA` before `NO_SCTS`, so an engine with no generation never answers `NO_SCTS`); `ENGINE_ERROR` with producer `ENGINE` and `engineName` when a generation is published (`Rule.NO_DATA` itself is driven by `requiredDatasets`, never by the engine result) |
 | `ENGINE_ERROR` | `ENGINE_ERROR` with producer `ENGINE` |
@@ -625,7 +625,7 @@ remaining a subsequence.
 | `MAX_TRUST_MANAGERS` | 16 | live instances per `Revokt`, builder-overridable in both directions, ≥ 1 (`limits { maxTrustManagers }`); live referents are counted through `WeakReference`, and before the cap throws every entry whose referent has cleared is evicted regardless of `ReferenceQueue` delivery, so a rebuilt client's dropped instance never counts |
 | `MAX_CERT_BYTES` | 262144 | per-certificate DER size (measured max over the seed corpus with margin), of `getEncoded()` before any parse (§5.3, §9.2); a larger certificate is a dropped candidate (`candidatesDropped`; leaf: `PARSE_FAILED(OVERSIZE)`); §9.2 fuzzes to the cap + 1 and asserts the over-cap behaviour |
 | `MAX_FILTER_BYTES`, `MAX_JSON_BYTES`, `MAX_X5U_BYTES` | 16 MiB, 4 MiB, 64 KiB | caps for **unsigned** bodies (the changeset JSON itself, x5u; a stored or seed `index.bin` is read only up to 1 MiB, §3.2); for a `SIGNED` attachment the cap is `min(attachment.size, MAX_FILTER_BYTES)` (hash and size both verified; a signed record declaring more is `SyncOutcome.FAILED` with `ATTACHMENT_OVER_CAP` and advances nothing: a 16 MiB freeze is recoverable by raising the cap, a crash loop from one bad signed record is not); enforced while inflating; bodies are fetched, verified and written **one at a time**, so heap peak is one body plus its decode |
-| `MAX_CHANGESET_RECORDS` | 1,024 (why: [core-rationale.md §5.1](../design/core-rationale.md#51-common-flow)) | record cap per changeset after channel filtering; a changeset over it is rejected before any body fetch. There is no per-sync total, so a sync is bounded by these counts and the per-file caps, about 16 GiB from a malicious server holding a valid signature (1,024 × 16 MiB), which is accepted |
+| `MAX_CHANGESET_RECORDS` | 1,024 (why: [core-rationale.md §5.1](../design/core-rationale.md#51-common-flow)) | record cap per changeset after channel filtering ([M2] `INTERMEDIATES` has its own, `MAX_PRELOAD_RECORDS`, §7.4); a changeset over it is rejected before any body fetch. There is no per-sync total, so a sync is bounded by these counts and the per-file caps, about 16 GiB from a malicious server holding a valid signature (1,024 × 16 MiB), which is accepted |
 | `MAX_BACKOFF` | 24 h | cap on honoured `Backoff`/`Retry-After` and on persisted `backoffUntilMillis`; computed failure backoff ≤ the 6 h poll interval; the longest wait between two scheduled syncs |
 | `POLL_INTERVAL` / `POLL_JITTER` | 6 h / 36 min | the wait after a sync that did not fail, plus a jitter uniform in `[0, POLL_JITTER)` (§5.1 "The sync schedule"; `RevoktLimitsTest`) |
 | `MIN_POLL_DELAY` | 60 s | the shortest wait between two scheduled syncs, so a `Retry-After: 0` or a backoff already past never re-polls at once (§7.1) |
@@ -686,7 +686,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    throws `CertificateException("Domain specific configurations require that the hostname be
    provided")` on a null hostname otherwise (Appendix A); the 0.3 probe confirms behaviour per image,
    with and without a `<domain-config>`, it does not establish availability.
-5. `walk = reconstruct(presented, index)`, which skips a candidate that is not strict DER (§9.2); `Found` → step 7.
+5. `walk = reconstruct(presented, index)`, which skips a candidate that is not strict DER (§9.2); `Found` → step 7, except that [M2] a walk whose only path ends at a preload certificate runs step 6 first (§7.4 "The walk").
 6. `fallback = pathBuilder.build(presented, anchors, now)` if the fallback is enabled and `presented.size ≤ FALLBACK_MAX_PRESENTED`,
    cached under the path key; a `build` that returns null, throws, or returns a path decide cannot use (shorter than
    the leaf and its issuer, holding a null element, not starting with the presented leaf's bytes, not ending at an
@@ -696,7 +696,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    and is never an engine error, except that every `VirtualMachineError` other than `StackOverflowError` is rethrown,
    as at §5.5's catch boundary. A result produced by a throw is **not** cached, neither in the path cache nor, through
    its verdict, in the verdict cache (flow step 3a), so a transient error is not remembered; a null return is:
-   - walk `NotFound` and the fallback finds a path → `Found([fallback], usedFallback = true)`.
+   - walk `NotFound`, or [M2] a walk whose only path is `PRELOAD`, and the fallback finds a path → `Found([fallback], usedFallback = true)`.
    - no strict-DER path, but one through a certificate that is not, step 4's or step 6's path included → `NOT_DER`
      (§9.2; `DecideTest`).
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
@@ -924,7 +924,7 @@ returns such an instance. Clients that outlive `close()` therefore keep working 
 `VERIFIED` by the injected verifier under the next certificate's key and whose terminal is in the
 anchor snapshot by exact bytes. **M2**: a candidate found in Mozilla's signed preload by Mozilla's
 bytes is a *candidate*, not a terminal: the walk continues from it toward an anchor; a preload-only
-path with no anchor reachable is reported with `terminalKind = PRELOAD` on the `DEBUG` line and
+path with no anchor reachable (§7.4 "The walk") is reported with `terminalKind = PRELOAD` on the `DEBUG` line and
 `anchorSha256 = null`, counts as `Found` for L3 CRLite, and is `DISTRUST`-unevaluable at M4 (a
 `Finding`, never an allow of a listed anchor). The leaf's
 issuer keys are taken only from such paths. Platform-verified chains are trusted without re-verification.
@@ -1238,7 +1238,7 @@ state (`"Content-Signature:\0"` + canonical JSON of `{"data": records sorted by 
 payload does not bind the collection id**, and every security-state collection shares a signer, so
 before any state change every record is schema-validated for the requested collection (CRLite:
 `channel`, `incremental`, `attachment.{filename,hash,size,location}` (the filename under §6.3's rule), `effectiveTimestamp`, and `parent` on deltas only, since live full records carry none; M2
-schemas likewise); a verified changeset whose records fail validation is `SyncOutcome.FAILED` with
+schemas likewise, the intermediates' in §7.4); a verified changeset whose records fail validation is `SyncOutcome.FAILED` with
 `SCHEMA_REJECTED`, counts as a feed failure, and advances nothing. Redirects are never followed. **JSON**: the
 engine's own tree and tokenizer; duplicate keys and unpaired surrogates rejected; keys sorted by code
 point. **Content signature**: each entry's `mode` is read, and an entry is tried when it is absent, `null` or `p384ecdsa`; the algorithm is never derived from it. **x5u chain**: how the body is read, the x5u URL grammar, the algorithm floor, the pinned terminal, the path
@@ -1298,7 +1298,9 @@ one that does not resolve or verify, fails the job; it never falls back to the j
 attestations, not on Maven Central** (the maintainer's decision, 2026-11-23): an app bundles the jar itself, and Maven
 publishing, with its separate namespace and Portal account, is a later decision. **Freshness per dataset** (`Freshness`, reported on `DataState`; a dataset's value joins the enum with the dataset): CRLite ages from the filter
 record's `last_modified`; OneCRL and intermediates (M2) age from the last **verified poll**, since
-their content changes only when a CA is listed; CRLSet from its sequence time; the denylist from the
+their content changes only when a CA is listed: the local time a sync last verified the content signature over the
+served records, which a 304 never is, while the rollback floor, `UNCHANGED` and `_since` read such a generation's
+signed `<ts>` ([intermediates.md](intermediates.md) "Freshness"); CRLSet from its sequence time; the denylist from the
 artifact date; seeds from their signed timestamp.
 
 ### 7.3 C2SP manifest mirrors and system cache
@@ -1306,7 +1308,7 @@ Cut: not a source. [docs/design/mirror-and-system-cache.md](../design/mirror-and
 the Remote Settings source and seeds are configurable; a stored generation still loads as a C2SP image (`GenerationFiles`, §6.5).
 
 ### 7.4 Mozilla intermediate preloading [M2]
-Not normative before M2: [docs/design/m2-sources.md](../design/m2-sources.md).
+In [intermediates.md](intermediates.md), which this section points to.
 
 ### 7.5 OneCRL, bundled denylist and Chrome CRLSet [M2]
 Not normative before M2: [docs/design/m2-sources.md](../design/m2-sources.md).
@@ -1328,12 +1330,12 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a | n/a | n/a | decision step 3 |
 | `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6 |
 | `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6 |
-| `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | not compared | n/a | collapsed into `NOT_COVERED` (allow) | CRLite |
+| `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
 | `STALE` | data quality | allow; never fires (`rejectStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | drops an expired CRLSet | keeps old data | `DataState`, per dataset |
 | [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable per anchor through `ExemptionContext.path.anchorSha256`, the enterprise-CA case; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL) | reject (CRLSet) | n/a | L1/L2 (the 0.4 → 1.0 transition; not subject to the one-minor rule) |
-| [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | n/a | n/a | n/a | preload |
+| [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4) |
 | [M3] `CT` | evidence | allow | reject (ships `ALLOW` for one minor in `STRICT`) | reject | reject | n/a | L4: CT policy verified and not met |
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable; ships `ALLOW` for one minor) | n/a | n/a | n/a | L4: log list missing, SCTs unverifiable, or the only SCTs delivered outside the certificate (TLS extension, OCSP), which an `X509TrustManager` cannot observe; this is why `CT` ships `ALLOW` in `DEFAULT`. M3 adds `EvaluationRequest.Builder.tlsScts(...)`, a full-SCT type separate from `CrliteSct`, and the path cache keeps the raw extension bytes |
 | [M4] `DISTRUST` | evidence | reject (ships `ALLOW` for one minor in both presets) | reject (same; exemptable per anchor) | reject | reject | n/a | L5 |
@@ -1359,7 +1361,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
   tolerance: the rollback guard compares signed timestamps only (§7.1). `wouldRejects` advances only under `OBSERVE` and
   `rejects` only under `ENFORCE`, so the two columns compare cleanly after a flip.
 - **`ENGINE_ERROR` allows in `DEFAULT`** and rejects in `STRICT`.
-- **Exemptions** register per exemptable rule and run after policy mapping for fired `REJECT` rules only. **Enterprise-CA recipe under `STRICT`**: exempt `NO_SCTS`, `NOT_ENROLLED` **and the data rules** (`NO_DATA`, `STALE`) with the same `anchorIn(privateCa)` (`RevoktPolicy.Builder.exemptAnchors(sha256s)` does exactly that, §4), and `NO_ISSUER` with `hostSuffixIn(corpDomains) and platformOnly()` (it fires only on an empty reported path, where `anchorIn` never matches; `platformOnly()` alone would exempt every chain the §5.2 intermediate-omission residual produces on Android, for every host, turning `STRICT` into `DEFAULT` for a revoked public leaf presented without its intermediate), so a feed outage never takes down traffic CRLite cannot evaluate anyway ( on the JVM the supported private-CA delegate is a `TrustManagerFactory` over a merged `KeyStore`, never a hand-written `X509ExtendedTrustManager` composite, which passes `requiresExtendedDelegate()` but drops SunJSSE's constraints; call `refreshAnchors()` on rotation).
+- **Exemptions** register per exemptable rule and run after policy mapping for fired `REJECT` rules only. **Enterprise-CA recipe under `STRICT`**: exempt `NO_SCTS`, `NOT_ENROLLED`, [M2] `ISSUER_UNKNOWN_TO_MOZILLA` **and the data rules** (`NO_DATA`, `STALE`) with the same `anchorIn(privateCa)` (`RevoktPolicy.Builder.exemptAnchors(sha256s)` does exactly that, §4), and `NO_ISSUER` with `hostSuffixIn(corpDomains) and platformOnly()` (it fires only on an empty reported path, where `anchorIn` never matches; `platformOnly()` alone would exempt every chain the §5.2 intermediate-omission residual produces on Android, for every host, turning `STRICT` into `DEFAULT` for a revoked public leaf presented without its intermediate), so a feed outage never takes down traffic CRLite cannot evaluate anyway ( on the JVM the supported private-CA delegate is a `TrustManagerFactory` over a merged `KeyStore`, never a hand-written `X509ExtendedTrustManager` composite, which passes `requiresExtendedDelegate()` but drops SunJSSE's constraints; call `refreshAnchors()` on rotation).
 - **`outcomeDepended`** (M1): `outcomeDepended = (reason == UNSUPPORTED_ALGORITHM)` (§5.1 "Findings"): the
   walk recorded an own signature OID and the result is `NO_ISSUER(UNSUPPORTED_ALGORITHM)`; false on `Found`, `Budget` and, on the
   bindings, `NO_ISSUER(PLATFORM_ONLY)`.
@@ -1407,8 +1409,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      with junk ahead of its own issuer, which rejects its own chain.
   5. CRLite's (issuer key, serial) model: a certificate revoked under one issuer key and re-presented
      under a cross-issuing key with a different serial is a data-model limit, not a walker defect.
-  6. The named M1 Android residual (§5.2), including any app whose NSC carries a `<domain-config>`, where `RootTrustManager` rejects a null host: the plain-delegate binding and any path where the
-     null-host extension call is unavailable.
+  6. The named Android residual (§5.2), including any app whose NSC carries a `<domain-config>`, where `RootTrustManager` rejects a null host: the plain-delegate binding and any path where the
+     null-host extension call is unavailable. [M2] The preload closes it for a missing certificate in the served
+     `INTERMEDIATES` generation (§7.4 "Android"); it remains for one outside it and before the first install.
   7. **Kept, narrower than Firefox.** A certificate issued without
      embedded SCTs, or whose every SCT list fails under §9.2 (for example an empty list, a first item that fails, an inner identifier other than `0x04`; §9.2 states every case), yields `NO_SCTS`, which allows in `DEFAULT`: an issuance-time
      opt-out from checking. `STRICT` rejects. A list §9.2 accepts in part is queried, so `STRICT` then sees the
@@ -1499,10 +1502,13 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      certificates, and a walk without a path over more than 8 of them is `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)`, which
      `DEFAULT` rejects (§5.1 step 6; P8 in test-plan.md §9.1), on a trust-manager binding too, where the platform has
      accepted the chain, since the 8-certificate check runs before the `PLATFORM_ONLY` promotion. Causes include an
-     unsupported signature algorithm on the path, a missing intermediate (M1 has no preload) and a misclassified honest
+     unsupported signature algorithm on the path, a missing intermediate the preload does not hold (§7.4) and a misclassified honest
      issuer (residual 1). The holder of an anchor-certified CA key can supply the missing path and turn that rejection
      into an accept, as P3's certified bridge shows; such a key holder can mint a fresh leaf anyway (residual 15). How
      this compares with Firefox's path cap, with a padded-chain example: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations).
+  17. [M2] **Verified-poll freshness cannot see a replay.** A party that replays an older, validly signed
+     `INTERMEDIATES` changeset keeps its `ageMillis` low while holding back newer records, until that changeset's x5u
+     signer leaf leaves its validity (§7.4 "Residual").
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only.
 - Rollback and freeze: a persisted non-decreasing watermark with no tolerance, floored at the live generation's
@@ -1558,7 +1564,7 @@ APIs outside the promise, the growability contract in §4.
 
 About 14 weeks. **M2** (0.4, then 1.0): preloading as a second candidate set, exhaustive re-walk on L1/L2
 hits, OneCRL including anchors, denylist, CRLSet, `NOT_ENROLLED` split, the §5.2 residual closed,
-eMudhra suite; new `REJECT` rows ship `ALLOW` for one minor. **M3**: CT with `CT_UNVERIFIED`. **M4**:
+the eMudhra suite (§7.4); new `REJECT` rows ship `ALLOW` for one minor. **M3**: CT with `CT_UNVERIFIED`. **M4**:
 per-anchor distrust over every walker path. **M5**: MTC through `Evaluator.evaluate` only, routed by `EvaluationRequest.credentialType` before decision step 3, evaluated by its own seam (never a `RevocationEngine`, §3.2).
 
 ## 12. Approach 1 vs approach 2 for crema

@@ -782,3 +782,38 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `Cert::from_der` over those bytes (`src/end_entity.rs` lines 68 to 72), which reads them once with
     `read_all` (`src/cert.rs` lines 58 to 77); a candidate issuer whose `Cert::from_der` fails is skipped
     (`src/verify_cert.rs` lines 112 and 113). There is no second read either.
+- **Intermediate preloading** (§7.4), read 2026-12-06:
+  - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, through the GitHub contents
+    API): `security/manager/ssl/RemoteSecuritySettings.sys.mjs` syncs the `intermediates` collection of the
+    `security-state` bucket under the signer `onecrl.content-signature.mozilla.org` (lines 10 and 293 to 305), on by
+    default (`security.remote_settings.intermediates.enabled`, `modules/libpref/init/all.js` line 54; downloads per
+    poll 5000, line 55); after each poll it fetches the attachment bundle when it has no prior certificate data or no
+    records (lines 381 to 389), downloads each record not yet imported with the hash checked (lines 392 to 416, 494
+    to 499), takes the certificate as the text between the first two `-----` runs (line 516) and its subject from the
+    parsed certificate (line 524), adds only the records that decoded (lines 418 to 434), and removes deleted records
+    by `derHash` (lines 469 to 476, 543). `services/settings/Attachments.sys.mjs` fetches
+    `bundles/<bucket>--<collection>.zip` (lines 197 to 199) and matches a cached entry by its `meta.json`'s
+    `last_modified`, `size` and `hash` (lines 83 to 91). `cert_storage/src/lib.rs` keys each certificate by the SHA-256
+    of its DER and lists it under its subject (lines 597 to 652) and finds candidates by exact subject bytes (lines
+    716 to 748); `get_crlite_revocation_state` returns `STATE_NOT_ENROLLED` from the filters alone (lines 551 to 584).
+    `security/certverifier/NSSCertDBTrustDomain.cpp` `FindIssuer` offers built-in roots, handshake certificates,
+    third-party roots and intermediates, then the cert_storage certificates, roots first (lines 213 to 319), and
+    `CheckCRLite` treats `STATE_NOT_ENROLLED` as `Success` with the filter not covering the certificate (lines 701 to
+    705). `services/settings/dumps/security-state/moz.build` packages `intermediates.json` (records, no attachments)
+    on desktop only (lines 10 to 14); `mobile/shared/chrome/geckoview/geckoview.js` initialises
+    `RemoteSecuritySettings` on Android (lines 856 to 859). mozilla::pkix (NSS `8d3f542d`) charges every candidate to
+    one `buildForwardCallBudget` of 200,000 (`lib/mozpkix/lib/pkixbuild.cpp` lines 194 to 200 and 392).
+  - **upki and webpki:** upki v1.0.1 (`9821cce2`) has no client preload; its `upki-mirror` binary `intermediates`
+    publishes CCADB's `MozillaIntermediateCertsCSVReport` as up to 256 PEM files and a manifest
+    (`upki-mirror/src/bin/intermediates.rs` lines 31 to 107; `.github/workflows/mirror.yml` line 38), and `README.md`
+    line 10 names intermediate preloading a later goal. `upki/src/revocation/index.rs` folds `NotEnrolled` into
+    `NotCoveredByRevocationData` (lines 339 and 344 to 347). rustls-webpki 0.104.0-alpha.7 tries the trust anchors,
+    then the presented intermediates (`src/verify_cert.rs` lines 73 to 112).
+  - **Data:** the corpus intermediates recording (revokt-corpus `issuer/mozilla-intermediates`, 2026-10-23): 1,903
+    records and a 3,986,298-byte bundle of 3,806 entries (each record's `<id>.meta.json` and its attachment named
+    `<id>`); every attachment is one `CERTIFICATE` block that parses, three with a space after the `BEGIN` line; the
+    largest is 3,819 bytes; 1,853 distinct subjects, at most 4 certificates under one, 1,852 distinct SPKIs. The live
+    collection held 1,851 records (`timestamp` 1796533022546). The live OneCRL collection (`timestamp` 1796064790298)
+    held 12 records citing Mozilla bug 2083382 for the eMudhra compromise: six by subject and key ("EM DV/OV/EV TLS
+    CA - G3B" and "- G3C") and six by issuer "emSign Root TLS CA - G3" and serial; the corpus intermediates hold none
+    of those subjects.

@@ -15,6 +15,6 @@ there; until then a note may be stale, and the spec wins.
 | [walker-pseudocode.md](walker-pseudocode.md) | 0.2, explanatory | §5.1: the `reconstruct` pseudocode; the code and the §9.1 properties are normative |
 | [mirror-and-system-cache.md](mirror-and-system-cache.md) | cut by #218 | §7.3 |
 | [fetcher-policy.md](fetcher-policy.md) | cut by #219 | §8 |
-| [m2-sources.md](m2-sources.md) | M2 | §7.4, §7.5 |
+| [m2-sources.md](m2-sources.md) | M2 | §7.5 (§7.4 promoted to `docs/spec/intermediates.md`) |
 | [crema-approach.md](crema-approach.md) | background | §12 |
 | [core-rationale.md](core-rationale.md) | background | #399: the rationale, measurements and worked examples behind §1, §3, §3.2, §4, §5.1, §5.2, §5.4, §6.3 to §6.5, §7.1, §7.2, §8, §10 and §13 |
