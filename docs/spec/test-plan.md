@@ -260,6 +260,26 @@ tests; **live checks** are informational.
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
   `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
+  **[M2] OneCRL and the denylist** (0.4 gates; [onecrl.md](onecrl.md) §2, §3): **(oc1)** a `remoteSettings` sync whose
+  `monitor/changes` lists both collections changed → both installed, `installed = {CRLITE, ONECRL}`, `onecrl/all/`
+  holding generation files, `current` and `updater.json` only; only `onecrl` changed → only it fetched; **(oc2)** a
+  OneCRL changeset whose records carry neither form, one member of a form, an undecodable or unpadded base64 value, or
+  a 31-byte `pubKeyHash` → `FAILED` with `SCHEMA_REJECTED`, the CRLite install of the same sync kept, the sync's
+  `outcome` `FAILED` and `consecutiveFailures` advanced; a `cert-revocations` changeset served for `onecrl` →
+  `SCHEMA_REJECTED`; **(oc3)** 2,000 valid records (over `MAX_CHANGESET_RECORDS`) → installs; a record with
+  `enabled: false` → enforced; a record with both forms → both enforced; **(oc4)** a OneCRL changeset older than the
+  OneCRL watermark → `ROLLBACK_REFUSED` for `ONECRL` alone, the CRLite part installing; **(oc5)** a `seedFormat` 2
+  archive → both datasets seeded, `fromSeed` on each; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
+  the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part
+  loaded; **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
+  its 1,918 records hits the certificate built to match it, and none hits after one byte of the issuer, serial, subject
+  or SPKI is changed; **(dl1)** `/revokt/denylist.json` on the classpath → `dataStates[DENYLIST]` with `generationId`
+  its `date`, `freshness = ARTIFACT_DATE`, `pending = false` when `start()` returns; absent → no generation and no
+  warning; **(dl2)** a `denylistFormat` of 2, a `date` of `2026.02.30`, an upper-case entry, two equal entries, or a
+  file over `MAX_JSON_BYTES` → `SEED_UNREADABLE` with `dataset = DENYLIST`, sticky, no generation, `start()` returning;
+  **(dl3)** the job over recorded inputs (Chromium's `.inc` at `87c0b533`, rustls-webpki 0.103.17's `.crate`) → 109
+  entries, the 8 webpki SPKIs among them, byte-identical on a second run; a `.crate` that fails its index checksum →
+  the job fails; inputs whose union equals the previous release's → nothing released.
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
   (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
@@ -301,7 +321,8 @@ tests; **live checks** are informational.
   (a) random-key fake issuer; (b) ECDSA-recovered second key; (c) RSA duplicate-signature key;
   (d) recovered-key fake with an unsupported own signature, terminating at a real anchor; (e) 8, 16
   and 63 distinct-key related junk ahead of the real one → `Found`, one exploration each, verdict equals honest; (f)
-  cross-signed chain with both roots in the snapshot → first path in M1, both on exhaustive re-walk;
+  cross-signed chain with both roots in the snapshot → first path in M1, both when the first carries an L1/L2 hit and
+  the second is clean (the re-walk stops at it, [onecrl.md](onecrl.md) §4);
   (g) chain omitting the intermediate → walker-harness `NO_ISSUER(NO_CANDIDATE)`; on trust-manager bindings `PLATFORM_ONLY` with `walkerReason = NO_CANDIDATE`; on Android with a warm intermediate index and a host, `Found(PLATFORM)` via step 4; (h) self-signed non-anchor and an
   A↔B loop; (i) the work budget at the leaf: 254 related junk ahead of the real intermediate → `Found` with
   `candidatesExplored = 256`, and 255 → `Budget`, `candidatesExplored = 256`, no path, fallback skipped (chain too
@@ -336,7 +357,22 @@ tests; **live checks** are informational.
   certificate → `Found([leaf])`, key = the leaf's own; **(y)** honest chain leaf → I1 → I2 → root with the root in the snapshot and 65 presented
   certificates whose subject equals I2's name and whose keys do **not** verify I1 (one `INVALID` exploration each), placed before I2:
   the budget is the walk's, so 253 of them → `Found` at `candidatesExplored = 256`, and 254 → `Budget`, the whole
-  walk aborted below the leaf, fallback skipped, `PATH_BUDGET_EXCEEDED`; **(y3)** (M2) leaf whose issuer I has one certificate under OneCRL-listed anchor A and another under a retired root present only in the preload → paths `leaf → I_A → A` (ANCHOR, hit) and `leaf → I_B` (PRELOAD); `ONECRL` fires (the PRELOAD path is not a clean alternative); **(y2)** the same chain with 65 junk carrying the root's name and the
+  walk aborted below the leaf, fallback skipped, `PATH_BUDGET_EXCEEDED`; **(y3)** (M2) leaf whose issuer I has one certificate under OneCRL-listed anchor A and another under a retired root present only in the preload → paths `leaf → I_A → A` (ANCHOR, hit) and `leaf → I_B` (PRELOAD); `ONECRL` fires (the PRELOAD path is not a clean alternative); **(pl1)** leaf → I → A with I OneCRL-listed by issuer and serial and no other path →
+  `Rejected(ONECRL)`, one `PathHit(ONECRL, I, onReportedPath = true, recordId)`; the same with A listed by subject and
+  key hash → `Rejected(ONECRL)` (an anchor is tested); the same with I's SPKI in the denylist → `Rejected(DENYLIST)`
+  under `exempt(ONECRL, anchorIn(A))` too; **(pl2)** I has a second certificate under anchor B, presented after the
+  listed one → the re-walk finds `leaf → I_B → B`, clean: `Accepted`, `Verdict.path` that path, the hit kept as a
+  `PathHit` with `onReportedPath = false`, `rewalkEnd` complete, `pathsFound = 2`; **(pl3)** path 1 carries a denylist
+  hit and path 2 a OneCRL hit, no third path → `Rejected(DENYLIST)` with `Verdict.path` path 1 and `rules` holding only
+  `DENYLIST`; with path 1's hit OneCRL and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)`;
+  **(pl4)** the leaf itself OneCRL-listed while I has two clean issuers → `Rejected(ONECRL)` with no re-walk
+  (`rewalkEnd` absent, `pathsFound = 1`); **(pl5)** a `PLATFORM` chain with a listed intermediate and a clean
+  alternative the walker reaches → `Accepted`, `source = MIXED`; **(pl6)** a hit, then 300 presented decoys whose
+  subject equals the listed intermediate's name and whose keys do not verify, before the clean alternative → the
+  re-walk spends `MAX_EXPLORED`, `rewalkEnd` budget, `Rejected(ONECRL)` over the hit path, never
+  `PATH_BUDGET_EXCEEDED`; **(pl7)** a clean `PRELOAD`-terminal path and a hit `ANCHOR` path → `Rejected` ((y3)'s
+  shape); **(pl8)** `Evaluator.evaluate` with a `verifiedPath` through a listed intermediate → `Rejected(ONECRL)`, no
+  re-walk; a fallback path with a hit → evaluated alone; **(y2)** the same chain with 65 junk carrying the root's name and the
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
@@ -934,7 +970,7 @@ PEM; the nameConstraints and subjectAltName readers of the walker's issuer rules
 the mailbox grammar, and the subject's emailAddress and CN-ID reader (`NameConstraintsFuzzTest`, #237); the store
 readers of what a disk can rot: `current`, `updater.json`, the generation file and `store.version`, size cap and
 re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFuzzTest`);
-the path walker (below); [M2] CRX3, zip, `crl-set`, OneCRL, preload DER; [M3] precert TBS, log
+the path walker (below); [M2] CRX3, zip, `crl-set`, OneCRL records, the denylist JSON, preload DER; [M3] precert TBS, log
 list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through

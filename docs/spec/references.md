@@ -782,3 +782,41 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `Cert::from_der` over those bytes (`src/end_entity.rs` lines 68 to 72), which reads them once with
     `read_all` (`src/cert.rs` lines 58 to 77); a candidate issuer whose `Cert::from_der` fails is skipped
     (`src/verify_cert.rs` lines 112 and 113). There is no second read either.
+- **M2: OneCRL, the denylist and the path layer** (onecrl.md; read 2026-12-06 through the GitHub contents API and the
+  local cargo registry):
+  - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`):
+    `security/manager/ssl/RemoteSecuritySettings.sys.mjs` registers the `onecrl` client in the `security-state` bucket
+    under the signer `onecrl.content-signature.mozilla.org` (lines 9, 10 and 257 to 261), loads the bundled list at
+    init (lines 262 to 275), and on every sync turns each record carrying `issuerName` and `serialNumber`, else
+    `subject` and `pubKeyHash`, into `STATE_ENFORCE`, reading no other member (lines 167 to 235: no `enabled` read).
+    `cert_storage/src/lib.rs` keys a revocation as the prefix `is` or `spk` followed by the two base64-decoded parts
+    (lines 66, 67, 77 to 85, 999 to 1003), skips an entry whose base64 does not decode (lines 388 to 395), and
+    `get_revocation_state` hashes the SPKI with SHA-256 and looks up issuer and serial, then subject and key hash
+    (lines 405 to 440). `security/certverifier/NSSCertDBTrustDomain.cpp` `BuildRevocationCheckArrays` passes the raw
+    issuer, serial, subject and SPKI of the certificate (lines 1770 to 1793); `GetCertTrust` tests OneCRL for TLS server
+    verification only, returning `ERROR_REVOKED_CERTIFICATE` on `STATE_ENFORCE`, before the third-party roots and the
+    NSS trust records (lines 477 to 547). mozilla::pkix calls `GetCertTrust` first for every certificate it builds
+    through, the end-entity and the anchor included (`security/nss/lib/mozpkix/lib/pkixcheck.cpp` lines 961 to 967,
+    `pkixbuild.cpp` lines 288 to 303); a failed issuer is recorded and the next candidate tried (`pkixbuild.cpp` lines
+    95 to 123 and 205 to 210), and an end-entity error is deferred and returned once a chain is built (lines 288 to 303,
+    354 to 358). `modules/libpref/init/all.js` and `StaticPrefList.yaml` hold no OneCRL staleness or enable pref.
+    `services/settings/dumps/security-state/onecrl.json`: timestamp 1793208925525, 1,918 records (1,909 issuer and
+    serial, 9 subject and key hash), 656 with `enabled = false`; every `issuerName` decodes to a DER SEQUENCE, every
+    `serialNumber` to INTEGER content bytes (120 begin with `00`), every `pubKeyHash` to 32 bytes; 6 of the 9 key
+    hashes are eMudhra's (the TLS intermediates of the 8 below).
+  - **Chromium** (`chromium/chromium` at `87c0b533add1213dd5b7bbc6f2f3b1132941c1db`): `net/cert/cert_verify_proc_blocklist.inc`
+    declares `kSPKIBlockList`, 109 SHA-256 hashes of SPKIs (from line 9), and `kKnownInterceptionList`, 11, which only
+    annotates (`net/cert/cert_verify_proc.cc` lines 497 to 513); `net/data/ssl/blocklist/README.md` lines 404 to 419 list
+    eMudhra's 8; `net/cert/crl_set.cc` merges `kSPKIBlockList` into every parsed CRLSet (lines 350 to 365), the
+    built-in one used before a download included (lines 511 to 518), and `CheckSPKI` matches it (lines 371 to 376);
+    `net/cert/internal/revocation_checker.cc` `CheckChainRevocationUsingCRLSet` tests every certificate, the root
+    included (lines 340 to 381); `net/cert/cert_verify_proc_builtin.cc` runs it on every path, whatever the anchor
+    (lines 685 to 697). BoringSSL (`google/boringssl` at `3ee9d4fa365890a2d180ee809764895c8e4f007f`)
+    `pki/path_builder.cc` tries more paths after a path the delegate fails (lines 1016 to 1033).
+  - **upki and webpki:** upki v1.0.1 (`9821cce`) has no OneCRL, denylist or distrust code (`upki/src/revocation/` holds
+    CRLite only), and neither rustls-webpki 0.104.0-alpha.7 nor 0.103.15, the versions its `Cargo.lock` pins, has a
+    distrust list. rustls-webpki 0.103.17 (`src/verify_cert.rs` lines 929 to 939) compiles in `DISTRUSTED_SPKIS`, 8
+    eMudhra SPKI contents without tag and length (`src/data/distrusted/`), tested against every certificate of a path
+    and every anchor (lines 66 to 71, 86 to 91) on every `verify_for_usage` (`src/end_entity.rs` line 119), a non-fatal
+    error that moves to the next candidate (`src/error.rs` lines 363 to 381). Wrapped as SEQUENCE TLVs their SHA-256
+    hashes are all in `kSPKIBlockList`.
