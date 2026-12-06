@@ -121,13 +121,16 @@ class FakeRevoktTest {
         // The preset keeps DEFAULT's NO_DATA = REJECT but requires no dataset, so the seed is never the sole local
         // source of a required dataset and start() succeeds with a warning under every enforcement, ENFORCE included
         // (spec §4 S bullet): a dataset that is not required never produces NO_DATA.
+        // The archive is read more than once (spec §6.5: each read checks it is the first pass's), so every open
+        // returns the same bytes (#500).
+        val archive = seedArchive(CrliteChannel.DEFAULT, "V3")
         for (enforcement in listOf(Enforcement.ENFORCE, Enforcement.OBSERVE)) {
             val revokt =
                 FakeRevokt
                     .builder()
                     .enforcement(enforcement)
                     .channel(CrliteChannel.DEFAULT)
-                    .seed(SeedSource.of { seedArchive(CrliteChannel.DEFAULT, "V3").inputStream() })
+                    .seed(SeedSource.of { archive.inputStream() })
                     .open()
             revokt.start()
             val state = revokt.state.value
@@ -151,10 +154,14 @@ class FakeRevoktTest {
     }
 
     private companion object {
+        /** The seed archive's entry time, the header's `recordsLastModified`. */
+        const val ENTRY_TIME_MILLIS = 1_700_000_000_000L
+
         /**
          * A seed archive whose `seed.json` passes every header check but the engine's format list (spec §6.5): seed
          * format 1, engine floor 1, `CRLITE`, [filterFormat], [channel]. The other fixed entries are empty, since the
-         * load stops at the header. Stored entries, so no data descriptor.
+         * load stops at the header. Stored entries, so no data descriptor, each with a fixed time: an entry without one
+         * takes the clock's, so two calls could differ (#500).
          */
         fun seedArchive(
             channel: CrliteChannel,
@@ -174,6 +181,7 @@ class FakeRevoktTest {
                 )) {
                     val entry = ZipEntry(name)
                     entry.method = ZipEntry.STORED
+                    entry.time = ENTRY_TIME_MILLIS
                     entry.size = bytes.size.toLong()
                     entry.compressedSize = bytes.size.toLong()
                     entry.crc = CRC32().apply { update(bytes) }.value
