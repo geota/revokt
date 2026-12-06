@@ -966,7 +966,7 @@ tests; **live checks** are informational.
     → a hit on that certificate; a `LimitedSubjects` subject with its key listed → no hit, with another key → a hit; a
     serial listed under the issuer's SPKI hash → a hit, under another parent → none; the DER serial `00 80 01` matches
     the listed `80 01`, `80 01` (negative) matches nothing, `00` matches `00`; the anchor's serial is never looked up;
-    the first hit in terminal-to-leaf order is the `Finding.PathHit`, with its `recordId`; a hit on one path and a clean
+    each hit's `Finding.PathHit` carries its `recordId`; a hit on one path and a clean
     second path → `CRLSET` does not fire; an expired CRLSet (`NotAfter` one second before now) still fires `CRLSET` with
     `ageMillis` 1000, its `DataState.stale` false under the presets and true under a `CRLSET` staleness entry of
     `staleAfter` 0, while one expiring one second after now has `ageMillis` 0 and is not stale under that entry; a required `CRLSET` with no generation → `NO_DATA` once not pending, and V

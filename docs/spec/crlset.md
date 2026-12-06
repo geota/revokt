@@ -5,9 +5,10 @@
 
 Normative: §7.5's Chrome CRLSet source, the `CRLSET` rule's evidence and the `CRLSET` dataset, which §7.5 points to,
 so a citation of §7.5 "CRLSet" means this file. Section numbers here are the core's, and "below" means this file.
-OneCRL and the bundled denylist, the other half of §7.5, and the L1/L2 layer with its exhaustive re-walk are
-[onecrl.md](onecrl.md)'s (#507), over §4's path aggregation. Chromium is cited at the commit Appendix A's "#508
-sources" pins.
+OneCRL and the bundled denylist, the other half of §7.5, are [onecrl.md](onecrl.md)'s (#507), and so is the L1/L2
+path layer, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer): which certificates of which paths are checked, the
+per-path hit, the aggregation, the exhaustive re-walk, `Finding.PathHit` and precedence. This file says what a CRLSet
+hit on one certificate is. Chromium is cited at the commit Appendix A's "#508 sources" pins.
 
 **Opt-in.** No preset and no default configuration fetches a CRLSet: a consumer opts in with
 `sources { crlSet(ChromeCrlSet.FULL) }` or `crlSet(ChromeCrlSet.ANDROID_LOW_MEMORY)` (`ChromeCrlSetBuilderTest`).
@@ -109,9 +110,8 @@ verifies the CRX and parses the `crl-set` again, a file over `MAX_CRX_BYTES` or 
 load in the recovery chain (`CrlSetStoreTest`). `DataState.generationId` is the decimal `Sequence`. There is no
 CRLSet seed.
 
-**Evaluation.** A loaded CRLSet generation is consulted on every found path the L1/L2 evaluation hands it
-([onecrl.md](onecrl.md)), and `CRLSET` fires per §4's path aggregation. Each path's certificates are tested in
-order from the terminal down to the leaf, and the path is a hit at the first certificate where one of these holds
+**A CRLSet hit on one certificate.** The L1/L2 layer ([onecrl.md §4](onecrl.md#4-the-l1l2-path-layer)) consults a
+loaded CRLSet generation for each certificate it checks, and a certificate is a hit when one of these holds
 (`CrlSetEvaluateTest`, one case per clause):
 - the SHA-256 of its SPKI TLV is a blocked SPKI;
 - the SHA-256 of its subject Name TLV, as encoded, is a `LimitedSubjects` key whose list lacks the SHA-256 of its SPKI;
@@ -120,10 +120,10 @@ order from the terminal down to the leaf, and the path is a hit at the first cer
   first byte has its high bit set is never listed, and leading `00` bytes are removed down to one byte before the
   comparison, which is byte for byte.
 
-A hit is a `Finding.PathHit` with `rule` and `dataset` `CRLSET`, `certSha256` the hit certificate's DER SHA-256 and
-`recordId` `"BlockedSPKIs"`, `"LimitedSubjects"` or `"serials"`, the part of the file that matched. The test runs
-over the terminal whatever its `TerminalKind`, so a blocked anchor key is a hit (`CrlSetEvaluateTest` "a blocked
-root SPKI is a hit on the terminal").
+A hit's `Finding.PathHit` has `rule` and `dataset` `CRLSET` and `recordId` `"BlockedSPKIs"`, `"LimitedSubjects"` or
+`"serials"`, the part of the file that matched (its other fields are the layer's). The first two clauses apply to the
+terminal whatever its `TerminalKind`, so a blocked anchor key is a hit (`CrlSetEvaluateTest` "a blocked root SPKI is
+a hit on the terminal").
 
 **Expiry, freshness and `NO_DATA`.** `Freshness.NOT_AFTER`: a CRLSet generation's `sourceTimestampMillis` is its
 `NotAfter` in milliseconds, so `ageMillis` is 0 until `NotAfter` and the time past it after. The presets' staleness
