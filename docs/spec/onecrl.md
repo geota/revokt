@@ -48,12 +48,10 @@ the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`, which advances nothin
 enforces both. Every other member, `enabled`, `details` and `schema` included, is not read, so a record whose `enabled`
 is `false` is enforced like any other.
 
-**One sync, two datasets.** A sync reads `monitor/changes` once and then, `CRLITE` first and `ONECRL` second, syncs
-each dataset's collection as §7.1 syncs one, on its own: one dataset's failure never stops the other's install (`OneCrlSyncTest` "a OneCRL schema failure leaves
-the CRLite install"; fixtures (oc2), (oc4)). The sync's `SyncResult.installed` lists every dataset it installed; its `outcome` and `failure`
-are the first `FAILED` dataset's in that order, else the first `SKIPPED` dataset's, else `INSTALLED` when any dataset
-installed, else `UNCHANGED`; a sync with any `FAILED` dataset is a feed failure for the backoff and `consecutiveFailures`
-(§7.1). Each dataset's `updater.json` fields advance from its own outcome ([store.md](store.md)).
+**One sync, several datasets.** `ONECRL` is the second dataset of each sync, after `CRLITE`, under §7.1 "Datasets in
+one sync": one dataset's failure never stops the other's install (`OneCrlSyncTest` "a OneCRL schema failure leaves the
+CRLite install"; fixtures (oc2), (oc4)), and each dataset's `updater.json` fields advance from its own outcome
+([store.md](store.md)).
 
 **The seed.** `seedFormat` 2 is `seedFormat` 1 ([seed-archive.md](seed-archive.md)) with three more fixed entries,
 written after `index.bin` and before the attachments in the order `onecrl/records.json`, `onecrl/signature` and

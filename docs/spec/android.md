@@ -30,12 +30,13 @@ Android, OkHttp and Ktor rows").
   whose intermediate is omitted (Conscrypt's intermediate index accepts such chains, and a revoked leaf without
   embedded SCTs that delivers SCTs in the TLS extension reaches the CT gap on demand), nor one whose presented
   intermediate is signed by a retired root while Conscrypt completes it through a cached cross-certificate. Both yield
-  `NO_ISSUER(PLATFORM_ONLY)` until M2's preload (`AndroidTrustManagerDeviceTest`). The null-host retry closes the
+  `NO_ISSUER(PLATFORM_ONLY)` (`AndroidTrustManagerDeviceTest`), except that from M2 a missing certificate held by the
+  served Mozilla preload completes the walk ([intermediates.md](intermediates.md) "Android"). The null-host retry closes the
   CT-gap and host-null cases only for an app whose network security config has no `<domain-config>` (decision step 4).
   With a `<domain-config>`, the CT-gap path ends in `reconstruct` against the default configuration's anchors, the only
   ones `RootTrustManager.getAcceptedIssuers()` returns, and a host whose `<domain-config>` declares its own
   `<trust-anchors>` yields `NO_ISSUER(PLATFORM_ONLY)` (`AndroidTrustManagerDeviceTest`, with and without a
-  `<domain-config>`).
+  `<domain-config>`), or from M2 a `PRELOAD` path when its issuer is in the served preload.
 - `RootTrustManager`'s 2-arg `checkServerTrusted` throws when the config has any `<domain-config>`, so the 2-arg
   overload's flow step 1 fails there; this is why Ktor's CIO engine is refused on Android (§5.4;
   `AndroidTrustManagerDeviceTest`).

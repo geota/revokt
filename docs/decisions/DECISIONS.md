@@ -1689,6 +1689,117 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   waiver over adding the licence to `allow-licenses`; the lead applied it with the maintainer's authorization after the
   session's classifier refused the builder's edit. Neither reference has an equivalent: upki and Firefox do not use
   GitHub's dependency review.
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **`INTERMEDIATES` is the third dataset of the Remote
+  Settings sync, always synced, under the one sync model §7.1 now states for every dataset (B118).** One sync reads
+  `monitor/changes` once and syncs `CRLITE`, `ONECRL` and `INTERMEDIATES` in that order, each with its own
+  `updater.json`, watermark and cursor, so one dataset never stops or rolls back another; the source keeps one backoff
+  and one `consecutiveFailures`, and any `FAILED` dataset is a feed failure; the `SyncResult` follows onecrl.md's rule
+  (first `FAILED`, else first `SKIPPED`, else `INSTALLED` or `UNCHANGED`), and a new `SyncResult.dataset` names the
+  dataset the outcome comes from, which `installed` cannot say for a failure. That model, first written in onecrl.md
+  (#507), now sits in §7.1 "Datasets in one sync" and both companions point at it. There is no opt-out,
+  as for `ONECRL`, although Firefox has a pref for it. The dataset has no channel and is stored under `all`
+  (`intermediates/all/`), as `ONECRL` is, `default` being a CRLite channel name. Its record cap is its own,
+  `MAX_PRELOAD_RECORDS` = 8,192 (the live collection held 1,851 records on 2026-12-06, the corpus changeset 1,903 on
+  2026-10-23, both over `MAX_CHANGESET_RECORDS`' 1,024), and an attachment's cap is `min(size, MAX_X5U_BYTES)` (the
+  largest of the 1,903 is 3,819 bytes).
+  - Firefox (`cac25a6`): one poll, `maybeSync` per changed collection, an error in one recorded and the loop going on
+    (`services/settings/remote-settings.sys.mjs:531-556`), one server backoff for every collection (lines 506-515);
+    intermediates are their own client on the same signer (`RemoteSecuritySettings.sys.mjs:10, 293-305`), enabled by
+    default (`modules/libpref/init/all.js:54`, read with default true at `RemoteSecuritySettings.sys.mjs:311`), with
+    no Android override in `mobile/android/app/geckoview-prefs.js` or `mobile.js`, and GeckoView initialises them
+    (`mobile/shared/chrome/geckoview/geckoview.js:856-859`).
+  - upki v1.0.1 (`9821cce`): its mirror job publishes an intermediates set (`upki-mirror/src/bin/intermediates.rs:31-32`
+    reads CCADB's `MozillaIntermediateCertsCSVReport`, lines 58-107 write up to 256 PEM files bucketed by the first
+    byte of each certificate's SHA-256 and a manifest; `.github/workflows/mirror.yml:38`), but no client code reads it
+    (`upki`, `rustls-upki` and `upki-cli` name only presented intermediates), and `README.md:10` lists intermediate
+    preloading as a later goal. webpki has no counterpart (below, B123). Chrome: not checked.
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **every preload attachment is verified, from the bundle as
+  from a fetch; transport failures fail the sync, content defects drop the record (B119).** While no generation is
+  loaded the sync fetches `bundles/security-state--intermediates.zip` once and takes each record's bytes from the entry
+  named by its `id`, counting them only when they match the signed size and SHA-256; a missing or mismatched entry, or
+  a bundle that fails, is fetched per record. A failed fetch, a mismatch or an over-cap body fails the sync with the
+  previous generation live, the blobs written so far kept. A verified body that is not exactly one certificate revokt
+  reads (one `CERTIFICATE` block under the x5u body reader, strict DER, the parser, `MAX_CERT_BYTES`) leaves that
+  record out of the preload set and is logged once per generation. `derHash` is required as a string, as Mozilla's
+  schema requires it and as the field that tells the collection apart, and its value is not read; the older records'
+  `subject`, `subjectDN`, `pubKeyHash`, `crlite_enrolled` and `whitelist` are not read. All 1,903 corpus bodies pass the
+  x5u reader, three of them with a space after the `BEGIN` line.
+  - Firefox: `cacheAll()` fetches `bundles/<bucket>--<collection>.zip` when it has no prior certificate data or no
+    records (`RemoteSecuritySettings.sys.mjs:381-389`, `services/settings/Attachments.sys.mjs:197-199`) and caches each
+    entry under its `meta.json`; a later `download` takes a cached entry when that `meta.json`'s `last_modified`,
+    `size` and `hash` equal the signed record's (`Attachments.sys.mjs:83-91`), without hashing the bytes, which is
+    the one place revokt is stricter. A failed download or decode skips the record and leaves it for the next poll
+    (`RemoteSecuritySettings.sys.mjs:418-423, 492-534`); the certificate is the text between the first two `-----`
+    runs (line 516) and its subject is read from the parsed certificate (line 524), never from the record; `derHash`
+    is read only to remove deleted records (lines 469-476, 543). revokt's all-or-nothing install is S9's.
+  - upki: no client counterpart; its mirror checks each PEM's SHA-256 against CCADB's (`intermediates.rs:64-71`).
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **no intermediates seed (B120).** The seed archive and the
+  data artifact stay `CRLITE` only, so until its first install the dataset has no generation: the `NOT_ENROLLED` split
+  does not happen and the §5.2 residual stays as it was. A seed would add about 4 MB (the bundle was 3,986,298 bytes on
+  2026-10-23) to every app for an effect that lasts until the first sync.
+  - Firefox: desktop packages the records dump only (`services/settings/dumps/security-state/moz.build:10-14`), whose
+    records carry no `cert_import_complete`, so no preloaded certificate exists before the first bundle or attachment
+    fetch either; Firefox for Android packages neither ("Not packaged on android/ios currently - not crucial data for
+    first load", the same file).
+  - upki: not applicable (no preload).
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **`LAST_VERIFIED_POLL` is the time of the last verified
+  content signature; the dataset sends no `If-None-Match` (B121).** `DataState.sourceTimestampMillis` is the local time
+  of the last install or `UNCHANGED` whose changeset verified (`updater.json`'s dataset-level
+  `datasetVerifiedPollAtMillis`); a 304 is unsigned and never refreshes it, so every intermediates poll fetches the
+  changeset, a `_since` one with no changes verifying over the stored records, which costs one small JSON body and one
+  signature check per poll. The rollback floor, `UNCHANGED` and `_since` read the signed `<ts>`. The presets neither
+  require the dataset nor put it in the staleness map, so its age is reported and rejects nothing unless configured.
+  Residual (§10 residual 17): a replayed older signed changeset keeps the age low until its x5u leaf expires.
+  - Firefox: no staleness rule for intermediates; after a successful `maybeSync` it records the server's time as the
+    client's `lastCheckTimePref` (`remote-settings.sys.mjs:543-548`). Its changeset request carries `_expected` and
+    `_since` only (`RemoteSettingsClient.sys.mjs:1361-1362`).
+  - upki: not applicable.
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **the `NOT_ENROLLED` split keys on the preload's SPKI
+  hashes, and `ISSUER_UNKNOWN_TO_MOZILLA` moves to `Layer.CRLITE` (B122).** With a preload set, an engine `NOT_ENROLLED`
+  for key K fires `NOT_ENROLLED` when K is the `SHA-256(rawSpki)` of a kept preload certificate and
+  `ISSUER_UNKNOWN_TO_MOZILLA` otherwise, never both; with none, `NOT_ENROLLED`. The collection holds no roots, so a leaf
+  issued directly by a root fires `ISSUER_UNKNOWN_TO_MOZILLA`. The records' `crlite_enrolled` is not used: 1,020 of the
+  1,903 corpus records carry it as false and the other 883 omit it (references.md, revision 42), so it says nothing.
+  The rule fires only from an L3 answer, as `NOT_ENROLLED` does, so its layer is `CRLITE`, not the `PATH` the 0.2 §4
+  sketch gave it. The §8 `NOT_ENROLLED` row's Firefox cell changes from "not compared" to "→ OCSP".
+  - Firefox: no split; the filter's `STATE_NOT_ENROLLED` (`cert_storage/src/lib.rs:551-584`) is `Success` with the
+    filter not covering the certificate (`NSSCertDBTrustDomain.cpp:701-705`), so revocation falls to OCSP. The CRLite
+    producer enrols exactly the distinct SPKIs of the collection's certificates (references.md, revision 42), which is
+    why the preload keys stand in for "known to Mozilla".
+  - upki: `NotEnrolled` and `NotCovered` both fall to `NotCoveredByRevocationData` (`upki/src/revocation/index.rs:339,
+    344-347`), so on the upki engine neither rule fires (§3.2 class collapse).
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **a `PRELOAD` terminal is a last resort after the fallback;
+  `ANCHOR` paths and budget exhaustion both drop it (B123).** Preload certificates are candidates after the anchors and
+  the presented certificates at every depth, related by raw name, canonical name or SKI as every store certificate is
+  (W4), and charged to `MAX_EXPLORED`. A verified preload candidate is continued from; when no anchor is found through
+  it the path to it is recorded, the first one only, and the walk goes on. The first `ANCHOR` path ends the walk alone;
+  an exhausted budget is `Budget`; a walk left with only a `PRELOAD` path runs decision step 6, whose usable fallback
+  path wins, and otherwise reports the `PRELOAD` path (`anchorSha256` null). One preload set per generation is shared
+  by every trust manager's index; an install republishes each index under a new snapshot id, so the caches miss and
+  no delegate's anchors are read again.
+  - Firefox: preloaded intermediates are the last gecko candidates, matched by exact subject bytes
+    (`NSSCertDBTrustDomain.cpp:296-319`, `cert_storage/src/lib.rs:716-748`), and share mozilla::pkix's one
+    `buildForwardCallBudget` of 200,000 (NSS `8d3f542d` `lib/mozpkix/lib/pkixbuild.cpp:194-200, 392`). A path that
+    ends at a preloaded intermediate is no path in Firefox (`ERROR_UNKNOWN_ISSUER`); the `PRELOAD` terminal exists
+    because revokt evaluates a chain the platform has already accepted, where the issuer key is what CRLite needs.
+  - webpki (0.104.0-alpha.7, upki's pin): candidates are the trust anchors, then the presented intermediates
+    (`verify_cert.rs:73-112`); there is no third source. upki: none.
+- 2026-12-06 (lead, #506, for the maintainer to confirm): **the "eMudhra suite" is defined here, as nothing in the
+  repository or its history defined it (B124).** The phrase is in the spec since the bootstrap (#2, revision 32) with
+  no definition; references.md's "eMudhra: fixture URLs live; CVE-2026-111943" is the only other trace. Proposed: a
+  regression suite (`EmudhraSuiteTest`) replaying the October 2026 compromise from recorded public data under
+  `DEFAULT` and `STRICT`, through every M2 layer that applies: the six "EM DV TLS CA - G3B" leaves already in the CT
+  seed corpus (references.md, revision 44), the OneCRL records Mozilla published for the compromise, the intermediates
+  collection as recorded on 2026-10-23, and stand-in CAs named like each listed intermediate that sign fixture leaves
+  with fixture keys where no real chain exists; no key recovered from the incident is used. What was checked on
+  2026-12-06: the live OneCRL collection (`last_modified` 1796064790298) holds 12 records citing Mozilla bug 2083382,
+  six by subject and key for "EM DV/OV/EV TLS CA - G3B" and "- G3C", and six by issuer "emSign Root TLS CA - G3" and
+  serial; the corpus intermediates (2026-10-23) hold none of those subjects and no certificate issued by "emSign Root
+  TLS CA - G3". Open for the maintainer: the six recorded leaves fail the keyability profile (four at TIME, two at
+  EXTENSION, references.md revision 44), so decision step 3 stops before the walk and no L1/L2 layer sees them; whether
+  OneCRL should still run on such a leaf is followed up in #513, and the suite records the outcome either way.
+  - Firefox and upki: no such suite; Firefox's OneCRL tests (`security/manager/ssl/tests/unit/test_blocklist_onecrl.js`)
+    are the nearest, not read.
 - 2026-12-06 (lead, #507, for the maintainer to confirm): **OneCRL is applied as Firefox applies it (B125).** Every
   record is enforced, `enabled` and `details` unread; both forms, issuer and serial or subject and SPKI hash, match by
   exact bytes (the raw issuer Name, the serial's content bytes as encoded, the raw subject Name, SHA-256 of the SPKI

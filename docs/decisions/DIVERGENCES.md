@@ -322,7 +322,26 @@ sources").
 | CS11 | CRX3: a 64 KiB header cap, at most 8 proofs, `crx_id` must be the CRLSet key's id | no header cap but `INT_MAX`, no proof cap, any proof whose key's id is the declared one (CV:128-136, 204-244) | content signature (§7.1) / none | stricter | bounds work on unsigned input | B133 | open |
 | CS12 | The stored CRX is verified again at every load | the unpacked `crl-set` is read back unverified (`crl_set_component_installer.cc:43-52`) | none | stricter | everything stored stays signed | B138 | open |
 
+## 10. Intermediate preloading (§7.4, M2; #506)
+
+References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.104.0-alpha.7, Firefox at cac25a6
+("RSS" = `RemoteSecuritySettings.sys.mjs`, "NSSTD" = `NSSCertDBTrustDomain.cpp`). Every reference cell was read for #506.
+
+| # | revokt | upki / webpki | Firefox | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| I1 | Every bundle entry is hashed against its signed record's size and SHA-256 before use | no client preload; the mirror checks each PEM's SHA-256 against CCADB's (`upki-mirror/src/bin/intermediates.rs:64-71`) | A cached bundle entry is used when its own `meta.json` matches the signed record's `last_modified`, `size` and `hash`, with no hash of the bytes (`Attachments.sys.mjs:83-91`) | stricter | The bundle is unsigned | B119 | kept |
+| I2 | All-or-nothing install: a failed fetch or mismatch fails the sync; a verified body that is not one readable certificate drops its record | none | A failed download or decode skips the record, retried next poll (RSS:418-423, 492-534) | stricter (transport); none (content) | Generations are immutable (S9); a bad signed record must not freeze the dataset | B119 | kept |
+| I3 | No preload before the first install: no seed | none | Desktop ships the records dump without certificates; Android ships nothing (`services/settings/dumps/security-state/moz.build:10-14`) | none | A seed would cost about 4 MB per app for the time until the first sync | B120 | kept |
+| I4 | A verified preload candidate with no anchor reachable is a `PRELOAD` terminal, used only after the fallback and only when no `ANCHOR` path exists | none (no preload; anchors then presented, webpki-104 `verify_cert.rs:73-112`) | No such terminal: a path ending at a preloaded intermediate is `ERROR_UNKNOWN_ISSUER` (NSSTD:296-319) | looser (evaluation only; the platform has accepted the chain) | CRLite needs the leaf's issuer key, which the preload certificate supplies | B123 | kept |
+| I5 | Preload candidates related by raw name, canonical name or SKI, as other store certificates (W4) | n/a | Exact subject bytes (`cert_storage/src/lib.rs:716-748`) | looser (candidate set) | One relation for every candidate | B123 | kept |
+| I6 | `NOT_ENROLLED` split by the preload's SPKI hashes into `NOT_ENROLLED` and `ISSUER_UNKNOWN_TO_MOZILLA` | `NotEnrolled` collapsed into `NotCoveredByRevocationData` (`upki/src/revocation/index.rs:339`) | No split; `NOT_ENROLLED` falls to OCSP (NSSTD:701-705) | different | `STRICT` can tell an unknown issuer from a known, unenrolled one | B122 | kept |
+| I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
+
 ## Log
+- 2026-12-06 (#506): §10 added, I1 to I7 for the M2 intermediate preload, against Firefox at cac25a6
+  (`RemoteSecuritySettings.sys.mjs`, `Attachments.sys.mjs`, `remote-settings.sys.mjs`, `cert_storage/src/lib.rs`,
+  `NSSCertDBTrustDomain.cpp`, `services/settings/dumps/security-state/moz.build`) and upki v1.0.1 at 9821cce
+  (`upki-mirror/src/bin/intermediates.rs`, `upki/src/revocation/index.rs`) with rustls-webpki 0.104.0-alpha.7.
 - 2026-12-06 (#508): §9 added, the Chrome CRLSet rows CS1 to CS12 from the spec promotion (crlset.md, B132 to B138).
 - 2026-12-06 (#507): L1 to L4 added, OneCRL, the denylist and the L1/L2 layer, against Firefox at cac25a6
   (`RemoteSecuritySettings.sys.mjs:167-275`, `cert_storage/src/lib.rs:388-440`, `NSSCertDBTrustDomain.cpp:477-547`),

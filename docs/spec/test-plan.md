@@ -260,6 +260,33 @@ tests; **live checks** are informational.
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
   `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
+  (i) (M2, §7.4 "Records" and "Attachments"; `PreloadSyncTest`, `PreloadSchemaTest`, `PreloadBundleTest`,
+  `PreloadIndexTest`) the corpus intermediates changeset (1,903 records) and its bundle with no generation loaded → the
+  bundle fetched once, no attachment fetched per record, 1,903 certificates in the preload set (the three bodies with a
+  space after the `BEGIN` line included); an entry changed by one byte and a missing entry → each fetched per record and
+  the generation installs; the bundle answering 404, or over `MAX_FILTER_BYTES`, or not a zip → every attachment fetched
+  per record; the next sync with three new records → no bundle, three attachments fetched, every other blob reused; one
+  attachment fetch answering 404 → `FAILED` with `ATTACHMENT_FETCH`, the previous generation live, and the next sync
+  fetches only the attachments not yet stored; a body that does not match its signed hash → `ATTACHMENT_MISMATCH`; a
+  record declaring a `size` over `MAX_X5U_BYTES` → `ATTACHMENT_OVER_CAP` before any body is fetched; a CRLite or a
+  OneCRL changeset served on the intermediates URL → `SCHEMA_REJECTED`, nothing advanced; 8,193 records →
+  `TOO_MANY_RECORDS`, and 8,192 → installs; a record with only `id`, `derHash` and `attachment` and one with the older
+  members (`subject`, `pubKeyHash`, `crlite_enrolled` false) both pass; a `derHash` that is no hash of the certificate →
+  no effect; a body with two `CERTIFICATE` blocks, with none, or whose certificate is not strict DER → that record left
+  out, one `WARN` naming the count, the generation installed.
+  (j) (M2, §7.1 "Datasets in one sync", §7.4 "Freshness"; `MultiDatasetSyncTest`, `PreloadFreshnessTest`) one sync
+  over `CRLITE`, `ONECRL` and `INTERMEDIATES` → `monitor/changes` fetched once and the three changesets in that order;
+  CRLite and OneCRL `INSTALLED` and intermediates `FAILED` → `SyncResult` `FAILED` with `dataset = INTERMEDIATES`,
+  `installed = {CRLITE, ONECRL}`, their `updater.json` advanced and the intermediates' untouched, and the source's
+  `consecutiveFailures` advanced; OneCRL `ROLLBACK_REFUSED` and intermediates `INSTALLED` → `SKIPPED` with
+  `dataset = ONECRL`, `installed = {INTERMEDIATES}`; a sync under the source's backoff → `SKIPPED` with `BACKOFF`,
+  `dataset` null, no request made; a seed-only start →
+  `dataStates[INTERMEDIATES].generationId == null`, `pending` false after the start task, and under both presets no
+  `NO_DATA`; an install at t0, then a `_since` changeset with no changes at t1 → `sourceTimestampMillis` t0, then t1,
+  `UNCHANGED`, and no intermediates request ever carries `If-None-Match`; a 304 to that unconditional request →
+  `FAILED` with `CHANGESET_FETCH`, `sourceTimestampMillis` unchanged; a changeset whose `<ts>` is below the live
+  generation's `<ts>` → `ROLLBACK_REFUSED`, whatever `sourceTimestampMillis` is; a replayed older changeset whose x5u
+  leaf has expired → `FAILED` with `CLOCK_SKEW`.
   **[M2] OneCRL and the denylist** (0.4 gates; [onecrl.md](onecrl.md) §2, §3): **(oc1)** a `remoteSettings` sync whose
   `monitor/changes` lists both collections changed → both installed, `installed = {CRLITE, ONECRL}`, `onecrl/all/`
   holding generation files, `current` and `updater.json` only; only `onecrl` changed → only it fetched; **(oc2)** a
@@ -462,7 +489,24 @@ tests; **live checks** are informational.
   `*.leaf.example` → `Found` under permitted `leaf.example`, refused under `a.leaf.example`; a leaf subjectAltName that
   does not read → `ALL_CANDIDATES_INVALID`; 500 names against 501 subtrees → `Budget`; 300 names
   against two candidates of 501 subtrees each, neither past 250,000 alone → `Budget`, each
-  `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`. A loop, a candidate repeating the raw subject and raw SPKI of a
+  `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`.
+  (at) (M2, §7.4 "The walk") the leaf presented alone, its issuer I only in the preload, I under snapshot root R →
+  `Found` (leaf→I→R), terminal `ANCHOR`, `leafKey` I's; the same with an empty preload → `NotFound(NO_CANDIDATE)`; I
+  also presented → found through the presented copy, the preload's exact-byte duplicate never explored; a preload
+  certificate equal to R's bytes → explored once, as the anchor.
+  (au) (M2) the leaf presented alone, its issuer I only in the preload, I issued by a root in neither the snapshot nor
+  the preload → `Found` (leaf→I), terminal `PRELOAD`, `anchorSha256` null, `leafKey` I's, and on a trust-manager
+  binding no `NO_ISSUER`; the same with a fallback that returns leaf→I→R' for a snapshot root R' →
+  `Found(fallback)`, `usedFallback = true`, terminal `ANCHOR`; a fallback that fails or is disabled → `Found` (leaf→I),
+  terminal `PRELOAD`, with one `FallbackNotUsed` of step 6's reason.
+  (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
+  whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
+  `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
+  (aw) (M2) preload candidates come last and are charged: 256 snapshot anchors named like the leaf's issuer ahead of a
+  preload I under R → `Budget`, I never explored, `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`; two preload
+  certificates named like the leaf's issuer, P1 under an unknown root (recorded as a `PRELOAD` path) and then P2 whose
+  issuer's name 256 snapshot anchors carry → `Budget`, no path reported; the walker fixtures (a) to (as) with the
+  corpus preload set (the 2026-10-23 recording) loaded → every row's expected Walk unchanged. A loop, a candidate repeating the raw subject and raw SPKI of a
   certificate on the path (the leaf's included), is skipped uncharged: a cross-signed pair A ↔ B with A's subject and
   key reissued under the root as A2 → leaf → A2 → R, not leaf → A → B → A2 → R, `candidatesExplored = 4`; A2's
   subject re-encoded (canonically equal, raw bytes different) is no loop → leaf → A → B → A2 → R; a copy of a
@@ -958,6 +1002,30 @@ tests; **live checks** are informational.
     each in the debug APK), links them through R8 in the minified release build, and passes lint with `NewApi` fatal.
   - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
+- **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
+  (aw) and data-path fixtures (i) and (j)):
+  - `EnrolmentSplitTest` (§7.4 "The `NOT_ENROLLED` split"): with a preload set, an engine answering `NOT_ENROLLED` for
+    a key among the preload keys → `NOT_ENROLLED` alone, for any other key → `ISSUER_UNKNOWN_TO_MOZILLA` alone; with no
+    `INTERMEDIATES` generation → `NOT_ENROLLED`; a leaf issued directly by a snapshot root → `ISSUER_UNKNOWN_TO_MOZILLA`;
+    two evaluated keys, one of each → both rules, each on its own key; `STRICT` rejects either, `DEFAULT` allows both,
+    and `STRICT.newBuilder().exemptAnchors(privateCa)` exempts both under that anchor; on the upki engine (§9.3) neither
+    fires, the key's answer being `NOT_COVERED`.
+  - `PreloadIndexTest` (§7.4 "The preload set"): an install republishes every live trust manager's index under a new
+    `AnchorSnapshot.id` whose `preloadGenerationId` is the generation's, `getAcceptedIssuers()` not called, and the next
+    handshake for a cached chain misses both caches; a set whose build throws → the published set kept and a failed
+    load counted; `Verdict.dataStates[INTERMEDIATES].generationId` equals the decision index's `preloadGenerationId`
+    while an install races the handshake.
+  - `AndroidTrustManagerDeviceTest` [emulator] (§7.4 "Android"): on the plain delegate, a chain whose intermediate is
+    omitted and held by the preload → `Found` with terminal `ANCHOR`; a retired-root chain whose cross-certificate the
+    preload holds → `Found`; an omitted private intermediate → `NO_ISSUER(PLATFORM_ONLY)`; a `<domain-config>` host
+    with its own `<trust-anchors>` and a public intermediate → `Found` with terminal `PRELOAD`.
+  - `EmudhraSuiteTest` (§7.4 "The eMudhra suite"), under `DEFAULT` and `STRICT`: the six recorded "EM DV TLS CA - G3B"
+    leaves → each one's decision step 3 outcome recorded; stand-in leaves under a stand-in for each OneCRL-listed
+    eMudhra intermediate → the OneCRL rule (§7.5) on every path through it, with the intermediate presented and, on the
+    Android plain delegate, omitted (the preload holds no listed intermediate, so the omitted case is
+    `NO_ISSUER(PLATFORM_ONLY)`); a stand-in leaf whose issuer key is in no preload, with the engine answering
+    `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
+    keys. No fixture holds a key recovered from the incident.
 - **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys
   standing in for the two pins through `ChromeCrlSet.Builder`, plus the low-memory production CRX of Appendix A's
   "#508 sources" (38,525 bytes, its archive under BSD-3-Clause), committed under `corpus/crlset/`, which verifies under
