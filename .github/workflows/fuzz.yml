@@ -259,6 +259,14 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}   # saved from main, read elsewhere (#262)
           cache-cleanup: never   # as in ci.yml's check (#275)
+      # An oracle target (the jvmOracle compilation, DECISIONS B112; #100, B115) calls the revokt-oracle cdylib in process:
+      # its Gradle runs pass -Prevokt.native, and jvmOracleTest and the drivers build the cdylib with cargo, on the Rust
+      # toolchain native/rust-toolchain.toml pins (`rustup toolchain install` with no argument reads it from native/).
+      - name: rust toolchain (an oracle target)
+        if: matrix.target.oracle
+        working-directory: native
+        run: |
+          rustup toolchain install
       # Every finding is encrypted to the maintainer's age key (CONTRIBUTING §6), so the run checks the recipient before
       # it fuzzes: a run that could not record a finding does not start. age comes from the Ubuntu archive (signed by its
       # keys; 1.1.x on 24.04).
@@ -307,13 +315,14 @@ jobs:
           mkdir -p "$dest"
           cp -R -- "$src/." "$dest/"
           echo "$NAME: seeded with $(find "$dest" -type f | wc -l) units from the corpus repository"
-      # The §9.1 harness: -Xmx256m (the module's jvmTest sets it when JAZZER_FUZZ is set, and build-logic then leaves
-      # Kover's coverage agent out), -rss_limit_mb=2560, the target's -timeout and -max_len. Jazzer's JUnit mode reads
+      # The §9.1 harness: -Xmx256m (the module's jvmTest, or jvmOracleTest for an oracle target, sets it when JAZZER_FUZZ
+      # is set, and build-logic then leaves Kover's coverage agent out), -rss_limit_mb=2560, the target's -timeout and
+      # -max_len. Jazzer's JUnit mode reads
       # libFuzzer flags from the jazzer.internal.arg.<n> configuration parameters, which reach the test JVM as system
       # properties; they come after Jazzer's own (-rss_limit_mb=0, -max_total_time from maxDuration), and libFuzzer
       # keeps the last.
       # Job logs are public and libFuzzer prints a crashing input, so the Gradle output stays in $RUNNER_TEMP/fuzz-out and
-      # the public log fails closed: only the lines before `> Task <project>:jvmTest` are printed, with workflow commands
+      # the public log fails closed: only the lines before `> Task <project>:<test task>` are printed, with workflow commands
       # stopped, nothing once the test-results XML exists or if those lines hold a fuzzer line, and the run counts.
       - name: fuzz
         id: fuzz
@@ -327,6 +336,7 @@ jobs:
           SOURCE: ${{ matrix.target.source }}
           MAX_LEN: ${{ matrix.target.maxLen }}
           TIMEOUT: ${{ matrix.target.timeout }}
+          ORACLE: ${{ matrix.target.oracle }}
         run: |
           set -euo pipefail
           # As the targets job checks: only [A-Za-z0-9._/-] in the name and source, before either is echoed.
@@ -348,11 +358,15 @@ jobs:
           echo "$NAME: ${args[*]:1}"
           out=$RUNNER_TEMP/fuzz-out
           mkdir -m 700 "$out"
+          # An oracle target runs in jvmOracleTest under -Prevokt.native (B115); every other in jvmTest.
+          task=jvmTest
+          native=()
+          if [ "$ORACLE" = true ]; then task=jvmOracleTest; native=(-Prevokt.native); fi
           # Stale results would read as a test run that never happened.
-          rm -rf "$MODULE/build/test-results/jvmTest"
+          rm -rf "$MODULE/build/test-results/$task"
           status=0
-          JAZZER_FUZZ=1 JAVA_TOOL_OPTIONS="${opts# }" ./gradlew "$PROJECT:jvmTest" --tests "$CLASS.$METHOD" --rerun \
-            -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon \
+          JAZZER_FUZZ=1 JAVA_TOOL_OPTIONS="${opts# }" ./gradlew "$PROJECT:$task" --tests "$CLASS.$METHOD" --rerun \
+            "${native[@]}" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon \
             < /dev/null > "$out/gradle.log" 2>&1 || status=$?
           # Jazzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into the module directory, as these
           # targets keep their inputs under src/jvmTest/resources and not src/test/resources. libFuzzer names it by the
@@ -371,10 +385,10 @@ jobs:
           done
           find "$MODULE" -maxdepth 1 -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \
             -o -name 'slow-unit-*' -o -name 'Crash_*.java' \) -delete
-          cp "$MODULE/build/test-results/jvmTest/"*.xml "$out/" 2> /dev/null || true
+          cp "$MODULE/build/test-results/$task/"*.xml "$out/" 2> /dev/null || true
           # The test task may have started (and with it the fuzzer) once its header is printed or its XML exists.
           started=0
-          awk -v t="> Task $PROJECT:jvmTest" '$0 == t || index($0, t " ") == 1 { exit } { print }' "$out/gradle.log" > "$out/before-test.log"
+          awk -v t="> Task $PROJECT:$task" '$0 == t || index($0, t " ") == 1 { exit } { print }' "$out/gradle.log" > "$out/before-test.log"
           if [ "$(wc -l < "$out/before-test.log")" -lt "$(wc -l < "$out/gradle.log")" ] || ls "$out"/*.xml > /dev/null 2>&1; then started=1; fi
           if ls "$out"/*.xml > /dev/null 2>&1 || grep -qE 'Base64:|INFO: Seed:|^#[0-9]+[[:space:]]|==[0-9]+==' "$out/before-test.log"; then
             echo "(the Gradle log is withheld: the test task ran, and its output may hold a fuzz input)"
@@ -417,16 +431,19 @@ jobs:
           CLASS: ${{ matrix.target.class }}
           MAX_LEN: ${{ matrix.target.maxLen }}
           TIMEOUT: ${{ matrix.target.timeout }}
+          ORACLE: ${{ matrix.target.oracle }}
         run: |
           set -euo pipefail
           out=$RUNNER_TEMP/fuzz-out
           maxlen=()
           if [ -n "$MAX_LEN" ]; then maxlen=("-Prevokt.fuzzMaxLen=$MAX_LEN"); fi
+          native=()
+          if [ "$ORACLE" = true ]; then native=(-Prevokt.native); fi
           # One input, once, in a fresh JVM; its status is the replay's.
           replay() {
             ./gradlew "$PROJECT:fuzzReplay" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 \
               "-Prevokt.fuzzClass=$CLASS" "-Prevokt.fuzzInput=$1" "-Prevokt.fuzzReproducers=$out/reproducers" \
-              "-Prevokt.fuzzTimeout=$TIMEOUT" "${maxlen[@]}" --no-daemon < /dev/null > "$out/replay-$2.log" 2>&1
+              "-Prevokt.fuzzTimeout=$TIMEOUT" "${maxlen[@]}" "${native[@]}" --no-daemon < /dev/null > "$out/replay-$2.log" 2>&1
           }
           inputs=()
           for f in "$out"/input-*-crash "$out"/input-*-timeout "$out"/input-*-oom; do
@@ -460,10 +477,13 @@ jobs:
           PROJECT: ${{ matrix.target.project }}
           CLASS: ${{ matrix.target.class }}
           TIMEOUT: ${{ matrix.target.timeout }}
+          ORACLE: ${{ matrix.target.oracle }}
         run: |
           # No -e: a minimisation that fails or times out leaves the original input, and the next one still runs.
           set +e -uo pipefail
           out=$RUNNER_TEMP/fuzz-out
+          native=()
+          if [ "$ORACLE" = true ]; then native=(-Prevokt.native); fi
           inputs=0
           minimised=0
           for f in "$out"/input-*-crash "$out"/input-*-timeout "$out"/input-*-oom; do
@@ -472,8 +492,8 @@ jobs:
             inputs=$((inputs + 1))
             ./gradlew "$PROJECT:fuzzMinimize" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 \
               "-Prevokt.fuzzClass=$CLASS" "-Prevokt.fuzzInput=$f" "-Prevokt.fuzzOutput=$out/min-$base" \
-              "-Prevokt.fuzzTimeout=$TIMEOUT" "-Prevokt.fuzzReproducers=$out/reproducers" --no-daemon < /dev/null \
-              > "$out/minimise-$base.log" 2>&1
+              "-Prevokt.fuzzTimeout=$TIMEOUT" "-Prevokt.fuzzReproducers=$out/reproducers" "${native[@]}" --no-daemon \
+              < /dev/null > "$out/minimise-$base.log" 2>&1
             if [ -s "$out/min-$base" ]; then minimised=$((minimised + 1)); fi
           done
           echo "minimised $minimised of $inputs finding inputs"
@@ -775,6 +795,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-read-only: true
+      # An oracle target's merge runs it with the revokt-oracle cdylib (-Prevokt.native), built on the pinned toolchain.
+      - name: rust toolchain (an oracle target)
+        if: matrix.target.oracle
+        working-directory: native
+        run: |
+          rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fuzz-seed
@@ -788,6 +814,7 @@ jobs:
           CLASS: ${{ matrix.target.class }}
           MAX_LEN: ${{ matrix.target.maxLen }}
           TIMEOUT: ${{ matrix.target.timeout }}
+          ORACLE: ${{ matrix.target.oracle }}
         run: |
           set -euo pipefail
           # As the targets job checks, before the name is echoed.
@@ -804,11 +831,13 @@ jobs:
           mkdir -p "$merged" "$RUNNER_TEMP/merged/lists"
           maxlen=()
           if [ -n "$MAX_LEN" ]; then maxlen=("-Prevokt.fuzzMaxLen=$MAX_LEN"); fi
+          native=()
+          if [ "$ORACLE" = true ]; then native=(-Prevokt.native); fi
           status=0
           ./gradlew "$PROJECT:fuzzMerge" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 \
             "-Prevokt.fuzzClass=$CLASS" "-Prevokt.fuzzCorpus=$src" "-Prevokt.fuzzMerged=$merged" \
             "-Prevokt.fuzzTimeout=$TIMEOUT" -Prevokt.fuzzBudget=3600 "${maxlen[@]}" "-Prevokt.fuzzReproducers=$out/reproducers" \
-            --no-daemon < /dev/null > "$out/gradle.log" 2>&1 || status=$?
+            "${native[@]}" --no-daemon < /dev/null > "$out/gradle.log" 2>&1 || status=$?
           pkill -KILL -u "$(id -un)" java || true
           awk -v t="> Task $PROJECT:fuzzMerge" '$0 == t || index($0, t " ") == 1 { exit } { print }' "$out/gradle.log" > "$out/before.log"
           if grep -qE 'Base64:|INFO: Seed:|^#[0-9]+[[:space:]]|==[0-9]+==|MERGE-' "$out/before.log"; then
