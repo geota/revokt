@@ -20,19 +20,19 @@ import javax.net.ssl.X509TrustManager
 
 /**
  * Builds the anchor snapshot of one delegate and its [CandidateIndex] (spec §5.1 "Anchor snapshot", §4
- * `AnchorSnapshot`, §5.3): `platformTrust.anchors(delegate)`, that is `getAcceptedIssuers()`, each anchor read through
- * the §9.2 read fallback ([PlatformRead]), then the index over the bytes read under `platformTrust.canonicalSubject`, so
- * a `PlatformTrust` override relates certificates by its own name equality (§3).
+ * `AnchorSnapshot`, §5.3): `platformTrust.anchors(delegate)`, that is `getAcceptedIssuers()`, each anchor read as its
+ * `getEncoded()` ([PlatformRead]), then the index over those bytes under `platformTrust.canonicalSubject`, so a
+ * `PlatformTrust` override relates certificates by its own name equality (§3).
  *
  * - **Fails loudly.** A throwing `getAcceptedIssuers()`, a null or empty anchor set, a null anchor, and a set none of
  *   whose anchors revokt parses (an index that could only answer `NO_ISSUER`) throw `IllegalStateException`. What a
  *   caller does with that is its own (§11's 0.2 row: `start()` succeeds and `Evaluator.evaluate` throws until an index
  *   exists). A fatal error ([isFatal]) is rethrown as it is.
- * - **An anchor whose `getEncoded()` throws** is left out, with its platform encoding: it has no bytes to read.
+ * - **An anchor whose `getEncoded()` throws** is left out: it has no bytes to read.
  * - **The snapshot:** `id` from a process-wide counter, `createdMillis` the caller's [nowMillis]; `anchors` every other
- *   anchor's bytes read in the platform's order, duplicates and anchors revokt cannot parse kept (the index drops
- *   them), and beside each its `getEncoded()` for the PKIX fallback; `sha256` over the distinct bytes read, sorted as
- *   unsigned bytes and concatenated, so neither the platform's order nor a duplicate changes it.
+ *   anchor's bytes in the platform's order, duplicates and anchors revokt cannot parse kept (the index drops them);
+ *   `sha256` over the distinct bytes, sorted as unsigned bytes and concatenated, so neither the platform's order nor a
+ *   duplicate changes it.
  */
 @RevoktInternalApi
 public object AnchorSnapshots {
@@ -54,10 +54,10 @@ public object AnchorSnapshots {
             }
         check(!certificates.isNullOrEmpty()) { "the delegate has no trust anchors; no anchor snapshot (spec §5.1)" }
         check(certificates.none { Objects.isNull(it) }) { "the delegate's anchor set holds a null; no anchor snapshot" }
-        val reads = certificates.mapNotNull { PlatformRead.of(it) }
+        val encodings = certificates.mapNotNull { PlatformRead.encoded(it) }
         // The index build itself does not throw: an anchor the parser rejects is dropped, and a canonicaliser that
         // throws or returns null gives "no canonical match" (Cert.of).
-        val index = CandidateIndex(reads.map { it.read }, platformTrust::canonicalSubject)
+        val index = CandidateIndex(encodings, platformTrust::canonicalSubject)
         check(index.store.isNotEmpty()) {
             "none of the delegate's ${certificates.size} trust anchors parses; no anchor snapshot (spec §5.1)"
         }
@@ -65,22 +65,21 @@ public object AnchorSnapshots {
             AnchorSnapshot
                 .Builder()
                 .id(ids.incrementAndGet())
-                .sha256(digest(reads.map { it.read.toByteString() }).toByteArray())
-                .anchors(reads.map { it.read })
-                .platformEncodings(reads.map { it.encoded })
+                .sha256(digest(encodings.map { it.toByteString() }).toByteArray())
+                .anchors(encodings)
                 .createdMillis(nowMillis)
                 .build()
         return IndexedSnapshot(snapshot, index)
     }
 
     /**
-     * [snapshot]'s anchors as certificates, from the platform's own encodings (`getEncoded()`), in the snapshot's order:
-     * the anchors a plain delegate's 3-arg return is cleaned against once the trust manager has a snapshot (`android.md`
-     * "Over a plain delegate"). An encoding `CertificateFactory` rejects is left out.
+     * [snapshot]'s anchors as certificates, from their `getEncoded()` bytes, in the snapshot's order: the anchors a plain
+     * delegate's 3-arg return is cleaned against once the trust manager has a snapshot (`android.md` "Over a plain
+     * delegate"). An encoding `CertificateFactory` rejects is left out.
      */
     public fun certificates(snapshot: AnchorSnapshot): List<X509Certificate> {
         val factory = CertificateFactory.getInstance("X.509")
-        return snapshot.platformEncodings.mapNotNull { der ->
+        return snapshot.anchorDers.mapNotNull { der ->
             try {
                 factory.generateCertificate(ByteArrayInputStream(der.toByteArray())) as? X509Certificate
             } catch (

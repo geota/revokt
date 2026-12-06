@@ -1575,8 +1575,40 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`index.rs` at `9821cce`) is the same aggregate over the filters whose index windows hold an SCT, folding
   `NotEnrolled` and `NotCovered` into one answer, which is why the split needs `clubcard-crlite` rather than upki;
   Firefox: not applicable (one engine, cert_storage, with no second engine to compare).
+- 2026-12-05 (lead, #118, for the maintainer to confirm): **the `revokt-oracle` Panama binding is a jvm compilation of
+  revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B112).** Of #118's two layouts it is the
+  source set of revokt-engine's tests rather than a module beside `revokt-engine-upki`: the compilation is associated
+  with the jvm tests, so the binding's tests replay the corpus `ProducerCorpus` builds and the goldens `Oracle3a`,
+  `Oracle3b` and `canonical-json.tsv` hold, and #100's differential target can call revokt's JSON code, without a
+  second copy of the test tree. A module would have to sync or re-export most of revokt-engine's jvmTest, which
+  `ProducerCorpus` pulls in through the platform oracles and the corpus builders. Without the flag the compilation does
+  not exist, so `./gradlew check`, releases and every publication neither compile nor load it; with it, the
+  compilation's configurations are in revokt-engine's lockfile and `jvmOracleTest` is part of `check`. JDK 22 API and
+  bytecode on a JDK 25 toolchain, as B109. The ABI: one export per oracle taking a pointer and a length, returning a
+  status code for the pipe's status word (`OK`/`LOCATED` 0, `ERR`/`NOT_LOCATED` 1, `CANON` 2, `PANIC` 3, a bad
+  argument 4) and a buffer the library allocates with the rest of the pipe's line (`canonical_json`'s `OK`: the
+  canonical JSON itself, not base64), freed by `revokt_oracle_free`; the CLI and the exports share each reply's code.
+  upki: its `ffi.rs` (the `capi` feature) returns result codes and maps a caught panic to its own code,
+  `UPKI_ERR_PANICKED`, as these exports do with theirs; Firefox: not applicable (no JVM, no oracle).
+- 2026-12-05 (maintainer, #478): **the JDK read fallback is deleted: each platform certificate's `getEncoded()` is
+  parsed once, and a parse failure fails it (B113).** It supersedes the 0.2 note's "Read fallback" (the §9.2 canon on
+  a `STRUCTURE` failure) and narrows #127. With B91 rejecting non-DER as `NOT_DER`, the fallback could still rebuild
+  only a DER-clean grammar failure (strict-DER bytes that are not a `Certificate`) or an object from a non-JDK
+  provider, from `getTBSCertificate()` and `getSignature()`. Both are now read from their presented encoding like any
+  other: a leaf stays `PARSE_FAILED(STRUCTURE)`, as ADR-0001 says, an issuer is a dropped candidate, and an anchor is
+  kept in the snapshot but not indexed. §9.2 loses the platform canon, D1's `encoded` is what revokt itself reads,
+  and the D1-dom rule "no platform canon" goes; the snapshot no longer keeps a second, platform encoding of each
+  anchor. Neither the committed corpus nor revokt-corpus v7 had an input read through the canon on JDK 21, so no
+  record changes. Compared (Appendix A, "#478 sources"):
+  - Firefox (`cac25a6`): `BuildCertChain` returns `BackCert::Init`'s error for the end-entity (`pkixbuild.cpp`
+    374-378), a failing candidate issuer is recorded and skipped (141-146), and `Init` reads the one `Input` it is
+    given (`pkixcert.cpp` 29-56).
+  - upki v1.0.1 and webpki 0.104.0-alpha.7: upki fails on `EndEntityCert::try_from`'s error over the presented
+    `CertificateDer` (`revocation/mod.rs` 187-188, `rustls-upki/src/lib.rs` 149), which is `Cert::from_der` over those
+    bytes (`end_entity.rs` 68-72, `cert.rs` 58-77); a failing candidate issuer is skipped (`verify_cert.rs` 112-113).
+    Neither reads a certificate a second way.
 - 2026-12-05 (maintainer, #483): **`Revokt` gains `startAsync(): CompletableFuture<Unit>`, `start()` on a thread of
-  revokt's own (B112).** It completes when `start()` returns and fails with `start()`'s exception, is idempotent as
+  revokt's own (B114).** It completes when `start()` returns and fails with `start()`'s exception, is idempotent as
   `start()` is, and meets `close()` as `start()` does; the future completes on `ioExecutor`, as `syncAsync()`'s and
   `resetStateAsync()`'s do. It follows those two, Guava's `Service.startAsync()` and the JDK's `...Async` convention.
   The API stays dual, Java futures and blocking calls beside Kotlin `suspend` functions, and does not move to

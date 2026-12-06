@@ -13,17 +13,24 @@ import kotlin.test.assertTrue
 
 /**
  * TestKit (CONTRIBUTING §3): the jvm-library convention wires its gates to `check`, and `verifyDependencyScopes` holds
- * spec §3 "Dependency scopes": revokt-engine is `api` in revokt-jsse.
+ * spec §3 "Dependency scopes": revokt-engine is `api` in revokt-jsse, and no published module reaches an oracle
+ * (CONTRIBUTING §3 "Oracles are tools, never shipped").
  */
 class JvmLibraryPluginFunctionalTest {
-    /** A two-project build: a stand-in `revokt-engine` and a `revokt-jsse` on the jvm-library plugin. */
-    private fun project(engineScope: String): File {
+    /**
+     * A build of a stand-in `revokt-engine`, a stand-in `revokt-oracle` and a `revokt-jsse` on the jvm-library plugin, which
+     * declares revokt-engine in [engineScope] and any [extra] dependencies.
+     */
+    private fun project(
+        engineScope: String,
+        extra: String = "",
+    ): File {
         val dir = Files.createTempDirectory("revokt-jvm").toFile()
         File(dir, "settings.gradle.kts").writeText(
             """
             dependencyResolutionManagement { repositories { mavenCentral() } }
             rootProject.name = "probe"
-            include(":revokt-engine", ":revokt-jsse")
+            include(":revokt-engine", ":revokt-oracle", ":revokt-jsse")
             """.trimIndent(),
         )
         File(dir, "detekt.yml").writeText("build:\n  maxIssues: 0\n")
@@ -37,12 +44,25 @@ class JvmLibraryPluginFunctionalTest {
             tasks.withType<JavaCompile>().configureEach { options.release.set(17) }
             """.trimIndent(),
         )
+        // A published oracle would be dev.revokt:revokt-oracle* (#118: today its Panama binding is a revokt-engine compilation
+        // that exists only under -Prevokt.native and is in no publication).
+        File(dir, "revokt-oracle").mkdirs()
+        File(dir, "revokt-oracle/build.gradle.kts").writeText(
+            """
+            plugins { `java-library` }
+            group = "dev.revokt"
+            tasks.withType<JavaCompile>().configureEach { options.release.set(17) }
+            """.trimIndent(),
+        )
         File(dir, "revokt-jsse").mkdirs()
         File(dir, "revokt-jsse/build.gradle.kts").writeText(
             """
             plugins { id("revokt.jvm-library") }
             group = "dev.revokt"
-            dependencies { $engineScope(project(":revokt-engine")) }
+            dependencies {
+                $engineScope(project(":revokt-engine"))
+                $extra
+            }
             """.trimIndent(),
         )
         return dir
@@ -83,6 +103,20 @@ class JvmLibraryPluginFunctionalTest {
             assertTrue(result.output.contains("revokt-engine must be api in revokt-jsse"), result.output)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an oracle reached from a published module fails verifyDependencyScopes`() {
+        for (scope in listOf("implementation", "runtimeOnly", "api")) {
+            val dir = project("api", "$scope(project(\":revokt-oracle\"))")
+            try {
+                val result = scopes(dir).buildAndFail()
+                assertEquals(TaskOutcome.FAILED, result.task(":revokt-jsse:verifyDependencyScopes")?.outcome, result.output)
+                assertTrue(result.output.contains("oracles are tools, never shipped"), result.output)
+            } finally {
+                dir.deleteRecursively()
+            }
         }
     }
 

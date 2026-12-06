@@ -56,8 +56,8 @@ import kotlin.concurrent.withLock
  *    and 2-arg overloads never wait: a dataset still `pending` does not fire `NO_DATA`.
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
- *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read through the §9.2
- *    read fallback. Then this instance's caches (§5.1 "Caches"): a verdict cached under (chain hash, host', generation
+ *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read as each
+ *    certificate's `getEncoded()` (§5.3). Then this instance's caches (§5.1 "Caches"): a verdict cached under (chain hash, host', generation
  *    epoch, anchor snapshot id, policy epoch, shadow-policy epoch) within `VERDICT_CACHE_TTL` is the verdict, with no
  *    walk and no event; else a path cached under (chain hash, anchor snapshot id) within `PATH_CACHE_TTL` is decision
  *    steps 1 to 6.

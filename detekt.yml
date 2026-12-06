@@ -51,6 +51,12 @@ complexity:
   LongMethod:
     threshold: 80
 
+naming:
+  FunctionNaming:
+    # detekt's default test paths, and revokt-engine's jvmOracle compilation (the oracle binding's tests, #118).
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**',
+      '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/jvmOracle/**']
+
 style:
   MaxLineLength:
     active: false   # ktlint's job

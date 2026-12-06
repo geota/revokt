@@ -100,8 +100,8 @@ class AndroidImageReplayTest {
         assertEquals(liveAccepted.map { it.name }, replayed.accepted.map { it.name }, "accepted inputs")
         for ((l, r) in liveAccepted.zip(replayed.accepted)) {
             assertEquals(
-                l.read?.der?.let(PlatformReplay::sha),
-                r.read?.der?.let(PlatformReplay::sha),
+                PlatformReplay.sha(l.read.der),
+                PlatformReplay.sha(r.read.der),
                 "${l.name}: read",
             )
             assertEquals(PlatformObservation.summary(l.parse), PlatformObservation.summary(r.parse), "${l.name}: parse")

@@ -1010,27 +1010,15 @@ P3. Run under Jazzer with the mutation list as the structured input, plus the co
 
 **Why it is load-bearing.** Every certificate the trust manager parses has already been accepted by
 the platform: presented chain, platform-built chain, anchors and preloads all arrive as platform
-`X509Certificate`s and are re-read through `getEncoded()` (SunJSSE returns the stored bytes;
-Conscrypt returns `i2d_X509` of the parsed object). **The read fallback**: on the JDK, a certificate whose
-`getEncoded()` is `ParseFailed(STRUCTURE)` with strict-DER TLVs and nothing after them (below; any other is `NOT_DER`,
-never re-read, `PlatformReadTest`) is read once more through the **platform canon**, `SEQUENCE {
-getTBSCertificate(), the signature AlgorithmIdentifier TLV located in it, BIT STRING { 00, getSignature() } }` with
-minimal new headers and the padding bits cleared, as `getSignature()` returns them. The locator reads one-octet
-identifiers and definite lengths of at most four octets: after the TBS header it skips a first element with
-identifier `A0`, then one element, and takes the next if its identifier is `30`. The producer's parse needs at least
-that much there (an optional `[0]`, an INTEGER, a SEQUENCE; ct-go, its `lax` retry and zcrypto reject indefinite
-lengths and lengths of 2^31 or more, Appendix A). The platform canon is the bytes the JDK verifies the signature
-over, so a valid signature makes it what the CA signed, however the presented encoding was altered (#49). That covers
-the path the platform verified and, since the walker verifies over the same `Cert.tbs` and `Cert.sig`, every
-certificate on a link the walker verified; an anchor is read as the JDK's own view of it. Where the
-AlgorithmIdentifier cannot be located, `encoded` stays `getEncoded()`: a leaf is `PARSE_FAILED(STRUCTURE)` and a
-candidate is dropped, and a getter that throws has the same outcome and is counted `unavailable` (below). The
-platform canon is defined as its own `canon(encoded)`, and the replay asserts that the reference view, where it
-locates it, yields the same. A certificate so read carries no `AlgorithmIdMismatch` finding unless its TBS
-AlgorithmIdentifier is not minimal DER. Where the bytes read stand for the certificate, and where `getEncoded()`
-still does, is §5.3's. Conscrypt needs no fallback: its TLV parse is strict DER (no indefinite or non-minimal lengths).
-`PARSE_FAILED` on the leaf allows in `DEFAULT` and an unparseable candidate is dropped (decision, §10 item 8); a
-certificate that is not strict DER is rejected or skipped instead (below). Two
+`X509Certificate`s and are read through `getEncoded()` (SunJSSE returns the stored bytes;
+Conscrypt returns `i2d_X509` of the parsed object). revokt parses those bytes once, as they are, whichever provider
+made the object, and a parse failure fails the certificate, as webpki and mozilla::pkix fail a certificate whose
+presented bytes do not parse (Appendix A, "#478 sources"); nothing is rebuilt from `getTBSCertificate()` or
+`getSignature()` (`PlatformReadTest`; `CacheTest` "a strict-DER issuer that is not a Certificate is never rebuilt
+from its TBS and signature"; `AnchorSnapshotsTest` "anchors an anchor whose getEncoded() is strict DER but not a
+Certificate is kept as it is and not indexed"). `PARSE_FAILED` on the leaf allows in `DEFAULT` and an unparseable
+candidate is dropped (decision, §10 item 8); a certificate that is not strict DER is rejected or skipped instead
+(below). Two
 failure classes matter: (i) a certificate the platform accepts and revokt rejects is unchecked (a `PARSE_FAILED` leaf) or invisible
 as an issuer (a dropped candidate ends the walk `NO_ISSUER`, which allows in `DEFAULT` for every leaf under that CA),
 and a leaf revokt parses but cannot show producer-keyable is a sub-case, unchecked but never mis-answered (the D8
@@ -1277,7 +1265,7 @@ keyed, queried or reported.
 
 | # | Oracle | What it answers | Accept | Reject | Crash |
 |---|---|---|---|---|---|
-| 1 | `CertificateFactory.getInstance("X.509")`, `SUN` provider (the same `X509Factory` SunJSSE's `CertificateMessage` uses), per JDK in the matrix | platform acceptance on the JVM; `encoded = getEncoded()`, or the platform canon where revokt's parse of that is `ParseFailed(STRUCTURE)` (the read fallback above) | `generateCertificate` returns | `CertificateException` | any other `Throwable` |
+| 1 | `CertificateFactory.getInstance("X.509")`, `SUN` provider (the same `X509Factory` SunJSSE's `CertificateMessage` uses), per JDK in the matrix | platform acceptance on the JVM; `encoded = getEncoded()` | `generateCertificate` returns | `CertificateException` | any other `Throwable` |
 | 2 | Conscrypt `CertificateFactory` (BoringSSL): `conscrypt-openjdk-uber` versions in the matrix; the **platform** Conscrypt on the instrumented tier | platform acceptance on Android; `encoded = getEncoded()` (`i2d_X509`) | as above | as above | as above |
 | 3a | `revokt-oracle`: `x509-parser` on one certificate | raw `serial`, SPKI TLV, names, extension table, SCT list or `ParseError` or duplicate-extension error; the TBS TLV re-headed to minimal, its signature AlgorithmIdentifier and the `signatureValue` octets, for `canon` | `Ok` | `Err` | caught panic |
 | 3b | `revokt-oracle`: a minimal independent TLV locator (delimit the `tbsCertificate`, the outer `signatureAlgorithm` and the `signatureValue` (an indefinite `signatureValue` is not located) and re-encode the TBS under the §9.2 unsigned-header rule, implemented independently of revokt; then walk the re-encoded TBS, with `[0]` read bounded as the JDK reads it, the TBS tail under the §9.2 trailing-element rule so extensions the JDK does not read are not located; slice from the re-encoded TBS the serial content, SPKI TLV, subject, issuer, TBS signature AlgorithmIdentifier, extension values by OID, the TLS-encoded `(logId, timestamp)` prefix of each SCT the §9.2 SCT-list rule keeps, under the same header, item and prefix rules; output the re-encoded TBS and the content of a definite `signatureValue` after its unused-bits octet, for `canon`; no other semantics; 3a needs no change, since x509-parser rejects every indefinite length, but its TBS is re-headed to minimal for `canon`) | raw bytes where 3a rejects, and the `canon` parts | located | not located | caught panic |
@@ -1310,8 +1298,8 @@ Julian–Gregorian hybrid and revokt's, the proleptic Gregorian reading, equals 
 the certificate carries (revision 44). Raw-byte equality is asserted against 3a, else 3b.
 
 **Properties.** For each platform oracle *i* ∈ {1, 2} and each version *v* in the matrix:
-- **D1 leniency (security)**: `Accept_i,v(b)` ⇒ `parse(encoded_i,v)` is `Parsed`, for every input in
-  the D1 domain: platform-accepted, strict DER (one that is not is `NOT_DER`, rejected, never unchecked) and
+- **D1 leniency (security)**: `Accept_i,v(b)` ⇒ `parse(encoded_i,v)` is `Parsed`, where `encoded` is what revokt
+  itself reads, the platform's `getEncoded()`, for every input in the D1 domain: platform-accepted, strict DER (one that is not is `NOT_DER`, rejected, never unchecked) and
   producer-keyable (oracle 4 `Accept` on `canon(encoded)`, through any path (`ct`, `lax` or `zc`), with serial and SPKI equal to the
   reference view's, 3a else 3b). This is the producer's keyability, not revokt's profile, so the domain includes the D8 gap
   and every issuer; over its end-entity inputs each is exactly one of: keyable as a leaf (`producerKeyable`), a D8-gap
@@ -1322,12 +1310,8 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
   reference view's, and any input with content after the INTEGER inside `[0]`, excluded by rule (the `[0]`
   flattening above). That case is excluded conservatively, not because its key is outside the universe. Such a leaf
   is `NOT_DER` (strict DER's `SHAPE`) and such an intermediate a dropped candidate; such certificates are not
-  CA/B-conformant. Also by rule, a JDK-accepted input for which no platform canon can be built
-  (the read fallback above) is D1-dom: the producer's parse needs at least the forms the locator reads up to the
-  signature AlgorithmIdentifier, so it cannot key a TBS in which the locator finds none; and bytes read that are not
-  strict DER and have no canon. A getter that throws there is
-  counted `unavailable`, not D1-dom: D1 is skipped for that input, which counts toward the 0.1 % infrastructure
-  threshold. For the other D1-dom inputs, no filter can contain such a certificate and its key is outside the filter's
+  CA/B-conformant. Also by rule, bytes read that are not strict DER and have no canon are D1-dom. For the other
+  D1-dom inputs, no filter can contain such a certificate and its key is outside the filter's
   universe, so it must never be queried (a query would answer arbitrarily, a false `REVOKED` at about 2^-(rank+1) and
   with high probability under an inverted issuer block); D8's gated direction enforces that; each entry is kept with
   the producer's error (a by-rule entry with its rule) so a producer change can be re-evaluated.
@@ -1399,7 +1383,7 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
   normalisation, above) is recorded, not a violation. A violation is a P0.
   The count of platform-accepted inputs whose `encoded` has no raw-byte reference (3a rejects, and 3b does not locate
   it: its re-encoding or its walk fails), other than inputs revokt does not parse on whose `canon(encoded)` oracle 4
-  rejects or for which no platform canon can be built, is a gate metric and must be zero on the committed corpora.
+  rejects, is a gate metric and must be zero on the committed corpora.
 - **D3 SCT classification**: mapping from 3a: no extension → `NO_SCTS`; `ParseError` → `NO_SCTS`
   (an empty list is a `ParseError`; `x509-parser` 0.18.1 never returns `Ok([])`); `Ok(list)` → pair-set equality (D2), with the per-extension ∅ expectation for an inner identifier other than `0x04` (`3A_HEADER_LAX`); 3a's duplicate-extension error →
   the union rule, recorded as a divergence class. Firefox's divergences and 3c's errors are
@@ -1507,7 +1491,7 @@ so the PR replay evaluates D1–D3 and D8 offline, JDK-only. A platform oracle's
 matrix's name for it: the JDK feature release, the Conscrypt uber release, or on the platform tier the system-image
 revision, with the Conscrypt APEX version recorded beside it; a JDK patch or an APEX update that changes an outcome
 fails the run until the records are regenerated. Oracle 1's `read` is the SHA-256 of the bytes revokt reads
-for that version where they differ from the input (the read fallback), recorded with their goldens; a matrix job that
+for that version where they differ from the input (`getEncoded()` drops bytes after the `Certificate`), recorded with their goldens; a matrix job that
 meets a read without goldens fails as infrastructure until they are recorded, never as a violation. The release review
 mechanically lists entries whose oracle version has left the matrix. The seed corpus (≥ 100 000 CT leaves of the
 enrolled CAs, below; the `x509-limbo` vectors, the D7 corpus, the issuer corpus) is pinned by a committed SHA-256

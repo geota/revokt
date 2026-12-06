@@ -260,6 +260,14 @@ fn describe(der: &[u8]) -> Located<String> {
     .join("\t"))
 }
 
+/// 3b's reply line to one input, as the pipe writes it and the cdylib's `revokt_oracle_locate` returns it (crate::ffi).
+pub fn reply(der: &[u8]) -> String {
+    if der.is_empty() {
+        return "NOT_LOCATED\tempty input".to_string();
+    }
+    verdict(der)
+}
+
 fn verdict(der: &[u8]) -> String {
     match panic::catch_unwind(AssertUnwindSafe(|| describe(der))) {
         Ok(Ok(line)) => line,
@@ -287,9 +295,9 @@ pub fn run() -> Result<(), String> {
         let line = line.trim();
         let reply = match line {
             "##" => "##".to_string(),
-            "" => "NOT_LOCATED\tempty input".to_string(),
+            "" => reply(b""),
             _ => match BASE64_STANDARD.decode(line) {
-                Ok(der) => verdict(&der),
+                Ok(der) => reply(&der),
                 Err(e) => format!("NOT_LOCATED\tbase64: {e}"),
             },
         };
