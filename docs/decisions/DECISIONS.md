@@ -1590,3 +1590,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   canonical JSON itself, not base64), freed by `revokt_oracle_free`; the CLI and the exports share each reply's code.
   upki: its `ffi.rs` (the `capi` feature) returns result codes and maps a caught panic to its own code,
   `UPKI_ERR_PANICKED`, as these exports do with theirs; Firefox: not applicable (no JVM, no oracle).
+- 2026-12-05 (lead, #100, for the maintainer to confirm): **the JSON differential is its own fuzz target in jvmOracle,
+  which `fuzz.yml` fuzzes nightly under `-Prevokt.native` (B115).** `JsonDifferentialFuzzTest.againstCanonicalJson`
+  holds every input to `JsonFuzzTest`'s properties, then compares revokt with `canonical_json` 0.7.0 in process through
+  B112's binding by `CanonicalJsonDifferential`, the comparison the recorded goldens now make too, so the two cannot
+  drift. It admits the test plan's three declared differences and no other, and a `canonical_json` panic fails.
+  `JsonFuzzTest` stays the JDK-only target whose committed inputs the PR tier replays; the build copies them as the new
+  target's seeds rather than committing them twice. `fuzzTargets` also scans `src/jvmOracle/kotlin` and marks such a
+  target `oracle`. For it `fuzz.yml` installs the pinned Rust toolchain, runs `jvmOracleTest` with `-Prevokt.native`,
+  and passes the flag to `fuzzReplay`, `fuzzMinimize` and `fuzzMerge`, which under it run on the jvmOracle classpath
+  with `jvmOracleTest`'s JVM settings on top of jvmTest's. So the oracle target gets the nightly's corpus, reproduce,
+  sealing and advisory path unchanged, at the cost of a cargo build in its jobs; fuzzing in the nightly `native` job
+  instead would print a finding into a public log. The comparison parses without the input cap, so the parser is
+  compared at every length up to `-max_len`. `-max_len` stays a number in each target's KDoc, as `fuzzTargets` reads
+  it; build-logic cannot read `RevoktLimits`, so `JsonFuzzLimitsTest` keeps both JSON targets' number at
+  `MAX_JSON_BYTES + 1`. upki and Firefox: not applicable (neither runs a JVM fuzz target against an in-process oracle).
