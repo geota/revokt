@@ -1393,6 +1393,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     holds on no strict-DER input either; it stays, documenting the `D2_REENCODE_ALLOW` records of the large corpus.
   - The §9.2 read fallback no longer re-reads a `getEncoded()` that is not strict DER: the nine indefinite-TBS inputs
     it rescued are `NOT_DER`, and on the committed corpus no input is rescued any more.
+  - 2026-12-06 (#513, correction): the CT count is **6** of 137 203, not 4. `StrictDer.firstViolation` at `7e9f13e1`,
+    run over every distinct leaf of revokt-corpus `ct-seed/logs` and `ct-seed/crtsh`, fails these six at `TIME`, all
+    issued by eMudhra's "EM DV TLS CA - G3B": the four with a `notBefore` in year 0000 or 0001 (`03ab8066…`,
+    `34182aa0…`, `a9975d64…`, `ea761b24…`) and two with the UTCTime `notBefore` `500101000000Z` (`93bc17bf…`,
+    `eb473e31…`). Those two fall inside K6's 1950 floor and below `TIME`'s 1970 floor. Both references reject them
+    too: mozilla::pkix `TimeChoice` and webpki `time.rs` refuse a year before 1970. The decision stands.
 - 2026-12-04 (lead decision, maintainer to confirm, #471): **how strict DER reads where the references differ or are
   silent (B92).**
   - Anchors are held to the rule: #469's note that Firefox skips its key check for anchors misread
@@ -1973,3 +1979,56 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   everything revokt stores for the dataset stays signed. `UPDATE_CHECK`, `CRX_FETCH`, `CRX_INVALID` and
   `CRLSET_MALFORMED` say where a sync stopped, as the other codes do. upki: none.
 
+- 2026-12-06 (maintainer, #513): **from M2 a leaf outside the keyability profile is walked, so the L1/L2 layers test
+  its paths; only its CRLite query is skipped (B139).** Found by #506 (B124): two of the "EM DV TLS CA - G3B" leaves in
+  the CT seed corpus are strict DER but fail K8: `2c8fa089…` carries nameConstraints, and `b6d56ade…`'s
+  subjectAltName holds only a URI. Both are signed by G3B's key. They were `PARSE_FAILED(PRODUCER_UNKEYABLE)` at
+  decision step 3, which stopped before the walk, so the denylist and OneCRL never saw G3B, and `DEFAULT` allowed them.
+  G3B's SPKI (`ebed6475…5b5105`) is in `kSPKIBlockList` and so in the bundled denylist (B128), and it is in Firefox's
+  bundled OneCRL by subject and key hash.
+  - Decided: a strict-DER leaf the parser reads but `producerKeyable` rejects goes on through decision steps 4 to 6, as
+    any leaf does: the platform chain, the walk and the fallback. L1 and L2 test every path found (onecrl.md §4), and
+    no key is queried for that leaf. The status follows the walk:
+    - where any leaf's status would be `FOUND` or `NO_ISSUER`, it is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, which comes
+      before `NO_ISSUER`, so `DEFAULT` still allows a gap leaf with no hit and `STRICT` still rejects it, with no
+      exemption;
+    - where it would be `PATH_BUDGET_EXCEEDED` (the step-3 presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or
+      `NOT_DER` (step 6), it is that, as for any leaf.
+    - Why the budget rejects: goal 3's exception holds whatever the leaf's keyability. Only a chain carrying more junk
+      than an honest chain reaches it, and under an unkeyable leaf such a chain is the one way to hide a listed
+      intermediate from L1/L2.
+    - An L1/L2 hit fires its evidence rule, which comes before `PARSE_FAILED`, so both leaves are `Rejected(DENYLIST)`
+      in both presets.
+  - Not a reversal of §10 item 8's declined alternative (core-rationale residual 8). Keyability is still decided at
+    parse, `PARSE_FAILED` stays non-exemptable, and no query means no `NOT_ENROLLED`. Before M2 nothing reads the
+    paths, so M1 stops at step 3 as before.
+  - Not changed: a leaf that is not strict DER, does not parse or is oversize is not walked. The four year-0000/0001
+    and two 1950 leaves are `NOT_DER` and reject in both presets (B91 and its 2026-12-06 correction). They report
+    `NOT_DER`, not the evidence rule, and `rule(NOT_DER, ALLOW)` passes them unchecked by L1/L2. DIVERGENCES L6
+    records this.
+  - Firefox (`cac25a6`): `CheckIssuerIndependentProperties` calls `GetCertTrust`, then `ParseValidity`
+    (`pkixcheck.cpp:961-976`), and `TimeChoice` rejects a year before 1970 (`pkixder.cpp:463-465`). An end-entity
+    error is deferred while issuers are tried (`pkixbuild.cpp:291-303, 344-357`). Each G3B candidate fails OneCRL in
+    `GetCertTrust` (`NSSCertDBTrustDomain.cpp:476-513`), so the result is `ERROR_REVOKED_CERTIFICATE` for all eight
+    leaves: OneCRL reaches the intermediate whatever is wrong with the leaf.
+  - Chrome (`87c0b533`, BoringSSL `3ee9d4fa`): the times parse with no year floor (`pki/parse_values.cc:82-135,
+    327-370`), and a URI SAN and a leaf's nameConstraints parse too (`pki/parsed_certificate.cc:185-213`).
+    `CheckChainRevocationUsingCRLSet` tests every path certificate's SPKI against a CRLSet carrying `kSPKIBlockList`
+    (`cert_verify_proc_builtin.cc:685-697`, `revocation_checker.cc:340-381`), so all eight fail on the blocklist.
+  - webpki 0.103.17: the leaf's validity is read before any issuer (`src/verify_cert.rs:66-75, 391-392`; `time.rs:141-145`),
+    so the six time-bad leaves fail `BadDerTime`. The two K8 leaves reach G3B and fail `CertDistrusted`
+    (`verify_cert.rs:66-71, 929-939`). upki v1.0.1 (webpki 0.104.0-alpha.7) has the same time floor and no distrust
+    list, and its CRLite is leaf-only, so it would accept the K8 leaves under an anchor that reaches G3B.
+  - Declined:
+    - testing every presented certificate when step 3 stops, with no path: stricter than every reference, which fail
+      only on certificates of a built path, and it breaks B129's clean-path aggregation;
+    - `PARSE_FAILED` rejecting in `DEFAULT` for public anchors: it breaks goal 3 and ADR-0001 and rejects gap shapes
+      Firefox and Chrome accept;
+    - widening K6 or K8: the year-0 shape is `NOT_DER` anyway, and a wrong widening is a false-`REVOKED` P0 (#57);
+    - walking a `NOT_DER` leaf as well: it changes no preset outcome.
+  - Platforms: no anchor in the matrix JDKs' cacerts reaches G3B, and OpenJDK master blocks both G3B certificates
+    (`blocked.certs.pem`, `22bc7357`, 2026-10-21). AOSP's store has "AAA Certificate Services", G3B's cross-signer.
+    Conscrypt blocks G3B's SPKI from Copybara `c549700e` (2026-11-03,
+    `constants/src/gen/java/cert_verify_proc_blocklist.inc:427`, `TrustManagerImpl.java:729-731, 777-779`). A device
+    with an older Conscrypt is where `DEFAULT` decided these leaves. On that device's plain delegate, an omitted G3B
+    still gives `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see; that is #518.

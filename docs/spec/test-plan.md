@@ -346,7 +346,7 @@ tests; **live checks** are informational.
   step 6's reason, revision 50: `DISABLED` on the disabled path, where a row's "fallback skipped" is
   `FallbackNotUsed(DISABLED)`; else `SKIPPED` above `FALLBACK_MAX_PRESENTED`, as in a row's "fallback skipped"; else
   `FAILED`. **A row's leaf stays within the keyability profile (K1 to K8) unless the row tests `PRODUCER_UNKEYABLE`**
-  (revision 56, the maintainer's decision). A row cut at step 3 never walks and carries none: the `PARSE_FAILED` leaf, the 70-certificate chain, and
+  (revision 56, the maintainer's decision). A row cut at step 3 never walks and carries none: the `PARSE_FAILED(STRUCTURE)` leaf, the 70-certificate chain, and
   the rows over `MAX_PRESENTED` on every trust-manager path and `Revokt.evaluate`, as the step-3 note below says):
   (a) random-key fake issuer; (b) ECDSA-recovered second key; (c) RSA duplicate-signature key;
   (d) recovered-key fake with an unsupported own signature, terminating at a real anchor; (e) 8, 16
@@ -402,7 +402,17 @@ tests; **live checks** are informational.
   re-walk spends `MAX_EXPLORED`, `rewalkEnd` budget, `Rejected(ONECRL)` over the hit path, never
   `PATH_BUDGET_EXCEEDED`; **(pl7)** a clean `PRELOAD`-terminal path and a hit `ANCHOR` path → `Rejected` ((y3)'s
   shape); **(pl8)** `Evaluator.evaluate` with a `verifiedPath` through a listed intermediate → `Rejected(ONECRL)`, no
-  re-walk; a fallback path with a hit → evaluated alone; **(y2)** the same chain with 65 junk carrying the root's name and the
+  re-walk; a fallback path with a hit → evaluated alone; **(pu1)** (B139) a leaf failing K8 (a subjectAltName holding
+  only a URI) → I → A with I's SPKI in the denylist → `Rejected(DENYLIST)` under `DEFAULT` and `STRICT`, `rules =
+  {DENYLIST, PARSE_FAILED}`, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `keyabilityClause = EXTENSION`,
+  `anchorSha256` A's, `issuerSpkiSha256s` empty, no `Finding.Crlite` and no engine query; the same with I OneCRL-listed
+  and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)` under `DEFAULT`, `Rejected(PARSE_FAILED)`
+  under `STRICT`; **(pu2)** that leaf on a clean path → `Accepted` under `DEFAULT` with `rules = {PARSE_FAILED}` and
+  `pathsFound = 1`, `Rejected(PARSE_FAILED)` under `STRICT`; with no candidate for its issuer →
+  `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never `NO_ISSUER`, `walkerReason = NO_CANDIDATE` and one `FallbackNotUsed`;
+  **(pu3)** that leaf with (y)'s 254 decoys → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with `keyabilityClause =
+  EXTENSION`; over `MAX_PRESENTED` → `PATH_BUDGET_EXCEEDED` without a walk; a leaf that is not strict DER (a UTCTime
+  `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(y2)** the same chain with 65 junk carrying the root's name and the
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
@@ -1022,11 +1032,17 @@ tests; **live checks** are informational.
     omitted and held by the preload → `Found` with terminal `ANCHOR`; a retired-root chain whose cross-certificate the
     preload holds → `Found`; an omitted private intermediate → `NO_ISSUER(PLATFORM_ONLY)`; a `<domain-config>` host
     with its own `<trust-anchors>` and a public intermediate → `Found` with terminal `PRELOAD`.
-  - `EmudhraSuiteTest` (§7.4 "The eMudhra suite"), under `DEFAULT` and `STRICT`: the six recorded "EM DV TLS CA - G3B"
-    leaves → each one's decision step 3 outcome recorded; stand-in leaves under a stand-in for each OneCRL-listed
+  - `EmudhraSuiteTest` (§7.4 "The eMudhra suite"), under `DEFAULT` and `STRICT`, with G3B's two CCADB certificates
+    (`42C4ACCD…` under "emSign Root TLS CA - G3", `45A883F3…` under "AAA Certificate Services") presented after each
+    recorded leaf and their roots as fixture anchors (B139): the four leaves with a `notBefore` in year 0000 or 0001
+    (`03ab8066…`, `34182aa0…`, `a9975d64…`, `ea761b24…`) and the two with a UTCTime `notBefore` in 1950 (`93bc17bf…`,
+    `eb473e31…`) → `Rejected(NOT_DER)` with `derClause = TIME` in both presets; the two that fail K8, `2c8fa089…`
+    (nameConstraints in the leaf) and `b6d56ade…` (a URI-only subjectAltName) → walked, status
+    `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `Rejected(DENYLIST)` in both presets (G3B's SPKI `ebed6475…` is in
+    `kSPKIBlockList`), and `ONECRL` fired beside it once the recorded OneCRL changeset is installed; stand-in leaves under a stand-in for each OneCRL-listed
     eMudhra intermediate → the OneCRL rule (§7.5) on every path through it, with the intermediate presented and, on the
     Android plain delegate, omitted (the preload holds no listed intermediate, so the omitted case is
-    `NO_ISSUER(PLATFORM_ONLY)`); a stand-in leaf whose issuer key is in no preload, with the engine answering
+    `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see, #518); a stand-in leaf whose issuer key is in no preload, with the engine answering
     `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
     keys. No fixture holds a key recovered from the incident.
 - **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys

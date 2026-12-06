@@ -288,8 +288,24 @@ also accepts.
 
 Considered and not adopted: deciding keyability at the query, after the walk. That would make the
 outcome exemptable under `anchorIn`, and `NOT_ENROLLED` under an unenrolled issuer. The profile already accepts
-the private-PKI serial forms, so the remaining unkeyable leaves are encodings that mozilla::pkix and BoringSSL
-also reject. This reopens if a gap entry under a private anchor is reported.
+the private-PKI serial forms, so most remaining unkeyable leaves are encodings that mozilla::pkix and BoringSSL
+also reject. The K8 shapes are the exception: both accept a URI-only subjectAltName and nameConstraints in a leaf.
+This reopens if a gap entry under a private anchor is reported.
+
+**Residual 8, the distrust layers (M2, B139).** The walk is separate from the query. From M2 a `PRODUCER_UNKEYABLE`
+leaf is walked and only its CRLite query is skipped, so the denylist and OneCRL test its paths. That is not the
+alternative above: keyability is still decided at parse, `PARSE_FAILED` is still not exemptable, and with no query
+there is no `NOT_ENROLLED`. Found on eMudhra's compromised "EM DV TLS CA - G3B": two of its CT leaves fail K8, and
+before B139 `DEFAULT` allowed them with no check of the listed intermediate.
+
+The references reject them:
+- mozilla::pkix defers an end-entity error while it tries issuers (`pkixbuild.cpp:291-303, 344-357` at `cac25a6`), and
+  `GetCertTrust` fails each G3B candidate on OneCRL (`NSSCertDBTrustDomain.cpp:476-513`), so the result is
+  `ERROR_REVOKED_CERTIFICATE`;
+- Chrome parses the leaf and its CRLSet, carrying `kSPKIBlockList`, revokes the path (`revocation_checker.cc:340-381`);
+- webpki 0.103.17 reaches G3B and fails `CertDistrusted`.
+
+A leaf that is not strict DER is still not walked: G3B's time-bad leaves are `NOT_DER`, which every preset rejects.
 
 **Residual 15, the references.** mozilla::pkix evaluates that one path as well: it checks revocation only for the
 issuer of the path it built, and a failing check ends the search. webpki goes on past a revoked path to the next

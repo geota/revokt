@@ -419,11 +419,11 @@ sealed interface Verdict {
 sealed class Finding {
     class Path : Finding() { val status: PathStatus; val source: ChainSource
         val reason: PathReason?                          // non-null ⇔ status ∈ {NO_ISSUER, PARSE_FAILED, PATH_BUDGET_EXCEEDED}, and reason.status == status; the reported reason, after decide's UNSUPPORTED_ALGORITHM label or PLATFORM_ONLY promotion
-        val issuerSpkiSha256s: List<ByteArray>           // the leaf-issuer keys evaluated, first the reported path's: in M1 at most one, the key of the walk's first path, of step 2's anchor leaf or a PLATFORM chain, else of the fallback path; M2's re-walk adds the keys of the paths it completes
+        val issuerSpkiSha256s: List<ByteArray>           // the leaf-issuer keys evaluated, first the reported path's: in M1 at most one, the key of the walk's first path, of step 2's anchor leaf or a PLATFORM chain, else of the fallback path; M2's re-walk adds the keys of the paths it completes; empty for a PRODUCER_UNKEYABLE leaf, whose paths (M2, §5.1 step 3) are tested by L1/L2 and never queried
         val anchorSha256: ByteArray? }                   // SHA-256 of the reported path's anchor DER; null when the reported path is empty or (M2) terminalKind == PRELOAD
     // The rest of how the walk reached the path is not public: each evaluation writes one DEBUG line (RevoktLogger) naming these fields, and the tests read them from the decision:
     //   walkerReason: NoIssuerReason? — the walker's own reason before any UNSUPPORTED_ALGORITHM label or PLATFORM_ONLY promotion; set on every walk NotFound, whatever the reported status (so a fallback Found after UNANCHORED still carries it), null otherwise
-    //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8); derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
+    //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8), or (M2) the leaf is outside the profile and steps 4–6 gave PATH_BUDGET_EXCEEDED or NOT_DER (§5.1 step 3); derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
     //   terminalKind: TerminalKind? — null when the reported path is empty; else ANCHOR in M1; M2: PRELOAD for a preload-only path (a terminal of last resort), where anchorSha256 is null
     //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which never demotes the first walk's Found
     //   cacheHit (0.3); anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not; a one-certificate verifiedPath consults the snapshot read at entry for step 2's anchor test and reports its id; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
@@ -679,6 +679,18 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    the leaf is never queried (counters zero; why, and the D8 gap: §10 item 8).
    Walk and fallback do not run. `producerKeyable` gates the leaf only: an issuer candidate is never dropped for it.
    `presented.size > MAX_PRESENTED` or summed DER > `MAX_PRESENTED_BYTES`, both over the raw presented chain before any candidate is dropped (`MAX_PRESENTED` bounds parsing, §10) → `Budget(EXPLORATION_BUDGET)` without a walk.
+   - **[M2] A `PRODUCER_UNKEYABLE` leaf is walked.** From M2 such a leaf goes on through steps 4–6 as any leaf does (the
+     presented cut above included), so the L1/L2 layers test the paths found at step 8 ([onecrl.md](onecrl.md) §4;
+     B139). Walk and fallback still never run for `NOT_DER`, `STRUCTURE` or `OVERSIZE`. Its status follows steps 4–6:
+     - where any leaf's would be `FOUND` or `NO_ISSUER`, it is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, with the path found,
+       if any, as the reported path; `PARSE_FAILED` comes before `NO_ISSUER`, so `DEFAULT` still allows a gap leaf with
+       no hit, and `STRICT` still rejects it;
+     - where it would be `PATH_BUDGET_EXCEEDED` (the presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or `NOT_DER`
+       (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability: only junk reaches
+       the budget, and under an unkeyable leaf junk is the one way to keep a listed intermediate from L1/L2.
+
+     Step 7 queries no key for it, and the leaf stays "never queried". An L1/L2 hit fires its evidence rule, which
+     comes before `PARSE_FAILED` in `Rule.PRECEDENCE`. In M1 nothing reads the paths, so the leaf stops here.
 4. Android with `host' != null`: `platformTrust.verifiedChain(delegate, chain, host')` → `Found([chain'], source = PLATFORM)`;
    a `PLATFORM` chain of one certificate yields `leafKeys = {leaf.spkiHash}` as step 2 does.
    On a throw (the §5.2 CT gap): retry `verifiedChain(delegate, chain, null)` (Conscrypt's `checkCT`
@@ -737,7 +749,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
 7. Data: the data rules (`NO_DATA` for each required dataset with no generation and not `pending`,
    never with a generation installed from a seed for that dataset; `STALE`) were computed from the generation
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
-   the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key; `REVOKED` wins; every evaluated key
+   the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose M2 paths only L1/L2 read, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
 8. Rules fire from the path status, the CRLite results, the `DataState`s and an exemption that throws; outcomes from the
    policy; exemptions for fired exemptable `REJECT` rules; `Verdict.rule` is the first fired,
@@ -759,7 +771,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    - **No key**: a decision whose status fires no rule of its own
      (`FOUND`, `NOT_WALKED`) and that has no leaf-issuer key is the boundary's `ENGINE_ERROR`, so an empty key set is
      never a clean answer. `Evaluator.evaluate` with a `verifiedPath` whose second certificate revokt cannot parse
-     reaches it: the path is `FOUND` with no key.
+     reaches it: the path is `FOUND` with no key. A `PRODUCER_UNKEYABLE` leaf is not such a decision: `PARSE_FAILED`
+     fires, so its empty key set is no engine error.
 
 | Overload | Who calls it | Waits? | Before readiness |
 |---|---|---|---|
@@ -981,7 +994,7 @@ The pseudocode of `reconstruct` is explanatory, not normative: [docs/design/walk
   treated as dead ends must not be introduced: they would let a stuffed subtree starve the honest key out of a
   `Found`.
 - **Findings.** `AlgorithmIdMismatch` comes once per presented certificate that `decide` parsed, which at the
-  step-2, `PRODUCER_UNKEYABLE` and `MAX_PRESENTED` exits is the leaf only; the parser computes its flag
+  step-2, `PRODUCER_UNKEYABLE` (M1; from M2 that leaf is walked, §5.1 step 3) and `MAX_PRESENTED` exits is the leaf only; the parser computes its flag
   after NULL/absent normalisation, and `decide` derives the finding from that flag. Only `VerifierError` rides on
   the `Walk`; its `oid` is the child's TBS signature OID, `""` when the TBS AlgorithmIdentifier does
   not decode.
@@ -1348,7 +1361,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `PATH_BUDGET_EXCEEDED` | unevaluable; one of goal 3's two stated exceptions | **reject** | reject | reject: exhaustion is `ERROR_UNKNOWN_ISSUER` | n/a | reject: webpki's budget error is fatal | decision steps 3, 5, 6 |
 | `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
-| `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a | n/a | n/a | decision step 3 |
+| `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139) |
 | `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6 |
 | `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6 |
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
@@ -1456,6 +1469,12 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      A revoked gap leaf is unchecked in `DEFAULT`, an issuance-time opt-out like item 7 that only the issuing CA
      controls. `STRICT` rejects a gap leaf even when it is valid. The gap is measured per release (§9.2 D8 gap; the
      measurements so far: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations)).
+
+     **[M2] What still checks such a leaf.** It is never queried, but from M2 it is walked (§5.1 step 3, B139), so the
+     L1/L2 layers test its paths. A gap leaf under a denylisted or OneCRL-listed intermediate is rejected in `DEFAULT`
+     by the evidence rule, as Firefox rejects it through OneCRL and Chrome through its CRLSet. One example is the two
+     strict-DER leaves of eMudhra's compromised "EM DV TLS CA - G3B" in the CT seed corpus, which fail K8; that CA's
+     time-bad leaves are `NOT_DER`. Its revocation status stays unchecked; only the distrust layers reach it.
 
      The profile reads only the signed content of `tbsCertificate`, and the parser accepts every unsigned header form
      the JDK verifies (§9.2), including the indefinite chain the JDK re-encodes and the cleared signature padding,
@@ -1598,7 +1617,7 @@ APIs outside the promise, the growability contract in §4.
 
 About 14 weeks. **M2** (0.4, then 1.0): preloading as a second candidate set, exhaustive re-walk on L1/L2
 hits, OneCRL including anchors and its seed, denylist, CRLSet, `NOT_ENROLLED` split, the §5.2 residual closed,
-the eMudhra suite (§7.4); the M2 rules ship `REJECT` from 0.4, and the one-minor rule binds from 1.0 (onecrl.md §5). **M3**: CT with `CT_UNVERIFIED`. **M4**:
+the walk of a leaf outside the keyability profile (§5.1 step 3), the eMudhra suite (§7.4); the M2 rules ship `REJECT` from 0.4, and the one-minor rule binds from 1.0 (onecrl.md §5). **M3**: CT with `CT_UNVERIFIED`. **M4**:
 per-anchor distrust over every walker path. **M5**: MTC through `Evaluator.evaluate` only, routed by `EvaluationRequest.credentialType` before decision step 3, evaluated by its own seam (never a `RevocationEngine`, §3.2).
 
 ## 12. Approach 1 vs approach 2 for crema

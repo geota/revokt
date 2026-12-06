@@ -298,6 +298,8 @@ audit. Rows with a follow-up issue change when that issue lands.
 | L2 | A OneCRL record with neither form, or whose chosen form does not decode, is skipped; with both forms, issuer and serial only | n/a | The same (`RemoteSecuritySettings.sys.mjs:207-229`, `cert_storage/src/lib.rs:388-395`) | same | Matches Firefox (maintainer, 2026-12-06); a sibling collection served as `onecrl` installs as whatever entries it gives, §10 residual 18, shared | DECISIONS B126 | kept |
 | L3 | OneCRL's changeset is bounded by `MAX_JSON_BYTES`, not `MAX_CHANGESET_RECORDS` | n/a | No record cap | aligned in effect | OneCRL records carry no attachment; 1,918 records today | DECISIONS B126 | kept |
 | L4 | The denylist is the union of Chromium's `kSPKIBlockList` and webpki 0.103.17's `DISTRUSTED_SPKIS`, by SPKI SHA-256, on every certificate and anchor, not exemptable | v1.0.1's webpki (0.104.0-alpha.7) has no list; 0.103.17 has the 8 eMudhra SPKIs, by SPKI contents (`src/verify_cert.rs:929-939`) | No compiled-in SPKI list; its eMudhra keys are OneCRL records | stricter than each | The union of both deployed lists; neither has an exemption | DECISIONS B128 | kept |
+| L5 | From M2 a leaf outside the keyability profile is walked and L1/L2 test its paths; only its CRLite query is skipped, and its status is `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or `NO_ISSUER` (§5.1 decision step 3, onecrl.md §4) | webpki 0.103.17 checks `DISTRUSTED_SPKIS` on every certificate of a candidate path once the leaf's own checks pass (`src/verify_cert.rs:66-75`); upki v1.0.1 has no distrust layer | No keyability notion; an end-entity error is deferred while `GetCertTrust` tests OneCRL on every issuer candidate (`pkixbuild.cpp:291-303, 344-357`, `NSSCertDBTrustDomain.cpp:476-513`) | same | The two K8 leaves of eMudhra's "EM DV TLS CA - G3B" reach the denylist, as in Firefox, Chrome and webpki | DECISIONS B139 | kept |
+| L6 | A leaf that is not strict DER is `NOT_DER` at decision step 3 and is not walked, so L1/L2 never test its chain; `rule(NOT_DER, ALLOW)` passes it with no L1/L2 check | webpki rejects the leaf's time (`BadDerTime`, `src/time.rs:141-145`) before trying any issuer | Defers the leaf's `ERROR_INVALID_DER_TIME` and reports OneCRL's `ERROR_REVOKED_CERTIFICATE` for a listed issuer (`pkixder.cpp:463-465`, `pkixbuild.cpp:349-357`) | different | Same outcome in both presets (reject); only the reported rule differs, and walking a leaf the references refuse to use would change no preset outcome | DECISIONS B139 | kept |
 
 ## 9. Chrome CRLSet (#508, spec crlset.md)
 
@@ -338,6 +340,9 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 | I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
 
 ## Log
+- 2026-12-06 (#513): L5 and L6 added, a leaf outside the keyability profile and a leaf that is not strict DER at the
+  L1/L2 layer, against Firefox at cac25a6 (`pkixbuild.cpp:291-357`, `pkixcheck.cpp:961-976`, `pkixder.cpp:463-465`,
+  `NSSCertDBTrustDomain.cpp:476-513`), Chromium at 87c0b533 with BoringSSL at 3ee9d4fa and rustls-webpki 0.103.17.
 - 2026-12-06 (#506): §10 added, I1 to I7 for the M2 intermediate preload, against Firefox at cac25a6
   (`RemoteSecuritySettings.sys.mjs`, `Attachments.sys.mjs`, `remote-settings.sys.mjs`, `cert_storage/src/lib.rs`,
   `NSSCertDBTrustDomain.cpp`, `services/settings/dumps/security-state/moz.build`) and upki v1.0.1 at 9821cce
