@@ -1272,10 +1272,12 @@ the secondary corpus fails the job as infrastructure. A Rust or Go abort that ki
 attributed by re-running the input through the out-of-process CLI before it is filed against revokt.
 Java field normalisation: `getSerialNumber()` by value (`BigInteger` drops padding and sign-extends);
 `getPublicKey().getEncoded()` by SHA-256 against `rawSpki` with a recorded allow-list of
-re-encoding cases, two rules on the bytes alone: `rawSpki` with every header outside the BIT STRING minimal (Java
+re-encoding cases, three rules on the bytes alone: `rawSpki` with every header outside the BIT STRING minimal (Java
 re-encodes RSA parameters; no strict-DER input has such a header, so the rule holds on none D2 compares),
-and `rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
-else differing (a generic key of an algorithm the platform does not know, revision 41); the getter is never hashed for
+`rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
+else differing (a generic key of an algorithm the platform does not know, revision 41), and an `id-ecPublicKey`
+`rawSpki` with explicit parameters (an ECParameters SEQUENCE) whose curve carries the optional X9.62 seed BIT STRING,
+re-encoded with only the seed removed, every other byte identical (Android 28's platform Conscrypt, #472); the getter is never hashed for
 a lookup, since every SPKI hash revokt computes is `SHA-256(rawSpki)`; `getIssuerX500Principal()` and
 `getSubjectX500Principal()` as `X500Principal(raw).getName(CANONICAL)`; `getExtensionValue(oid)`
 unwrapped; `getCriticalExtensionOIDs()`; `getNotBefore()`/`getNotAfter()` in epoch milliseconds against

@@ -142,9 +142,10 @@ abstract class PlatformReplayTest internal constructor(
         unavailableHere.forEach { unavailable.merge(it.name, 1, Int::plus) }
         for (f in differing.filter { it.mismatch != null }) {
             val spki = f.name == "spki"
-            // The allow-list's second rule, and the oracle's time divergence: both recorded (RecordsTest).
+            // The allow-list's second and third rules, and the oracle's time divergences: all recorded (RecordsTest).
             val recorded =
                 (spki && a.name in replay.spkiNullParameters) ||
+                    (spki && a.name in replay.spkiEcSeedDropped) ||
                     f.name in replay.timeOffsetDropped[a.name].orEmpty() ||
                     f.name in replay.julianTimes[a.name].orEmpty()
             if (spki && a.view.publicKey?.let { PlatformReplay.reencodesSpki(c.rawSpki(), it) } == true) {

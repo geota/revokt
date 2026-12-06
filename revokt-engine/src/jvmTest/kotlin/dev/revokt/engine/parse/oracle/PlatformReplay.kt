@@ -277,6 +277,19 @@ internal class PlatformReplay(
     }
 
     /**
+     * The parsed inputs whose SPKI [oracle] reports with the X9.62 seed of its explicit EC parameters removed, the
+     * allow-list's third rule (B116: Android 28's platform Conscrypt).
+     */
+    val spkiEcSeedDropped: Set<String> by lazy {
+        accepted
+            .mapNotNull { a ->
+                a.certificate?.let { c ->
+                    a.name.takeIf { a.view.publicKey?.let { dropsEcSeed(c.rawSpki(), it) } == true }
+                }
+            }.toSet()
+    }
+
+    /**
      * The parsed inputs whose validity times [oracle] reads with a `UTCTime` differential dropped (spec §9.2 D2,
      * revision 41): the time carries one, revokt's value equals the test JDK's, and the platform's differs by exactly
      * that differential. Input name → the fields (`notBefore`, `notAfter`) so read; empty for an oracle with no
@@ -428,6 +441,38 @@ internal class PlatformReplay(
                     run {
                         alg += DerNode(0x05, ByteArray(0), null)
                         expected.encode().contentEquals(platform)
+                    }
+            } catch (_: RuntimeException) {
+                false
+            }
+
+        /** `id-ecPublicKey` (1.2.840.10045.2.1), with its tag and length. */
+        private val ID_EC_PUBLIC_KEY =
+            byteArrayOf(0x06, 0x07, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x02, 0x01)
+
+        /**
+         * The allow-list's third rule (B116, the maintainer's decision of 2026-12-06), on the bytes alone: [rawSpki] is an
+         * `id-ecPublicKey` SPKI whose parameters are explicit (an ECParameters SEQUENCE) and whose curve carries the
+         * optional X9.62 seed BIT STRING, and [platform] is [rawSpki] with only that seed removed, every other byte
+         * identical (Android 28's platform Conscrypt re-encodes explicit parameters without it).
+         */
+        fun dropsEcSeed(
+            rawSpki: ByteArray,
+            platform: ByteArray,
+        ): Boolean =
+            try {
+                val tree = DerNode.parse(rawSpki)
+                val alg = tree.child(0)
+                val params = alg.children!!.getOrNull(1)
+                val curve = params?.takeIf { it.tag == 0x30 }?.children?.getOrNull(2)
+                val ec = alg.child(0).encode().contentEquals(ID_EC_PUBLIC_KEY)
+                // Every other byte identical: the raw SPKI must be its own minimal re-encoding, so that removing the
+                // seed is the only change the re-encoding below makes.
+                ec && tree.encode().contentEquals(rawSpki) &&
+                    curve?.tag == 0x30 && curve.children?.size == 3 && curve.child(2).tag == 0x03 &&
+                    run {
+                        curve.children.removeAt(2)
+                        tree.encode().contentEquals(platform)
                     }
             } catch (_: RuntimeException) {
                 false

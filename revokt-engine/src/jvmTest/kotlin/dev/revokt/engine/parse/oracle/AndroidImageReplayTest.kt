@@ -210,6 +210,7 @@ class AndroidImageReplayTest {
         assertEquals(live.tbsDiffering intersect names, replayed.tbsDiffering, "CONSCRYPT_TBS")
         assertEquals(live.spkiReencoded intersect names, replayed.spkiReencoded, "SPKI re-encoded")
         assertEquals(live.spkiNullParameters intersect names, replayed.spkiNullParameters, "SPKI NULL parameters")
+        assertEquals(live.spkiEcSeedDropped intersect names, replayed.spkiEcSeedDropped, "SPKI EC seed dropped")
         assertEquals(
             live.timeOffsetDropped.filterKeys { it in names },
             replayed.timeOffsetDropped,
