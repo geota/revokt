@@ -30,14 +30,15 @@ import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 import org.gradle.process.CommandLineArgumentProvider
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
-import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget
 import java.io.File
 import java.time.Duration
 
 /**
  * One Jazzer `@FuzzTest` method (spec §9.1) and the libFuzzer flags its source names: `-max_len=<cap + 1>` (null when it
- * names none) and `-timeout=<s>` where it overrides the harness's 10 s.
+ * names none) and `-timeout=<s>` where it overrides the harness's 10 s. [oracle] marks a target of the jvmOracle
+ * compilation (DECISIONS B112), which calls the `revokt-oracle` cdylib in process: fuzz.yml builds it with the native
+ * toolchain and runs the target's `jvmOracleTest`, and its drivers, under `-Prevokt.native` (#100, DECISIONS B115).
  */
 internal data class FuzzTarget(
     val module: String,
@@ -46,6 +47,7 @@ internal data class FuzzTarget(
     val source: String,
     val maxLen: Long?,
     val timeout: Int,
+    val oracle: Boolean = false,
 ) {
     /** `Class.method`: the matrix entry, the dispatch input and the artifact suffix. */
     val name: String get() = "${className.substringAfterLast('.')}.$method"
@@ -73,13 +75,17 @@ internal object FuzzTargets {
     private val maxLenFlag = Regex("""-max_len=(\d+)""")
     private val timeoutFlag = Regex("""-timeout=(\d+)""")
 
+    /** The source sets whose `@FuzzTest` methods are targets: the jvm tests, and the oracle tests (B112, #100). */
+    internal const val TEST_SOURCES = "src/jvmTest/kotlin"
+    internal const val ORACLE_SOURCES = "src/jvmOracle/kotlin"
+
     /**
      * The targets in one Kotlin source: each method annotated `@FuzzTest` (at the start of a line, so a KDoc mention is
      * not one) of the top-level class declared above it. The flags are read from the whole file, comments included, as
      * the targets state them in their KDoc. A target's `Class.method` must be plain (`[A-Za-z0-9_.]`, no backticked
      * name): it is a Gradle test filter, a workflow input and an artifact name.
      */
-    fun read(module: String, source: String, text: String): List<FuzzTarget> {
+    fun read(module: String, source: String, text: String, oracle: Boolean = false): List<FuzzTarget> {
         val lines = text.lines()
         val pkg = lines.firstNotNullOfOrNull { packageLine.find(it)?.groupValues?.get(1) }
         val maxLen = single(source, "-max_len", maxLenFlag, text)?.toLong()
@@ -95,7 +101,7 @@ internal object FuzzTargets {
             // The annotation's own line may hold the function too; otherwise the next `fun` is the target.
             val fn = function.find(if (annotated) line.substringAfter("@FuzzTest") else line) ?: continue
             val owner = cls ?: throw GradleException("fuzzTargets: $source has a @FuzzTest method outside a top-level class; declare it in one.")
-            val target = FuzzTarget(module, listOfNotNull(pkg, owner).joinToString("."), fn.groupValues[1], source, maxLen, timeout)
+            val target = FuzzTarget(module, listOfNotNull(pkg, owner).joinToString("."), fn.groupValues[1], source, maxLen, timeout, oracle)
             if (!plainName.matches(target.name)) {
                 throw GradleException("fuzzTargets: $source has the target ${target.name}; give it a plain name ([A-Za-z0-9_.], no backticks).")
             }
@@ -105,16 +111,22 @@ internal object FuzzTargets {
         return out
     }
 
-    /** Every target under [sources] (files inside `<module>/src/jvmTest/kotlin` of [rootDir]), sorted by name. */
+    /**
+     * Every target under [sources] (files inside `<module>/src/jvmTest/kotlin` or `<module>/src/jvmOracle/kotlin` of
+     * [rootDir]), sorted by name.
+     */
     fun scan(rootDir: File, sources: Iterable<File>): List<FuzzTarget> {
         val root = rootDir.canonicalFile
         val targets = sources.asSequence()
             .filter { it.isFile && it.name.endsWith(".kt") }
             .flatMap { file ->
                 val source = file.canonicalFile.relativeTo(root).invariantSeparatorsPath
-                val module = source.substringBefore("/src/jvmTest/kotlin/", missingDelimiterValue = "")
-                if (module.isEmpty()) throw GradleException("fuzzTargets: $source is not under <module>/src/jvmTest/kotlin.")
-                read(module, source, file.readText())
+                val test = source.substringBefore("/$TEST_SOURCES/", missingDelimiterValue = "")
+                val oracle = source.substringBefore("/$ORACLE_SOURCES/", missingDelimiterValue = "")
+                if (test.isEmpty() && oracle.isEmpty()) {
+                    throw GradleException("fuzzTargets: $source is not under <module>/$TEST_SOURCES or <module>/$ORACLE_SOURCES.")
+                }
+                if (test.isNotEmpty()) read(test, source, file.readText()) else read(oracle, source, file.readText(), oracle = true)
             }
             .sortedBy { it.name }
             .toList()
@@ -139,6 +151,7 @@ internal object FuzzTargets {
                 "source" to quote(t.source),
                 "maxLen" to (t.maxLen?.toString() ?: "null"),
                 "timeout" to t.timeout.toString(),
+                "oracle" to t.oracle.toString(),
             ).joinToString(", ", "  {", "}") { (k, v) -> "\"$k\": $v" }
         }
 
@@ -151,7 +164,7 @@ internal object FuzzTargets {
     private fun quote(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
-/** Writes [FuzzTargets.json] for every `@FuzzTest` method in the modules' jvmTest sources and lists them. */
+/** Writes [FuzzTargets.json] for every `@FuzzTest` method in the modules' jvmTest and jvmOracle sources and lists them. */
 abstract class FuzzTargetsTask : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -167,7 +180,7 @@ abstract class FuzzTargetsTask : DefaultTask() {
     fun write() {
         val targets = FuzzTargets.scan(rootDir.get().asFile, sources.files)
         for (t in targets) {
-            logger.lifecycle("${t.name} (${t.project}, -max_len=${t.maxLen ?: "unset"}, -timeout=${t.timeout})")
+            logger.lifecycle("${t.name} (${t.project}, -max_len=${t.maxLen ?: "unset"}, -timeout=${t.timeout}${if (t.oracle) ", oracle" else ""})")
             if (t.maxLen == null) logger.warn("fuzzTargets: ${t.source} names no -max_len; spec §9.1 runs each target at its cap + 1.")
         }
         output.get().asFile.apply { parentFile.mkdirs() }.writeText(FuzzTargets.json(targets))
@@ -179,7 +192,11 @@ internal fun Project.registerFuzzTargets(): TaskProvider<FuzzTargetsTask> =
         description = "Lists every Jazzer @FuzzTest method with its §9.1 flags into build/fuzz/targets.json (fuzz.yml's matrix)."
         group = "revokt"
         rootDir.set(layout.projectDirectory)
-        sources.from(subprojects.map { it.layout.projectDirectory.dir("src/jvmTest/kotlin").asFileTree.matching { include("**/*.kt") } })
+        sources.from(
+            subprojects.flatMap { p ->
+                listOf(FuzzTargets.TEST_SOURCES, FuzzTargets.ORACLE_SOURCES).map { p.layout.projectDirectory.dir(it).asFileTree.matching { include("**/*.kt") } }
+            },
+        )
         output.set(layout.buildDirectory.file("fuzz/targets.json"))
     }
 
@@ -188,7 +205,8 @@ internal fun Project.registerFuzzTargets(): TaskProvider<FuzzTargetsTask> =
  * non-zero exit as the crash), so a finding fits a draft advisory. It runs Jazzer's standalone driver, which
  * re-launches the JVM for each minimisation step, on the target's static `fuzzerTestOneInput` with the jvmTest
  * classpath, in the §9.1 harness JVM (`-Xmx256m`, `-rss_limit_mb=2560`, and jvmTest's system properties and JVM
- * arguments) on the tests' JDK. Properties:
+ * arguments) on the tests' JDK; under `-Prevokt.native`, with the jvmOracle compilation's classpath and settings too
+ * (`runLike`), for an oracle target. Properties:
  * `revokt.fuzzClass`, `revokt.fuzzInput`, `revokt.fuzzOutput` (libFuzzer rewrites it with each smaller crashing input),
  * `revokt.fuzzTimeout` (the target's `-timeout`, default 10), `revokt.fuzzSeconds` (each step's search, default 10) and
  * `revokt.fuzzBudget` (the whole task, default 300 s: libFuzzer's loop has no bound of its own, so the task times out
@@ -219,21 +237,40 @@ internal fun Project.registerFuzzDrivers() {
     val launcher = extensions.getByType<JavaToolchainService>().launcherFor { languageVersion.set(testJdk.map { JavaLanguageVersion.of(it) }) }
     // Only for a module with a `jvm` target, selected lazily: a KMP module without one gets no task.
     extensions.getByType<KotlinMultiplatformExtension>().targets.withType<KotlinJvmTarget>().matching { it.name == "jvm" }.configureEach {
-        registerFuzzMinimizeTask(compilations.getByName("test"), property, launcher)
-        registerFuzzMergeTask(compilations.getByName("test"), property, launcher)
-        registerFuzzReplayTask(compilations.getByName("test"), property, launcher)
+        registerFuzzMinimizeTask(this, property, launcher)
+        registerFuzzMergeTask(this, property, launcher)
+        registerFuzzReplayTask(this, property, launcher)
     }
 }
 
 /**
- * The jvmTest JVM's system properties, JVM arguments and argument providers (the clubcard corpus path, the native
- * access flag), so the standalone driver runs a target in the JVM its `@FuzzTest` gets (#321: without the corpus path
- * `StoreModelFuzzTest` failed on every input, the empty one too). The heap stays the harness's `-Xmx256m`, and Kover's
- * coverage agent stays out: it is not part of the harness, and its report, an output, would let Gradle skip the task
- * as up to date. jvmTest is read when this task is configured, after the module's build script has configured it.
+ * The target's classes and JVM, as its `@FuzzTest` gets them: the jvm tests' compilation and jvmTest's JVM. Under
+ * `-Prevokt.native`, in a module with the jvmOracle compilation (revokt-engine, DECISIONS B112), that compilation
+ * instead, whose classpath holds the jvm tests' as well, with jvmOracleTest's JVM settings on top of jvmTest's (the
+ * oracle library's path) and the tasks jvmOracleTest depends on (the cargo build of the library), so one driver runs a
+ * target of either source set (#100, DECISIONS B115). The compilations and tests are read when this task is
+ * configured, after the module's build script has created and configured them.
  */
-private fun JavaExec.likeJvmTest() {
-    val test = project.tasks.named<Test>("jvmTest").get()
+private fun JavaExec.runLike(target: KotlinJvmTarget) {
+    val oracle = target.compilations.findByName("oracle")
+    val compilation = oracle ?: target.compilations.getByName("test")
+    classpath = project.files(compilation.output.allOutputs, compilation.runtimeDependencyFiles ?: project.files())
+    likeTest(project.tasks.named<Test>("jvmTest").get())
+    if (oracle != null) {
+        val oracleTest = project.tasks.named<Test>("jvmOracleTest").get()
+        likeTest(oracleTest)
+        dependsOn(oracleTest.dependsOn)
+    }
+}
+
+/**
+ * [test]'s system properties, JVM arguments and argument providers (for jvmTest the clubcard corpus path and the
+ * native access flag), so the standalone driver runs a target in the JVM its `@FuzzTest` gets (#321: without the
+ * corpus path `StoreModelFuzzTest` failed on every input, the empty one too). The heap stays the harness's `-Xmx256m`,
+ * and Kover's coverage agent stays out: it is not part of the harness, and its report, an output, would let Gradle skip
+ * the task as up to date.
+ */
+private fun JavaExec.likeTest(test: Test) {
     systemProperties(test.systemProperties)
     jvmArgs(test.jvmArgs.orEmpty())
     jvmArgumentProviders.addAll(test.jvmArgumentProviders.filterNot { it.javaClass.name.startsWith("kotlinx.kover.") })
@@ -248,18 +285,17 @@ private fun JavaExec.reproducerPath(property: (String) -> Provider<String>): Pro
 }
 
 private fun Project.registerFuzzMinimizeTask(
-    test: KotlinCompilation<*>,
+    target: KotlinJvmTarget,
     property: (String) -> Provider<String>,
     launcher: Provider<JavaLauncher>,
 ) {
     tasks.register<JavaExec>("fuzzMinimize") {
         description = "Minimises one Jazzer finding input with libFuzzer's -minimize_crash=1 (fuzz.yml, #115)."
         group = "revokt"
-        classpath = files(test.output.allOutputs, test.runtimeDependencyFiles ?: files())
         mainClass.set("com.code_intelligence.jazzer.Jazzer")
         maxHeapSize = "256m"
         javaLauncher.set(launcher)
-        likeJvmTest()
+        runLike(target)
         val cls = property("fuzzClass")
         val input = property("fuzzInput")
         val output = property("fuzzOutput")
@@ -286,18 +322,17 @@ private fun Project.registerFuzzMinimizeTask(
 }
 
 private fun Project.registerFuzzMergeTask(
-    test: KotlinCompilation<*>,
+    target: KotlinJvmTarget,
     property: (String) -> Provider<String>,
     launcher: Provider<JavaLauncher>,
 ) {
     tasks.register<JavaExec>("fuzzMerge") {
         description = "Merges one Jazzer target's corpus into a fresh directory with libFuzzer's -merge=1 (fuzz.yml, #265)."
         group = "revokt"
-        classpath = files(test.output.allOutputs, test.runtimeDependencyFiles ?: files())
         mainClass.set("com.code_intelligence.jazzer.Jazzer")
         maxHeapSize = "256m"
         javaLauncher.set(launcher)
-        likeJvmTest()
+        runLike(target)
         val cls = property("fuzzClass")
         val corpus = property("fuzzCorpus")
         val merged = property("fuzzMerged")
@@ -325,18 +360,17 @@ private fun Project.registerFuzzMergeTask(
 }
 
 private fun Project.registerFuzzReplayTask(
-    test: KotlinCompilation<*>,
+    target: KotlinJvmTarget,
     property: (String) -> Provider<String>,
     launcher: Provider<JavaLauncher>,
 ) {
     tasks.register<JavaExec>("fuzzReplay") {
         description = "Replays one Jazzer input alone and fails if the target fails on it (fuzz.yml, #321)."
         group = "revokt"
-        classpath = files(test.output.allOutputs, test.runtimeDependencyFiles ?: files())
         mainClass.set("com.code_intelligence.jazzer.Jazzer")
         maxHeapSize = "256m"
         javaLauncher.set(launcher)
-        likeJvmTest()
+        runLike(target)
         val cls = property("fuzzClass")
         val input = property("fuzzInput")
         val reproducers = reproducerPath(property)

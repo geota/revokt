@@ -15,14 +15,13 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * Spec §9 "canonical JSON against `canonical_json`" (#92): revokt's parser and canonical serialiser against the
  * goldens `canonical_json` 0.7.0 recorded (native/revokt-oracle/record-canonical-json.sh), byte for byte. Where the
- * oracle accepts, revokt produces the same bytes; where it rejects, revokt rejects. Two declared differences: an
- * object with a duplicated key, whose last member serde_json keeps and revokt rejects (spec §7.1), and a number that is
- * not an integer, which revokt refuses to serialise (#227: no signed payload holds one).
+ * oracle accepts, revokt produces the same bytes; where it rejects, revokt rejects. The comparison and its three
+ * declared differences (a duplicated key, a non-integer number canonical_json accepts, and one both refuse as out of
+ * range) are [CanonicalJsonDifferential]'s, which #100's fuzz target makes in process on every fuzz input.
  */
 class CanonicalJsonOracleTest {
     private fun resource(name: String): ByteArray =
@@ -53,46 +52,25 @@ class CanonicalJsonOracleTest {
             Golden(f[0], b64.decode(f[1]), if (f[2] == "OK") b64.decode(f[3]) else null, f[3].takeIf { f[2] == "ERR" })
         }
 
-    private fun revokt(input: ByteArray): Result<ByteArray> = runCatching { CanonicalJson.write(Json.parse(input)) }
-
-    /** Whether [value] holds a [JsonDecimal], which revokt refuses to serialise (#227). */
-    private fun hasDecimal(value: JsonValue): Boolean =
-        when (value) {
-            is JsonDecimal -> true
-            is JsonArray -> (0 until value.size).any { hasDecimal(value[it]) }
-            is JsonObject -> (0 until value.size).any { hasDecimal(value.valueAt(it)) }
-            else -> false
-        }
-
     @Test
     fun `revokt agrees with canonical_json on every recorded input`() {
-        val declared = mutableListOf<String>()
-        val refused = mutableListOf<String>()
-        val outOfRange = mutableListOf<String>()
-        for (g in goldens) {
-            val ours = revokt(g.input)
-            val error = (ours.exceptionOrNull() as? JsonParseException)?.error
-            if (ours.exceptionOrNull() is NonIntegerNumberException) {
-                // The second declared difference (#227): revokt refuses every non-integer number canonical_json accepts.
-                assertTrue(hasDecimal(Json.parse(g.input)), g.name)
-                if (g.canonical != null) {
-                    refused += g.name
-                } else {
-                    // The third declared difference: both refuse, canonical_json only for a number out of f64's range.
-                    // Any other oracle error here would hide a parser difference behind the decimal (#254 review).
-                    assertTrue("number out of range" in g.error.orEmpty(), "${g.name}: ${g.error}")
-                    outOfRange += g.name
-                }
-                continue
-            }
-            ours.exceptionOrNull()?.let { if (it !is JsonParseException) throw AssertionError(g.name, it) }
-            when {
-                g.canonical != null && ours.isSuccess -> assertContentEquals(g.canonical, ours.getOrThrow(), g.name)
-                g.canonical != null && error == JsonError.DUPLICATE_KEY -> declared += g.name
-                g.canonical != null -> fail("${g.name}: canonical_json accepts, revokt rejects with $error")
-                ours.isSuccess -> fail("${g.name}: canonical_json rejects, revokt accepts")
-            }
-        }
+        val agreements =
+            goldens.groupBy(
+                { g ->
+                    try {
+                        CanonicalJsonDifferential.compare(
+                            g.input,
+                            CanonicalJsonDifferential.OracleAnswer(g.canonical, g.error),
+                        )
+                    } catch (e: CanonicalJsonDifferential.Difference) {
+                        throw AssertionError("${g.name}: ${e.message}", e)
+                    }
+                },
+                { it.name },
+            )
+        val declared = agreements[CanonicalJsonDifferential.Agreement.DUPLICATE_KEY].orEmpty()
+        val refused = agreements[CanonicalJsonDifferential.Agreement.NON_INTEGER].orEmpty()
+        val outOfRange = agreements[CanonicalJsonDifferential.Agreement.NON_INTEGER_OUT_OF_RANGE].orEmpty()
         assertEquals(listOf("duplicate-same", "duplicate-escaped", "duplicate-nested", "duplicate-surrogate"), declared)
         assertTrue(refused.count { it.startsWith("number-") } > 3000, "the generated non-integer numbers are refused")
         assertEquals(60, outOfRange.size, "$outOfRange")

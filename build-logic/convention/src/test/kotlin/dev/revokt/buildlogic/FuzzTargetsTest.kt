@@ -23,7 +23,7 @@ class FuzzTargetsTest {
     }
 
     @Test
-    fun `the task lists exactly the @FuzzTest methods of the modules' jvmTest sources`() {
+    fun `the task lists exactly the @FuzzTest methods of the modules' jvmTest and jvmOracle sources`() {
         val files = mapOf(
             "mod-a/src/jvmTest/kotlin/x/y/AFuzzTest.kt" to """
                 package x.y
@@ -65,6 +65,15 @@ class FuzzTargetsTest {
                     @FuzzTest fun go(data: ByteArray) = Unit
                 }
             """,
+            "mod-b/src/jvmOracle/kotlin/p/COracleFuzzTest.kt" to """
+                package p
+
+                /** Against the oracle in process, `-max_len=65537`. */
+                class COracleFuzzTest {
+                    @FuzzTest
+                    fun differential(data: ByteArray) = Unit
+                }
+            """,
         )
         tree(files) { dir ->
             val root = ProjectBuilder.builder().withProjectDir(dir).build()
@@ -73,9 +82,10 @@ class FuzzTargetsTest {
             assertEquals(
                 """
                     [
-                      {"name": "AFuzzTest.one", "project": ":mod-a", "module": "mod-a", "class": "x.y.AFuzzTest", "method": "one", "source": "mod-a/src/jvmTest/kotlin/x/y/AFuzzTest.kt", "maxLen": 4097, "timeout": 1},
-                      {"name": "AFuzzTest.two", "project": ":mod-a", "module": "mod-a", "class": "x.y.AFuzzTest", "method": "two", "source": "mod-a/src/jvmTest/kotlin/x/y/AFuzzTest.kt", "maxLen": 4097, "timeout": 1},
-                      {"name": "BFuzzTest.go", "project": ":mod-b", "module": "mod-b", "class": "BFuzzTest", "method": "go", "source": "mod-b/src/jvmTest/kotlin/BFuzzTest.kt", "maxLen": null, "timeout": 10}
+                      {"name": "AFuzzTest.one", "project": ":mod-a", "module": "mod-a", "class": "x.y.AFuzzTest", "method": "one", "source": "mod-a/src/jvmTest/kotlin/x/y/AFuzzTest.kt", "maxLen": 4097, "timeout": 1, "oracle": false},
+                      {"name": "AFuzzTest.two", "project": ":mod-a", "module": "mod-a", "class": "x.y.AFuzzTest", "method": "two", "source": "mod-a/src/jvmTest/kotlin/x/y/AFuzzTest.kt", "maxLen": 4097, "timeout": 1, "oracle": false},
+                      {"name": "BFuzzTest.go", "project": ":mod-b", "module": "mod-b", "class": "BFuzzTest", "method": "go", "source": "mod-b/src/jvmTest/kotlin/BFuzzTest.kt", "maxLen": null, "timeout": 10, "oracle": false},
+                      {"name": "COracleFuzzTest.differential", "project": ":mod-b", "module": "mod-b", "class": "p.COracleFuzzTest", "method": "differential", "source": "mod-b/src/jvmOracle/kotlin/p/COracleFuzzTest.kt", "maxLen": 65537, "timeout": 10, "oracle": true}
                     ]
 
                 """.trimIndent(),
