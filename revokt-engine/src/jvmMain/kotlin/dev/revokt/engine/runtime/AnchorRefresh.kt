@@ -225,7 +225,7 @@ public class AnchorRefresh(
             .Builder()
             .also {
                 val snapshot = anchors?.snapshot
-                it.anchorCount = snapshot?.platformEncodings?.size ?: 0
+                it.anchorCount = snapshot?.anchorDers?.size ?: 0
                 it.anchorSnapshotId = snapshot?.id
                 it.anchorSnapshotAgeMillis = snapshot?.let { s -> (nowMillis - s.createdMillis).coerceAtLeast(0) }
                 it.pathCacheHits = caches.pathCacheHits

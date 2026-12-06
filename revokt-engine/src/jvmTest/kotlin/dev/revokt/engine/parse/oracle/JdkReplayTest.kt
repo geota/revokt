@@ -14,29 +14,30 @@ import dev.revokt.engine.parse.TestDer.tlv
 import dev.revokt.engine.parse.TestDer.tlvWithLength
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * The replay against oracle 1, the test JDK's `SUN` factory: run it on every matrix JDK with `-Prevokt.testJdk`. It adds
- * what only oracle 1 has: the read fallback of spec §9.2 revision 39, and the SPKI re-encoding rule's own cases.
+ * oracle 1's own cases: the indefinite-TBS inputs it accepts, and the SPKI re-encoding rule's.
  */
 class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Floor = 120, d6Floor = 100) {
     private val accepted get() = PlatformReplay.jdk.accepted
 
     /**
-     * The read fallback (spec §9.2) never takes bytes that are not strict DER: the nine indefinite-TBS inputs, which it
-     * once read through their platform canon, are read as presented on every matrix JDK, and are `NOT_DER`. No canon
-     * read of the committed corpus parses any more.
+     * The nine indefinite-TBS inputs the JDK accepts are read as presented on every matrix JDK, as their `getEncoded()`
+     * (spec §5.3): revokt rejects them (STRUCTURE), and they are not strict DER, so `NOT_DER` (§9.2 "Strict DER").
      */
     @Test
-    fun `the read fallback reads the nine indefinite-TBS inputs as presented, which are not strict DER`() {
-        val canon = accepted.filter { it.platformCanon }
-        assertEquals(emptyList(), canon.filter { it.certificate != null }.map { it.name }, "parsed through the canon")
-        assertTrue(canon.all { it.strictDer }, "a re-read getEncoded() that is not strict DER")
+    fun `the nine indefinite-TBS inputs the JDK accepts are read as presented, and are not strict DER`() {
         val indefinite = accepted.filter { it.name in INDEFINITE_TBS }
         assertEquals(INDEFINITE_TBS, indefinite.map { it.name }.toSet())
-        for (a in indefinite) assertEquals(DerClause.HEADER, a.notDer, a.name)
+        for (a in indefinite) {
+            assertContentEquals(a.presented, a.read.der, a.name)
+            assertEquals(null, a.certificate, a.name)
+            assertEquals(DerClause.HEADER, a.notDer, a.name)
+        }
     }
 
     @Test
@@ -182,7 +183,7 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Fl
     }
 
     private companion object {
-        /** The JDK-accepted inputs with an indefinite TBS, once read through the platform canon (spec §9.2). */
+        /** The JDK-accepted inputs with an indefinite TBS holding a non-minimal definite child (the D7 corpus). */
         val INDEFINITE_TBS: Set<String> =
             ProducerCorpus.envelopeLeaves
                 .flatMap { (leaf, _) ->

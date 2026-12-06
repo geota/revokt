@@ -486,7 +486,7 @@ class RecordsTest {
         val clause = Keyability.firstFailing(c)?.takeUnless { isCa(c) || p.outsideDomain(a) != null }
         return clause?.let {
             val golden = PlatformReplay.producerGolden(a)
-            CorpusRecord.Keyability(golden.substringAfterLast(' '), it.name, zlintResult(a.readInput))
+            CorpusRecord.Keyability(golden.substringAfterLast(' '), it.name, zlintResult(a.read))
         }
     }
 
@@ -566,10 +566,6 @@ class RecordsTest {
 
             PlatformReplay.VERSION_TRAILING -> {
                 "Content after the INTEGER inside [0]: D1-dom by rule, the [0] flattening of §9.2."
-            }
-
-            PlatformReplay.NO_PLATFORM_CANON -> {
-                "No platform canon can be built: D1-dom by rule (§9.2, revision 39)."
             }
 
             PlatformReplay.NOT_STRICT_DER -> {

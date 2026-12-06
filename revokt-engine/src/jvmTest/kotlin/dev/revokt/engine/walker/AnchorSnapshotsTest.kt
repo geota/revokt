@@ -13,7 +13,6 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.PlatformRead
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.verify.JcaSignatureVerifier
 import okio.ByteString.Companion.toByteString
@@ -33,8 +32,8 @@ import kotlin.test.assertTrue
 
 /**
  * Spec §5.1 "Anchor snapshot" and §4 `AnchorSnapshot` on the JVM: [AnchorSnapshots.build] over a delegate's
- * `getAcceptedIssuers()`, each anchor read through the §9.2 read fallback; and the PKIX fallback over the result, which
- * a walk the canonicaliser misleads falls back to (§10 residual 1).
+ * `getAcceptedIssuers()`, each anchor read as its `getEncoded()`; and the PKIX fallback over the result, which a walk
+ * the canonicaliser misleads falls back to (§10 residual 1).
  */
 @OptIn(RevoktInternalApi::class)
 class AnchorSnapshotsTest {
@@ -84,14 +83,13 @@ class AnchorSnapshotsTest {
     fun `anchors the JDK's default trust store gives a snapshot of every anchor and an index of every parsable one`() {
         val issuers = delegate.acceptedIssuers
         val built = AnchorSnapshots.build(FakeTrust({ delegate.acceptedIssuers.toList() }), delegate, 42)
-        val reads = issuers.map { checkNotNull(PlatformRead.of(it)) }
+        val reads = issuers.map { checkNotNull(it.encoded) }
         assertEquals(issuers.size, built.snapshot.anchors.size)
-        assertEquals(reads.map { it.read.toByteString() }, built.snapshot.anchors.map { it.toByteString() })
-        assertEquals(reads.map { it.encoded.toByteString() }, built.snapshot.platformEncodings)
-        val parsable = reads.filter { CertificateParser.parse(it.read) is CertificateParse.Parsed }
+        assertEquals(reads.map { it.toByteString() }, built.snapshot.anchors.map { it.toByteString() })
+        val parsable = reads.filter { CertificateParser.parse(it) is CertificateParse.Parsed }
         assertTrue(parsable.isNotEmpty(), "the JDK ships anchors revokt parses")
         assertEquals(
-            parsable.map { it.read.toByteString().sha256() }.toSet(),
+            parsable.map { it.toByteString().sha256() }.toSet(),
             built.index.store
                 .map { it.bytesHash }
                 .toSet(),
@@ -182,32 +180,25 @@ class AnchorSnapshotsTest {
     }
 
     @Test
-    fun `anchors an anchor read through the platform canon keeps its getEncoded for the PKIX fallback`() {
-        // getEncoded() strict DER but not a Certificate (nested in another SEQUENCE), so read through the platform canon;
-        // bytes that are not strict DER are never re-read (PlatformReadTest).
-        val real = PkixPki.root("Snapshot Root Canon Bad").x509
+    fun `anchors an anchor whose getEncoded() is strict DER but not a Certificate is kept as it is and not indexed`() {
+        // Nested in another SEQUENCE, with the real TBS and signature behind the getters: it is never rebuilt from them.
+        val real = PkixPki.root("Snapshot Root Nested Bad").x509
         val badEncoded = TestDer.seq(checkNotNull(real.encoded))
-        val bad = FakeX509Certificate(encoded = { badEncoded }, tbs = { real.tbsCertificate }, sig = { real.signature })
-        val read = checkNotNull(PlatformRead.of(bad))
-        assertTrue(read.platformCanon)
-        val root = PkixPki.root("Snapshot Root Canon").x509
+        var getters = 0
+        val bad =
+            FakeX509Certificate(
+                encoded = { badEncoded },
+                tbs = { real.tbsCertificate.also { getters++ } },
+                sig = { real.signature.also { getters++ } },
+            )
+        val root = PkixPki.root("Snapshot Root Nested").x509
         val built = build(bad, root)
         assertEquals(
-            listOf(read.read, root.encoded).map {
-                it.toByteString()
-            },
+            listOf(badEncoded, root.encoded).map { it.toByteString() },
             built.snapshot.anchors.map { it.toByteString() },
         )
-        assertEquals(listOf(badEncoded, root.encoded).map { it.toByteString() }, built.snapshot.platformEncodings)
-        assertTrue(
-            built.index.isAnchorBytes(
-                built.index.cert(
-                    CertificateParser.parse(read.read).let {
-                        (it as CertificateParse.Parsed).certificate
-                    },
-                ),
-            ),
-        )
+        assertEquals(listOf(root.encoded.toByteString().sha256()), built.index.store.map { it.bytesHash })
+        assertEquals(0, getters, "getTBSCertificate() and getSignature() are never read")
     }
 
     @Test

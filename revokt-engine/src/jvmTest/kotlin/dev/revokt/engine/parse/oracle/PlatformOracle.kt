@@ -11,7 +11,7 @@ import java.security.cert.X509Certificate
 
 /**
  * A platform oracle of spec §9.2, run live: a `CertificateFactory` whose acceptance defines D1's premise and whose
- * `getEncoded()` (oracle 1: or its platform canon) is the `encoded` D1, D2 and D6 read.
+ * `getEncoded()` is the `encoded` D1, D2 and D6 read.
  */
 internal interface PlatformOracle {
     sealed class Outcome {
@@ -76,11 +76,11 @@ internal interface PlatformOracle {
             Outcome.Crash(e)
         }
 
-    /** The bytes revokt reads for an accepted [certificate] as a replay input, or null when there are none. */
+    /** The bytes revokt reads for an accepted [certificate] as a replay input. */
     fun read(
         name: String,
         certificate: X509Certificate,
-    ): ProducerCorpus.Input?
+    ): ProducerCorpus.Input
 
     companion object {
         /** Every platform oracle on this run, oracle 1 first; lazy, so a run that needs only oracle 1 never loads Conscrypt. */

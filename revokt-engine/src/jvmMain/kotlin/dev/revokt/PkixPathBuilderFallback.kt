@@ -22,7 +22,7 @@ import java.util.IdentityHashMap
  * Decision step 6's PKIX fallback over the platform's own `CertPathBuilder("PKIX")` (spec §5.1 "PKIX fallback
  * contract", §5.3); Android runs the same class through ojluni's builder with Conscrypt doing signatures.
  *
- * - **Anchors:** the snapshot's platform encodings (`getEncoded()`) are re-parsed with `CertificateFactory` once per
+ * - **Anchors:** the snapshot's anchors (`AnchorSnapshot.anchors`) are re-parsed with `CertificateFactory` once per
  *   `AnchorSnapshot.id`, memoised for the last [MEMO_SIZE] ids; an entry holds the snapshot's `sha256`, and a snapshot
  *   that reuses an id with another `sha256` is a miss, parsed again. The parse gives one base `PKIXBuilderParameters`
  *   (`setRevocationEnabled(false)`, `setPolicyQualifiersRejected(false)`, every other parameter the JDK default, as
@@ -35,7 +35,7 @@ import java.util.IdentityHashMap
  *   null; any other throw propagates, which decide counts as a failed build and caches nowhere.
  * - **The result** lists the leaf first, as the presented leaf's exact bytes (decide requires them), then each
  *   intermediate as the presented bytes it was read from (its `getEncoded()` only when the builder found it elsewhere,
- *   through AIA), then **the trust anchor's certificate** as the snapshot's bytes read for it (`AnchorSnapshot.anchors`),
+ *   through AIA), then **the trust anchor's certificate** as the snapshot's bytes for it (`AnchorSnapshot.anchors`),
  *   which decide matches against the index by exact bytes. From the leaf to the anchor, each element's issuer must
  *   equal the next element's subject under `X500Principal` equality; a result that breaks it is null, and so is the
  *   JDK's empty path for a target that is itself an anchor.
@@ -51,7 +51,7 @@ public class PkixPathBuilderFallback : PathBuilderFallback {
         /** The snapshot's `sha256`: an entry answers only for the snapshot whose id and digest it was parsed from. */
         val sha256: ByteArray,
         val base: PKIXBuilderParameters?,
-        val bytesRead: IdentityHashMap<X509Certificate, ByteArray>,
+        val snapshotBytes: IdentityHashMap<X509Certificate, ByteArray>,
     )
 
     private val memo =
@@ -97,7 +97,7 @@ public class PkixPathBuilderFallback : PathBuilderFallback {
             buildList {
                 add(leaf to chainDer[0])
                 path.drop(1).forEach { add(it to (presented[it] ?: it.encoded)) }
-                add(anchor to (known.bytesRead[anchor] ?: anchor.encoded))
+                add(anchor to (known.snapshotBytes[anchor] ?: anchor.encoded))
             }
         return elements.takeIf { linksByName(it.map(Pair<X509Certificate, ByteArray>::first)) }?.map { it.second }
     }
@@ -116,19 +116,16 @@ public class PkixPathBuilderFallback : PathBuilderFallback {
     ): Anchors {
         anchorParses++
         val factory = CertificateFactory.getInstance("X.509")
-        val bytesRead = IdentityHashMap<X509Certificate, ByteArray>()
-        val read = snapshot.anchors
-        snapshot.platformEncodings.forEachIndexed { i, encoding ->
-            x509(factory, encoding.toByteArray())?.let { bytesRead[it] = read[i] }
-        }
+        val snapshotBytes = IdentityHashMap<X509Certificate, ByteArray>()
+        for (der in snapshot.anchors) x509(factory, der)?.let { snapshotBytes[it] = der }
         val base =
-            bytesRead.keys.takeIf { it.isNotEmpty() }?.let { certs ->
+            snapshotBytes.keys.takeIf { it.isNotEmpty() }?.let { certs ->
                 PKIXBuilderParameters(certs.map { TrustAnchor(it, null) }.toSet(), null).apply {
                     isRevocationEnabled = false
                     policyQualifiersRejected = false
                 }
             }
-        return Anchors(digest, base, bytesRead)
+        return Anchors(digest, base, snapshotBytes)
     }
 
     /** [der] as the platform's factory reads it; null where it rejects it, whatever it throws (§9.2 oracle 1). */

@@ -248,12 +248,12 @@ public class PolicyPair<out P : RevoktPolicy?>(
 )
 
 /**
- * A trust manager's presented chain, read from the platform's certificates as `decide` asks (spec §5.3, §9.2): each
- * certificate's `getEncoded()` for step 3's sizes, then, once `decide` reads it, the §9.2 read fallback and its parse,
- * each kept. A null element, or one whose `getEncoded()` throws an `Exception` or returns null, has no bytes: an empty
- * encoding, so a leaf is `PARSE_FAILED(STRUCTURE)` and an issuer a dropped candidate. Any other throw (an `Error` from
- * `getEncoded()`, a throw from the parser) propagates to `decide`, which drops that issuer, or, for the leaf, to the
- * catch boundary (§5.5). Not shared between threads: one per handshake.
+ * A trust manager's presented chain, read from the platform's certificates as `decide` asks (spec §5.3): each
+ * certificate's `getEncoded()` once, for step 3's sizes, then, once `decide` reads it, its parse, each kept. A null
+ * element, or one whose `getEncoded()` throws an `Exception` or returns null, has no bytes: an empty encoding, so a leaf
+ * is `PARSE_FAILED(STRUCTURE)` and an issuer a dropped candidate. Any other throw (an `Error` from `getEncoded()`, a
+ * throw from the parser) propagates to `decide`, which drops that issuer, or, for the leaf, to the catch boundary
+ * (§5.5). Not shared between threads: one per handshake.
  */
 internal class PlatformCertificates(
     private val certificates: List<X509Certificate?>,
@@ -261,19 +261,19 @@ internal class PlatformCertificates(
     private val encoded = arrayOfNulls<ByteArray>(certificates.size)
     private val encodedTaken = BooleanArray(certificates.size)
     private val encodedFailed = arrayOfNulls<Throwable>(certificates.size)
-    private val reads = arrayOfNulls<PlatformRead>(certificates.size)
+    private val parses = arrayOfNulls<CertificateParse>(certificates.size)
 
     override val size: Int get() = certificates.size
 
     override fun encodedSize(i: Int): Long = (encoded(i)?.size ?: 0).toLong()
 
-    override fun bytes(i: Int): ByteArray = read(i)?.read ?: EMPTY
+    override fun bytes(i: Int): ByteArray = encoded(i)?.also { read(i) } ?: EMPTY
 
-    override fun parse(i: Int): CertificateParse = read(i)?.parse ?: CertificateParser.parse(EMPTY)
+    override fun parse(i: Int): CertificateParse = read(i) ?: CertificateParser.parse(EMPTY)
 
-    override fun unparsedBytes(i: Int): ByteArray = reads[i]?.read ?: encoded(i) ?: EMPTY
+    override fun unparsedBytes(i: Int): ByteArray = encoded(i) ?: EMPTY
 
-    override fun wasRead(i: Int): Boolean = reads[i] != null
+    override fun wasRead(i: Int): Boolean = parses[i] != null
 
     /**
      * The chain hash (spec §5.1 flow step 2): SHA-256 over `u32be(length) ‖ DER` of each certificate's `getEncoded()`
@@ -294,7 +294,7 @@ internal class PlatformCertificates(
         if (certificates.isEmpty()) {
             null
         } else {
-            quietly { (read(0)?.parse as? CertificateParse.Parsed)?.certificate?.rawSerial() }
+            quietly { (read(0) as? CertificateParse.Parsed)?.certificate?.rawSerial() }
         }
 
     /** [block]'s value, or null where it throws a non-fatal throwable (spec §5.5). */
@@ -328,11 +328,11 @@ internal class PlatformCertificates(
         return encoded[i]
     }
 
-    private fun read(i: Int): PlatformRead? {
-        reads[i]?.let { return it }
-        val certificate = certificates[i] ?: return null
+    /** Certificate [i]'s parse of its `getEncoded()`, parsed once and kept; null when it has no bytes. */
+    private fun read(i: Int): CertificateParse? {
+        parses[i]?.let { return it }
         val bytes = encoded(i) ?: return null
-        return PlatformRead.of(certificate, bytes).also { reads[i] = it }
+        return CertificateParser.parse(bytes).also { parses[i] = it }
     }
 
     private companion object {

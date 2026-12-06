@@ -71,9 +71,7 @@ abstract class PlatformReplayTest internal constructor(
         )
         assertEquals(emptyList(), violations, "D1 violations")
         assertTrue(inside > d1Floor, "D1 exercised on only $inside inputs")
-        // The by-rule classes are pinned, so a locator or `[0]` regression cannot move inputs out of the domain unseen.
-        assertEquals<Set<String>?>(null, dom[PlatformReplay.NO_PLATFORM_CANON], "inputs with no platform canon")
-        // Every other D1-dom entry is a corpus record (RecordsTest), with its reason.
+        // Every D1-dom entry is a corpus record (RecordsTest), with its reason.
     }
 
     @Test
@@ -81,11 +79,8 @@ abstract class PlatformReplayTest internal constructor(
         val missing =
             accepted
                 .filter { it.reference == null && it.strictDer }
-                .filterNot {
-                    it.certificate == null &&
-                        replay.outsideDomain(it) in
-                        setOf(PlatformReplay.PRODUCER_REJECTS, PlatformReplay.NO_PLATFORM_CANON)
-                }.map { it.name }
+                .filterNot { it.certificate == null && replay.outsideDomain(it) == PlatformReplay.PRODUCER_REJECTS }
+                .map { it.name }
         assertEquals(emptyList(), missing, "platform-accepted inputs with no raw-byte reference")
     }
 
@@ -100,7 +95,7 @@ abstract class PlatformReplayTest internal constructor(
         for (a in accepted) {
             val c = a.certificate?.takeIf { a.strictDer } ?: continue
             val r = a.reference ?: fail("${a.name}: revokt parses it and it has no raw-byte reference")
-            val parts = a.readInput.canonParts ?: fail("${a.name}: revokt parses it and canon cannot be located")
+            val parts = a.read.canonParts ?: fail("${a.name}: revokt parses it and canon cannot be located")
             compared++
             if (!assertEnvelope(a, c, parts, r)) {
                 divergences.getOrPut(checkNotNull(tbsDivergence)) { HashSet() } +=
@@ -228,7 +223,7 @@ abstract class PlatformReplayTest internal constructor(
         val h = Honest()
         var rejected = 0
         for (a in accepted.filter { !it.strictDer }) {
-            val der = a.readInput.der
+            val der = a.read.der
             for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
                 val walk = ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND)
                 val f = WalkerFixture("not-der", a.name, listOf(der), listOf(h.root.der), h.w.ok, walk)
