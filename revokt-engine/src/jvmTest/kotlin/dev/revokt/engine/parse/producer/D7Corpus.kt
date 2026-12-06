@@ -444,8 +444,7 @@ internal object D7Corpus {
             ),
             Case(
                 "an indefinite TBS holding a non-minimal definite child (02 81 …, an SPKI 30 83 00 …), which the " +
-                    "JDK accepts and fails to verify: STRUCTURE (oracle 1's read is Parsed through the platform " +
-                    "canon)",
+                    "JDK accepts and fails to verify: STRUCTURE, and not strict DER (NOT_DER)",
                 envelope("tbs-indefinite-serial-81") + envelope("tbs-indefinite-serial-84") +
                     envelope("tbs-indefinite-spki-83"),
                 Required.STRUCTURE,

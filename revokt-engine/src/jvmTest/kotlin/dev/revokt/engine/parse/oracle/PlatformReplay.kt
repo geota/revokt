@@ -38,19 +38,16 @@ internal class PlatformReplay(
     /** The replay's identity among the platform oracles of a run: the oracle's number and version. */
     val key: String get() = "${oracle.id} ${oracle.version}"
 
-    /**
-     * One platform-accepted input: [read] is the bytes revokt reads (`getEncoded()`, or oracle 1's platform canon, spec
-     * §9.2 revision 39), null when no platform canon can be built; with its reference view and parse.
-     */
+    /** One platform-accepted input: [read] is the bytes revokt reads, `getEncoded()`; with its reference view and parse. */
     class Accepted(
         val name: String,
         val presented: ByteArray,
         val view: PlatformView,
-        val read: ProducerCorpus.Input?,
+        val read: ProducerCorpus.Input,
         val parse: CertificateParse,
         /**
          * The first strict-DER clause `getEncoded()` fails (spec §9.2 "Strict DER"), null when it is strict DER: such an
-         * input is `NOT_DER` (decision step 3), never re-read, and outside D1, D2 and D6.
+         * input is `NOT_DER` (decision step 3) and outside D1, D2 and D6.
          */
         val notDer: DerClause?,
     ) {
@@ -58,14 +55,9 @@ internal class PlatformReplay(
         val strictDer: Boolean get() = notDer == null
 
         /** The reference view of the bytes read, built on each access from the goldens (#64: not retained). */
-        val reference: ReferenceView? get() = read?.let { ReferenceView.of(sha(it.der)) }
+        val reference: ReferenceView? get() = ReferenceView.of(sha(read.der))
 
         val certificate: ParsedCertificate? get() = (parse as? CertificateParse.Parsed)?.certificate
-
-        val platformCanon: Boolean get() = read?.name?.endsWith(Oracle1.PLATFORM_CANON) == true
-
-        /** The bytes read, which revokt parsed. */
-        val readInput: ProducerCorpus.Input get() = checkNotNull(read) { "$name: no bytes read" }
     }
 
     /**
@@ -223,30 +215,24 @@ internal class PlatformReplay(
         // A read of the bytes presented is the input itself, so that its canon and parts are held once, not once per
         // platform (#15: the v5 corpus did not fit the test heap otherwise). Its goldens are keyed by SHA-256, so only
         // the read's name, which failure messages show, changes.
-        val read =
-            oracle.read(name, x509)?.let {
-                if (!it.name.endsWith(Oracle1.PLATFORM_CANON) && it.der.contentEquals(input.der)) input else it
-            }
+        val read = oracle.read(name, x509).let { if (it.der.contentEquals(input.der)) input else it }
         // A missing golden fails here, at acceptance, with its fix; the view itself is rebuilt on access.
         try {
-            read?.let { ReferenceView.of(sha(it.der)) }
+            ReferenceView.of(sha(read.der))
         } catch (e: IllegalStateException) {
             fail("$name: ${e.message}; run native/revokt-oracle/record-goldens.sh with ${oracle.label}")
         }
-        val bytes = read?.der ?: x509.encoded
         // Both platform oracles usually read the same bytes: one parse serves both (#64).
-        val parse = parses.getOrPut(sha(bytes)) { CertificateParser.parse(bytes) }
+        val parse = parses.getOrPut(sha(read.der)) { CertificateParser.parse(read.der) }
         val view = PlatformView.of(x509, (parse as? CertificateParse.Parsed)?.certificate, oracle.ocspNoCheckEmpty)
         return Accepted(name, input.der, view, read, parse, derViolation(x509.encoded))
     }
 
     /** Why a platform-accepted input is outside the D1 domain, or null when it is inside. */
     fun outsideDomain(a: Accepted): String? {
-        val read = a.read ?: return NO_PLATFORM_CANON
-        // canon exists for every strict-DER read: a platform canon is its own, and every other read is located by 3a or
-        // 3b. Bytes that are not strict DER are read as they are (never re-read), and may have none.
+        // canon exists for every strict-DER read, located by 3a or 3b; bytes that are not strict DER may have none.
         val parts =
-            read.canonParts
+            a.read.canonParts
                 ?: if (!a.strictDer) {
                     return NOT_STRICT_DER
                 } else {
@@ -356,9 +342,6 @@ internal class PlatformReplay(
 
         const val VERSION_TRAILING = "rule: content after the INTEGER inside [0]"
 
-        /** D1-dom by rule (spec §9.2 revision 39): the producer cannot key a TBS whose AlgorithmIdentifier is not located. */
-        const val NO_PLATFORM_CANON = "rule: no platform canon"
-
         /** Bytes read that are not strict DER and have no canon: `NOT_DER` (spec §9.2), so never unchecked or queried. */
         const val NOT_STRICT_DER = "rule: not strict DER"
 
@@ -386,7 +369,7 @@ internal class PlatformReplay(
 
         /** Oracle 4's golden for canon of the bytes read. */
         fun producerGolden(a: Accepted): String =
-            producer[a.readInput.canonSha256] ?: fail("${a.name}: no oracle-4 golden for canon")
+            producer[a.read.canonSha256] ?: fail("${a.name}: no oracle-4 golden for canon")
 
         private fun producerOutside(
             a: Accepted,

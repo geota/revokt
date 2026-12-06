@@ -1590,6 +1590,23 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   canonical JSON itself, not base64), freed by `revokt_oracle_free`; the CLI and the exports share each reply's code.
   upki: its `ffi.rs` (the `capi` feature) returns result codes and maps a caught panic to its own code,
   `UPKI_ERR_PANICKED`, as these exports do with theirs; Firefox: not applicable (no JVM, no oracle).
+- 2026-12-05 (maintainer, #478): **the JDK read fallback is deleted: each platform certificate's `getEncoded()` is
+  parsed once, and a parse failure fails it (B113).** It supersedes the 0.2 note's "Read fallback" (the §9.2 canon on
+  a `STRUCTURE` failure) and narrows #127. With B91 rejecting non-DER as `NOT_DER`, the fallback could still rebuild
+  only a DER-clean grammar failure (strict-DER bytes that are not a `Certificate`) or an object from a non-JDK
+  provider, from `getTBSCertificate()` and `getSignature()`. Both are now read from their presented encoding like any
+  other: a leaf stays `PARSE_FAILED(STRUCTURE)`, as ADR-0001 says, an issuer is a dropped candidate, and an anchor is
+  kept in the snapshot but not indexed. §9.2 loses the platform canon, D1's `encoded` is what revokt itself reads,
+  and the D1-dom rule "no platform canon" goes; the snapshot no longer keeps a second, platform encoding of each
+  anchor. Neither the committed corpus nor revokt-corpus v7 had an input read through the canon on JDK 21, so no
+  record changes. Compared (Appendix A, "#478 sources"):
+  - Firefox (`cac25a6`): `BuildCertChain` returns `BackCert::Init`'s error for the end-entity (`pkixbuild.cpp`
+    374-378), a failing candidate issuer is recorded and skipped (141-146), and `Init` reads the one `Input` it is
+    given (`pkixcert.cpp` 29-56).
+  - upki v1.0.1 and webpki 0.104.0-alpha.7: upki fails on `EndEntityCert::try_from`'s error over the presented
+    `CertificateDer` (`revocation/mod.rs` 187-188, `rustls-upki/src/lib.rs` 149), which is `Cert::from_der` over those
+    bytes (`end_entity.rs` 68-72, `cert.rs` 58-77); a failing candidate issuer is skipped (`verify_cert.rs` 112-113).
+    Neither reads a certificate a second way.
 - 2026-12-05 (lead, #472, for the maintainer to confirm): **the emulator images' large-corpus recordings are revokt-corpus
   files the device writes and the job uploads (B116).** Each image's recording of the large corpus is
   `replay/android/<key>/<0-f>.tsv.gz` in revokt-corpus, sharded by the first hex digit of each input's SHA-256 like the
