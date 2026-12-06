@@ -18,7 +18,7 @@ Two kinds (CONTRIBUTING §3):
 
 | Pin | Value |
 |---|---|
-| `revokt-corpus` tag | `v7` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records) |
+| `revokt-corpus` tag | `v8` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records, and from `v8` each emulator image's recording of them, `android/<key>/`, #472) |
 
 ### The large corpus in the replay
 
@@ -174,7 +174,7 @@ recordings are in revokt-corpus (below).
 
 #### The large corpus on the instrumented tier (#472)
 
-Oracle 2 on each image over the large corpus (177 824 inputs at `v7`) is a recording in revokt-corpus,
+Oracle 2 on each image over the large corpus (177 824 inputs) is a recording in revokt-corpus,
 `replay/android/<key>/<0-f>.tsv.gz`, bound by the corpus manifest and pinned with its tag. Each shard is a recording of
 its own in the format above: the `@` fields, the `I` lines of the inputs whose SHA-256 starts with its digit in corpus
 order, no `S` lines (the issuer store is the committed recording's) and its `E` line.
@@ -201,8 +201,8 @@ order, no `S` lines (the issuer store is the committed recording's) and its `E` 
   artifact into a revokt-corpus working tree's `replay/`, run the golden recorders with `REVOKT_CORPUS` naming that
   tree (a read the corpus has no goldens for needs them, and the records writer adds or changes the image entries of
   `replay/records.jsonl`), regenerate the corpus manifest, commit and tag it, and update `gradle/corpus-pin.properties`
-  in one revokt PR. Until a tag holds them, `check` under `-Prevokt.corpus` fails "every matrix image has its
-  large-corpus recording": the first run/android run of #472 records them.
+  in one revokt PR. `v8` holds the first recordings (run 47598566775 of #472); a tag without one for a matrix image
+  fails `check` under `-Prevokt.corpus` ("every matrix image has its large-corpus recording").
 
 ## Clubcard corpus (`corpus/clubcard/`)
 
