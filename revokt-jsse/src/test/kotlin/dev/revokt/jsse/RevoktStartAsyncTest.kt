@@ -127,8 +127,8 @@ class RevoktStartAsyncTest {
 
     @Test
     fun `startAsync completes once start returned, STARTED, on the I-O executor`() {
-        val (revokt, blocked) = blocked(300)
-        val began = System.nanoTime()
+        // awaitData is long, so start() returns only once the start task ends: after the stage below is attached.
+        val (revokt, blocked) = blocked(10_000)
         val future = revokt.startAsync()
         val completedOn = AtomicReference<Thread>()
         val lifecycleThen = AtomicReference<RevoktLifecycle>()
@@ -137,12 +137,11 @@ class RevoktStartAsyncTest {
                 completedOn.set(Thread.currentThread())
                 lifecycleThen.set(revokt.lifecycleNow)
             }
+        assertTrue(blocked.entered.await(5, TimeUnit.SECONDS))
+        assertFalse(future.isDone, "start() waits for the held start task")
+        released.countDown()
         assertEquals(null, future.failure())
         stage.get(5, TimeUnit.SECONDS)
-        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
-        assertTrue(waited >= 250, "it completes after start()'s wait of awaitData, $waited ms")
-        // The start task blocks in the seed's open until released, which has not happened: start() returned first.
-        assertTrue(blocked.entered.await(5, TimeUnit.SECONDS), "the start task runs, held")
         assertEquals(RevoktLifecycle.STARTED, lifecycleThen.get())
         assertEquals("test-io", completedOn.get().name, "completed on the configured I/O executor")
     }

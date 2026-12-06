@@ -498,8 +498,8 @@ tests; **live checks** are informational.
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
 - **0.3 API rows** (0.3 gates; each group is one test class):
   - `RevoktStartAsyncTest`: `startAsync()` returns before `start()` does, which runs on a daemon `revokt-start-<n>`
-    thread, neither the caller's nor a `ForkJoinPool`'s, that then ends; the future completes after `start()`'s wait of
-    `awaitData`, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH` fails it with `start()`'s
+    thread, neither the caller's nor a `ForkJoinPool`'s, that then ends; the future stays pending while `start()` waits
+    for the start task and completes once it returned, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH` fails it with `start()`'s
     `IllegalStateException`, `CREATED`, no loader, and a retry fails the same way; in `STARTED` → a fresh completed
     future and no `revokt-start` thread; a second call during the sole-seed decode ends as the first did, one decode,
     its failure `SEED_UNREADABLE` with the first's throwable as cause; a `close()` during `start()`'s join → completed
