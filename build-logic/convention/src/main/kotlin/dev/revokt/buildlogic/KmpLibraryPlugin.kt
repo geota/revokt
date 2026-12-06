@@ -112,6 +112,8 @@ class KmpLibraryPlugin : Plugin<Project> {
             projectName.set(project.name)
             apiDependencies.set(project.provider { declaredDependencies(project, "apiElements", "jvmApiElements") })
             runtimeDependencies.set(project.provider { declaredDependencies(project, "runtimeElements", "jvmRuntimeElements") })
+            constraints.set(project.provider { declaredConstraints(project, "apiElements", "jvmApiElements", "runtimeElements", "jvmRuntimeElements") })
+            publicationFilesOf(project, this)
         }
         tasks.named("check") { dependsOn(verifyPomLicenses, verifyDependencyScopes) }
 
