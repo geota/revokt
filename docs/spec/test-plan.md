@@ -892,9 +892,13 @@ tests; **live checks** are informational.
     SHA-1 PSS signature → `INVALID`.
   - `CertificateFactoryReplayTest` [emulator] (§9.2): the committed corpus replayed against the platform
     `CertificateFactory`, each input's outcome, `getEncoded()` and D2 platform view kept in the image's committed
-    recording, which the device must reproduce (the large corpus is not on this tier). `AndroidImageReplayTest` [JVM]
-    runs D1, D2, D3 and D6 over each recording as oracle 2 at the image's system-image revision
-    (`<tag>/x86_64-<api>_r<n>`), and `RecordsTest` records the classes that hold on it under that version. The issuer
+    recording, which the device must reproduce. `LargeCorpusReplayTest` [emulator] (#472) does the same over the large
+    corpus (the seed corpus, `x509-limbo`, the issuer corpus), which the android job pushes to the device; its recording
+    per image is in the corpus repository under its tag, in 16 shards by the first hex digit of each input's SHA-256,
+    and the job uploads the one the device computed. `AndroidImageReplayTest` [JVM]
+    runs D1, D2, D3 and D6 over each recording (the large corpus's with the corpus checkout) as oracle 2 at the image's
+    system-image revision (`<tag>/x86_64-<api>_r<n>`), and `RecordsTest` records the classes that hold on it under
+    that version. The issuer
     store read back from the device (`AndroidCAStore`'s system certificates through `getEncoded()`) is under D1, D2 and
     strict DER at zero tolerance (every certificate parses and is strict DER, its `Cert.tbs` is the platform's `getTBSCertificate()` and its
     normalised Java fields are the platform's), its SHA-256 set in the recording. The default file system lists the
@@ -1287,10 +1291,12 @@ the secondary corpus fails the job as infrastructure. A Rust or Go abort that ki
 attributed by re-running the input through the out-of-process CLI before it is filed against revokt.
 Java field normalisation: `getSerialNumber()` by value (`BigInteger` drops padding and sign-extends);
 `getPublicKey().getEncoded()` by SHA-256 against `rawSpki` with a recorded allow-list of
-re-encoding cases, two rules on the bytes alone: `rawSpki` with every header outside the BIT STRING minimal (Java
+re-encoding cases, three rules on the bytes alone: `rawSpki` with every header outside the BIT STRING minimal (Java
 re-encodes RSA parameters; no strict-DER input has such a header, so the rule holds on none D2 compares),
-and `rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
-else differing (a generic key of an algorithm the platform does not know, revision 41); the getter is never hashed for
+`rawSpki` with every header minimal and NULL parameters added to an AlgorithmIdentifier that has none, nothing
+else differing (a generic key of an algorithm the platform does not know, revision 41), and an `id-ecPublicKey`
+`rawSpki` with explicit parameters (an ECParameters SEQUENCE) whose curve carries the optional X9.62 seed BIT STRING,
+re-encoded with only the seed removed, every other byte identical (Android 28's platform Conscrypt, #472); the getter is never hashed for
 a lookup, since every SPKI hash revokt computes is `SHA-256(rawSpki)`; `getIssuerX500Principal()` and
 `getSubjectX500Principal()` as `X500Principal(raw).getName(CANONICAL)`; `getExtensionValue(oid)`
 unwrapped; `getCriticalExtensionOIDs()`; `getNotBefore()`/`getNotAfter()` in epoch milliseconds against
@@ -1502,7 +1508,8 @@ for that version where they differ from the input (`getEncoded()` drops bytes af
 meets a read without goldens fails as infrastructure until they are recorded, never as a violation. The release review
 mechanically lists entries whose oracle version has left the matrix. The seed corpus (≥ 100 000 CT leaves of the
 enrolled CAs, below; the `x509-limbo` vectors, the D7 corpus, the issuer corpus) is pinned by a committed SHA-256
-manifest and a corpus-repository tag.
+manifest and a corpus-repository tag. On the platform tier each image's view of the corpus is a recording the device
+must reproduce, the large corpus's in the corpus repository under that tag and manifest.
 
 **The seed corpus's CT leaves** (revision 45) are two sets. The **log sample** reads random entries of every
 CRLite-enrolled log and drops CT test traffic: the leaves whose issuer Name is one of the test issuers of Appendix A,

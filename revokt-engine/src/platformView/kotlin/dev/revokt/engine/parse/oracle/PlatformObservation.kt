@@ -210,7 +210,9 @@ internal class PlatformObservation(
  * revision), what the device reported beside it (its build fingerprint, the Conscrypt APEX version and the
  * `CertificateFactory` provider), one [PlatformObservation] per replay input in corpus order, and the SHA-256 of every
  * certificate the device's issuer store reads back (`AndroidCAStore`, through `getEncoded()`), sorted. Committed per
- * image under revokt-engine's `parse/oracle/android/`; the instrumented tier fails until its device reproduces it.
+ * image under revokt-engine's `parse/oracle/android/`; the instrumented tier fails until its device reproduces it. The
+ * large corpus's recording of an image (#472) is [SHARDS] recordings in revokt-corpus `replay/android/<key>/`, one per
+ * first hex digit of the inputs' SHA-256 ([shard]), each without store lines.
  */
 internal class PlatformRecording(
     val version: String,
@@ -226,24 +228,47 @@ internal class PlatformRecording(
      */
     fun encode(header: List<String> = emptyList()): String =
         buildString {
-            for (h in header) append("# ").append(h).append('\n')
-            append("@version\t").append(version).append('\n')
-            append("@fingerprint\t").append(fingerprint).append('\n')
-            append("@apex\t").append(apex).append('\n')
-            append("@provider\t").append(provider).append('\n')
+            append(head(header, version, fingerprint, apex, provider))
             for (o in observations) append(o.encode()).append('\n')
             for (s in issuerStore) append(STORE).append('\t').append(s).append('\n')
-            append(END)
-                .append('\t')
-                .append(observations.size)
-                .append('\t')
-                .append(issuerStore.size)
-                .append('\n')
+            append(end(observations.size, issuerStore.size))
         }
 
     companion object {
         /** The record type of an issuer-store line. */
         const val STORE = "S"
+
+        /** The shards of a large-corpus recording (#472), `<0-f>.tsv.gz` by the first hex digit of each input's SHA-256. */
+        const val SHARDS = 16
+
+        /** The shard of the input whose SHA-256 is [sha256]: its first hex digit, as the large corpus's goldens shard. */
+        fun shard(sha256: String): Int = Character.digit(sha256[0], SHARDS)
+
+        /**
+         * The head [encode] writes before the observations: the comment [header] lines, then the `@` fields. A writer that
+         * streams a recording (the large corpus's shards on the device, #472) writes this, each observation's line, then
+         * [end].
+         */
+        fun head(
+            header: List<String>,
+            version: String,
+            fingerprint: String,
+            apex: String,
+            provider: String,
+        ): String =
+            buildString {
+                for (h in header) append("# ").append(h).append('\n')
+                append("@version\t").append(version).append('\n')
+                append("@fingerprint\t").append(fingerprint).append('\n')
+                append("@apex\t").append(apex).append('\n')
+                append("@provider\t").append(provider).append('\n')
+            }
+
+        /** The last line [encode] writes, with the counts of the [observations] and [store] lines before it. */
+        fun end(
+            observations: Int,
+            store: Int,
+        ): String = "$END\t$observations\t$store\n"
 
         /** The record type of the last line: `E <observations> <store lines>`. */
         const val END = "E"

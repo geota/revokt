@@ -382,6 +382,7 @@ class RecordsTest {
         }
         for (name in p.spkiReencoded) add(name, RecordClass.D2_REENCODE_ALLOW, null) { REENCODE }
         for (name in p.spkiNullParameters) add(name, RecordClass.D2_REENCODE_ALLOW, null) { REENCODE_NULL }
+        for (name in p.spkiEcSeedDropped) add(name, RecordClass.D2_REENCODE_ALLOW, null) { REENCODE_EC_SEED }
         p.oracle.tbsDivergence?.let { d ->
             for (name in p.tbsDiffering) add(name, RecordClass.D3_DIVERGENCE, d) { DIVERGENCE.getValue(d) }
         }
@@ -778,6 +779,11 @@ class RecordsTest {
             "The platform does not know this key's algorithm: its generic key's getEncoded() adds NULL parameters to " +
                 "the AlgorithmIdentifier and keeps the OID and the key bits; allowed by the §9.2 re-encoding rule's " +
                 "second case (revision 41)."
+
+        const val REENCODE_EC_SEED =
+            "The platform re-encodes this key's explicit EC parameters without their optional X9.62 seed in " +
+                "getPublicKey().getEncoded(), every other byte kept; allowed by the §9.2 re-encoding rule's third " +
+                "case (B116)."
 
         val DIVERGENCE =
             mapOf(

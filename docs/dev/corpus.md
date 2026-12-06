@@ -18,7 +18,7 @@ Two kinds (CONTRIBUTING §3):
 
 | Pin | Value |
 |---|---|
-| `revokt-corpus` tag | `v7` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records) |
+| `revokt-corpus` tag | `v8` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records, and from `v8` each emulator image's recording of them, `android/<key>/`, #472) |
 
 ### The large corpus in the replay
 
@@ -55,6 +55,7 @@ jvmTest; the tree but its `.git` is a test input, and the test heap is 4 GB). Th
   `3a/`, `3b/`, `producer/`, `zlint/` (the committed files' formats, gzipped, in 16 shards `<0-f>.tsv.gz` by the
   key's first hex digit so that no file nears GitHub's 50 MB; a tag before `v4` has one `<name>.tsv.gz`) and
   `records.jsonl`. The readers merge them with the committed ones, so D1–D3, D6, D8 and the records run over both.
+  `android/<key>/` holds each emulator image's recording of these inputs (#472, "The instrumented tier" below).
 - **Recording**: set `REVOKT_CORPUS` to a revokt-corpus working tree for both recorders (below), never
   `-Prevokt.corpus`, which they reject. Each golden goes to the corpus that holds its input, and the records writer
   splits the records by path; the committed files come out unchanged where the committed corpus did not change, and a
@@ -91,14 +92,15 @@ and requires the committed records to equal it, field for field:
 | Class | Admitted for | Depends on a platform oracle |
 |---|---|---|
 | `D1_DOM` | a platform-accepted input outside the D1 domain: oracle 4 rejects `canon(encoded)` or keys other bytes, or a rule (`[0]`, or bytes that are not strict DER and have no canon) | yes |
-| `D2_REENCODE_ALLOW` | a parsed input whose SPKI a platform oracle re-encodes under one of the allow-list's two rules (§9.2 D2: every header minimal; or that and NULL parameters added, revision 41) | yes |
+| `D2_REENCODE_ALLOW` | a parsed input whose SPKI a platform oracle re-encodes under one of the allow-list's three rules (§9.2 D2: every header minimal; or that and NULL parameters added, revision 41; or explicit EC parameters without their X9.62 seed, #472) | yes |
 | `D3_DIVERGENCE` | a parsed input in a 3a divergence class (`3A_HEADER_LAX`, `3A_TBS_LAX`, `DUPLICATE_EXTENSION`), or in a Conscrypt one (`CONSCRYPT_TBS`, `CONSCRYPT_TIME_OFFSET`: Conscrypt drops a `UTCTime` differential, revision 41; `CONSCRYPT_TIME_JULIAN`: Conscrypt reads a pre-1582 time in the Julian calendar, revision 44), or hand-recorded as `FIREFOX_SCT_STRICT` on the D7 cases that mark it | the 3a and Firefox classes no; the Conscrypt ones yes, per Conscrypt version |
 | `KEYABILITY_GAP` | an end-entity input in the D1 domain whose read parses outside the keyability profile (the D8 gap), when, on that oracle version, it has no other class | yes |
 | `D7_LENIENCY` | an input that carries a case of §9.2's D7 list (`D7Corpus`: each case, its inputs and revokt's required outcome where the spec states one, which `D7Test` asserts); the justification names the cases | no |
 
 - **`revokt`** is revokt's parse of the input bytes `b`; where the bytes read differ, the classes are decided on those.
 - **Platform oracles** have one entry per version: oracle 1 per matrix JDK (its feature release), oracle 2 per Conscrypt
-  release and per emulator image (its system-image revision, on the committed corpus's records only; below). Each has `read`, the SHA-256 of the bytes revokt reads where they differ from the input, and, on an
+  release and per emulator image (its system-image revision; on the large corpus's records where the pinned tag holds
+  the image's large-corpus recording; below). Each has `read`, the SHA-256 of the bytes revokt reads where they differ from the input, and, on an
   oracle-dependent record, `holds`: whether the class holds on that oracle version. A record counts on a run where an
   entry of that run's versions holds. Oracles 3a and 3b carry their golden's outcome for the input, and oracle 4 its
   outcome for `canon` of the input, or of the bytes read (`read: …`) where the input has none. The spec's `fields |
@@ -136,9 +138,10 @@ Oracle 2 on each emulator image of `gradle/oracle-matrix.properties` is a **reco
 `sys-img/` without `.zip`), what the device reported beside it (build fingerprint, Conscrypt APEX version,
 `CertificateFactory` provider), one line per committed corpus input (`I`: outcome, `getEncoded()` where it differs from
 the input, revokt's parse of the bytes read, and the platform view D2 compares where it differs from revokt's,
-`PlatformObservation`) and the SHA-256 of each certificate of the device's issuer store (`S`). The large corpus is not on
-this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB deflated), which revokt-engine's
-`deviceReplayBundle` task writes into the APK's `replay/` assets with the matrix's images and their recordings.
+`PlatformObservation`) and the SHA-256 of each certificate of the device's issuer store (`S`). The test APK carries the
+committed corpus (1 842 inputs; about 175 KB deflated), which revokt-engine's `deviceReplayBundle` task writes into the
+APK's `replay/` assets with the matrix's images and their recordings. The large corpus is too large for the APK; its
+recordings are in revokt-corpus (below).
 
 - On the device, revokt-android's `CertificateFactoryReplayTest` computes the image's recording with the code the JVM
   replay uses (`src/platformView`, compiled by both) and fails until the committed one is equal: a new corpus input, a
@@ -168,6 +171,38 @@ this tier: the test APK carries the committed corpus (1 842 inputs; about 175 KB
   [ "$(shasum -a 256 "$key.tsv.gz" | cut -d ' ' -f1)" = "$want" ] || { echo "SHA-256 mismatch" >&2; exit 1; }
   gunzip -c "$key.tsv.gz" > "$out/$key.tsv.new" && mv "$out/$key.tsv.new" "$out/$key.tsv"
   ```
+
+#### The large corpus on the instrumented tier (#472)
+
+Oracle 2 on each image over the large corpus (177 824 inputs) is a recording in revokt-corpus,
+`replay/android/<key>/<0-f>.tsv.gz`, bound by the corpus manifest and pinned with its tag. Each shard is a recording of
+its own in the format above: the `@` fields, the `I` lines of the inputs whose SHA-256 starts with its digit in corpus
+order, no `S` lines (the issuer store is the committed recording's) and its `E` line.
+
+- **On the device.** The android job checks the pinned tag out (check's cache entry, restored and never saved, D13) and
+  runs `./gradlew verifyCorpusManifest :revokt-engine:deviceLargeBundle -Prevokt.corpus=build/corpus`, which writes
+  `revokt-engine/build/deviceReplay/large` (about 150 MB): `inputs/<0-f>.tsv.gz` (`<name> TAB <base64 DER>` in corpus
+  order), `inputs.tsv` (each shard's line count and the SHA-256 of its uncompressed bytes) and `recordings/<key>/`, the
+  pinned recordings. It `adb push`es the directory to `/data/local/tmp/revokt-large`. revokt-android's
+  `LargeCorpusReplayTest` streams each shard through the shell (`cat`; an app cannot read `/data/local/tmp`), records
+  every input with `PlatformObservation.observe` into the test APK's `files/revokt-large/<key>/`, and fails until the
+  pinned recording is equal in every line but the comments. A missing bundle, a shard read short, a crash or a missing
+  recording fails; as for the committed corpus there is no recording mode. connectedCheck leaves the APKs installed
+  (`-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true`), and the job reads the shards back with `run-as`
+  (the test APK is debuggable) and uploads them, passed or failed, as the `android-large-<key>` artifact, laid out as
+  under `replay/` (`android/<key>/<0-f>.tsv.gz`, about 16 MB). Measured on an arm64 API 31 emulator on an Apple
+  M-series laptop: the push under a second, the replay 31-35 s.
+- **On the JVM.** Under `-Prevokt.corpus` each image's oracle 2 covers the large corpus too (`AndroidImages.large`).
+  `AndroidImageReplayTest` requires a large-corpus recording for every matrix image at its revision, from the device its
+  committed recording names (fingerprint, APEX, provider), holding the large corpus shard by shard in corpus order, and
+  each shard exactly what the device's encoder writes; the replay tests then run over the large corpus on every image,
+  and `RecordsTest` gives the large corpus's records an entry per image.
+- **Regenerating.** Label a PR `run/android` (or take the nightly's run). Unzip each image's `android-large-<key>`
+  artifact into a revokt-corpus working tree's `replay/`, run the golden recorders with `REVOKT_CORPUS` naming that
+  tree (a read the corpus has no goldens for needs them, and the records writer adds or changes the image entries of
+  `replay/records.jsonl`), regenerate the corpus manifest, commit and tag it, and update `gradle/corpus-pin.properties`
+  in one revokt PR. `v8` holds the first recordings (run 47598566775 of #472); a tag without one for a matrix image
+  fails `check` under `-Prevokt.corpus` ("every matrix image has its large-corpus recording").
 
 ## Clubcard corpus (`corpus/clubcard/`)
 

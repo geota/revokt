@@ -8,6 +8,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.TestDer.ascii
 import dev.revokt.engine.parse.TestDer.bytes
+import dev.revokt.engine.parse.TestDer.hex
 import dev.revokt.engine.parse.TestDer.oid
 import dev.revokt.engine.parse.TestDer.seq
 import dev.revokt.engine.parse.TestDer.tlv
@@ -108,6 +109,53 @@ class JdkReplayTest : PlatformReplayTest(PlatformReplay.jdk, d1Floor = 100, d2Fl
         val jdk17020 = ProducerCorpus.resource("oracle/ml-dsa-44-spki-jdk-17.0.20.1.der")
         assertTrue(PlatformReplay.addsNullParameters(real, jdk17020), "JDK 17.0.20.1's generic key")
         assertEquals(false, PlatformReplay.reencodesSpki(real, jdk17020), "not the first rule's minimal re-encoding")
+    }
+
+    @Test
+    fun `the third re-encoding rule allows only the X9_62 seed removed from explicit EC parameters`() {
+        val p256 = hex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
+
+        fun curve(vararg parts: ByteArray) = seq(*parts)
+
+        fun spki(
+            curve: ByteArray,
+            point: ByteArray = bytes(4, 1, 2),
+            alg: ByteArray = oid("1.2.840.10045.2.1"),
+        ): ByteArray {
+            val field = seq(oid("1.2.840.10045.1.1"), tlv(0x02, bytes(0) + p256))
+            val params = seq(tlv(0x02, bytes(1)), field, curve, tlv(0x04, bytes(4, 9, 9)), tlv(0x02, bytes(0x7f)))
+            return seq(seq(alg, params), tlv(0x03, bytes(0) + point))
+        }
+        val a = tlv(0x04, bytes(1))
+        val b = tlv(0x04, bytes(2))
+        val seed = tlv(0x03, bytes(0, 0xc4, 0x9d))
+        val raw = spki(curve(a, b, seed))
+        val seedless = spki(curve(a, b))
+        assertTrue(PlatformReplay.dropsEcSeed(raw, seedless), "the seed removed")
+        assertEquals(false, PlatformReplay.dropsEcSeed(raw, raw), "the same bytes are no re-encoding")
+        assertEquals(
+            false,
+            PlatformReplay.dropsEcSeed(raw, spki(curve(a, b, tlv(0x03, bytes(0, 0xc4, 0x9e))))),
+            "the seed altered, not removed",
+        )
+        assertEquals(false, PlatformReplay.dropsEcSeed(raw, spki(curve(a, tlv(0x04, bytes(3))))), "another curve b")
+        assertEquals(false, PlatformReplay.dropsEcSeed(raw, spki(curve(a, b), point = bytes(4, 1, 3))), "another point")
+        assertEquals(false, PlatformReplay.dropsEcSeed(seedless, seedless), "no seed to remove")
+        assertEquals(
+            false,
+            PlatformReplay.dropsEcSeed(spki(curve(a, b, seed), alg = oid("1.2.840.113549.1.1.1")), seedless),
+            "not id-ecPublicKey",
+        )
+        val named = seq(seq(oid("1.2.840.10045.2.1"), oid("1.2.840.10045.3.1.7")), tlv(0x03, bytes(0, 4, 1, 2)))
+        assertEquals(false, PlatformReplay.dropsEcSeed(named, named), "named-curve parameters")
+        val nonMinimal = tlvWithLength(0x30, bytes(0x81, raw.size - 2), raw.copyOfRange(2, raw.size))
+        assertEquals(false, PlatformReplay.dropsEcSeed(nonMinimal, seedless), "a raw SPKI that is not minimal")
+        // x509-limbo's webpki::explicit-curve root and the bytes Android 28's platform Conscrypt returns for it (#472).
+        val real = ProducerCorpus.resource("oracle/explicit-ec-spki.der")
+        val android28 = ProducerCorpus.resource("oracle/explicit-ec-spki-android-28.der")
+        assertTrue(PlatformReplay.dropsEcSeed(real, android28), "Android 28's re-encoding")
+        assertEquals(false, PlatformReplay.reencodesSpki(real, android28), "not the first rule")
+        assertEquals(false, PlatformReplay.addsNullParameters(real, android28), "not the second rule")
     }
 
     @Test

@@ -1638,3 +1638,38 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   compared at every length up to `-max_len`. `-max_len` stays a number in each target's KDoc, as `fuzzTargets` reads
   it; build-logic cannot read `RevoktLimits`, so `JsonFuzzLimitsTest` keeps both JSON targets' number at
   `MAX_JSON_BYTES + 1`. upki and Firefox: not applicable (neither runs a JVM fuzz target against an in-process oracle).
+- 2026-12-05 (lead, #472, for the maintainer to confirm): **the emulator images' large-corpus recordings are revokt-corpus
+  files the device writes and the job uploads (B116).** Each image's recording of the large corpus is
+  `replay/android/<key>/<0-f>.tsv.gz` in revokt-corpus, sharded by the first hex digit of each input's SHA-256 like the
+  goldens, each shard a whole recording in #386's format (its `@` fields, its digit's observations in corpus order, no
+  store lines, its `E` line), so a shard cut anywhere fails to decode and the JVM reads it with the committed
+  recordings' decoder. The device writes the shards to the test APK's files directory, where connectedCheck leaves
+  them (`android.injected.androidTest.leaveApksInstalledAfterRun`), and the job reads them with `run-as` and uploads
+  the `android-large-<key>` artifact; #386's logcat path does not carry them (about 16 MB gzipped per image, some 7 000
+  paced lines against the 16 MB log buffer). The inputs reach the device as revokt-engine's `deviceLargeBundle`, pushed
+  to `/data/local/tmp` and read through the shell, with each shard's line count and SHA-256 checked. As for the
+  committed corpus there is no recording mode and no skip: a missing bundle or recording fails on the device, and
+  under `-Prevokt.corpus` a matrix image without its large-corpus recording, or with one from another device than its
+  committed recording names, fails `check`; the first run/android run records them, as #386's did. upki: not
+  applicable (no platform parser to replay against; webpki runs x509-limbo natively); Firefox: its Android test harness
+  (mozdevice) likewise pushes test data to a test root on the device over adb and pulls the results back.
+  - 2026-12-06 (maintainer, #472): **D2 gets a third byte-level re-encoding rule; minSdk stays 28 (B53).** The large
+    corpus's first recordings showed Android 28's platform Conscrypt returning, for x509-limbo's
+    `webpki::explicit-curve` root and leaf (explicit P-256 parameters with the optional X9.62 seed),
+    `getPublicKey().getEncoded()` with the seed BIT STRING removed and nothing else changed; API 31, 34 and 36 return
+    the raw SPKI. The allow-list now admits exactly that: an `id-ecPublicKey` `rawSpki` whose ECParameters curve carries
+    the seed, re-encoded with only the seed removed, every other byte identical (`PlatformReplay.dropsEcSeed`), recorded
+    as `D2_REENCODE_ALLOW`. No revocation lookup changes: every SPKI hash revokt computes is `SHA-256(rawSpki)`, and the
+    getter is never hashed. Neither reference accepts such a key, so the rule only lets D2 compare what Android 28
+    reports:
+    - Firefox (mozilla::pkix, NSS `8d3f542d`): `CheckSubjectPublicKeyInfo` ([pkixcheck.cpp:474](https://github.com/nss-dev/nss/blob/8d3f542d585405b9619a22715e78311af4a84a45/lib/mozpkix/lib/pkixcheck.cpp#L474))
+      reads an `id-ecPublicKey` AlgorithmIdentifier's parameter as an OID only, "we only supported the NamedCurve form"
+      ([pkixcheck.cpp:320-330](https://github.com/nss-dev/nss/blob/8d3f542d585405b9619a22715e78311af4a84a45/lib/mozpkix/lib/pkixcheck.cpp#L320-L330)),
+      and `ExpectTagAndGetValue` returns `ERROR_BAD_DER` for another tag ([pkixder.h:82-90](https://github.com/nss-dev/nss/blob/8d3f542d585405b9619a22715e78311af4a84a45/lib/mozpkix/include/pkix/pkixder.h#L82-L90)),
+      so explicit parameters are rejected.
+    - webpki (rustls-webpki 0.103.15 and rustls-pki-types 1.15.1, the versions upki v1.0.1 `9821cce2` pins in its Cargo.lock for the signature algorithms): `verify_signature`
+      compares the SPKI's AlgorithmIdentifier bytes with the algorithm's `public_key_alg_id` exactly and fails with
+      `UnsupportedSignatureAlgorithmForPublicKeyContext` otherwise (`src/signed_data.rs:229-236`); the ECDSA algorithms'
+      ids are `alg_id::ECDSA_P256`/`P384`/`P521` (`src/aws_lc_rs_algs.rs:80-136`), each `id-ecPublicKey` with a
+      named curve (pki-types `src/alg_id.rs:66-71`, `data/alg-ecdsa-p256.der`). x509-limbo's own expectation for
+      `webpki::explicit-curve` is `FAILURE`.
