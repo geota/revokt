@@ -8,6 +8,9 @@ package dev.revokt.jsse
 import dev.revokt.Enforcement
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -48,14 +51,17 @@ class RevoktStartAsyncTest {
     private fun Revokt.Builder.open(engine: StubEngine = StubEngine()): Revokt =
         revocationEngine(engine).ioExecutor(io).build().also { opened += it }
 
-    private fun startThreads(revokt: Revokt): List<Thread> =
-        Thread.getAllStackTraces().keys.filter { it.name == "revokt-start-${revokt.config.sequence}" }
+    /** The live `revokt-start-<n>` threads; kotlinx's debug mode appends " @coroutine#k" while one runs a coroutine. */
+    private fun startThreads(revokt: Revokt): List<Thread> {
+        val name = "revokt-start-${revokt.config.sequence}"
+        return Thread.getAllStackTraces().keys.filter { it.name == name || it.name.startsWith("$name ") }
+    }
 
     private fun loaderThreads(revokt: Revokt): List<Thread> =
         Thread.getAllStackTraces().keys.filter { it.name == "revokt-loader-${revokt.config.sequence}" }
 
     /** What the future ended with: null for a normal completion, else the throwable `start()` threw. */
-    private fun CompletableFuture<Unit>.failure(): Throwable? =
+    private fun CompletableFuture<*>.failure(): Throwable? =
         try {
             get(30, TimeUnit.SECONDS)
             null
@@ -196,42 +202,85 @@ class RevoktStartAsyncTest {
         assertEquals(1, blocked.headerThreads.size, "one start: never a header read on a second thread")
     }
 
+    /** The sole-seed configuration whose decode signals [decoding] in `prepare`, waits on [gate], throws if [fails]. */
+    private fun heldDecode(
+        decoding: CountDownLatch,
+        gate: CountDownLatch,
+        fails: Boolean,
+    ): Pair<Revokt, CountingEngine> {
+        val counting =
+            CountingEngine(onPrepare = {
+                decoding.countDown()
+                gate.await()
+                check(!fails) { "prepare" }
+            })
+        val revokt = TestSeed.soleSeed(ScriptedSeed({ TestSeed.bytes }), counting).ioExecutor(io).build()
+        opened += revokt
+        return revokt to counting
+    }
+
     @Test
-    fun `a second startAsync during the sole-seed decode ends as the first did, with one decode`() {
+    fun `a second startAsync during the first's decode gets a future of the same attempt, one thread, one decode`() {
         for (fails in listOf(false, true)) {
             val decoding = CountDownLatch(1)
             val gate = CountDownLatch(1)
-            val counting =
-                CountingEngine(onPrepare = {
-                    decoding.countDown()
-                    gate.await()
-                    check(!fails) { "prepare" }
-                })
-            val revokt = TestSeed.soleSeed(ScriptedSeed({ TestSeed.bytes }), counting).ioExecutor(io).build()
-            opened += revokt
+            val (revokt, counting) = heldDecode(decoding, gate, fails)
             val first = revokt.startAsync()
             assertTrue(decoding.await(30, TimeUnit.SECONDS))
             val second = revokt.startAsync()
-            // The decoding thread waits on the gate, the second on STARTING, the lock free while the first decodes.
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (startThreads(revokt).size < 2) {
-                check(System.nanoTime() < deadline) { "the second revokt-start thread never ran" }
-                Thread.sleep(5)
-            }
-            startThreads(revokt).forEach(::awaitParked)
+            assertTrue(first !== second, "a fresh future per call")
+            assertEquals(1, startThreads(revokt).size, "fails=$fails: the second call starts no thread")
             gate.countDown()
             val e = first.failure()
             val again = second.failure()
             assertEquals(1, counting.prepares.get(), "fails=$fails: one decode, never a second")
             if (fails) {
                 assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_UNREADABLE"), "$e")
-                assertTrue(again is IllegalStateException, "$again")
-                assertSame(e, again.cause, "the second fails because the first did")
+                assertSame(e, again, "the same attempt's throwable")
                 assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+                // The attempt is over: a call now starts afresh, as a start() after a failed one does.
+                assertTrue(revokt.startAsync().failure() is IllegalStateException)
+                assertEquals(2, counting.prepares.get(), "a retry decodes again")
             } else {
                 assertEquals(null, e)
                 assertEquals(null, again)
                 assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+            }
+        }
+    }
+
+    @Test
+    fun `a startAsync during a blocking start's decode ends as that start did, with one decode`() {
+        for (fails in listOf(false, true)) {
+            val decoding = CountDownLatch(1)
+            val gate = CountDownLatch(1)
+            val (revokt, counting) = heldDecode(decoding, gate, fails)
+            val blocking = AtomicReference<Throwable?>()
+            val starter =
+                thread(name = "blocking-start") {
+                    blocking.set(runCatching { revokt.start() }.exceptionOrNull())
+                }
+            assertTrue(decoding.await(30, TimeUnit.SECONDS))
+            val async = revokt.startAsync()
+            // Its start() waits on STARTING, the lock free while the blocking start decodes.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (startThreads(revokt).isEmpty()) {
+                check(System.nanoTime() < deadline) { "the revokt-start thread never ran" }
+                Thread.sleep(5)
+            }
+            startThreads(revokt).forEach(::awaitParked)
+            gate.countDown()
+            starter.join(30_000)
+            val again = async.failure()
+            assertEquals(1, counting.prepares.get(), "fails=$fails: one decode, never a second")
+            if (fails) {
+                val e = blocking.get()
+                assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_UNREADABLE"), "$e")
+                assertTrue(again is IllegalStateException, "$again")
+                assertSame(e, again.cause, "it fails because the blocking start did, as a second start() does")
+            } else {
+                assertEquals(null, blocking.get())
+                assertEquals(null, again)
             }
         }
     }
@@ -248,8 +297,68 @@ class RevoktStartAsyncTest {
         released.countDown()
         closer.join(5_000)
         assertFalse(closer.isAlive)
+        assertTrue(startThreads(revokt).isEmpty(), "no revokt-start thread outlives close()")
         val ready = assertFailsWith<ExecutionException> { revokt.readyFuture().get(5, TimeUnit.SECONDS) }
         assertTrue(ready.cause is IllegalStateException && ready.cause?.message == "closed", "${ready.cause}")
+    }
+
+    @Test
+    fun `close returns only once the start thread has ended, even when that thread is still busy`() {
+        // An inline collector runs on the publishing thread: the start thread, at start()'s STARTED publish. Held there,
+        // the start thread is alive while close() runs, which must wait for it.
+        val (revokt, _) = blocked(0)
+        val inCollector = CountDownLatch(1)
+        val collectorRelease = CountDownLatch(1)
+
+        @Suppress("InjectDispatcher") // The inline dispatcher is the point of the test.
+        val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { s ->
+                    val onStarter = Thread.currentThread().name.startsWith("revokt-start-")
+                    if (s.lifecycle == RevoktLifecycle.STARTED && onStarter) {
+                        inCollector.countDown()
+                        collectorRelease.await()
+                    }
+                }
+            }
+        try {
+            val future = revokt.startAsync()
+            assertTrue(inCollector.await(30, TimeUnit.SECONDS))
+            released.countDown()
+            val closer = thread(name = "closer") { revokt.close() }
+            closer.join(500)
+            assertTrue(closer.isAlive, "close() waits for the busy start thread")
+            assertEquals(1, startThreads(revokt).size)
+            collectorRelease.countDown()
+            closer.join(30_000)
+            assertFalse(closer.isAlive)
+            assertTrue(startThreads(revokt).isEmpty(), "no revokt-start thread outlives close()")
+            assertEquals(null, future.failure(), "start() returned normally, as a blocking one would")
+        } finally {
+            collectorRelease.countDown()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `a throw on the start thread goes to the future, never to the default uncaught-exception handler`() {
+        // A VirtualMachineError, which revokt never absorbs: start() rethrows it.
+        class Boom : VirtualMachineError("boom")
+        val uncaught = AtomicReference<Throwable?>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.set(e) }
+        try {
+            // The default delegate's anchors, read in start()'s anchor step on the start thread, throw it.
+            val builder = bare().enforcement(Enforcement.OBSERVE)
+            builder.platformTrust = FakePlatformTrust { throw Boom() }
+            val revokt = builder.open()
+            val e = revokt.startAsync().failure()
+            assertTrue(generateSequence(e) { it.cause }.any { it is Boom }, "$e")
+            startThreads(revokt).forEach { it.join(5_000) }
+            assertEquals(null, uncaught.get())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
     }
 
     @Test
@@ -272,6 +381,7 @@ class RevoktStartAsyncTest {
         assertTrue(e is IllegalStateException && e.message == "closed", "$e")
         closer.join(30_000)
         assertFalse(closer.isAlive)
+        assertTrue(startThreads(revokt).isEmpty(), "no revokt-start thread outlives close()")
         assertEquals(1, counting.closes.get())
     }
 
@@ -282,6 +392,7 @@ class RevoktStartAsyncTest {
         val e = revokt.startAsync().failure()
         assertTrue(e is IllegalStateException && "closed" in e.message.orEmpty(), "$e")
         assertTrue(loaderThreads(revokt).isEmpty())
+        assertTrue(startThreads(revokt).isEmpty(), "CLOSED: no revokt-start thread")
     }
 
     @Test

@@ -24,7 +24,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.LooperMode
 import java.io.InputStream
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -82,7 +81,7 @@ class RevoktStartAsyncMainThreadTest {
                 .also { opened += it }
         val main = onMain { Thread.currentThread() }
         assertTrue(main === Looper.getMainLooper().thread)
-        val future: CompletableFuture<Unit> = onMain { revokt.startAsync() }
+        val future = onMain { revokt.startAsync() }
         assertTrue("start() reached its seed step", reading.await(30, TimeUnit.SECONDS))
         assertFalse("the main thread returned while start() is held", future.isDone)
         assertEquals(RevoktLifecycle.CREATED, revokt.state.value.lifecycle)

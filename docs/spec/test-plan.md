@@ -499,12 +499,16 @@ tests; **live checks** are informational.
 - **0.3 API rows** (0.3 gates; each group is one test class):
   - `RevoktStartAsyncTest`: `startAsync()` returns before `start()` does, which runs on a daemon `revokt-start-<n>`
     thread, neither the caller's nor a `ForkJoinPool`'s, that then ends; the future stays pending while `start()` waits
-    for the start task and completes once it returned, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH` fails it with `start()`'s
-    `IllegalStateException`, `CREATED`, no loader, and a retry fails the same way; in `STARTED` → a fresh completed
-    future and no `revokt-start` thread; a second call during the sole-seed decode ends as the first did, one decode,
-    its failure `SEED_UNREADABLE` with the first's throwable as cause; a `close()` during `start()`'s join → completed
-    normally, `CLOSED`, `readyFuture()` failed; a `close()` during the decode → `IllegalStateException("closed")`; after
-    `close()` → failed with `IllegalStateException`; a cancel touches only that future.
+    for the start task and completes once it returned, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH`
+    fails it with `start()`'s `IllegalStateException`, `CREATED`, no loader, and a retry fails the same way; a
+    `VirtualMachineError` from `start()` fails it and never reaches the default uncaught-exception handler; in `STARTED`
+    → a fresh completed future and no `revokt-start` thread; a second call during the sole-seed decode → a future of the
+    same attempt, one thread, one decode, the same throwable on `SEED_UNREADABLE`, and a call after a failed attempt
+    starts afresh; a call during a blocking `start()`'s decode ends as that one did, its failure with that throwable as
+    cause; a `close()` during `start()`'s join → completed normally, `CLOSED`, `readyFuture()` failed; a `close()` during
+    the decode → `IllegalStateException("closed")`; after either, and while the start thread is held in an inline
+    collector, `close()` returns only once no `revokt-start` thread is alive; after `close()` → failed with
+    `IllegalStateException`, no thread; a cancel touches only that future.
   - `RevoktSyncTest`: `sync()` in `CREATED` and after `close()` → `IllegalStateException`; a `sync()` during the start
     task returns after it, with one fetch; a `sync()` while a scheduled or explicit sync is queued or running → that
     sync's `SyncResult`, one fetch and no further sync; under a persisted `backoffUntilMillis` → `SKIPPED` with

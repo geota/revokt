@@ -58,6 +58,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
@@ -120,6 +121,13 @@ public class Revokt private constructor(
             checkGuard("Revokt.indexed written") { lock.isHeldByCurrentThread || onLoader() || closingAfterStop() }
             field = value
         }
+
+    /** The in-flight [startAsync] attempt, cleared before it completes: a call meanwhile gets a future of it. */
+    @Suppress("ForbiddenVoid")
+    private val startAttempt = AtomicReference<CompletableFuture<Void>?>(null)
+
+    /** The live start threads ([startAsync]), which [close] waits for; also the monitor they start under. */
+    private val startThreads = HashSet<Thread>()
 
     /** The thread running [start]'s seed steps, so a call back into [start] or [close] from it throws. */
     @Volatile
@@ -638,42 +646,80 @@ public class Revokt private constructor(
     }
 
     /**
-     * [start] on a thread of revokt's own (spec §4 `startAsync`): it returns at once, so it may be called on the Android
-     * main thread. Each call in `CREATED` starts one daemon thread `revokt-start-<build sequence>`, never the caller's
-     * nor a pool's, which runs [start] and ends. The future completes on the I/O executor (`ioExecutor`) as [syncAsync]'s
-     * does: normally when [start] returns, exceptionally with what [start] throws (`SEED_CHANNEL_MISMATCH`, a validate()
-     * `ERROR`, `IllegalStateException("closed")` after or during [close], ...), or with what starting the thread threw.
-     * Idempotent as [start] is: in `STARTED` it returns a completed future and starts no thread; a call while another
-     * [start] is in progress ends as that one does. A [close] while its [start] waits for the start task lets it
-     * complete normally, on a `CLOSED` instance whose [readyFuture] has failed. Cancelling or completing it touches only
-     * this future, never the start.
+     * [start] on revokt's own start thread (spec §4 `startAsync`): it returns at once, so it may be called on the
+     * Android main thread. A call in `CREATED` with no attempt in flight starts one daemon thread
+     * `revokt-start-<build sequence>`, never the caller's nor a pool's, which runs [start] and ends; a call while that
+     * attempt is in flight gets a future of the same attempt. The future completes on the I/O executor (`ioExecutor`) as
+     * [syncAsync]'s does: normally when [start] returns, exceptionally with what [start] throws (`SEED_CHANNEL_MISMATCH`,
+     * a validate() `ERROR`, `IllegalStateException("closed")` when [close] cancelled the sole-seed decode, ...), or with
+     * what starting the thread threw; nothing the thread throws reaches the default uncaught-exception handler. In
+     * `STARTED` it returns a completed future and starts no thread, and after [close] a failed one, with
+     * `IllegalStateException`. A [close] meets the attempt as it meets a blocking [start]: one while [start] waits for
+     * the start task lets it complete normally, on a `CLOSED` instance whose [readyFuture] has failed; and [close] returns
+     * only once the start thread has ended. Cancelling or completing the future touches only it, never the start.
      */
-    public fun startAsync(): CompletableFuture<Unit> {
-        if (lifecycle == RevoktLifecycle.STARTED) return CompletableFuture.completedFuture(Unit)
-        val started = CompletableFuture<Unit>()
-        val starter =
-            Thread({
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStateAsync() (spec §4).
+    public fun startAsync(): CompletableFuture<Void> {
+        if (lifecycle == RevoktLifecycle.STARTED) return CompletableFuture.completedFuture(null)
+        val attempt = CompletableFuture<Void>()
+        while (true) {
+            startAttempt.get()?.let { return io.dependent(it) }
+            if (startAttempt.compareAndSet(null, attempt)) break
+        }
+        synchronized(startThreads) {
+            // Under the monitor close() takes once it has flipped to CLOSED: a thread started here is one it waits for.
+            if (lifecycle == RevoktLifecycle.CLOSED) {
+                startAttempt.compareAndSet(attempt, null)
+                attempt.completeExceptionally(IllegalStateException("closed: start() after close() (spec §5.1)"))
+                return io.dependent(attempt)
+            }
+            val starter = Thread({ runStartAttempt(attempt) }, "revokt-start-${config.sequence}")
+            starter.isDaemon = true
+            try {
+                starter.start()
+                startThreads += starter
+            } catch (
+                // No thread (OutOfMemoryError, a refusing security manager): the caller's future still completes.
+                @Suppress("TooGenericExceptionCaught") t: Throwable,
+            ) {
+                startAttempt.compareAndSet(attempt, null)
+                attempt.completeExceptionally(t)
+            }
+        }
+        return io.dependent(attempt)
+    }
+
+    /** The start thread's body: [start], then [attempt] completed with its end, then the thread unregistered. */
+    @Suppress("ForbiddenVoid")
+    private fun runStartAttempt(attempt: CompletableFuture<Void>) {
+        try {
+            val failure =
                 try {
                     start()
-                    started.complete(Unit)
+                    null
                 } catch (
-                    // Every throwable to the future: rethrown here it would reach the default handler, which on
-                    // Android kills the process.
+                    // Every throwable to the future: rethrown here it would reach the default uncaught-exception
+                    // handler, which on Android ends the process.
                     @Suppress("TooGenericExceptionCaught") t: Throwable,
                 ) {
-                    started.completeExceptionally(t)
+                    t
                 }
-            }, "revokt-start-${config.sequence}")
-        starter.isDaemon = true
-        try {
-            starter.start()
-        } catch (
-            // No thread (OutOfMemoryError, a refusing security manager): the caller's future still completes.
-            @Suppress("TooGenericExceptionCaught") t: Throwable,
-        ) {
-            started.completeExceptionally(t)
+            // Cleared first, so a call after the completion starts afresh, as a start() after this one would.
+            startAttempt.compareAndSet(attempt, null)
+            if (failure == null) attempt.complete(null) else attempt.completeExceptionally(failure)
+        } finally {
+            synchronized(startThreads) { startThreads -= Thread.currentThread() }
         }
-        return io.dependent(started)
+    }
+
+    /**
+     * Waits, uninterruptibly, for every start thread but this one to end, so none outlives [close]; called by [close]
+     * after its flip, under the monitor [startAsync] starts them under, so no later one starts.
+     */
+    private fun awaitStartThreads() {
+        val current = Thread.currentThread()
+        val live = synchronized(startThreads) { startThreads.filter { it !== current } }
+        for (t in live) awaitUninterruptibly { t.join() }
     }
 
     /**
@@ -891,6 +937,8 @@ public class Revokt private constructor(
                 publish()
             } finally {
                 closed.countDown()
+                // After the latch, so a start thread inside a second close() is released first (spec §4 startAsync).
+                awaitStartThreads()
             }
         }
         failure?.let { throw it }
