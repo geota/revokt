@@ -6,21 +6,26 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
+import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinWorkerThread
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -155,18 +160,96 @@ class RevoktStartAsyncTest {
     }
 
     @Test
-    fun `startAsync fails with start's SEED_CHANNEL_MISMATCH, leaves CREATED and may be retried`() {
-        val revokt =
+    fun `startAsync fails with start's SEED_CHANNEL_MISMATCH, logged once at WARN, and leaves CREATED`() {
+        val warnings = CopyOnWriteArrayList<Pair<String, Throwable?>>()
+        val builder =
             bare()
                 .seed(ScriptedSeed({ headerSeed(channel = "DEFAULT") }).source)
                 .enforcement(Enforcement.OBSERVE)
-                .open()
-        repeat(2) {
+        builder.logger =
+            RevoktLogger { level, message, cause ->
+                if (level == LogLevel.WARN && message.startsWith("startAsync")) warnings += message to cause
+            }
+        val revokt = builder.open()
+        repeat(2) { n ->
             val e = revokt.startAsync().failure()
             assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_CHANNEL_MISMATCH"), "$e")
             assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+            assertEquals(n + 1, warnings.size, "one WARN per failed attempt")
+            assertSame(e, warnings.last().second)
         }
         assertTrue(loaderThreads(revokt).isEmpty())
+    }
+
+    @Test
+    fun `startAsync from start's own thread fails at once with start's re-entrant ISE, never waiting for itself`() {
+        // From the seed's header read, on the thread of start()'s seed steps: a blocking start()'s, then the start
+        // thread's. start() throws there; a startAsync() whose thread waited for the caller's start() would never end.
+        for (outer in listOf<(Revokt) -> Unit>({ it.start() }, { it.startAsync().failure()?.let { e -> throw e } })) {
+            val inner = AtomicReference<CompletableFuture<*>>()
+            lateinit var revokt: Revokt
+            val seed =
+                ScriptedSeed({ headerSeed() }) {
+                    if (!Thread.currentThread().name.startsWith("revokt-loader-")) {
+                        inner.compareAndSet(null, revokt.startAsync())
+                    }
+                }
+            revokt = bare().seed(seed.source).enforcement(Enforcement.OBSERVE).open()
+            outer(revokt)
+            val future = assertNotNull(inner.get())
+            assertTrue(future.isDone, "failed at the call, with no thread to wait for")
+            val e = future.failure()
+            assertTrue(e is IllegalStateException && "re-entrant" in e.message.orEmpty(), "$e")
+            assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow, "the outer start went on")
+        }
+    }
+
+    @Test
+    fun `startAsync from a thread holding the factory lock fails at once with start's ISE and starts no thread`() {
+        val revokt = bare().enforcement(Enforcement.OBSERVE).open()
+        val future = revokt.lock.withLock { revokt.startAsync() }
+        assertTrue(future.isDone, "failed at the call")
+        val e = future.failure()
+        assertTrue(e is IllegalStateException && "factory lock" in e.message.orEmpty(), "$e")
+        assertTrue(startThreads(revokt).isEmpty())
+        assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        assertEquals(null, revokt.startAsync().failure(), "off the lock it starts")
+    }
+
+    @Test
+    fun `concurrent first startAsync calls share one attempt on exactly one revokt-start thread`() {
+        val callers = 32
+        val headerHeld = CountDownLatch(1)
+        val seed =
+            ScriptedSeed({ headerSeed() }) {
+                if (Thread.currentThread().name.startsWith("revokt-start-")) {
+                    headerHeld.countDown()
+                    released.await()
+                }
+            }
+        val revokt =
+            bare()
+                .seed(seed.source)
+                .enforcement(Enforcement.OBSERVE)
+                .awaitDataMillis(0)
+                .open()
+        val gate = CyclicBarrier(callers)
+        val futures = CopyOnWriteArrayList<CompletableFuture<*>>()
+        val threads =
+            (1..callers).map { i ->
+                thread(name = "caller-$i") {
+                    gate.await()
+                    futures += revokt.startAsync()
+                }
+            }
+        threads.forEach { it.join(30_000) }
+        assertEquals(callers, futures.size)
+        assertTrue(headerHeld.await(30, TimeUnit.SECONDS))
+        assertEquals(1, startThreads(revokt).size, "one thread for every concurrent first call")
+        assertEquals(callers, futures.toSet().size, "a fresh future per call")
+        released.countDown()
+        for (f in futures) assertEquals(null, f.failure())
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
     }
 
     @Test

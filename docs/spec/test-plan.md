@@ -500,7 +500,10 @@ tests; **live checks** are informational.
   - `RevoktStartAsyncTest`: `startAsync()` returns before `start()` does, which runs on a daemon `revokt-start-<n>`
     thread, neither the caller's nor a `ForkJoinPool`'s, that then ends; the future stays pending while `start()` waits
     for the start task and completes once it returned, `STARTED`, on the configured I/O executor; a `SEED_CHANNEL_MISMATCH`
-    fails it with `start()`'s `IllegalStateException`, `CREATED`, no loader, and a retry fails the same way; a
+    fails it with `start()`'s `IllegalStateException`, logged once at `WARN` per attempt, `CREATED`, no loader; from
+    `start()`'s own thread (a blocking `start()`'s and the start thread's seed step) and from a thread holding the factory
+    lock → a future already failed with `start()`'s `IllegalStateException`, no thread; 32 concurrent first calls → one
+    `revokt-start` thread, a fresh future each, all completing; a
     `VirtualMachineError` from `start()` fails it and never reaches the default uncaught-exception handler; in `STARTED`
     → a fresh completed future and no `revokt-start` thread; a second call during the sole-seed decode → a future of the
     same attempt, one thread, one decode, the same throwable on `SEED_UNREADABLE`, and a call after a failed attempt
