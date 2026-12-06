@@ -1575,3 +1575,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`index.rs` at `9821cce`) is the same aggregate over the filters whose index windows hold an SCT, folding
   `NotEnrolled` and `NotCovered` into one answer, which is why the split needs `clubcard-crlite` rather than upki;
   Firefox: not applicable (one engine, cert_storage, with no second engine to compare).
+- 2026-12-05 (lead, #118, for the maintainer to confirm): **the `revokt-oracle` Panama binding is a jvm compilation of
+  revokt-engine, `jvmOracle`, that exists only under `-Prevokt.native` (B112).** Of #118's two layouts it is the
+  source set of revokt-engine's tests rather than a module beside `revokt-engine-upki`: the compilation is associated
+  with the jvm tests, so the binding's tests replay the corpus `ProducerCorpus` builds and the goldens `Oracle3a`,
+  `Oracle3b` and `canonical-json.tsv` hold, and #100's differential target can call revokt's JSON code, without a
+  second copy of the test tree. A module would have to sync or re-export most of revokt-engine's jvmTest, which
+  `ProducerCorpus` pulls in through the platform oracles and the corpus builders. Without the flag the compilation does
+  not exist, so `./gradlew check`, releases and every publication neither compile nor load it; with it, the
+  compilation's configurations are in revokt-engine's lockfile and `jvmOracleTest` is part of `check`. JDK 22 API and
+  bytecode on a JDK 25 toolchain, as B109. The ABI: one export per oracle taking a pointer and a length, returning a
+  status code for the pipe's status word (`OK`/`LOCATED` 0, `ERR`/`NOT_LOCATED` 1, `CANON` 2, `PANIC` 3, a bad
+  argument 4) and a buffer the library allocates with the rest of the pipe's line (`canonical_json`'s `OK`: the
+  canonical JSON itself, not base64), freed by `revokt_oracle_free`; the CLI and the exports share each reply's code.
+  upki: its `ffi.rs` (the `capi` feature) returns result codes and maps a caught panic to its own code,
+  `UPKI_ERR_PANICKED`, as these exports do with theirs; Firefox: not applicable (no JVM, no oracle).

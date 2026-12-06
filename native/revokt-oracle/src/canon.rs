@@ -25,32 +25,40 @@ use serde_json::{json, Value};
 
 use crate::Rng;
 
-fn failure(status: &str, error: &str) -> String {
-    format!("{status}\t{}", error.replace(['\t', '\r', '\n'], " "))
+/// An error as the pipe writes it, on one line.
+fn escaped(error: &str) -> String {
+    error.replace(['\t', '\r', '\n'], " ")
 }
 
-fn describe(text: &[u8]) -> String {
-    let value: Value = match serde_json::from_slice(text) {
-        Ok(v) => v,
-        Err(e) => return failure("ERR", &format!("serde_json: {e}")),
-    };
-    match canonical_json::to_string(&value) {
-        Ok(s) => format!("OK\t{}", BASE64_STANDARD.encode(s)),
-        Err(e) => failure("ERR", &format!("canonical_json: {e}")),
-    }
+/// canonical_json's canonical form of the value serde_json reads from `text`, or serde_json's or canonical_json's error.
+fn canonicalize(text: &[u8]) -> Result<String, String> {
+    let value: Value = serde_json::from_slice(text).map_err(|e| format!("serde_json: {e}"))?;
+    canonical_json::to_string(&value).map_err(|e| format!("canonical_json: {e}"))
 }
 
-fn verdict(text: &[u8]) -> String {
-    match panic::catch_unwind(AssertUnwindSafe(|| describe(text))) {
-        Ok(reply) => reply,
+/// The oracle's answer to one text, a panic caught: its status word (`OK`, `ERR` or `PANIC`) and what follows it, the
+/// canonical JSON itself for `OK` (which the pipe writes base64) and the message as the pipe writes it otherwise. The
+/// cdylib's `revokt_oracle_canonical_json` returns this (crate::ffi).
+pub fn answer(text: &[u8]) -> (&'static str, Vec<u8>) {
+    match panic::catch_unwind(AssertUnwindSafe(|| canonicalize(text))) {
+        Ok(Ok(canonical)) => ("OK", canonical.into_bytes()),
+        Ok(Err(error)) => ("ERR", escaped(&error).into_bytes()),
         Err(payload) => {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|s| s.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "panic".to_string());
-            failure("PANIC", &message)
+            ("PANIC", escaped(&message).into_bytes())
         }
+    }
+}
+
+/// The pipe's reply line to one text: [`answer`] with the canonical JSON base64.
+pub fn reply(text: &[u8]) -> String {
+    match answer(text) {
+        ("OK", canonical) => format!("OK\t{}", BASE64_STANDARD.encode(canonical)),
+        (status, message) => format!("{status}\t{}", String::from_utf8_lossy(&message)),
     }
 }
 
@@ -73,10 +81,10 @@ pub fn run() -> Result<(), String> {
         let reply = match line {
             "##" => "##".to_string(),
             // An empty line is the empty text, which is no JSON value.
-            "" => verdict(b""),
+            "" => reply(b""),
             _ => match BASE64_STANDARD.decode(line) {
-                Ok(text) => verdict(&text),
-                Err(e) => failure("ERR", &format!("base64: {e}")),
+                Ok(text) => reply(&text),
+                Err(e) => format!("ERR\t{}", escaped(&format!("base64: {e}"))),
             },
         };
         writeln!(out, "{reply}").map_err(|e| e.to_string())?;
@@ -172,12 +180,12 @@ pub fn gen_numbers(count: usize, seed: u64) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn reply(text: &str) -> String {
-        verdict(text.as_bytes())
+    fn line(text: &str) -> String {
+        reply(text.as_bytes())
     }
 
     fn ok(text: &str) -> String {
-        let r = reply(text);
+        let r = line(text);
         let b64 = r
             .strip_prefix("OK\t")
             .unwrap_or_else(|| panic!("{text}: {r}"));
@@ -197,7 +205,7 @@ mod tests {
     #[test]
     fn serde_json_rejects_what_it_rejects() {
         for text in ["", "[1,]", "\"\\ud800\"", "01", "1e400", "{} x"] {
-            assert!(reply(text).starts_with("ERR\t"), "{text}");
+            assert!(line(text).starts_with("ERR\t"), "{text}");
         }
         // serde_json keeps the last member of a duplicated key; revokt rejects the object (spec §7.1).
         assert_eq!(ok("{\"a\":1,\"a\":2}"), "{\"a\":2}");

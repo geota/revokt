@@ -171,6 +171,14 @@ fn describe(der: &[u8]) -> String {
     .join("\t")
 }
 
+/// 3a's reply line to one input, as the pipe writes it and the cdylib's `revokt_oracle_x509` returns it (crate::ffi).
+pub fn reply(der: &[u8]) -> String {
+    if der.is_empty() {
+        return failure("ERR", "empty input");
+    }
+    verdict(der)
+}
+
 /// One reply per input; a panic anywhere in x509-parser is caught and reported, never fatal (spec §9.2).
 fn verdict(der: &[u8]) -> String {
     match panic::catch_unwind(AssertUnwindSafe(|| describe(der))) {
@@ -205,9 +213,9 @@ pub fn run() -> Result<(), String> {
         let line = line.trim();
         let reply = match line {
             "##" => "##".to_string(),
-            "" => failure("ERR", "empty input"),
+            "" => reply(b""),
             _ => match BASE64_STANDARD.decode(line) {
-                Ok(der) => verdict(&der),
+                Ok(der) => reply(&der),
                 Err(e) => failure("ERR", &format!("base64: {e}")),
             },
         };
