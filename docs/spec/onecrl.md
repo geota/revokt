@@ -131,6 +131,16 @@ certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` t
 holds (presented, the anchor snapshot's, or the platform chain's). Each L1 and L2 dataset with a generation is tested;
 a dataset with none tests nothing, and a hit needs no other dataset.
 
+**A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
+so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or
+`NO_ISSUER`, and no key is queried for it, so the re-walk adds no key for L3 (§5.1 decision step 3). A leaf that is
+not strict DER, does not parse or is oversize has no path, and the layer tests nothing for it.
+
+Firefox defers an end-entity error while it tests OneCRL on every issuer candidate (`pkixbuild.cpp:291-303, 344-357`;
+`NSSCertDBTrustDomain.cpp:476-513`). Chrome parses such a leaf and checks its CRLSet on every path
+(`revocation_checker.cc:340-381`). webpki checks its distrusted SPKIs on every certificate of a candidate path, after
+the leaf's own validity (`src/verify_cert.rs:66-75`).
+
 **Hits.** Each (rule, certificate, record) that hits is one `Finding.PathHit` (§4): `rule` and `dataset` the layer's,
 `certSha256` the SHA-256 of the certificate's DER, `onReportedPath` whether the certificate lies on `Verdict.path`, and
 `recordId` the OneCRL record's `id` (null for the denylist; [crlset.md](crlset.md) for CRLSet). A certificate on several

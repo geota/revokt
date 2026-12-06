@@ -907,3 +907,57 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **upki** v1.0.1 (`9821cce`): its sources (`upki/src/{ffi,lib,sha256}.rs`, `upki/src/revocation/{fetch,index,mod}.rs`,
     `upki-mirror`'s `intermediates` and `mozilla-crlite`) hold no CRLSet, CRX, OneCRL or blocklist code.
 
+
+- **#513 sources** (§5.1 decision step 3, onecrl.md §4; read 2026-12-06 through raw.githubusercontent.com and the local
+  cargo registry):
+  - **Corpus:** the 31 leaves of revokt-corpus `ct-seed/logs` whose issuer is "EM DV TLS CA - G3B". They were run
+    through `CertificateParser.parse`, `StrictDer.firstViolation` and `Keyability.firstFailing` at `7e9f13e1` in a
+    throwaway test, which is not kept:
+    - `TIME`, both clauses: `03ab8066…`, `34182aa0…`, `a9975d64…`, `ea761b24…` (a GeneralizedTime `notBefore` in year
+      0000 or 0001);
+    - strict DER `TIME`, keyable: `93bc17bf…`, `eb473e31…` (UTCTime `500101000000Z`);
+    - strict DER, K8 `EXTENSION`: `2c8fa089…` (critical nameConstraints in the leaf), `b6d56ade…` (a subjectAltName
+      holding only a URI);
+    - the other 23 pass both.
+
+    Over every distinct leaf of `ct-seed/logs` and `ct-seed/crtsh` (137 203), `StrictDer` fails exactly the first six.
+    `openssl verify -partial_chain` passes four of them (`03ab8066…`, `2c8fa089…`, `b6d56ade…`, `93bc17bf…`) under G3B's
+    CCADB certificate `42C4ACCD…`, and every leaf's issuer Name equals G3B's subject. G3B has two certificates with one
+    SPKI, SHA-256 `ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105`: `42C4ACCD…` under "emSign Root TLS
+    CA - G3" and `45A883F3…` under "AAA Certificate Services" (`issuer/ccadb-all/pems/2025.csv`). The matrix JDKs'
+    cacerts hold neither root, and AOSP's `ca-certificates` holds "AAA Certificate Services".
+  - **Firefox** (`cac25a6`), mozilla::pkix as vendored there:
+    - `security/nss/lib/mozpkix/lib/pkixcert.cpp`: `BackCert::Init` (30 to 164) keeps validity unparsed;
+      nameConstraints and subjectAltName are known extensions (177 to 189).
+    - `pkixcheck.cpp`: `CheckIssuerIndependentProperties` calls `GetCertTrust` (961 to 967), then `ParseValidity`
+      (976).
+    - `pkixder.cpp` `TimeChoice`: a year before 1970 is `ERROR_INVALID_DER_TIME` (463 to 465).
+    - `pkixbuild.cpp` `BuildForward`: an end-entity error is deferred (291 to 303); `FindIssuer` (344 to 347);
+      `CheckResult` and then the deferred error (349 to 357). A failing candidate is recorded by `RecordResult` (95 to
+      124, 205 to 210), and the leaf's `CheckRevocation` runs only after an issuer path is built (240 to 264).
+    - `NSSCertDBTrustDomain.cpp` `GetCertTrust` (476 to 513): OneCRL for TLS, `ERROR_REVOKED_CERTIFICATE`.
+    - `services/settings/dumps/security-state/onecrl.json`: record `5ed2b441-a5bf-4f8e-89af-d01fa292a9b8` for bug
+      2083382, G3B's subject and `pubKeyHash` `6+1kdcLC2A/LGZ8/6N1uazzmC3frFdTkLD3sDG9bUQU=`.
+  - **Chromium** (`87c0b533`) and **BoringSSL** (`3ee9d4fa`):
+    - `net/cert/cert_verify_proc_blocklist.inc` 426 to 429: G3B's SPKI hash;
+    - `net/cert/cert_verify_proc_builtin.cc` 685 to 697: `CheckChainRevocationUsingCRLSet` on every path;
+      `net/cert/internal/revocation_checker.cc` 340 to 381: every certificate's SPKI, root to leaf;
+    - BoringSSL `pki/parse_values.cc` `ValidateGeneralizedTime` (82 to 135), `ParseUTCTime` and
+      `ParseGeneralizedTime` (327 to 370): no year floor; `pki/parse_certificate.cc` `ParseValidity` (307 to 350);
+      `pki/parsed_certificate.cc` 185 to 213: subjectAltName and nameConstraints parsed for any certificate.
+  - **rustls-webpki** 0.103.17:
+    - `src/verify_cert.rs`: `build_chain_inner` checks `distrusted_spkis` on the path head (66 to 71) and on each anchor
+      (84 to 89), then `check_issuer_independent_properties` (75), which reads validity first (391 to 392);
+      `DISTRUSTED_SPKIS` (929 to 939, with `EMDVTLSCAG3B.spki.der`);
+    - `src/time.rs` 141 to 145: a year before 1970 is `BadDerTime`.
+
+    0.104.0-alpha.7 has the same time floor (`src/time.rs` 141 to 152) and only TODOs for distrust
+    (`src/verify_cert.rs` 80, 365 to 368).
+  - **Platforms:**
+    - Conscrypt master `dbd45d1b`: `common/src/main/java/org/conscrypt/TrustManagerImpl.java` checks the whole chain
+      against the public-key blocklist (729 to 731, 777 to 779); `constants/src/gen/java/cert_verify_proc_blocklist.inc`
+      427 has G3B's SPKI hash, first in Copybara `c549700e` (2026-11-03).
+    - OpenJDK master `ab0b7977`: `src/java.base/share/data/blockedcertsconverter/blocked.certs.pem` 751 to 754 and 947
+      to 950 list both G3B certificates, from `22bc7357` (2026-10-21).
+
+    Which Conscrypt module or JDK update releases carry these was not checked.

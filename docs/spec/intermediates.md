@@ -105,7 +105,9 @@ missing certificate outside the set, or any before the first install, still yiel
 
 **The eMudhra suite** (`EmudhraSuiteTest`; test-plan.md "M2: intermediate preloading"). The October 2026 eMudhra
 compromise is replayed from recorded public data under `DEFAULT` and `STRICT`, through every M2 layer that applies: the
-six leaves of "EM DV TLS CA - G3B" in the CT seed corpus; the OneCRL records Mozilla published for the compromise,
+eight leaves of "EM DV TLS CA - G3B" in the CT seed corpus that are not strict DER or fail the keyability profile,
+presented with G3B's two CCADB certificates under their roots (six are `NOT_DER`; the two that fail K8 are walked and
+rejected by the denylist, §5.1 decision step 3, B139); the OneCRL records Mozilla published for the compromise,
 from the recorded OneCRL changeset that lists them; and the intermediates collection as recorded on 2026-10-23, which
 holds none of the listed intermediates. Where no real chain exists, a stand-in CA named like each listed intermediate
 signs fixture leaves under a fixture root with a fixture key; no key is recovered or used from the incident.

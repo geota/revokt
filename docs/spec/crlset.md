@@ -6,9 +6,10 @@
 Normative: §7.5's Chrome CRLSet source, the `CRLSET` rule's evidence and the `CRLSET` dataset, which §7.5 points to,
 so a citation of §7.5 "CRLSet" means this file. Section numbers here are the core's, and "below" means this file.
 OneCRL and the bundled denylist, the other half of §7.5, are [onecrl.md](onecrl.md)'s (#507), and so is the L1/L2
-path layer, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer): which certificates of which paths are checked, the
-per-path hit, the aggregation, the exhaustive re-walk, `Finding.PathHit` and precedence. This file says what a CRLSet
-hit on one certificate is. Chromium is cited at the commit Appendix A's "#508 sources" pins.
+path layer, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer): which certificates of which paths are checked (the
+paths of a leaf outside the keyability profile too, B139), the per-path hit, the aggregation, the exhaustive re-walk,
+`Finding.PathHit` and precedence. This file says what a CRLSet hit on one certificate is. Chromium is cited at the
+commit Appendix A's "#508 sources" pins.
 
 **Opt-in.** No preset and no default configuration fetches a CRLSet: a consumer opts in with
 `sources { crlSet(ChromeCrlSet.FULL) }` or `crlSet(ChromeCrlSet.ANDROID_LOW_MEMORY)` (`ChromeCrlSetBuilderTest`).
