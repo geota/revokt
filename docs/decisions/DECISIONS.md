@@ -1590,3 +1590,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   canonical JSON itself, not base64), freed by `revokt_oracle_free`; the CLI and the exports share each reply's code.
   upki: its `ffi.rs` (the `capi` feature) returns result codes and maps a caught panic to its own code,
   `UPKI_ERR_PANICKED`, as these exports do with theirs; Firefox: not applicable (no JVM, no oracle).
+- 2026-12-05 (lead, #472, for the maintainer to confirm): **the emulator images' large-corpus recordings are revokt-corpus
+  files the device writes and the job uploads (B116).** Each image's recording of the large corpus is
+  `replay/android/<key>/<0-f>.tsv.gz` in revokt-corpus, sharded by the first hex digit of each input's SHA-256 like the
+  goldens, each shard a whole recording in #386's format (its `@` fields, its digit's observations in corpus order, no
+  store lines, its `E` line), so a shard cut anywhere fails to decode and the JVM reads it with the committed
+  recordings' decoder. The device writes the shards to the test APK's files directory, where connectedCheck leaves
+  them (`android.injected.androidTest.leaveApksInstalledAfterRun`), and the job reads them with `run-as` and uploads
+  the `android-large-<key>` artifact; #386's logcat path does not carry them (about 16 MB gzipped per image, some 7 000
+  paced lines against the 16 MB log buffer). The inputs reach the device as revokt-engine's `deviceLargeBundle`, pushed
+  to `/data/local/tmp` and read through the shell, with each shard's line count and SHA-256 checked. As for the
+  committed corpus there is no recording mode and no skip: a missing bundle or recording fails on the device, and
+  under `-Prevokt.corpus` a matrix image without its large-corpus recording, or with one from another device than its
+  committed recording names, fails `check`; the first run/android run records them, as #386's did. upki: not
+  applicable (no platform parser to replay against; webpki runs x509-limbo natively); Firefox: its Android test harness
+  (mozdevice) likewise pushes test data to a test root on the device over adb and pulls the results back.

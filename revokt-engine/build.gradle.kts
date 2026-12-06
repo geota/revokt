@@ -386,6 +386,37 @@ configurations.consumable("deviceReplayBundle") {
     outgoing.artifact(deviceReplayDir) { builtBy(deviceReplayBundle) }
 }
 
+// The large corpus's device bundle (#472, test-plan.md CertificateFactoryReplayTest): DeviceLargeBundleWriterTest writes
+// the large corpus's inputs in 16 shards and the images' large-corpus recordings from the pinned corpus into
+// build/deviceReplay/large, which the nightly android job pushes to the emulator. It needs -Prevokt.corpus, and it is
+// run on demand by that job, never by `check` or the APK build: the bundle is too large for the test APK.
+tasks.register<Test>("deviceLargeBundle") {
+    description = "Writes the large corpus's device bundle for the instrumented tier's replay (#472; -Prevokt.corpus)."
+    group = "build"
+    val compilation = kotlin.jvm().compilations.getByName("test")
+    testClassesDirs = compilation.output.classesDirs
+    classpath = compilation.output.allOutputs + files(configurations.named("jvmTestRuntimeClasspath"))
+    useJUnitPlatform()
+    filter { includeTestsMatching("dev.revokt.engine.parse.oracle.DeviceLargeBundleWriterTest") }
+    val out = layout.buildDirectory.dir("deviceReplay/large")
+    outputs.dir(out)
+    val corpusSet = corpus != null
+    doFirst {
+        if (!corpusSet) {
+            throw GradleException(
+                "deviceLargeBundle needs -Prevokt.corpus=<revokt-corpus checkout>",
+            )
+        }
+    }
+    jvmArgumentProviders.add(DeviceLargeOutput(out.get().asFile))
+}
+
+class DeviceLargeOutput(
+    @get:Internal val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.writeDeviceLargeBundle=${dir.absolutePath}")
+}
+
 // The per-handshake benchmarks (#146; spec §2 goal 5, test-plan.md "benchmarks"; docs/dev/benchmarks.md): JMH through
 // kotlinx-benchmark, over a compilation of their own (src/jvmBenchmark) that sees main's internals and is never
 // published: no publication holds it, and verifyDependencyScopes fails a published variant that declares JMH or

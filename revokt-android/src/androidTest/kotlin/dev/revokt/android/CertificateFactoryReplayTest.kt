@@ -3,11 +3,9 @@
 
 package dev.revokt.android
 
-import android.content.Context
 import android.os.Build
 import android.system.Os
 import android.util.Log
-import androidx.test.platform.app.InstrumentationRegistry
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.StrictDer
@@ -25,7 +23,6 @@ import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.security.KeyStore
-import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.zip.GZIPOutputStream
@@ -52,8 +49,8 @@ import java.util.zip.GZIPOutputStream
  *   is never skipped (spec §3).
  *
  * The corpus comes in the test APK's `replay/` assets, built by revokt-engine's `deviceReplayBundle`: the committed
- * corpus (1 842 inputs, about 2.6 MB that the APK deflates to about 175 KB; the large corpus is not on this tier), the
- * matrix's images and their recordings.
+ * corpus (1 842 inputs, about 2.6 MB that the APK deflates to about 175 KB), the matrix's images and their recordings.
+ * The large corpus, too large for the APK, is [LargeCorpusReplayTest]'s.
  */
 class CertificateFactoryReplayTest {
     @get:Rule
@@ -71,13 +68,13 @@ class CertificateFactoryReplayTest {
         )
         // No skip and no recording mode: the device must be an image of the matrix, and the committed recording of its
         // key is compared whole. A device the matrix does not name fails here rather than passing unchecked.
-        val image = image()
+        val image = ReplayDevice.image()
         assertTrue(
             "API ${Build.VERSION.SDK_INT} ${Build.TYPE} is not an image of the matrix (replay/images.tsv)",
             image != null,
         )
         val (key, version) = checkNotNull(image)
-        val committed = assets("replay/recordings/$key.tsv")?.let { PlatformRecording.decode(String(it)) }
+        val committed = ReplayDevice.assets("replay/recordings/$key.tsv")?.let { PlatformRecording.decode(String(it)) }
         val differences = differences(committed, computed, version)
         if (differences.isNotEmpty()) logRecording(key, computed)
         assertTrue(
@@ -127,7 +124,7 @@ class CertificateFactoryReplayTest {
         Log.i(DEVICE_TAG, "API ${Build.VERSION.SDK_INT}: the default file system's attribute views $views")
         assertTrue("no unix view in $views", "unix" in views)
         // JvmStorage's ownership check (DirectoryStorage.defaultOwner) reads unix:uid, not the no-view fallback's null.
-        val dir = File(context().filesDir, "revokt-unix-view").toPath()
+        val dir = File(ReplayDevice.context().filesDir, "revokt-unix-view").toPath()
         Files.createDirectories(dir)
         val probe = Files.createTempFile(dir, "probe", null)
         try {
@@ -160,44 +157,12 @@ class CertificateFactoryReplayTest {
         /** The pause after each recording line, so logd keeps up (only on the failure path). */
         const val LOG_PACE_MILLIS = 50L
 
-        /** The provider the platform's `CertificateFactory.getInstance("X.509")` must be: the platform Conscrypt. */
-        const val CONSCRYPT = "AndroidOpenSSL"
-
         val view: DeviceView by lazy { compute() }
 
-        fun context(): Context = InstrumentationRegistry.getInstrumentation().context
-
-        /** An asset of the test APK, or null. */
-        fun assets(path: String): ByteArray? =
-            try {
-                context().assets.open(path).use { it.readBytes() }
-            } catch (_: java.io.IOException) {
-                null
-            }
-
-        /** This device's image of the matrix (`replay/images.tsv`): its key and version, by API level and build type. */
-        fun image(): Pair<String, String>? {
-            val key =
-                if (Build.TYPE ==
-                    "userdebug"
-                ) {
-                    "${Build.VERSION.SDK_INT}-userdebug"
-                } else {
-                    "${Build.VERSION.SDK_INT}"
-                }
-            return String(checkNotNull(assets("replay/images.tsv")) { "no replay/images.tsv in the test APK" })
-                .lines()
-                .filter { it.isNotBlank() }
-                .map { it.substringBefore('\t') to it.substringAfter('\t') }
-                .firstOrNull { it.first == key }
-        }
-
         fun compute(): DeviceView {
-            val factory = CertificateFactory.getInstance("X.509")
-            check(
-                factory.provider.name == CONSCRYPT,
-            ) { "the platform X.509 factory is ${factory.provider}, not Conscrypt" }
-            val corpus = checkNotNull(assets("replay/corpus.tsv")) { "no replay/corpus.tsv in the test APK" }
+            val factory = ReplayDevice.factory()
+            val corpus =
+                checkNotNull(ReplayDevice.assets("replay/corpus.tsv")) { "no replay/corpus.tsv in the test APK" }
             val observations =
                 corpus.inputStream().bufferedReader().useLines { lines ->
                     lines
@@ -219,9 +184,9 @@ class CertificateFactoryReplayTest {
                 }
             val recording =
                 PlatformRecording(
-                    version = image()?.second ?: "not an image of the matrix",
+                    version = ReplayDevice.image()?.second ?: "not an image of the matrix",
                     fingerprint = Build.FINGERPRINT,
-                    apex = apex(),
+                    apex = ReplayDevice.apex(),
                     provider = factory.provider.name,
                     observations = observations,
                     issuerStore = store.map { JavaFields.sha(it.second.encoded) }.distinct().sorted(),
@@ -238,21 +203,6 @@ class CertificateFactoryReplayTest {
                     )}",
             )
             return DeviceView(recording, store)
-        }
-
-        /** The Conscrypt APEX and its version code, or why there is none (API 28 predates the APEX). */
-        fun apex(): String {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                return "none: API ${Build.VERSION.SDK_INT} predates the Conscrypt APEX, so Conscrypt is the system " +
-                    "image's"
-            }
-            // The nightly's own query (its "log the image and its Conscrypt APEX" step), as the shell user.
-            val apexes =
-                shell("pm list packages --apex-only --show-versioncode")
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.contains("conscrypt", ignoreCase = true) }
-            return apexes.joinToString(", ").ifEmpty { "none found" }
         }
 
         /** Where [committed] (null: none for this image) is not [computed], at [version]; empty when it is. */

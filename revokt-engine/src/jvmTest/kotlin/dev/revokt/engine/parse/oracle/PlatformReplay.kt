@@ -8,6 +8,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.DerNode
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.producer.ExternalCorpus
 import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.derViolation
 import okio.ByteString.Companion.toByteString
@@ -23,15 +24,16 @@ internal class PlatformReplay(
     val oracle: PlatformOracle,
 ) {
     /**
-     * The inputs this replay runs: the whole replay corpus for a live oracle, the committed corpus a recording covers for
-     * an emulator image's (#386; the large corpus is not on the instrumented tier).
+     * The inputs this replay runs: the whole replay corpus for a live oracle, the inputs an emulator image's recordings
+     * cover for its oracle (#386: the committed corpus; #472: and the large corpus where the image has its recording).
      */
     val inputs: List<ProducerCorpus.Input> get() = (oracle as? RecordedOracle)?.inputs ?: ProducerCorpus.inputs
 
-    private val inputNames: Set<String> by lazy { inputs.mapTo(HashSet()) { it.name } }
-
     /** Whether this replay runs the input named [name], so that a record carries its entry. */
-    fun covers(name: String): Boolean = oracle !is RecordedOracle || name in inputNames
+    fun covers(name: String): Boolean {
+        val recorded = oracle as? RecordedOracle ?: return true
+        return if (ExternalCorpus.owns(name)) recorded.large != null else name in AndroidImages.inputNames
+    }
 
     /** The replay's identity among the platform oracles of a run: the oracle's number and version. */
     val key: String get() = "${oracle.id} ${oracle.version}"
@@ -154,8 +156,10 @@ internal class PlatformReplay(
     /** The platform-accepted inputs of the replay corpus, in corpus order. */
     val accepted: List<Accepted> by lazy {
         val recorded = oracle as? RecordedOracle
+        // Held only while the accepted inputs are built (#472: a large-corpus recording is about 100 MB decoded).
+        val observations = recorded?.observations()
         inputs.mapNotNull { input ->
-            if (recorded != null) return@mapNotNull recorded(recorded, input)
+            if (recorded != null) return@mapNotNull recorded(recorded, input, checkNotNull(observations))
             when (val o = oracle.run(input.der)) {
                 is PlatformOracle.Outcome.Accept -> {
                     accepted(input, o.certificate)
@@ -184,8 +188,9 @@ internal class PlatformReplay(
     private fun recorded(
         recorded: RecordedOracle,
         input: ProducerCorpus.Input,
+        observations: Map<String, PlatformObservation>,
     ): Accepted? {
-        val observation = recorded.observation(input)
+        val observation = recorded.observation(input, observations)
         if (observation.outcome == PlatformObservation.Outcome.REJECT) return null
         // Stricter than §9.2, as for a live oracle: the committed corpus must not crash an oracle.
         if (observation.outcome == PlatformObservation.Outcome.CRASH) {

@@ -287,7 +287,7 @@ jobs:
   # The Android emulator matrix (CONTRIBUTING §6, spec §11 0.3, DECISIONS D13): one job per system image of
   # gradle/oracle-matrix.properties. Each job downloads the pinned emulator and its image from Google and verifies the
   # pinned SHA-256 before use (.github/scripts/android_images.sh). Nothing is put in the Actions cache: the repository's
-  # 10 GB is the Gradle caches' and the corpus's (D13, 2026-12-03), and the Gradle cache is read-only here.
+  # 10 GB is the Gradle caches' and the corpus's (D13, 2026-12-03), and the Gradle and corpus caches are read-only here.
   android-images:
     name: android images (from the matrix)
     if: github.event_name != 'pull_request' || github.event.label.name == 'run/android'
@@ -333,6 +333,8 @@ jobs:
     name: android (${{ matrix.image }})
     needs: android-images
     runs-on: ubuntu-24.04
+    # The jobs took 4-6 min before the large corpus's replay (#472), which took 35 s for its 177 824 inputs on an arm64
+    # emulator on an Apple M-series laptop; with the corpus restore, the bundle and its push the room is kept wide.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -374,6 +376,29 @@ jobs:
             security.ubuntu.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      # The large corpus (docs/dev/corpus.md) for LargeCorpusReplayTest (#472): the revokt-corpus tag
+      # gradle/corpus-pin.properties pins, as ci.yml's check checks it out. check's cache entry is restored, never saved
+      # here (D13); verifyCorpusManifest checks the tree against the pinned manifest hash before the bundle is written.
+      - name: the revokt-corpus pin
+        id: corpus
+        run: |
+          tag=$(sed -n 's/^tag=//p' gradle/corpus-pin.properties)
+          # A v* tag, the ones the corpus repository's ruleset makes immutable; the manifest hash is the integrity check.
+          case $tag in v[0-9]|v[0-9]*[0-9]) ;; *) echo "::error::bad tag in gradle/corpus-pin.properties"; exit 1 ;; esac
+          case $tag in v*[!0-9.]*|*..*) echo "::error::bad tag in gradle/corpus-pin.properties"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: corpus-cache
+        with:
+          path: build/corpus
+          key: revokt-corpus-${{ steps.corpus.outputs.tag }}-${{ hashFiles('gradle/corpus-pin.properties') }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        with:
+          repository: geota/revokt-corpus
+          ref: refs/tags/${{ steps.corpus.outputs.tag }}
+          path: build/corpus
           persist-credentials: false
       - name: download the emulator and the image from Google and verify the pinned SHA-256s
         run: |
@@ -476,6 +501,10 @@ jobs:
           skip=()
           if [ "$IMAGE" != "$MINIFIED_IMAGE" ]; then skip=(-x :android-minified:assembleReleaseAndroidTest); fi
           ./gradlew -Prevokt.ci assembleAndroidTest "${skip[@]}" --no-daemon
+      # Also while the emulator boots: the large corpus's inputs in 16 shards and the pinned recordings of its images
+      # (revokt-engine/build/deviceReplay/large, about 150 MB), too large for the test APK (#472).
+      - name: the large corpus's device bundle
+        run: ./gradlew verifyCorpusManifest :revokt-engine:deviceLargeBundle -Prevokt.corpus=build/corpus --no-daemon
       - name: wait for the boot
         run: |
           set -euo pipefail
@@ -514,7 +543,18 @@ jobs:
             echo "- image: \`$fingerprint\`, ro.build.type \`$type\`"
             echo "- Conscrypt APEX: \`$apex\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      # LargeCorpusReplayTest (#472) streams the bundle from here through the shell: an app cannot read /data/local/tmp.
+      - name: push the large corpus's device bundle
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" shell rm -rf /data/local/tmp/revokt-large
+          start=$(date +%s)
+          "$adb" push revokt-engine/build/deviceReplay/large /data/local/tmp/revokt-large
+          echo "::notice title=large corpus ($IMAGE)::pushed $(du -sh revokt-engine/build/deviceReplay/large | cut -f1) in $(($(date +%s) - start)) s"
       # On MINIFIED_IMAGE also android-minified's MinifiedConsumerTest, against its R8-minified release build (#389).
+      # The APKs stay installed afterwards, so the next steps can read LargeCorpusReplayTest's recording from the test
+      # APK's files directory (#472).
       - name: connectedCheck (the Android modules' instrumented tests, and on one image the minified-build test)
         run: |
           set -euo pipefail
@@ -522,7 +562,7 @@ jobs:
           "$ANDROID_HOME/platform-tools/adb" logcat -G 16M
           skip=()
           if [ "$IMAGE" != "$MINIFIED_IMAGE" ]; then skip=(-x :android-minified:connectedReleaseAndroidTest); fi
-          ./gradlew -Prevokt.ci connectedCheck "${skip[@]}" --no-daemon
+          ./gradlew -Prevokt.ci connectedCheck "${skip[@]}" -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true --no-daemon
       # AGP 9.5.3 reports an instrumentation run whose process crashed before any test (a `testRunFailed` case, exit
       # code 0) as a passing task (#389). Every module's results must hold tests and no crashed run, and on MINIFIED_IMAGE
       # android-minified's results must be there.
@@ -551,6 +591,39 @@ jobs:
             failed=1
           fi
           exit "$failed"
+      # LargeCorpusReplayTest's recording of this image (#472), whether it matched the pinned corpus or not: 16 gzipped
+      # shards as revokt-corpus replay/android/<key>/ holds them, read through run-as from the test APK (debuggable) and
+      # uploaded as the android-large-<key> artifact, laid out under replay/. None when the test never wrote one; a shard
+      # missing, cut or not ending in its E line fails the step.
+      - name: pull the large corpus's recording
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          out="$RUNNER_TEMP/android-large/android/$IMAGE"
+          mkdir -p "$out"
+          if ! timeout 60 "$adb" shell run-as dev.revokt.android.test ls "files/revokt-large/$IMAGE" > "$RUNNER_TEMP/large-ls.txt" 2>&1; then
+            echo "::notice title=large corpus ($IMAGE)::no recording on the device: $(head -c 300 "$RUNNER_TEMP/large-ls.txt")"
+            exit 0
+          fi
+          failed=0
+          for d in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+            f="$out/$d.tsv.gz"
+            timeout 120 "$adb" exec-out run-as dev.revokt.android.test cat "files/revokt-large/$IMAGE/$d.tsv.gz" > "$f" || true
+            if ! last=$(gzip -dc "$f" | tail -n 1) || [ "${last%%$'\t'*}" != E ]; then
+              echo "::error::the large corpus's recording shard $d of $IMAGE is missing or cut"
+              failed=1
+            fi
+          done
+          echo "::notice title=large corpus ($IMAGE)::recording pulled, $(du -sh "$out" | cut -f1), the android-large-$IMAGE artifact"
+          exit "$failed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: android-large-${{ matrix.image }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/android-large/
       - name: the device suite's records (the 5-arg probe, the PKIX builder, the trust-store change)
         if: success() || failure()
         run: |
