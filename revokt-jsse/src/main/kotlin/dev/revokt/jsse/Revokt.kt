@@ -76,9 +76,9 @@ import kotlin.time.TimeSource
  *
  * [Builder.build] runs the spec §4 R checks and throws [IllegalArgumentException] on the first that fails;
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
- * [start] loads the data and [close] releases it, both idempotent; [trustManager] checks each handshake's chain once
- * the platform accepted it, [evaluator] evaluates in `STARTED`, [sync], [syncAsync] and [syncBlocking] sync on demand,
- * [state] publishes what changed, and [status] counts the verdicts.
+ * [start] (or [startAsync], on a thread of its own) loads the data and [close] releases it, both idempotent;
+ * [trustManager] checks each handshake's chain once the platform accepted it, [evaluator] evaluates in `STARTED`, [sync],
+ * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [status] counts the verdicts.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
@@ -156,6 +156,9 @@ public class Revokt private constructor(
 
     /** The reset path (spec §4 `resetState`). */
     private val resets = StateReset(this)
+
+    /** The `startAsync()` attempts and their start threads (spec §4 `startAsync`). */
+    private val starts = AsyncStart(this)
 
     /** Where the futures handed to callers complete (spec §4): the configured I/O dispatcher, never the loader. */
     internal val io = IoCompletion(this)
@@ -638,6 +641,48 @@ public class Revokt private constructor(
     }
 
     /**
+     * [start] on revokt's own start thread (spec §4 `startAsync`): it returns at once, so it may be called on the
+     * Android main thread. [start]'s own caller checks run first, on the calling thread: from [start]'s own thread (a
+     * seed source, logger, trust store, verifier or delegate calling back) or from a thread holding the factory lock it
+     * returns a future failed with the `IllegalStateException` [start] would throw, starting no thread. Otherwise a call
+     * in `CREATED` with no attempt in flight starts one daemon thread `revokt-start-<build sequence>`, never the caller's
+     * nor a pool's, which runs [start] and ends; every call while that attempt is in flight, concurrent first calls
+     * included, gets a future of the same attempt. The future completes on the I/O executor (`ioExecutor`) as
+     * [syncAsync]'s does: normally when [start] returns, exceptionally with what [start] throws (`SEED_CHANNEL_MISMATCH`,
+     * a validate() `ERROR`, `IllegalStateException("closed")` when [close] cancelled the sole-seed decode, ...), or with
+     * what starting the thread threw; nothing the thread throws reaches the default uncaught-exception handler, and each
+     * failed attempt is logged once at `WARN` (the caller checks' failures are not), so a call nobody waits on leaves a
+     * trace. In `STARTED` it returns a
+     * completed future and starts no thread, and after [close] a failed one, with `IllegalStateException`.
+     *
+     * A [close] meets the attempt as it meets a blocking [start]: one while [start] waits for the start task lets it
+     * complete normally, on a `CLOSED` instance whose [readyFuture] has failed; and [close] then also waits for the start
+     * thread to end, which by then holds no lock, store or loader and ends without I/O. A `get()` on the future from the
+     * only thread of a single-thread `ioExecutor` deadlocks, as it does for [syncAsync]: the completion is queued behind
+     * it. Cancelling or completing the future touches only it, never the start.
+     */
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStateAsync() (spec §4).
+    public fun startAsync(): CompletableFuture<Void> {
+        // start()'s caller checks, here on the calling thread: on the start thread the new thread would wait for the
+        // caller's own start(), and a get() on the future would never return.
+        if (Thread.currentThread() === startThread) {
+            return failedStart(IllegalStateException("re-entrant start()/close() from the start() thread"))
+        }
+        if (lock.isHeldByCurrentThread) {
+            return failedStart(IllegalStateException("start() from a thread holding the factory lock (spec §4)"))
+        }
+        return starts.request()
+    }
+
+    /**
+     * A [startAsync] future failed by a caller check with [e]. Not logged: the caller is consumer code on the start
+     * thread or under the factory lock, the logger among them, and a log line could call back into it.
+     */
+    @Suppress("ForbiddenVoid")
+    private fun failedStart(e: Throwable): CompletableFuture<Void> =
+        CompletableFuture<Void>().apply { completeExceptionally(e) }
+
+    /**
      * [start]'s steps under [lock], `STARTING` set, up to the flip: the start task's latch and the flip's mark. A
      * `start()` that throws before its loader runs holds nothing: the store's lock released and its identity
      * deregistered.
@@ -852,6 +897,8 @@ public class Revokt private constructor(
                 publish()
             } finally {
                 closed.countDown()
+                // After the latch, so a start thread inside a second close() is released first (spec §4 startAsync).
+                starts.awaitThreads()
             }
         }
         failure?.let { throw it }

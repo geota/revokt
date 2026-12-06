@@ -38,7 +38,8 @@ class MyApp :
             }
         client = OkHttpClient.Builder().revokt(revokt).build() // .revokt(...) last on the builder
         // start() reads the disk, so it never runs here: at each foreground the observer starts the instance on its
-        // own thread, then syncs when one is due. It needs androidx.lifecycle:lifecycle-process.
+        // own thread, then syncs when one is due. It needs androidx.lifecycle:lifecycle-process. To start it before the
+        // first foreground, call revokt.startAsync(), which runs start() on a thread of its own and returns at once.
         RevoktAndroid.observeLifecycle(this)
     }
 

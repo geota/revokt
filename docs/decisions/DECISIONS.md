@@ -1607,6 +1607,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `CertificateDer` (`revocation/mod.rs` 187-188, `rustls-upki/src/lib.rs` 149), which is `Cert::from_der` over those
     bytes (`end_entity.rs` 68-72, `cert.rs` 58-77); a failing candidate issuer is skipped (`verify_cert.rs` 112-113).
     Neither reads a certificate a second way.
+- 2026-12-05 (maintainer, #483): **`Revokt` gains `startAsync(): CompletableFuture<Void>`, `start()` on revokt's own
+  start thread (B114).** It completes when `start()` returns and fails with `start()`'s exception, is idempotent as
+  `start()` is, and meets `close()` as `start()` does; the future completes on `ioExecutor`, as `syncAsync()`'s and
+  `resetStateAsync()`'s do, and is `Void` as `readyFuture()`, `resetStateAsync()` and `refreshAnchors()` are and as the
+  JDK's `runAsync` is. It follows those, Guava's `Service.startAsync()` and the JDK's `...Async` convention. The API
+  stays dual, Java futures and blocking calls beside Kotlin `suspend` functions, and does not move to suspend-only,
+  because of Java callers and the synchronous trust-manager callback; `start()` has no `suspend` form, so `startAsync()`
+  adds none. Implementation note (lead): the thread is a daemon `revokt-start-<build sequence>`, one per attempt, a
+  second call while one is in flight getting a future of it, `STARTED` a completed future and `CLOSED` a failed one;
+  every throw on it goes to the future, never to the default uncaught-exception handler, and `close()` returns only once
+  it has ended. It is not the loader thread, because `start()` creates the loader and joins its start task. upki and
+  Firefox: not applicable (no Java lifecycle API).
 - 2026-12-05 (lead, #100, for the maintainer to confirm): **the JSON differential is its own fuzz target in jvmOracle,
   which `fuzz.yml` fuzzes nightly under `-Prevokt.native` (B115).** `JsonDifferentialFuzzTest.againstCanonicalJson`
   holds every input to `JsonFuzzTest`'s properties, then compares revokt with `canonical_json` 0.7.0 in process through
