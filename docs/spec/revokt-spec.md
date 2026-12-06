@@ -1532,6 +1532,12 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
   17. [M2] **Verified-poll freshness cannot see a replay.** A party that replays an older, validly signed
      `INTERMEDIATES` changeset keeps its `ageMillis` low while holding back newer records, until that changeset's x5u
      signer leaf leaves its validity (§7.4 "Residual").
+  18. [M2] **A sibling collection served as OneCRL installs.** The content signature binds no collection id (§7.1),
+     and OneCRL skips a record that gives no entry, as Firefox does ([onecrl.md](onecrl.md) §2, B126), so a party that
+     can serve Mozilla's signed `cert-revocations` or `intermediates` changeset on the `onecrl` URL installs a OneCRL
+     with no entries, or with the older intermediates records' subject-and-key entries, at that changeset's `<ts>`.
+     Reaching the URL needs the TLS connection to the Remote Settings host, as for every §7.1 fetch. Firefox shares
+     this residual.
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
   `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its

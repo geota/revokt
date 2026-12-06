@@ -1689,7 +1689,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   waiver over adding the licence to `allow-licenses`; the lead applied it with the maintainer's authorization after the
   session's classifier refused the builder's edit. Neither reference has an equivalent: upki and Firefox do not use
   GitHub's dependency review.
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **`INTERMEDIATES` is the third dataset of the Remote
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **`INTERMEDIATES` is the third dataset of the Remote
   Settings sync, always synced, under the one sync model §7.1 now states for every dataset (B118).** One sync reads
   `monitor/changes` once and syncs `CRLITE`, `ONECRL` and `INTERMEDIATES` in that order, each with its own
   `updater.json`, watermark and cursor, so one dataset never stops or rolls back another; the source keeps one backoff
@@ -1713,7 +1713,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     byte of each certificate's SHA-256 and a manifest; `.github/workflows/mirror.yml:38`), but no client code reads it
     (`upki`, `rustls-upki` and `upki-cli` name only presented intermediates), and `README.md:10` lists intermediate
     preloading as a later goal. webpki has no counterpart (below, B123). Chrome: not checked.
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **every preload attachment is verified, from the bundle as
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **every preload attachment is verified, from the bundle as
   from a fetch; transport failures fail the sync, content defects drop the record (B119).** While no generation is
   loaded the sync fetches `bundles/security-state--intermediates.zip` once and takes each record's bytes from the entry
   named by its `id`, counting them only when they match the signed size and SHA-256; a missing or mismatched entry, or
@@ -1733,7 +1733,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     runs (line 516) and its subject is read from the parsed certificate (line 524), never from the record; `derHash`
     is read only to remove deleted records (lines 469-476, 543). revokt's all-or-nothing install is S9's.
   - upki: no client counterpart; its mirror checks each PEM's SHA-256 against CCADB's (`intermediates.rs:64-71`).
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **no intermediates seed (B120).** The seed archive and the
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **no intermediates seed (B120).** The seed archive and the
   data artifact stay `CRLITE` only, so until its first install the dataset has no generation: the `NOT_ENROLLED` split
   does not happen and the §5.2 residual stays as it was. A seed would add about 4 MB (the bundle was 3,986,298 bytes on
   2026-10-23) to every app for an effect that lasts until the first sync.
@@ -1742,7 +1742,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     fetch either; Firefox for Android packages neither ("Not packaged on android/ios currently - not crucial data for
     first load", the same file).
   - upki: not applicable (no preload).
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **`LAST_VERIFIED_POLL` is the time of the last verified
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **`LAST_VERIFIED_POLL` is the time of the last verified
   content signature; the dataset sends no `If-None-Match` (B121).** `DataState.sourceTimestampMillis` is the local time
   of the last install or `UNCHANGED` whose changeset verified (`updater.json`'s dataset-level
   `datasetVerifiedPollAtMillis`); a 304 is unsigned and never refreshes it, so every intermediates poll fetches the
@@ -1754,7 +1754,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     client's `lastCheckTimePref` (`remote-settings.sys.mjs:543-548`). Its changeset request carries `_expected` and
     `_since` only (`RemoteSettingsClient.sys.mjs:1361-1362`).
   - upki: not applicable.
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **the `NOT_ENROLLED` split keys on the preload's SPKI
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **the `NOT_ENROLLED` split keys on the preload's SPKI
   hashes, and `ISSUER_UNKNOWN_TO_MOZILLA` moves to `Layer.CRLITE` (B122).** With a preload set, an engine `NOT_ENROLLED`
   for key K fires `NOT_ENROLLED` when K is the `SHA-256(rawSpki)` of a kept preload certificate and
   `ISSUER_UNKNOWN_TO_MOZILLA` otherwise, never both; with none, `NOT_ENROLLED`. The collection holds no roots, so a leaf
@@ -1768,7 +1768,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     why the preload keys stand in for "known to Mozilla".
   - upki: `NotEnrolled` and `NotCovered` both fall to `NotCoveredByRevocationData` (`upki/src/revocation/index.rs:339,
     344-347`), so on the upki engine neither rule fires (§3.2 class collapse).
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **a `PRELOAD` terminal is a last resort after the fallback;
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **a `PRELOAD` terminal is a last resort after the fallback;
   `ANCHOR` paths and budget exhaustion both drop it (B123).** Preload certificates are candidates after the anchors and
   the presented certificates at every depth, related by raw name, canonical name or SKI as every store certificate is
   (W4), and charged to `MAX_EXPLORED`. A verified preload candidate is continued from; when no anchor is found through
@@ -1784,7 +1784,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     because revokt evaluates a chain the platform has already accepted, where the issuer key is what CRLite needs.
   - webpki (0.104.0-alpha.7, upki's pin): candidates are the trust anchors, then the presented intermediates
     (`verify_cert.rs:73-112`); there is no third source. upki: none.
-- 2026-12-06 (lead, #506, for the maintainer to confirm): **the "eMudhra suite" is defined here, as nothing in the
+- 2026-12-06 (lead, #506, confirmed by the maintainer 2026-12-06): **the "eMudhra suite" is defined here, as nothing in the
   repository or its history defined it (B124).** The phrase is in the spec since the bootstrap (#2, revision 32) with
   no definition; references.md's "eMudhra: fixture URLs live; CVE-2026-111943" is the only other trace. Proposed: a
   regression suite (`EmudhraSuiteTest`) replaying the October 2026 compromise from recorded public data under
@@ -1800,7 +1800,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   OneCRL should still run on such a leaf is followed up in #513, and the suite records the outcome either way.
   - Firefox and upki: no such suite; Firefox's OneCRL tests (`security/manager/ssl/tests/unit/test_blocklist_onecrl.js`)
     are the nearest, not read.
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **OneCRL is applied as Firefox applies it (B125).** Every
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **OneCRL is applied as Firefox applies it (B125).** Every
   record is enforced, `enabled` and `details` unread; both forms, issuer and serial or subject and SPKI hash, match by
   exact bytes (the raw issuer Name, the serial's content bytes as encoded, the raw subject Name, SHA-256 of the SPKI
   TLV); every certificate on every path is tested, the leaf, every intermediate and the anchor (onecrl.md §2, §4).
@@ -1811,18 +1811,20 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   TLS server verification only, which is the only verification revokt does. upki v1.0.1 and webpki: no OneCRL (upki
   checks CRLite for the leaf only). Chrome: no OneCRL; its CRLSet tests every certificate, the root included
   (`revocation_checker.cc:340-381` at `87c0b533`).
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **the OneCRL schema refuses the changeset where Firefox
-  skips a record, and `MAX_CHANGESET_RECORDS` does not bound OneCRL (B126).** A record with neither form, half a form,
-  base64 that does not decode or a `pubKeyHash` that is not 32 bytes makes the changeset `SCHEMA_REJECTED`; a record
-  with both forms enforces both. Firefox falls through to nothing for a record with neither form
-  (`RemoteSecuritySettings.sys.mjs:207-229`), skips a part that does not decode (`cert_storage/src/lib.rs:388-395`)
-  and takes only issuer and serial when both forms are present. revokt refuses because the content signature binds no
-  collection id (§7.1): a sibling collection's changeset served as `onecrl` would otherwise install as an empty OneCRL
-  at a newer `<ts>` and wipe it, where refusing keeps the live generation. Enforcing both forms is a superset of
-  Firefox's. OneCRL has 1,918 records today, over the 1,024 of `MAX_CHANGESET_RECORDS`, which bounds attachment
+- 2026-12-06 (maintainer, #507, amending the lead's proposal): **OneCRL reads its records as Firefox does: a record
+  that gives no entry is skipped, and `MAX_CHANGESET_RECORDS` does not bound OneCRL (B126).** Each record gives at most
+  one entry, by the first form whose two members are non-empty strings, issuer and serial before subject and key; a
+  record with neither form, or whose chosen form does not decode (with no fall back to the other), is skipped, as is a
+  `pubKeyHash` that is not 32 bytes, which can never match; the count skipped is logged once per generation at `WARN`.
+  A record that is not an object with a string `id` still fails the changeset, since §7.1's merge needs the `id`.
+  Firefox: `RemoteSecuritySettings.sys.mjs:207-229` takes issuer and serial, else subject and key, else nothing, and
+  `cert_storage/src/lib.rs:388-395` skips an entry whose base64 does not decode. The lead had proposed refusing the
+  changeset, since the content signature binds no collection id (§7.1) and a sibling collection served as `onecrl`
+  then installs as an empty OneCRL; the maintainer chose Firefox's behaviour, and that case is §10 residual 18, which
+  Firefox shares. OneCRL has 1,918 records today, over the 1,024 of `MAX_CHANGESET_RECORDS`, which bounds attachment
   fetches; a OneCRL record has none, so its changeset (1.1 MB) is bounded by `MAX_JSON_BYTES` (4 MiB). upki, webpki,
   Chrome: not applicable.
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **OneCRL rides in the seed as `seedFormat` 2, syncs beside
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **OneCRL rides in the seed as `seedFormat` 2, syncs beside
   CRLite in every sync, and has no staleness (B127).** The seed archive gains `onecrl/records.json`, `onecrl/signature`
   and `onecrl/x5u.pem`, verified as a seed and loaded per dataset, a failure of one part leaving the other; a
   `remoteSettings` source syncs `onecrl` with no opt-out, each dataset installing on its own, the sync's outcome the
@@ -1832,7 +1834,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   OneCRL pref in `all.js` or `StaticPrefList.yaml`), and enforces OneCRL whatever its age. upki: no OneCRL. Chrome: not
   applicable (no OneCRL). Without a seed a fresh install would accept a listed intermediate until its first sync, and
   a seed-only configuration would never have OneCRL.
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **the bundled denylist is the union of Chromium's and
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **the bundled denylist is the union of Chromium's and
   webpki's compiled-in SPKI denylists, reproducible from inputs pinned by commit and checksum, and loaded from the
   classpath with no configuration (B128).** It holds SHA-256 hashes of SPKI TLVs: Chromium's `kSPKIBlockList` (109 at
   `87c0b533`, `net/cert/cert_verify_proc_blocklist.inc`, merged into every CRLSet, the built-in one included,
@@ -1847,7 +1849,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   at run time; the file can only add hits (availability-only). `start()` reads `/revokt/denylist.json` synchronously
   before the flip; an unreadable file is `SEED_UNREADABLE` with `dataset = DENYLIST` and `start()` continues, since
   no preset requires the dataset.
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **L1 is the denylist, L2 OneCRL and the CRLSet, and a path is
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **L1 is the denylist, L2 OneCRL and the CRLSet, and a path is
   clean only with no hit of any path-level rule (B129).** The rules fire when no aggregated path is clean, and those
   fired are the ones with a hit on `Verdict.path`, the first hit path; cleanliness ignores the policy, whose outcomes
   and exemptions apply to the rules fired. The earlier per-rule wording ("fires only when every found path carries a
@@ -1858,7 +1860,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   is reported), as Firefox, Chrome and webpki would reject it with no exemption at all. Firefox rejects a chain whose
   every path holds a listed certificate (`pkixbuild.cpp:95-123, 205-210`); Chrome discards each failing path
   (BoringSSL `pki/path_builder.cc:1016-1033`); webpki's `CertDistrusted` is non-fatal and moves on (`src/error.rs:363-381`).
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **the re-walk stops at the first clean `ANCHOR` path and
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **the re-walk stops at the first clean `ANCHOR` path and
   skips a leaf hit (B130).** It runs when no found path is clean and the hit is not on the leaf; it walks as step 5
   under fresh budgets with the shared memo, yields every sound path in candidate order, and stops at the first clean
   `ANCHOR`-terminal path, at exhaustion, or at a spent budget, which never demotes the first `Found`. A fallback path
@@ -1867,7 +1869,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   clean path is what each reference does: mozilla::pkix returns its first valid chain, BoringSSL's builder returns once
   `valid_path_limit` valid paths are found (`pki/path_builder.cc:1023-1029`; the limit Chrome sets was not checked),
   webpki returns its first anchor that verifies (`src/verify_cert.rs:80-100`); none enumerates past it. upki: not applicable (webpki builds its paths).
-- 2026-12-06 (lead, #507, for the maintainer to confirm): **the M2 rules ship `REJECT` at 0.4, and the one-minor rule
+- 2026-12-06 (lead, #507, confirmed by the maintainer 2026-12-06): **the M2 rules ship `REJECT` at 0.4, and the one-minor rule
   binds from 1.0 (B131).** §8's row said the M2 rows were "not subject to the one-minor rule" while §11 said "new
   `REJECT` rows ship `ALLOW` for one minor", and the golden fixture's diff accepted a new rule only with `ALLOW`. Now:
   `DENYLIST`, `ONECRL` and `CRLSET` enter at 0.4 with `REJECT` in both presets and `flippedIn` null; before 1.0 the diff
@@ -1875,7 +1877,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `RULE_FLIPPED_THIS_MINOR` never fires for them. 0.x carries no compatibility promise (§11), and Firefox and Chrome
   enforce OneCRL and the CRLSet with no observe period; upki has no such rules.
 
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **revokt fetches the CRLSet through the GET form of Google's
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **revokt fetches the CRLSet through the GET form of Google's
   update protocol, `update2/crx?response=redirect`, not the component updater's `update2/json` endpoint (B132).** The update
   check names the component (`hfnkpimlhhgieaddgfemjhofmfblmnib`), the live manifest version and the cohort; a `204` is
   "no update" and a `302`'s single `Location`, under `allowedDomains` and the x5u URL grammar, is read as data and
@@ -1896,7 +1898,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Firefox (`cac25a6`) and upki v1.0.1: no CRLSet; Firefox's counterpart transport is Remote Settings (§7.1), and
     upki's source files (`upki/src/revocation/{fetch,index,mod}.rs`, `ffi.rs`, `lib.rs`) hold no CRLSet, CRX or
     blocklist code.
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **CRX3 is verified as Chromium's `crx_file::Verify` with
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **CRX3 is verified as Chromium's `crx_file::Verify` with
   `CRX3_WITH_PUBLISHER_PROOF` and the CRLSet key required, with three stricter bounds (B133).** Every proof must
   verify (RSA PKCS #1 v1.5 or ECDSA, both SHA-256, over the CRX3 signed-data prefix), the CRLSet key
   (`75daf8cb…edb84397`) and Google's publisher key (`61f7f2a6…366367cf`) must be among them, the test publisher key is
@@ -1910,7 +1912,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `update_client.h` 316-318 makes `CRX3_WITH_PUBLISHER_PROOF` the default; `crl_set_component_installer.cc` 35-41
     and 142-144 give the key hash. Verified 2026-12-06 on both cohorts' CRX files: three proofs, all verifying.
   - Firefox and upki: no CRX; Firefox's counterpart is the content signature under a pinned root (§7.1).
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **the `crl-set` file is parsed as Chromium's
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **the `crl-set` file is parsed as Chromium's
   `CRLSet::Parse`, stricter where Chromium reads a malformed value as absent (B134).** Stricter: no trailing comma in
   the header JSON (Chromium passes `JSON_ALLOW_TRAILING_COMMAS`) and no duplicate key (§7.1's JSON rules); a
   required `NotAfter` that is an integer (Chromium: optional, and truncates a fraction); a `Sequence` from 0 to
@@ -1926,7 +1928,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   272-274, the records 289-326, the lists 328-348), 396-434 (`CheckSerial`); Firefox: OneCRL records are
   issuer/serial and subject/key-hash pairs compared as stored (`cert_storage/src/lib.rs` 405-441), with no CRLSet
   format; upki: none.
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **an expired CRLSet keeps firing `CRLSET`; its freshness is
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **an expired CRLSet keeps firing `CRLSET`; its freshness is
   `Freshness.NOT_AFTER`, and no preset requires the dataset (B135).** It corrects the §8 `STALE` row's Chrome cell,
   "drops an expired CRLSet": Chromium keeps the newest parsed CRLSet whatever its `NotAfter`
   (`cert_verifier_service_factory.cc` 404-414 replaces it only by a higher `Sequence`) and still reports its `REVOKED`
@@ -1945,7 +1947,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   OneCRL with no freshness gate (`cert_storage/src/lib.rs` 405-441), while its CRLite gives no answer after 10 days
   without an update (`is_crlite_fresh`, 464-483, read at 557-559); upki has no blocklist (its `missing_data` and
   stale-data rules, §8, are CRLite's).
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **known-interception SPKIs fire nothing, and Chromium's
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **known-interception SPKIs fire nothing, and Chromium's
   compiled-in lists are not part of `CRLSET` (B136).** `KnownInterceptionSPKIs` are parsed and checked; in Chrome they
   only set `CERT_STATUS_KNOWN_INTERCEPTION_DETECTED`, or `…_BLOCKED` on a chain already revoked, for the interstitial
   (`cert_verify_proc.cc` 498-515); the blocking ones arrive as `BlockedInterceptionSPKIs`, which join the blocked SPKIs
@@ -1953,7 +1955,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`cert_verify_proc_blocklist.inc`, appended by `Parse` at `crl_set.cc` 350-360) ship in Chrome's binary, not in the
   signed component, so `CRLSET` carries only what Google signs; `kSPKIBlockList` is in the bundled denylist
   instead (onecrl.md §3, B128), and `kKnownInterceptionList`, informational in Chrome, is in neither. Firefox's counterpart to a compiled-in block is its built-in OneCRL dump, and upki has none.
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **the cohort is a required choice, `FULL` or
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **the cohort is a required choice, `FULL` or
   `ANDROID_LOW_MEMORY`, in the channel's place, with a new 32 MiB `MAX_CRX_BYTES` (B137).** Probed 2026-12-06: with
   `tag=force_full` the update server answers the "Auto full" cohort (9,632,848 bytes), without it "Auto
   androidlowmem" (38,525 bytes), both `Sequence` 10968 with the same blocked SPKIs and different serials; agl/crlset-tools
@@ -1962,7 +1964,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   rather than flooring one cohort on the other's `Sequence`. `MAX_FILTER_BYTES` (16 MiB) would leave the full CRX
   under two doublings of headroom, so the CRX gets its own cap, raised like the others. Firefox's counterpart is the
   CRLite channel (§7.2); upki has none.
-- 2026-12-06 (lead, #508, for the maintainer to confirm): **the `Sequence` is the CRLSet's watermark, the verified CRX
+- 2026-12-06 (lead, #508, confirmed by the maintainer 2026-12-06): **the `Sequence` is the CRLSet's watermark, the verified CRX
   is its generation file, and four `SyncFailure` codes join (B138).** A verified CRLSet installs above the floor (the
   higher of the watermark and the live `Sequence`), is `UNCHANGED` at the live one and `ROLLBACK_REFUSED` below, as
   Chromium applies only a higher `Sequence` (`cert_verifier_service_factory.cc` 404-414); with no generation loaded it
