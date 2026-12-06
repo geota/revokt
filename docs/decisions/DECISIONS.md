@@ -1561,7 +1561,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (`clubcard-crlite` 0.6.2, `clubcard` 0.3.4, `bincode` 1.3.3) are the versions upki v1.0.1's own `Cargo.lock` pins.
   upki: `ffi.rs` is upki's C API over the same `Store::check`; Firefox: not applicable (no upki).
 - 2026-12-05 (maintainer, #478): **the JDK read fallback is deleted: each platform certificate's `getEncoded()` is
-  parsed once, and a parse failure fails it (B112).** It supersedes the 0.2 note's "Read fallback" (the §9.2 canon on
+  parsed once, and a parse failure fails it (B113).** It supersedes the 0.2 note's "Read fallback" (the §9.2 canon on
   a `STRUCTURE` failure) and narrows #127. With B91 rejecting non-DER as `NOT_DER`, the fallback could still rebuild
   only a DER-clean grammar failure (strict-DER bytes that are not a `Certificate`) or an object from a non-JDK
   provider, from `getTBSCertificate()` and `getSignature()`. Both are now read from their presented encoding like any
