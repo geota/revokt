@@ -9,7 +9,9 @@ package dev.revokt.engine.json
  * recorded goldens ([CanonicalJsonOracleTest]) and the in-process fuzz target (#100, `JsonDifferentialFuzzTest` in
  * jvmOracle) make. Where the oracle accepts, revokt writes the same bytes; where it rejects, revokt rejects. The test
  * plan declares three differences, and [compare] admits no other:
- * - an object with a duplicated key, whose last member serde_json keeps and revokt rejects (spec §7.1);
+ * - an object with a duplicated key, whose last member serde_json keeps and revokt rejects (spec §7.1): admitted only
+ *   when [ReferenceDuplicateScan], which shares no code with revokt's parser, finds two members of one object with the
+ *   same name after unescaping, so a duplicate that revokt only claims is a finding;
  * - a non-integer number `canonical_json` accepts, which revokt refuses to serialise (#227);
  * - a non-integer number both refuse, `canonical_json` with "number out of range" (any other oracle error beside a
  *   non-integer number would hide a parser difference behind it, #254 review).
@@ -43,20 +45,36 @@ internal object CanonicalJsonDifferential {
         message: String,
     ) : AssertionError(message)
 
-    /** [input] through revokt and as [oracle] answered it; throws [Difference] for any undeclared difference. */
+    /**
+     * [input] through revokt and as [oracle] answered it; throws [Difference] for any undeclared difference. [parse] is
+     * revokt's parser, uncapped; a test passes another to stand in for a broken one.
+     */
     fun compare(
         input: ByteArray,
         oracle: OracleAnswer,
+        parse: (ByteArray) -> JsonValue = { Json.parse(it, maxBytes = Long.MAX_VALUE) },
     ): Agreement {
         if (oracle.panicked) differ("canonical_json panicked: ${oracle.error}")
         val tree =
             try {
-                Json.parse(input, maxBytes = Long.MAX_VALUE)
+                parse(input)
             } catch (e: JsonParseException) {
                 return when {
-                    oracle.canonical == null -> Agreement.BOTH_REJECT
-                    e.error == JsonError.DUPLICATE_KEY -> Agreement.DUPLICATE_KEY
-                    else -> differ("canonical_json accepts, revokt rejects with ${e.error}")
+                    oracle.canonical == null -> {
+                        Agreement.BOTH_REJECT
+                    }
+
+                    e.error != JsonError.DUPLICATE_KEY -> {
+                        differ("canonical_json accepts, revokt rejects with ${e.error}")
+                    }
+
+                    !ReferenceDuplicateScan.hasDuplicate(input) -> {
+                        differ("revokt rejects with DUPLICATE_KEY, but no object repeats a member name")
+                    }
+
+                    else -> {
+                        Agreement.DUPLICATE_KEY
+                    }
                 }
             }
         val ours =

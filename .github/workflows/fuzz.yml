@@ -261,12 +261,12 @@ jobs:
           cache-cleanup: never   # as in ci.yml's check (#275)
       # An oracle target (the jvmOracle compilation, DECISIONS B112; #100, B115) calls the revokt-oracle cdylib in process:
       # its Gradle runs pass -Prevokt.native, and jvmOracleTest and the drivers build the cdylib with cargo, on the Rust
-      # toolchain native/rust-toolchain.toml pins (rustup reads it from native/), as the nightly native job does.
+      # toolchain native/rust-toolchain.toml pins (`rustup toolchain install` with no argument reads it from native/).
       - name: rust toolchain (an oracle target)
         if: matrix.target.oracle
         working-directory: native
         run: |
-          rustup show
+          rustup toolchain install
       # Every finding is encrypted to the maintainer's age key (CONTRIBUTING §6), so the run checks the recipient before
       # it fuzzes: a run that could not record a finding does not start. age comes from the Ubuntu archive (signed by its
       # keys; 1.1.x on 24.04).
@@ -800,7 +800,7 @@ jobs:
         if: matrix.target.oracle
         working-directory: native
         run: |
-          rustup show
+          rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fuzz-seed

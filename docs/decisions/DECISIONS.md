@@ -1611,7 +1611,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   which `fuzz.yml` fuzzes nightly under `-Prevokt.native` (B115).** `JsonDifferentialFuzzTest.againstCanonicalJson`
   holds every input to `JsonFuzzTest`'s properties, then compares revokt with `canonical_json` 0.7.0 in process through
   B112's binding by `CanonicalJsonDifferential`, the comparison the recorded goldens now make too, so the two cannot
-  drift. It admits the test plan's three declared differences and no other, and a `canonical_json` panic fails.
+  drift. It admits the test plan's three declared differences and no other, and a `canonical_json` panic fails. The
+  duplicate-key class ("duplicate keys, which revokt rejects") is admitted only when `ReferenceDuplicateScan`, test code
+  that shares nothing with revokt's parser, finds two members of one object with the same name after unescaping, so a
+  duplicate revokt only claims is a finding; `CanonicalJsonDifferentialTest` holds every failing branch on made-up
+  oracle answers.
   `JsonFuzzTest` stays the JDK-only target whose committed inputs the PR tier replays; the build copies them as the new
   target's seeds rather than committing them twice. `fuzzTargets` also scans `src/jvmOracle/kotlin` and marks such a
   target `oracle`. For it `fuzz.yml` installs the pinned Rust toolchain, runs `jvmOracleTest` with `-Prevokt.native`,
