@@ -141,7 +141,8 @@ only its compiled-in lists) until the component has loaded, and never refuses a 
 **Not taken from Chrome.** The known-interception SPKIs (`KnownInterceptionSPKIs`, and `BlockedInterceptionSPKIs`
 beyond its blocking) are parsed and checked but fire no rule and make no finding: in Chrome they only label a
 verification for the interstitial. Chromium's compiled-in `kSPKIBlockList` and `kKnownInterceptionList`, which its
-`Parse` appends to every CRLSet, are not part of `CRLSET`: they ship in Chrome's binary, not in the signed component.
+`Parse` appends to every CRLSet, are not part of `CRLSET`: they ship in Chrome's binary, not in the signed component; `kSPKIBlockList` is in the bundled
+denylist instead ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)), so a key on it is a `DENYLIST` hit.
 The component updater's `update2/json` endpoint, whose responses Chromium describes as always signed
 (`component_updater_url_constants.cc`), is not used: the update check above is the GET form of Google's update protocol, and integrity rests on the CRX proofs and the `Sequence` floor
 (`CrlSetSyncTest` "a swapped Location to an older signed CRX is ROLLBACK_REFUSED").

@@ -330,7 +330,7 @@ val revokt.evaluator: Evaluator; fun Revokt.Builder.pkixFallback(enabled: Boolea
 class SeedSource internal constructor(…) { companion object { fun none(): SeedSource } }   // jvmMain; internal open(): okio.Source? (Okio never appears in a public signature)
 // jvmMain: fun interface SeedOpener { fun open(): java.io.InputStream? }   // one functional type, usable from Java as a lambda; the companion also has @JvmStatic fun of(opener: SeedOpener): SeedSource /* asset packs, a downloaded seed; re-opened on every start task and sync() seed re-check; wrapped into okio internally */, @JvmStatic fun fromResource(path: String): SeedSource and @JvmStatic fun bundled(): SeedSource /* resolve through SeedSource::class.java.classLoader, then the thread context loader, in that order (app servers) */
 // jvmMain: object JvmSeedSource { @JvmStatic fun fromPath(path: java.nio.file.Path): SeedSource }   // mirrors JvmStorage
-class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations */; fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
+class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations; M2: onecrl for ONECRL, onecrl.md §2 */; fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
 @JvmOverloads fun revokt.sslContext(delegate: X509TrustManager? = null, keyManagers: Array<KeyManager>? = null): SSLContext
 fun RevoktTrustManager.status(): TrustManagerStatus; suspend fun RevoktTrustManager.awaitReady(); fun RevoktTrustManager.readyFuture(): CompletableFuture<Void>   // = the owning Revokt's; kept so a binding that holds only the trust manager can wait
 fun RevoktTrustManager.refreshAnchors(): CompletableFuture<Void>   // rebuilds the anchor snapshot on the loader (rate-limited by ANCHOR_REFRESH_MIN_INTERVAL; a failed rebuild keeps the snapshot); for delegates that reload their trust store
@@ -356,7 +356,7 @@ enum class RuleClass { EVIDENCE, UNEVALUABLE, NON_ANSWER, DATA_QUALITY }
  *  Invariant: declaration order is precedence; rules are grouped by class; a new rule is appended at the end of its class group.
  *  ordinal is not stable across minors: persist name. ruleClass, layer and exemptable are frozen within a major (exemptable may change false → true). */
 enum class Rule(val ruleClass: RuleClass, val layer: Layer?, val exemptable: Boolean) {   // RuleClass.* and Layer.* are imported; constants below are unqualified for brevity
-    REVOKED(EVIDENCE, CRLITE, false),                                   /* M2: DENYLIST, ONECRL, CRLSET; M3: CT; M4: DISTRUST */
+    REVOKED(EVIDENCE, CRLITE, false),                                   /* M2: DENYLIST(EVIDENCE, DENYLIST, false), ONECRL(EVIDENCE, ONECRL, true), CRLSET(EVIDENCE, CRLSET, false), in that order (onecrl.md §1); M3: CT; M4: DISTRUST */
     PATH_BUDGET_EXCEEDED(UNEVALUABLE, PATH, false), NO_DATA(UNEVALUABLE, null, true), ENGINE_ERROR(UNEVALUABLE, null, false),
     PARSE_FAILED(UNEVALUABLE, PATH, false), NO_ISSUER(UNEVALUABLE, PATH, true), NOT_DER(UNEVALUABLE, PATH, false),
     NOT_ENROLLED(NON_ANSWER, CRLITE, true), NO_SCTS(NON_ANSWER, CRLITE, true), NOT_COVERED(NON_ANSWER, CRLITE, false),
@@ -370,7 +370,7 @@ enum class Severity { WARNING, ERROR }                   // closed
 enum class DiagnosticCode /* a configuration diagnostic, one per B/R/V/S bullet whose producer is built */ { EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET }   // growable; a bullet's code joins its enum when its producer is built
 enum class WarningCode /* a runtime condition, found by a sync, the seed load or the store, not by reading the configuration */ { CAP_NEAR_LIMIT, SEED_UNREADABLE, SEED_CHANNEL_MISMATCH, STORE_UNREADABLE, STORE_MIGRATED, STORE_NEWER_LAYOUT, STORE_LOCKED }   // growable; a bullet's code joins its enum when its producer is built; internal in 0.2 with RevoktWarning, SyncResult, SyncOutcome and SyncFailure, public from 0.3, which sync() returns (§11)
 enum class EngineErrorProducer { BOUNDARY, ENGINE, EXEMPTION }   // growable; exactly these three in M1
-enum class Layer { PATH, CRLITE }                        // growable; M2: ONECRL, CRLSET, DENYLIST (L1/L2); M3: CT (L4); M4: DISTRUST (L5)
+enum class Layer { PATH, CRLITE }                        // growable; M2: DENYLIST (L1), ONECRL, CRLSET (L2) (onecrl.md §4); M3: CT (L4); M4: DISTRUST (L5)
 enum class Dataset { CRLITE /* M2: INTERMEDIATES, ONECRL, CRLSET, DENYLIST; M3: CT_LOGS; M4: DISTRUST */ }   // growable; the freshness rule per dataset and source is §7.2 prose
 enum class Freshness { RECORD_LAST_MODIFIED, SEED_SIGNED_TIME /* M2: LAST_VERIFIED_POLL, NOT_AFTER (crlset.md), ARTIFACT_DATE (§7.2) */ }   // growable; what a generation's sourceTimestamp means; a value joins when its producer is built
 enum class PathStatus { FOUND, NO_ISSUER, PATH_BUDGET_EXCEEDED, PARSE_FAILED, NOT_WALKED, NOT_DER }   // growable; M5: NOT_APPLICABLE
@@ -437,7 +437,7 @@ sealed class Finding {
         val seedFormat: Int?                             // when fromSeed
         val stale: Boolean                               // loud flag: ageMillis > staleAfter
         val rules: Set<Rule>                             // the data rules that fired for this dataset: NO_DATA, STALE }
-    /* M2, reserved shape: class PathHit : Finding() { val rule: Rule; val dataset: Dataset; val certSha256: ByteArray; val onReportedPath: Boolean; val recordId: String? }  // M4: certSha256 == anchorSha256 */
+    /* M2: class PathHit : Finding() { val rule: Rule; val dataset: Dataset; val certSha256: ByteArray; val onReportedPath: Boolean; val recordId: String? }  // one per (rule, certificate, record), onecrl.md §4; M4: certSha256 == anchorSha256 */
     class UnsupportedAlgorithm : Finding() { val oid: String; val where: Layer; val outcomeDepended: Boolean }
     class VerifierError : Finding() { val oid: String; val message: String }   // a verifier or algorithm failure only: oid is the signature algorithm whose verification failed; never the PKIX fallback, which is FallbackNotUsed
     class FallbackNotUsed : Finding() { val reason: FallbackReason }   // exactly one ⇔ the step-5 walk ended NotFound or Budget and usedFallback == false (§5.1 decision step 6); named "not used" because a FAILED fallback did run
@@ -507,13 +507,13 @@ budget, CT, distrust or `STRICT` rejection is never triaged as a revocation.
 **Key aggregation (L3, M1)** at step 8: if any evaluated key is `REVOKED`, `REVOKED` fires; otherwise
 every evaluated key's non-answer or `ENGINE_ERROR` fires (conservative; only adversarial chains have
 a second verifying key). On `Budget`, only `REVOKED` fires from CRLite. **Path aggregation (L1/L2 at
-M2, L5 at M4), stated now because those rules ship `REJECT` at 1.0**: a path-level evidence rule
-(`ONECRL`, `CRLSET`, `DENYLIST`, `DISTRUST`) fires only when **every** found path, after the
-exhaustive re-walk, carries a hit (Chrome's builder discards a path that fails and keeps searching;
-a clean alternative path is an allow; **a `PRELOAD`-terminal path is never the clean alternative**: when any `ANCHOR`-terminal path exists, `PRELOAD` paths are excluded from this aggregation (they stay in `issuerSpkiSha256s` for L3), and only when no `ANCHOR` path exists is the rule evaluated over the `PRELOAD` paths (for `DISTRUST`, which is per anchor, a `PRELOAD`-only outcome is the §5.1 invariant's unevaluable finding, never an allow), so a retired-root certificate in Mozilla's preload cannot shadow a OneCRL hit on the live anchor); every hit is a `Finding.PathHit` (`onReportedPath` says whether it lies on `Verdict.path`), and a hit on a non-reported path fires no rule by itself;
-when the rule fires, `Verdict.path` is the first hit path, otherwise the first clean path. **The
+M2, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer); L5 at M4)**: the path-level evidence rules
+(`DENYLIST`, `ONECRL`, `CRLSET`, `DISTRUST`) fire only when **every** found path, after the
+exhaustive re-walk, carries a hit of one of them (Chrome's builder discards a path that fails and keeps searching;
+a clean alternative path, one with no such hit, is an allow; **a `PRELOAD`-terminal path is never the clean alternative**: when any `ANCHOR`-terminal path exists, `PRELOAD` paths are excluded from this aggregation (they stay in `issuerSpkiSha256s` for L3), and only when no `ANCHOR` path exists is the rule evaluated over the `PRELOAD` paths (for `DISTRUST`, which is per anchor, a `PRELOAD`-only outcome is the §5.1 invariant's unevaluable finding, never an allow), so a retired-root certificate in Mozilla's preload cannot shadow a OneCRL hit on the live anchor); every hit is a `Finding.PathHit` (`onReportedPath` says whether it lies on `Verdict.path`), and a hit on a non-reported path fires no rule by itself;
+when they fire, `Verdict.path` is the first hit path and the rules fired are those with a hit on it, otherwise `Verdict.path` is the first clean path. **The
 re-walk** runs only after a `Found` (a `PLATFORM` path included: a hit on it runs decision step 5
-as the re-walk and the verdict's `source` is `MIXED`; on `Evaluator.evaluate` with a `verifiedPath` there is no re-walk and the rule is evaluated over that path alone) and only when a hit lies on a found path; it
+as the re-walk and the verdict's `source` is `MIXED`; on `Evaluator.evaluate` with a `verifiedPath`, and for a fallback path, there is no re-walk and the rules are evaluated over that path alone) and only when no found path is clean and no hit lies on the leaf, which is on every path; it
 reuses the first walk's memo under its own fresh budgets; a `Budget` on the re-walk **never demotes**
 the first walk's `Found`: the rule is evaluated over the paths found so far (the hit path plus any
 clean path the re-walk completed), whether the re-walk completed is recorded as `rewalkEnd` on the evaluation's `DEBUG` line,
@@ -535,7 +535,7 @@ within a major; `fired` contains every rule including ones a custom policy never
 not stable, persist `name`. **Enforced by a golden fixture** `(rule, class, layer, exemptable, emptyPath, basicReason,
 introducedIn, flippedIn, DEFAULT outcome, STRICT outcome, requiredDatasets, staleness map,
 three time fields, precedence)` whose CI diff accepts only: a new rule with
-`ALLOW` when `introducedIn == current minor`; a preset outcome `ALLOW → REJECT` when
+`ALLOW` when `introducedIn == current minor` (before 1.0 also with `REJECT` and `flippedIn` null, [onecrl.md §5](onecrl.md#5-the-policy-rows-and-the-04--10-transition)); a preset outcome `ALLOW → REJECT` when
 `introducedIn == current minor − 1` and `flippedIn` is null, setting `flippedIn = current minor`
 (at most once per rule and preset); `exemptable` false → true; existing precedence entries
 remaining a subsequence.
@@ -1125,7 +1125,7 @@ canonicaliser, fallback, exemption, logger, a throwable's `toString`, the engine
 `coverageEndMillis` read at an install) and at the boundary, a caught `InterruptedException` sets the thread's interrupt flag again. The
 fetch timeout path keeps its own interrupt handling.
 
-Layers by milestone: **[M2] L1/L2** over every path the walker (or an exhaustive re-walk) returned;
+Layers by milestone: **[M2] L1/L2** over every path the walker (or an exhaustive re-walk) returned, every certificate on it, the anchor included ([onecrl.md §4](onecrl.md#4-the-l1l2-path-layer));
 **[M1] L3 CRLite** (leaf only, per distinct issuer key); **[M3] L4 CT**; **[M4] L5 distrust**.
 
 ## 6. CRLite engine [M1]
@@ -1209,7 +1209,7 @@ reads, `seed.json`, the engine rules a seed is loaded under, and the archive `bu
 |---|---|---|
 | Mozilla Remote Settings (CRLite [M1]; intermediates, OneCRL [M2]; ct-logs [M3]; root-store distrust-after dates and CCADB export [M4]); seeds [M1] | signed record hash | Mozilla content-signature roots |
 | Chrome CRLSet [M2], opt-in ([crlset.md](crlset.md)) | CRX3 proofs over the archive | the pinned CRLSet key and Google's CRX3 publisher key |
-| denylist artifact [M2] | reproducible from signed public inputs, attested | project-attested, availability-only |
+| denylist artifact [M2] | reproducible from public inputs pinned by commit and checksum, attested | project-attested, availability-only |
 
 ### 7.1 Mozilla Remote Settings protocol and verification [M1]
 All constants live in `MozillaRemoteSettings` (per source, overridable), including the pinned root
@@ -1312,8 +1312,8 @@ the Remote Settings source and seeds are configurable; a stored generation still
 Not normative before M2: [docs/design/m2-sources.md](../design/m2-sources.md).
 
 ### 7.5 OneCRL, bundled denylist and Chrome CRLSet [M2]
-OneCRL and the bundled denylist: not normative before M2, [docs/design/m2-sources.md](../design/m2-sources.md). Chrome
-CRLSet: [crlset.md](crlset.md).
+OneCRL, the bundled denylist and the L1/L2 layer they share with the CRLSet: [onecrl.md](onecrl.md), which this section
+points to. Chrome CRLSet: [crlset.md](crlset.md).
 
 ## 8. Policy
 
@@ -1336,7 +1336,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
 | `STALE` | data quality | allow; never fires (`rejectStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
-| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable per anchor through `ExemptionContext.path.anchorSha256`, the enterprise-CA case; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL) | reject (CRLSet) | n/a | L1/L2 (the 0.4 → 1.0 transition; not subject to the one-minor rule) |
+| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable per anchor through `ExemptionContext.path.anchorSha256`, the enterprise-CA case, by an explicit `exempt()`; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
 | [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | n/a | n/a | n/a | preload |
 | [M3] `CT` | evidence | allow | reject (ships `ALLOW` for one minor in `STRICT`) | reject | reject | n/a | L4: CT policy verified and not met |
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable; ships `ALLOW` for one minor) | n/a | n/a | n/a | L4: log list missing, SCTs unverifiable, or the only SCTs delivered outside the certificate (TLS extension, OCSP), which an `X509TrustManager` cannot observe; this is why `CT` ships `ALLOW` in `DEFAULT`. M3 adds `EvaluationRequest.Builder.tlsScts(...)`, a full-SCT type separate from `CrliteSct`, and the path cache keeps the raw extension bytes |
@@ -1510,11 +1510,12 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      into an accept, as P3's certified bridge shows; such a key holder can mint a fresh leaf anyway (residual 15). How
      this compares with Firefox's path cap, with a padded-chain example: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations).
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
-  seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only. The M2
-  CRLSet is verified by its CRX3 proofs under the pinned CRLSet key and Google's publisher key, at fetch and at every
-  load; its update check is unsigned, so a party the fetcher's TLS trusts can withhold updates, which shows as
-  `stale` once `NotAfter` passes, or serve the other cohort's signed file at a higher `Sequence` (residual: the CRX
-  binds no cohort; crlset.md, `CrlSetSyncTest`).
+  seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
+  `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its
+  CRX3 proofs under the pinned CRLSet key and Google's publisher key, at fetch and at every load; its update check is
+  unsigned, so a party the fetcher's TLS trusts can withhold updates, which shows as `stale` once `NotAfter` passes,
+  or serve the other cohort's signed file at a higher `Sequence` (residual: the CRX binds no cohort; crlset.md,
+  `CrlSetSyncTest`).
 - Rollback and freeze: a persisted non-decreasing watermark with no tolerance, floored at the live generation's
   timestamp; a newer signed changeset always installs and the
   pinned terminal's validity is never checked; **no signed record can freeze the signed source**: revokt applies
@@ -1567,8 +1568,8 @@ APIs outside the promise, the growability contract in §4.
 | 0.3 | moved from 0.2 (#312): the CI-only upki engine and the cross-engine suite (the issuer taken from the corpus chain's presented order, no walk needed), and benchmarks; §6.5 store (`store.version`, blobs and generation files, pointer flip, crash recovery, lock); the §9 data-path fixtures (e), (f), (h) and the (g) items deferred from 0.2 (the Android and OkHttp fetcher halves); caches; `RevoktTrustManager` (flow steps 0 to 4), `RevoktCertificateException`, `sslContext()`, the enforcement and policy setters, `resetState()`, listeners and `refreshAnchors()`; per-delegate trust managers and `Revokt.evaluate(…, delegate)`; public `sync()`, `syncAsync()` and `syncBlocking()`, with `SyncResult`, `SyncOutcome`, `SyncFailure`, `RevoktWarning` and `WarningCode`; the `RevoktStorage` factories over its sealed type (§3); lifecycle state machine and readiness future; OkHttp and per-engine Ktor bindings; `OBSERVE` events, `shadowPolicy`, `status()` and `state`, with the §9 `Rule` model's [0.3] tests; Android instrumented suite including the PKIX fallback, the null-host probe and the main-thread wiring probe under `StrictMode.detectDiskReads` on API 28/31/34/36, cold process and after a trust-store change (induced by `am broadcast -a android.security.STORE_CHANGED` as root on AOSP userdebug images, or by installing a user CA through `KeyChain.createInstallIntent()` under UiAutomator on images without root; the image matrix carries a userdebug variant for this); a consumer fixture built with AGP 8.10.0 that dexes the published artifacts (the Android floor; Appendix A); Baseline Profile and measured `AWAIT_DATA` (JVM default 2 s); WorkManager (`RevoktSyncWorker`, `Revokt.Provider`); the emulator matrix's pinned system images and emulator downloaded from Google by each job and SHA-256-verified before use; `revokt-testing`, with the output-type test factories (§4); optional `revokt-bc` | 5 weeks |
 
 About 14 weeks. **M2** (0.4, then 1.0): preloading as a second candidate set, exhaustive re-walk on L1/L2
-hits, OneCRL including anchors, denylist, CRLSet, `NOT_ENROLLED` split, the §5.2 residual closed,
-eMudhra suite; new `REJECT` rows ship `ALLOW` for one minor. **M3**: CT with `CT_UNVERIFIED`. **M4**:
+hits, OneCRL including anchors and its seed, denylist, CRLSet, `NOT_ENROLLED` split, the §5.2 residual closed,
+eMudhra suite; the M2 rules ship `REJECT` from 0.4, and the one-minor rule binds from 1.0 (onecrl.md §5). **M3**: CT with `CT_UNVERIFIED`. **M4**:
 per-anchor distrust over every walker path. **M5**: MTC through `Evaluator.evaluate` only, routed by `EvaluationRequest.credentialType` before decision step 3, evaluated by its own seam (never a `RevocationEngine`, §3.2).
 
 ## 12. Approach 1 vs approach 2 for crema

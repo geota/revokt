@@ -290,6 +290,15 @@ audit. Rows with a follow-up issue change when that issue lands.
 |---|---|---|---|---|---|---|---|
 | TM1 | A trust manager runs flow step 1 only (the platform verdict alone) in `CREATED` before `start()` and after `close()`, counting `unevaluated[NOT_STARTED]` or `[CLOSED]`; once `STARTED`, a dataset with no generation and not `pending` fires `NO_DATA` (`RevoktTrustManager.kt`) | No such window: `ServerVerifier::new` returns an error on `NoData` under `missing_data = Error`, so there is no verifier to handshake with (`rustls-upki/src/lib.rs:44, 70-75`, src, via B30) | Before a filter loads, CRLite has no filter, which is `Success`, and the check falls to OCSP (NSSTD:712-715, as R1); no not-started state was read | looser than upki | Creating trust managers before `start()` is the recommended main-thread pattern (§4 `NOT_STARTED` bullet), and clients that outlive `close()` keep working (§5.1 lifecycle); the window is counted, never silent | spec §4, §5.1; reviewer (#404 N7) | kept |
 
+### OneCRL, the denylist and the L1/L2 layer (M2, #507)
+
+| # | revokt | upki / webpki | Firefox | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| L1 | `ONECRL` is exemptable per anchor by an explicit `exempt(ONECRL, anchorIn(…))` (onecrl.md §4) | No OneCRL (upki v1.0.1 checks CRLite only) | No exemption: `GetCertTrust` tests OneCRL before it trusts a third-party root (`NSSCertDBTrustDomain.cpp:481-533`) | looser than Firefox, opt-in | The enterprise-CA case (§8 row); off unless a consumer writes it | DECISIONS B129, spec §8 | kept |
+| L2 | A OneCRL record with neither form, half a form or base64 that does not decode fails the changeset (`SCHEMA_REJECTED`); a record with both forms enforces both | n/a | Skips such a record or part (`RemoteSecuritySettings.sys.mjs:207-229`, `cert_storage/src/lib.rs:388-395`); with both forms, issuer and serial only | stricter | The content signature binds no collection id; a sibling collection served as `onecrl` must not install as an empty list | DECISIONS B126 | kept |
+| L3 | OneCRL's changeset is bounded by `MAX_JSON_BYTES`, not `MAX_CHANGESET_RECORDS` | n/a | No record cap | aligned in effect | OneCRL records carry no attachment; 1,918 records today | DECISIONS B126 | kept |
+| L4 | The denylist is the union of Chromium's `kSPKIBlockList` and webpki 0.103.17's `DISTRUSTED_SPKIS`, by SPKI SHA-256, on every certificate and anchor, not exemptable | v1.0.1's webpki (0.104.0-alpha.7) has no list; 0.103.17 has the 8 eMudhra SPKIs, by SPKI contents (`src/verify_cert.rs:929-939`) | No compiled-in SPKI list; its eMudhra keys are OneCRL records | stricter than each | The union of both deployed lists; neither has an exemption | DECISIONS B128 | kept |
+
 ## 9. Chrome CRLSet (#508, spec crlset.md)
 
 Rows from the #508 spec promotion. References: Chromium at `87c0b533` ("CS" = `net/cert/crl_set.cc`, "RC" =
@@ -309,12 +318,15 @@ sources").
 | CS7 | Each hash exactly 32 bytes of padded base64 | any base64; a hash of another length never matches (CS:163-192) | none | stricter | | B134 | open |
 | CS8 | An expired CRLSet keeps firing `CRLSET`; `DataState.stale` is the expiry | the same: expiry ends only the leaf `GOOD` (RC:378-396, CVSF:404-414) | OneCRL has no freshness gate (`cert_storage/src/lib.rs:405-441`) / none | — | | B135 | aligned |
 | CS9 | `KnownInterceptionSPKIs` fire nothing | a status flag for the interstitial (`cert_verify_proc.cc:498-515`) | none | different | no interstitial in a library | B136 | open |
-| CS10 | Chromium's compiled-in `kSPKIBlockList` and `kKnownInterceptionList` are not part of `CRLSET` | appended to every parsed CRLSet (CS:350-360) | Firefox's built-in OneCRL dump / none | different | not in the signed component; the denylist's question (#507) | B136 | open |
+| CS10 | Chromium's compiled-in `kSPKIBlockList` and `kKnownInterceptionList` are not part of `CRLSET` | appended to every parsed CRLSet (CS:350-360) | Firefox's built-in OneCRL dump / none | different | not in the signed component; `kSPKIBlockList` is in the bundled denylist (onecrl.md §3, B128) | B136 | open |
 | CS11 | CRX3: a 64 KiB header cap, at most 8 proofs, `crx_id` must be the CRLSet key's id | no header cap but `INT_MAX`, no proof cap, any proof whose key's id is the declared one (CV:128-136, 204-244) | content signature (§7.1) / none | stricter | bounds work on unsigned input | B133 | open |
 | CS12 | The stored CRX is verified again at every load | the unpacked `crl-set` is read back unverified (`crl_set_component_installer.cc:43-52`) | none | stricter | everything stored stays signed | B138 | open |
 
 ## Log
 - 2026-12-06 (#508): §9 added, the Chrome CRLSet rows CS1 to CS12 from the spec promotion (crlset.md, B132 to B138).
+- 2026-12-06 (#507): L1 to L4 added, OneCRL, the denylist and the L1/L2 layer, against Firefox at cac25a6
+  (`RemoteSecuritySettings.sys.mjs:167-275`, `cert_storage/src/lib.rs:388-440`, `NSSCertDBTrustDomain.cpp:477-547`),
+  Chromium at 87c0b533 (`crl_set.cc:350-376, 511-518`, `revocation_checker.cc:340-381`) and rustls-webpki 0.103.17.
 - 2026-11-28 (#358, #404 review N7): TM1 added, the trust manager's step-1-only window in `CREATED` and `CLOSED`,
   against upki at 9821cce (`rustls-upki/src/lib.rs:44, 70-75`) and Firefox as R1 records it.
 - 2026-11-25 (#287): T1 restated for the content-addressed store (blobs, generation files, the pointer). T2 widened:
