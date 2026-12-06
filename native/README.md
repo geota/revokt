@@ -21,5 +21,7 @@ a published module** (CONTRIBUTING §3 "Oracles are tools, never shipped"); `ver
   own module so that zlint's zcrypto never moves the producer's pin.
 
 The Rust crates are built by the nightly `native` job and the Go CLIs only by `native/producer-oracle/record-goldens.sh`;
-none is built by `./gradlew check`. `./gradlew :revokt-engine-upki:check -Prevokt.native` builds the shim itself
-(`cargo build --locked -p revokt-upki-shim`) before its tests.
+none is built by `./gradlew check`. `./gradlew :revokt-engine-upki:check -Prevokt.native` builds the shim and
+`revokt-oracle` itself (`cargo build --locked -p revokt-upki-shim`, `-p revokt-oracle`) before its tests: the
+cross-engine suite (#142) transcodes with `revokt-oracle transcode` and takes `clubcard-crlite`'s statuses from
+`revokt-oracle goldens`.

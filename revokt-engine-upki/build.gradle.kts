@@ -104,6 +104,29 @@ val buildUpkiShim =
         doNotTrackState("cargo tracks the native build")
     }
 
+// revokt-oracle (native/revokt-oracle), the cross-engine suite's transcoder and clubcard-crlite oracle (#142), built the
+// same way into the same target directory.
+val oracleBinary = cargoTargetDir.file("$cargoProfileDir/revokt-oracle")
+val buildRevoktOracle =
+    tasks.register<Exec>("buildRevoktOracle") {
+        description =
+            "Builds native/revokt-oracle (cargo build --locked), the cross-engine suite's clubcard-crlite oracle."
+        workingDir = nativeDir.asFile
+        commandLine(
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "revokt-oracle",
+            "--profile",
+            cargoProfile,
+            "--target-dir",
+            cargoTargetDir.asFile.absolutePath,
+        )
+        doNotTrackState("cargo tracks the native build")
+        mustRunAfter(buildUpkiShim)
+    }
+
 ktlint {
     version.set(libs.versions.ktlint.asProvider())
     android.set(false)
@@ -127,18 +150,40 @@ tasks.named("check") {
     )
 }
 
+// The large corpus (docs/dev/corpus.md): `-Prevokt.corpus=<checkout>` adds the CT seed's leaves to the cross-engine suite.
+val corpus: File? = providers.gradleProperty("revokt.corpus").orNull?.let { rootProject.file(it) }
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    dependsOn(buildUpkiShim)
+    dependsOn(buildUpkiShim, buildRevoktOracle)
     // Panama's restricted methods (libraryLookup, downcallHandle) warn on JDK 22+ without it.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    jvmArgumentProviders.add(UpkiTestInputs(shimLibrary.asFile, rootProject.file("corpus/clubcard")))
+    jvmArgumentProviders.add(
+        UpkiTestInputs(shimLibrary.asFile, oracleBinary.asFile, rootProject.file("corpus/clubcard")),
+    )
+    corpus?.let {
+        // Only the trees the suite reads are inputs; the path reaches the tests without entering the cache key.
+        jvmArgumentProviders.add(CorpusDir(it, fileTree(it) { include("ct-seed/**", "issuer/**") }))
+        maxHeapSize = "2g"
+    }
 }
 
 class UpkiTestInputs(
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val shim: File,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val oracle: File,
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val corpus: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> =
-        listOf("-Drevokt.upkiShim=${shim.absolutePath}", "-Drevokt.clubcardCorpus=${corpus.absolutePath}")
+        listOf(
+            "-Drevokt.upkiShim=${shim.absolutePath}",
+            "-Drevokt.oracle=${oracle.absolutePath}",
+            "-Drevokt.clubcardCorpus=${corpus.absolutePath}",
+        )
+}
+
+class CorpusDir(
+    @get:Internal val dir: File,
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val files: FileTree,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.corpus=${dir.absolutePath}")
 }

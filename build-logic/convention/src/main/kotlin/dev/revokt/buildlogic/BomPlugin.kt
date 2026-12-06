@@ -38,7 +38,17 @@ class BomPlugin : Plugin<Project> {
                 poms.from(layout.buildDirectory.dir("publications").map { dir -> dir.asFileTree.matching { include("**/pom-default.xml") } })
                 dependsOn(tasks.matching { it.name.startsWith("generatePomFileFor") })
             }
-            tasks.named("check") { dependsOn(verifyPomLicenses) }
+            // The BOM declares only constraints: the benchmark rule is the one that can apply (#146).
+            val verifyDependencyScopes = tasks.register<VerifyDependencyScopesTask>("verifyDependencyScopes") {
+                description = "JMH and kotlinx-benchmark in no constraint and no published file of the BOM (#146)."
+                group = "verification"
+                projectName.set(project.name)
+                apiDependencies.set(project.provider { declaredDependencies(project, "api") })
+                runtimeDependencies.set(project.provider { declaredDependencies(project, "runtime") })
+                constraints.set(project.provider { declaredConstraints(project, "api", "runtime") })
+                publicationFilesOf(project, this)
+            }
+            tasks.named("check") { dependsOn(verifyPomLicenses, verifyDependencyScopes) }
         }
     }
 }

@@ -24,7 +24,9 @@ jobs:
     name: native (oracles, upki shim)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The cross-engine suite (#142) takes about 5 min on a developer laptop over revokt-corpus v7's 132 041 CT seed
+    # queries; a 4-core runner is slower, so the job has room beyond the 45 min it had before.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,11 +61,36 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}   # saved from main, read elsewhere (#262)
           cache-cleanup: never   # as in ci.yml's check (#275)
-      # The upki engine's tests over the shim the steps above built (its buildUpkiShim task reruns cargo, a no-op here):
-      # the result mapping, the lifecycle, and #130's engine probes on corpus/clubcard through the native path.
-      - name: the upki engine
+      # The large corpus (docs/dev/corpus.md) for the cross-engine suite's CT seed leaves (#142): the revokt-corpus tag
+      # gradle/corpus-pin.properties pins, cached by the pin as ci.yml's check caches it; verifyCorpusManifest checks it
+      # against the pinned manifest hash.
+      - name: the revokt-corpus pin
+        id: corpus
+        run: |
+          tag=$(sed -n 's/^tag=//p' gradle/corpus-pin.properties)
+          # A v* tag, the ones the corpus repository's ruleset makes immutable; the manifest hash is the integrity check.
+          case $tag in v[0-9]|v[0-9]*[0-9]) ;; *) echo "::error::bad tag in gradle/corpus-pin.properties"; exit 1 ;; esac
+          case $tag in v*[!0-9.]*|*..*) echo "::error::bad tag in gradle/corpus-pin.properties"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: corpus-cache
+        with:
+          path: build/corpus
+          key: revokt-corpus-${{ steps.corpus.outputs.tag }}-${{ hashFiles('gradle/corpus-pin.properties') }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        with:
+          repository: geota/revokt-corpus
+          ref: refs/tags/${{ steps.corpus.outputs.tag }}
+          path: build/corpus
+          persist-credentials: false
+      # The upki engine's tests over the shim the steps above built (its buildUpkiShim and buildRevoktOracle tasks rerun
+      # cargo, a no-op here): the result mapping, the lifecycle, #130's engine probes on corpus/clubcard through the
+      # native path, and the cross-engine suite (#142) over the CT seed leaves of the large corpus.
+      - name: the upki engine and the cross-engine suite
         run: >
-          ./gradlew :revokt-engine-upki:check -Prevokt.native
+          ./gradlew verifyCorpusManifest :revokt-engine-upki:check -Prevokt.native
+          -Prevokt.corpus=build/corpus
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon
 
   ea-replay:
