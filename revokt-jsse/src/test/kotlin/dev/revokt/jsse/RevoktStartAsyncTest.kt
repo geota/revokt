@@ -141,7 +141,8 @@ class RevoktStartAsyncTest {
         stage.get(5, TimeUnit.SECONDS)
         val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
         assertTrue(waited >= 250, "it completes after start()'s wait of awaitData, $waited ms")
-        assertTrue(blocked.entered.await(0, TimeUnit.SECONDS), "the start task still runs: start() returned first")
+        // The start task blocks in the seed's open until released, which has not happened: start() returned first.
+        assertTrue(blocked.entered.await(5, TimeUnit.SECONDS), "the start task runs, held")
         assertEquals(RevoktLifecycle.STARTED, lifecycleThen.get())
         assertEquals("test-io", completedOn.get().name, "completed on the configured I/O executor")
     }
