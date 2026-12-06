@@ -782,3 +782,53 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `Cert::from_der` over those bytes (`src/end_entity.rs` lines 68 to 72), which reads them once with
     `read_all` (`src/cert.rs` lines 58 to 77); a candidate issuer whose `Cert::from_der` fails is skipped
     (`src/verify_cert.rs` lines 112 and 113). There is no second read either.
+- **#508 sources** (crlset.md, read and probed 2026-12-06):
+  - **Chromium** at `87c0b533add1213dd5b7bbc6f2f3b1132941c1db` (`chromium/src` main on 2026-12-06, read through the
+    GitHub mirror): `net/cert/crl_set.cc` `ReadHeader` (lines 65 to 89, the header JSON with
+    `JSON_ALLOW_TRAILING_COMMAS`), `ReadCRL` (100 to 157, at most 32 × 1024 × 1024 serials per record), the hash-list
+    and map readers (163 to 232, a missing or mistyped member read as absent), `Parse` (241 to 369: `ContentType`,
+    `Version` 0, `Sequence` as `int` cast to `uint32`, optional `NotAfter` as a double, the records, the lists,
+    `BlockedInterceptionSPKIs` joining both lists, then the compiled-in `kSPKIBlockList` and `kKnownInterceptionList`
+    of `net/cert/cert_verify_proc_blocklist.inc`), `CheckSPKI`, `CheckSubject` and `CheckSerial` (371 to 434: a serial
+    whose first byte has the high bit set is `UNKNOWN`, leading zeros removed down to one byte), `IsExpired` (442 to
+    448, `now > not_after_`, never expired at 0) and `BuiltinCRLSet` (511 to 518);
+    `net/cert/internal/revocation_checker.cc` `CheckChainRevocationUsingCRLSet` (340 to 403: root to leaf, the SPKI,
+    then the subject, then the serial under the previous certificate's SPKI hash for every certificate but the root;
+    the first `REVOKED` wins; `GOOD` on the leaf ends the walk only while not expired);
+    `net/cert/cert_verify_proc_builtin.cc` (548 and 608 to 697: the CRLSet runs in `CheckPathAfterVerification` on each
+    valid candidate path, and a revoked path is invalid, so the builder continues); `net/cert/cert_verify_proc.cc`
+    (498 to 515: known-interception SPKIs set a status only; 833 to 834: the built-in CRLSet is the default);
+    `services/cert_verifier/cert_verifier_service_factory.cc` (404 to 414: a parsed CRLSet replaces the current one
+    only with a higher `Sequence`); `chrome/browser/component_updater/crl_set_component_installer.cc` (35 to 41:
+    `kCrlSetPublicKeySHA256`; 43 to 52: the `crl-set` file read back; 119 to 121: no network encryption required; 142
+    to 144: the key hash as the component's); `components/component_updater/component_installer.cc` (171 to 182: the
+    manifest `version` must be an ASCII string `base::Version` accepts; that grammar was not read);
+    `components/update_client/unpacker.cc` (81 to 104: the key hash is the required key, and only `OK_FULL` unpacks);
+    `components/update_client/update_client.h` (316 to 318: `CRX3_WITH_PUBLISHER_PROOF` by default);
+    `components/crx_file/crx3.proto` (11 to 62) and `crx_verifier.cc` (51 to 60: the production and test publisher
+    key hashes; 91 to 111: every verifier must finish; 118 to 258: `VerifyCrx3`; 285 to 305: `Cr24` or `CrOD`, version
+    3); `components/crx_file/id_util.cc` (25 to 56: the id is the first 16 bytes of the key's SHA-256 in `a`–`p`);
+    `components/component_updater/configurator_impl.cc` (63 to 65: a check every 5 h; 78 to 90: the update URLs) and
+    `component_updater_url_constants.cc` (17 to 21).
+  - **agl/crlset-tools** at `b7a5ed8d598c736634aa8f6d4beda95bca4a1439`, `crlset.go`: the GET update check with the
+    component id and `acceptformat=crx3`, `tag=force_full` for the full cohort (59 to 75), the XML `codebase` then
+    fetched (94 to 128).
+  - **Live probes** (2026-12-06, `clients2.google.com/service/update2/crx`, a generic `User-Agent`): the XML form
+    answered cohort "Auto androidlowmem" without a tag and "Auto full" with `tag=force_full`, both version 10968, its
+    `codebase` on `dl.google.com`, `www.google.com` or `edgedl.me.gvt1.com`, sometimes `http`; the `response=redirect`
+    form answered `302` with an `https` `Location` on one of those three hosts in each of 22 checks, and `204` for
+    `v=10968` and for `v=99999`. The two CRX files (SHA-256 `de03ae96…784ef37`, 9,632,848 bytes, and `635b420b…a1167fc`,
+    38,525 bytes): `Cr24` version 3, a 1,309-byte header with no ZIP token, three proofs that all verify (RSA-2048 under
+    the CRLSet key `75daf8cb…edb84397`, whose id `hfnkpimlhhgieaddgfemjhofmfblmnib` is the `crx_id`; RSA-2048 under
+    `b5e40962…b43786b0`; ECDSA P-256 under the publisher key `61f7f2a6…366367cf`), and stored zip entries `crl-set`,
+    `manifest.json` (`version` "10968"), `LICENSE`, `_metadata/` and `_metadata/verified_contents.json`. Each `crl-set`
+    header: `Version` 0, `ContentType` "CRLSet", `Sequence` 10968, `DeltaFrom` 0, `NumParents`, 177 `BlockedSPKIs`,
+    `KnownInterceptionSPKIs` `null`, 9 `BlockedInterceptionSPKIs`, `NotAfter` 1796884356 (2026-12-10T06:32:36Z), no
+    trailing comma, every hash 32 bytes of padded base64; full: 437 distinct parents, 514,190 serials; low-memory: 210
+    and 1,087; no serial longer than 20 bytes or with a leading `00`, some with a high-bit first byte. The archive's
+    `LICENSE` is the BSD-3-Clause text, "Copyright 2015 The Chromium Authors".
+  - **Firefox** (`cac25a6`): `security/certverifier/NSSCertDBTrustDomain.cpp` `GetCertTrust` (480 to 514) checks every
+    candidate against OneCRL; `security/manager/ssl/cert_storage/src/lib.rs` `get_revocation_state` (405 to 441) has
+    no freshness gate, while `is_crlite_fresh` (464 to 483) ends CRLite answers after 10 days. No CRLSet code.
+  - **upki** v1.0.1 (`9821cce`): its sources (`upki/src/{ffi,lib,sha256}.rs`, `upki/src/revocation/{fetch,index,mod}.rs`,
+    `upki-mirror`'s `intermediates` and `mozilla-crlite`) hold no CRLSet, CRX, OneCRL or blocklist code.

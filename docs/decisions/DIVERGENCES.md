@@ -290,7 +290,31 @@ audit. Rows with a follow-up issue change when that issue lands.
 |---|---|---|---|---|---|---|---|
 | TM1 | A trust manager runs flow step 1 only (the platform verdict alone) in `CREATED` before `start()` and after `close()`, counting `unevaluated[NOT_STARTED]` or `[CLOSED]`; once `STARTED`, a dataset with no generation and not `pending` fires `NO_DATA` (`RevoktTrustManager.kt`) | No such window: `ServerVerifier::new` returns an error on `NoData` under `missing_data = Error`, so there is no verifier to handshake with (`rustls-upki/src/lib.rs:44, 70-75`, src, via B30) | Before a filter loads, CRLite has no filter, which is `Success`, and the check falls to OCSP (NSSTD:712-715, as R1); no not-started state was read | looser than upki | Creating trust managers before `start()` is the recommended main-thread pattern (§4 `NOT_STARTED` bullet), and clients that outlive `close()` keep working (§5.1 lifecycle); the window is counted, never silent | spec §4, §5.1; reviewer (#404 N7) | kept |
 
+## 9. Chrome CRLSet (#508, spec crlset.md)
+
+Rows from the #508 spec promotion. References: Chromium at `87c0b533` ("CS" = `net/cert/crl_set.cc`, "RC" =
+`net/cert/internal/revocation_checker.cc`, "CV" = `components/crx_file/crx_verifier.cc`, "CVSF" =
+`services/cert_verifier/cert_verifier_service_factory.cc`); Firefox at cac25a6 and upki v1.0.1 have no CRLSet, so
+their cells name the nearest counterpart or "none". Every Chromium cell is src, read 2026-12-06 (Appendix A, "#508
+sources").
+
+| # | revokt | Chromium | Firefox / upki | Dir | Why | Decided by | Status |
+|---|---|---|---|---|---|---|---|
+| CS1 | Update check by `GET update2/crx?response=redirect`; the `302`'s `Location` read as data and fetched under `allowedDomains`, https only | `update2/json` with "always signed" responses and an `http` fallback; the CRLSet component needs no encryption (`component_updater_url_constants.cc:9-21`, `configurator_impl.cc:78-90`, `crl_set_component_installer.cc:119-121`) | Remote Settings (§7.1) / none | different | `HttpFetcher` is GET-only; integrity is the CRX | spec (crlset.md), B132 | open |
+| CS2 | `NotAfter` required, an integer | optional (0 = never expires), a double truncated (CS:272-278) | none | stricter | without it the dataset has no freshness | B134, B135 | open |
+| CS3 | A hash list or `LimitedSubjects` of a type other than array, object or `null` is refused | read as absent (CS:163-232) | none | stricter | absent would drop every block | B134 | open |
+| CS4 | No trailing comma, no duplicate key in the header | `JSON_ALLOW_TRAILING_COMMAS` (CS:82-83) | none | stricter | §7.1's JSON rules | B134 | open |
+| CS5 | `Sequence` 0 to 2^31 − 1 | `int` cast to `uint32`, so a negative one outranks all (CS:267-277) | none | stricter | | B134 | open |
+| CS6 | A parent listed twice is refused | the last record's serials replace the earlier (CS:309-310, 323-324) | none | stricter | dropping serials fails open | B134 | open |
+| CS7 | Each hash exactly 32 bytes of padded base64 | any base64; a hash of another length never matches (CS:163-192) | none | stricter | | B134 | open |
+| CS8 | An expired CRLSet keeps firing `CRLSET`; `DataState.stale` is the expiry | the same: expiry ends only the leaf `GOOD` (RC:378-396, CVSF:404-414) | OneCRL has no freshness gate (`cert_storage/src/lib.rs:405-441`) / none | — | | B135 | aligned |
+| CS9 | `KnownInterceptionSPKIs` fire nothing | a status flag for the interstitial (`cert_verify_proc.cc:498-515`) | none | different | no interstitial in a library | B136 | open |
+| CS10 | Chromium's compiled-in `kSPKIBlockList` and `kKnownInterceptionList` are not part of `CRLSET` | appended to every parsed CRLSet (CS:350-360) | Firefox's built-in OneCRL dump / none | different | not in the signed component; the denylist's question (#507) | B136 | open |
+| CS11 | CRX3: a 64 KiB header cap, at most 8 proofs, `crx_id` must be the CRLSet key's id | no header cap but `INT_MAX`, no proof cap, any proof whose key's id is the declared one (CV:128-136, 204-244) | content signature (§7.1) / none | stricter | bounds work on unsigned input | B133 | open |
+| CS12 | The stored CRX is verified again at every load | the unpacked `crl-set` is read back unverified (`crl_set_component_installer.cc:43-52`) | none | stricter | everything stored stays signed | B138 | open |
+
 ## Log
+- 2026-12-06 (#508): §9 added, the Chrome CRLSet rows CS1 to CS12 from the spec promotion (crlset.md, B132 to B138).
 - 2026-11-28 (#358, #404 review N7): TM1 added, the trust manager's step-1-only window in `CREATED` and `CLOSED`,
   against upki at 9821cce (`rustls-upki/src/lib.rs:44, 70-75`) and Firefox as R1 records it.
 - 2026-11-25 (#287): T1 restated for the content-addressed store (blobs, generation files, the pointer). T2 widened:
