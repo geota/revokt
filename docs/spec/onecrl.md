@@ -37,16 +37,21 @@ about attachments and the index is void for it (`OneCrlSyncTest`, `StoreLayoutTe
 `onecrl.content-signature.mozilla.org` SAN, rollback guard (the watermark per dataset, at `onecrl/all/updater.json`),
 backoff and feed-failure accounting. `MAX_CHANGESET_RECORDS` bounds attachment fetches and does not apply: a OneCRL
 record has no attachment, and the changeset is bounded by `MAX_JSON_BYTES` alone (`OneCrlSyncTest` "2,000 records
-install"). **The schema** (`OneCrlSchemaTest`, fixtures (oc2), (oc3)): each record is an object with a string `id` and at least one of two
-forms, each form's two members present together, each a non-empty string of RFC 4648 §4 base64 with padding that
-decodes to at least one byte:
+install"). **The records** (`OneCrlSchemaTest`, fixtures (oc2), (oc3)), read as Firefox reads them
+(`RemoteSecuritySettings.sys.mjs:207-229`, `cert_storage/src/lib.rs:388-395`). Each record is an object with a string
+`id` (§7.1's merge needs it; anything else makes the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`). Each
+record then gives at most one entry, by the first of two forms whose two members are both non-empty strings:
 - `issuerName` and `serialNumber`: the DER bytes of an issuer Name and the content bytes of a serial INTEGER;
-- `subject` and `pubKeyHash`: the DER bytes of a subject Name and the SHA-256 of a SubjectPublicKeyInfo, 32 bytes.
+- else `subject` and `pubKeyHash`: the DER bytes of a subject Name and the SHA-256 of a SubjectPublicKeyInfo.
 
-A record with neither form, a form with one member missing or not decoding, or a `pubKeyHash` of another length, makes
-the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`, which advances nothing (§7.1). A record with both forms
-enforces both. Every other member, `enabled`, `details` and `schema` included, is not read, so a record whose `enabled`
-is `false` is enforced like any other.
+Each member is RFC 4648 §4 base64 with padding. A record with neither form is skipped, and so is a record whose chosen
+form has a member that does not decode, which does not fall back to the other form; a `pubKeyHash` that is not 32
+bytes can never equal a SHA-256 and is skipped too. A record with both forms is an issuer-and-serial entry only. A
+skipped record is not an error: the changeset installs with the entries it gives, and the count skipped is logged once
+per generation at `WARN` through `RevoktLogger`. Every other member, `enabled`, `details` and `schema` included, is not
+read, so a record whose `enabled` is `false` is enforced like any other. Because the content signature binds no
+collection id (§7.1), a sibling collection served as `onecrl` installs as whatever entries its records give, which
+Firefox shares (§10 residual 18).
 
 **One sync, several datasets.** `ONECRL` is the second dataset of each sync, after `CRLITE`, under §7.1 "Datasets in
 one sync": one dataset's failure never stops the other's install (`OneCrlSyncTest` "a OneCRL schema failure leaves the

@@ -290,11 +290,14 @@ tests; **live checks** are informational.
   **[M2] OneCRL and the denylist** (0.4 gates; [onecrl.md](onecrl.md) §2, §3): **(oc1)** a `remoteSettings` sync whose
   `monitor/changes` lists both collections changed → both installed, `installed = {CRLITE, ONECRL}`, `onecrl/all/`
   holding generation files, `current` and `updater.json` only; only `onecrl` changed → only it fetched; **(oc2)** a
-  OneCRL changeset whose records carry neither form, one member of a form, an undecodable or unpadded base64 value, or
-  a 31-byte `pubKeyHash` → `FAILED` with `SCHEMA_REJECTED`, the CRLite install of the same sync kept, the sync's
-  `outcome` `FAILED` and `consecutiveFailures` advanced; a `cert-revocations` changeset served for `onecrl` →
-  `SCHEMA_REJECTED`; **(oc3)** 2,000 valid records (over `MAX_CHANGESET_RECORDS`) → installs; a record with
-  `enabled: false` → enforced; a record with both forms → both enforced; **(oc4)** a OneCRL changeset older than the
+  OneCRL changeset with one valid record beside records carrying neither form, one member of a form, an undecodable or
+  unpadded base64 value, or a 31-byte `pubKeyHash` → installs with the one valid entry, the others skipped and their
+  count logged once at `WARN`; a record whose issuer-and-serial form does not decode beside a valid subject-and-key form
+  → skipped, with no fall back; a record that is not an object or has no string `id` → `FAILED` with `SCHEMA_REJECTED`,
+  the CRLite install of the same sync kept, the sync's `outcome` `FAILED` and `consecutiveFailures` advanced; a
+  `cert-revocations` changeset served for `onecrl` → installs with no entries (§10 residual 18); **(oc3)** 2,000 valid
+  records (over `MAX_CHANGESET_RECORDS`) → installs; a record with `enabled: false` → enforced; a record with both
+  forms → an issuer-and-serial entry only, a certificate matching only its subject and key not hit; **(oc4)** a OneCRL changeset older than the
   OneCRL watermark → `ROLLBACK_REFUSED` for `ONECRL` alone, the CRLite part installing; **(oc5)** a `seedFormat` 2
   archive → both datasets seeded, `fromSeed` on each; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
   the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part
