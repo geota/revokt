@@ -1763,3 +1763,100 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   also accepts a new rule with `REJECT`; the one-minor rule binds rules introduced after a major's x.0, from 1.0;
   `RULE_FLIPPED_THIS_MINOR` never fires for them. 0.x carries no compatibility promise (§11), and Firefox and Chrome
   enforce OneCRL and the CRLSet with no observe period; upki has no such rules.
+
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **revokt fetches the CRLSet through the GET form of Google's
+  update protocol, `update2/crx?response=redirect`, not the component updater's `update2/json` endpoint (B132).** The update
+  check names the component (`hfnkpimlhhgieaddgfemjhofmfblmnib`), the live manifest version and the cohort; a `204` is
+  "no update" and a `302`'s single `Location`, under `allowedDomains` and the x5u URL grammar, is read as data and
+  fetched as the CRX, so no fetch follows a redirect and no XML or response-signature code is added (crlset.md "The update check").
+  `HttpFetcher` is GET-only, and the form gives Chrome's version-aware answer without the 9.6 MB download each poll.
+  Integrity rests on the CRX3 proofs (B133) and rollback on the `Sequence` floor (B138); a signed update
+  response would authenticate the answer, which neither prevents withholding nor matters to integrity once the CRX is
+  verified, so its absence leaves one residual (§10: the CRX binds no cohort). Compared (Appendix A, "#508 sources"):
+  - Chrome (Chromium `87c0b533`): the component updater checks at `https://update.googleapis.com/service/update2/json`
+    with an `http` fallback, "always signed" responses (`component_updater_url_constants.cc` 9-21; the request
+    serialisation and the response check were not read), `configurator_impl.cc` 78-90), every 5 h
+    (`configurator_impl.cc` 63-65); the CRLSet component does not require network encryption
+    (`crl_set_component_installer.cc` 119-121).
+  - agl/crlset-tools (`b7a5ed8`): the same GET form without `response=redirect`, reading the XML `codebase`
+    (`crlset.go` 57-75, 94-128). Probed 2026-12-06: the redirect form answers `302` with an `https` `Location`
+    (`dl.google.com`, `www.google.com` and `edgedl.me.gvt1.com` over 22 checks) and `204` at the current version, while
+    the XML form sometimes names an `http` codebase.
+  - Firefox (`cac25a6`) and upki v1.0.1: no CRLSet; Firefox's counterpart transport is Remote Settings (§7.1), and
+    upki's source files (`upki/src/revocation/{fetch,index,mod}.rs`, `ffi.rs`, `lib.rs`) hold no CRLSet, CRX or
+    blocklist code.
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **CRX3 is verified as Chromium's `crx_file::Verify` with
+  `CRX3_WITH_PUBLISHER_PROOF` and the CRLSet key required, with three stricter bounds (B133).** Every proof must
+  verify (RSA PKCS #1 v1.5 or ECDSA, both SHA-256, over the CRX3 signed-data prefix), the CRLSet key
+  (`75daf8cb…edb84397`) and Google's publisher key (`61f7f2a6…366367cf`) must be among them, the test publisher key is
+  never accepted, a `CrOD` differential CRX and a header holding a ZIP end-of-directory token are refused. revokt adds
+  a 64 KiB header cap (production: 1,309 bytes), a cap of 8 proofs (production: 3) and requires `crx_id` to be the
+  CRLSet key's id, where Chromium needs only some proof whose key's id is the declared one. Both pins are builder
+  values, as `MozillaRemoteSettings.pinnedRootSpkiSha256s` is, so a key rotation needs no revokt release. Compared:
+  - Chrome: `crx_verifier.cc` 51-54 (publisher hash), 128-155 (header read, tokens, parse), 164-171 (`crx_id`),
+    204-248 (each proof's verifier and the required keys), 91-111 (every verifier must finish), 285-305 (magic and
+    version); `unpacker.cc` 81-104 passes the policy's key hash as the required key and accepts only `OK_FULL`;
+    `update_client.h` 316-318 makes `CRX3_WITH_PUBLISHER_PROOF` the default; `crl_set_component_installer.cc` 35-41
+    and 142-144 give the key hash. Verified 2026-12-06 on both cohorts' CRX files: three proofs, all verifying.
+  - Firefox and upki: no CRX; Firefox's counterpart is the content signature under a pinned root (§7.1).
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **the `crl-set` file is parsed as Chromium's
+  `CRLSet::Parse`, stricter where Chromium reads a malformed value as absent (B134).** Stricter: no trailing comma in
+  the header JSON (Chromium passes `JSON_ALLOW_TRAILING_COMMAS`) and no duplicate key (§7.1's JSON rules); a
+  required `NotAfter` that is an integer (Chromium: optional, and truncates a fraction); a `Sequence` from 0 to
+  2^31 − 1 (Chromium casts a negative one to `uint32`, which would outrank every real one); a hash list or
+  `LimitedSubjects` of another type than array, object or `null` is refused (Chromium's `FindList` and `FindDict` read
+  it as absent, which would drop every block); each hash exactly 32 bytes of padded base64; a parent listed twice
+  refused (Chromium's map assignment keeps only the last record's serials). The same as Chromium: the header layout,
+  `ContentType`, `Version` 0, the record layout and its 2^25 serial bound, `BlockedInterceptionSPKIs` joining the
+  blocked SPKIs, unread `DeltaFrom` and `NumParents`, and the serial comparison (a high-bit first byte never listed,
+  leading zeros removed). Production on 2026-12-06 passes every stricter clause (no trailing comma, every hash 32
+  bytes, unique parents, integer `NotAfter` and `Sequence`). Compared: Chrome `crl_set.cc` 65-89 (`ReadHeader`), 100-157
+  (`ReadCRL`, the bound at 121), 163-232 (the hash lists and map), 241-369 (`Parse`; `Sequence` 267-277, `NotAfter`
+  272-274, the records 289-326, the lists 328-348), 396-434 (`CheckSerial`); Firefox: OneCRL records are
+  issuer/serial and subject/key-hash pairs compared as stored (`cert_storage/src/lib.rs` 405-441), with no CRLSet
+  format; upki: none.
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **an expired CRLSet keeps firing `CRLSET`; its freshness is
+  `Freshness.NOT_AFTER`, and no preset requires the dataset (B135).** It corrects the §8 `STALE` row's Chrome cell,
+  "drops an expired CRLSet": Chromium keeps the newest parsed CRLSet whatever its `NotAfter`
+  (`cert_verifier_service_factory.cc` 404-414 replaces it only by a higher `Sequence`) and still reports its `REVOKED`
+  answers once expired; `IsExpired()` only stops the leaf `GOOD` answer (`revocation_checker.cc` 378-396,
+  `crl_set.cc` 442-448), which revokt, with no online fallback, has no use for. So `sourceTimestampMillis` is the
+  signed `NotAfter` and `ageMillis` the time past it, which an unsigned `204` can never refresh; a consumer's
+  `staleness(CRLSET, Staleness.ofMillis(0, null))` makes `DataState.stale` exactly `IsExpired()`. The presets'
+  staleness map does not get `CRLSET`, since §4's growability contract keeps a new `Dataset` out of a preset's map
+  within a major (the M2 exception covers rules only). This replaces
+  §7.2's "CRLSet from its sequence time" (`SEQUENCE_TIME`): the `Sequence` is a counter, not a time, and the file
+  carries no other time. `NotAfter` is required (B134) because without it the dataset has no freshness. Neither preset
+  requires `CRLSET`, since the source is off by default and Chromium never refuses a connection for want of a CRLSet:
+  it verifies with `CRLSet::BuiltinCRLSet()`, `Sequence` 0 and empty but for the compiled-in lists, until the
+  component loads (`cert_verify_proc.cc` 833-834, `crl_set.cc` 511-518). A consumer that requires it gets `NO_DATA`
+  as for any dataset, and V `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`, since there is no CRLSet seed. Firefox applies
+  OneCRL with no freshness gate (`cert_storage/src/lib.rs` 405-441), while its CRLite gives no answer after 10 days
+  without an update (`is_crlite_fresh`, 464-483, read at 557-559); upki has no blocklist (its `missing_data` and
+  stale-data rules, §8, are CRLite's).
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **known-interception SPKIs fire nothing, and Chromium's
+  compiled-in lists are not part of `CRLSET` (B136).** `KnownInterceptionSPKIs` are parsed and checked; in Chrome they
+  only set `CERT_STATUS_KNOWN_INTERCEPTION_DETECTED`, or `…_BLOCKED` on a chain already revoked, for the interstitial
+  (`cert_verify_proc.cc` 498-515); the blocking ones arrive as `BlockedInterceptionSPKIs`, which join the blocked SPKIs
+  (`crl_set.cc` 340-348), as revokt does. `kSPKIBlockList` and `kKnownInterceptionList`
+  (`cert_verify_proc_blocklist.inc`, appended by `Parse` at `crl_set.cc` 350-360) ship in Chrome's binary, not in the
+  signed component, so `CRLSET` carries only what Google signs; `kSPKIBlockList` is in the bundled denylist
+  instead (onecrl.md §3, B128), and `kKnownInterceptionList`, informational in Chrome, is in neither. Firefox's counterpart to a compiled-in block is its built-in OneCRL dump, and upki has none.
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **the cohort is a required choice, `FULL` or
+  `ANDROID_LOW_MEMORY`, in the channel's place, with a new 32 MiB `MAX_CRX_BYTES` (B137).** Probed 2026-12-06: with
+  `tag=force_full` the update server answers the "Auto full" cohort (9,632,848 bytes), without it "Auto
+  androidlowmem" (38,525 bytes), both `Sequence` 10968 with the same blocked SPKIs and different serials; agl/crlset-tools
+  documents the tag (`crlset.go` 59-67). Which cohort a given Chrome receives is decided by the server and was not
+  checked. Like the CRLite channel, the cohort names the store's keys (`crlset/<cohort>/`), so a change starts afresh
+  rather than flooring one cohort on the other's `Sequence`. `MAX_FILTER_BYTES` (16 MiB) would leave the full CRX
+  under two doublings of headroom, so the CRX gets its own cap, raised like the others. Firefox's counterpart is the
+  CRLite channel (§7.2); upki has none.
+- 2026-12-06 (lead, #508, for the maintainer to confirm): **the `Sequence` is the CRLSet's watermark, the verified CRX
+  is its generation file, and four `SyncFailure` codes join (B138).** A verified CRLSet installs above the floor (the
+  higher of the watermark and the live `Sequence`), is `UNCHANGED` at the live one and `ROLLBACK_REFUSED` below, as
+  Chromium applies only a higher `Sequence` (`cert_verifier_service_factory.cc` 404-414); with no generation loaded it
+  installs, as §7.1 states for Remote Settings, Firefox's rule there. The stored CRX is verified again at every load,
+  where Chrome reads the unpacked `crl-set` file back without re-verifying (`crl_set_component_installer.cc` 43-52), so
+  everything revokt stores for the dataset stays signed. `UPDATE_CHECK`, `CRX_FETCH`, `CRX_INVALID` and
+  `CRLSET_MALFORMED` say where a sync stopped, as the other codes do. upki: none.
+

@@ -16,7 +16,7 @@ rustls-webpki 0.103.17 (references.md, "M2: OneCRL, the denylist and the path la
 |---|---|---|---|---|
 | `DENYLIST` | the `revokt-denylist` data artifact (§3) | `ARTIFACT_DATE` | `DENYLIST` (`EVIDENCE`, `DENYLIST`, false) | L1 |
 | `ONECRL` | Remote Settings `security-state/onecrl` (§2), and its seed | `LAST_VERIFIED_POLL` | `ONECRL` (`EVIDENCE`, `ONECRL`, true) | L2 |
-| `CRLSET` | [crlset.md](crlset.md) | `SEQUENCE_TIME` | `CRLSET` (`EVIDENCE`, `CRLSET`, false) | L2 |
+| `CRLSET` | [crlset.md](crlset.md) | `NOT_AFTER` | `CRLSET` (`EVIDENCE`, `CRLSET`, false) | L2 |
 
 `Rule.PRECEDENCE` holds them in the order `REVOKED`, `DENYLIST`, `ONECRL`, `CRLSET` at the head of the evidence group,
 and each maps to `BasicReason.REVOKED` (§4; the §9 `Rule` test, `RuleGoldenTest`). Neither preset puts `DENYLIST` or `ONECRL`
