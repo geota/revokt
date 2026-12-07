@@ -5,14 +5,18 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.NoIssuerReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import dev.revokt.TerminalKind
+import dev.revokt.VerifyResult
 import dev.revokt.engine.parse.producer.ExternalCorpus
 import dev.revokt.testing.RecordedFixtures
+import dev.revokt.verify.JcaSignatureVerifier
+import okio.ByteString
 import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -69,15 +73,35 @@ class WalkerPreloadTest {
     @Test
     fun `walker (au) a preload issuer under an unknown root is a PRELOAD path, after the fallback`() {
         val rows = WalkerFixturesAtToAw.au()
-        walks(rows).forEach { assertEquals(TerminalKind.PRELOAD, assertIs<Walk.Found>(it).path.terminal) }
-        // The harness fallback finds no path (I's root is in no set), so the PRELOAD path is reported beside FAILED.
-        // The nested case reports the path to I2, I's preloaded issuer, recorded first (B143); the key is I's either way.
+        walks(rows)
+        // The harness fallback finds no path (no root of these issuers is in either set), so a PRELOAD path is reported
+        // beside FAILED. The nested case reports the path to I2, I's preloaded issuer, recorded first (B143); the key is
+        // I's either way. A preload issuer the issuer rules or nameConstraints refuse is no path; a presented issuer that
+        // is not strict DER, whose only path is PRELOAD, is NOT_DER (B144).
+        val refused = Want.noIssuer(NoIssuerReason.ALL_CANDIDATES_INVALID)
+        val notDer =
+            Want(
+                PathStatus.NOT_DER,
+                Verdicts.NOT_DER,
+                walkerReason = NoIssuerReason.NO_CANDIDATE,
+                notUsed = FallbackReason.FAILED,
+                derClause = DerClause.BOOLEAN,
+            )
         WalkerDecisionRunner.check(
             rows.map {
-                DecisionRow(
-                    it,
-                    if (it.variant.startsWith("nested")) preloadOnly("L", "I", "I2") else preloadOnly("L", "I"),
-                )
+                when {
+                    it.variant.startsWith("nested") -> DecisionRow(it, preloadOnly("L", "I", "I2"))
+
+                    it.variant.contains("pathLenConstraint") -> DecisionRow(it, preloadOnly("LP", "I1"), honest = "I1")
+
+                    it.variant.contains(
+                        "not a CA",
+                    ) || it.variant.contains("nameConstraints") -> DecisionRow(it, refused)
+
+                    it.variant.contains("not strict DER") -> DecisionRow(it, notDer, honest = "Ins")
+
+                    else -> DecisionRow(it, preloadOnly("L", "I"))
+                }
             },
         )
         val row = rows[0]
@@ -195,8 +219,49 @@ class WalkerPreloadTest {
         }
     }
 
+    @Test
+    fun `walker (aw) the corpus preload set completes real leaves presented alone to their roots`() {
+        val corpus =
+            ExternalCorpus.dir ?: return println("(aw) corpus chains: no large corpus on this run (-Prevokt.corpus)")
+        val preload = corpusPreload(corpus)
+        val verifier = JcaSignatureVerifier()
+        // The rows above never meet a preload candidate (their names are generated), so this is the clause's real
+        // exercise: each committed TLS chain's leaf alone under its own root, the intermediates only in the preload.
+        val found =
+            TLS_CHAINS.filter { (host, size) ->
+                val ders = (1..size).map { n -> resource("$host-$n") }
+                val index = CandidateIndex(listOf(ders.last()), preload = preload)
+                val memo = lruMap<Pair<ByteString, ByteString>, VerifyResult>(RevoktLimits.CROSS_CALL_MEMO_ENTRIES)
+                val walk =
+                    reconstruct(
+                        listOf(index.cert(WalkerCerts.parse(ders[0]))),
+                        index,
+                        verifier,
+                        verifier.unsupportedOids(),
+                        memo,
+                    )
+                walk is Walk.Found && walk.path.terminal == TerminalKind.ANCHOR &&
+                    walk.path.certs
+                        .drop(1)
+                        .dropLast(1)
+                        .all { index.isPreloadBytes(it) }
+            }
+        println("(aw) corpus chains completed through the preload: ${found.keys}")
+        assertEquals(TLS_CHAINS.keys, found.keys, "every committed chain completes through the corpus preload set")
+    }
+
     private companion object {
         val M2_ROWS = setOf("at", "au", "av", "aw")
+
+        /** The committed TLS chains (`HonestCorpusWalkTest`) and their sizes, leaf first, root last. */
+        val TLS_CHAINS = mapOf("github.com" to 3, "letsencrypt.org" to 4, "www.google.com" to 3, "www.mozilla.org" to 3)
+
+        fun resource(name: String): ByteArray {
+            val path = "/dev/revokt/engine/parse/certs/$name.der"
+            return checkNotNull(
+                WalkerPreloadTest::class.java.getResourceAsStream(path),
+            ) { "missing $path" }.use { it.readBytes() }
+        }
 
         /** The intermediates collection's records in the corpus recording (references.md, "M2: intermediate preloading"). */
         const val CORPUS_RECORDS = 1_903

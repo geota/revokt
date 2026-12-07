@@ -54,7 +54,11 @@ import java.io.IOException
  * under one key of the world; P3, P6 and P8 are then not checked (the honest link may throw). From 0.4 (B149) the
  * world's preload set, which only the `Preload` world mutation fills, is passed to the candidate index and to the
  * reference: P1 and P2 cover `PRELOAD` terminals (with B143's first-recorded terminal), and P8 `Preload`. The `listed`
- * OneCRL stub, P9 and the re-walk halves of P1, P3 and P5 come with the re-walk (#527).
+ * OneCRL stub, P9 and the re-walk halves of P1, P3 and P5 come with the re-walk (#527). Three preload rules no generated
+ * world can reach are the walker fixtures' (`WalkerPreloadTest`): `Preload` only moves honest plain CAs, so the issuer
+ * rules and nameConstraints on a preload candidate are (au)'s; it always takes the certificate off the presented chain,
+ * so a presented copy ending a `PRELOAD` path is (au)'s; and no property tells a `Found` walk from one whose budget ran
+ * out after recording a `PRELOAD` path, which (aw) pins.
  *
  * Beyond §9.1, these hold in the code and are asserted too (tests only, as decided on #144): P1's path
  * is leaf-first, within `MAX_DEPTH`, without repeats and with JDK-CA issuers; P2's issuer identity (a found key is the

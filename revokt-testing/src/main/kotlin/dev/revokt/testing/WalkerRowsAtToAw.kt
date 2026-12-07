@@ -4,6 +4,7 @@
 package dev.revokt.testing
 
 import dev.revokt.PathReason
+import dev.revokt.PathStatus
 import dev.revokt.RevoktTestingApi
 import dev.revokt.testing.WalkColumn.Companion.budget
 import dev.revokt.testing.WalkColumn.Companion.found
@@ -36,7 +37,7 @@ public object WalkerRowsAtToAw {
                 ),
                 h.fixture(
                     "at",
-                    "issuer also presented: found through the presented copy, the preload's never explored",
+                    "issuer also presented: found through the presented copy",
                     listOf(h.leaf, h.intermediate),
                     honest,
                     preload = listOf(h.intermediate),
@@ -77,9 +78,13 @@ public object WalkerRowsAtToAw {
      * (au) The leaf's issuer I only in the preload, I issued by a root in neither the snapshot nor the preload: the
      * walk's one path is leaf → I, terminal `PRELOAD`, keyed by I. A presented copy of I has the preload's bytes, so it
      * ends the same path (§5.1 invariant: found in the preload by Mozilla's bytes). Of nested preload certificates, I and
-     * its preloaded issuer I2, the path to I2 is recorded first, since I2's search ends first (B143).
+     * its preloaded issuer I2, the path to I2 is recorded first, since I2's search ends first (B143). A preload issuer is
+     * held to the issuer rules and nameConstraints as any candidate is (§5.1 "Why this is sound"): one that is not a CA,
+     * one whose `pathLenConstraint` the path below exceeds, and one whose nameConstraints refuse the leaf are dead ends
+     * before their link. A presented issuer that is not strict DER, whose only path is a `PRELOAD` one, makes the
+     * decision `NOT_DER` (§5.1 step 6, B144): the walk skips it, and a path through it exists.
      */
-    public fun au(): List<RecordedFixture> = preloadIssuer() + nested()
+    public fun au(): List<RecordedFixture> = preloadIssuer() + nested() + issuerRules() + notStrictDer()
 
     private fun preloadIssuer(): List<RecordedFixture> {
         val w = FixtureWorld()
@@ -91,6 +96,100 @@ public object WalkerRowsAtToAw {
         return listOf(
             w.fixture("au", "issuer only in the preload", listOf(leaf), listOf(other), walk, preload = listOf(i)),
             w.fixture("au", "issuer also presented", listOf(leaf, i), listOf(other), walk, preload = listOf(i)),
+        )
+    }
+
+    private fun issuerRules(): List<RecordedFixture> {
+        val w = FixtureWorld()
+        val unknown = w.root("U", "Unknown Root")
+        val other = w.root("R2", "Other Root")
+        // Not a CA: a leaf key, so no basicConstraints.
+        val endEntity = w.cert("E", w.name("Intermediate"), unknown.subject, w.leafKey(), signer = unknown.key)
+        val leafE = w.cert("L", w.name("leaf.example"), endEntity.subject, signer = endEntity.key, key = w.leafKey())
+        // I2 may issue no CA below it, and I1 sits between it and the leaf.
+        val upper =
+            w.cert(
+                "I2",
+                w.name("Upper CA"),
+                unknown.subject,
+                w.leafKey(),
+                signer = unknown.key,
+                extensions = listOf(WalkerRowsAr.caWithPathLen(0)),
+            )
+        val lower = w.cert("I1", w.name("Lower CA"), upper.subject, signer = upper.key)
+        val leafP = w.cert("LP", w.name("leaf.example"), lower.subject, signer = lower.key, key = w.leafKey())
+        // nameConstraints permitting other.example only, the leaf naming leaf.example.
+        val nc = WalkerRowsAs.nameConstraints(permitted = listOf(WalkerRowsAs.dns("other.example")))
+        val constrained =
+            w.cert(
+                "N",
+                w.name("Constrained CA"),
+                unknown.subject,
+                signer = unknown.key,
+                extensions = listOf(nc),
+            )
+        val leafN =
+            w.cert(
+                "LN",
+                w.name("leaf.example"),
+                constrained.subject,
+                signer = constrained.key,
+                key = w.leafKey(),
+                extensions = listOf(WalkerRowsAs.san(WalkerRowsAs.dns("leaf.example"))),
+            )
+        val refused = notFound(PathReason.ALL_CANDIDATES_INVALID).copy(verifications = 0, candidatesExplored = 1)
+        return listOf(
+            w.fixture(
+                "au",
+                "a preload issuer that is not a CA",
+                listOf(leafE),
+                listOf(other),
+                refused,
+                preload = listOf(endEntity),
+            ),
+            w.fixture(
+                "au",
+                "a nested preload issuer whose pathLenConstraint the path exceeds",
+                listOf(leafP),
+                listOf(other),
+                // LP/I1, then I2 refused before its link: the path stops at I1.
+                found(listOf(leafP, lower)).copy(verifications = 1, candidatesExplored = 2),
+                preload = listOf(lower, upper),
+            ),
+            w.fixture(
+                "au",
+                "a preload issuer whose nameConstraints refuse the leaf",
+                listOf(leafN),
+                listOf(other),
+                refused,
+                preload = listOf(constrained),
+            ),
+        )
+    }
+
+    private fun notStrictDer(): RecordedFixture {
+        val w = FixtureWorld()
+        val unknown = w.root("U", "Unknown Root")
+        val other = w.root("R2", "Other Root")
+        val p = w.cert("P", w.name("Preload CA"), unknown.subject, signer = unknown.key)
+        val issuer =
+            w.cert(
+                "Ins",
+                w.name("Intermediate"),
+                p.subject,
+                signer = p.key,
+                extensions = listOf(SKI_CRITICAL_01),
+            )
+        val leaf = w.cert("L", w.name("leaf.example"), issuer.subject, signer = issuer.key, key = w.leafKey())
+        return w.fixture(
+            "au",
+            "a presented issuer that is not strict DER, its only path PRELOAD: NOT_DER",
+            presented = listOf(leaf, issuer),
+            snapshot = listOf(other),
+            walk = notFound(PathReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
+            status = PathStatus.NOT_DER,
+            reason = null,
+            preload = listOf(p),
         )
     }
 
@@ -202,3 +301,29 @@ public object WalkerRowsAtToAw {
         )
     }
 }
+
+/**
+ * A subjectKeyIdentifier extension whose `critical` BOOLEAN is encoded `01`: it parses, and is not strict DER (§9.2,
+ * DER requires `FF`), so the walker skips a certificate carrying it.
+ */
+private val SKI_CRITICAL_01: ByteArray =
+    DerWriter.bytes(
+        0x30,
+        0x10,
+        0x06,
+        0x03,
+        0x55,
+        0x1d,
+        0x0e,
+        0x01,
+        0x01,
+        0x01,
+        0x04,
+        0x06,
+        0x04,
+        0x04,
+        0x01,
+        0x02,
+        0x03,
+        0x04,
+    )

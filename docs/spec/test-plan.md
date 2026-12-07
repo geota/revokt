@@ -531,7 +531,11 @@ tests; **live checks** are informational.
   binding no `NO_ISSUER`; the same with a fallback that returns leaf→I→R' for a snapshot root R' →
   `Found(fallback)`, `usedFallback = true`, terminal `ANCHOR`; a fallback that fails or is disabled → `Found` (leaf→I),
   terminal `PRELOAD`, with one `FallbackNotUsed` of step 6's reason; I's issuer I2 also only in the preload, under the
-  unknown root → `Found` (leaf→I→I2), terminal `PRELOAD`, I2's search ending first.
+  unknown root → `Found` (leaf→I→I2), terminal `PRELOAD`, I2's search ending first; a preload issuer that is not a
+  CA, one whose `pathLenConstraint` the path below exceeds, and one whose nameConstraints refuse the leaf → refused
+  before their link, as any candidate (`ALL_CANDIDATES_INVALID`, or the path stopping below the refused one); a
+  presented issuer that is not strict DER whose only path ends at a preload certificate → walk `NotFound(NO_CANDIDATE)`,
+  decided `NOT_DER` (B144).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
@@ -1184,10 +1188,11 @@ anchor). Properties:
 - **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot, or for
   a `PRELOAD` terminal in the preload set; every certificate on it above the leaf strict DER; from 0.4 every path the
   re-walk completes too.
-- **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
+- **P2 completeness**: `Found ⇒ |leafKeys| = 1`, and with `terminalKind = ANCHOR` `leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
   `refPreloadKeysByName == ∅`; `Found` with `terminalKind = PRELOAD` ⇒ `refKeysByName == ∅ ∧ leafKeys ⊆
-  refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path
-  that may issue there verifies it, unless the path holds `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
+  refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path,
+  other than a loop or one that is not strict DER, that may issue there verifies it, unless the path holds
+  `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with

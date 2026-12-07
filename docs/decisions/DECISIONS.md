@@ -2133,3 +2133,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - webpki and upki: no preload (B123).
   - Declined: keeping the path to the first explored preload candidate (leaf → I above), which tests fewer
     certificates of the chain the platform accepted.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **a `PRELOAD` path through a presented certificate that is not
+  strict DER makes the decision `NOT_DER`, as an `ANCHOR` path through it does (B144).** Found by #537's review: when
+  the strict walk finds no path, decision step 6's second walk, which does not skip such certificates, can find one that
+  ends at a preload certificate. Step 6 said "no strict-DER path, but one through a certificate that is not → `NOT_DER`"
+  without saying whether a `PRELOAD` path counts. It counts: finding a path through a certificate that is not strict DER
+  is not finding none, and §9.2's rule is about the certificate, not where the path ends. With an empty preload the same
+  chain is `NO_ISSUER` (allowed by `DEFAULT`); with the preload it is `NOT_DER` (rejected), so the preload can turn an
+  allow into a reject, never the other way. §5.1 step 6, intermediates.md "The walk" and fixture (au) state it.
+  - Firefox (`cac25a6`): `BackCert::Init` rejects a certificate that is not DER before it is a candidate
+    (`pkixbuild.cpp` 141-146), so such a chain has no path and fails; revokt reports why, as for an `ANCHOR` path.
+  - webpki: `Cert::from_der` fails it before the name test (`verify_cert.rs` 112-113), the same.
+  - Declined: counting only `ANCHOR` paths in the second walk, which keeps the M1 verdict but reports a chain that has a
+    path through a malformed certificate as having none.
