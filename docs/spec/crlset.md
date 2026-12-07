@@ -91,7 +91,8 @@ object (§7.1's JSON rules) whose `version` is a string of one to four dot-separ
   since the Unix epoch (Chromium accepts its absence as "never expires", and a fraction, which it truncates);
 - `BlockedSPKIs`, `KnownInterceptionSPKIs` and `BlockedInterceptionSPKIs` are each absent, `null` or an array of
   strings, and `LimitedSubjects` is absent, `null` or an object whose every value is such an array; each string, and
-  each `LimitedSubjects` key, is RFC 4648 base64 with padding of exactly 32 bytes; any other value is refused, where
+  each `LimitedSubjects` key, is RFC 4648 base64 with padding of exactly 32 bytes, its last character's unused bits
+  zero (B158; Chromium ignores them); any other value is refused, where
   Chromium reads a member of another type as absent (production carries `"KnownInterceptionSPKIs": null`); other
   members (`DeltaFrom` and `NumParents` today) are not read, as Chromium reads neither;
 - the rest of the file is records until it ends: a 32-byte parent SPKI SHA-256, a little-endian `uint32` count of at

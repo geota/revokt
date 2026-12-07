@@ -251,3 +251,12 @@ to the same filter as the v3 original. A real delta with inverted blocks is a la
 
 The real filters are Mozilla's published data artifacts (not code; `.gitattributes` marks them binary). A new entry is
 admitted in its own PR with the record filled in; goldens are never edited by hand.
+
+## CRLSet corpus (`corpus/crlset/`)
+
+`android-low-memory-10970.crx3`: Google's low-memory CRLSet CRX of `Sequence` 10970, fetched 2026-12-07 through the
+`response=redirect` update check and kept byte for byte (38,544 bytes; references.md "#531 sources"). Its archive
+carries the Chromium BSD-3-Clause `LICENSE`, so `REUSE.toml` annotates the directory BSD-3-Clause. The build passes the
+directory to `revokt-engine`'s tests as `-Drevokt.crlsetCorpus`; `Crx3VerifierTest`, `CrlSetArchiveTest` and
+`CrlSetParseTest` read it, the counts they check coming from the file itself. A newer CRX replaces it only in its own
+PR, with the counts and references.md updated (maintainer approval, #531).
