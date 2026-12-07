@@ -85,6 +85,10 @@ class RecordedFixtureTest {
                 "aq",
                 "ar",
                 "as",
+                "at",
+                "au",
+                "av",
+                "aw",
             )
         assertEquals(expected, RecordedFixtures.ids)
         assertEquals(RecordedFixtures.ids, RecordedFixtures.all().map { it.id }.distinct())

@@ -2115,6 +2115,37 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
   rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **the `PRELOAD` path kept is the first recorded, recorded when
+  its search ends, so of nested preload certificates the path to the one nearest the root is kept; a preload candidate
+  is one with a preload certificate's bytes, wherever it is yielded (B143).** intermediates.md said "only the first in
+  exploration order", which for leaf → I → I2 with both preloaded and no anchor reads either way: leaf → I (I is
+  explored first) or leaf → I → I2 (I2's search ends first, and B123 records a path "when no anchor is found through
+  it"). The leaf-issuer key is I's in both; the reported path, and so what the L1/L2 layer tests on it (onecrl.md §4),
+  differs. Nested preload certificates are the usual shape: in the corpus chain letsencrypt.org → YE2 → ISRG Root X2
+  (cross-signed by X1), with both intermediates preloaded and no ISRG root in the snapshot, the longer path holds the
+  shorter as a prefix, so a OneCRL-listed cross-certificate above YE2 is tested on the reported path without a re-walk.
+  A presented certificate whose bytes are a preload certificate's (yielded at its presented position, §5.1 deferral
+  rule) ends a `PRELOAD` path as the preload copy would: the §5.1 invariant names a candidate "found in Mozilla's signed
+  preload by Mozilla's bytes", and equal bytes are the same certificate. intermediates.md and test-plan.md (au) now
+  state it.
+  - Firefox: a path ending at a preloaded intermediate is no path (`ERROR_UNKNOWN_ISSUER`, B123), so it has no rule to
+    follow; its `BuildForward` is a depth-first search like revokt's.
+  - webpki and upki: no preload (B123).
+  - Declined: keeping the path to the first explored preload candidate (leaf → I above), which tests fewer
+    certificates of the chain the platform accepted.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **a `PRELOAD` path through a presented certificate that is not
+  strict DER makes the decision `NOT_DER`, as an `ANCHOR` path through it does (B144).** Found by #537's review: when
+  the strict walk finds no path, decision step 6's second walk, which does not skip such certificates, can find one that
+  ends at a preload certificate. Step 6 said "no strict-DER path, but one through a certificate that is not → `NOT_DER`"
+  without saying whether a `PRELOAD` path counts. It counts: finding a path through a certificate that is not strict DER
+  is not finding none, and §9.2's rule is about the certificate, not where the path ends. With an empty preload the same
+  chain is `NO_ISSUER` (allowed by `DEFAULT`); with the preload it is `NOT_DER` (rejected), so the preload can turn an
+  allow into a reject, never the other way. §5.1 step 6, intermediates.md "The walk" and fixture (au) state it.
+  - Firefox (`cac25a6`): `BackCert::Init` rejects a certificate that is not DER before it is a candidate
+    (`pkixbuild.cpp` 141-146), so such a chain has no path and fails; revokt reports why, as for an `ANCHOR` path.
+  - webpki: `Cert::from_der` fails it before the name test (`verify_cert.rs` 112-113), the same.
+  - Declined: counting only `ANCHOR` paths in the second walk, which keeps the M1 verdict but reports a chain that has a
+    path through a malformed certificate as having none.
 - 2026-12-06 (lead, #522, for the maintainer to confirm): **the source's one backoff and `consecutiveFailures` live in
   every dataset's `updater.json` and are read as the latest and the highest (B156).** §7.1 "Datasets in one sync" gives
   the source one backoff and one failure count, while store.md keeps them in each dataset's per-source entry. A sync

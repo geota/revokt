@@ -400,6 +400,7 @@ private fun generated(
         variant = variant,
         presented = world.presented,
         snapshot = world.anchors,
+        preload = emptyList(),
         links = world.ok,
         labels = emptyMap(),
         walk = column.render(),

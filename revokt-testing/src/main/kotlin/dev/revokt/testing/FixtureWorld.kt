@@ -203,10 +203,11 @@ public class FixtureWorld {
     public fun label(bytesHashHex: String): String = labels[bytesHashHex] ?: bytesHashHex.take(8)
 
     /**
-     * One recorded row of this world: [presented] and [snapshot] as DER, this world's links and labels, and the
-     * expected [walk]. [status] and [reason] are the row's `PathStatus` and `PathReason` in the walker-only harness
-     * with the fallback disabled; by default the ones [walk] implies ([WalkColumn.statusOf]).
+     * One recorded row of this world: [presented], [snapshot] and (M2) [preload] as DER, this world's links and
+     * labels, and the expected [walk]. [status] and [reason] are the row's `PathStatus` and `PathReason` in the
+     * walker-only harness with the fallback disabled; by default the ones [walk] implies ([WalkColumn.statusOf]).
      */
+    @Suppress("LongParameterList") // One parameter per column of the §9 walker schema, each but the row defaulted.
     public fun fixture(
         id: String,
         variant: String,
@@ -215,12 +216,14 @@ public class FixtureWorld {
         walk: WalkColumn,
         status: PathStatus = WalkColumn.statusOf(walk),
         reason: PathReason? = WalkColumn.reasonOf(walk),
+        preload: List<FixtureCert> = emptyList(),
     ): RecordedFixture =
         RecordedFixture(
             id = id,
             variant = variant,
             presented = presented.map { it.der },
             snapshot = snapshot.map { it.der },
+            preload = preload.map { it.der },
             links = ok,
             labels = labelsByHash,
             walk = walk.render(),

@@ -12,7 +12,8 @@ import okio.ByteString
 
 /**
  * The path [reconstruct] returns (spec §5.1 declarations): [certs] is leaf → … → terminal, every link `VERIFIED` under
- * the next certificate's key, and [terminal] says what the last certificate is. Distinct from `Finding.Path`.
+ * the next certificate's key, and [terminal] says what the last certificate is: an anchor, or (M2, §7.4) a preload
+ * certificate through which no anchor was reached. Distinct from `Finding.Path`.
  */
 internal class WalkPath(
     val certs: List<Cert>,
@@ -32,7 +33,10 @@ internal sealed interface Walk {
     val findings: List<Finding>
     val stats: WalkStats
 
-    /** The walk found [path], the first sound one; [leafKey] is its leaf-issuer SPKI hash. */
+    /**
+     * The walk found [path], the first sound one, or (M2) when it reached no anchor the first `PRELOAD` path it recorded;
+     * [leafKey] is its leaf-issuer SPKI hash.
+     */
     class Found(
         val path: WalkPath,
         val leafKey: ByteString,

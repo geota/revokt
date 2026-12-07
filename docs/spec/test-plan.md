@@ -352,7 +352,7 @@ tests; **live checks** are informational.
   platform `CertificateFactory` (a 0.3 gate; pinned system-image revisions, Conscrypt APEX version logged); **live checks**; **benchmarks** on a physical ARM device including
   verifications per honest handshake.
 - **Walker fixtures**, schema `id | presented (ordered) | snapshot | preload | verifier.unsupported |
-  expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented and snapshot), each label naming exactly one of them, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
+  expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented, snapshot and preload), each label naming exactly one of them, the path's terminal `PRELOAD` when its last certificate is not in the snapshot and `ANCHOR` otherwise, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
   relation to the honest chain`, on every platform path (JVM walker, JVM walker with the fallback
   disabled in the walker-only harness, Android CT-gap path, Android plain delegate, `Revokt.evaluate`; a row whose
   outcome depends on the fallback states its fallback-disabled expectation, decision step 6, revision 49; every row
@@ -530,7 +530,12 @@ tests; **live checks** are informational.
   the preload → `Found` (leaf→I), terminal `PRELOAD`, `anchorSha256` null, `leafKey` I's, and on a trust-manager
   binding no `NO_ISSUER`; the same with a fallback that returns leaf→I→R' for a snapshot root R' →
   `Found(fallback)`, `usedFallback = true`, terminal `ANCHOR`; a fallback that fails or is disabled → `Found` (leaf→I),
-  terminal `PRELOAD`, with one `FallbackNotUsed` of step 6's reason.
+  terminal `PRELOAD`, with one `FallbackNotUsed` of step 6's reason; I's issuer I2 also only in the preload, under the
+  unknown root → `Found` (leaf→I→I2), terminal `PRELOAD`, I2's search ending first; a preload issuer that is not a
+  CA, one whose `pathLenConstraint` the path below exceeds, and one whose nameConstraints refuse the leaf → refused
+  before their link, as any candidate (`ALL_CANDIDATES_INVALID`, or the path stopping below the refused one); a
+  presented issuer that is not strict DER whose only path ends at a preload certificate → walk `NotFound(NO_CANDIDATE)`,
+  decided `NOT_DER` (B144).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
@@ -1183,9 +1188,11 @@ anchor). Properties:
 - **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot, or for
   a `PRELOAD` terminal in the preload set; every certificate on it above the leaf strict DER; from 0.4 every path the
   re-walk completes too.
-- **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
+- **P2 completeness**: `Found ⇒ |leafKeys| = 1`, and with `terminalKind = ANCHOR` `leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
   `refPreloadKeysByName == ∅`; `Found` with `terminalKind = PRELOAD` ⇒ `refKeysByName == ∅ ∧ leafKeys ⊆
-  refPreloadKeys`; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
+  refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path,
+  other than a loop or one that is not strict DER, that may issue there verifies it, unless the path holds
+  `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with

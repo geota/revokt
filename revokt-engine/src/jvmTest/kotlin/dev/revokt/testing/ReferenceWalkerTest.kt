@@ -41,6 +41,33 @@ class ReferenceWalkerTest {
     }
 
     @Test
+    fun `Preload keeps the honest key with an anchor, and a retired copy gives it as a preload key only`() {
+        for (seed in seeds) {
+            val depth = 1 + (seed % 9).toInt()
+            for (retired in listOf(false, true)) {
+                val world = ChainGenerator.generate(seed, listOf(Preload(seed.toInt(), retired)), depth = depth)
+                val at = "seed $seed, retired $retired"
+                assertEquals(1, world.preload.size, at)
+                val reference = ReferenceWalker(world.anchors, world.verifier(), preload = world.preload)
+                val honest = setOf(world.honestKey)
+                assertEquals(if (retired) emptySet() else honest, reference.walk(world.presented), at)
+                assertEquals(if (retired) honest else emptySet(), reference.walkPreload(world.presented), at)
+                assertEquals(reference.walkPreload(world.presented), reference.walkPreloadByName(world.presented), at)
+                // Without the preload set the world is a dropped intermediate's: no key of either kind.
+                val without = ReferenceWalker(world.anchors, world.verifier())
+                assertEquals(emptySet(), without.walk(world.presented) + without.walkPreload(world.presented), at)
+            }
+        }
+    }
+
+    @Test
+    fun `Preload does not apply at depth 0, and is never drawn at random`() {
+        assertEquals(emptyList(), ChainGenerator.generate(3, listOf(Preload(0, true)), depth = 0).mutations)
+        val rng = SplitMix64(9)
+        assertTrue(List(2_000) { Mutation.random(rng) }.none { it is Preload })
+    }
+
+    @Test
     fun `DropIntermediate gives the empty set`() {
         for (seed in seeds) {
             val depth = 1 + (seed % 9).toInt()
