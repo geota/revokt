@@ -961,3 +961,34 @@ Appendix A of the spec: what was verified against live sources and reference cod
       to 950 list both G3B certificates, from `22bc7357` (2026-10-21).
 
     Which Conscrypt module or JDK update releases carry these was not checked.
+
+- **#520 sources** (intermediates.md "Attachments", crlset.md "The archive", seed-archive.md "The zip the loader reads";
+  fetched 2026-12-06 around 23:40 UTC with a generic `User-Agent`, and checked by a throwaway parser of the zip
+  structure, which is not kept):
+  - **Mozilla's intermediates bundle**, `https://firefox-settings-attachments.cdn.mozilla.net/bundles/security-state--intermediates.zip`
+    (`last-modified` 2026-12-06 05:40:54 GMT): 3,858,955 bytes, SHA-256
+    `d488ef5a891253900c6b7c3a1553efdee8d6cd2336fbf61fd1978df85bc4083b`. It passes every clause of "The zip the loader
+    reads": one disk, no zip64 record or locator, an end record with no comment as the last 22 bytes, right after a
+    central directory of 322,074 bytes and 3,702 entries; every entry deflated, flags 0 (so no data descriptor and no
+    encryption), no extra field or comment, its local header naming the same file with the same method, flags, CRC-32
+    and sizes; entries contiguous from offset 0 to the central directory with no overlap, and each inflating to its
+    declared size and CRC-32. The entries are 1,851 attachments named by record `id` and 1,851 `<id>.meta.json`, no
+    directory entry and no duplicate. The collection's changeset at the same time (`timestamp` 1796533022546) held
+    1,851 records, and each record's entry matched its signed `size` and SHA-256; the largest attachment is 3,819
+    bytes and every `id` is 36 characters. At about 87 bytes per central-directory entry, 1 MiB holds about 12,000
+    entries, about 6,000 records, while `MAX_PRELOAD_RECORDS` allows 16,385 entries; hence the bundle's
+    128-bytes-per-entry cap (B148).
+  - **The two CRLSet CRX files** at `Sequence` 10970, from `response=redirect` update checks (`302` to `www.google.com`
+    for `FULL`, `dl.google.com` for `ANDROID_LOW_MEMORY`): 9,631,438 bytes, SHA-256 `52c760bd…de7301e`, and 38,544
+    bytes, SHA-256 `9ffa6ce4…b41e377`, each a 1,309-byte `Cr24` version 3 header. Each archive after the header passes
+    every clause, with offsets counted from the archive's first byte: no comment, no zip64, a 299-byte central
+    directory of 5 stored entries (`crl-set`, `manifest.json`, `LICENSE`, `_metadata/`,
+    `_metadata/verified_contents.json`), flags `0x0800` (UTF-8 names) and nothing else, local headers equal to the
+    central entries, contiguous from offset 0, CRC-32 and sizes correct.
+  - **Firefox** (`cac25a6`), `services/settings/Attachments.sys.mjs`: the bundle is fetched to a temporary file (197 to
+    221) and opened with `nsIZipReader` (222 to 228), which applies no structural rule of revokt's; each
+    `*.meta.json` entry is read (234, 245 to 260) and then the entry its record `id` names (262 to 271); an entry that
+    fails is skipped and the rest of the bundle used (276 to 282).
+  - **Chromium** (`87c0b533`), `components/update_client/unpacker.cc` 106 to 123: once the CRX verifies, the whole file
+    is handed to the component updater's `Unzipper` (minizip), which reads the zip after the header; its zip rules
+    were not read.
