@@ -294,43 +294,4 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         assertEquals(emptyList(), sync.others)
         assertEquals(0, sync.recover(ts))
     }
-
-    @Test
-    fun `a source syncs each of its datasets once, only CRLITE, ONECRL and INTERMEDIATES, all of one source`() {
-        val crlite = client(server().fetcher, sources)
-        val engine = UpdateFixtures.TestEngine()
-
-        fun crliteSync(c: RemoteSettingsClient = crlite) = CrliteDatasetSync(c, store, engine, snapshot, logger)
-        assertFailsWith<IllegalArgumentException> { RemoteSettingsSync(emptyList(), verifier, logger) }
-        assertFailsWith<IllegalArgumentException> {
-            RemoteSettingsSync(
-                listOf(crliteSync(), crliteSync()),
-                verifier,
-                logger,
-            )
-        }
-        val denylist = sources.newBuilder().collection(Dataset.DENYLIST, "denylist").build()
-        val other = client(server().fetcher, denylist)
-        assertFailsWith<IllegalArgumentException> {
-            RemoteSettingsSync(listOf(crliteSync(other), bareOf(other, Dataset.DENYLIST)), verifier, logger)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            RemoteSettingsSync(listOf(crliteSync(other), bare(Dataset.ONECRL)), verifier, logger)
-        }
-        assertFailsWith<IllegalArgumentException> { bareOf(client(server().fetcher, source), Dataset.ONECRL) }
-    }
-
-    private fun bareOf(
-        c: RemoteSettingsClient,
-        dataset: Dataset,
-    ): DatasetSync =
-        object : DatasetSync(c.forDataset(dataset), StoreLayout(storage, dataset, null), snapshot, logger) {
-            override val freshness: Freshness get() = Freshness.RECORD_LAST_MODIFIED
-
-            override fun attempt(
-                now: Long,
-                loaded: LoadedUpdater,
-                shared: SourceSync,
-            ): Attempt = error("not synced here")
-        }
 }

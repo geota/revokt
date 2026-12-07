@@ -119,29 +119,45 @@ internal class RemoteSettingsSync(
         private var storeFailures = 0
         private val warnings = ArrayList<RevoktWarning>()
 
+        /**
+         * The sync. A throw that escapes a step here (the poll, a listing's read, a logger's fatal error) ends every
+         * dataset that has not ended yet as `FAILED` with `INTERNAL_ERROR`, as a lone dataset's sync did (§6.5: every
+         * loader task catches `Throwable`): each readable one's `updater.json` written with the source's count
+         * advanced and its failure backoff, and nothing escapes [syncOnce].
+         */
+        @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
         fun run(): SyncRun {
             val ends = LinkedHashMap<DatasetSync, Ended>()
-            val loaded = datasets.associateWith { read(it, ends) }
-            val records = loaded.values.filterNotNull().map { it.record }
-            val backoffUntil =
-                records.mapNotNull { UpdaterTransitions.nextAttemptAtMillis(it, sourceId, now) }.maxOrNull()
-            if (backoffUntil != null && backoffUntil > now) return backedOff(loaded)
-            val listing = if (loaded.values.any { it != null }) client.pollListing() else null
-            listing?.let(::nearCap)
-            val shared = SourceSync(ChangesetVerifier(client, verifier, now))
-            for (d in datasets) {
-                val updater = loaded[d] ?: continue
-                val expected =
-                    when (val polled = checkNotNull(listing)) {
-                        is ClientResult.Ok -> d.client.expected(polled)
+            val loaded = LinkedHashMap<DatasetSync, LoadedUpdater?>()
+            var listing: ClientResult<ChangesListing>? = null
+            try {
+                for (d in datasets) loaded[d] = read(d, ends)
+                val records = loaded.values.filterNotNull().map { it.record }
+                val backoffUntil =
+                    records.mapNotNull { UpdaterTransitions.nextAttemptAtMillis(it, sourceId, now) }.maxOrNull()
+                if (backoffUntil != null && backoffUntil > now) return backedOff(loaded)
+                listing = if (loaded.values.any { it != null }) client.pollListing() else null
+                listing?.let(::nearCap)
+                val shared = SourceSync(ChangesetVerifier(client, verifier, now))
+                for (d in datasets) {
+                    val updater = loaded[d] ?: continue
+                    val expected =
+                        when (val polled = checkNotNull(listing)) {
+                            is ClientResult.Ok -> d.client.expected(polled)
 
-                        // monitor/changes is never conditional, so this is a failure.
-                        else -> polled as ClientResult.Failed
-                    }
-                val run = d.sync(now, updater, expected, shared)
-                ends[d] = Ended(d, run.result, run, threw = false)
+                            // monitor/changes is never conditional, so this is a failure.
+                            else -> polled as ClientResult.Failed
+                        }
+                    val run = d.sync(now, updater, expected, shared)
+                    ends[d] = Ended(d, run.result, run, threw = false)
+                }
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                for (d in datasets) if (d !in ends) ends[d] = crashed(d, loaded[d], t)
+                logger.safeLog(LogLevel.WARN, "$sourceId: INTERNAL_ERROR: the sync threw", t)
             }
             val ordered = datasets.map { ends.getValue(it) }
+            val records = loaded.values.filterNotNull().map { it.record }
             val backoffs = listOfNotNull(listing?.backoffMillis) + ordered.mapNotNull { it.run?.serverBackoffMillis }
             val written = writeAll(ordered, records, backoffs.maxOrNull())
             return SyncRun(result(ordered), storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 }, written)
@@ -169,6 +185,21 @@ internal class RemoteSettingsSync(
                 ends[d] = unread(d, t)
                 null
             }
+        }
+
+        /**
+         * [d]'s end when [t] escaped the loop before [d]'s sync ended: `FAILED` with `INTERNAL_ERROR`, its record the
+         * failure's when its `updater.json` read ([loaded]), else nothing written.
+         */
+        private fun crashed(
+            d: DatasetSync,
+            loaded: LoadedUpdater?,
+            t: Throwable,
+        ): Ended {
+            val result = stopped(SyncFailure.INTERNAL_ERROR, d.dataset, null, t)
+            loaded ?: return Ended(d, result, null, threw = true)
+            val record = UpdaterTransitions.after(loaded.record, sourceId, SyncFailure.INTERNAL_ERROR, now)
+            return Ended(d, result, DatasetRun(result, loaded.storeFailures, record, false, null), threw = false)
         }
 
         /** [d]'s end when its `updater.json` read threw [t]: nothing ran and nothing is written (#209). */
@@ -219,8 +250,8 @@ internal class RemoteSettingsSync(
             val source = UpdaterTransitions.sourceAfter(records, sourceId, failure, now, serverBackoff)
             var first: UpdaterRecord? = null
             for (e in ordered) {
-                val run = e.run?.takeIf { it.record != null } ?: continue
-                val record = checkNotNull(run.record)
+                val run = e.run ?: continue
+                val record = run.record
                 val next = patched(record, source)
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
@@ -291,8 +322,16 @@ internal class RemoteSettingsSync(
                 .sourceId(sourceId)
                 .dataset(first?.dataset)
                 .failure(first?.failure)
-                .httpStatus(first?.httpStatus ?: results.lastOrNull { it.httpStatus != null }?.httpStatus)
-                .cause(first?.cause)
+                // The first FAILED or SKIPPED dataset's status, else the last response's (§7.1).
+                .httpStatus(
+                    if (first !=
+                        null
+                    ) {
+                        first.httpStatus
+                    } else {
+                        results.lastOrNull { it.httpStatus != null }?.httpStatus
+                    },
+                ).cause(first?.cause)
                 .warnings(warnings + results.flatMap { it.warnings })
                 .build()
         }

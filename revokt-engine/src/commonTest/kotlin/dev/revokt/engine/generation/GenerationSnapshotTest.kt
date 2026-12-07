@@ -26,6 +26,33 @@ class GenerationSnapshotTest {
         )
 
     @Test
+    fun `a LAST_VERIFIED_POLL generation carries its signed ts, and no other generation does`() {
+        val polled = seed.copy(freshness = Freshness.LAST_VERIFIED_POLL, seedFormat = null, fromSeed = false)
+        assertFailsWith<IllegalArgumentException> {
+            GenerationSnapshot(
+                1,
+                mapOf(Dataset.INTERMEDIATES to polled),
+                null,
+            )
+        }
+        val signed = polled.copy(signedTimestampMillis = 1_699_000_000_000)
+        assertEquals(
+            1_699_000_000_000,
+            GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to signed), null)
+                .datasets.values
+                .single()
+                .signedTimestamp,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            GenerationSnapshot(1, mapOf(Dataset.CRLITE to seed.copy(signedTimestampMillis = 1)), null)
+        }
+        // No generation: no signed <ts>, whatever its freshness.
+        val none = signed.copy(generationId = null)
+        assertFailsWith<IllegalArgumentException> { GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to none), null) }
+        GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to none.copy(signedTimestampMillis = null)), null)
+    }
+
+    @Test
     fun `a snapshot holds a read-only copy of its datasets and is a value`() {
         val given = mutableMapOf(Dataset.CRLITE to seed)
         val s = GenerationSnapshot(3, given, 1_800_000_000_000)

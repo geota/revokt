@@ -169,6 +169,7 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
             shared: SourceSync,
         ) : Attempt(now, loaded, shared) {
             override fun checked(verified: ChangesetVerification.Verified): SyncResult {
+                check(verified.records.none { it["boom"] != null }) { "boom" }
                 if (verified.records.any { it["reject"] != null }) {
                     return end(
                         Ended(SyncFailure.SCHEMA_REJECTED, "rejected"),
