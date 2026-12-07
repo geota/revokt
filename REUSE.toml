@@ -23,3 +23,11 @@ path = ["revokt-clubcard/src/*/kotlin/**/port/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "Mozilla Foundation and clubcard contributors; translation 2026 revokt contributors"
 SPDX-License-Identifier = "MPL-2.0"
+
+# Google's low-memory CRLSet CRX (Sequence 10970, fetched 2026-12-07), a production file kept byte for byte: its archive
+# carries the Chromium BSD-3-Clause LICENSE (test-plan "M2 CRLSet rows", references.md "#531 sources").
+[[annotations]]
+path = ["corpus/crlset/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2015 The Chromium Authors"
+SPDX-License-Identifier = "BSD-3-Clause"

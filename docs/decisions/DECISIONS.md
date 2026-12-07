@@ -2115,3 +2115,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
   rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
+- 2026-12-06 (lead, #531, for the maintainer to confirm): **a `crl-set` hash's base64 must leave the last character's
+  unused bits zero (B158).** crlset.md asks for "RFC 4648 base64 with padding of exactly 32 bytes"; 32 bytes take 43
+  characters and one `=`, the last character carrying four bits of data and two unused. RFC 4648 §3.5 has encoders zero
+  them and lets a decoder refuse them when they are not. revokt refuses them, so each hash has one spelling and two
+  `LimitedSubjects` keys can never decode to the same subject (Chromium would keep one of them). Chromium's
+  `base::Base64Decode` (`third_party/modp_b64/modp_b64.cc` at #508's pin) ignores them, so a file that set them would
+  parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
+  `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
+  code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
