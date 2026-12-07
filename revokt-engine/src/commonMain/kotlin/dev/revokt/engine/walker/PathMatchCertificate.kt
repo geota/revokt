@@ -20,7 +20,7 @@ internal interface PathMatchCertificate {
  * Detached match keys for a certificate on step 4's verified path, which may not be in the live presented chain
  * or anchor index. No certificate encoding or parse is held; only the exact Name and serial bytes and the two hashes.
  */
-internal class PlatformMatchKeys private constructor(
+internal class PlatformMatchKeys(
     override val bytesHash: ByteString,
     override val spkiHash: ByteString,
     private val subject: ByteString,

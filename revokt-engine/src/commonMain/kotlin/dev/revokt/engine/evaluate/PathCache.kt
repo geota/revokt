@@ -9,6 +9,7 @@ import dev.revokt.CrliteSct
 import dev.revokt.Finding
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLimits
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.walker.LruMap
@@ -88,8 +89,8 @@ internal fun cacheableDecision(decision: PathDecision): Boolean =
         (decision.path.status == PathStatus.FOUND || decision.findings.none { it is Finding.VerifierError })
 
 /**
- * A path-cache entry (spec trust-managers.md "Caches"): what decision steps 1 to 6 returned, holding no presented
- * certificate's bytes or parse: the path, the detail, the leaf-issuer keys, the leaf's [serial] and [scts] (so a hit
+ * A path-cache entry (spec trust-managers.md "Caches"): what decision steps 1 to 6 returned, holding no complete
+ * certificate encoding or parse: the path, the detail, the leaf-issuer keys, the leaf's [serial] and [scts] (so a hit
  * queries step 7 without a parse) and decide's [findings], verbatim. [read] records which presented certificates
  * decide read, so an exemption on a hit reads exactly those from the live chain and sees the bytes the miss's saw.
  * [platformMatchKeys] holds the detached L1/L2 keys of step 4's path, so a hit need not call the platform again.
@@ -138,7 +139,7 @@ internal class PathEntry private constructor(
                 decision.scts,
                 decision.findings,
                 BooleanArray(chain.size) { chain.wasRead(it) },
-                decision.platformMatchKeys,
+                decision.platformMatchKeys?.toList(),
             )
     }
 }
@@ -169,7 +170,7 @@ private class LiveParses(
 
 /**
  * One handshake's view of its trust manager's path cache (spec §5.1 flow step 2): [lookup] under [key], counting a
- * hit on [onHit], and [store] of a fresh decision, only a [cacheableDecision].
+ * hit on [onHit], and [store] of a fresh decision, only a [cacheableDecision] with bounded platform match keys.
  */
 internal class PathSlot(
     private val cache: TtlCache<PathKey, PathEntry>,
@@ -184,6 +185,21 @@ internal class PathSlot(
         decision: PathDecision,
         chain: PresentedCertificates,
     ) {
-        if (cacheableDecision(decision)) cache.put(key, PathEntry.of(decision, chain))
+        if (cacheableDecision(decision) && platformKeysFit(decision.platformMatchKeys)) {
+            cache.put(key, PathEntry.of(decision, chain))
+        }
     }
+}
+
+/** The cache entry's bound only: the live path and the verdict cache are unchanged. Count by subtraction (B163). */
+private fun platformKeysFit(keys: List<PlatformMatchKeys?>?): Boolean {
+    if (keys == null) return true
+    if (keys.size > RevoktLimits.MAX_DEPTH + 1) return false
+    var remaining = RevoktLimits.MAX_PRESENTED_BYTES
+    for (key in keys) {
+        val bytes = key?.sizeBytes ?: 0L
+        if (bytes > remaining) return false
+        remaining -= bytes
+    }
+    return true
 }

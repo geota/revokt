@@ -2187,3 +2187,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
+- 2026-12-07 (lead, #526, for the maintainer to confirm): **the path cache keeps bounded exact L1/L2 keys of step 4's
+  platform path (B163).** The platform may complete a path with certificates absent from the presented chain and
+  revokt's anchor snapshot. Holding the actual path's detached DER and SPKI hashes, exact issuer and subject Name
+  TLVs and serial INTEGER content, in order with unreadable positions retained as gaps, permits a cache hit to test
+  each current generation without another platform call or retaining full DER or a parse. Above `MAX_DEPTH + 1`
+  positions or `MAX_PRESENTED_BYTES` total key bytes, only path-cache insertion is skipped, not the live evaluation
+  or its verdict-cache rules; no keys are truncated. The live presented-chain exemption contract stays unchanged.
+  Firefox `GetRevocationState` requires exact Name and serial bytes and the SPKI hash (`cert_storage/src/lib.rs:405-440`),
+  so a hash-only Name comparison is declined. upki's single `VerifiedPath` and our walker use a bounded path; the
+  Conscrypt reference has no validated-path cache. The detached-key cache strategy and its retention bound are revokt's,
+  not a reference verifier's. An incomplete L1/L2 check reports `ENGINE_ERROR` without erasing independent hits (§5.5).

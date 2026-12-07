@@ -88,12 +88,20 @@ a cache off: `build()` throws `IllegalArgumentException` below it; Java sets the
 monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
 
 - **The path cache** holds `Found`, `NotFound`, `Budget` and the fallback's result alike, under flow step 2's
-  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result and holds no presented
-  certificate's bytes or parse: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`,
+  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result and holds no complete
+  certificate encoding or parse: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`,
   `terminalKind`, `usedFallback`, `pathsFound`, `reportedPathSha256s`, `candidatesDropped`, `WalkStats`), the
   leaf-issuer keys, the leaf's `serial` and `scts`, `decide`'s findings verbatim, and which presented certificates
-  `decide` read (`CacheTest` "a path-cache entry holds no presented certificate bytes"); nor does it record the overload
-  that produced it (the 3-arg retry decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the
+  `decide` read (`CacheTest` "a path-cache entry holds no presented certificate bytes"). M2 also keeps, for a decision
+  step 4 `PLATFORM` path, only its generation-independent L1/L2 match keys (B163): the DER and raw SPKI SHA-256s,
+  exact raw subject and issuer Name TLVs, and exact serial INTEGER content (including sign and leading zeros), each
+  copied into immutable storage, in leaf-to-terminal order with unavailable positions kept as gaps. A path-cache hit
+  tests those keys under the current generations, without another platform call; other paths are read from the live
+  presented chain, anchor snapshot or preload. A step-4 path with more than `MAX_DEPTH + 1` positions or more than
+  `MAX_PRESENTED_BYTES` of retained match-key bytes (both hashes, both Names and serial for every available position)
+  is not inserted in the path cache (`PlatformMatchCacheTest`); its live evaluation and verdict-cache rules are
+  unchanged, and no path or match keys are truncated. The entry does not record the overload that produced it (the
+  3-arg retry decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the
   stored one, the detail's `cacheHit` (the `DEBUG` line) is true and its `anchorSnapshotId` is the key's, step 7 runs
   without a parse, `pathCacheHits` advances, and an exemption's `PresentedChain` is rebuilt from the call's live
   `chain` argument, reading the certificates the miss's `decide` read (`CacheTest`; the `Rule` model's [0.3] K6 leaf

@@ -376,8 +376,16 @@ private class Decider(
             }
         val ders = path.ders
         val matchKeys =
-            ders.map { der ->
-                val parsed = CertificateParser.parse(der)
+            ders.mapIndexed { i, der ->
+                // The step-4 call checked the leaf's exact bytes; use the parse from step 3.
+                val parsed =
+                    if (i ==
+                        0
+                    ) {
+                        CertificateParse.Parsed(requireNotNull(parses[0]))
+                    } else {
+                        CertificateParser.parse(der)
+                    }
                 val clause =
                     when (parsed) {
                         is CertificateParse.Parsed -> StrictDer.firstViolation(parsed.certificate)
@@ -396,7 +404,7 @@ private class Decider(
                 pathsFound = 1
             },
             keys = listOfNotNull(key),
-            reported = ders.map { it.toByteString().sha256() },
+            reported = ders.mapIndexed { i, der -> matchKeys[i]?.bytesHash ?: der.toByteString().sha256() },
             leaf = leaf,
             platformMatchKeys = matchKeys,
         )
