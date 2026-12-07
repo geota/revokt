@@ -717,6 +717,8 @@ public class Revokt private constructor(
                     ?: runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
             // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
             runtime.openStore()
+            // The bundled denylist (onecrl.md §3 "Loading"): read once, on this thread, before the flip.
+            runtime.startDenylist()
             val step = runtime.startSeedHeader(soleSeed)
             if (step == CrliteRuntime.SeedStep.DECODE) decodeUnlocked()
             val loadSeed = step == CrliteRuntime.SeedStep.LOADER

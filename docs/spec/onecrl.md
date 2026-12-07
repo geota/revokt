@@ -124,7 +124,8 @@ and takes no part in path building, so the worst a forged denylist does is rejec
 then the thread context loader, synchronously before the lifecycle flip, so no handshake past flow step 1 runs without
 it; there is no configuration member. Absent from the classpath, `DENYLIST` has no generation and nothing is reported
 beyond `dataStates`. A file over `MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
-that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending), or one whose read
+that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending, a member missing or
+another member; member order and whitespace are not read, B162), or one whose read
 throws short of a fatal error, is ignored with the sticky warning `SEED_UNREADABLE` with `dataset = DENYLIST`, and
 `start()` does not throw for it; `inputs` is not read. A loaded file is the `DENYLIST` generation for the life of the
 instance: `generationId` is its `date`, `sourceTimestampMillis` that date at 00:00 UTC, `fromSeed` false and `seedFormat`

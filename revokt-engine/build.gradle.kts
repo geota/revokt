@@ -99,10 +99,10 @@ if (jazzerFuzz == "1" || jazzerFuzz == "true" || jazzerFuzz == "yes") {
 // the committed tests (jvmTest), part of `check`: the certificate parser, the C2SP index reader (#86), the CRLite
 // generation (#90), the JSON tokenizer and canonical JSON (#92), the content-signature payload and raw-to-DER
 // conversion (#125) with the CRX3 verifier (#531) and, under the parser's floor, the seed archive reader (#138), the
-// shared zip reader and the CRLSet archive and file (#531). The path walker, the store, the
-// updater and the fetch layer have floors a little under their measured branch coverage (#161: walker 98.96 %, store
-// 94.26 % at f2c54fc; #212: update 90.66 %, fetch 95.87 % at 22b2191, as koverVerify computes it). The floors may only
-// be raised.
+// shared zip reader and the CRLSet archive and file (#531), and the bundled denylist's file and loader (#525). The
+// path walker, the store, the updater and the fetch layer have floors a little under their measured branch coverage
+// (#161: walker 98.96 %, store 94.26 % at f2c54fc; #212: update 90.66 %, fetch 95.87 % at 22b2191, as koverVerify
+// computes it). The floors may only be raised.
 kover {
     currentProject {
         createVariant("parser") { add("jvm") }
@@ -124,6 +124,7 @@ kover {
                         "dev.revokt.engine.seed.parse",
                         "dev.revokt.engine.zip",
                         "dev.revokt.engine.crlset",
+                        "dev.revokt.engine.denylist",
                     )
                 }
             }

@@ -5,9 +5,15 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLogger
+import dev.revokt.WarningCode
+import dev.revokt.engine.denylist.DenylistLoad
+import dev.revokt.engine.denylist.DenylistLoader
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.SnapshotRef
@@ -76,4 +82,87 @@ internal fun serveChain(
         }
     }
     return StartChain.NONE
+}
+
+/**
+ * `start()`'s denylist step (onecrl.md §3 "Loading"), on the caller's thread before the lifecycle flip, so no handshake
+ * past flow step 1 runs without it: [load]'s file published on [snapshot] as the `DENYLIST` generation, with its
+ * [DatasetGeneration.pathEvidence] and `generationEpoch++`; returns that generation, which the instance keeps for its
+ * life. A file that is there but does not load is logged and handed to [unreadable] (the sticky `SEED_UNREADABLE` with
+ * `dataset = DENYLIST`), and the instance runs without it; an absent one publishes and reports nothing. Never throws
+ * for the file: `start()` does not fail for it.
+ */
+internal fun publishDenylist(
+    load: DenylistLoad,
+    snapshot: SnapshotRef,
+    logger: RevoktLogger,
+    unreadable: (String) -> Unit,
+): DatasetGeneration? =
+    when (load) {
+        DenylistLoad.Absent -> {
+            null
+        }
+
+        is DenylistLoad.Unreadable -> {
+            val message = "the bundled denylist /${DenylistLoader.RESOURCE} is ignored: ${load.reason}"
+            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message", load.cause)
+            unreadable(message)
+            null
+        }
+
+        is DenylistLoad.Loaded -> {
+            val generation = DenylistLoader.generation(load.file)
+            val current = snapshot.snapshot
+            snapshot.publish(
+                GenerationSnapshot(
+                    current.generationEpoch + 1,
+                    current.datasets + (Dataset.DENYLIST to generation),
+                    current.coverageEndMillis,
+                ),
+            )
+            logger.safeLog(
+                LogLevel.INFO,
+                "loaded the bundled denylist ${load.file.date} (${load.file.spkiSha256.size} SPKIs)",
+            )
+            generation
+        }
+    }
+
+/**
+ * The bundled denylist of one instance (onecrl.md §3 "Loading"), published on [snapshot]: [start] reads the class path
+ * once, so a `start()` retried after a throw does not read it again, and [generation] is what it published, kept for
+ * the instance's life. [empty] is the instance's empty snapshot at an epoch.
+ */
+internal class DenylistStep(
+    private val snapshot: SnapshotRef,
+    private val logger: RevoktLogger,
+    private val empty: (Long) -> GenerationSnapshot,
+) {
+    /** The `DENYLIST` generation [start] published; null before, or when no file loaded. */
+    @Volatile
+    var generation: DatasetGeneration? = null
+        private set
+
+    @Volatile
+    private var read = false
+
+    /** [publishDenylist] over the file in [loaders], on the first call only. */
+    fun start(
+        loaders: List<ClassLoader> = DenylistLoader.loaders(),
+        unreadable: (String) -> Unit,
+    ) {
+        if (read) return
+        read = true
+        generation = publishDenylist(DenylistLoader.load(loaders), snapshot, logger, unreadable)
+    }
+
+    /**
+     * `resetState()`'s empty snapshot (spec §4), `generationEpoch++`, with the `DENYLIST` generation when one loaded:
+     * the denylist is never stored, so the reset deletes nothing of it (onecrl.md §3).
+     */
+    fun clear() {
+        val next = empty(snapshot.snapshot.generationEpoch + 1)
+        val kept = generation ?: return snapshot.publish(next)
+        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept), null))
+    }
 }

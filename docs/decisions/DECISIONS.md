@@ -2138,3 +2138,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
+- 2026-12-07 (lead, #525, for the maintainer to confirm): **the denylist loader reads `/revokt/denylist.json` as an
+  object of exactly its four members, in any order and with any whitespace (B162).** onecrl.md §3 has the job write
+  compact JSON with `denylistFormat`, `date`, `inputs` and `spkiSha256` in that order, and the loader ignore a file
+  "that is not that JSON", naming the format, date and entry clauses. The loader refuses a file with a member missing
+  or another member (as it refuses a duplicate one, under spec §7.1's parser), so an unknown file is never taken for a
+  denylist; it does not check member order or whitespace, which the engine's parser does not keep and which change no
+  entry, nor what `inputs` holds. A well-formed `spkiSha256` with no entries loads (a generation that hits nothing).
+  A stricter byte-for-byte check would lose the whole denylist over a reformatting, and the denylist only adds hits.
+  No reference reads such a file: Chromium compiles `kSPKIBlockList` in and webpki compiles `DISTRUSTED_SPKIS` in;
+  Chromium's CRLSet header, the nearest JSON it reads, is a parsed dictionary whose unknown keys it ignores
+  (`net/cert/crl_set.cc`). Firefox and upki have no bundled SPKI denylist file.

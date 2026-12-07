@@ -69,7 +69,13 @@ class PolicyVocabularyTest {
                 "KeyabilityClause" to
                     listOf("HEADER", "TBS_SHAPE", "INTEGER", "OID", "NAME", "TIME", "KEY", "EXTENSION"),
                 "TerminalKind" to listOf("ANCHOR"),
-                "Freshness" to listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME", "LAST_VERIFIED_POLL"),
+                "Freshness" to
+                    listOf(
+                        "RECORD_LAST_MODIFIED",
+                        "SEED_SIGNED_TIME",
+                        "LAST_VERIFIED_POLL",
+                        "ARTIFACT_DATE",
+                    ),
                 "EngineErrorProducer" to listOf("BOUNDARY", "ENGINE", "EXEMPTION"),
                 "CrliteQueryResult" to
                     listOf(

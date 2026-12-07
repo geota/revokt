@@ -215,6 +215,9 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var seedHeaderFailed = false
 
+    /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
+    private val denylist = DenylistStep(snapshot, logger) { emptySnapshot(crlite, pending = false, epoch = it) }
+
     /** Guards the writes of [sticky]. */
     private val stickyLock = Any()
 
@@ -296,6 +299,16 @@ public class CrliteRuntime internal constructor(
 
     /** Whether the instance runs in memory instead of on its storage (spec §4 `RevoktState.storageFallback`). */
     internal val storageFallback: Boolean get() = opened?.fallback == true
+
+    /**
+     * `start()`'s denylist step (onecrl.md §3 "Loading"), on the caller's thread under the binding's factory lock, after
+     * [openStore] and before the flip, so no handshake past flow step 1 runs without it: `/revokt/denylist.json` read
+     * through `SeedSource`'s class loader, then the thread context loader, and published as the `DENYLIST` generation
+     * ([DenylistStep]); a file that does not load is the sticky `SEED_UNREADABLE` with `dataset = DENYLIST`, and
+     * `start()` goes on. There is no configuration member. Reads the class path once per instance; a fatal error
+     * propagates.
+     */
+    public fun startDenylist(): Unit = denylist.start { warn(WarningCode.SEED_UNREADABLE, Dataset.DENYLIST, it) }
 
     /**
      * The synchronous seed steps of `start()` (spec §4 S bullet, §5.1), on the caller's thread, before the flip:
@@ -710,7 +723,9 @@ public class CrliteRuntime internal constructor(
         val kept = !resolved && !reloaded.snapshot.yieldsGeneration()
         if (kept) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
         recovery?.let(::settle)
-        val swapFatal = guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, ::clear) }
+        // An empty swap keeps the denylist start() loaded: the instance's for its life, never stored (onecrl.md §3).
+        val swapFatal =
+            guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, denylist::clear) }
         reportNoData()
         return ResetEnd(fatal, fatal ?: swapFatal)
     }
