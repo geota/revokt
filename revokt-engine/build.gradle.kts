@@ -96,7 +96,8 @@ if (jazzerFuzz == "1" || jazzerFuzz == "true" || jazzerFuzz == "yes") {
 // Spec §9.2 Acceptance and CONTRIBUTING "Coverage": Kover branch coverage of each parser package of at least 90 % over
 // the committed tests (jvmTest), part of `check`: the certificate parser, the C2SP index reader (#86), the CRLite
 // generation (#90), the JSON tokenizer and canonical JSON (#92), the content-signature payload and raw-to-DER
-// conversion (#125) and, under the parser's floor, the seed archive reader (#138). The path walker, the store, the
+// conversion (#125) with the CRX3 verifier (#531) and, under the parser's floor, the seed archive reader (#138), the
+// shared zip reader and the CRLSet archive and file (#531). The path walker, the store, the
 // updater and the fetch layer have floors a little under their measured branch coverage (#161: walker 98.96 %, store
 // 94.26 % at f2c54fc; #212: update 90.66 %, fetch 95.87 % at 22b2191, as koverVerify computes it). The floors may only
 // be raised.
@@ -114,7 +115,16 @@ kover {
     }
     reports {
         variant("parser") {
-            filters { includes { packages("dev.revokt.engine.parse", "dev.revokt.engine.seed.parse") } }
+            filters {
+                includes {
+                    packages(
+                        "dev.revokt.engine.parse",
+                        "dev.revokt.engine.seed.parse",
+                        "dev.revokt.engine.zip",
+                        "dev.revokt.engine.crlset",
+                    )
+                }
+            }
             verify { rule("parser package branch coverage") { minBound(90, CoverageUnit.BRANCH) } }
         }
         variant("c2sp") {
