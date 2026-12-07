@@ -6,7 +6,7 @@
 # flip a preset's ALLOW to REJECT when introducedIn is the previous minor and that preset's flippedIn is -, setting
 # it; change exemptable from false to true; add a dataset's rows, outside requiredDatasets and the staleness map
 # (both staleness columns -). Existing rules stay a subsequence of the rows' order, which is the precedence. Before
-# 1.0 a new rule may also ship REJECT in any preset, with flippedIn - (B131; onecrl.md §5), as M2's do.
+# 1.0 a new rule may also ship REJECT in any preset, with flippedIn - (B131, B147; onecrl.md §5), as M2's do.
 # RuleGoldenTest asserts the model equals it, and verifyRuleGrowability (#73) checks the diff. - is null; in
 # staleAfterMillis it means the dataset has no staleness entry.
 

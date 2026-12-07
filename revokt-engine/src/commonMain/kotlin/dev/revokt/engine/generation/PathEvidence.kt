@@ -29,7 +29,7 @@ internal fun interface PathEvidence {
 
 /**
  * The path-level evidence rule each L1/L2 dataset fires (onecrl.md §1: `DENYLIST` is L1, `ONECRL` and `CRLSET` are
- * L2), in `Rule.PRECEDENCE` order. Only these datasets carry a [PathEvidence].
+ * L2), in `Rule.PRECEDENCE` order. Exactly these datasets carry a [PathEvidence] whenever they have a generation.
  */
 internal val PATH_LAYER_RULES: Map<Dataset, Rule> =
     linkedMapOf(

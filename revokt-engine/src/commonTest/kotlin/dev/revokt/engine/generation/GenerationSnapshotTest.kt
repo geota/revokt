@@ -68,8 +68,11 @@ class GenerationSnapshotTest {
         assertEquals(listOf(oneCrl, crlSet), s.pathEvidence.values.drop(1))
         assertEquals(PATH_LAYER_RULES.keys.toList(), s.pathEvidence.keys.toList())
         assertEquals(listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET), PATH_LAYER_RULES.values.toList())
-        // A dataset with no evidence tests nothing, and an empty snapshot holds none.
-        assertEquals(emptyMap(), GenerationSnapshot(1, mapOf(Dataset.ONECRL to onecrl), null).pathEvidence)
+        assertEquals(Rule.PRECEDENCE.filter { it in PATH_LAYER_RULES.values }, PATH_LAYER_RULES.values.toList())
+        for ((dataset, rule) in PATH_LAYER_RULES) assertEquals(dataset.name, rule.layer?.name, "$rule")
+        // A dataset with no generation tests nothing, and an empty snapshot holds none.
+        val pending = onecrl.copy(generationId = null, pending = true)
+        assertEquals(emptyMap(), GenerationSnapshot(1, mapOf(Dataset.ONECRL to pending), null).pathEvidence)
         assertEquals(emptyMap(), GenerationSnapshot(1, emptyMap(), null).pathEvidence)
     }
 
@@ -89,12 +92,20 @@ class GenerationSnapshotTest {
     }
 
     @Test
-    fun `only an L1 or L2 dataset with a generation carries evidence`() {
+    fun `an L1 or L2 dataset carries evidence exactly when it has a generation, and no other dataset does`() {
         val evidence = PathEvidence { _, _ -> emptyList() }
         for (dataset in listOf(Dataset.CRLITE, Dataset.INTERMEDIATES)) {
             assertFailsWith<IllegalArgumentException>("$dataset") {
                 GenerationSnapshot(1, mapOf(dataset to onecrl.copy(pathEvidence = evidence)), null)
             }
+        }
+        // The other way: an L1/L2 generation without evidence would test nothing, so it is refused.
+        for (dataset in PATH_LAYER_RULES.keys) {
+            val thrown =
+                assertFailsWith<IllegalArgumentException>("$dataset") {
+                    GenerationSnapshot(1, mapOf(dataset to onecrl), null)
+                }
+            assertTrue("without the path evidence" in thrown.message!!, thrown.message)
         }
         val none = onecrl.copy(generationId = null, pathEvidence = evidence)
         val thrown =

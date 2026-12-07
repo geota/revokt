@@ -93,7 +93,8 @@ class DataRulesTest {
 
     @Test
     fun `a fresh CRLite and a 30-day-old OneCRL generation fire nothing under either preset (onecrl md section 1)`() {
-        val datasets = mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to generation(ageMillis = 30 * DAY + 1))
+        val oneCrl = generation(ageMillis = 30 * DAY + 1).copy(pathEvidence = { _, _ -> emptyList() })
+        val datasets = mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to oneCrl)
         val snapshot = GenerationSnapshot(EPOCH, datasets, StubEngine.COVERAGE_END)
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val states = dataStates(snapshot, policy.form, NOW)
