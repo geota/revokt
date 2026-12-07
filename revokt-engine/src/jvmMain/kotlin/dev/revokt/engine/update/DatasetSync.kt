@@ -195,8 +195,9 @@ internal abstract class DatasetSync(
         fun failed(name: String) {
             if (countedFailures.add(name)) failures++
         }
+        // Unresolved until the chain settles: a throw, a fatal one included, leaves it so for the next sync to re-read.
+        unresolved = true
         try {
-            unresolved = false
             servedNoLive = true
             val pointer =
                 when (val read = store.pointer()) {
@@ -208,6 +209,7 @@ internal abstract class DatasetSync(
             val candidates = listOfNotNull(pointer?.live, pointer?.previous)
             servedNoLive = served(candidates, updater, ::failed) != 0
             countedFailures.clear()
+            unresolved = false
         } catch (t: Throwable) {
             restoreInterrupt(t)
             val cause = (t as? StoreReadThrew)?.cause ?: t

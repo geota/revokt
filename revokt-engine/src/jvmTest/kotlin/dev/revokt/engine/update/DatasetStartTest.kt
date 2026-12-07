@@ -213,6 +213,8 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         assertEquals(false, preloaded.unresolved)
         storage.failRead = { name -> if (name.endsWith("current")) OutOfMemoryError("current") else null }
         assertFailsWith<OutOfMemoryError> { preloaded.recover(ts) }
+        // Swallowed by the start task's guard or the loop's catch, the next sync must still re-read first.
+        assertTrue(preloaded.unresolved, "a fatal error leaves the read unresolved")
     }
 
     @Test
@@ -391,5 +393,39 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         assertEquals(0, preloaded.recover(ts + 5 * hour))
         assertEquals(false, preloaded.unresolved)
         assertEquals(1, preloaded.recover(ts + 6 * hour), "resolved: a new start counts it again")
+    }
+
+    @Test
+    fun `a serve callback that throws on the live fails its load, and the previous is served`() {
+        installTwice()
+        val layout = StoreLayout(storage, Dataset.INTERMEDIATES, null)
+        val throwing =
+            object : DatasetSync(
+                client(server().fetcher, sources).forDataset(Dataset.INTERMEDIATES),
+                layout,
+                snapshot,
+                logger,
+            ) {
+                override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
+
+                override fun serve(
+                    stored: StoredGeneration,
+                    updater: UpdaterRecord?,
+                    live: Boolean,
+                ): DatasetGeneration? {
+                    check(stored.timestampMillis != ts + hour) { "the set does not build" }
+                    return super.serve(stored, updater, live)
+                }
+
+                override fun attempt(
+                    now: Long,
+                    loaded: LoadedUpdater,
+                    shared: SourceSync,
+                ): Attempt = error("not synced here")
+            }
+        assertEquals(1, throwing.recover(ts + 3 * hour), "the live's failed load, counted")
+        assertEquals(false, throwing.unresolved, "a callback's throw is no store read that threw")
+        assertEquals("$ts", snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId)
+        assertTrue(throwing.servedNoLive)
     }
 }
