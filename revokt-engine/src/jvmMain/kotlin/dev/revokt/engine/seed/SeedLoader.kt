@@ -219,7 +219,7 @@ internal class SeedLoader(
     private val policy: SeedPolicy,
     private val logger: RevoktLogger,
 ) {
-    private val channel: CrliteChannel = store.channel
+    private val channel: CrliteChannel = store.crliteChannel
 
     init {
         require(store.dataset == Dataset.CRLITE) { "a seed is CRLITE, not ${store.dataset}" }

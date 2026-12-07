@@ -287,10 +287,12 @@ class TestOutputsTest {
         assertNull(context.host)
         assertEquals(emptyMap(), context.dataStates)
         val sync = TestOutputs.syncResult(SyncOutcome.UNCHANGED, 7).build()
+        val stopped = listOf(sync.sourceId, sync.dataset, sync.failure, sync.httpStatus, sync.cause)
         assertEquals(
-            listOf(emptyMap<Dataset, String>(), null, null, null, null, emptyList<RevoktWarning>()),
-            listOf(sync.installed, sync.sourceId, sync.failure, sync.httpStatus, sync.cause, sync.warnings),
+            listOf(emptyMap<Dataset, String>(), emptyList<RevoktWarning>()),
+            listOf(sync.installed, sync.warnings),
         )
+        assertEquals(listOf(null, null, null, null, null), stopped)
         val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), accepted, Enforcement.ENFORCE).build()
         assertEquals(0, event.policyEpoch)
         assertNull(event.host)
@@ -751,6 +753,7 @@ class TestOutputsTest {
                 .syncResult(r.outcome, r.atMillis)
                 .installed(r.installed)
                 .sourceId(r.sourceId)
+                .dataset(r.dataset)
                 .failure(r.failure)
                 .httpStatus(r.httpStatus)
                 .cause(r.cause)

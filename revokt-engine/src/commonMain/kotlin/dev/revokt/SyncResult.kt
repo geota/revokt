@@ -26,6 +26,13 @@ public class SyncResult private constructor(
     public val sourceId: String? = builder.sourceId
 
     /**
+     * The dataset [outcome], [failure], [httpStatus] and [cause] come from: the first `FAILED` dataset of the sync, else
+     * the first `SKIPPED` one; null for `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED` (spec §7.1 "Datasets in one
+     * sync").
+     */
+    public val dataset: Dataset? = builder.dataset
+
+    /**
      * Why a `SKIPPED` or `FAILED` sync stopped; null otherwise. A 401 or 407 is the code of the fetch it interrupted:
      * `CHANGESET_FETCH`, `X5U_FETCH` or `ATTACHMENT_FETCH` (§3).
      */
@@ -56,6 +63,7 @@ public class SyncResult private constructor(
             .atMillis(atMillis)
             .installed(installed)
             .sourceId(sourceId)
+            .dataset(dataset)
             .failure(failure)
             .httpStatus(httpStatus)
             .cause(cause)
@@ -71,6 +79,7 @@ public class SyncResult private constructor(
             "atMillis" to atMillis,
             "installed" to installed,
             "sourceId" to sourceId,
+            "dataset" to dataset,
             "failure" to failure,
             "httpStatus" to httpStatus,
             "warnings" to warnings,
@@ -94,6 +103,8 @@ public class SyncResult private constructor(
             private set
         internal var sourceId: String? = null
             private set
+        internal var dataset: Dataset? = null
+            private set
         internal var failure: SyncFailure? = null
             private set
         internal var httpStatus: Int? = null
@@ -115,6 +126,8 @@ public class SyncResult private constructor(
             }
 
         public fun sourceId(sourceId: String?): Builder = apply { this.sourceId = sourceId }
+
+        public fun dataset(dataset: Dataset?): Builder = apply { this.dataset = dataset }
 
         public fun failure(failure: SyncFailure?): Builder = apply { this.failure = failure }
 

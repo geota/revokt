@@ -11,6 +11,7 @@ import dev.revokt.Dataset
 import dev.revokt.FilterFormat
 import dev.revokt.Freshness
 import dev.revokt.LogLevel
+import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
@@ -30,6 +31,7 @@ import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.CrliteRecord
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.resets
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
@@ -46,9 +48,9 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * One sync's [result], what it added to `storeFailures` (spec §6.5), for the loader to count, and the `updater.json`
- * record it wrote ([updater]; null when it wrote none: its read or its write threw), which the schedule reads the
- * source's `backoffUntilMillis` and the seed `STALE` gate from (#147), so it never reads the store again.
+ * One sync's [result], what it added to `storeFailures` (spec §6.5), for the loader to count, and the `CRLITE`
+ * `updater.json` record it wrote ([updater]; null when it wrote none: its read or its write threw), which the schedule
+ * reads the source's `backoffUntilMillis` and the seed `STALE` gate from (#147), so it never reads the store again.
  */
 internal class SyncRun(
     val result: SyncResult,
@@ -59,62 +61,77 @@ internal class SyncRun(
 }
 
 /**
- * The CRLite updater for one Remote Settings source, dataset and channel (spec §11's 0.2 row: "CRLite updater and the
- * updater record over `RevoktStorage.inMemory()`"): [syncOnce] syncs one generation, from the cursor when the store holds
- * one (#141) and the whole collection otherwise (#137). The schedule is the loader's (#147), which runs [syncOnce] on its
- * dispatcher, never two at once.
+ * One dataset's part of a sync ([DatasetSync.sync]): its own [result], what it added to `storeFailures`, the
+ * `updater.json` record it ends with ([record]; a dataset whose read threw runs no sync and writes nothing), whether the
+ * install already wrote it ([written]), and the longest server wait its responses carried ([serverBackoffMillis]). The
+ * source loop ([RemoteSettingsSync]) writes [record], with the source's one backoff and failure count, unless [written]
+ * and unchanged.
+ */
+internal class DatasetRun(
+    val result: SyncResult,
+    val storeFailures: Int,
+    val record: UpdaterRecord,
+    val written: Boolean,
+    val serverBackoffMillis: Long?,
+) {
+    override fun toString(): String = "DatasetRun($result, storeFailures=$storeFailures, record=$record)"
+}
+
+/**
+ * One dataset of a Remote Settings source, the per-dataset handler of spec §7.1 "Datasets in one sync": the source loop
+ * ([RemoteSettingsSync]) reads `monitor/changes` once and runs [sync] for each dataset in turn, each with its own
+ * `updater.json`, watermark, cursor and `lastVerified*` under [store]. What every dataset shares (the changeset, `_since`,
+ * verification, the rollback guard, the re-flip, the end) is here; what differs (the schema, the generation and its
+ * install) is the subclass's [Attempt.checked]. [CrliteDatasetSync] is the first.
  *
- * [client] is the source's client for `CRLITE`, [store] the dataset and channel's layout over the store, [snapshot] the
- * published snapshot this sync reads the live generation from and publishes to, and [verifier] the content-signature
- * and x5u-chain verifier. No step reads a policy value: the sync rules compare signed timestamps only (§7.1).
+ * [client] is the source's client for this dataset, [store] the dataset and channel's layout over the store, and
+ * [snapshot] the published snapshot this sync reads the live generation from and publishes to. No step reads a policy
+ * value: the sync rules compare signed timestamps only (§7.1).
  */
 @OptIn(dev.revokt.RevoktInternalApi::class)
-internal class CrliteSync(
-    private val client: RemoteSettingsClient,
-    private val store: StoreLayout,
-    private val engine: RevocationEngine,
-    private val snapshot: SnapshotRef,
-    private val verifier: SignatureVerifier,
-    private val logger: RevoktLogger,
+internal abstract class DatasetSync(
+    val client: RemoteSettingsClient,
+    val store: StoreLayout,
+    protected val snapshot: SnapshotRef,
+    protected val logger: RevoktLogger,
 ) {
+    val dataset: Dataset get() = store.dataset
+
+    /**
+     * What a generation this dataset installs from a sync measures its age from (§7.2): `RECORD_LAST_MODIFIED`, or
+     * `LAST_VERIFIED_POLL`, which never sends `If-None-Match`, since a 304 verifies nothing, and writes
+     * `datasetVerifiedPollAtMillis` at every install and every `UNCHANGED` (intermediates.md "Freshness").
+     */
+    abstract val freshness: Freshness
+
     init {
-        require(store.dataset == Dataset.CRLITE) { "the CRLite updater syncs CRLITE, not ${store.dataset}" }
         requireNotNull(
-            client.source.collection(Dataset.CRLITE),
-        ) { "${client.source.sourceId} has no CRLite collection" }
+            client.source.collection(store.dataset),
+        ) { "${client.source.sourceId} has no ${store.dataset} collection" }
     }
 
     /**
-     * One sync at [nowMillis], the loader's one clock read for it, in the order of #137 and #141 (spec §5.1, §6.3, §6.5,
-     * §7.1, §7.2):
-     * 1. Under the source's persisted backoff (`backoffUntilMillis` after now) → `SKIPPED` (`BACKOFF`), the attempt
-     *    fields written.
-     * 2. Poll `monitor/changes`, then fetch the collection's changeset at its `_expected`: from the served generation's
+     * This dataset's part of a sync at [now], the loader's one clock read for it, from its `updater.json` as the loop
+     * read it ([loaded]) and its collection's `_expected` from `monitor/changes` ([expected]), in the order of #137 and
+     * #141 (spec §5.1, §6.3, §6.5, §7.1, §7.2); the source's backoff and `monitor/changes` are the loop's:
+     * 2. Fetch the collection's changeset at its `_expected`: from the served generation's
      *    own `<ts>` (`_since=<ts>`) when its file loads (spec §6.5 Load), that `<ts>` is the live generation's and the
      *    pointer names it, else the whole collection; `If-None-Match: "<ts>"` goes beside it only while `updater.json`
-     *    is not behind `<ts>`, so a 304, which is `UNCHANGED`, never stands in for the repair (§7.1).
+     *    is not behind `<ts>`, so a 304, which is `UNCHANGED`, never stands in for the repair (§7.1), and never for a
+     *    `LAST_VERIFIED_POLL` dataset.
      * 3. Verify it ([ChangesetVerifier]) over the stored records with its changes merged, tombstones first
      *    ([ContentSignature.merge]); everything after reads only the verified records and `<ts>`
      *    ([ChangesetVerification.Verified]), never the changeset's `changes`. A `_since` changeset whose changes do not
      *    merge, or whose signature fails as Firefox's `InvalidSignatureError` does ([SyncFailure.resets]), is
      *    fetched once more as the whole collection, which must verify (§7.1 "reset-and-retry once"); any other failure
      *    ends the sync.
-     * 4. The schema check and the channel filter ([RemoteSettingsClient.checkRecords]): `SCHEMA_REJECTED`.
-     * 5. The generation's records and names ([placeFilters]): not exactly one full, or two attachments that map to one
-     *    name, is `INDEX_INCONSISTENT` before any body is fetched.
-     * 6. The rollback guard before any body ([SyncRules.decide]): `UNCHANGED`, `SKIPPED` (`ROLLBACK_REFUSED`), or on.
-     * 7. The cap before any body: a signed record over `MAX_FILTER_BYTES` is `ATTACHMENT_OVER_CAP`, and nothing is
-     *    fetched. There is no per-sync total, as neither Firefox nor upki has one (the maintainer's decision on #137;
-     *    `MAX_SYNC_BYTES` is dropped).
-     * 8. Each body, one at a time, full or delta: reused without a fetch when its blob is stored and re-hashes (§6.5,
-     *    #201), as Firefox and upki reuse a filter on disk whose hash matches; otherwise fetched, checked against its
-     *    signed size and hash and written as its blob (a stored blob that did not re-hash is rewritten,
-     *    `storeFailures++`).
-     * 9. [buildIndex], then [install] in §6.5's order, which writes `updater.json` after the pointer flip; on success
-     *    the store is pruned ([pruneAfter]) when the pointer read `Found` before the install with every generation it
-     *    named reading, which a flip that healed a malformed pointer never does (#256).
+     * 4. to 9. [Attempt.checked]: the schema, the generation, the rollback guard before any body ([decide]: `UNCHANGED`,
+     *    `SKIPPED` (`ROLLBACK_REFUSED`), or on), and the install in §6.5's order, which writes `updater.json` after the
+     *    pointer flip; on success the store is pruned ([pruneAfter]) when the pointer read `Found` before the install with
+     *    every generation it named reading, which a flip that healed a malformed pointer never does (#256).
      *
-     * Every outcome but `INSTALLED` writes `updater.json` itself ([UpdaterTransitions.after]), and none deletes anything:
+     * Every outcome but `INSTALLED` leaves `updater.json` to the loop ([UpdaterTransitions.after], [DatasetRun.record]),
+     * and none deletes anything:
      * a failed install's blobs and generation file are reused by the next attempt. The cursor, `lastVerified*` and the
      * watermark advance only through an install, or through a repair at the live generation's `<ts>`: the re-flip, the
      * heal-install, or an `UNCHANGED` whose `updater.json` was behind it (spec §6.5). Every throwable is
@@ -131,10 +148,22 @@ internal class CrliteSync(
      * re-hashes reused. Both are store repairs: the sync stays `UNCHANGED`, as the served generation does not change,
      * and neither is pruned after (#137's notes from #184 and #190).
      */
-    fun syncOnce(nowMillis: Long): SyncRun = Attempt(nowMillis).run()
+    fun sync(
+        now: Long,
+        loaded: LoadedUpdater,
+        expected: ClientResult<Long>,
+        shared: SourceSync,
+    ): DatasetRun = attempt(now, loaded, shared).run(expected)
+
+    /** One attempt of this dataset at [now], of the subclass's kind. */
+    protected abstract fun attempt(
+        now: Long,
+        loaded: LoadedUpdater,
+        shared: SourceSync,
+    ): Attempt
 
     /** What fetching one changeset gave: its verified records, a failure to verify, or the end of the sync. */
-    private sealed interface Fetched {
+    protected sealed interface Fetched {
         class Verified(
             val verified: ChangesetVerification.Verified,
         ) : Fetched
@@ -151,53 +180,58 @@ internal class CrliteSync(
         ) : Fetched
     }
 
-    /** One sync's state: what it read, what it fetched and what the failure path writes. */
+    /**
+     * One dataset's sync state: what it read, what it fetched and the record the failure path leaves. [shared] is what
+     * the datasets of one sync share: one x5u result per URL and one attachment base (§7.1).
+     */
     @OptIn(RevoktInternalApi::class)
-    private inner class Attempt(
-        private val now: Long,
+    protected abstract inner class Attempt(
+        protected val now: Long,
+        loaded: LoadedUpdater,
+        private val shared: SourceSync,
     ) {
-        private val source = client.source
-        private val channel = store.channel
+        protected val source: MozillaRemoteSettings = client.source
 
         /** Whether a throw now is in a store access, `STORE_FAILED` unless fatal ([thrown]); else `INTERNAL_ERROR`. */
-        private var storing = true
+        protected var storing: Boolean = true
 
-        /**
-         * The `updater.json` this sync read; null until the read returns, and while it is null nothing writes
-         * `updater.json`, so a read that throws never has an empty record written over the real file (#209: that would
-         * drop the watermark, `seedInstalledAtMillis` and every source's cursor, `lastVerified*` and backoff).
-         */
-        private var read: UpdaterRecord? = null
-
-        /** The record read, for every step after the read. */
-        private val record: UpdaterRecord get() = checkNotNull(read) { "updater.json is read first" }
-        private var storeFailures = 0
+        /** The `updater.json` the loop read for this dataset (a read that threw runs no attempt, #209). */
+        protected val record: UpdaterRecord = loaded.record
+        protected var storeFailures: Int = loaded.storeFailures
         private var backoff: Long? = null
         private var lastStatus: Int? = null
 
-        private val reads = Reads()
-        private val gates = Gates()
+        protected val reads: Reads = Reads()
+        protected val gates: Gates = Gates()
 
         /** Set once the first body fetch starts: from there on the sync is an *install* (§6.5's order). */
-        private var installing = false
+        protected var installing: Boolean = false
 
-        /** The result once [install] activated, flipped and wrote `updater.json`: nothing after may undo it. */
+        /** The result once the install activated, flipped and wrote `updater.json`: nothing after may undo it. */
         private var done: SyncResult? = null
 
-        /** The `updater.json` record this sync wrote, once a write of it returned ([SyncRun.updater]). */
-        private var written: UpdaterRecord? = null
+        /** The `updater.json` record this sync ends with ([DatasetRun.record]); [wrote] when the install wrote it. */
+        private var next: UpdaterRecord? = null
+        private var wrote = false
 
         @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
-        fun run(): SyncRun {
+        fun run(expected: ClientResult<Long>): DatasetRun {
             val result =
                 try {
-                    steps()
+                    steps(expected)
                 } catch (t: Throwable) {
                     restoreInterrupt(t)
                     thrown(t)
                 }
-            return SyncRun(result, storeFailures, written)
+            // Every end sets it: the install's flip, or end() on every other path, thrown()'s included.
+            return DatasetRun(result, storeFailures, checkNotNull(next) { "the sync ended" }, wrote, backoff)
         }
+
+        /**
+         * Steps 4 to 9 over the [verified] changeset: the dataset's schema, its generation, the rollback guard ([decide])
+         * and the install ([installed]); the sync's result.
+         */
+        protected abstract fun checked(verified: ChangesetVerification.Verified): SyncResult
 
         /**
          * The sync after [t] escaped a step. Once the install has flipped ([done]) it stays `INSTALLED` and its
@@ -222,7 +256,7 @@ internal class CrliteSync(
          * [access] as a store access, so a store that throws is `STORE_FAILED` ([thrown]); [storing] is restored after
          * it returns, never on a throw.
          */
-        private inline fun <T> stored(access: () -> T): T {
+        protected inline fun <T> stored(access: () -> T): T {
             val before = storing
             storing = true
             val value = access()
@@ -230,17 +264,10 @@ internal class CrliteSync(
             return value
         }
 
-        private fun steps(): SyncResult {
-            val loaded = LoadedUpdater.of(store.updater(now))
-            read = loaded.record
-            storeFailures += loaded.storeFailures
-            val nextAttempt = UpdaterTransitions.nextAttemptAtMillis(record, source.sourceId, now)
-            if (nextAttempt != null && nextAttempt > now) return end(Ended(SyncFailure.BACKOFF, "backoff"))
+        private fun steps(listed: ClientResult<Long>): SyncResult {
             val base = stored { reads.deltaBase() }
             storing = false
-            val polled = client.pollChanges()
-            val expected = ok(polled) { return it }
-            gates.nearCap(polled, "monitor/changes", RevoktLimits.MAX_JSON_BYTES)
+            val expected = ok(listed) { return it }
             // _since is the served file's own <ts>, from the same read as the merge base, as Firefox's `_since` is its
             // local data's own timestamp (§7.1): never the updater.json cursor, so after a fallback (the seed, or
             // `previous`, live while the cursor names a newer generation) a 304 speaks for the generation served. It is
@@ -250,8 +277,9 @@ internal class CrliteSync(
             val since = base?.lastModified?.takeIf { it == reads.liveTimestamp() && reads.pointed() }
             val merged = if (since != null) base.records else emptyList()
             // If-None-Match only while updater.json is not behind: behind it, the changeset since <ts> verifies and the
-            // UNCHANGED writes the repair (§6.5), which an unsigned 304 must never stand in for.
-            val conditional = since != null && !reads.behind(since)
+            // UNCHANGED writes the repair (§6.5), which an unsigned 304 must never stand in for; and never for a
+            // LAST_VERIFIED_POLL dataset, whose every poll must verify (§7.1 "Datasets in one sync").
+            val conditional = since != null && !reads.behind(since) && freshness != Freshness.LAST_VERIFIED_POLL
             val verified =
                 when (val fetched = Changesets().verified(expected, since, conditional, merged)) {
                     is Fetched.Verified -> fetched.verified
@@ -259,14 +287,7 @@ internal class CrliteSync(
                     is Fetched.Ended -> return fetched.result
                     Fetched.Unmergeable -> error("only a _since changeset is unmergeable, and it is fetched again")
                 }
-            val crlite = ok(client.checkRecords(verified.records, channel)) { return it }
-            val count = crlite.size.toLong()
-            gates.nearCap(
-                count,
-                RevoktLimits.MAX_CHANGESET_RECORDS.toLong(),
-                "records",
-            ) { "$channel holds $count records" }
-            return generation(verified, crlite)
+            return checked(verified)
         }
 
         /** The changeset fetches of one sync, which share one [ChangesetVerifier] (§7.1: one x5u fetch per URL per sync). */
@@ -285,7 +306,7 @@ internal class CrliteSync(
                 conditional: Boolean,
                 base: List<JsonObject>,
             ): Fetched {
-                val signatures = ChangesetVerifier(client, verifier, now)
+                val signatures = shared.signatures
                 val first = changeset(signatures, expected, since, conditional, base)
                 val why =
                     when {
@@ -354,26 +375,25 @@ internal class CrliteSync(
             }
         }
 
-        /** Steps 5 and 6, over the [verified] changeset's schema-checked records of the channel, [crlite]. */
-        private fun generation(
-            verified: ChangesetVerification.Verified,
-            crlite: List<CrliteRecord>,
-        ): SyncResult {
-            val ts = verified.timestamp
-            val records = crlite.map { it.toFilterRecord() }
-            val placed =
-                when (val placement = placeFilters(records, channel)) {
-                    is Placement.Placed -> placement.filters
-                    is IndexBuild.Refused -> return refused(placement)
-                }
+        /**
+         * Step 6 for a verified changeset at [ts], before any body: the sync's end when it installs nothing ([SyncRules]:
+         * `UNCHANGED`, `ROLLBACK_REFUSED`, or the re-flip of the served generation), else the install to make.
+         */
+        protected fun decide(ts: Long): Decision {
             val live = reads.liveTimestamp()
             val decision = SyncRules.decide(ts, record.watermarkMillis, live)
             // The live generation's install activated but its flip did not land: retry it, never stop (#190).
             // Never back: a pointer whose live is newer than the served generation and reads is left alone (#335 review).
             val reflip = decision == SyncDecision.UNCHANGED && !reads.pointed() && !reads.newerLive(ts)
-            if (!reflip) decided(decision, ts)?.let { return it }
-            if (reflip) reflipped(ts)?.let { return it }
-            return fetched(verified, crlite, records, placed, noneLoaded = live == null, repair = reflip)
+            if (!reflip) decided(decision, ts)?.let { return Decision.End(it) }
+            if (reflip) {
+                reflipped(ts)?.let { repaired ->
+                    // The re-flip verified the served generation's changeset: a LAST_VERIFIED_POLL age restarts.
+                    if (repaired.outcome == SyncOutcome.UNCHANGED) verifiedPoll()
+                    return Decision.End(repaired)
+                }
+            }
+            return Decision.Install(noneLoaded = live == null, repair = reflip)
         }
 
         /**
@@ -382,9 +402,9 @@ internal class CrliteSync(
          * counted by [Reads.deltaBase]; a failed step 3 is counted here: each once.
          */
         private fun reflipped(ts: Long): SyncResult? {
-            val served = snapshot.servedFile() ?: return null
+            val served = snapshot.servedFile(dataset) ?: return null
             val stored = (stored { store.stored(served) } as? StoreRead.Found)?.value ?: return null
-            val generationId = snapshot.snapshot.datasets[Dataset.CRLITE]?.generationId
+            val generationId = snapshot.snapshot.datasets[dataset]?.generationId
             if (stored.generationId != generationId || stored.timestampMillis != ts) return null
             if (!stored { store.blobsMatch(stored) }) {
                 // Step 3 failed: a failed load, counted once, here; the heal-install's rewrite of its blobs is not
@@ -399,85 +419,12 @@ internal class CrliteSync(
         }
 
         /**
-         * Steps 7 to 9 for the [placed] filters of [records] (the channel's [crlite] records); [noneLoaded] when no
-         * generation was live at the decision, so the install sets the watermark to `<ts>` (§7.1); [repair] for the
-         * heal-install of the served generation (spec §6.5), which stays `UNCHANGED` and is never pruned after.
-         */
-        private fun fetched(
-            verified: ChangesetVerification.Verified,
-            crlite: List<CrliteRecord>,
-            records: List<FilterRecord>,
-            placed: List<PlacedFilter>,
-            noneLoaded: Boolean,
-            repair: Boolean,
-        ): SyncResult {
-            val ts = verified.timestamp
-            val byId = crlite.associateBy { it.id }
-            val attachments = placed.map { byId.getValue(it.record.id) }
-            gates.cap(attachments)?.let { return it }
-            installing = true
-            val bodies = Bodies()
-            for (r in attachments) bodies.fetch(r)?.let { return it }
-            val built =
-                when (val build = buildIndex(records, channel) { bodies.bytes(byId.getValue(it.id)) }) {
-                    is IndexBuild.Built -> build
-                    is IndexBuild.Refused -> return refused(build)
-                }
-            bodies.unlisted(placed)?.let { filter ->
-                val detail = "${filter.record.id} is in an encoding the engine does not list (${engine.formats})"
-                return end(Ended(SyncFailure.FORMAT_UNSUPPORTED, detail))
-            }
-            val pending = pending(verified, built, bodies.format(placed))
-            return installed(pending, noneLoaded, repair)
-        }
-
-        /**
-         * The generation to install: its generation file (spec §6.5), the verified payload's records and `<ts>` with the
-         * signature that verified them and its leaf's SHA-256, and [built]'s index and placed filters. Its id,
-         * `"<ts>/<last placed record id>"` (spec §4 `DataState.generationId`), is derived from them.
-         */
-        private fun pending(
-            verified: ChangesetVerification.Verified,
-            built: IndexBuild.Built,
-            format: FilterFormat,
-        ): PendingGeneration {
-            val raw = checkNotNull(verified.entry.signature?.let(RawSignature::decode)) { "a verified signature" }
-            val records = checkNotNull(ContentSignature.payloadRecords(verified.records)) { "verified records" }
-            val file =
-                GenerationFile(
-                    dataset = Dataset.CRLITE,
-                    channel = channel,
-                    freshness = Freshness.RECORD_LAST_MODIFIED,
-                    seedFormat = null,
-                    signature = raw.toByteString(),
-                    signerLeafSha256 =
-                        verified.path.links[0]
-                            .der
-                            .toByteString()
-                            .sha256(),
-                    records = records,
-                    lastModified = verified.timestamp,
-                )
-            return PendingGeneration(file, built.filters, built.index, format)
-        }
-
-        /** Runs [install] for [pending] and ends the sync with its outcome; a successful install is then pruned to. */
-        private fun installed(
-            pending: PendingGeneration,
-            noneLoaded: Boolean,
-            repair: Boolean,
-        ): SyncResult =
-            installed(pending.file.lastModified, noneLoaded, repair) { publication, updated ->
-                install(pending, engine, store, snapshot, publication, updated, logger)
-            }
-
-        /**
          * Ends the sync with the outcome of [flip] (an install, or the re-flip) of a generation at [ts], given its
          * publication and the `updater.json` to write: `INSTALLED`, pruned to when [InstallResult.Installed.prunable];
          * for a [repair] of the served generation (the re-flip or the heal-install, spec §6.5), `UNCHANGED` and never
          * pruned to.
          */
-        private inline fun installed(
+        protected fun installed(
             ts: Long,
             noneLoaded: Boolean,
             repair: Boolean,
@@ -492,6 +439,7 @@ internal class CrliteSync(
                     ts,
                     serverBackoffMillis = backoff,
                     noneLoaded = noneLoaded,
+                    verifiedPoll = freshness == Freshness.LAST_VERIFIED_POLL,
                 )
             val publication =
                 Publication(
@@ -503,10 +451,11 @@ internal class CrliteSync(
                 )
             return when (val result = flip(publication, updated)) {
                 is InstallResult.Installed -> {
-                    written = updated
+                    next = updated
+                    wrote = true
                     storeFailures += result.storeFailures
                     val outcome = if (repair) SyncOutcome.UNCHANGED else SyncOutcome.INSTALLED
-                    val generations = if (repair) emptyMap() else mapOf(Dataset.CRLITE to result.generationId)
+                    val generations = if (repair) emptyMap() else mapOf(dataset to result.generationId)
                     val installed = result(outcome, null, emptyList(), generations)
                     done = installed
                     // Only over a pointer that read, every generation it named reading: never after a heal (#256) or a
@@ -528,40 +477,27 @@ internal class CrliteSync(
             ts: Long,
         ): SyncResult? =
             when (decision) {
-                SyncDecision.INSTALL -> null
-                SyncDecision.UNCHANGED -> end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind)))
-                SyncDecision.ROLLBACK_REFUSED -> end(Ended(SyncFailure.ROLLBACK_REFUSED, "$ts rolls back"))
+                SyncDecision.INSTALL -> {
+                    null
+                }
+
+                SyncDecision.UNCHANGED -> {
+                    verifiedPoll()
+                    end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind), verifiedPoll = true))
+                }
+
+                SyncDecision.ROLLBACK_REFUSED -> {
+                    end(Ended(SyncFailure.ROLLBACK_REFUSED, "$ts rolls back"))
+                }
             }
 
         /** The checks on sizes before and around the bodies: the cap and the half-cap warnings (§4, §5.1 limits). */
-        private inner class Gates {
+        protected inner class Gates {
             /** The `CAP_NEAR_LIMIT` warnings of this sync (§4), on whatever result it ends with. */
             val nearCaps = ArrayList<RevoktWarning>()
 
             /** The items [nearCaps] warns about. */
             private val warned = HashSet<String>()
-
-            /**
-             * Spec §5.1's cap over [attachments], every placed record's, before any body is fetched: a signed record
-             * declaring more than `MAX_FILTER_BYTES` is `ATTACHMENT_OVER_CAP`, or null. Otherwise each declared size
-             * above half of `MAX_FILTER_BYTES` is a `CAP_NEAR_LIMIT` warning (§4: "the signed size notwithstanding"), a
-             * reused full's included.
-             */
-            fun cap(attachments: List<CrliteRecord>): SyncResult? {
-                val max = client.limits.maxFilterBytes
-                attachments.firstOrNull { it.attachment.size > max }?.let { over ->
-                    val detail = "${over.id}: ${over.attachment.size} bytes declared, cap $max"
-                    return end(Ended(SyncFailure.ATTACHMENT_OVER_CAP, detail))
-                }
-                for (r in attachments) {
-                    nearCap(
-                        r.attachment.size,
-                        RevoktLimits.MAX_FILTER_BYTES,
-                        r.id,
-                    ) { "${r.id}: ${r.attachment.size} bytes" }
-                }
-                return null
-            }
 
             /** A `CAP_NEAR_LIMIT` warning for [what]'s body when [result] read one above half of [cap] (§4). */
             fun nearCap(
@@ -589,62 +525,8 @@ internal class CrliteSync(
             }
         }
 
-        /**
-         * The bodies of one generation, fetched one at a time and each written as its blob as it arrives (§6.5: "write …,
-         * drop the body"); none stays here. A body whose blob is stored and re-hashes is not fetched.
-         */
-        private inner class Bodies {
-            private val encodings = HashMap<String, Encoding?>()
-
-            /**
-             * [r]'s blob: kept without a fetch when it is stored and re-hashes (#201: every stored filter is re-hashed
-             * before it is reused), else fetched and written, a rewrite of one that did not re-hash counting a store
-             * failure. The failure that ends the sync, or null.
-             */
-            fun fetch(r: CrliteRecord): SyncResult? {
-                if (stored { store.blob(r.attachment.sha256) } == BlobState.MATCH) return null
-                val bytes = attachment(r) { return it }
-                val write = stored { store.putBlob(bytes) }
-                if (write == BlobWrite.REWRITTEN && r.attachment.sha256.hex() !in reads.countedBlobs) storeFailures++
-                return null
-            }
-
-            /** [r]'s body for [buildIndex], which reads each once, from its blob, re-hashed. Its encoding is noted. */
-            fun bytes(r: CrliteRecord): ByteArray {
-                val bytes =
-                    stored { checkNotNull(store.readBlob(r.attachment.sha256)) { "the blob of ${r.id} is gone" } }
-                encodings[r.id] = encoding(bytes)
-                return bytes
-            }
-
-            /**
-             * The first of [placed] whose encoding [engine] does not list (spec §3.2 `FORMAT_UNSUPPORTED`; the lead's
-             * decision on #137: the check covers every placed filter, a full or a delta), or null. Called after
-             * [buildIndex] decoded every placed filter, so each encoding is known.
-             */
-            fun unlisted(placed: List<PlacedFilter>): PlacedFilter? =
-                placed.firstOrNull {
-                    checkNotNull(encodings[it.record.id]) { "decoded" }.toFilterFormat() !in engine.formats
-                }
-
-            /**
-             * The generation's format: the full's encoding. A delta may be in another one the engine lists, and each is
-             * read as served (the maintainer's decision on #137, as Firefox's `cert_storage` and upki read each filter).
-             * Called after [buildIndex] decoded every placed filter.
-             */
-            fun format(placed: List<PlacedFilter>): FilterFormat =
-                checkNotNull(encodings[placed.first { it.full }.record.id]) { "decoded" }.toFilterFormat()
-
-            private fun encoding(bytes: ByteArray): Encoding? =
-                try {
-                    ClubcardFilters.encodingOf(bytes)
-                } catch (ignored: ClubcardFormatException) {
-                    null // buildIndex decodes every placed filter and refuses this one (FILTER_UNREADABLE).
-                }
-        }
-
         /** What this sync reads of the store and the snapshot beyond `updater.json`, and the prune after an install. */
-        private inner class Reads {
+        protected inner class Reads {
             /** The generation files whose failure this sync counted, for the install ([Publication.counted]). */
             val counted = HashSet<String>()
 
@@ -690,7 +572,7 @@ internal class CrliteSync(
              * generations and of its `previous` candidates do not count it again (#335 review): each fault once.
              */
             fun deltaBase(): GenerationFile? {
-                val served = snapshot.servedFile() ?: return null
+                val served = snapshot.servedFile(dataset) ?: return null
                 val read = store.stored(served)
                 if (read is StoreRead.Found) return read.value.file
                 count(served)
@@ -702,13 +584,14 @@ internal class CrliteSync(
             }
 
             /**
-             * The `sourceTimestampMillis` of the dataset's live generation as the snapshot publishes it, for [SyncRules];
-             * null when it has none (no generation loaded, §7.1: the stored watermark is then not read).
+             * The signed `<ts>` of the dataset's live generation as the snapshot publishes it, for [SyncRules], never a
+             * `LAST_VERIFIED_POLL` dataset's poll time; null when it has none (no generation loaded, §7.1: the stored
+             * watermark is then not read).
              */
             fun liveTimestamp(): Long? {
-                val live = snapshot.snapshot.datasets[Dataset.CRLITE] ?: return null
+                val live = snapshot.snapshot.datasets[dataset] ?: return null
                 live.generationId ?: return null
-                return live.sourceTimestampMillis
+                return live.signedTimestamp
             }
 
             /**
@@ -717,25 +600,48 @@ internal class CrliteSync(
              * is never pointed to, and its install is retried.
              */
             fun pointed(): Boolean {
-                val served = snapshot.servedFile() ?: return false
+                val served = snapshot.servedFile(dataset) ?: return false
                 return (stored { store.pointer() } as? StoreRead.Found)?.value?.live == served
             }
         }
 
-        /** This sync's attachment base, read before its first attachment fetch ([RemoteSettingsClient.attachmentBase]). */
-        private var attachmentBase: String? = null
-
-        /** [r]'s attachment under this sync's base, which is read once; a failure of either ends the sync ([ok]). */
-        private inline fun attachment(
+        /**
+         * [r]'s attachment under the sync's base ([SourceSync.attachmentBase]), which is read once for every dataset; a
+         * failure of either ends the sync ([ok]).
+         */
+        protected inline fun attachment(
             r: CrliteRecord,
             failed: (SyncResult) -> Nothing,
         ): ByteArray {
-            val base = attachmentBase ?: ok(client.attachmentBase(), failed).also { attachmentBase = it }
+            val base = ok(sharedBase(), failed)
             return ok(client.fetchAttachment(r, base), failed).toByteArray()
         }
 
+        /** The sync's attachment base, read by the first dataset that needs it, a failure included (§7.1: once). */
+        protected fun sharedBase(): ClientResult<String> =
+            shared.attachmentBase ?: client.attachmentBase().also { shared.attachmentBase = it }
+
+        /**
+         * A `LAST_VERIFIED_POLL` dataset's `UNCHANGED` verified its changeset: the served generation is published again
+         * with the poll's time as its `sourceTimestampMillis` (intermediates.md "Freshness"); `updater.json` takes it in
+         * the end's write ([UpdaterTransitions.after]'s `verifiedPoll`).
+         */
+        private fun verifiedPoll() {
+            if (freshness != Freshness.LAST_VERIFIED_POLL) return
+            val current = snapshot.snapshot
+            val live = current.datasets[dataset]?.takeIf { it.generationId != null } ?: return
+            val polled = live.copy(sourceTimestampMillis = now)
+            snapshot.publish(
+                GenerationSnapshot(
+                    current.generationEpoch + 1,
+                    current.datasets + (dataset to polled),
+                    current.coverageEndMillis,
+                ),
+            )
+        }
+
         /** [result]'s value, its backoff and status kept; on a failure, [failed] with the sync it ends. */
-        private inline fun <T> ok(
+        protected inline fun <T> ok(
             result: ClientResult<T>,
             failed: (SyncResult) -> Nothing,
         ): T {
@@ -765,40 +671,29 @@ internal class CrliteSync(
             return end(Ended(failure.failure, failure.detail, failure.cause))
         }
 
-        private fun refused(refusal: IndexBuild.Refused): SyncResult =
+        protected fun refused(refusal: IndexBuild.Refused): SyncResult =
             end(Ended(refusal.failure, refusal.detail, refusal.cause))
 
-        private fun backoff(millis: Long?) {
+        protected fun backoff(millis: Long?) {
             if (millis != null) backoff = maxOf(backoff ?: millis, millis)
         }
 
         /**
-         * Ends the sync as [ended] without an install, deleting nothing: writes `updater.json`
-         * ([UpdaterTransitions.after]; a write that fails is a store failure and leaves the outcome) unless its read
-         * never returned (#209), then the result.
+         * Ends the sync as [ended] without an install, deleting nothing: the `updater.json` record the loop writes
+         * ([UpdaterTransitions.after]), then the result. A `LAST_VERIFIED_POLL` dataset's `UNCHANGED` verified its
+         * changeset, so its record takes the poll's time.
          */
-        @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
-        private fun end(ended: Ended): SyncResult {
-            try {
-                // #209: a sync whose read of updater.json did not return writes nothing, leaving the file as it is.
-                read?.let {
-                    val next =
-                        UpdaterTransitions.after(
-                            it,
-                            source.sourceId,
-                            ended.failure,
-                            now,
-                            signedTimestampMillis = ended.verifiedAt,
-                            serverBackoffMillis = backoff,
-                        )
-                    store.writeUpdater(next, now)
-                    written = next
-                }
-            } catch (t: Throwable) {
-                restoreInterrupt(t)
-                storeFailures++
-                logger.safeLog(LogLevel.WARN, "writing ${store.root}/updater.json failed", t)
-            }
+        protected fun end(ended: Ended): SyncResult {
+            next =
+                UpdaterTransitions.after(
+                    record,
+                    source.sourceId,
+                    ended.failure,
+                    now,
+                    signedTimestampMillis = ended.verifiedAt,
+                    serverBackoffMillis = backoff,
+                    verifiedPoll = ended.verifiedPoll && freshness == Freshness.LAST_VERIFIED_POLL,
+                )
             if (ended.outcome == SyncOutcome.FAILED) {
                 val message = "${ended.failure}: ${ended.detail}"
                 logger.safeLog(LogLevel.WARN, "${source.sourceId} ${store.root}: $message", ended.cause)
@@ -806,7 +701,7 @@ internal class CrliteSync(
             return result(ended.outcome, ended.failure, emptyList(), emptyMap(), ended.cause)
         }
 
-        private fun result(
+        protected fun result(
             outcome: SyncOutcome,
             failure: SyncFailure?,
             warnings: List<RevoktWarning>,
@@ -819,6 +714,7 @@ internal class CrliteSync(
                 .atMillis(now)
                 .installed(installed)
                 .sourceId(source.sourceId)
+                .dataset(dataset.takeIf { failure != null })
                 .failure(failure)
                 .httpStatus(if (failure == SyncFailure.BACKOFF) null else lastStatus)
                 .cause(cause)
@@ -826,28 +722,57 @@ internal class CrliteSync(
                 .build()
     }
 
-    private fun warning(
+    protected fun warning(
         code: WarningCode,
         message: String,
     ): RevoktWarning =
         RevoktWarning
             .Builder()
             .code(code)
-            .dataset(Dataset.CRLITE)
+            .dataset(dataset)
             .message("${client.source.sourceId}: $message")
             .build()
 
     /**
      * How a sync that installs nothing ended: `UNCHANGED` when [failure] is null, else its outcome, `SKIPPED` or
      * `FAILED`. [verifiedAt] is the `<ts>` an `UNCHANGED` sync writes `updater.json` at as its install would, when the
-     * file's cursor or watermark was behind it (spec §6.5); null writes the attempt fields only.
+     * file's cursor or watermark was behind it (spec §6.5); null writes the attempt fields only. [verifiedPoll] for an
+     * `UNCHANGED` whose changeset verified, which a 304 never is.
      */
-    private class Ended(
+    protected class Ended(
         val failure: SyncFailure?,
         val detail: String,
         val cause: Throwable? = null,
         val verifiedAt: Long? = null,
+        val verifiedPoll: Boolean = false,
     ) {
         val outcome: SyncOutcome get() = if (failure != null) failure.outcome else SyncOutcome.UNCHANGED
     }
+
+    /** What [Attempt.decide] decided: the sync's [End], or the [Install] to make (spec §7.1, §6.5). */
+    protected sealed interface Decision {
+        class End(
+            val result: SyncResult,
+        ) : Decision
+
+        /**
+         * Install the changeset: [noneLoaded] when no generation was live at the decision, so the install sets the
+         * watermark to `<ts>` (§7.1); [repair] for the heal-install of the served generation (spec §6.5), which stays
+         * `UNCHANGED` and is never pruned after.
+         */
+        class Install(
+            val noneLoaded: Boolean,
+            val repair: Boolean,
+        ) : Decision
+    }
+}
+
+/**
+ * What the datasets of one sync share (spec §7.1): one [ChangesetVerifier], so an x5u URL is fetched and validated once
+ * per sync, and one attachment base result, read before the sync's first attachment fetch and kept even when it failed.
+ */
+internal class SourceSync(
+    val signatures: ChangesetVerifier,
+) {
+    var attachmentBase: ClientResult<String>? = null
 }

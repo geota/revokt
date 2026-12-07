@@ -5,7 +5,7 @@ package dev.revokt
 
 /**
  * What a generation's `sourceTimestamp` means, per dataset and source (spec §4, §7.2). Growable: a value joins when its
- * producer is built (M2 adds the OneCRL, CRLSet and denylist meanings).
+ * producer is built (M2 adds the CRLSet and denylist meanings).
  */
 public enum class Freshness {
     /** CRLite: the filter record's `last_modified`. */
@@ -13,4 +13,10 @@ public enum class Freshness {
 
     /** A seed's signed timestamp. */
     SEED_SIGNED_TIME,
+
+    /**
+     * OneCRL and intermediates: the local time a sync last verified the content signature over the served records, by an
+     * install or an `UNCHANGED` whose changeset verified, never by a 304 (spec §7.1 "Datasets in one sync", §7.2).
+     */
+    LAST_VERIFIED_POLL,
 }

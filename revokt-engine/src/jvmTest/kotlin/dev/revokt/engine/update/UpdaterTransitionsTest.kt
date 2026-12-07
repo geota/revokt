@@ -237,6 +237,63 @@ class UpdaterTransitionsTest {
     }
 
     @Test
+    fun `a verified poll writes datasetVerifiedPollAtMillis at an install and an UNCHANGED, and nothing else does`() {
+        val polled = record.copy(datasetVerifiedPollAtMillis = now - day)
+        assertEquals(
+            now,
+            UpdaterTransitions
+                .after(
+                    polled,
+                    RS,
+                    null,
+                    now,
+                    now - hour,
+                    verifiedPoll = true,
+                ).datasetVerifiedPollAtMillis,
+        )
+        assertEquals(
+            now,
+            UpdaterTransitions.after(polled, RS, null, now, verifiedPoll = true).datasetVerifiedPollAtMillis,
+        )
+        // Without it (a 304, a CRLite sync) and on every stopped sync, the poll time is kept.
+        assertEquals(now - day, UpdaterTransitions.after(polled, RS, null, now).datasetVerifiedPollAtMillis)
+        for (failure in listOf(failed, SyncFailure.ROLLBACK_REFUSED, SyncFailure.BACKOFF)) {
+            assertEquals(now - day, after(failure, from = polled).datasetVerifiedPollAtMillis, "$failure")
+            assertFailsWith<IllegalArgumentException> {
+                UpdaterTransitions.after(polled, RS, failure, now, verifiedPoll = true)
+            }
+        }
+    }
+
+    @Test
+    fun `the source's one count and backoff are taken from the highest and latest of every dataset's file`() {
+        val a =
+            UpdaterRecord(
+                sources =
+                    mapOf(RS to SourceRecord(consecutiveFailures = 1, backoffUntilMillis = now + hour)),
+            )
+        val b =
+            UpdaterRecord(
+                sources =
+                    mapOf(RS to SourceRecord(consecutiveFailures = 3, backoffUntilMillis = now - hour)),
+            )
+        val none = UpdaterRecord()
+        // A failure counts on from the highest count and waits its computed backoff (15 min × 2³).
+        val failedAfter = UpdaterTransitions.sourceAfter(listOf(a, b, none), RS, failed, now, null)
+        assertEquals(4, failedAfter.consecutiveFailures)
+        assertEquals(now + 2 * hour, failedAfter.backoffUntilMillis)
+        // BACKOFF fetched nothing: the latest backoff and the highest count are kept.
+        val backedOff = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncFailure.BACKOFF, now, null)
+        assertEquals(3 to now + hour, backedOff.consecutiveFailures to backedOff.backoffUntilMillis)
+        // ROLLBACK_REFUSED keeps the count; a success resets it; either takes the server's wait, or clears the backoff.
+        val refused = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncFailure.ROLLBACK_REFUSED, now, null)
+        assertEquals(3 to null, refused.consecutiveFailures to refused.backoffUntilMillis)
+        val ok = UpdaterTransitions.sourceAfter(listOf(a, b), RS, null, now, minute)
+        assertEquals(0 to now + minute, ok.consecutiveFailures to ok.backoffUntilMillis)
+        assertEquals(1, UpdaterTransitions.sourceAfter(emptyList(), RS, failed, now, null).consecutiveFailures)
+    }
+
+    @Test
     fun `ROLLBACK_REFUSED is not a feed failure`() {
         val r = after(SyncFailure.ROLLBACK_REFUSED)
         assertEquals(verified.copy(lastAttemptAtMillis = now), r.rs())

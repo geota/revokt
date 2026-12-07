@@ -135,6 +135,9 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
         var key: PrivateKey = leafKey.private,
     ) {
         val overrides = HashMap<String, (FetchRequest) -> FetchResponse>()
+
+        /** Answer every URL that starts with a key, after [overrides]. */
+        val prefixed = LinkedHashMap<String, (FetchRequest) -> FetchResponse>()
         var headers: Array<Pair<String, String>> = emptyArray()
         var signature: String? = null
         var tombstones: List<String> = emptyList()
@@ -144,7 +147,11 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
         var since: ((Long) -> List<String>)? = null
         private val signatures = HashMap<Pair<Long, List<String>>, String>()
 
-        val fetcher = ScriptedFetcher { request -> overrides[request.url]?.invoke(request) ?: answer(request) }
+        val fetcher =
+            ScriptedFetcher { request ->
+                val prefix = prefixed.entries.firstOrNull { request.url.startsWith(it.key) }?.value
+                (overrides[request.url] ?: prefix)?.invoke(request) ?: answer(request)
+            }
 
         val changesetUrl: String
             get() = "$base/buckets/security-state/collections/cert-revocations/changeset?_expected=$ts"
@@ -288,11 +295,8 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
         limits: FetchLimits = FetchLimits(),
         with: SignatureVerifier = verifier,
     ): SyncRun =
-        CrliteSync(
-            client(server.fetcher, source, limits),
-            store,
-            engine,
-            snapshot,
+        RemoteSettingsSync(
+            listOf(CrliteDatasetSync(client(server.fetcher, source, limits), store, engine, snapshot, logger)),
             with,
             logger,
         ).syncOnce(now)

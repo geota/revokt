@@ -72,7 +72,10 @@ internal object UpdaterTransitions {
      * generation loaded (§7.1): the watermark is then set to `<ts>`, lowered if it was higher, as Firefox's local
      * timestamp becomes the imported data's; otherwise it is raised to the higher of the two. [serverBackoffMillis] is
      * the longest `Backoff` or `Retry-After` of the sync's responses (`ClientResult.backoffMillis`), null when none.
+     * [verifiedPoll] when the sync, `INSTALLED` or `UNCHANGED`, verified a `LAST_VERIFIED_POLL` dataset's changeset: it
+     * then sets `datasetVerifiedPollAtMillis` to now in the same write (store.md, intermediates.md "Freshness").
      */
+    @Suppress("LongParameterList") // One per input of the transition; the last two are a dataset's or an install's.
     fun after(
         record: UpdaterRecord,
         sourceId: String,
@@ -81,10 +84,9 @@ internal object UpdaterTransitions {
         signedTimestampMillis: Long? = null,
         serverBackoffMillis: Long? = null,
         noneLoaded: Boolean = false,
+        verifiedPoll: Boolean = false,
     ): UpdaterRecord {
-        require(failure == null || signedTimestampMillis == null) { "a stopped sync ($failure) installs nothing" }
-        require(!noneLoaded || signedTimestampMillis != null) { "noneLoaded is an install's" }
-        require(serverBackoffMillis == null || serverBackoffMillis >= 0) { "a server backoff is negative" }
+        requireTransition(failure, signedTimestampMillis, serverBackoffMillis, noneLoaded, verifiedPoll)
         val outcome =
             when {
                 failure != null -> failure.outcome
@@ -95,10 +97,12 @@ internal object UpdaterTransitions {
         val source = source(attempted, outcome, failure, nowMillis, serverBackoffMillis)
         val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
         val success = if (succeeded) nowMillis else record.datasetLastSuccessAtMillis
+        val poll = if (verifiedPoll) nowMillis else record.datasetVerifiedPollAtMillis
         if (signedTimestampMillis == null) {
             return record.copy(
                 datasetLastAttemptAtMillis = nowMillis,
                 datasetLastSuccessAtMillis = success,
+                datasetVerifiedPollAtMillis = poll,
                 sources = record.sources + (sourceId to source),
             )
         }
@@ -109,8 +113,48 @@ internal object UpdaterTransitions {
             watermarkMillis = watermark,
             datasetLastAttemptAtMillis = nowMillis,
             datasetLastSuccessAtMillis = success,
+            datasetVerifiedPollAtMillis = poll,
             sources = record.sources + (sourceId to verified.copy(lastVerifiedLastModified = signedTimestampMillis)),
         )
+    }
+
+    /** [after]'s preconditions: a stopped sync installs and verifies nothing, and a server wait is never negative. */
+    private fun requireTransition(
+        failure: SyncFailure?,
+        signedTimestampMillis: Long?,
+        serverBackoffMillis: Long?,
+        noneLoaded: Boolean,
+        verifiedPoll: Boolean,
+    ) {
+        require(failure == null || signedTimestampMillis == null) { "a stopped sync ($failure) installs nothing" }
+        require(!noneLoaded || signedTimestampMillis != null) { "noneLoaded is an install's" }
+        require(!verifiedPoll || failure == null) { "only an INSTALLED or UNCHANGED sync verified the poll" }
+        require(serverBackoffMillis == null || serverBackoffMillis >= 0) { "a server backoff is negative" }
+    }
+
+    /**
+     * The source's one failure count and backoff after a whole sync of its datasets (spec §7.1 "Datasets in one sync":
+     * one backoff and one `consecutiveFailures` for the source, as Firefox has one poll and one server backoff), from the
+     * highest count and the latest backoff any of [records] holds for [sourceId] (fail closed: a file a crash left behind
+     * never shortens a backoff or forgives a failure), after [failure], the sync's (null: `INSTALLED` or `UNCHANGED`).
+     * Only `consecutiveFailures` and `backoffUntilMillis` of the result are meant; the loop writes them into every
+     * dataset's entry.
+     */
+    fun sourceAfter(
+        records: Collection<UpdaterRecord>,
+        sourceId: String,
+        failure: SyncFailure?,
+        nowMillis: Long,
+        serverBackoffMillis: Long?,
+    ): SourceRecord {
+        val entries = records.mapNotNull { it.sources[sourceId] }
+        val prior =
+            SourceRecord(
+                backoffUntilMillis = entries.mapNotNull { it.backoffUntilMillis }.maxOrNull(),
+                consecutiveFailures = entries.maxOfOrNull { it.consecutiveFailures } ?: 0,
+            )
+        val outcome = failure?.outcome ?: SyncOutcome.UNCHANGED
+        return source(prior, outcome, failure, nowMillis, serverBackoffMillis)
     }
 
     /**

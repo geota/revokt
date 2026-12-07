@@ -56,6 +56,24 @@ class GenerationFileTest {
     }
 
     @Test
+    fun `a dataset with no channel writes no channel member, and a channel that does not fit is malformed`() {
+        val file = Generations.sync(dataset = Dataset.ONECRL, channel = null)
+        val bytes = GenerationFileJson.write(file)
+        assertTrue(
+            text(bytes).startsWith("""{"dataset":"ONECRL","freshness":"RECORD_LAST_MODIFIED","generationVersion":1,"""),
+        )
+        val back = assertNotNull(read(bytes))
+        assertNull(back.channel)
+        assertEquals(Dataset.ONECRL, back.dataset)
+        // A channel on a dataset that has none, and none on CRLITE, are no generation.
+        assertNull(read(edited(bytes, "{\"dataset\"", "{\"channel\":\"COMPAT\",\"dataset\"")))
+        val crlite = GenerationFileJson.write(Generations.sync())
+        assertNull(read(edited(crlite, "\"channel\":\"COMPAT\",", "")))
+        assertFailsWith<IllegalArgumentException> { Generations.sync(channel = null) }
+        assertFailsWith<IllegalArgumentException> { Generations.sync(dataset = Dataset.ONECRL) }
+    }
+
+    @Test
     fun `the records member serialises to the signed payload, the seed's records json`() {
         val file = Generations.sync()
         assertContentEquals(ContentSignature.recordsJson(file.records, file.lastModified), file.payload)
@@ -236,10 +254,11 @@ internal object Generations {
         lastModified: Long = 1_762_430_400_000,
         signature: ByteArray = ByteArray(96) { 9 },
         seedFormat: Int? = null,
-        channel: CrliteChannel = CrliteChannel.COMPAT,
+        channel: CrliteChannel? = CrliteChannel.COMPAT,
+        dataset: Dataset = Dataset.CRLITE,
     ): GenerationFile =
         GenerationFile(
-            dataset = Dataset.CRLITE,
+            dataset = dataset,
             channel = channel,
             freshness = Freshness.RECORD_LAST_MODIFIED,
             seedFormat = seedFormat,

@@ -37,7 +37,8 @@ internal enum class BlobWrite { WRITTEN, REUSED, REWRITTEN }
 
 /**
  * Spec §6.5's content-addressed layout over a [StorageBackend] for one [dataset] and [channel], under the key prefix
- * `<dataset>/<channel>/`, both lowercase enum names:
+ * `<dataset>/<channel>/`, both lowercase enum names, the channel `all` for a dataset with none ([channel] null:
+ * `onecrl/all/`, `intermediates/all/`, spec §7.1 "Datasets in one sync"):
  * - `blobs/<sha256>`: every attachment, full or delta, under the SHA-256 its signed record gives;
  * - `generations/<sha256>`: one [GenerationFile] per generation, under the SHA-256 of its own bytes;
  * - `current`: the [Pointer], the one write that makes a generation live;
@@ -54,12 +55,19 @@ internal enum class BlobWrite { WRITTEN, REUSED, REWRITTEN }
 internal class StoreLayout(
     private val storage: StorageBackend,
     val dataset: Dataset,
-    val channel: CrliteChannel,
+    val channel: CrliteChannel?,
     val maxJsonBytes: Long = RevoktLimits.MAX_JSON_BYTES,
     val maxChangesetRecords: Int = RevoktLimits.MAX_CHANGESET_RECORDS,
 ) {
-    /** The key prefix of this dataset and channel, `<dataset>/<channel>`, both lowercase enum names. */
-    val root: String = dataset.name.lowercase() + "/" + channel.name.lowercase()
+    init {
+        require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }
+    }
+
+    /** The key prefix of this dataset and channel, `<dataset>/<channel>`, both lowercase enum names, or `<dataset>/all`. */
+    val root: String = dataset.name.lowercase() + "/" + (channel?.name?.lowercase() ?: NO_CHANNEL)
+
+    /** The CRLite channel of a `CRLITE` layout, which always has one. */
+    val crliteChannel: CrliteChannel get() = checkNotNull(channel) { "$root has no CRLite channel" }
 
     /** The size cap of a generation file here: [maxJsonBytes] plus 64 KiB (spec §6.5). */
     val generationCap: Long = GenerationFileJson.cap(maxJsonBytes)
@@ -194,6 +202,9 @@ internal class StoreLayout(
     companion object {
         /** The name of a generation's `index.bin` in its [dev.revokt.GenerationFiles]; it is never stored (§6.5). */
         const val INDEX: String = "index.bin"
+
+        /** The channel segment of a dataset that has no channel (spec §7.1, store.md). */
+        const val NO_CHANNEL: String = "all"
 
         private const val BLOBS = "blobs"
         private const val GENERATIONS = "generations"

@@ -8,6 +8,7 @@
 
 package dev.revokt.engine.update
 
+import dev.revokt.Dataset
 import dev.revokt.FilterFormat
 import dev.revokt.GenerationFiles
 import dev.revokt.LogLevel
@@ -43,8 +44,12 @@ internal class StoredGeneration(
     /** `<ts>`, the signed `last_modified`. */
     val timestampMillis: Long get() = file.lastModified
 
-    /** `"<ts>/<last placed record id>"` (spec §4 `DataState.generationId`). */
-    val generationId: String = "${file.lastModified}/${placed.last().record.id}"
+    /**
+     * `"<ts>/<last placed record id>"` (spec §4 `DataState.generationId`), or `"<ts>"` for a dataset that places no
+     * record (onecrl.md §2).
+     */
+    val generationId: String =
+        placed.lastOrNull()?.let { "${file.lastModified}/${it.record.id}" } ?: file.lastModified.toString()
 
     /** The signed record of the placed filter [p]. */
     fun record(p: PlacedFilter): CrliteRecord = byId.getValue(p.record.id)
@@ -89,10 +94,12 @@ internal fun StoreLayout.place(
     name: String,
     file: GenerationFile,
 ): StoredGeneration? {
-    val crlite = (CrliteSchema.check(file.records, channel, maxChangesetRecords) as? RecordCheck.Passed)?.records
+    // A dataset whose records carry no attachment places nothing (store.md); its own checks at Load join with it.
+    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList())
+    val crlite = (CrliteSchema.check(file.records, crliteChannel, maxChangesetRecords) as? RecordCheck.Passed)?.records
     val placed =
         crlite?.let { records ->
-            (placeFilters(records.map { it.toFilterRecord() }, channel) as? Placement.Placed)?.filters
+            (placeFilters(records.map { it.toFilterRecord() }, crliteChannel) as? Placement.Placed)?.filters
         } ?: return null
     return StoredGeneration(name, file, checkNotNull(crlite), placed)
 }
@@ -132,6 +139,8 @@ internal fun StoreLayout.loadFiles(
     read: FilterRead = FilterRead.WHOLE,
 ): LoadedGeneration? {
     require((index == null) == (format == null)) { "the index and the format are given together" }
+    // Only CRLite's filters go to the engine; another dataset's generation is its handler's to load (store.md).
+    if (dataset != Dataset.CRLITE) return null
     val bodies = LinkedHashMap<String, GenerationFiles.Checked>()
     for (p in generation.placed) bodies[p.record.id] = checkedBlob(generation.sha256(p)) ?: return null
     val built =
@@ -140,7 +149,7 @@ internal fun StoreLayout.loadFiles(
                 val build =
                     buildIndex(
                         generation.placed.map { it.record },
-                        channel,
+                        crliteChannel,
                         read,
                     ) { bodies.getValue(it.id).bytes }
             ) {
