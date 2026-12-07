@@ -47,6 +47,9 @@ internal class GenerationSnapshot(
  * - [generationFile]: the name of the stored generation file the engine was given this generation from (spec §6.5: the
  *   loader keeps the served generation's name beside the snapshot), null when it has none. A hash name cannot be
  *   derived from [generationId], so the next install's `previous`, the delta base and a retried flip read it here.
+ * - [signedTimestampMillis]: a `LAST_VERIFIED_POLL` dataset's signed `<ts>`, its [sourceTimestampMillis] being the time
+ *   of its last verified poll (intermediates.md "Freshness"); null for every other dataset, whose
+ *   [sourceTimestampMillis] is its `<ts>`. [signedTimestamp] is what the rollback floor, `UNCHANGED` and `_since` read.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -57,4 +60,9 @@ internal data class DatasetGeneration(
     val pending: Boolean,
     val staleGateOpen: Boolean,
     val generationFile: String? = null,
-)
+    val signedTimestampMillis: Long? = null,
+) {
+    /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
+    val signedTimestamp: Long?
+        get() = if (freshness == Freshness.LAST_VERIFIED_POLL) signedTimestampMillis else sourceTimestampMillis
+}

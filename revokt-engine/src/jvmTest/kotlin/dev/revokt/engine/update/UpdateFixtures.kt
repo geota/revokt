@@ -119,10 +119,10 @@ internal object UpdateFixtures {
         signature: ByteArray = ByteArray(96) { 9 },
         json: List<JsonObject> = recordsJson(records, bodies),
     ): PendingGeneration {
-        val built = built(records, bodies, store.channel)
+        val built = built(records, bodies, store.crliteChannel)
         for (p in built.filters) store.putBlob(bodies.getValue(p.record.filename))
         return PendingGeneration(
-            file(json, sourceTimestampMillis, freshness, signature, store.channel),
+            file(json, sourceTimestampMillis, freshness, signature, store.crliteChannel),
             built.filters,
             built.index,
             format,

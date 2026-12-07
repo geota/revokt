@@ -62,7 +62,10 @@ class FindingTest {
         assertEquals(listOf("PLATFORM", "RECONSTRUCTED"), ChainSource.entries.map { it.name })
         assertEquals(listOf("ANCHOR"), TerminalKind.entries.map { it.name })
         assertEquals(listOf("BOUNDARY", "ENGINE", "EXEMPTION"), EngineErrorProducer.entries.map { it.name })
-        assertEquals(listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME"), Freshness.entries.map { it.name })
+        assertEquals(
+            listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME", "LAST_VERIFIED_POLL"),
+            Freshness.entries.map { it.name },
+        )
     }
 
     @Test

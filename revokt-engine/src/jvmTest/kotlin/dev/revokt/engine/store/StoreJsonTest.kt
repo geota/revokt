@@ -210,6 +210,21 @@ class StoreJsonTest {
     }
 
     @Test
+    fun `datasetVerifiedPollAtMillis round-trips, and a malformed one reads as absent and keeps the watermark`() {
+        val good = record.copy(datasetVerifiedPollAtMillis = now - 2)
+        val bytes = UpdaterJson.write(good, now)
+        assertTrue("\"datasetVerifiedPollAtMillis\":${now - 2}" in text(bytes))
+        assertEquals(UpdaterRead(good), UpdaterJson.read(bytes, now))
+        for (bad in listOf("\"x\"", "1.5", "[]", "{}", "true")) {
+            val edited =
+                edited(bytes, "\"datasetVerifiedPollAtMillis\":${now - 2}", "\"datasetVerifiedPollAtMillis\":$bad")
+            val read = assertNotNull(UpdaterJson.read(edited, now), bad)
+            assertEquals(UpdaterRead(good.copy(datasetVerifiedPollAtMillis = null)), read, bad)
+            assertEquals(good.watermarkMillis, read.record.watermarkMillis, bad)
+        }
+    }
+
+    @Test
     fun `a backoff far in the future is clamped on write and again on read`() {
         val far = record.copy(sources = mapOf("rs" to SourceRecord(backoffUntilMillis = now + 365L * 24 * 3_600_000)))
         val written = UpdaterJson.write(far, now)

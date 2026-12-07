@@ -68,7 +68,7 @@ internal sealed interface SeedJobResult {
 /**
  * The seed job's core (#145; spec §6.5, §7.2): the current `cert-revocations` changeset of [source] for [channel],
  * fetched with the engine's own client over [fetcher] and verified exactly as a live sync verifies a whole collection
- * (`CrliteSync`: `monitor/changes`, the changeset at that `_expected` with no `_since`, one [ChangesetVerifier], the
+ * (`CrliteDatasetSync`: `monitor/changes`, the changeset at that `_expected` with no `_since`, one [ChangesetVerifier], the
  * schema, the placement, the server root's attachment base, and each placed attachment by size and SHA-256), then
  * [buildSeed], then loaded once by [SeedLoader] from the bytes in memory under [source]'s pins into a fresh in-memory
  * store and a [KotlinRevocationEngine]. Only an archive that installs is returned, and [write] writes nothing before

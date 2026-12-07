@@ -288,6 +288,7 @@ public final class dev/revokt/Finding$VerifierError : dev/revokt/Finding {
 }
 
 public final class dev/revokt/Freshness : java/lang/Enum {
+	public static final field LAST_VERIFIED_POLL Ldev/revokt/Freshness;
 	public static final field RECORD_LAST_MODIFIED Ldev/revokt/Freshness;
 	public static final field SEED_SIGNED_TIME Ldev/revokt/Freshness;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -768,6 +769,7 @@ public final class dev/revokt/SyncResult {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAtMillis ()J
 	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getDataset ()Ldev/revokt/Dataset;
 	public final fun getFailure ()Ldev/revokt/SyncFailure;
 	public final fun getHttpStatus ()Ljava/lang/Integer;
 	public final fun getInstalled ()Ljava/util/Map;

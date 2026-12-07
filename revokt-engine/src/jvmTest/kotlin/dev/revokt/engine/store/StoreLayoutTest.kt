@@ -44,6 +44,15 @@ class StoreLayoutTest {
     }
 
     @Test
+    fun `a dataset with no channel sits under all, and only CRLITE has a channel`() {
+        assertEquals("onecrl/all", StoreLayout(storage, Dataset.ONECRL, null).root)
+        assertEquals("intermediates/all", StoreLayout(storage, Dataset.INTERMEDIATES, null).root)
+        assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.CRLITE, null) }
+        assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.ONECRL, CrliteChannel.COMPAT) }
+        assertFailsWith<IllegalStateException> { StoreLayout(storage, Dataset.ONECRL, null).crliteChannel }
+    }
+
+    @Test
     fun `an existing matching blob is reused, not rewritten`() {
         assertEquals(BlobState.ABSENT, layout.blob(StoreFixtures.sha256(fullBytes)))
         assertEquals(BlobWrite.WRITTEN, layout.putBlob(fullBytes))

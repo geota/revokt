@@ -193,7 +193,7 @@ public object TestOutputs {
             .dataset(dataset)
             .build()
 
-    /** A `SyncResult`; set `installed`, `sourceId`, `failure`, `httpStatus`, `cause` and `warnings`. */
+    /** A `SyncResult`; set `installed`, `sourceId`, `dataset`, `failure`, `httpStatus`, `cause` and `warnings`. */
     @JvmStatic
     public fun syncResult(
         outcome: SyncOutcome,
@@ -394,6 +394,8 @@ public object TestOutputs {
             apply { builder.installed(installed) }
 
         public fun sourceId(sourceId: String?): SyncResultBuilder = apply { builder.sourceId(sourceId) }
+
+        public fun dataset(dataset: Dataset?): SyncResultBuilder = apply { builder.dataset(dataset) }
 
         public fun failure(failure: SyncFailure?): SyncResultBuilder = apply { builder.failure(failure) }
 

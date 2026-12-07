@@ -128,6 +128,7 @@ class TestOutputsJavaTest {
         SyncResult sync = TestOutputs.syncResult(failure.getOutcome(), 7L)
                 .installed(Map.of(Dataset.CRLITE, "fake/1"))
                 .sourceId("source")
+                .dataset(Dataset.CRLITE)
                 .failure(failure)
                 .httpStatus(500)
                 .cause(new IllegalStateException("cause"))
@@ -192,6 +193,7 @@ class TestOutputsJavaTest {
                 .diagnostics(List.of(diagnostic))
                 .build();
         assertEquals(Long.valueOf(9L), revoktState.getSignedSourceFailingSinceMillis());
+        assertEquals(Dataset.CRLITE, sync.getDataset());
         FetchRequest request = TestOutputs.fetchRequest("https://example.test/", 1L)
                 .headers(Map.of("User-Agent", "revokt-test"))
                 .header("If-None-Match", "\"1\"")

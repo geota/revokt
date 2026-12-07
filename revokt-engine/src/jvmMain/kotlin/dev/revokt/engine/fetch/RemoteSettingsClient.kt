@@ -65,6 +65,13 @@ internal class Changeset(
     override fun toString(): String = "Changeset(timestamp=$timestamp, ${changes.size} changes, signatures=$signatures)"
 }
 
+/** `monitor/changes` as served (spec §7.1): its `changes`, unverified, which [RemoteSettingsClient.expected] reads. */
+internal class ChangesListing(
+    val changes: List<JsonValue>,
+) {
+    override fun toString(): String = "ChangesListing(${changes.size} changes)"
+}
+
 /**
  * One `metadata.signatures[]` element's three fields as served (spec §7.1), each null when absent or not a string; an
  * element that is neither an object nor `null` has all three null, as Firefox's destructuring reads it. [modeGiven] is
@@ -114,12 +121,22 @@ internal class RemoteSettingsClient(
         requireNotNull(source.collection(dataset)) { "${source.sourceId} has no collection for $dataset" }
 
     /**
-     * The collection's timestamp as `monitor/changes` lists it, the `_expected` for [fetchChangeset]. The request
-     * carries `_expected=0` (mandatory, §7.1; this poll has no expectation of its own). The listed `last_modified` must
-     * be an integer from 0 to `Long.MAX_VALUE`, so only an integer ever enters the changeset's query string; a body
-     * that lists the collection other than once is `CHANGESET_MALFORMED`.
+     * The collection's timestamp as `monitor/changes` lists it, the `_expected` for [fetchChangeset]: [pollListing], then
+     * [expected] for this client's collection.
      */
-    fun pollChanges(): ClientResult<Long> {
+    fun pollChanges(): ClientResult<Long> =
+        when (val listing = pollListing()) {
+            is ClientResult.Ok -> expected(listing)
+            is ClientResult.Failed -> listing
+            is ClientResult.Unchanged -> error("monitor/changes is never conditional")
+        }
+
+    /**
+     * `monitor/changes`, read once per sync for every dataset of the source (spec §7.1 "Datasets in one sync"). The
+     * request carries `_expected=0` (mandatory, §7.1; this poll has no expectation of its own). A body that is not a
+     * changeset envelope is `CHANGESET_MALFORMED`; each dataset reads its own collection from it with [expected].
+     */
+    fun pollListing(): ClientResult<ChangesListing> {
         val url = joinUrl(source.baseUrl, "buckets/monitor/collections/changes/changeset?_expected=0")
         val body =
             when (val exchange = exchange(SyncFailure.CHANGESET_FETCH, url, limits.maxJsonBytes, cursor = null)) {
@@ -129,18 +146,40 @@ internal class RemoteSettingsClient(
         val changes =
             envelope(body.bytes)?.let { it["changes"] as? JsonArray }
                 ?: return malformed(body, "monitor/changes is not a changeset")
+        return ClientResult.Ok(ChangesListing(changes.items), body.status, body.backoffMillis, body.size)
+    }
+
+    /**
+     * This client's collection's timestamp in [listing], `monitor/changes` as [pollListing] read it. The listed
+     * `last_modified` must be an integer from 0 to `Long.MAX_VALUE`, so only an integer ever enters the changeset's query
+     * string; a body that lists the collection other than once is `CHANGESET_MALFORMED`, for this dataset alone (§7.1).
+     */
+    fun expected(listing: ClientResult.Ok<ChangesListing>): ClientResult<Long> {
+        fun malformed(detail: String): ClientResult.Failed =
+            ClientResult.Failed(
+                SyncFailure.CHANGESET_MALFORMED,
+                detail,
+                listing.httpStatus,
+                null,
+                listing.backoffMillis,
+            )
         val listed =
-            changes.items.filter {
+            listing.value.changes.filter {
                 it is JsonObject && stringOf(it["bucket"]) == source.bucket && stringOf(it["collection"]) == collection
             }
-        if (listed.size != 1) {
-            return malformed(body, "monitor/changes lists ${source.bucket}/$collection ${listed.size} times")
+        if (listed.size !=
+            1
+        ) {
+            return malformed("monitor/changes lists ${source.bucket}/$collection ${listed.size} times")
         }
         val expected =
             countOf((listed.single() as JsonObject)["last_modified"])
-                ?: return malformed(body, "last_modified is not an integer ≥ 0")
-        return ClientResult.Ok(expected, body.status, body.backoffMillis, body.size)
+                ?: return malformed("last_modified is not an integer ≥ 0")
+        return ClientResult.Ok(expected, listing.httpStatus, listing.backoffMillis, listing.bodyBytes)
     }
+
+    /** This client's source and settings for [other], another dataset of the source (spec §7.1 "Datasets in one sync"). */
+    fun forDataset(other: Dataset): RemoteSettingsClient = RemoteSettingsClient(source, other, fetcher, io, limits)
 
     /**
      * The collection's changeset at [expected] (`_expected`, mandatory), the whole collection when [since] is null, else

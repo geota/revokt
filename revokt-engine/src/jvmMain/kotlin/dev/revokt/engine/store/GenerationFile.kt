@@ -27,7 +27,7 @@ import okio.ByteString.Companion.toByteString
  */
 internal class GenerationFile(
     val dataset: Dataset,
-    val channel: CrliteChannel,
+    val channel: CrliteChannel?,
     val freshness: Freshness,
     val seedFormat: Int?,
     val signature: ByteString,
@@ -48,6 +48,7 @@ internal class GenerationFile(
             (freshness == Freshness.SEED_SIGNED_TIME) == (seedFormat != null),
         ) { "seedFormat is set exactly for a seed" }
         require(seedFormat == null || seedFormat > 0) { "seedFormat $seedFormat is not positive" }
+        require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }
         require(signature.size > 0 && signature.size % 2 == 0) { "the signature is not a raw r || s pair" }
         require(signerLeafSha256.size == SHA256_BYTES) { "the signer leaf SHA-256 is ${signerLeafSha256.size} bytes" }
         require(lastModified >= 0) { "the timestamp $lastModified is negative" }
@@ -67,7 +68,8 @@ internal class GenerationFile(
 
 /**
  * The generation file's encoding (spec §6.5): one JSON object in canonical JSON, read strictly. Its members are
- * `generationVersion`, `dataset`, `channel` and `freshness` (enum names), `seedFormat` (a seed's only), `signature` and
+ * `generationVersion`, `dataset`, `channel` (absent for a dataset with none) and `freshness` (enum names), `seedFormat` (a
+ * seed's only), `signature` and
  * `signerLeafSha256` (lowercase hex), and `records`, the payload object. A file is read only when it is exactly the
  * canonical encoding of what it decodes to: no other member, none twice, no member a seed's alone on a sync's file,
  * keys in order, no whitespace. So [write] of what [read] returns gives back the same bytes, and the same name.
@@ -99,7 +101,7 @@ internal object GenerationFileJson {
     /** [file]'s canonical bytes, whatever their size. */
     fun write(file: GenerationFile): ByteArray =
         StoreFields.encode(
-            "channel" to StoreFields.string(file.channel.name),
+            "channel" to StoreFields.string(file.channel?.name),
             "dataset" to StoreFields.string(file.dataset.name),
             "freshness" to StoreFields.string(file.freshness.name),
             "generationVersion" to StoreFields.long(VERSION),
@@ -157,7 +159,7 @@ internal object GenerationFileJson {
         val data = records.array("data").map { it as? JsonObject ?: records.wrong("data") }
         return GenerationFile(
             dataset = f.enum("dataset"),
-            channel = f.enum("channel"),
+            channel = f.optString("channel")?.let { f.enum<CrliteChannel>("channel") },
             freshness = f.enum("freshness"),
             seedFormat = seedFormat(f),
             signature = hex(f, "signature"),

@@ -545,13 +545,11 @@ internal class StoreModel : SeedFixture() {
             val fetchesBefore = server.attachmentRequests().size
             val run =
                 try {
-                    CrliteSync(
-                        client(server.fetcher, source),
-                        store,
-                        engine,
-                        snapshot,
+                    val logger = UpdateFixtures.Recording()
+                    RemoteSettingsSync(
+                        listOf(CrliteDatasetSync(client(server.fetcher, source), store, engine, snapshot, logger)),
                         modelVerifier,
-                        UpdateFixtures.Recording(),
+                        logger,
                     ).syncOnce(now)
                 } catch (t: Throwable) {
                     fail("I4: syncOnce threw $t")
