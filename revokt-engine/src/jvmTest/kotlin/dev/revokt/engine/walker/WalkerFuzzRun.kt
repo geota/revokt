@@ -15,6 +15,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
+import dev.revokt.TerminalKind
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
 import dev.revokt.WalkStats
@@ -28,6 +29,7 @@ import dev.revokt.testing.AttackerMutation
 import dev.revokt.testing.ChainGenerator
 import dev.revokt.testing.DropIntermediate
 import dev.revokt.testing.NameEncoding
+import dev.revokt.testing.Preload
 import dev.revokt.testing.ReEncode
 import dev.revokt.testing.Recover
 import dev.revokt.testing.ReferenceWalker
@@ -49,7 +51,10 @@ import java.io.IOException
  * `Budget` walk needs more than `FALLBACK_MAX_PRESENTED` certificates, where it is skipped, and the generator writes no
  * SKI-only link, so P2's fallback-key branch cannot fail here (#316 review N4); only its call count (P5) is exercised.
  * With a [ThrowKind] the verifier throws on every link
- * under one key of the world; P3, P6 and P8 are then not checked (the honest link may throw).
+ * under one key of the world; P3, P6 and P8 are then not checked (the honest link may throw). From 0.4 (B149) the
+ * world's preload set, which only the `Preload` world mutation fills, is passed to the candidate index and to the
+ * reference: P1 and P2 cover `PRELOAD` terminals (with B143's first-recorded terminal), and P8 `Preload`. The `listed`
+ * OneCRL stub, P9 and the re-walk halves of P1, P3 and P5 come with the re-walk (#527).
  *
  * Beyond §9.1, these hold in the code and are asserted too (tests only, as decided on #144): P1's path
  * is leaf-first, within `MAX_DEPTH`, without repeats and with JDK-CA issuers; P2's issuer identity (a found key is the
@@ -62,7 +67,7 @@ internal class WalkerFuzzRun(
 ) {
     private val world = ChainGenerator.generate(input.seed, input.mutations, input.depth, input.anchors)
     private val at = "$input, applied ${world.mutations}"
-    private val index = CandidateIndex(world.anchors)
+    private val index = CandidateIndex(world.anchors, preload = world.preload)
     private val snapshot = WalkerHarness.snapshot(world.anchors)
     private val sym = world.verifier()
 
@@ -100,7 +105,7 @@ internal class WalkerFuzzRun(
     private val verifier: SignatureVerifier = Throwing(counted = true)
 
     /** The reference and the fake fallback built on it, with their own verifier, which never sets the flag back. */
-    private val reference = ReferenceWalker(world.anchors, Throwing(counted = false))
+    private val reference = ReferenceWalker(world.anchors, Throwing(counted = false), preload = world.preload)
 
     /**
      * Whether the presented leaf is strict DER (spec §9.2): one that is not (`AlgMismatch` or `ReEncode` on it) is
@@ -121,7 +126,7 @@ internal class WalkerFuzzRun(
         val byName = reference.walkByName(presented)
         val walk = walk(presented, verifier)
         p1(walk)
-        p2(walk, refKeys, byName)
+        p2(walk, Reference(refKeys, byName, reference.walkPreload(presented), reference.walkPreloadByName(presented)))
         p5(walk)
         val evaluated = evaluate(world, verifier, reference)
         decisionProperties(walk, evaluated, refKeys)
@@ -143,15 +148,17 @@ internal class WalkerFuzzRun(
         if (!condition) fail(message())
     }
 
+    private fun certs(presented: List<ByteArray>): List<Cert> =
+        presented.map {
+            val parsed = CertificateParser.parse(it) as? CertificateParse.Parsed ?: fail("a generated cert fails")
+            index.cert(parsed.certificate)
+        }
+
     private fun walk(
         presented: List<ByteArray>,
         v: SignatureVerifier,
     ): Walk {
-        val certs =
-            presented.map {
-                val parsed = CertificateParser.parse(it) as? CertificateParse.Parsed ?: fail("a generated cert fails")
-                index.cert(parsed.certificate)
-            }
+        val certs = certs(presented)
         return interruptChecked("the walk") {
             reconstruct(certs, index, v, v.unsupportedOids(), lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES))
         }
@@ -174,9 +181,18 @@ internal class WalkerFuzzRun(
         return result
     }
 
+    /** Whether [issuer]'s key verifies [child] under the fuzzer's verifier, a throwing link never. */
+    private fun verifies(
+        child: Cert,
+        issuer: Cert,
+    ): Boolean =
+        !(throwing != null && issuer.spki.contentEquals(throwing)) &&
+            sym.verify(child.tbsSigAlg, issuer.spki, child.tbs, child.sig) == VerifyResult.VERIFIED
+
     /**
      * P1: the found path is sound under the fuzzer's verifier, a throwing link never verified, and every certificate on
-     * it above the leaf is strict DER (the walker skips the others, §9.2).
+     * it above the leaf is strict DER (the walker skips the others, §9.2); its terminal is an anchor, or (B149) for a
+     * `PRELOAD` terminal a preload certificate.
      */
     private fun p1(walk: Walk) {
         if (walk !is Walk.Found) return
@@ -186,33 +202,66 @@ internal class WalkerFuzzRun(
                 .drop(1)
                 .all { it.strictDer },
         ) { "P1: a path certificate is not strict DER" }
-        WalkSoundness.assertSound(walk.path, walk.path.certs[0], index, { child, issuer ->
-            !(throwing != null && issuer.spki.contentEquals(throwing)) &&
-                sym.verify(child.tbsSigAlg, issuer.spki, child.tbs, child.sig) == VerifyResult.VERIFIED
-        }, "P1: $at")
+        WalkSoundness.assertSound(walk.path, walk.path.certs[0], index, ::verifies, "P1: $at")
     }
+
+    /** The reference's keys (§9.1): anchor-terminal paths, by any relation and by name, and (B149) preload-terminal. */
+    private class Reference(
+        val keys: Set<String>,
+        val byName: Set<String>,
+        val preloadKeys: Set<String>,
+        val preloadByName: Set<String>,
+    )
 
     /** P2: the bracket against the reference, and the generator's issuer identity. */
     private fun p2(
         walk: Walk,
-        refKeys: Set<String>,
-        byName: Set<String>,
+        ref: Reference,
     ) {
         when (walk) {
             is Walk.Found -> {
                 val key = walk.leafKey.hex()
-                ensure(key in refKeys) { "P2: Found key $key not in the reference's $refKeys" }
+                if (walk.path.terminal == TerminalKind.PRELOAD) {
+                    ensure(ref.byName.isEmpty()) { "P2: PRELOAD but the reference has ${ref.byName} by name" }
+                    ensure(key in ref.preloadKeys) { "P2: PRELOAD key $key not in the reference's ${ref.preloadKeys}" }
+                    firstRecorded(walk)
+                } else {
+                    ensure(key in ref.keys) { "P2: Found key $key not in the reference's ${ref.keys}" }
+                }
                 val allowed = if (leafCertified) world.recoveredKeys + world.honestKey else listOf(world.honestKey)
                 ensure(key in allowed) { "P2: Found key $key is neither the honest key nor a certified recovery" }
             }
 
             is Walk.NotFound -> {
-                ensure(byName.isEmpty()) { "P2: NotFound but the reference has $byName by name" }
+                ensure(ref.byName.isEmpty()) { "P2: NotFound but the reference has ${ref.byName} by name" }
+                ensure(ref.preloadByName.isEmpty()) { "P2: NotFound but the reference has ${ref.preloadByName}" }
             }
 
             // The walk stops at its first path, so a spent one has none; the decision half is in decisionProperties.
             is Walk.Budget -> {}
         }
+    }
+
+    /**
+     * P2 (B143): a `PRELOAD` path is the first whose search ended with no anchor, so its terminal has no preload issuer
+     * the walk explored and saw verify: none related, off the path, not a loop, strict DER, able to issue there and
+     * verifying the terminal, when the path left room to explore the terminal's candidates (fewer than `MAX_DEPTH + 1`
+     * certificates). Such an issuer's own search would have ended first and been recorded instead.
+     */
+    private fun firstRecorded(walk: Walk.Found) {
+        val path = walk.path.certs
+        if (path.size > RevoktLimits.MAX_DEPTH) return
+        val terminal = path.last()
+        val seen = path.map { it.bytesHash }.toSet()
+        val earlier =
+            index
+                .related(certs(world.presented), terminal, seen)
+                .filter { c -> index.isPreloadBytes(c) && c.strictDer }
+                .filterNot { c ->
+                    path.any { it.subjectRaw.contentEquals(c.subjectRaw) && it.spki.contentEquals(c.spki) }
+                }.filter { c -> c.issuer.mayIssue(path.size - 1, RequiredEku.SERVER_AUTH) && verifies(terminal, c) }
+                .toList()
+        ensure(earlier.isEmpty()) { "P2 (B143): the PRELOAD terminal has a preload issuer recorded first: $earlier" }
     }
 
     /** P5: one budget, spent exactly on `Budget` (the generator writes no nameConstraints). */
@@ -278,9 +327,16 @@ internal class WalkerFuzzRun(
         }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
         if (walk is Walk.Found) {
+            // A PRELOAD walk runs the fallback first; the reference's, anchors only, has no path where the walk had none.
             ensure(status == PathStatus.FOUND && !decision.detail.usedFallback) { "P1: Found walk decided $status" }
             ensure(decision.detail.reportedPathSha256s == walk.path.certs.map { it.bytesHash }) { "P1: reported path" }
             ensure(decision.issuerKeys == listOf(walk.leafKey)) { "P1: decision keys ${decision.issuerKeys}" }
+            ensure(
+                decision.detail.terminalKind == walk.path.terminal,
+            ) { "P1: terminal ${decision.detail.terminalKind}" }
+            ensure((decision.path.anchorSha256 == null) == (walk.path.terminal == TerminalKind.PRELOAD)) {
+                "P1: anchorSha256 against terminal ${walk.path.terminal}"
+            }
         }
         // P2: a spent walk carries no key; only a fallback path's key, one of the reference's, is evaluated.
         if (status == PathStatus.PATH_BUDGET_EXCEEDED) {
@@ -290,7 +346,8 @@ internal class WalkerFuzzRun(
             ) { "P2: PATH_BUDGET_EXCEEDED with keys $keys" }
         }
         // P5: the fallback runs once on a walk without a path within FALLBACK_MAX_PRESENTED, else never.
-        val expected = if (walk !is Walk.Found && world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED) 1 else 0
+        val pathless = walk !is Walk.Found || walk.path.terminal == TerminalKind.PRELOAD
+        val expected = if (pathless && world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED) 1 else 0
         ensure(d.fallbackCalls == expected) { "P5: the fallback ran ${d.fallbackCalls} times, expected $expected" }
         // P7: no ENGINE_ERROR, which DEFAULT would allow.
         ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
@@ -340,7 +397,8 @@ internal class WalkerFuzzRun(
         ensure(walk::class == again::class) { "P4: $walk in one order, $again in the other" }
         if (walk is Walk.Found && again is Walk.Found) {
             if (!leafCertified) ensure(walk.leafKey == again.leafKey) { "P4: the leaf key depends on the order" }
-            if (certified.isEmpty()) {
+            ensure(walk.path.terminal == again.path.terminal) { "P4: the terminal kind depends on the order" }
+            if (certified.isEmpty() && walk.path.terminal == TerminalKind.ANCHOR) {
                 ensure(
                     walk.path.certs
                         .last()
@@ -381,6 +439,11 @@ internal class WalkerFuzzRun(
         val small = world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED
         val dropped = applied.filterIsInstance<DropIntermediate>()
         val unsupported = applied.any { it is UnsupportedOwnSig }
+        val preloads = applied.filterIsInstance<Preload>()
+        if (preloads.isNotEmpty()) {
+            if (applied.all { it is NameEncoding || it is Preload }) preloaded(walk, d, preloads.any { it.retired })
+            return
+        }
         if (applied.any { it is AlgMismatch }) return p8NotDer(walk, d, applied, small)
         when {
             applied.all { it is NameEncoding } -> {
@@ -422,6 +485,22 @@ internal class WalkerFuzzRun(
         ensure(path.status == PathStatus.FOUND) { "P8: honest world decided ${path.status}" }
         ensure((d.verdict is Verdict.Rejected) == input.revoked) { "P8: verdict ${d.verdict}" }
         if (d.verdict is Verdict.Rejected) ensure(d.verdict.rule == Rule.REVOKED) { "P8: ${d.verdict.rule}" }
+    }
+
+    /**
+     * P8 with `Preload` (B149, `listed` empty): without `retired` the honest intermediate is a preload candidate and the
+     * world decides as the unmutated one; with `retired` the only path ends at the retired copy, `Found` with terminal
+     * `PRELOAD` and `PathStatus.FOUND`, keyed by the honest key, so rejected exactly when it is revoked.
+     */
+    private fun preloaded(
+        walk: Walk,
+        d: Decided,
+        retired: Boolean,
+    ) {
+        honestAccepted(walk, d)
+        val want = if (retired) TerminalKind.PRELOAD else TerminalKind.ANCHOR
+        ensure((walk as Walk.Found).path.terminal == want) { "P8: Preload(retired=$retired) walked ${walk.path}" }
+        ensure(d.decision.detail.terminalKind == want) { "P8: Preload decided ${d.decision.detail.terminalKind}" }
     }
 
     /**
@@ -482,6 +561,7 @@ internal class WalkerFuzzRun(
             )
         ensure(honest.honestKey == world.honestKey) { "P3: the honest world has another honest key" }
         ensure(honest.anchors.map { it.toList() } == world.anchors.map { it.toList() }) { "P3: other anchors" }
+        ensure(honest.preload.map { it.toList() } == world.preload.map { it.toList() }) { "P3: another preload set" }
         val honestSym = SymVerifier(honest.ok, honest.unsupported)
         val honestWalk = walk(honest.presented, honestSym)
         // A1: an anchor-certified CA supplied the path a world mutation removed. The walk found the honest key (P2), so
@@ -493,7 +573,8 @@ internal class WalkerFuzzRun(
             }
             return
         }
-        neverImproved(walk, evaluate(honest, honestSym, ReferenceWalker(honest.anchors, honestSym)), d)
+        val honestRef = ReferenceWalker(honest.anchors, honestSym, preload = honest.preload)
+        neverImproved(walk, evaluate(honest, honestSym, honestRef), d)
     }
 
     /** P3's two clauses on the honest world's decision [h] and the mutated world's [d]. */

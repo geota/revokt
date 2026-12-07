@@ -1186,7 +1186,8 @@ anchor). Properties:
   re-walk completes too.
 - **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
   `refPreloadKeysByName == ∅`; `Found` with `terminalKind = PRELOAD` ⇒ `refKeysByName == ∅ ∧ leafKeys ⊆
-  refPreloadKeys`; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
+  refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path
+  that may issue there verifies it, unless the path holds `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with

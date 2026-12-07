@@ -154,6 +154,8 @@ public data class CertSpec(
  * [recoveredKeys] lists, in applied order (world mutations first), the key each recovered-key mutation added to [ok];
  * [mutations] lists the mutations that changed the world, in the same order; [certificates] is every distinct
  * certificate the world issued, presented or not, and [specs] the same certificates as the model built them.
+ * [preload] (from 0.4, spec §7.4) is the preload set the walk's candidate index holds, empty unless a [Preload]
+ * mutation filled it.
  */
 @RevoktTestingApi
 public class World(
@@ -166,6 +168,7 @@ public class World(
     public val recoveredKeys: List<String>,
     public val specs: List<CertSpec>,
     public val mutations: List<Mutation>,
+    public val preload: List<ByteArray> = emptyList(),
 ) {
     public val certificates: List<ByteArray> get() = specs.map { it.der }
 
@@ -177,7 +180,8 @@ public class World(
 
 /**
  * The world a §9.1 generator run builds and its mutations transform. [honestPath] is leaf, intermediates, honest
- * anchor; [presented] is what the server sends, leaf first; [anchors] is the snapshot. Mutations replace certificates
+ * anchor; [presented] is what the server sends, leaf first; [anchors] is the snapshot; [preload] is Mozilla's preload
+ * set, which only the [Preload] world mutation fills and no attacker mutation touches. Mutations replace certificates
  * (a re-issued certificate keeps its key and signer, so its issuer re-signs it), insert attacker certificates and add
  * recovered links; [render] turns the model into DER and links.
  */
@@ -189,6 +193,7 @@ public class WorldModel(
     public val anchors: MutableList<CertSpec> = ArrayList()
     public val honestPath: MutableList<CertSpec> = ArrayList()
     public val presented: MutableList<CertSpec> = ArrayList()
+    public val preload: MutableList<CertSpec> = ArrayList()
     public var honestAnchor: Int = 0
     private val issued = ArrayList<CertSpec>()
     private val recovered = ArrayList<Pair<CertSpec, SymKey>>()
@@ -232,7 +237,7 @@ public class WorldModel(
         new: CertSpec,
     ) {
         issued += new
-        for (list in listOf(anchors, honestPath, presented)) list.replaceAll { if (it == old) new else it }
+        for (list in listOf(anchors, honestPath, presented, preload)) list.replaceAll { if (it == old) new else it }
         recovered.replaceAll { (child, key) -> (if (child == old) new else child) to key }
     }
 
@@ -281,6 +286,7 @@ public class WorldModel(
             recoveredKeys = recovered.map { it.second.hex },
             specs = issued.distinct(),
             mutations = applied.toList(),
+            preload = preload.map { it.der },
         )
     }
 }

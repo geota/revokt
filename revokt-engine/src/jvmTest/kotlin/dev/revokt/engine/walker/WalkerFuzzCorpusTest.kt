@@ -14,6 +14,7 @@ import dev.revokt.testing.Loop
 import dev.revokt.testing.Mutation
 import dev.revokt.testing.NameEncoding
 import dev.revokt.testing.Permute
+import dev.revokt.testing.Preload
 import dev.revokt.testing.ReEncode
 import dev.revokt.testing.Recover
 import dev.revokt.testing.SameKeyDecoy
@@ -27,7 +28,7 @@ import kotlin.test.assertEquals
 /**
  * The committed `WalkerFuzzTestInputs/` (spec §9.1, #144): each file is the encoding of the input [CORPUS] names, so a
  * change to [WalkerFuzzInput]'s layout cannot silently turn the regression corpus into other worlds. The inputs are
- * one per §9.1 review round (rounds 1–4), one per #134 finding a mutation can reach (F1, F2 and F6; F3 is moot after
+ * one per §9.1 review round (rounds 1–4, and round 5's preload part), one per #134 finding a mutation can reach (F1, F2 and F6; F3 is moot after
  * #226, and F4 and F5 cannot be reached by a mutation), one per #144 spec correction (A1–A3), and the honest, throw
  * and dead-end shapes the properties name.
  */
@@ -134,6 +135,14 @@ class WalkerFuzzCorpusTest {
                         EndEntityIssuer(0, 0, false),
                         EndEntityIssuer(1, 0, true),
                     ),
+                // Round 5 (0.4, B149): Preload. The honest intermediate as a preload candidate decides as the honest
+                // world (P8); a retired copy is the only path, a PRELOAD terminal (P1, P2, P8); a preload issuer under the
+                // retired copy is the nested case, whose terminal is the copy's (B143, P2); and an attacker's related
+                // candidate under the PRELOAD-only honest world (P3).
+                "round5-preload-honest" to input(25, 3, 8, Preload(1)),
+                "round5-preload-retired" to input(26, 3, 8, Preload(0, retired = true), revoked = false),
+                "round5-preload-nested" to input(27, 4, 8, Preload(0), Preload(1, retired = true)),
+                "round5-preload-recover" to input(28, 3, 8, Preload(1, retired = true), Recover(1), Stuff(4, true, 0)),
             )
     }
 }
