@@ -11,6 +11,7 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.walker.absorb
@@ -62,6 +63,11 @@ internal fun serveStored(
         }
     val generation = loaded.generation
     val file = generation.file
+    // An L1/L2 generation is served with the PathEvidence its own handler builds (onecrl.md §4); there is none here, so
+    // it is refused before the engine sees it, leaving the engine and the snapshot as they were.
+    if (file.dataset in PATH_LAYER_RULES) {
+        return StoredServe.Failed("${file.dataset} is an L1/L2 dataset: serving $name needs its path evidence")
+    }
     val fromSeed = file.freshness == Freshness.SEED_SIGNED_TIME
     val record = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
     val gateOpen =

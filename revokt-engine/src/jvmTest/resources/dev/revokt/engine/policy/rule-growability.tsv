@@ -5,14 +5,17 @@
 # the contract. Its diff may only: add a rule with ALLOW in both presets when introducedIn is the current minor;
 # flip a preset's ALLOW to REJECT when introducedIn is the previous minor and that preset's flippedIn is -, setting
 # it; change exemptable from false to true; add a dataset's rows, outside requiredDatasets and the staleness map
-# (both staleness columns -). Existing rules stay a subsequence of the rows' order, which is the precedence. M2's
-# DENYLIST, ONECRL and CRLSET rows are the one exception to the ALLOW rule (the 0.4 -> 1.0 transition).
+# (both staleness columns -). Existing rules stay a subsequence of the rows' order, which is the precedence. Before
+# 1.0 a new rule may also ship REJECT in any preset, with flippedIn - (B131, B147; onecrl.md §5), as M2's do.
 # RuleGoldenTest asserts the model equals it, and verifyRuleGrowability (#73) checks the diff. - is null; in
 # staleAfterMillis it means the dataset has no staleness entry.
 
 [rules]
 rule	class	layer	exemptable	emptyPath	basicReason	introducedIn	flippedIn.DEFAULT	flippedIn.STRICT	DEFAULT	STRICT
 REVOKED	EVIDENCE	CRLITE	false	false	REVOKED	0.1	-	-	REJECT	REJECT
+DENYLIST	EVIDENCE	DENYLIST	false	false	REVOKED	0.4	-	-	REJECT	REJECT
+ONECRL	EVIDENCE	ONECRL	true	false	REVOKED	0.4	-	-	REJECT	REJECT
+CRLSET	EVIDENCE	CRLSET	false	false	REVOKED	0.4	-	-	REJECT	REJECT
 PATH_BUDGET_EXCEEDED	UNEVALUABLE	PATH	false	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	REJECT	REJECT
 NO_DATA	UNEVALUABLE	-	true	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	REJECT	REJECT
 ENGINE_ERROR	UNEVALUABLE	-	false	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	ALLOW	REJECT
@@ -22,6 +25,7 @@ NOT_DER	UNEVALUABLE	PATH	false	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	REJE
 NOT_ENROLLED	NON_ANSWER	CRLITE	true	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	ALLOW	REJECT
 NO_SCTS	NON_ANSWER	CRLITE	true	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	ALLOW	REJECT
 NOT_COVERED	NON_ANSWER	CRLITE	false	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	ALLOW	ALLOW
+ISSUER_UNKNOWN_TO_MOZILLA	NON_ANSWER	CRLITE	true	false	UNDETERMINED_REVOCATION_STATUS	0.4	-	-	ALLOW	REJECT
 STALE	DATA_QUALITY	-	true	false	UNDETERMINED_REVOCATION_STATUS	0.1	-	-	ALLOW	REJECT
 
 [presets]
@@ -32,4 +36,12 @@ STRICT	CRLITE	86400000
 [datasets]
 preset	dataset	staleAfterMillis	rejectStaleAfterMillis
 DEFAULT	CRLITE	259200000	-
+DEFAULT	INTERMEDIATES	-	-
+DEFAULT	ONECRL	-	-
+DEFAULT	CRLSET	-	-
+DEFAULT	DENYLIST	-	-
 STRICT	CRLITE	259200000	2592000000
+STRICT	INTERMEDIATES	-	-
+STRICT	ONECRL	-	-
+STRICT	CRLSET	-	-
+STRICT	DENYLIST	-	-

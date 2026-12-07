@@ -14,6 +14,7 @@ import dev.revokt.SyncFailure
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationFileJson
 import dev.revokt.engine.store.Pointer
@@ -306,6 +307,12 @@ private class Install(
         }
 
     private fun steps(): InstallResult {
+        // An L1/L2 generation is published with the PathEvidence its own handler builds (onecrl.md §4); this install
+        // has none to attach, so it refuses one before anything is written or offered to the engine.
+        if (file.dataset in PATH_LAYER_RULES) {
+            val detail = "${file.dataset} is an L1/L2 dataset: the generic install has no path evidence for it"
+            return fail(SyncFailure.INTERNAL_ERROR, IllegalStateException(detail), counted = false)
+        }
         step = SyncFailure.STORE_FAILED
         readBefore()
         step = SyncFailure.INTERNAL_ERROR

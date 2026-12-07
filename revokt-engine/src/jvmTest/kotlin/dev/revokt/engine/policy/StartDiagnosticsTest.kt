@@ -64,6 +64,22 @@ class StartDiagnosticsTest {
     }
 
     @Test
+    fun `the rules that entered rejecting at 0_4 raise no RULE_FLIPPED_THIS_MINOR (onecrl md section 5)`() {
+        val m2 = listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA)
+        // Had their rows recorded the REJECT as this minor's flip, the presets would raise it for each one they reject.
+        val asFlipped: (Preset, Rule) -> String? = { _, rule -> PolicyTable.CURRENT_MINOR.takeIf { rule in m2 } }
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            fun flips(table: (Preset, Rule) -> String?) =
+                startDiagnostics(policy.form, emptySet(), null, now, PolicyTable.CURRENT_MINOR, table)
+                    .filter { it.code == DiagnosticCode.RULE_FLIPPED_THIS_MINOR }
+                    .map { it.rule }
+            assertEquals(m2.filter { policy.outcome(it) == Outcome.REJECT }, flips(asFlipped), "${policy.form.preset}")
+            // The table records none, so the build raises none.
+            assertEquals(listOf(), flips(PolicyTable::flippedIn), "${policy.form.preset}")
+        }
+    }
+
+    @Test
     fun `RULE_FLIPPED_THIS_MINOR fires for a row flipped this minor that the policy rejects as its preset does`() {
         val table: (Preset, Rule) -> String? = { preset, rule ->
             when {

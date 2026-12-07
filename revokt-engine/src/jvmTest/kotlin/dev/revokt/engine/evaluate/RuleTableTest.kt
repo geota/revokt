@@ -19,9 +19,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * The rule table of decision step 8 (spec §4 "Status-to-rule mappings", "Key aggregation (L3, M1)", "Data rules"; §5.1
- * step 8; §5.5's three `ENGINE_ERROR` producers; §8): one row per rule in precedence, each row against the 0.1 mapping
- * tables, key aggregation and `Verdict.rule`'s precedence over every set of fired rules.
+ * The rule table of decision step 8 (spec §4 "Status-to-rule mappings", "Key aggregation (L3, M1)", "Path
+ * aggregation", "Data rules"; §5.1 step 8; §5.5's three `ENGINE_ERROR` producers; §8): one row per rule in precedence,
+ * each row against the 0.1 mapping tables, key aggregation, the path-level rules and `Verdict.rule`'s precedence over
+ * every set of fired rules.
  */
 @OptIn(RevoktTestingApi::class)
 class RuleTableTest {
@@ -32,6 +33,7 @@ class RuleTableTest {
         dataRules: Set<Rule> = emptySet(),
         boundaryError: Boolean = false,
         exemptionError: Boolean = false,
+        pathRules: Set<Rule> = emptySet(),
     ): RuleFacts =
         RuleFacts(
             status,
@@ -47,6 +49,7 @@ class RuleTableTest {
             ),
             boundaryError,
             exemptionError,
+            pathRules,
         )
 
     private fun fired(facts: RuleFacts): Set<Rule> = RULE_TABLE.filter { it.fires(facts) }.mapTo(HashSet()) { it.rule }
@@ -127,6 +130,28 @@ class RuleTableTest {
     fun `no evaluated key fires no CRLite rule, published or not`() {
         for (published in listOf(true, false)) {
             assertEquals(emptySet(), facts(results = emptyList(), published = published).crliteRules)
+        }
+    }
+
+    @Test
+    fun `the path-level rows fire the rules the path aggregation put on the reported path, and only those`() {
+        val pathLevel = listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET)
+        for (rule in pathLevel) assertEquals(setOf(rule), fired(facts(pathRules = setOf(rule))), "$rule")
+        assertEquals(pathLevel.toSet(), fired(facts(pathRules = pathLevel.toSet())))
+        // Beside a found path's CRLite answer and on any path status: the layer runs over every found path, and a
+        // PRODUCER_UNKEYABLE leaf is still walked (onecrl.md §4).
+        assertEquals(
+            setOf(Rule.REVOKED, Rule.ONECRL),
+            fired(facts(results = listOf(CrliteQueryResult.REVOKED), pathRules = setOf(Rule.ONECRL))),
+        )
+        assertEquals(
+            setOf(Rule.PARSE_FAILED, Rule.DENYLIST),
+            fired(facts(PathStatus.PARSE_FAILED, emptyList(), pathRules = setOf(Rule.DENYLIST))),
+        )
+        // No 0.1 table answer fires a path-level rule, or ISSUER_UNKNOWN_TO_MOZILLA, which needs the preload keys.
+        for (result in CrliteQueryResult.entries) {
+            val got = fired(facts(results = listOf(result)))
+            assertEquals(emptySet(), got intersect (pathLevel + Rule.ISSUER_UNKNOWN_TO_MOZILLA).toSet(), "$result")
         }
     }
 

@@ -41,15 +41,18 @@ internal object PolicyTable {
     private const val DAY_MILLIS = 24L * 60 * 60 * 1_000
 
     /**
-     * `DEFAULT` rejects only the evidence, the budget, missing data and a chain that is not strict DER. `STALE` never fires in it, and allows (spec
-     * revision 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes `rule(…, REJECT)` as well.
+     * `DEFAULT` rejects only the evidence (M2's `DENYLIST`, `ONECRL` and `CRLSET` included, onecrl.md §5), the
+     * budget, missing data and a chain that is not strict DER. `STALE` never fires in it, and allows (spec revision
+     * 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes `rule(…, REJECT)` as well.
      */
     private fun defaultOutcome(rule: Rule): Outcome =
         when (rule) {
-            Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER -> Outcome.REJECT
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA,
+            Rule.NOT_DER,
+            -> Outcome.REJECT
 
             Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED,
-            Rule.STALE,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE,
             -> Outcome.ALLOW
         }
 
@@ -58,8 +61,9 @@ internal object PolicyTable {
         when (rule) {
             Rule.NOT_COVERED -> Outcome.ALLOW
 
-            Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED,
-            Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.STALE,
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA,
+            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE,
             -> Outcome.REJECT
         }
 
@@ -91,19 +95,24 @@ internal object PolicyTable {
      */
     val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER)
 
-    /** The minor that introduced [rule]: every M1 rule is 0.1's. */
+    /**
+     * The minor that introduced [rule]: every M1 rule is 0.1's, every M2 rule 0.4's. Before 1.0 a rule may enter with
+     * `REJECT` and no `ALLOW` minor, `flippedIn` staying null (onecrl.md §5), as M2's do in the presets.
+     */
     fun introducedIn(rule: Rule): String =
         when (rule) {
             Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED,
             Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.STALE,
             -> "0.1"
+
+            Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA -> "0.4"
         }
 
     /**
      * The minor being built, `major.minor` of `revokt.version` (a test asserts they agree): the "current minor" of
      * the `flippedIn` grace rules (spec §4 `EVIDENCE_LOWERED_BELOW_PRESET`, `RULE_FLIPPED_THIS_MINOR`).
      */
-    val CURRENT_MINOR: String = "0.1"
+    val CURRENT_MINOR: String = "0.4"
 
     /** The one-minor `ALLOW → REJECT` flips made so far, by preset and rule: none yet. */
     private val FLIPPED: Map<Pair<Preset, Rule>, String> = emptyMap()

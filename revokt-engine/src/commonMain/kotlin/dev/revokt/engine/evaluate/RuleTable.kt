@@ -22,7 +22,9 @@ import dev.revokt.engine.policy.firedRule
  * - [crliteResults], one per evaluated leaf-issuer key in `issuerSpkiSha256s` order, and [crlitePublished], whether
  *   the snapshot held a CRLite generation (an engine's `NO_DATA` is then its error, §4);
  * - [dataStates], whose `rules` the data-rule rows have already filled;
- * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw.
+ * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
+ * - [pathRules], the path-level evidence rules (L1/L2) with a hit on `Verdict.path` once the path aggregation found no
+ *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation.
  */
 internal data class RuleFacts(
     val pathStatus: PathStatus,
@@ -31,6 +33,7 @@ internal data class RuleFacts(
     val dataStates: Map<Dataset, Finding.DataState>,
     val boundaryError: Boolean,
     val exemptionError: Boolean,
+    val pathRules: Set<Rule> = emptySet(),
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
     val pathRule: Rule? get() = pathStatus.firedRule()
@@ -79,12 +82,16 @@ internal data class FiredRule(
 
 /**
  * The rule table: one row per `Rule`, in `Rule.PRECEDENCE` order (spec §4 "Status-to-rule mappings", "Key
- * aggregation", "Data rules"; §8 "Produced by"). `ENGINE_ERROR` has its three producers (§5.5): an engine result, the
- * catch boundary and an exemption that throws.
+ * aggregation", "Path aggregation", "Data rules"; §8 "Produced by"). `ENGINE_ERROR` has its three producers (§5.5): an
+ * engine result, the catch boundary and an exemption that throws. `ISSUER_UNKNOWN_TO_MOZILLA` fires from a CRLite
+ * answer, the `NOT_ENROLLED` split by the preload keys (§7.4).
  */
 internal val RULE_TABLE: List<RuleRow> =
     listOf(
         RuleRow(Rule.REVOKED) { Rule.REVOKED in it.crliteRules },
+        RuleRow(Rule.DENYLIST) { Rule.DENYLIST in it.pathRules },
+        RuleRow(Rule.ONECRL) { Rule.ONECRL in it.pathRules },
+        RuleRow(Rule.CRLSET) { Rule.CRLSET in it.pathRules },
         RuleRow(Rule.PATH_BUDGET_EXCEEDED) { it.pathRule == Rule.PATH_BUDGET_EXCEEDED },
         RuleRow(Rule.NO_DATA) { it.dataRule(Rule.NO_DATA) },
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
@@ -94,6 +101,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },
+        RuleRow(Rule.ISSUER_UNKNOWN_TO_MOZILLA) { Rule.ISSUER_UNKNOWN_TO_MOZILLA in it.crliteRules },
         RuleRow(Rule.STALE) { it.dataRule(Rule.STALE) },
     )
 
