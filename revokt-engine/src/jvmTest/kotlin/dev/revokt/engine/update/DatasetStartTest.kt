@@ -40,6 +40,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
     private fun runtime(
         server: Server,
         oneCrlPlaces: (GenerationFile) -> Boolean = { true },
+        preloadPlaces: (GenerationFile) -> Boolean = { true },
     ): CrliteRuntime {
         oneCrl.serve(server)
         preload.serve(server)
@@ -66,7 +67,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
                     ),
                     RecordsSync(
                         client.forDataset(Dataset.INTERMEDIATES),
-                        StoreLayout(active, Dataset.INTERMEDIATES, null),
+                        StoreLayout(active, Dataset.INTERMEDIATES, null, places = preloadPlaces),
                         Freshness.LAST_VERIFIED_POLL,
                         snapshot,
                     ),
@@ -121,7 +122,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         // An explicit sync: the start task's would wait for the due-time gate.
         runtime(server()).apply { startTask(loadSeed = false) { ts + 2 * hour } }.syncStep(ts + 2 * hour)
         // The dataset's own Load step 2 refuses the newer live: its previous is served.
-        val restarted = runtime(failing()) { it.lastModified != ts + hour }
+        val restarted = runtime(failing(), oneCrlPlaces = { it.lastModified != ts + hour })
         restarted.startTask(loadSeed = false) { ts + 3 * hour }
         assertEquals("$ts", restarted.generation(Dataset.ONECRL).generationId)
         assertEquals(1L, restarted.counters.storeFailureCount)
@@ -293,5 +294,102 @@ internal class DatasetStartTest : MultiDatasetFixture() {
             )
         assertEquals(emptyList(), sync.others)
         assertEquals(0, sync.recover(ts))
+    }
+
+    /** Installs every dataset at `ts` (poll at `ts + 1 h`), then INTERMEDIATES and ONECRL at `ts + 1 h` (poll `ts + 2 h`). */
+    private fun installTwice() {
+        runtime(server()).startTask(loadSeed = false) { ts + hour }
+        oneCrl.ts = ts + hour
+        oneCrl.records = listOf(record("o1", ts), record("o2", ts + hour))
+        preload.ts = ts + hour
+        preload.records = listOf(record("i1", ts), record("i2", ts + hour))
+        runtime(server()).apply { startTask(loadSeed = false) { ts + 2 * hour } }.syncStep(ts + 2 * hour)
+        assertEquals(ts + 2 * hour, record(preloadStore).datasetVerifiedPollAtMillis)
+    }
+
+    @Test
+    fun `a LAST_VERIFIED_POLL dataset served from its previous ages from that generation's signed ts`() {
+        installTwice()
+        // The newer live does not load: the previous is served, and the last poll verified the live, not it.
+        val restarted = runtime(failing(), preloadPlaces = { it.lastModified != ts + hour })
+        restarted.startTask(loadSeed = false) { ts + 3 * hour }
+        val preloaded = restarted.generation(Dataset.INTERMEDIATES)
+        assertEquals("$ts", preloaded.generationId)
+        assertEquals(ts, preloaded.sourceTimestampMillis, "aged from its own <ts>, never the live's poll")
+    }
+
+    @Test
+    fun `a Load callback that throws fails that candidate's load, and the previous is served`() {
+        installTwice()
+        val restarted =
+            runtime(failing(), oneCrlPlaces = { check(it.lastModified != ts + hour) { "bad record" }.let { true } })
+        restarted.startTask(loadSeed = false) { ts + 3 * hour }
+        assertEquals("$ts", restarted.generation(Dataset.ONECRL).generationId)
+        assertEquals(1L, restarted.counters.storeFailureCount)
+        // Not a store read that threw: the dataset is resolved and its next sync runs.
+        oneCrl.answer = null
+        val next = restarted.syncStep(ts + 10 * hour).result
+        assertTrue(next.dataset != Dataset.ONECRL || next.failure != SyncFailure.STORE_FAILED, "$next")
+    }
+
+    @Test
+    fun `a sync before any store step re-reads first, so an older changeset meets the floor`() {
+        runtime(server()).startTask(loadSeed = false) { ts + hour }
+        // Every source serves a changeset an hour older than what is stored, validly signed.
+        oneCrl.ts = ts - hour
+        oneCrl.records = listOf(record("o0", ts - hour))
+        preload.ts = ts - hour
+        preload.records = listOf(record("i0", ts - hour))
+        val older =
+            server { listed("cert-revocations" to ts - hour, "onecrl" to ts - hour, "intermediates" to ts - hour) }
+        older.ts = ts - hour
+        // A fresh runtime whose start task never ran (a fatal error in it, or a sync that came first).
+        val fresh = runtime(older)
+        val result = fresh.syncStep(ts + 2 * hour).result
+        assertEquals(SyncFailure.ROLLBACK_REFUSED to Dataset.CRLITE, result.failure to result.dataset, "$result")
+        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)) {
+            assertTrue(
+                fresh
+                    .generation(d)
+                    .generationId
+                    .orEmpty()
+                    .startsWith("$ts"),
+                "$d",
+            )
+        }
+        assertEquals(ts, record(oneCrlStore).watermarkMillis, "never lowered")
+        assertEquals(ts, record(preloadStore).watermarkMillis, "never lowered")
+    }
+
+    @Test
+    fun `the due-time gate reads every dataset's success and store step`() {
+        val runtime = runtime(server())
+        runtime.startTask(loadSeed = false) { ts + hour }
+        runtime.syncStep(ts + hour)
+        assertNotNull(runtime.skipUntilMillis(ts + 2 * hour), "every dataset succeeded an hour ago: skipped")
+        // One dataset's success is older than the interval: s is the earliest, so the trigger is due.
+        oneCrlStore.writeUpdater(record(oneCrlStore).copy(datasetLastSuccessAtMillis = ts - 9 * hour), ts)
+        assertNull(runtime.skipUntilMillis(ts + 2 * hour))
+        // A restart whose ONECRL chain served its previous keeps every trigger due until ONECRL succeeds.
+        installTwice()
+        val restarted = runtime(failing(), oneCrlPlaces = { it.lastModified != ts + hour })
+        restarted.startTask(loadSeed = false) { ts + 3 * hour }
+        assertNull(restarted.skipUntilMillis(ts + 3 * hour + 1))
+    }
+
+    @Test
+    fun `a re-read counts a failed candidate once until the dataset resolves`() {
+        installTwice()
+        val layout = StoreLayout(storage, Dataset.INTERMEDIATES, null, places = { it.lastModified != ts + hour })
+        val previous = assertNotNull((layout.pointer() as StoreRead.Found).value.previous)
+        storage.failRead = { name -> if (name.endsWith(previous)) IOException("previous") else null }
+        val preloaded = bare(Dataset.INTERMEDIATES, layout)
+        assertEquals(1, preloaded.recover(ts + 3 * hour), "the live, refused")
+        assertTrue(preloaded.unresolved, "the previous's read threw")
+        assertEquals(0, preloaded.recover(ts + 4 * hour), "the live's failure is not counted again")
+        storage.failRead = { null }
+        assertEquals(0, preloaded.recover(ts + 5 * hour))
+        assertEquals(false, preloaded.unresolved)
+        assertEquals(1, preloaded.recover(ts + 6 * hour), "resolved: a new start counts it again")
     }
 }

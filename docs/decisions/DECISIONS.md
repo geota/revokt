@@ -2138,7 +2138,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   fetches and writes nothing and leaves the source's count to the others, while the other datasets sync (§7.1: one
   dataset's failure never stops another's). A `LAST_VERIFIED_POLL` generation served at start ages from
   `datasetVerifiedPollAtMillis`, or from its signed `<ts>` when that is absent, so a lost poll time never makes data look
-  fresher (B151). Declined: stopping the whole sync, as CRLite's unresolved read does, which would let one dataset's
+  fresher (B151); a generation served from `previous` ages from its own signed `<ts>`, since the last verified poll
+  verified the `live`. A non-fatal throw of a handler's Load callback is a failed load, falling to the next candidate,
+  never an unresolved read. Every dataset's read, CRLite's included, is unresolved until its store step has run, so a
+  sync that comes first, or follows a fatal error in that step, re-reads before it decides. The due-time gate reads
+  every dataset's success (`s` the earliest) and keeps every trigger due while any dataset's step served no `live` or
+  stays unresolved (§5.1). Declined: stopping the whole sync, as CRLite's unresolved read does, which would let one dataset's
   fault stop the others' installs. Firefox loads each collection's local data on its own when its client first syncs
   (`RemoteSettingsClient.sys.mjs`), and a local read that throws fails that collection's sync only. upki and Chrome:
   not applicable.

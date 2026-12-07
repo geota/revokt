@@ -158,7 +158,7 @@ public class CrliteRuntime internal constructor(
         updater?.others.orEmpty().also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
 
     /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
-    private val gate = SyncGate(store, random, logger)
+    private val gate = SyncGate(store, random, logger, updater?.otherSyncs.orEmpty())
 
     /** The fetching source's id, for its entry in `updater.json`. */
     private val sourceId: String? = client?.source?.sourceId
@@ -175,10 +175,11 @@ public class CrliteRuntime internal constructor(
      * seed's install failed before `activate`. No generation is live then, although the store may hold one, so a sync
      * would wrongly treat it as "none loaded" and ignore the watermark. While it is set, every sync re-runs the chain
      * first and syncs only once it resolves ([sync], #147). A chain that serves a stored generation, or installs the
-     * seed, resolves it (#287).
+     * seed, resolves it (#287). Set until the store step has run (fail closed: a sync before it, after a fatal error in
+     * it, re-reads first, so it never ignores a watermark it did not read).
      */
     @Volatile
-    public var storeReadUnresolved: Boolean = false
+    public var storeReadUnresolved: Boolean = true
         private set
 
     /**
@@ -390,6 +391,8 @@ public class CrliteRuntime internal constructor(
             }
         }
         seededSynchronously = true
+        // The sole-seed install read the store and left the seed live: the read is resolved, as the chain's would be.
+        storeReadUnresolved = false
     }
 
     /**
@@ -432,13 +435,14 @@ public class CrliteRuntime internal constructor(
         var fatal: Throwable? = null
         try {
             if (!seededSynchronously) settle(recover(nowMillis, withSeed = loadSeed))
-            // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did.
-            updater?.takeIf { others.isNotEmpty() }?.let { counters.storeFailures(it.recover(nowMillis())) }
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) fatal = t
             logger.safeLog(LogLevel.ERROR, "the start task's store step threw", t)
         }
+        // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
+        // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
+        fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(updater?.recover(nowMillis) ?: 0) }
         reportNoData()
         // The install's publish (spec §4 `state`), before the first sync's fetches.
         val publishFatal = guarded("the start task's publish threw", afterStoreStep)
@@ -1205,6 +1209,9 @@ public class CrliteRuntime internal constructor(
         public val maxChangesetRecords: Int,
     )
 }
+
+/** The log line of a throw from the start task's step for the source's other datasets. */
+private const val OTHERS_THREW = "the start task's other datasets threw"
 
 /**
  * The storage a runtime's layout runs on (spec §3): [target], the configured one until `openStore()` replaces it with

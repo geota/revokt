@@ -95,15 +95,21 @@ internal class RemoteSettingsSync(
      * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
      * at [nowMillis], in sync order; the store failures counted.
      */
-    fun recover(nowMillis: Long): Int = datasets.filter { it.dataset != Dataset.CRLITE }.sumOf { it.recover(nowMillis) }
+    fun recover(nowMillis: Long): Int = otherSyncs.sumOf { it.recover(nowMillis) }
+
+    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset. */
+    fun recover(nowMillis: () -> Long): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis())
 
     /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {
         datasets.forEach { it.resolved() }
     }
 
-    /** The source's datasets other than `CRLITE`, in sync order, for the snapshot's entries. */
-    val others: List<Dataset> get() = datasets.map { it.dataset }.filter { it != Dataset.CRLITE }
+    /** The source's datasets other than `CRLITE`, in sync order, for the snapshot's entries and the due-time gate. */
+    val otherSyncs: List<DatasetSync> get() = datasets.filter { it.dataset != Dataset.CRLITE }
+
+    /** [otherSyncs]' datasets. */
+    val others: List<Dataset> get() = otherSyncs.map { it.dataset }
 
     /** One dataset's end in a sync: its [run], or [threw] when its `updater.json` read threw and nothing ran. */
     private class Ended(
@@ -255,6 +261,7 @@ internal class RemoteSettingsSync(
                 val next = patched(record, source)
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
+                (kept ?: record.takeIf { run.written })?.let { e.dataset.noteSuccess(now, it) }
                 if (e.dataset == datasets.first()) first = kept ?: record.takeIf { run.written }
             }
             return first
