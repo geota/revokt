@@ -58,6 +58,11 @@ internal class StoreLayout(
     val channel: CrliteChannel?,
     val maxJsonBytes: Long = RevoktLimits.MAX_JSON_BYTES,
     val maxChangesetRecords: Int = RevoktLimits.MAX_CHANGESET_RECORDS,
+    /**
+     * Load's step 2 for a dataset other than `CRLITE` (store.md): whether a generation file's records pass the dataset's
+     * own checks, its handler's callback (onecrl.md §2, intermediates.md); every file passes by default.
+     */
+    val places: (GenerationFile) -> Boolean = { true },
 ) {
     init {
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }

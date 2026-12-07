@@ -10,6 +10,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.DueGate
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
@@ -17,14 +18,17 @@ import dev.revokt.safeLog
 import kotlin.random.Random
 
 /**
- * The due-time gate of spec §5.1 for one [CrliteRuntime]: the store-step condition ([servedNoLive]) and the stored
- * success, read from [store]'s `updater.json`, over [DueGate]; the jitter of a skip from [random], the schedule's
+ * The due-time gate of spec §5.1 for one [CrliteRuntime]: the store-step condition ([servedNoLive], and each of the
+ * source's [others]' own) and the stored successes, read from every dataset's `updater.json` (`s` the earliest), over
+ * [DueGate]; the jitter of a skip from [random], the schedule's
  * source. The runtime adds the unresolved store read, which leaves every trigger due before this is asked.
  */
 internal class SyncGate(
     private val store: StoreLayout?,
     private val random: Random,
     private val logger: RevoktLogger,
+    /** The source's other datasets (§7.1 "Datasets in one sync"): their successes and store steps join CRLite's. */
+    private val others: List<DatasetSync> = emptyList(),
 ) {
     /**
      * Whether the start task's store step (or a re-read of it) served no `live` generation: it fell to `previous`, the
@@ -45,29 +49,36 @@ internal class SyncGate(
      * decides, and only a skip that holds draws the jitter. Read before the backoff check, writes nothing, and applies
      * to the seed re-check as to a fetching sync. A fatal error propagates.
      */
-    @Suppress("TooGenericExceptionCaught", "ReturnCount") // A read that throws leaves the trigger due.
+    @Suppress("ReturnCount") // One return per condition that leaves the trigger due.
     fun skipUntilMillis(
         nowMillis: Long,
         holds: () -> Boolean,
     ): Long? {
-        if (servedNoLive) return null
-        val store = store ?: return null
-        val record =
-            try {
-                (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
-            } catch (t: Throwable) {
-                restoreInterrupt(t)
-                if (isFatal(t)) throw t
-                logger.safeLog(LogLevel.WARN, "${store.root}: reading updater.json for the due-time gate threw", t)
-                null
-            } ?: return null
-        // One dataset is synced here; with more, each one's success joins this list.
-        val s = DueGate.earliest(listOf(record.datasetLastSuccessAtMillis))
-        val seedInstalled = record.seedInstalledAtMillis
+        if (servedNoLive || others.any { it.servedNoLive || it.unresolved }) return null
+        val crlite = store ?: return null
+        val records = (listOf(crlite) + others.map { it.store }).map { read(it, nowMillis) ?: return null }
+        // s: the earliest success of the datasets synced (§5.1); a seed installed since any of them keeps it due.
+        val s = DueGate.earliest(records.map { it.datasetLastSuccessAtMillis })
+        val seedInstalled = records.mapNotNull { it.seedInstalledAtMillis }.maxOrNull()
         if (s == null || (seedInstalled != null && seedInstalled > s)) return null
         if (!DueGate.skips(s, nowMillis) || !holds()) return null
         return DueGate.nextAtMillis(checkNotNull(s), random)
     }
+
+    /** [store]'s `updater.json`, or null when it is absent, malformed or its read throws (logged): the trigger is due. */
+    @Suppress("TooGenericExceptionCaught") // A read that throws leaves the trigger due.
+    private fun read(
+        store: StoreLayout,
+        nowMillis: Long,
+    ): UpdaterRecord? =
+        try {
+            (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            if (isFatal(t)) throw t
+            logger.safeLog(LogLevel.WARN, "${store.root}: reading updater.json for the due-time gate threw", t)
+            null
+        }
 
     /**
      * Clears [servedNoLive] once a sync has written `datasetLastSuccessAtMillis` at [nowMillis]: [written] is the

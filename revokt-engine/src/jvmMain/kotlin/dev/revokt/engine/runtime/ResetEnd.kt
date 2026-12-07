@@ -71,8 +71,8 @@ internal fun reloadFailed(
 internal fun GenerationSnapshot.yieldsGeneration(): Boolean = datasets.values.any { it.generationId != null }
 
 /**
- * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: each dataset [reloaded] holds a
- * generation for is published in one write, `generationEpoch++`; when it holds none, [clear] publishes the empty
+ * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: when [reloaded] holds a generation,
+ * every dataset is published as it holds it, in one write, `generationEpoch++`; when it holds none, [clear] publishes the empty
  * snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old snapshot still
  * finds data.
  */
@@ -85,7 +85,9 @@ internal fun SnapshotRef.swapIn(
     val current = snapshot
     val yielded = reloaded.datasets.filterValues { it.generationId != null }
     if (yielded.isNotEmpty()) {
-        publish(GenerationSnapshot(current.generationEpoch + 1, current.datasets + yielded, reloaded.coverageEndMillis))
+        // Every dataset as the re-run left it: one that yielded nothing has no generation, its files gone.
+        val datasets = current.datasets + reloaded.datasets
+        publish(GenerationSnapshot(current.generationEpoch + 1, datasets, reloaded.coverageEndMillis))
         return
     }
     clear()
