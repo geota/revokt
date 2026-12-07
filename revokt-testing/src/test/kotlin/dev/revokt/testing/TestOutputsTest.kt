@@ -27,6 +27,7 @@ import dev.revokt.PathStatus
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PresentedChain
 import dev.revokt.RevoktEvent
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
@@ -286,18 +287,12 @@ class TestOutputsTest {
         assertNull(context.host)
         assertEquals(emptyMap(), context.dataStates)
         val sync = TestOutputs.syncResult(SyncOutcome.UNCHANGED, 7).build()
+        val stopped = listOf(sync.sourceId, sync.dataset, sync.failure, sync.httpStatus, sync.cause)
         assertEquals(
-            listOf(emptyMap<Dataset, String>(), null, null, null, null, null, emptyList<RevoktWarning>()),
-            listOf(
-                sync.installed,
-                sync.sourceId,
-                sync.dataset,
-                sync.failure,
-                sync.httpStatus,
-                sync.cause,
-                sync.warnings,
-            ),
+            listOf(emptyMap<Dataset, String>(), emptyList<RevoktWarning>()),
+            listOf(sync.installed, sync.warnings),
         )
+        assertEquals(listOf(null, null, null, null, null), stopped)
         val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), accepted, Enforcement.ENFORCE).build()
         assertEquals(0, event.policyEpoch)
         assertNull(event.host)
@@ -492,6 +487,29 @@ class TestOutputsTest {
     // ---- copies ----
 
     @Test
+    @OptIn(RevoktInternalApi::class)
+    fun `a path hit equals the one revokt builds from the same properties, and copies its hash`() {
+        val sha256 = ByteArray(32) { 5 }
+        val hit = TestOutputs.pathHit(Rule.ONECRL, Dataset.ONECRL, sha256, true, "record-1")
+        val revokts =
+            Finding.PathHit
+                .Builder()
+                .rule(Rule.ONECRL)
+                .dataset(Dataset.ONECRL)
+                .certSha256(ByteArray(32) { 5 })
+                .onReportedPath(true)
+                .recordId("record-1")
+                .build()
+        assertEquals(revokts, hit)
+        assertEquals(hit, rebuild(hit))
+        sha256[0] = 9
+        assertContentEquals(ByteArray(32) { 5 }, hit.certSha256)
+        val denylist = TestOutputs.pathHit(Rule.DENYLIST, Dataset.DENYLIST, sha256, false)
+        assertNull(denylist.recordId)
+        assertFalse(denylist.onReportedPath)
+    }
+
+    @Test
     fun `a collection or array changed after it is set leaves the value unchanged`() {
         val key = ByteArray(32) { 1 }
         val keys = mutableListOf(key)
@@ -599,7 +617,7 @@ class TestOutputsTest {
                 RevoktState::class.java,
                 FetchRequest::class.java,
             ) + Finding::class.java.declaredClasses.filter { Finding::class.java.isAssignableFrom(it) }
-        assertEquals(9, types.size - 12, "every Finding subtype")
+        assertEquals(10, types.size - 12, "every Finding subtype")
         for (type in types) {
             assertEquals(emptyList(), type.constructors.filter { !it.isSynthetic }, "$type has a public constructor")
             assertEquals(
@@ -703,6 +721,7 @@ class TestOutputsTest {
                 is Finding.AlgorithmIdMismatch -> TestOutputs.algorithmIdMismatch(f.certIndex)
                 is Finding.EngineError -> TestOutputs.engineError(f.message, f.producer, f.engineName)
                 is Finding.Exempted -> TestOutputs.exempted(f.rule)
+                is Finding.PathHit -> TestOutputs.pathHit(f.rule, f.dataset, f.certSha256, f.onReportedPath, f.recordId)
             }
 
         fun rebuild(e: RevoktEvent): RevoktEvent =

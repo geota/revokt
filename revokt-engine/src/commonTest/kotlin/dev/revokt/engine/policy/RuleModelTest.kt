@@ -11,6 +11,7 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktStatus
 import dev.revokt.Rule
+import dev.revokt.RuleClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -40,7 +41,16 @@ class RuleModelTest {
 
     @Test
     fun `the DEFAULT preset is the spec 8 table`() {
-        val rejected = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER)
+        val rejected =
+            setOf(
+                Rule.REVOKED,
+                Rule.DENYLIST,
+                Rule.ONECRL,
+                Rule.CRLSET,
+                Rule.PATH_BUDGET_EXCEEDED,
+                Rule.NO_DATA,
+                Rule.NOT_DER,
+            )
         for (rule in Rule.entries) {
             val expected = if (rule in rejected) Outcome.REJECT else Outcome.ALLOW
             assertEquals(expected, PolicyTable.DEFAULT.outcome(rule), "$rule")
@@ -55,6 +65,49 @@ class RuleModelTest {
             assertEquals(expected, PolicyTable.STRICT.outcome(rule), "$rule")
         }
         assertEquals(mapOf(Dataset.CRLITE to StalenessTable(3 * day, 30 * day)), PolicyTable.STRICT.staleness)
+    }
+
+    @Test
+    fun `M2's rules head the evidence group and follow NOT_COVERED, with onecrl md 1's and 7_4's tuples`() {
+        val tuples =
+            mapOf(
+                Rule.DENYLIST to Triple(RuleClass.EVIDENCE, Layer.DENYLIST, false),
+                Rule.ONECRL to Triple(RuleClass.EVIDENCE, Layer.ONECRL, true),
+                Rule.CRLSET to Triple(RuleClass.EVIDENCE, Layer.CRLSET, false),
+                Rule.ISSUER_UNKNOWN_TO_MOZILLA to Triple(RuleClass.NON_ANSWER, Layer.CRLITE, true),
+            )
+        for ((rule, tuple) in tuples) {
+            assertEquals(tuple, Triple(rule.ruleClass, rule.layer, rule.exemptable), "$rule")
+            assertEquals("0.4", PolicyTable.introducedIn(rule), "$rule")
+            for (preset in Preset.entries) assertNull(PolicyTable.flippedIn(preset, rule), "$preset $rule")
+        }
+        assertEquals(
+            listOf(Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.PATH_BUDGET_EXCEEDED),
+            Rule.PRECEDENCE.take(5),
+        )
+        assertEquals(
+            listOf(Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE),
+            Rule.PRECEDENCE.takeLast(3),
+        )
+        // They enter at 0.4 rejecting where §8 says, with no ALLOW minor (onecrl.md §5, B131).
+        for (rule in listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET)) {
+            for (preset in Preset.entries) {
+                assertEquals(Outcome.REJECT, PolicyTable.preset(preset).outcome(rule), "$preset $rule")
+            }
+        }
+        assertEquals(Outcome.ALLOW, PolicyTable.DEFAULT.outcome(Rule.ISSUER_UNKNOWN_TO_MOZILLA))
+        assertEquals(Outcome.REJECT, PolicyTable.STRICT.outcome(Rule.ISSUER_UNKNOWN_TO_MOZILLA))
+        assertEquals("0.4", PolicyTable.CURRENT_MINOR)
+    }
+
+    @Test
+    fun `neither preset requires or ages an M2 dataset`() {
+        for (table in listOf(PolicyTable.DEFAULT, PolicyTable.STRICT)) {
+            for (dataset in Dataset.entries - Dataset.CRLITE) {
+                assertTrue(dataset !in table.requiredDatasets, "$dataset")
+                assertTrue(dataset !in table.staleness, "$dataset")
+            }
+        }
     }
 
     @Test
@@ -106,11 +159,14 @@ class RuleModelTest {
     }
 
     @Test
-    fun `the status maps reach every rule but the data rules`() {
+    fun `the status maps reach every rule but the data rules, the path-level rules and the preload split`() {
         val reached =
             PathStatus.entries.mapNotNull { it.firedRule() }.toSet() +
                 CrliteQueryResult.entries.flatMap { r -> listOf(false, true).mapNotNull { r.firedRule(it) } }
-        assertEquals(Rule.entries.toSet() - setOf(Rule.NO_DATA, Rule.STALE), reached)
+        // DENYLIST, ONECRL and CRLSET fire from the L1/L2 path layer (onecrl.md §4); ISSUER_UNKNOWN_TO_MOZILLA from a
+        // NOT_ENROLLED answer for a key outside the preload keys (§4, §7.4), which needs a preload set.
+        val elsewhere = setOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA)
+        assertEquals(Rule.entries.toSet() - setOf(Rule.NO_DATA, Rule.STALE) - elsewhere, reached)
     }
 
     @Test

@@ -11,7 +11,7 @@ plugins {
     alias(libs.plugins.android.application.floor)
 }
 
-val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse("0.1.0-SNAPSHOT")
+val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse("0.4.0-SNAPSHOT")
 
 android {
     namespace = "dev.revokt.consumer.android"

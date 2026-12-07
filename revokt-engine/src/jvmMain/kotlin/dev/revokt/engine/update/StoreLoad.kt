@@ -139,6 +139,8 @@ internal fun StoreLayout.loadFiles(
     read: FilterRead = FilterRead.WHOLE,
 ): LoadedGeneration? {
     require((index == null) == (format == null)) { "the index and the format are given together" }
+    // Only CRLite's filters go to the engine; another dataset's generation is its handler's to load (store.md).
+    if (dataset != Dataset.CRLITE) return null
     val bodies = LinkedHashMap<String, GenerationFiles.Checked>()
     for (p in generation.placed) bodies[p.record.id] = checkedBlob(generation.sha256(p)) ?: return null
     val built =

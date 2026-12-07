@@ -14,6 +14,7 @@ import dev.revokt.engine.json.JsonBoolean
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.runtime.StartChain
 import dev.revokt.engine.runtime.serveChain
+import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationFileJson
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreLayout
@@ -146,6 +147,32 @@ internal class StoreLoadTest : InstallFixture() {
         store.putBlob(body)
         val json = UpdateFixtures.recordsJson(records, mapOf("own.filter" to body))
         return store.putGeneration(GenerationFileJson.write(UpdateFixtures.file(json, ts)))
+    }
+
+    @Test
+    fun `serving a stored L1 or L2 generation is refused before the engine, as it has no path evidence here`() {
+        for (dataset in listOf(Dataset.DENYLIST, Dataset.ONECRL, Dataset.CRLSET)) {
+            // A dataset other than CRLite has no channel and places no filter (store.md): CRLite's Load refuses it.
+            val layer = StoreLayout(storage, dataset, null)
+            val f0 = UpdateFixtures.pending(store).file
+            val file =
+                GenerationFile(
+                    dataset,
+                    null,
+                    f0.freshness,
+                    null,
+                    f0.signature,
+                    f0.signerLeafSha256,
+                    f0.records,
+                    f0.lastModified,
+                )
+            val name = layer.putGeneration(GenerationFileJson.write(file))
+            assertIs<StoreRead.Found<*>>(layer.stored(name), "its file reads, so the refusal is the load's")
+            val prepares = engine.prepared.size
+            assertIs<StoredServe.Failed>(serveStored(name, engine, layer, snapshot, false, now, logger))
+            assertEquals(prepares, engine.prepared.size, "nothing offered to prepare")
+            assertUntouched()
+        }
     }
 
     @Test

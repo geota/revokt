@@ -16,10 +16,12 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.json.CanonicalJson
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationNames
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.update.UpdateFixtures.deltaRecord
 import dev.revokt.engine.update.UpdateFixtures.fullRecord
@@ -200,6 +202,38 @@ internal class InstallTest : InstallFixture() {
         assertEquals(emptyList(), v4only.prepared)
         assertEquals(emptyList(), storage.writes)
         assertUntouched()
+    }
+
+    @Test
+    fun `the generic install refuses an L1 or L2 generation, which needs its path evidence, before writing anything`() {
+        for (dataset in listOf(Dataset.DENYLIST, Dataset.ONECRL, Dataset.CRLSET)) {
+            // A dataset other than CRLite has no channel (store.md); its file is given CRLite's placed filters here.
+            val layer = StoreLayout(storage, dataset, null)
+            val crlite = UpdateFixtures.pending(store)
+            val f0 = crlite.file
+            val file =
+                GenerationFile(
+                    dataset,
+                    null,
+                    f0.freshness,
+                    null,
+                    f0.signature,
+                    f0.signerLeafSha256,
+                    f0.records,
+                    f0.lastModified,
+                )
+            val p = PendingGeneration(file, crlite.placed, crlite.index, crlite.format)
+            storage.writes.clear()
+            val f = failed(install(p, engine, layer, snapshot, publication, UpdaterRecord(watermarkMillis = 1), logger))
+            assertEquals(SyncFailure.INTERNAL_ERROR, f.failure, "$dataset")
+            assertTrue("$dataset is an L1/L2 dataset" in f.cause?.message.orEmpty(), "${f.cause}")
+            assertEquals(false, f.activated)
+            assertEquals(0, f.storeFailures)
+            assertEquals(emptyList(), engine.prepared, "never offered to prepare")
+            assertEquals(emptyList(), storage.writes, "nothing written")
+            assertEquals(StoreRead.Absent, layer.pointer())
+            assertUntouched()
+        }
     }
 
     @Test

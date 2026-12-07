@@ -19,11 +19,12 @@ const val RULE_FIXTURE = "revokt-engine/src/jvmTest/resources/dev/revokt/engine/
 
 /**
  * Spec §4 "Growability contract": the golden fixture's diff against its version at the merge base may only add a rule
- * with `ALLOW` in both presets in the minor that introduces it, at the end of its class group; make a preset's
- * one-minor `ALLOW → REJECT` flip, setting that preset's `flippedIn`; turn `exemptable` from false to true; and add a
- * dataset's rows outside the staleness map. Existing rules keep their relative order, which is the precedence. Anything
- * else fails, naming the row and field and saying what to do (#73). The contract holds within a major: when the base's
- * `revokt.version` has a lower major than the current one, the fixture is not compared.
+ * with `ALLOW` in both presets (before 1.0, `ALLOW` or `REJECT` in each, B131) in the minor that introduces it, at the
+ * end of its class group; make a preset's one-minor `ALLOW → REJECT` flip, setting that preset's `flippedIn`; turn
+ * `exemptable` from false to true; and add a dataset's rows outside the staleness map. Existing rules keep their
+ * relative order, which is the precedence. Anything else fails, naming the row and field and saying what to do (#73).
+ * The contract holds within a major: when the base's `revokt.version` has a lower major than the current one, the
+ * fixture is not compared.
  */
 abstract class VerifyRuleGrowabilityTask : DefaultTask() {
     @get:InputFile
@@ -84,9 +85,6 @@ object RuleGrowability {
     private val PRESETS = listOf("DEFAULT", "STRICT")
     private val SECTIONS = listOf("rules", "presets", "datasets")
     private val FROZEN = listOf("class", "layer", "emptyPath", "basicReason", "introducedIn")
-
-    /** M2's evidence rules ship `REJECT` from 0.4, as the 0.4 → 1.0 transition: the one exception to the `ALLOW` rule. */
-    private val M2_TRANSITION = setOf("DENYLIST", "ONECRL", "CRLSET")
 
     /** What the task does with a comparison: pass (with a note to log, if any) or fail with a message. */
     sealed interface Outcome {
@@ -265,12 +263,15 @@ object RuleGrowability {
         if (row["introducedIn"] != currentMinor) {
             out += "new rule $name: introducedIn is ${row["introducedIn"]}; a rule is added with the current minor: set it to $currentMinor"
         }
-        // The 0.4 → 1.0 transition (§8, §11): M2's evidence rules may ship REJECT in both presets.
-        val m2 =
-            name in M2_TRANSITION && row["class"] == "EVIDENCE" && major(currentMinor) == 0 && (minorNumber(currentMinor) ?: 0) >= 4 &&
-                PRESETS.all { row[it] == "REJECT" }
+        // Before 1.0 a new rule may enter with REJECT in any preset, with no ALLOW minor (B131, onecrl.md §5): the
+        // one-minor rule binds the rules introduced after a major's x.0, from 1.0 on.
+        val preRelease = major(currentMinor) == 0
         for (preset in PRESETS) {
-            if (row[preset] != "ALLOW" && !m2) out += "new rule $name: $preset is ${row[preset]}; a new rule ships ALLOW in every preset for one minor: set it to ALLOW"
+            if (row[preset] !in setOf("ALLOW", "REJECT")) {
+                out += "new rule $name: $preset is ${row[preset]}; an outcome is ALLOW or REJECT"
+            } else if (row[preset] == "REJECT" && !preRelease) {
+                out += "new rule $name: $preset is REJECT; from 1.0 a new rule ships ALLOW in every preset for one minor: set it to ALLOW"
+            }
             if (row["flippedIn.$preset"] != NONE) out += "new rule $name: flippedIn.$preset is ${row["flippedIn.$preset"]}; a new rule has not flipped: set it to $NONE"
         }
     }

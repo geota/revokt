@@ -103,7 +103,7 @@ class RevoktPolicyTest {
                 .exemptAnchors(listOf(privateCa))
                 .build()
         assertEquals(
-            listOf(Rule.NO_DATA, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.STALE),
+            listOf(Rule.NO_DATA, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE),
             exempted(policy),
         )
     }

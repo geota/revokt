@@ -163,4 +163,27 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         }
         assertTrue(storage.names().none { it.startsWith("onecrl/") })
     }
+
+    @Test
+    fun `an L1 or L2 dataset whose handler builds no path evidence serves nothing at start`() {
+        runtime(server()).startTask(loadSeed = false) { ts + hour }
+        val bare =
+            object : DatasetSync(
+                client(server().fetcher, sources).forDataset(Dataset.ONECRL),
+                StoreLayout(storage, Dataset.ONECRL, null),
+                snapshot,
+                logger,
+            ) {
+                override val freshness: Freshness get() = Freshness.RECORD_LAST_MODIFIED
+
+                override fun attempt(
+                    now: Long,
+                    loaded: LoadedUpdater,
+                    shared: SourceSync,
+                ): Attempt = error("not synced here")
+            }
+        assertEquals(1, bare.recover(ts + 2 * hour), "the live, which does not load, counted")
+        assertNull(snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId)
+        assertEquals(false, bare.unresolved)
+    }
 }

@@ -21,6 +21,8 @@ import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonInteger
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationFileJson
@@ -151,6 +153,10 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
         snapshot: SnapshotRef = this@MultiDatasetFixture.snapshot,
         logger: RevoktLogger = this@MultiDatasetFixture.logger,
     ) : DatasetSync(client, store, snapshot, logger) {
+        /** The path layer tests nothing in these tests: an L1/L2 dataset carries evidence that hits nothing. */
+        override fun evidence(stored: StoredGeneration): PathEvidence? =
+            PathEvidence { _, _ -> emptyList() }.takeIf { dataset in PATH_LAYER_RULES }
+
         override fun attempt(
             now: Long,
             loaded: LoadedUpdater,

@@ -86,7 +86,9 @@ class TestOutputsJavaTest {
                 TestOutputs.algorithmIdMismatch(0),
                 TestOutputs.engineError("fault", EngineErrorProducer.BOUNDARY),
                 TestOutputs.engineError("fault", EngineErrorProducer.ENGINE, "fake"),
-                TestOutputs.exempted(Rule.NO_SCTS));
+                TestOutputs.exempted(Rule.NO_SCTS),
+                TestOutputs.pathHit(Rule.ONECRL, Dataset.ONECRL, new byte[32], true, "record-1"),
+                TestOutputs.pathHit(Rule.DENYLIST, Dataset.DENYLIST, new byte[32], false));
         Verdict.Accepted accepted = TestOutputs.accepted(path)
                 .rules(Set.of(Rule.NO_SCTS))
                 .findings(findings)
@@ -102,7 +104,7 @@ class TestOutputsJavaTest {
                 .dataStates(Map.of(Dataset.CRLITE, state))
                 .build();
         assertEquals(Rule.REVOKED, rejected.getRule());
-        assertEquals(7, accepted.getFindings().size());
+        assertEquals(9, accepted.getFindings().size());
 
         X509Certificate leaf = FakePki.INSTANCE.leaf(FakePki.INSTANCE.nextSerial(), false, FakePki.INSTANCE.getCa())
                 .getCertificate();

@@ -33,6 +33,8 @@ import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.resets
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
@@ -222,13 +224,15 @@ internal abstract class DatasetSync(
      * (onecrl.md §2, intermediates.md "The preload set"). [updater] is the dataset's `updater.json` as it read, null when
      * it did not. By default the generation is its records: published under its id, its signed `<ts>`, and for a
      * `LAST_VERIFIED_POLL` file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, else the
-     * signed `<ts>`, so a lost poll time never makes data look fresher).
+     * signed `<ts>`, so a lost poll time never makes data look fresher), with the [evidence] an L1/L2 dataset carries.
      */
     open fun serve(
         stored: StoredGeneration,
         updater: UpdaterRecord?,
     ): DatasetGeneration? {
         val file = stored.file
+        val evidence = evidence(stored)
+        if (evidence == null && dataset in PATH_LAYER_RULES) return null
         val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
         val fromSeed = file.seedFormat != null
         val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
@@ -243,8 +247,16 @@ internal abstract class DatasetSync(
             staleGateOpen = !fromSeed || attempt >= (updater?.seedInstalledAtMillis ?: Long.MAX_VALUE),
             generationFile = stored.name,
             signedTimestampMillis = file.lastModified.takeIf { polled },
+            pathEvidence = evidence,
         )
     }
+
+    /**
+     * An L1/L2 dataset's [PathEvidence] over [stored] (onecrl.md §4), the handler's callback that builds the set the
+     * path layer tests; null for any other dataset. An L1/L2 generation without one does not load (fail closed: it
+     * would test nothing).
+     */
+    protected open fun evidence(stored: StoredGeneration): PathEvidence? = null
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(
