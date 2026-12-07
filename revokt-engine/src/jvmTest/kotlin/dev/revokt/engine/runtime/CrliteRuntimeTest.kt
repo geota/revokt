@@ -131,7 +131,8 @@ internal class CrliteRuntimeTest : SeedFixture() {
         val sole = runtime(source(Seed()))
         val e = assertFailsWith<IllegalStateException> { sole.startSeed(soleSeed = true, nowMillis = now) }
         assertTrue(e.message.orEmpty().startsWith("SEED_UNREADABLE"), e.message)
-        assertFalse(sole.storeReadUnresolved)
+        // No store step ran to resolve the read: it stays unresolved until one does (fail closed, the #538 review).
+        assertTrue(sole.storeReadUnresolved)
         val loaded = runtime(source(Seed()))
         assertTrue(loaded.startSeed(soleSeed = false, nowMillis = now))
         loaded.startTask(loadSeed = true) { now }

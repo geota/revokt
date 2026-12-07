@@ -9,6 +9,7 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
+import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktWarning
@@ -20,7 +21,9 @@ import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
+import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.store.SourceRecord
+import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
@@ -67,7 +70,10 @@ internal class RemoteSettingsSync(
 
     /**
      * One sync at [nowMillis], the loader's one clock read for it (spec §5.1, §7.1):
-     * 1. Each dataset's `updater.json` is read. One whose read throws is `FAILED` with `STORE_FAILED` (`INTERNAL_ERROR`
+     * 1. A dataset whose start-time store read is unresolved is read again first ([DatasetSync.recover]); while it stays
+     *    unresolved it is `FAILED` with `STORE_FAILED`, fetches and writes nothing and leaves the source's count to the
+     *    others (spec §7.1: no sync after a stored-generation read that threw until it resolves).
+     *    Each dataset's `updater.json` is read. One whose read throws is `FAILED` with `STORE_FAILED` (`INTERNAL_ERROR`
      *    for a fatal throwable), writes nothing (#209) and leaves the source's count to the others.
      * 2. Under the source's backoff (the latest `backoffUntilMillis` after now) → `SKIPPED` (`BACKOFF`) whole, with no
      *    request made: each dataset's attempt fields written.
@@ -84,6 +90,26 @@ internal class RemoteSettingsSync(
      * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
      */
     fun syncOnce(nowMillis: Long): SyncRun = SyncPass(nowMillis).run()
+
+    /**
+     * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
+     * at [nowMillis], in sync order; the store failures counted.
+     */
+    fun recover(nowMillis: Long): Int = otherSyncs.sumOf { it.recover(nowMillis) }
+
+    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset. */
+    fun recover(nowMillis: () -> Long): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis())
+
+    /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
+    fun resolved() {
+        datasets.forEach { it.resolved() }
+    }
+
+    /** The source's datasets other than `CRLITE`, in sync order, for the snapshot's entries and the due-time gate. */
+    val otherSyncs: List<DatasetSync> get() = datasets.filter { it.dataset != Dataset.CRLITE }
+
+    /** [otherSyncs]' datasets. */
+    val others: List<Dataset> get() = otherSyncs.map { it.dataset }
 
     /** One dataset's end in a sync: its [run], or [threw] when its `updater.json` read threw and nothing ran. */
     private class Ended(
@@ -143,19 +169,29 @@ internal class RemoteSettingsSync(
             return SyncRun(result(ordered), storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 }, written)
         }
 
-        /** [d]'s `updater.json`, or null when its read threw, [d]'s end then in [ends] (#209). */
+        /**
+         * [d]'s `updater.json`, or null when [d] runs nothing this sync, its end then in [ends]: its start-time read
+         * stays unresolved after a re-read, or its `updater.json` read threw (#209).
+         */
         @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
         private fun read(
             d: DatasetSync,
             ends: MutableMap<DatasetSync, Ended>,
-        ): LoadedUpdater? =
-            try {
+        ): LoadedUpdater? {
+            if (d.unresolved) storeFailures += d.recover(now)
+            if (d.unresolved) {
+                logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: the store read is still unresolved")
+                ends[d] = Ended(d, stopped(SyncFailure.STORE_FAILED, d.dataset, null, null), null, threw = true)
+                return null
+            }
+            return try {
                 LoadedUpdater.of(d.store.updater(now))
             } catch (t: Throwable) {
                 restoreInterrupt(t)
                 ends[d] = unread(d, t)
                 null
             }
+        }
 
         /**
          * [d]'s end when [t] escaped the loop before [d]'s sync ended: `FAILED` with `INTERNAL_ERROR`, its record the
@@ -225,6 +261,7 @@ internal class RemoteSettingsSync(
                 val next = patched(record, source)
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
+                (kept ?: record.takeIf { run.written })?.let { e.dataset.noteSuccess(now, it) }
                 if (e.dataset == datasets.first()) first = kept ?: record.takeIf { run.written }
             }
             return first
@@ -235,7 +272,8 @@ internal class RemoteSettingsSync(
             record: UpdaterRecord,
             source: SourceRecord,
         ): UpdaterRecord {
-            val own = record.sources[sourceId] ?: SourceRecord()
+            // Every record a dataset ends with has the source's entry (UpdaterTransitions.after writes it).
+            val own = record.sources.getValue(sourceId)
             val entry =
                 own.copy(
                     consecutiveFailures = source.consecutiveFailures,
@@ -325,6 +363,25 @@ internal class RemoteSettingsSync(
     }
 
     companion object {
+        /**
+         * The updater of the source over [client], its `CRLITE` dataset over [store] in [engine] and the [others] it makes
+         * from the client, or null when no fetching source serves CRLite (either is null).
+         */
+        @Suppress("LongParameterList") // The runtime's parts the datasets sync into.
+        fun of(
+            client: RemoteSettingsClient?,
+            store: StoreLayout?,
+            engine: RevocationEngine,
+            snapshot: SnapshotRef,
+            verifier: SignatureVerifier,
+            logger: RevoktLogger,
+            others: (RemoteSettingsClient) -> List<DatasetSync>,
+        ): RemoteSettingsSync? {
+            if (client == null || store == null) return null
+            val crlite = CrliteDatasetSync(client, store, engine, snapshot, logger)
+            return RemoteSettingsSync(listOf(crlite) + others(client), verifier, logger)
+        }
+
         /** The datasets of a Remote Settings source, in the order one sync syncs them (spec §7.1). */
         val SYNC_ORDER: List<Dataset> = listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)
     }

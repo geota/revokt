@@ -2129,6 +2129,24 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   dataset with no channel omits `channel`, its segment being `all`. Firefox keeps one server backoff for the whole poll
   (the `services.settings.server.backoff` pref, `remote-settings.sys.mjs`), and every collection syncs in that poll.
   upki and Chrome: not applicable (one dataset).
+- 2026-12-06 (lead, #522, for the maintainer to confirm): **the start task serves each Remote Settings dataset other
+  than CRLite from its own pointer, and a read of it that throws holds back that dataset alone (B157).** One generic
+  chain runs for every such dataset (the pointer's `live`, then its `previous`), with the dataset's Load steps as its
+  handler's callbacks: step 2's record checks on the layout, steps 3 and 4 (building the in-memory set) on the handler,
+  so #523 and #529 share it. Each failed candidate counts a store failure. A store read that throws leaves that dataset
+  unresolved: every sync re-reads it first and, while it stays unresolved, the dataset is `FAILED` with `STORE_FAILED`,
+  fetches and writes nothing and leaves the source's count to the others, while the other datasets sync (§7.1: one
+  dataset's failure never stops another's). A `LAST_VERIFIED_POLL` generation served at start ages from
+  `datasetVerifiedPollAtMillis`, or from its signed `<ts>` when that is absent, so a lost poll time never makes data look
+  fresher (B151); a generation served from `previous` ages from its own signed `<ts>`, since the last verified poll
+  verified the `live`. A non-fatal throw of a handler's Load callback is a failed load, falling to the next candidate,
+  never an unresolved read. Every dataset's read, CRLite's included, is unresolved until its store step has run, so a
+  sync that comes first, or follows a fatal error in that step, re-reads before it decides. The due-time gate reads
+  every dataset's success (`s` the earliest) and keeps every trigger due while any dataset's step served no `live` or
+  stays unresolved (§5.1). Declined: stopping the whole sync, as CRLite's unresolved read does, which would let one dataset's
+  fault stop the others' installs. Firefox loads each collection's local data on its own when its client first syncs
+  (`RemoteSettingsClient.sys.mjs`), and a local read that throws fails that collection's sync only. upki and Chrome:
+  not applicable.
 - 2026-12-06 (lead, #531, for the maintainer to confirm): **a `crl-set` hash's base64 must leave the last character's
   unused bits zero (B158).** crlset.md asks for "RFC 4648 base64 with padding of exactly 32 bytes"; 32 bytes take 43
   characters and one `=`, the last character carrying four bits of data and two unused. RFC 4648 §3.5 has encoders zero
