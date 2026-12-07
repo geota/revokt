@@ -6,12 +6,14 @@
 package dev.revokt.jsse
 
 import dev.revokt.Dataset
+import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.Freshness
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
+import dev.revokt.Severity
 import dev.revokt.WarningCode
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
@@ -24,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * onecrl.md §3 "Loading" through `start()` (`DenylistLoadTest`'s fixtures (dl1) and (dl2); the parser's clauses are
@@ -134,6 +137,53 @@ class DenylistStartTest {
         val after = assertNotNull(revokt.state.value.dataStates[Dataset.DENYLIST])
         assertEquals(before?.generationId, after.generationId)
         assertEquals(before?.sourceTimestampMillis, after.sourceTimestampMillis)
+    }
+
+    private fun required(): Revokt =
+        bare()
+            .enforcement(Enforcement.OBSERVE)
+            .policy(noneRequired.newBuilder().requiredDatasets(setOf(Dataset.DENYLIST)).build())
+            .revocationEngine(StubEngine())
+            .build()
+            .also { opened += it }
+
+    @Test
+    fun `validation recognizes a required bundled denylist before and after start`() {
+        val instance = required()
+        val missing = DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA
+        assertTrue(instance.validate(Enforcement.ENFORCE).any { it.code == missing && it.dataset == Dataset.DENYLIST })
+        withDenylist(denylist().encodeToByteArray()) {
+            assertEquals(
+                listOf(DiagnosticCode.NO_FETCHING_SOURCE),
+                instance.validate(Enforcement.ENFORCE).filter { it.dataset == Dataset.DENYLIST }.map { it.code },
+            )
+            instance.enforcement = Enforcement.ENFORCE
+            instance.start()
+        }
+        assertTrue(instance.state.value.ready)
+        assertEquals(
+            listOf(DiagnosticCode.NO_FETCHING_SOURCE),
+            instance.validate(Enforcement.ENFORCE).filter { it.dataset == Dataset.DENYLIST }.map { it.code },
+        )
+    }
+
+    @Test
+    fun `validation distinguishes an unreadable required denylist from one absent at start`() {
+        val instance =
+            withDenylist(denylist(format = "2").encodeToByteArray()) {
+                required().also { it.start() }
+            }
+        assertEquals(
+            1,
+            instance.state.value
+                .denylistWarnings()
+                .size,
+        )
+        assertFalse(instance.state.value.ready)
+        assertEquals(
+            listOf(DiagnosticCode.NO_DATA_AT_FLIP),
+            instance.validate(Enforcement.ENFORCE).filter { it.severity == Severity.ERROR }.map { it.code },
+        )
     }
 
     /** Runs [block] with a thread context class loader serving [bytes] as `/revokt/denylist.json` from a temp file. */

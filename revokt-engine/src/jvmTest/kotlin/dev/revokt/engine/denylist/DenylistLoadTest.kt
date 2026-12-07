@@ -16,6 +16,7 @@ import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -173,8 +174,8 @@ class DenylistLoadTest {
 
     @Test
     fun `absent from every class loader is Absent`() {
-        assertSame(DenylistLoad.Absent, DenylistLoader.load(emptyList()))
-        withFiles(emptyMap()) { assertSame(DenylistLoad.Absent, DenylistLoader.load(listOf(it))) }
+        assertSame(DenylistLoad.Absent, DenylistLoader.load({ null }, { null }))
+        withFiles(emptyMap()) { assertSame(DenylistLoad.Absent, DenylistLoader.load({ it }, { null })) }
         assertSame(DenylistLoad.Absent, DenylistLoader.read({ null }))
     }
 
@@ -183,14 +184,13 @@ class DenylistLoadTest {
         withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(date = "2026.01.01"))) { first ->
             withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(date = "2026.02.02"))) { second ->
                 withFiles(emptyMap()) { none ->
-                    assertEquals("2026.01.01", loaded(DenylistLoader.load(listOf(first, second))).date)
-                    assertEquals("2026.02.02", loaded(DenylistLoader.load(listOf(none, second))).date)
+                    assertEquals("2026.01.01", loaded(DenylistLoader.load({ first }, { second })).date)
+                    assertEquals("2026.02.02", loaded(DenylistLoader.load({ none }, { second })).date)
                 }
                 val thread = Thread.currentThread()
                 val saved = thread.contextClassLoader
                 thread.contextClassLoader = second
                 try {
-                    assertEquals(listOf(DenylistLoad::class.java.classLoader, second), DenylistLoader.loaders())
                     assertEquals("2026.02.02", loaded(DenylistLoader.load()).date)
                 } finally {
                     thread.contextClassLoader = saved
@@ -200,9 +200,31 @@ class DenylistLoadTest {
     }
 
     @Test
+    fun `fallback acquisition is lazy and guarded`() {
+        withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json())) { first ->
+            var acquired = 0
+            assertIs<DenylistLoad.Loaded>(
+                DenylistLoader.load({ first }, {
+                    acquired++
+                    null
+                }),
+            )
+            assertTrue(DenylistLoader.hasSource({ first }, { null }))
+            assertEquals(0, acquired)
+        }
+        val failure = DenylistLoader.load({ null }, { throw IllegalStateException("unavailable") })
+        assertIs<IllegalStateException>(assertIs<DenylistLoad.Unreadable>(failure).cause)
+        assertTrue(DenylistLoader.hasSource({ null }, { error("unavailable") }))
+        assertFalse(DenylistLoader.hasSource({ null }, { null }))
+        withFiles(emptyMap()) { none ->
+            assertSame(DenylistLoad.Absent, DenylistLoader.load({ none }, { none }))
+        }
+    }
+
+    @Test
     fun `a malformed file is Unreadable with the clause it breaks`() {
         withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(format = "2"))) { loader ->
-            val load = assertIs<DenylistLoad.Unreadable>(DenylistLoader.load(listOf(loader)))
+            val load = assertIs<DenylistLoad.Unreadable>(DenylistLoader.load({ loader }, { null }))
             assertEquals("denylistFormat is not 1", load.reason)
             assertNull(load.cause)
         }
@@ -219,7 +241,7 @@ class DenylistLoadTest {
                 override fun getResource(name: String) = error("broken loader")
             }
         assertIs<IllegalStateException>(
-            assertIs<DenylistLoad.Unreadable>(DenylistLoader.load(listOf(lookupFails))).cause,
+            assertIs<DenylistLoad.Unreadable>(DenylistLoader.load({ lookupFails }, { null })).cause,
         )
     }
 

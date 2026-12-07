@@ -130,7 +130,7 @@ internal fun publishDenylist(
 
 /**
  * The bundled denylist of one instance (onecrl.md §3 "Loading"), published on [snapshot]: [start] reads the class path
- * once, so a `start()` retried after a throw does not read it again, and [generation] is what it published, kept for
+ * once a read completes, so a `start()` retried after a later throw does not read it again; [generation] is kept for
  * the instance's life. [empty] is the instance's empty snapshot at an epoch.
  */
 internal class DenylistStep(
@@ -144,16 +144,20 @@ internal class DenylistStep(
         private set
 
     @Volatile
-    private var read = false
+    private var sourcePresent: Boolean? = null
 
-    /** [publishDenylist] over the file in [loaders], on the first call only. */
+    /** The completed read's presence, or a lookup on the calling thread before the read has completed. */
+    fun hasSource(): Boolean = sourcePresent ?: DenylistLoader.hasSource()
+
+    /** [publishDenylist] over [load]'s outcome, once a call has completed. A fatal error during load propagates. */
     fun start(
-        loaders: List<ClassLoader> = DenylistLoader.loaders(),
+        load: () -> DenylistLoad = { DenylistLoader.load() },
         unreadable: (String) -> Unit,
     ) {
-        if (read) return
-        read = true
-        generation = publishDenylist(DenylistLoader.load(loaders), snapshot, logger, unreadable)
+        if (sourcePresent != null) return
+        val result = load()
+        generation = publishDenylist(result, snapshot, logger, unreadable)
+        sourcePresent = result != DenylistLoad.Absent
     }
 
     /**

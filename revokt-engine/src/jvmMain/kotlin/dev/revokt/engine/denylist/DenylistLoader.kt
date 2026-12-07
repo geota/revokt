@@ -10,6 +10,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.walker.absorb
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.URL
 
 /** What [DenylistLoader.load] found on the class path (onecrl.md §3 "Loading"). */
 internal sealed interface DenylistLoad {
@@ -40,17 +41,41 @@ internal object DenylistLoader {
     /** The resource's name, as a class loader reads it (from the root, no leading `/`). */
     const val RESOURCE: String = "revokt/denylist.json"
 
-    /** `SeedSource`'s class loader, then the calling thread's context class loader, in that order, each once. */
-    fun loaders(): List<ClassLoader> =
-        listOfNotNull(SeedSource::class.java.classLoader, Thread.currentThread().contextClassLoader).distinct()
+    /** The file in the first loader that has it; acquire the fallback loader only when needed. */
+    fun load(
+        primary: () -> ClassLoader? = { SeedSource::class.java.classLoader },
+        fallback: () -> ClassLoader? = { Thread.currentThread().contextClassLoader },
+        maxBytes: Long = RevoktLimits.MAX_JSON_BYTES,
+    ): DenylistLoad =
+        read({
+            // Not url.openStream(): on a jar: URL that caches the JarFile, which keeps the jar locked across an
+            // app server's redeploys (as SeedSource's resources).
+            resource(primary, fallback)?.openConnection()?.apply { useCaches = false }?.getInputStream()
+        }, maxBytes)
 
     /**
-     * The file [RESOURCE] in the first of [loaders] that has it ([read]); absent from all of them, [DenylistLoad.Absent].
+     * For configuration validation, look up the resource without opening it. A lookup failure is not proof of
+     * absence: let start's guarded read report the unreadable source (onecrl.md §3).
      */
-    fun load(
-        loaders: List<ClassLoader> = loaders(),
-        maxBytes: Long = RevoktLimits.MAX_JSON_BYTES,
-    ): DenylistLoad = read({ openResource(loaders) }, maxBytes)
+    @Suppress("TooGenericExceptionCaught") // As read: a nonfatal lookup failure is an unreadable source.
+    fun hasSource(
+        primary: () -> ClassLoader? = { SeedSource::class.java.classLoader },
+        fallback: () -> ClassLoader? = { Thread.currentThread().contextClassLoader },
+    ): Boolean =
+        try {
+            resource(primary, fallback) != null
+        } catch (t: Throwable) {
+            absorb(t)
+            true
+        }
+
+    private fun resource(
+        primary: () -> ClassLoader?,
+        fallback: () -> ClassLoader?,
+    ): URL? {
+        val first = primary()
+        return first?.getResource(RESOURCE) ?: fallback()?.takeUnless { it === first }?.getResource(RESOURCE)
+    }
 
     /**
      * The file [open] opens (null: there is none, [DenylistLoad.Absent]), read to at most [maxBytes] + 1 bytes and
@@ -87,14 +112,6 @@ internal object DenylistLoader {
         } catch (e: DenylistMalformedException) {
             DenylistLoad.Unreadable(e.message)
         }
-
-    /** [RESOURCE] from the first of [loaders] that has it, or null. */
-    private fun openResource(loaders: List<ClassLoader>): InputStream? {
-        val url = loaders.firstNotNullOfOrNull { it.getResource(RESOURCE) } ?: return null
-        // Not url.openStream(): on a jar: URL that caches the JarFile, which keeps the jar locked across an app server's
-        // redeploys (as SeedSource's resources).
-        return url.openConnection().apply { useCaches = false }.getInputStream()
-    }
 
     /**
      * [file] as the `DENYLIST` generation (onecrl.md §3): `generationId` its `date`, `sourceTimestampMillis` that date

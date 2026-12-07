@@ -86,8 +86,8 @@ private fun noDataRejectsWithoutLocalData(
                 DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA,
                 enforcement.errorWhenEnforced(),
                 dataset,
-                "NO_DATA rejects and required dataset $dataset has no local data source (a seed), so every " +
-                    "handshake is rejected until data arrives: add its seed artifact, or allow NO_DATA",
+                "NO_DATA rejects and required dataset $dataset has no local data source, so every " +
+                    "handshake is rejected until data arrives: add its local artifact, or allow NO_DATA",
             )
         }
     }
@@ -119,8 +119,8 @@ private fun noDataAtFlip(
                 Severity.ERROR,
                 dataset,
                 "NO_DATA rejects and required dataset $dataset has no data: the start task found its local source " +
-                    "unreadable, so every handshake would be rejected; fix the seed or the store and restart, allow " +
-                    "NO_DATA, or stay in OBSERVE",
+                    "unreadable, so every handshake would be rejected; fix the local artifact or the store and restart, " +
+                    "allow NO_DATA, or stay in OBSERVE",
             )
         }
 }
@@ -223,8 +223,13 @@ private fun noFetchingSource(
                 DiagnosticCode.NO_FETCHING_SOURCE,
                 Severity.WARNING,
                 dataset,
-                "required dataset $dataset has a seed and no fetching source, so its data changes only when the seed " +
-                    "is replaced",
+                if (dataset == Dataset.DENYLIST) {
+                    "required dataset $dataset has a bundled denylist and no fetching source, so its data changes " +
+                        "only when the artifact is replaced and the instance restarted"
+                } else {
+                    "required dataset $dataset has a seed and no fetching source, so its data changes only " +
+                        "when the seed is replaced"
+                },
             )
         }
 

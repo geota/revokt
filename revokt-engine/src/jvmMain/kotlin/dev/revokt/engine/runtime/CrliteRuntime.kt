@@ -310,6 +310,9 @@ public class CrliteRuntime internal constructor(
      */
     public fun startDenylist(): Unit = denylist.start { warn(WarningCode.SEED_UNREADABLE, Dataset.DENYLIST, it) }
 
+    /** A local denylist source for configuration validation, distinct from whether its file loaded. */
+    public fun hasDenylistSource(): Boolean = denylist.hasSource()
+
     /**
      * The synchronous seed steps of `start()` (spec §4 S bullet, §5.1), on the caller's thread, before the flip:
      * [startSeedHeader], then, when it returns [SeedStep.DECODE], [decodeSeed]. Returns whether the loader's start task
