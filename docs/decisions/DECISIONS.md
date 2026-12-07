@@ -2032,6 +2032,89 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `constants/src/gen/java/cert_verify_proc_blocklist.inc:427`, `TrustManagerImpl.java:729-731, 777-779`). A device
     with an older Conscrypt is where `DEFAULT` decided these leaves. On that device's plain delegate, an omitted G3B
     still gives `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see; that is #518.
+
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **the weekly job publishes one seed archive per channel, in
+  the newest `seedFormat` both its commit and the oldest supported minor read (B146).** seed-archive.md said `seedFormat`
+  must be 1, listed five fixed entries and capped the central directory at 5 + `MAX_CHANGESET_RECORDS` entries, while
+  onecrl.md added three entries for `seedFormat` 2; and it said the job "publishes every `seedFormat` the oldest
+  supported minor lists" under one resource name, `/revokt/seed-<channel>.zip`, which a 0.3 loader could not read in
+  `seedFormat` 2, so the oldest-minor smoke load would fail every run. Now: the loader reads 1 and 2, the fixed entries
+  are those of the format `seed.json` names, the central directory holds at most 8 + `MAX_CHANGESET_RECORDS` entries,
+  and the job writes `seedFormat` 1 while `revokt.oldestSupportedVersion` is below 0.4.0 and `seedFormat` 2 from then on
+  or while no minor is released. One archive name keeps `SeedSource.bundled()` and the data artifact as they are; a
+  consumer on 0.4 bundling a seed while 0.3 is still supported gets no OneCRL seed and has OneCRL from its first sync,
+  as before #507. Declined: two archives per jar (one per format), which doubles every jar for a transition the
+  project, with no release yet, may never have. Chrome serves one `crl-set` `Version` 0 to every client
+  (`crl_set.cc`, B134), and Firefox packages its dumps inside each build (`services/settings/dumps/`), so no dump
+  crosses versions. upki: not applicable (no bundled data).
+- 2026-12-06 (lead, #520): **B131 holds for every rule introduced before 1.0, so `ISSUER_UNKNOWN_TO_MOZILLA` enters at
+  0.4 with `REJECT` in `STRICT` (B147).** onecrl.md §5 and the §4 growability text named only `DENYLIST`, `ONECRL` and
+  `CRLSET` as exceptions to the one-minor rule, and build-logic's M2 transition set lists those three, while the §8 row
+  has `ISSUER_UNKNOWN_TO_MOZILLA` rejecting in `STRICT` from 0.4. Now both texts say that before 1.0 any new rule may
+  enter with `REJECT` and `flippedIn` null, and the build's check (#521) follows that rule rather than a list. As B131:
+  0.x carries no compatibility promise, and Firefox and Chrome have no observe period for a new check; upki has no such
+  rule.
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **the intermediates bundle and the CRX archive are read
+  under "The zip the loader reads"; the bundle's central directory may take 128 bytes per allowed entry (B148).**
+  Mozilla's `security-state--intermediates.zip` of 2026-12-06 passes every clause (3,702 entries, a 322,074-byte
+  central directory, every entry deflated with flags 0, no comment or zip64), and its 1,851 record entries match the
+  live records' signed size and SHA-256 (references.md, "#520 sources"); so does each production CRLSet archive.
+  Two gaps closed:
+  - The bundle's entry cap, 2 × `MAX_PRELOAD_RECORDS` + 1, needs about 1.4 MB of central directory at Mozilla's 87
+    bytes per entry, over the 1 MiB the seed rules allow, so past about 6,000 records every install would have fetched
+    each attachment on its own. The bundle now takes up to 128 bytes per entry allowed, 2,097,280 bytes at the default
+    cap and growing with `maxPreloadRecords`.
+  - crlset.md did not say how the CRX's zip is read. It now takes the same rules, offsets counted from the archive's
+    first byte (as both production files have them), with no entry cap beyond the 1 MiB central directory.
+
+  For both, every clause binds every central-directory entry and the inflation clause only the entries read, so an
+  unread `LICENSE` or `.meta.json` is checked structurally and never inflated. Firefox reads the bundle with
+  `nsIZipReader`, which has none of these rules, and skips an entry that fails (`Attachments.sys.mjs:222-282`);
+  Chromium unzips the verified CRX with minizip (`unpacker.cc:106-123`), whose rules were not read. revokt's rules are
+  stricter, and a bundle that fails them costs only per-record fetches; a CRX that fails is `CRLSET_MALFORMED`. upki:
+  no counterpart.
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **the walker fuzzer models the preload and the re-walk from
+  0.4 (B149).** §4 said "the §9.1 properties cover the re-walk from 0.4", but P1 and P2 knew no `PRELOAD` terminal and
+  no property covered the re-walk. Declined: running the fuzzer with an empty preload in M2, which leaves B123's
+  candidate order and the re-walk to fixtures alone, while they are the parts of the walker M2 changes. Added: the world
+  mutation `Preload(child, retired)` (attacker mutations never touch the preload, which Mozilla signs); a reference that
+  takes preload candidates and gives `refPreloadKeys`; a `listed` OneCRL stub; P1 and P2 for `PRELOAD` terminals and
+  re-walk paths; P3 with `ONECRL` and the re-walk's budget as a limit, lifted under an anchor-certified `Recover`
+  (§10 residual 15); P5 for the re-walk's budgets; P8 for `Preload`; and P9, the re-walk's completeness against the
+  reference's clean paths. S7 and S8 still take the #134-style adversarial review of a walker change. Firefox, Chrome
+  and webpki: their fuzzers were not compared.
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **the re-walk yields every `PRELOAD` path it completes, stops
+  at the first clean `PRELOAD` path when no `ANCHOR` path exists, and `pathsFound` counts distinct paths (B150).** The
+  first walk keeps only the first `PRELOAD` path because it reports one (B123); the re-walk, which yields "every sound
+  path ... none skipped" (B130), now says that includes every `PRELOAD` path, each tested, counted and keyed, which only
+  matters when no `ANCHOR` path exists, since the aggregation otherwise leaves them out (§4 step 8). A first walk that
+  reports a `PRELOAD` path explored every candidate without reaching an anchor, so its re-walk stops at the first clean
+  `PRELOAD` path, as it stops at the first clean `ANCHOR` one otherwise; running on would only add L3 keys of paths the
+  verdict does not report. `pathsFound` was "first walk plus completed re-walk paths", which counts the first walk's
+  path twice where fixture (pl2) expects 2; it is now the number of distinct paths by their certificates' DER, and
+  `issuerSpkiSha256s` holds each key once, as step 7 queries each distinct key once. Firefox has no `PRELOAD` terminal
+  (a path ending at a preloaded intermediate is `ERROR_UNKNOWN_ISSUER`, B123); mozilla::pkix, BoringSSL and webpki each
+  stop at their first valid path (B130). upki: not applicable.
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **a seed's `ONECRL` generation is `LAST_VERIFIED_POLL`, aged
+  from its signed `<ts>` until a sync verifies (B151).** onecrl.md gave `ONECRL` only `LAST_VERIFIED_POLL`, store.md
+  allowed `seedFormat` only beside `SEED_SIGNED_TIME`, and §7.2 said seeds age from their signed timestamp. A seed load
+  is no poll, so its install writes `datasetVerifiedPollAtMillis` as the seed's signed OneCRL `<ts>`, and the first sync
+  that verifies the `onecrl` changeset, an `UNCHANGED` included, writes the local time. Declined: `SEED_SIGNED_TIME` for
+  the seed's generation, which would keep its age at the seed's `<ts>` through every `UNCHANGED`; OneCRL changes
+  rarely, so a consumer who adds `ONECRL` to the staleness map would see `STALE` while every poll verifies the data is
+  current. Also declined: the load time, which would show a year-old seed as fresh. The generation file keeps
+  `seedFormat` 2 beside `LAST_VERIFIED_POLL`, and `generationId` is `"<ts>"` for every OneCRL generation, as for
+  intermediates. Firefox has no OneCRL freshness (`cert_storage/src/lib.rs:405-441`) and takes its dump's timestamp as
+  its local one after import (§7.1). Chrome and upki: not applicable.
+- 2026-12-06 (lead, #520, for the maintainer to confirm): **`seedFormat` 2 jars are attested under seed predicate
+  version 2, and the denylist under its own predicate, version 1 (B152).** The job refuses a OneCRL `<ts>` older than the
+  previous release's (onecrl.md §2), which needs that `<ts>` attested as §7.2 attests the CRLite one, and seed-v1.md
+  says a change a reader would notice is version 2. `docs/attestation/seed-v2.md` is version 1 plus
+  `onecrl.recordsLastModified` and its checks; a `seedFormat` 1 jar stays under version 1, and a previous release under
+  version 1 sets no OneCRL floor. onecrl.md §3 said the denylist is attested but named no predicate;
+  `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
+  rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
+  dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
 - 2026-12-06 (lead, #528, for the maintainer to confirm): **the `PRELOAD` path kept is the first recorded, recorded when
   its search ends, so of nested preload certificates the path to the one nearest the root is kept; a preload candidate
   is one with a preload certificate's bytes, wherever it is yielded (B143).** intermediates.md said "only the first in

@@ -39,7 +39,8 @@ data; the fetcher still follows no redirect (§4 `HttpFetcher`):
   Location outside allowedDomains, with a query, http or a port other than 443 is FAILED with UPDATE_CHECK and fetches nothing");
 - any other status, a failed fetch included, is `FAILED` with `UPDATE_CHECK`.
 
-The CRX fetch takes `MAX_CRX_BYTES` (32 MiB, a `RevoktLimits` cap the builder raises) as its `maxBodyBytes`; a status
+The CRX fetch takes `MAX_CRX_BYTES` (32 MiB, a `RevoktLimits` cap the builder raises with `limits { maxCrxBytes }`,
+Java `maxCrxBytes(…)`; §5.1 limits table) as its `maxBodyBytes`; a status
 other than 200, a failed fetch or a body over the cap is `FAILED` with `CRX_FETCH`. §7.1's transport rules apply to
 both requests as to Remote Settings: `User-Agent`, gzip, and `Backoff` and `Retry-After` honoured up to `MAX_BACKOFF`
 (`CrlSetSyncTest` "a Retry-After on the update check is honoured as on Remote Settings"). The source syncs on §5.1's
@@ -72,9 +73,10 @@ The pins: the CRLSet key, `75daf8cb77684033654c97e5c51bcd817b1eeb112ce1a4338cf57
 test publisher key is never accepted. Both production CRX files of 2026-12-06 carry three proofs, all verifying: the
 CRLSet key, the publisher key and a third RSA-2048 key (Appendix A).
 
-**The archive** is read from the bytes after the header only, as a zip through its central directory, each entry
-read through a central-directory entry whose local header names the same file, stored or deflated, inflated under
-`MAX_CRX_BYTES`. It must hold exactly one entry named `crl-set` and exactly one named `manifest.json`, compared byte
+**The archive** is read from the bytes after the header only, as a zip under [seed-archive.md](seed-archive.md)'s "The
+zip the loader reads", its offsets counted from the archive's first byte, with no entry cap beyond that of its 1 MiB
+central directory, and each entry read inflated under `MAX_CRX_BYTES`; seed-archive.md's entry-name rules do not apply.
+Both production archives of 2026-12-06 pass every clause (references.md, "#520 sources"; B148). It must hold exactly one entry named `crl-set` and exactly one named `manifest.json`, compared byte
 for byte; every other entry (`LICENSE` and `_metadata/` today) is signed and left unread. `manifest.json` is a JSON
 object (§7.1's JSON rules) whose `version` is a string of one to four dot-separated decimal components, each 0 to
 4294967295 with no leading zero but `0` itself; the rest of the manifest is not read. Anything else is

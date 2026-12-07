@@ -32,6 +32,7 @@ every sync, with no opt-out, as Firefox registers its OneCRL client at startup (
 Its store segment is `onecrl/all/` (§4 `channel`; [store.md](store.md)): a generation is the generation file alone,
 the verified records and the signature that verified them, with no blobs and no `index.bin`, and every store.md rule
 about attachments and the index is void for it (`OneCrlSyncTest`, `StoreLayoutTest` "a OneCRL generation has no blobs"; fixture (oc1)).
+Its `generationId` is `"<ts>"`, as an `INTERMEDIATES` generation's is, since no record is placed (§4 `DataState`).
 
 **Verification.** Exactly §7.1: the changeset, `_since` delta, content signature with its x5u chain and its
 `onecrl.content-signature.mozilla.org` SAN, rollback guard (the watermark per dataset, at `onecrl/all/updater.json`),
@@ -67,9 +68,17 @@ capped at `MAX_JSON_BYTES` while inflating, the other two as `signature` and `x5
 `ONECRL` part is verified as a seed is (x5u validity at its own signed `<ts>`, §7.2) and schema-checked as above on its
 own, and a failure of either part is `SEED_UNREADABLE` for that part's dataset alone (`RevoktWarning.dataset`), the other
 part loading (`OneCrlSeedTest` "a OneCRL signature failure leaves the CRLite seed"; fixture (oc5)). The seed-load rule, the adopt scan
-and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). The weekly job writes `seedFormat` 2 from the
-`onecrl` changeset it fetched in the same run, refuses a OneCRL `<ts>` older than the previous release's, and applies
-§7.2's three-day bound to the CRLite `<ts>` only (`SeedWriterTest`, `SeedTimestampTest`). Firefox bundles the same
+and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). A seed's `ONECRL` generation keeps `freshness`
+`LAST_VERIFIED_POLL`, with `fromSeed` true and `seedFormat` 2: a seed load is no poll, so the seed's install writes
+`datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries, and `ageMillis` runs from
+it until a sync verifies the `onecrl` changeset, an `UNCHANGED` at the seed's `<ts>` included, which writes the local
+time as for any generation ([intermediates.md](intermediates.md) "Freshness"; `OneCrlSeedTest`; fixture (oc5); B151).
+When the job writes `seedFormat` 2 ([seed-archive.md](seed-archive.md) "The published format", B146), it writes the
+OneCRL part from the `onecrl` changeset it fetched in the same run, refuses a OneCRL `<ts>` older than the previous
+release's, and applies §7.2's three-day bound to the CRLite `<ts>` only. The previous release's OneCRL `<ts>` is read
+as §7.2 reads its CRLite one: its `onecrl/` entries verified again, and that `<ts>` equal to the release's attested
+`onecrl.recordsLastModified` ([seed predicate version 2](../attestation/seed-v2.md)); a previous release in
+`seedFormat` 1 sets no OneCRL floor (`SeedWriterTest`, `SeedTimestampTest`, `test_seed_scripts.py`; B152). Firefox bundles the same
 collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`, `services/settings/dumps/security-state/onecrl.json`).
 
 **A OneCRL hit** on a certificate, the L2 test of §4 (`OneCrlMatchTest`, fixture (oc6)): a record whose `issuerName` and
@@ -104,7 +113,7 @@ in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each i
 The job reads Chromium's `main` and rustls-webpki's newest release on crates.io at its run time, verifies the `.crate`
 against the index checksum, extracts both lists by the rules above, records the inputs, and releases only when
 `spkiSha256` differs from the previous release's; the GitHub attestation binds the jar, and with it the inputs it names,
-to the run (`DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
+to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v1.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
 and compare it byte for byte.
 
 **Authenticity is the project's attestation, which revokt does not verify at run time; the denylist is
@@ -163,10 +172,15 @@ the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox r
 evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED`. It walks as step 5
 does, under fresh `MAX_EXPLORED` and comparison budgets, sharing the first walk's verification memo, but does not stop at a path: it yields every sound path in candidate order, the first walk's
 included and none skipped, tests each with L1 and L2 as it completes, and stops at the first clean `ANCHOR`-terminal
-path, as each reference stops at its first valid one. It ends otherwise when the candidates are exhausted or a budget
+path, as each reference stops at its first valid one. It yields every `PRELOAD` path it completes, not only the first:
+the first walk keeps one because it reports one ([intermediates.md](intermediates.md) "The walk"). After a first walk
+whose path is `PRELOAD`, which ended with every candidate explored and no anchor reached, no `ANCHOR` path exists, so
+the re-walk stops at the first clean `PRELOAD` path instead (fixture (pl9); B150). It ends otherwise when the candidates are exhausted or a budget
 is spent (`rewalkEnd`, §4), and a spent budget never demotes the first walk's `Found`: the aggregation runs over the
-paths completed so far. Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order
-found, and counts in `pathsFound`.
+paths completed so far. `pathsFound` is the number of distinct paths found, paths compared by
+their certificates' DER leaf to terminal, so the first walk's path, which the re-walk yields again, counts once
+(fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
+unless the key is there already, since step 7 queries each distinct key once.
 
 **Exemptions.** `ONECRL` is exemptable through `anchorIn` on `Verdict.path`'s anchor, the enterprise-CA case, by an
 explicit `exempt()` only (`exemptAnchors` skips evidence rules, §4; `RevoktPolicyTest`); `DENYLIST` and `CRLSET` are not
@@ -180,3 +194,7 @@ exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-p
 are the ones 0.4 shipped (§8). The one-minor rule (§4 "Growability contract") binds rules introduced after a major's
 x.0, from 1.0 on; before 1.0 the golden fixture's diff also accepts a new rule with `REJECT`, recorded with
 `flippedIn` null, so `RULE_FLIPPED_THIS_MINOR` is never raised for it (`RuleGoldenTest`, `RevoktValidateTest`).
+This holds for every rule introduced before 1.0, not only these three (B131): `ISSUER_UNKNOWN_TO_MOZILLA`
+([intermediates.md](intermediates.md) "The `NOT_ENROLLED` split") enters at 0.4 with `ALLOW` in `DEFAULT` and `REJECT`
+in `STRICT`, `flippedIn` null, and the build's check of the fixture accepts a `REJECT` row for any rule introduced
+before 1.0, from whichever minor introduces it (B147).

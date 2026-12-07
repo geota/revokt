@@ -15,7 +15,7 @@ security-state collection, and verified under §7.1 unchanged: `monitor/changes`
 (`PreloadSyncTest`). The Remote Settings source syncs it in every sync, with no opt-out, as Firefox does on desktop
 and Android; `collection(INTERMEDIATES, name)` names its collection, `intermediates` by default
 (`MozillaRemoteSettingsTest`). It has no channel, so its keys sit under `intermediates/all/` (§7.1, `PreloadStoreTest`). It has no seed: the
-seed archive and the data artifact carry `CRLITE` only, and the dataset has no generation until its first install
+seed archive and the data artifact carry `CRLITE` and, in `seedFormat` 2, `ONECRL`, never this dataset, which has no generation until its first install
 (data-path fixture (j)). The presets neither require it nor list it in the staleness map, so `NO_DATA` and `STALE`
 never fire for it unless a policy adds it (`RevoktPolicyTest`).
 
@@ -32,7 +32,7 @@ base as a CRLite attachment's is. Nothing else is read: not `derHash`'s value, `
 A CRLite or OneCRL record fails this schema (data-path fixture (i)), and an intermediates record fails CRLite's
 (data-path fixture (g)), so a changeset served on the wrong collection's URL is `SCHEMA_REJECTED` and advances
 nothing. The record cap is `MAX_PRELOAD_RECORDS` (8,192), a public `RevoktLimits` cap raised by
-`limits { maxPreloadRecords }`; `MAX_CHANGESET_RECORDS` does not apply to this dataset, and a changeset over the cap is
+`limits { maxPreloadRecords }` (Java `maxPreloadRecords(…)`; §5.1 limits table); `MAX_CHANGESET_RECORDS` does not apply to this dataset, and a changeset over the cap is
 `TOO_MANY_RECORDS` before any body is fetched. A record whose `size` exceeds `MAX_X5U_BYTES` is
 `ATTACHMENT_OVER_CAP` before any body is fetched (`PreloadSchemaTest`).
 
@@ -44,7 +44,10 @@ advances, the previous generation stays live, and the blobs already written are 
 fixture (i)). **The bundle**: while no INTERMEDIATES generation is loaded, the sync first fetches
 `<attachment base>bundles/<bucket>--<collection>.zip` (Mozilla's `security-state--intermediates.zip`), an unsigned body
 capped at `MAX_FILTER_BYTES` and read under [seed-archive.md](seed-archive.md)'s "The zip the loader reads", with at
-most 2 × `MAX_PRELOAD_RECORDS` + 1 central-directory entries; seed-archive.md's entry-name rules do not apply. For each
+most 2 × the preload record cap + 1 central-directory entries, the cap as configured, in a central directory of at most
+128 bytes per entry allowed (2,097,280 bytes at the default cap) in place of its 1 MiB; seed-archive.md's entry-name
+rules do not apply. Mozilla's bundle of 2026-12-06 passes every clause, 3,702 entries in a 322,074-byte central
+directory, and its 1,851 record entries match the live records (references.md, "#520 sources"; B148). For each
 record it reads only the entry whose name is exactly the record's `id`, and those bytes count only when they match the
 record's signed size and SHA-256. Entries named otherwise, Mozilla's `<id>.meta.json` among them, are never read. A
 bundle that fails to fetch or to read, a missing entry and an entry that does not match are fetched per record from
@@ -83,9 +86,10 @@ snapshot and id only when both its anchors' `sha256` and its `preloadGenerationI
 after the anchors and the presented certificates, related, deduplicated and checked as every candidate is (§5.1
 deferral rule and "Why this is sound"), each exploration charged to `MAX_EXPLORED`. A preload candidate whose link
 verifies is not a terminal while an anchor may be reached through it: the walk continues from it, and when that search
-ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first recorded being kept,
-and the walk goes on; a search ends before the search it was continued from, so of nested preload certificates the path
-to the one nearest the root is kept. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
+ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first recorded being kept
+(the re-walk yields every one, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer)), and the walk goes on; a search ends
+before the search it was continued from, so of nested preload certificates the path to the one nearest the root is
+kept. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
 at an exhausted budget, which is `Budget`; either drops a recorded `PRELOAD` path. A walk that reaches no anchor is
 `NotFound` when it recorded no `PRELOAD` path, and otherwise goes to decision step 6 first: a fallback path decide can
 use is `Found([fallback], usedFallback = true)`, and failing that the `PRELOAD` path is `Found` with

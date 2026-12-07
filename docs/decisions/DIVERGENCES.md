@@ -338,8 +338,11 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 | I5 | Preload candidates related by raw name, canonical name or SKI, as other store certificates (W4) | n/a | Exact subject bytes (`cert_storage/src/lib.rs:716-748`) | looser (candidate set) | One relation for every candidate | B123 | kept |
 | I6 | `NOT_ENROLLED` split by the preload's SPKI hashes into `NOT_ENROLLED` and `ISSUER_UNKNOWN_TO_MOZILLA` | `NotEnrolled` collapsed into `NotCoveredByRevocationData` (`upki/src/revocation/index.rs:339`) | No split; `NOT_ENROLLED` falls to OCSP (NSSTD:701-705) | different | `STRICT` can tell an unknown issuer from a known, unenrolled one | B122 | kept |
 | I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
+| I8 | The bundle is read under the seed archive's zip rules (one disk, no zip64, no end-record comment, local headers equal to the central entries, no overlap, at most 2 × the record cap + 1 entries in 128 bytes each); one that fails is not used, and every attachment is fetched on its own | n/a | `nsIZipReader` with no such rules; an entry that fails is skipped and the rest used (`Attachments.sys.mjs:222-282`) | stricter | The bundle is unsigned; failing costs only fetches. Mozilla's bundle of 2026-12-06 passes | B148 | kept |
 
 ## Log
+- 2026-12-06 (#520): I8 added, the zip rules for the intermediates bundle, against Firefox at cac25a6
+  (`Attachments.sys.mjs:197-282`) and Mozilla's bundle of 2026-12-06.
 - 2026-12-06 (#513): L5 and L6 added, a leaf outside the keyability profile and a leaf that is not strict DER at the
   L1/L2 layer, against Firefox at cac25a6 (`pkixbuild.cpp:291-357`, `pkixcheck.cpp:961-976`, `pkixder.cpp:463-465`,
   `NSSCertDBTrustDomain.cpp:476-513`), Chromium at 87c0b533 with BoringSSL at 3ee9d4fa and rustls-webpki 0.103.17.
