@@ -119,8 +119,8 @@ private fun noDataAtFlip(
                 Severity.ERROR,
                 dataset,
                 "NO_DATA rejects and required dataset $dataset has no data: the start task found its local source " +
-                    "unreadable, so every handshake would be rejected; fix the local artifact or the store and restart, " +
-                    "allow NO_DATA, or stay in OBSERVE",
+                    "unreadable, so every handshake would be rejected; fix the source and restart, allow NO_DATA, " +
+                    "or stay in OBSERVE",
             )
         }
 }
