@@ -12,16 +12,20 @@ import dev.revokt.LogLevel
 import dev.revokt.RevoktPolicy
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
+import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRecord
 import java.io.IOException
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -164,26 +168,169 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         assertTrue(storage.names().none { it.startsWith("onecrl/") })
     }
 
+    /** A dataset with only the generic Load callbacks: no evidence, so an `ONECRL` generation does not load. */
+    private fun bare(
+        dataset: Dataset = Dataset.ONECRL,
+        layout: StoreLayout = StoreLayout(storage, dataset, null),
+    ): DatasetSync =
+        object : DatasetSync(client(server().fetcher, sources).forDataset(dataset), layout, snapshot, logger) {
+            override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
+
+            override fun attempt(
+                now: Long,
+                loaded: LoadedUpdater,
+                shared: SourceSync,
+            ): Attempt = error("not synced here")
+        }
+
     @Test
     fun `an L1 or L2 dataset whose handler builds no path evidence serves nothing at start`() {
         runtime(server()).startTask(loadSeed = false) { ts + hour }
-        val bare =
-            object : DatasetSync(
-                client(server().fetcher, sources).forDataset(Dataset.ONECRL),
-                StoreLayout(storage, Dataset.ONECRL, null),
-                snapshot,
-                logger,
-            ) {
-                override val freshness: Freshness get() = Freshness.RECORD_LAST_MODIFIED
-
-                override fun attempt(
-                    now: Long,
-                    loaded: LoadedUpdater,
-                    shared: SourceSync,
-                ): Attempt = error("not synced here")
-            }
-        assertEquals(1, bare.recover(ts + 2 * hour), "the live, which does not load, counted")
+        val onecrl = bare()
+        assertEquals(1, onecrl.recover(ts + 2 * hour), "the live, which does not load, counted")
         assertNull(snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId)
-        assertEquals(false, bare.unresolved)
+        assertEquals(false, onecrl.unresolved)
     }
+
+    @Test
+    fun `an absent pointer serves nothing and counts nothing, a malformed one counts one`() {
+        val preloaded = bare(Dataset.INTERMEDIATES)
+        assertEquals(0, preloaded.recover(ts))
+        storage.write("intermediates/all/current", "{".encodeToByteArray())
+        assertEquals(1, preloaded.recover(ts))
+        assertNull(snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId)
+        assertEquals(false, preloaded.unresolved)
+    }
+
+    @Test
+    fun `a fatal error in the chain propagates, and a reset forgets an unresolved read`() {
+        val preloaded = bare(Dataset.INTERMEDIATES)
+        storage.failRead = { name -> if (name.endsWith("current")) IOException("current") else null }
+        assertEquals(0, preloaded.recover(ts))
+        assertTrue(preloaded.unresolved)
+        preloaded.resolved()
+        assertEquals(false, preloaded.unresolved)
+        storage.failRead = { name -> if (name.endsWith("current")) OutOfMemoryError("current") else null }
+        assertFailsWith<OutOfMemoryError> { preloaded.recover(ts) }
+    }
+
+    @Test
+    fun `the default serve ages a LAST_VERIFIED_POLL file from its poll, else its ts, and gates a seed's STALE`() {
+        runtime(server()).startTask(loadSeed = false) { ts + hour }
+        val layout = StoreLayout(storage, Dataset.INTERMEDIATES, null)
+        val name = assertNotNull((layout.pointer() as StoreRead.Found).value.live)
+        val stored = (layout.stored(name) as StoreRead.Found).value
+        val preloaded = bare(Dataset.INTERMEDIATES, layout)
+        val polled = assertNotNull(preloaded.serve(stored, UpdaterRecord(datasetVerifiedPollAtMillis = ts + 9)))
+        assertEquals(ts + 9 to ts, polled.sourceTimestampMillis to polled.signedTimestamp)
+        val lost = assertNotNull(preloaded.serve(stored, null))
+        assertEquals(ts, lost.sourceTimestampMillis, "no poll time: the signed <ts>, never fresher")
+        assertTrue(lost.staleGateOpen)
+        val f = stored.file
+        val seeded =
+            StoredGeneration(
+                name,
+                GenerationFile(
+                    f.dataset,
+                    null,
+                    Freshness.SEED_SIGNED_TIME,
+                    2,
+                    f.signature,
+                    f.signerLeafSha256,
+                    f.records,
+                    f.lastModified,
+                ),
+                emptyList(),
+                emptyList(),
+            )
+        val closed =
+            assertNotNull(
+                preloaded.serve(
+                    seeded,
+                    UpdaterRecord(
+                        seedInstalledAtMillis = ts,
+                        datasetLastAttemptAtMillis =
+                            ts - 1,
+                    ),
+                ),
+            )
+        assertEquals(true to false, closed.fromSeed to closed.staleGateOpen)
+        val open =
+            assertNotNull(
+                preloaded.serve(seeded, UpdaterRecord(seedInstalledAtMillis = ts, datasetLastAttemptAtMillis = ts)),
+            )
+        assertTrue(open.staleGateOpen)
+    }
+
+    @Test
+    fun `no source or no CRLite store builds no updater`() {
+        val crlite = client(server().fetcher, sources)
+        assertNull(
+            RemoteSettingsSync.of(null, store, UpdateFixtures.TestEngine(), snapshot, verifier, logger) { emptyList() },
+        )
+        assertNull(
+            RemoteSettingsSync.of(
+                crlite,
+                null,
+                UpdateFixtures.TestEngine(),
+                snapshot,
+                verifier,
+                logger,
+            ) { emptyList() },
+        )
+        val sync =
+            assertNotNull(
+                RemoteSettingsSync.of(
+                    crlite,
+                    store,
+                    UpdateFixtures.TestEngine(),
+                    snapshot,
+                    verifier,
+                    logger,
+                ) {
+                    emptyList()
+                },
+            )
+        assertEquals(emptyList(), sync.others)
+        assertEquals(0, sync.recover(ts))
+    }
+
+    @Test
+    fun `a source syncs each of its datasets once, only CRLITE, ONECRL and INTERMEDIATES, all of one source`() {
+        val crlite = client(server().fetcher, sources)
+        val engine = UpdateFixtures.TestEngine()
+
+        fun crliteSync(c: RemoteSettingsClient = crlite) = CrliteDatasetSync(c, store, engine, snapshot, logger)
+        assertFailsWith<IllegalArgumentException> { RemoteSettingsSync(emptyList(), verifier, logger) }
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(
+                listOf(crliteSync(), crliteSync()),
+                verifier,
+                logger,
+            )
+        }
+        val denylist = sources.newBuilder().collection(Dataset.DENYLIST, "denylist").build()
+        val other = client(server().fetcher, denylist)
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(listOf(crliteSync(other), bareOf(other, Dataset.DENYLIST)), verifier, logger)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(listOf(crliteSync(other), bare(Dataset.ONECRL)), verifier, logger)
+        }
+        assertFailsWith<IllegalArgumentException> { bareOf(client(server().fetcher, source), Dataset.ONECRL) }
+    }
+
+    private fun bareOf(
+        c: RemoteSettingsClient,
+        dataset: Dataset,
+    ): DatasetSync =
+        object : DatasetSync(c.forDataset(dataset), StoreLayout(storage, dataset, null), snapshot, logger) {
+            override val freshness: Freshness get() = Freshness.RECORD_LAST_MODIFIED
+
+            override fun attempt(
+                now: Long,
+                loaded: LoadedUpdater,
+                shared: SourceSync,
+            ): Attempt = error("not synced here")
+        }
 }

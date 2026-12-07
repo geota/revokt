@@ -134,8 +134,9 @@ internal class RemoteSettingsSync(
                 val expected =
                     when (val polled = checkNotNull(listing)) {
                         is ClientResult.Ok -> d.client.expected(polled)
-                        is ClientResult.Failed -> polled
-                        is ClientResult.Unchanged -> error("monitor/changes is never conditional")
+
+                        // monitor/changes is never conditional, so this is a failure.
+                        else -> polled as ClientResult.Failed
                     }
                 val run = d.sync(now, updater, expected, shared)
                 ends[d] = Ended(d, run.result, run, threw = false)
@@ -233,7 +234,8 @@ internal class RemoteSettingsSync(
             record: UpdaterRecord,
             source: SourceRecord,
         ): UpdaterRecord {
-            val own = record.sources[sourceId] ?: SourceRecord()
+            // Every record a dataset ends with has the source's entry (UpdaterTransitions.after writes it).
+            val own = record.sources.getValue(sourceId)
             val entry =
                 own.copy(
                     consecutiveFailures = source.consecutiveFailures,
