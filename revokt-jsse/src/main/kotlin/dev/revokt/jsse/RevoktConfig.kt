@@ -22,6 +22,7 @@ import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.hasDenylistSource
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.net.URISyntaxException

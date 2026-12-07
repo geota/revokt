@@ -8,6 +8,7 @@ package dev.revokt.engine.runtime
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.WarningCode
 import dev.revokt.engine.denylist.DenylistLoad
@@ -137,6 +138,7 @@ internal class DenylistStep(
     private val snapshot: SnapshotRef,
     private val logger: RevoktLogger,
     private val empty: (Long) -> GenerationSnapshot,
+    private val unreadable: (String) -> Unit,
 ) {
     /** The `DENYLIST` generation [start] published; null before, or when no file loaded. */
     @Volatile
@@ -150,10 +152,7 @@ internal class DenylistStep(
     fun hasSource(): Boolean = sourcePresent ?: DenylistLoader.hasSource()
 
     /** [publishDenylist] over [load]'s outcome, once a call has completed. A fatal error during load propagates. */
-    fun start(
-        load: () -> DenylistLoad = { DenylistLoader.load() },
-        unreadable: (String) -> Unit,
-    ) {
+    fun start(load: () -> DenylistLoad = { DenylistLoader.load() }) {
         if (sourcePresent != null) return
         val result = load()
         generation = publishDenylist(result, snapshot, logger, unreadable)
@@ -170,3 +169,14 @@ internal class DenylistStep(
         snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept), null))
     }
 }
+
+/**
+ * The bundled denylist step (onecrl.md §3 "Loading"), on the `start()` caller before the lifecycle flip. Keeps the
+ * completed outcome for this instance; a nonfatal read failure raises the sticky `SEED_UNREADABLE` for `DENYLIST`.
+ */
+@RevoktInternalApi
+public fun CrliteRuntime.startDenylist(): Unit = denylist.start()
+
+/** A local denylist source for configuration validation, distinct from whether its file loaded. */
+@RevoktInternalApi
+public fun CrliteRuntime.hasDenylistSource(): Boolean = denylist.hasSource()

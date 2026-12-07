@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
 
 class DenylistStepTest {
     private val snapshot = SnapshotRef(empty(0))
-    private val step = DenylistStep(snapshot, { _, _, _ -> }, ::empty)
     private val warnings = mutableListOf<String>()
+    private val step = DenylistStep(snapshot, { _, _, _ -> }, ::empty, warnings::add)
 
     private fun empty(epoch: Long) = GenerationSnapshot(epoch, emptyMap(), null)
 
@@ -27,17 +27,17 @@ class DenylistStepTest {
             step.start({
                 attempts++
                 error("incomplete")
-            }, warnings::add)
+            })
         }
         val file = DenylistFile.parse(TestDenylist.json().encodeToByteArray())
         step.start({
             attempts++
             DenylistLoad.Loaded(file)
-        }, warnings::add)
+        })
         step.start({
             attempts++
             DenylistLoad.Absent
-        }, warnings::add)
+        })
         assertEquals(2, attempts)
         assertEquals(file.date, snapshot.snapshot.datasets[Dataset.DENYLIST]?.generationId)
         assertTrue(step.hasSource())
@@ -46,10 +46,10 @@ class DenylistStepTest {
 
     @Test
     fun `completed absent and unreadable outcomes are distinct`() {
-        step.start({ DenylistLoad.Absent }, warnings::add)
+        step.start { DenylistLoad.Absent }
         assertFalse(step.hasSource())
-        val other = DenylistStep(snapshot, { _, _, _ -> }, ::empty)
-        other.start({ DenylistLoad.Unreadable("test") }, warnings::add)
+        val other = DenylistStep(snapshot, { _, _, _ -> }, ::empty, warnings::add)
+        other.start { DenylistLoad.Unreadable("test") }
         assertTrue(other.hasSource())
         assertEquals(1, warnings.size)
     }

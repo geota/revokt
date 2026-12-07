@@ -37,6 +37,7 @@ import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.runtime.startDenylist
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.CoroutineDispatcher
