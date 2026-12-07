@@ -38,6 +38,7 @@ import java.io.IOException
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -244,6 +245,12 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
     @Test
     fun `fixture (j) OneCRL refused as a rollback and intermediates installed is SKIPPED with dataset ONECRL`() {
         syncAll(server()).assert(SyncOutcome.INSTALLED)
+        // Two failures since, in one dataset's file: the source's count is 2.
+        val failing = SourceRecord(consecutiveFailures = 2, lastAttemptAtMillis = ts)
+        oneCrlStore.writeUpdater(
+            record(oneCrlStore).let { it.copy(sources = it.sources + (source.sourceId to failing)) },
+            ts,
+        )
         oneCrl.ts = ts - hour
         oneCrl.records = listOf(record("o0", ts - hour))
         preload.ts = ts + hour
@@ -255,8 +262,9 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
         )
         assertEquals("$ts", generation(Dataset.ONECRL).generationId)
         assertEquals("${ts + hour}", generation(Dataset.INTERMEDIATES).generationId)
-        // ROLLBACK_REFUSED is not a feed failure; the installs reset nothing that was not set.
-        assertEquals(0, entry(oneCrlStore).consecutiveFailures)
+        // ROLLBACK_REFUSED is not a feed failure, and with it the sync's outcome is SKIPPED: the count is kept (B156).
+        assertEquals(2, entry(oneCrlStore).consecutiveFailures)
+        assertEquals(2, entry(store).consecutiveFailures)
     }
 
     @Test
@@ -335,6 +343,7 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
             run.result.summary(),
         )
         assertEquals(1, run.storeFailures)
+        assertNull(run.result.httpStatus, "the first FAILED dataset's status: it made no request")
         storage.failRead = { null }
         assertNull((oneCrlStore.updater(ts) as? StoreRead.Found), "nothing written")
         assertTrue(storage.names().none { it.startsWith("onecrl/") })
@@ -430,6 +439,7 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
             shared: SourceSync,
         ) : Attempt(now, loaded, shared) {
             override fun checked(verified: ChangesetVerification.Verified): SyncResult {
+                check(verified.records.none { it["boom"] != null }) { "boom" }
                 if (verified.records.any { it["reject"] != null }) {
                     return end(
                         Ended(SyncFailure.SCHEMA_REJECTED, "rejected"),
@@ -486,6 +496,107 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
                     reflip(stored, store, snapshot, publication, updated, before)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a throw that escapes the loop is FAILED with INTERNAL_ERROR, counted in each readable file, and returns`() {
+        storage.failRead = { name -> if (name == "onecrl/all/updater.json") IOException("onecrl") else null }
+        throwOn = { message -> OutOfMemoryError("logger").takeIf { "reading updater.json threw" in message } }
+        val run = syncAll(server())
+        assertEquals(
+            listOf(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, Dataset.CRLITE, emptySet<Dataset>()),
+            run.result.summary(),
+        )
+        storage.failRead = { null }
+        assertEquals(1, entry(store).consecutiveFailures)
+        assertEquals(ts + hour + 15 * 60_000, entry(store).backoffUntilMillis)
+        assertNull(oneCrlStore.updater(ts) as? StoreRead.Found, "its read threw: nothing written")
+    }
+
+    @Test
+    fun `the first dataset failing never stops the later ones from installing`() {
+        val server = server()
+        server.overrides[server.changesetUrl] = { response(500) }
+        val run = syncAll(server)
+        assertEquals(
+            listOf(
+                SyncOutcome.FAILED,
+                SyncFailure.CHANGESET_FETCH,
+                Dataset.CRLITE,
+                setOf(Dataset.ONECRL, Dataset.INTERMEDIATES),
+            ),
+            run.result.summary(),
+        )
+        assertEquals(500, run.result.httpStatus)
+        assertEquals(ts, record(oneCrlStore).watermarkMillis)
+    }
+
+    @Test
+    fun `a later dataset that throws keeps the earlier install`() {
+        oneCrl.records = listOf("""{"id":"o1","last_modified":$ts,"boom":true}""")
+        val run = syncAll(server())
+        assertEquals(
+            listOf(
+                SyncOutcome.FAILED,
+                SyncFailure.INTERNAL_ERROR,
+                Dataset.ONECRL,
+                setOf(Dataset.CRLITE, Dataset.INTERMEDIATES),
+            ),
+            run.result.summary(),
+        )
+        assertEquals(ts, record(store).watermarkMillis)
+        assertNull(record(oneCrlStore).watermarkMillis)
+        assertEquals(1, entry(oneCrlStore).consecutiveFailures)
+    }
+
+    @Test
+    fun `a re-flip of a LAST_VERIFIED_POLL generation restarts its age`() {
+        syncAll(server()).assert(SyncOutcome.INSTALLED)
+        // The pointer stops naming the served generation: the next UNCHANGED re-flips it, a verified poll.
+        storage.write("intermediates/all/current", "{".encodeToByteArray())
+        val t1 = ts + 8 * hour
+        syncAll(server(), now = t1).assert(SyncOutcome.UNCHANGED)
+        assertNotNull((preloadStore.pointer() as? StoreRead.Found)?.value?.live)
+        assertEquals(t1, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
+        assertEquals(t1, record(preloadStore).datasetVerifiedPollAtMillis)
+    }
+
+    @Test
+    fun `a source syncs each of its datasets once, only CRLITE, ONECRL and INTERMEDIATES, all of one source`() {
+        val crlite = client(server().fetcher, sources)
+        val engine = UpdateFixtures.TestEngine()
+
+        fun crliteSync(c: RemoteSettingsClient = crlite) = CrliteDatasetSync(c, store, engine, snapshot, logger)
+        assertFailsWith<IllegalArgumentException> { RemoteSettingsSync(emptyList(), verifier, logger) }
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(
+                listOf(crliteSync(), crliteSync()),
+                verifier,
+                logger,
+            )
+        }
+        val denylist = sources.newBuilder().collection(Dataset.DENYLIST, "denylist").build()
+        val other = client(server().fetcher, denylist)
+        val denied =
+            RecordsSync(
+                other.forDataset(Dataset.DENYLIST),
+                StoreLayout(storage, Dataset.DENYLIST, null),
+                Freshness.RECORD_LAST_MODIFIED,
+            )
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(
+                listOf(crliteSync(other), denied),
+                verifier,
+                logger,
+            )
+        }
+        val oneCrlSync = RecordsSync(crlite.forDataset(Dataset.ONECRL), oneCrlStore, Freshness.RECORD_LAST_MODIFIED)
+        assertFailsWith<IllegalArgumentException> {
+            RemoteSettingsSync(listOf(crliteSync(other), oneCrlSync), verifier, logger)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RecordsSync(client(server().fetcher, source), oneCrlStore, Freshness.RECORD_LAST_MODIFIED)
         }
     }
 }

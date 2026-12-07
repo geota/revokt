@@ -37,6 +37,12 @@ internal class GenerationSnapshot(
             require(generation.pathEvidence != null || !layer || !live) {
                 "$dataset has a generation without the path evidence the L1/L2 layer tests it with"
             }
+            // Two-way too (§7.1): a LAST_VERIFIED_POLL generation's floor, UNCHANGED and _since read its signed <ts>, so
+            // one published without it would read as no generation loaded and drop the rollback floor.
+            val polled = generation.freshness == Freshness.LAST_VERIFIED_POLL && live
+            require(polled == (generation.signedTimestampMillis != null)) {
+                "$dataset: a signed <ts> is set exactly on a LAST_VERIFIED_POLL generation"
+            }
         }
     }
 

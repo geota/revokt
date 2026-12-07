@@ -62,15 +62,15 @@ internal class SyncRun(
 
 /**
  * One dataset's part of a sync ([DatasetSync.sync]): its own [result], what it added to `storeFailures`, the
- * `updater.json` record it ends with ([record]; null when its read threw, so nothing is written), whether the install
- * already wrote it ([written]), and the longest server wait its responses carried ([serverBackoffMillis]). The source
- * loop ([RemoteSettingsSync]) writes [record], with the source's one backoff and failure count, unless [written] and
- * unchanged.
+ * `updater.json` record it ends with ([record]; a dataset whose read threw runs no sync and writes nothing), whether the
+ * install already wrote it ([written]), and the longest server wait its responses carried ([serverBackoffMillis]). The
+ * source loop ([RemoteSettingsSync]) writes [record], with the source's one backoff and failure count, unless [written]
+ * and unchanged.
  */
 internal class DatasetRun(
     val result: SyncResult,
     val storeFailures: Int,
-    val record: UpdaterRecord?,
+    val record: UpdaterRecord,
     val written: Boolean,
     val serverBackoffMillis: Long?,
 ) {
@@ -223,7 +223,8 @@ internal abstract class DatasetSync(
                     restoreInterrupt(t)
                     thrown(t)
                 }
-            return DatasetRun(result, storeFailures, next, wrote, backoff)
+            // Every end sets it: the install's flip, or end() on every other path, thrown()'s included.
+            return DatasetRun(result, storeFailures, checkNotNull(next) { "the sync ended" }, wrote, backoff)
         }
 
         /**
@@ -385,7 +386,13 @@ internal abstract class DatasetSync(
             // Never back: a pointer whose live is newer than the served generation and reads is left alone (#335 review).
             val reflip = decision == SyncDecision.UNCHANGED && !reads.pointed() && !reads.newerLive(ts)
             if (!reflip) decided(decision, ts)?.let { return Decision.End(it) }
-            if (reflip) reflipped(ts)?.let { return Decision.End(it) }
+            if (reflip) {
+                reflipped(ts)?.let { repaired ->
+                    // The re-flip verified the served generation's changeset: a LAST_VERIFIED_POLL age restarts.
+                    if (repaired.outcome == SyncOutcome.UNCHANGED) verifiedPoll()
+                    return Decision.End(repaired)
+                }
+            }
             return Decision.Install(noneLoaded = live == null, repair = reflip)
         }
 
@@ -606,15 +613,13 @@ internal abstract class DatasetSync(
             r: CrliteRecord,
             failed: (SyncResult) -> Nothing,
         ): ByteArray {
-            val base = sharedBase() ?: ok(client.attachmentBase(), failed).also(::keepBase)
+            val base = ok(sharedBase(), failed)
             return ok(client.fetchAttachment(r, base), failed).toByteArray()
         }
 
-        protected fun sharedBase(): String? = shared.attachmentBase
-
-        protected fun keepBase(base: String) {
-            shared.attachmentBase = base
-        }
+        /** The sync's attachment base, read by the first dataset that needs it, a failure included (§7.1: once). */
+        protected fun sharedBase(): ClientResult<String> =
+            shared.attachmentBase ?: client.attachmentBase().also { shared.attachmentBase = it }
 
         /**
          * A `LAST_VERIFIED_POLL` dataset's `UNCHANGED` verified its changeset: the served generation is published again
@@ -764,10 +769,10 @@ internal abstract class DatasetSync(
 
 /**
  * What the datasets of one sync share (spec §7.1): one [ChangesetVerifier], so an x5u URL is fetched and validated once
- * per sync, and one attachment base, read before the sync's first attachment fetch.
+ * per sync, and one attachment base result, read before the sync's first attachment fetch and kept even when it failed.
  */
 internal class SourceSync(
     val signatures: ChangesetVerifier,
 ) {
-    var attachmentBase: String? = null
+    var attachmentBase: ClientResult<String>? = null
 }

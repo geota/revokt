@@ -2119,7 +2119,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   every dataset's `updater.json` and are read as the latest and the highest (B156).** §7.1 "Datasets in one sync" gives
   the source one backoff and one failure count, while store.md keeps them in each dataset's per-source entry. A sync
   computes them once from its outcome (the first `FAILED` dataset's code, else the first `SKIPPED` one's; a dataset
-  whose `updater.json` read threw counts for nothing, as a lone one writes nothing) and writes the same values into every
+  whose `updater.json` read threw counts for nothing, as a lone one writes nothing; a sync whose outcome is `SKIPPED`
+  with `ROLLBACK_REFUSED` keeps the count even when another dataset installed, which fails closed against §7.1's "every
+  successful poll resets it") and writes the same values into every
   dataset's file; an install still writes its own file at the flip and the loop writes it again only when the source's
   fields differ. The next sync reads the latest `backoffUntilMillis` and the highest count of all the files, so a file a
   crash left behind never shortens a backoff or forgives a failure (fail closed). Declined: one file for the source

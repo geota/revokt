@@ -283,6 +283,15 @@ internal class InstallTest : InstallFixture() {
     ): InstallResult = install(p, engine, layout, snapshot, publication, null, logger)
 
     @Test
+    fun `an installed LAST_VERIFIED_POLL generation keeps its signed ts and ages from the install`() {
+        val p = pending(freshness = Freshness.LAST_VERIFIED_POLL)
+        installed(install(p))
+        val published = snapshot.snapshot.datasets.getValue(Dataset.CRLITE)
+        assertEquals(publication.nowMillis to TS, published.sourceTimestampMillis to published.signedTimestamp)
+        assertEquals(TS, published.signedTimestampMillis)
+    }
+
+    @Test
     fun `a store write that throws is STORE_FAILED, deletes nothing, and offers nothing to the engine`() {
         val p = pending()
         storage.fail = { if ("/generations/" in it) IllegalStateException("disk full") else null }

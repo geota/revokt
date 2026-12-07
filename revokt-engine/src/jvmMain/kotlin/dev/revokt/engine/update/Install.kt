@@ -5,6 +5,7 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.FilterFormat
+import dev.revokt.Freshness
 import dev.revokt.LogLevel
 import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
@@ -369,16 +370,19 @@ private class Install(
     @Suppress("TooGenericExceptionCaught") // An injected engine's getter that throws means it cannot tell (§3.2).
     private fun publish(name: String): Long {
         val current = snapshot.snapshot
+        // A LAST_VERIFIED_POLL generation ages from this install's verified poll and keeps its signed <ts> (§7.2).
+        val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
         val installed =
             DatasetGeneration(
                 generationId = generation.generationId,
                 freshness = file.freshness,
                 fromSeed = publication.fromSeed,
-                sourceTimestampMillis = file.lastModified,
+                sourceTimestampMillis = if (polled) publication.nowMillis else file.lastModified,
                 seedFormat = publication.seedFormat,
                 pending = false,
                 staleGateOpen = publication.staleGateOpen,
                 generationFile = name,
+                signedTimestampMillis = file.lastModified.takeIf { polled },
             )
         val datasets = current.datasets + (file.dataset to installed)
         val coverageEnd =
