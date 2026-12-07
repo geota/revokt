@@ -31,7 +31,10 @@ import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.CrliteRecord
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.resets
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
@@ -154,6 +157,200 @@ internal abstract class DatasetSync(
         expected: ClientResult<Long>,
         shared: SourceSync,
     ): DatasetRun = attempt(now, loaded, shared).run(expected)
+
+    /**
+     * Whether this dataset's start-time store read threw and has not resolved since: no sync of it runs until a re-read
+     * resolves (spec §7.1: "no sync runs after a stored-generation read that threw until that read resolves"), and the
+     * source loop re-reads first ([recover]). Only the loader reads and writes it.
+     */
+    var unresolved: Boolean = store.dataset != Dataset.CRLITE
+        private set
+
+    /**
+     * Whether the start task's store step (or a re-read) served no `live` generation of this dataset: it fell to
+     * `previous`, or served nothing. The due-time gate keeps every trigger due while it is set (spec §5.1), and the first
+     * sync that writes this dataset's `datasetLastSuccessAtMillis` clears it ([noteSuccess]). Never set for `CRLITE`,
+     * whose gate is the runtime's.
+     */
+    var servedNoLive: Boolean = store.dataset != Dataset.CRLITE
+        private set
+
+    /** The candidates whose failure a run of [recover] counted since the dataset last resolved: each counted once. */
+    private val countedFailures = HashSet<String>()
+
+    /**
+     * The start task's store step for a dataset other than `CRLITE`, whose chain is the runtime's (spec §5.1 "one loader
+     * task", §6.5 crash recovery): the pointer's `live`, then its `previous`, each through Load's steps 1 and 2
+     * ([StoreLayout.stored], the dataset's own checks being [StoreLayout.places]) and its steps 3 and 4 ([serve]); the
+     * first that loads is published. A malformed pointer and each candidate that does not load (a callback that throws
+     * included, as store.md's "any failure is a failed load") count a store failure once until the dataset resolves,
+     * returned. A store read that throws, here or through [storeRead] in a callback, leaves the dataset [unresolved] and
+     * serves nothing. A fatal error propagates.
+     */
+    @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
+    fun recover(nowMillis: Long): Int {
+        require(dataset != Dataset.CRLITE) { "CRLite's start chain is the runtime's" }
+        var failures = 0
+
+        fun failed(name: String) {
+            if (countedFailures.add(name)) failures++
+        }
+        // Unresolved until the chain settles: a throw, a fatal one included, leaves it so for the next sync to re-read.
+        unresolved = true
+        try {
+            servedNoLive = true
+            val pointer =
+                when (val read = store.pointer()) {
+                    is StoreRead.Found -> read.value
+                    StoreRead.Absent -> null
+                    StoreRead.Malformed -> null.also { failed(POINTER) }
+                }
+            val updater = pointer?.let { (store.updater(nowMillis) as? StoreRead.Found)?.value?.record }
+            val candidates = listOfNotNull(pointer?.live, pointer?.previous)
+            servedNoLive = served(candidates, updater, ::failed) != 0
+            countedFailures.clear()
+            unresolved = false
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            val cause = (t as? StoreReadThrew)?.cause ?: t
+            if (isFatal(cause)) throw cause
+            unresolved = true
+            logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", cause)
+        }
+        return failures
+    }
+
+    /**
+     * Serves the first of [candidates] (the pointer's `live`, then `previous`) that loads, publishing it; [failed] for
+     * each that does not. Returns its index, -1 when none loads.
+     */
+    private fun served(
+        candidates: List<String>,
+        updater: UpdaterRecord?,
+        failed: (String) -> Unit,
+    ): Int {
+        val index =
+            candidates.indices.firstOrNull { i ->
+                val name = candidates[i]
+                val file = (store.readGeneration(name) as? StoreRead.Found)?.value
+                val generation = file?.let { loaded(name, it, updater, live = i == 0) }
+                if (generation == null) {
+                    failed(name)
+                    logger.safeLog(LogLevel.WARN, "${store.root}: the stored generation $name does not load")
+                } else {
+                    val current = snapshot.snapshot
+                    val datasets = current.datasets + (dataset to generation)
+                    snapshot.publish(
+                        GenerationSnapshot(current.generationEpoch + 1, datasets, current.coverageEndMillis),
+                    )
+                    logger.safeLog(
+                        LogLevel.INFO,
+                        "${store.root}: loaded the stored generation ${generation.generationId}",
+                    )
+                }
+                generation != null
+            }
+        return index ?: -1
+    }
+
+    /**
+     * Load's steps 2 to 4 for the generation file [file] read as [name] ([StoreLayout.place], then [serve]); null when it
+     * does not load, a callback's non-fatal throw included. A store read a callback made through [storeRead] that threw
+     * propagates, to leave the dataset unresolved.
+     */
+    @Suppress("TooGenericExceptionCaught") // store.md: any failure of a load is a failed load, counted once.
+    private fun loaded(
+        name: String,
+        file: GenerationFile,
+        updater: UpdaterRecord?,
+        live: Boolean,
+    ): DatasetGeneration? =
+        try {
+            store.place(name, file)?.let { serve(it, updater, live) }
+        } catch (t: StoreReadThrew) {
+            throw t
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            if (isFatal(t)) throw t
+            logger.safeLog(LogLevel.WARN, "${store.root}: loading the stored generation $name threw", t)
+            null
+        }
+
+    /**
+     * Runs [block], a store read a Load callback ([serve], [evidence]) makes: one that throws leaves the dataset
+     * unresolved, as a store read of the chain does, instead of failing the candidate's load.
+     */
+    @Suppress("TooGenericExceptionCaught") // Every throwable of a store read is the store's.
+    protected fun <T> storeRead(block: () -> T): T =
+        try {
+            block()
+        } catch (t: Throwable) {
+            throw StoreReadThrew(t)
+        }
+
+    /** A store read that threw in a Load callback ([storeRead]): the dataset's read stays unresolved. */
+    private class StoreReadThrew(
+        cause: Throwable,
+    ) : RuntimeException(cause)
+
+    /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
+    fun resolved() {
+        unresolved = false
+        countedFailures.clear()
+    }
+
+    /** A sync wrote this dataset's `datasetLastSuccessAtMillis` at [nowMillis] in [written]: the gate may skip again. */
+    fun noteSuccess(
+        nowMillis: Long,
+        written: UpdaterRecord,
+    ) {
+        if (written.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
+    }
+
+    /**
+     * Load's steps 3 and 4 for [stored], a generation of this dataset that passed steps 1 and 2, and what the snapshot
+     * publishes for it, or null when it does not load: the handler's callback that builds the dataset's in-memory set
+     * (onecrl.md §2, intermediates.md "The preload set"). [updater] is the dataset's `updater.json` as it read, null when
+     * it did not; [live] when [stored] is the pointer's `live`, which the dataset's last verified poll verified. By
+     * default the generation is its records: published under its id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL`
+     * file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, only for the `live`; else, and
+     * when it is absent, the signed `<ts>`, so a lost poll time or a fallback never makes data look fresher), with the
+     * [evidence] an L1/L2 dataset carries. A store read here goes through [storeRead].
+     */
+    open fun serve(
+        stored: StoredGeneration,
+        updater: UpdaterRecord?,
+        live: Boolean = true,
+    ): DatasetGeneration? {
+        val file = stored.file
+        val evidence = evidence(stored)
+        if (evidence == null && dataset in PATH_LAYER_RULES) return null
+        val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
+        val fromSeed = file.seedFormat != null
+        val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
+        // The verified poll is the pointer's live generation's: any other candidate ages from its own signed <ts>.
+        val polledAt = updater?.datasetVerifiedPollAtMillis?.takeIf { live }
+        val age = if (polled) polledAt ?: file.lastModified else file.lastModified
+        return DatasetGeneration(
+            generationId = stored.generationId,
+            freshness = file.freshness,
+            fromSeed = fromSeed,
+            sourceTimestampMillis = age,
+            seedFormat = file.seedFormat,
+            pending = false,
+            staleGateOpen = !fromSeed || attempt >= (updater?.seedInstalledAtMillis ?: Long.MAX_VALUE),
+            generationFile = stored.name,
+            signedTimestampMillis = file.lastModified.takeIf { polled },
+            pathEvidence = evidence,
+        )
+    }
+
+    /**
+     * An L1/L2 dataset's [PathEvidence] over [stored] (onecrl.md §4), the handler's callback that builds the set the
+     * path layer tests; null for any other dataset. An L1/L2 generation without one does not load (fail closed: it
+     * would test nothing).
+     */
+    protected open fun evidence(stored: StoredGeneration): PathEvidence? = null
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(
@@ -776,3 +973,6 @@ internal class SourceSync(
 ) {
     var attachmentBase: ClientResult<String>? = null
 }
+
+/** The failure key of a malformed pointer, beside the generation names [DatasetSync.recover] counts. */
+private const val POINTER = "current"

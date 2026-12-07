@@ -171,7 +171,7 @@ internal class Run(
             host: String? = null,
             fallback: PathBuilderFallback? = null,
         ): Run =
-            Run(f.presented, policy, snapshot, engine, host, index = CandidateIndex(f.snapshot)) { now ->
+            Run(f.presented, policy, snapshot, engine, host, index = f.index()) { now ->
                 decideFixture(f, fallback, now)
             }
 
@@ -180,7 +180,7 @@ internal class Run(
             fallback: PathBuilderFallback?,
             now: Long,
         ): PathDecision {
-            val index = CandidateIndex(f.snapshot)
+            val index = f.index()
             val sym = SymVerifier(f.ok, f.unsupported)
             val context =
                 DecideContext(

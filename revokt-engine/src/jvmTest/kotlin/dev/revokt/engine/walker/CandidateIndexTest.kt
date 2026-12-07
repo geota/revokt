@@ -12,6 +12,7 @@ import dev.revokt.engine.walker.WalkerCerts.akiKeyId
 import dev.revokt.engine.walker.WalkerCerts.der
 import dev.revokt.engine.walker.WalkerCerts.ecKey
 import dev.revokt.engine.walker.WalkerCerts.rsaKey
+import dev.revokt.testing.RecordedFixtures
 import dev.revokt.testing.SymKey
 import dev.revokt.testing.SymName
 import okio.ByteString
@@ -381,12 +382,69 @@ class CandidateIndexTest {
     }
 
     @Test
+    fun `candidate index yields the preload after the anchors and the presented certificates, at every depth`() {
+        val anchor = der(root, root)
+        val preloadRaw = der(root, other)
+        val preloadSki = der(SymName("Elsewhere"), other, ski = ByteArray(20) { 4 })
+        val index = CandidateIndex(listOf(anchor), preload = listOf(preloadSki, preloadRaw))
+        val leaf = index.cert(WalkerCerts.parse(der(leafName, root, aki = akiKeyId(ByteArray(20) { 4 }))))
+        val presented = index.cert(WalkerCerts.parse(der(root, other)))
+        assertEquals(
+            hashes(listOf(index.store[0], presented)) +
+                listOf(preloadRaw, preloadSki).map { WalkerCerts.cert(it).bytesHash },
+            hashes(index.relatedList(listOf(leaf, presented), leaf)),
+        )
+        // Below the leaf too: a node issued by "Root" sees the same order.
+        val node = index.cert(WalkerCerts.parse(der(SymName("I"), root, aki = akiKeyId(ByteArray(20) { 4 }))))
+        assertEquals(
+            hashes(listOf(index.store[0], presented)) +
+                listOf(preloadRaw, preloadSki).map { WalkerCerts.cert(it).bytesHash },
+            hashes(index.relatedList(listOf(leaf, presented, node), node, seen = hashes(listOf(leaf, node)).toSet())),
+        )
+        assertEquals(listOf(true, true), index.preload.map { index.isPreloadBytes(it) })
+        assertFalse(index.isPreloadBytes(index.store[0]))
+        assertFalse(index.isPreloadBytes(presented))
+    }
+
+    @Test
+    fun `candidate index yields a preload duplicate once, at its presented position, and drops an anchor's bytes`() {
+        val anchor = der(root, root)
+        val issuer = der(root, other)
+        val dropped = listOf(byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01), ByteArray(RevoktLimits.MAX_CERT_BYTES + 1))
+        val index = CandidateIndex(listOf(anchor), preload = listOf(issuer, anchor.copyOf(), issuer.copyOf()) + dropped)
+        assertEquals(listOf(WalkerCerts.cert(issuer).bytesHash), hashes(index.preload), "one copy; no anchor bytes")
+        val leaf = index.cert(WalkerCerts.parse(der(leafName, root)))
+        val presentedCopy = index.cert(WalkerCerts.parse(issuer))
+        val junk = index.cert(WalkerCerts.parse(der(root, other)))
+        // The anchor first, then the presented copy and the junk; the preload's copy is not yielded again.
+        assertEquals(
+            hashes(listOf(index.store[0], presentedCopy, junk)),
+            hashes(index.relatedList(listOf(leaf, presentedCopy, junk), leaf)),
+        )
+        // The presented copy has the preload's bytes; the anchor's bytes are never preload bytes.
+        assertTrue(index.isPreloadBytes(presentedCopy))
+        assertFalse(index.isPreloadBytes(index.store[0]))
+        assertFalse(index.isPreloadBytes(junk))
+    }
+
+    @Test
+    fun `candidate index leaves a preload certificate that is not strict DER out of the preload`() {
+        // Row (aq)'s intermediate whose basicConstraints cA is 01: it parses, and is not strict DER.
+        val notStrict = RecordedFixtures.row("aq").single { it.variant.endsWith("skipped") }.presented[1]
+        val index = CandidateIndex(listOf(der(root, root)), preload = listOf(notStrict))
+        assertFalse(WalkerCerts.cert(notStrict).strictDer, "the test input is not strict DER")
+        assertEquals(emptyList(), index.preload)
+        assertFalse(index.hasNotStrictDer, "the store's flag is the anchors' alone")
+    }
+
+    @Test
     fun `candidate index canonicalises presented certificates with its canonicaliser`() {
         val calls = mutableListOf<String>()
         val index =
-            CandidateIndex(listOf(der(root, root))) { name ->
-                canonicalSubject(name)?.also { calls += it }
-            }
+            CandidateIndex(
+                listOf(der(root, root)),
+                canonicaliser = { name -> canonicalSubject(name)?.also { calls += it } },
+            )
         assertEquals(1, calls.size, "an anchor's issuer equals its subject: one call")
         val leaf = index.cert(WalkerCerts.parse(der(leafName, root)))
         val presented = listOf(leaf, index.cert(WalkerCerts.parse(der(root, other))))

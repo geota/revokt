@@ -60,7 +60,7 @@ class FindingTest {
         )
         assertEquals(listOf("SKIPPED", "DISABLED", "FAILED"), FallbackReason.entries.map { it.name })
         assertEquals(listOf("PLATFORM", "RECONSTRUCTED"), ChainSource.entries.map { it.name })
-        assertEquals(listOf("ANCHOR"), TerminalKind.entries.map { it.name })
+        assertEquals(listOf("ANCHOR", "PRELOAD"), TerminalKind.entries.map { it.name })
         assertEquals(listOf("BOUNDARY", "ENGINE", "EXEMPTION"), EngineErrorProducer.entries.map { it.name })
         assertEquals(
             listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME", "LAST_VERIFIED_POLL"),

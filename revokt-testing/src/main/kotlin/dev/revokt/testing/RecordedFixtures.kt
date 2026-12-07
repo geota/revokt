@@ -7,8 +7,9 @@ import dev.revokt.RevoktTestingApi
 
 /**
  * The recorded §9 walker fixtures (spec §3 `revokt-testing`, spec §9 "Walker fixtures"): every row whose verifier is
- * the §9.1 [SymVerifier], rows (a) to (as) less (j) and (j2), which need a real verifier, and less the rows a decision
- * cuts before the walk ((x), (ab), (ag)), which have no Walk column. Each call builds the rows afresh at runtime, from
+ * the §9.1 [SymVerifier], rows (a) to (aw) less (j) and (j2), which need a real verifier, less the rows a decision
+ * cuts before the walk ((x), (ab), (ag)), which have no Walk column. Rows (at) to (aw) fill the preload column (M2,
+ * spec §7.4). Each call builds the rows afresh at runtime, from
  * the generator's primitives; nothing is read from disk.
  */
 @OptIn(RevoktTestingApi::class)
@@ -53,6 +54,10 @@ public object RecordedFixtures {
             "aq" to WalkerRowsAq::aq,
             "ar" to WalkerRowsAr::ar,
             "as" to WalkerRowsAs::`as`,
+            "at" to WalkerRowsAtToAw::at,
+            "au" to WalkerRowsAtToAw::au,
+            "av" to WalkerRowsAtToAw::av,
+            "aw" to WalkerRowsAtToAw::aw,
         )
 
     /** The row ids, in table order. */

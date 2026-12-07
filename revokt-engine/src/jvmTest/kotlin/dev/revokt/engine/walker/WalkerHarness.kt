@@ -32,10 +32,12 @@ import kotlin.test.fail
  * One row of the §9 walker fixture table, as the walker-only harness reads it: `id | presented (ordered) | snapshot |
  * preload | verifier.unsupported | expected Walk | …`. The verifier is the §9.1 [SymVerifier] over [ok];
  * [unsupported] is both its startup probe and the probe the walk reads. [variant] names one of a row's cases (an order,
- * a count). [preload] is M2's column (spec §7.4), empty in every 0.2 row. The other columns (path status,
+ * a count). [preload] is M2's column (spec §7.4 "The walk"), the candidate index's preload certificates, empty before
+ * row (at). The other columns (path status,
  * `Finding.Path` fields, verdict) are added by #136 and #140. [recorded] is the revokt-testing row it was read from
  * by [fromRecorded], if any.
  */
+@Suppress("LongParameterList") // One parameter per column of the §9 walker schema the harness reads.
 internal class WalkerFixture(
     val id: String,
     val variant: String,
@@ -46,16 +48,19 @@ internal class WalkerFixture(
     val unsupported: Set<String> = SymOids.UNSUPPORTED,
     val label: (ByteString) -> String = { it.hex().take(8) },
     val recorded: RecordedFixture? = null,
+    val preload: List<ByteArray> = emptyList(),
 ) {
-    val preload: List<ByteArray> get() = emptyList()
+    /** This row's candidate index: [snapshot]'s anchors and the [preload]. */
+    fun index(): CandidateIndex = CandidateIndex(snapshot, preload = preload)
 
     override fun toString(): String = "walker ($id)${if (variant.isEmpty()) "" else " $variant"}"
 }
 
 /**
  * The expected Walk column. [kind] is the variant; [path] is `Found`'s one path, as the certificates' bytes hashes,
- * and the leaf key is its second certificate's SPKI hash unless [leafKey] is given. [unsupportedOids] and [findings]
- * are always compared; a null count is not.
+ * and the leaf key is its second certificate's SPKI hash unless [leafKey] is given; [terminal] is what the path ends in
+ * (M2: `PRELOAD` for a preload certificate through which no anchor was reached). [unsupportedOids] and [findings] are
+ * always compared; a null count is not.
  */
 internal data class ExpectedWalk(
     val kind: Kind,
@@ -67,6 +72,7 @@ internal data class ExpectedWalk(
     val verifications: Int? = null,
     val maxVerifications: Int? = null,
     val candidatesExplored: Int? = null,
+    val terminal: TerminalKind = TerminalKind.ANCHOR,
 ) {
     enum class Kind { FOUND, NOT_FOUND, BUDGET }
 
@@ -87,7 +93,7 @@ internal object WalkerHarness {
         crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult> =
             lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES),
     ): Walk {
-        val index = CandidateIndex(f.snapshot)
+        val index = f.index()
         val presented = f.presented.map { index.cert(WalkerCerts.parse(it)) }
         val verifier = SymVerifier(f.ok, f.unsupported)
         return reconstruct(presented, index, verifier, verifier.unsupportedOids(), crossCallMemo)
@@ -107,7 +113,7 @@ internal object WalkerHarness {
         requiredEku: RequiredEku = RequiredEku.SERVER_AUTH,
         verifier: (SignatureVerifier) -> SignatureVerifier = { it },
     ): PathDecision {
-        val index = CandidateIndex(f.snapshot)
+        val index = f.index()
         val sym = SymVerifier(f.ok, f.unsupported)
         val context =
             DecideContext(
@@ -162,7 +168,7 @@ internal object WalkerHarness {
             }
             expected.leafKey?.let { assertEquals(it, found.leafKey, "$at: leaf key; $shown") }
             assertEquals(found.path.certs[1].spkiHash, found.leafKey, "$at: the leaf key is the path's second; $shown")
-            assertTrue(found.path.terminal == TerminalKind.ANCHOR, "$at: terminal; $shown")
+            assertEquals(expected.terminal, found.path.terminal, "$at: terminal; $shown")
         }
         assertEquals(expected.unsupportedOids, walk.unsupportedOids, "$at: unsupportedOids; $shown")
         assertEquals(expected.findings, walk.findings, "$at: findings; $shown")

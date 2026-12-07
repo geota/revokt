@@ -20,8 +20,8 @@ import okio.ByteString
  * rules it implements.
  *
  * - **Candidates** of a node are [CandidateIndex.related]'s, in its order at every depth: the store's anchors, then the
- *   presented certificates by index. A store anchor that issues a node is therefore always tried first, whatever the
- *   server presents. No other certificate is a candidate.
+ *   presented certificates by index, then (M2) the preload certificates. A store anchor that issues a node is therefore
+ *   always tried first, whatever the server presents. No other certificate is a candidate.
  * - **Strict DER:** a candidate that is not strict DER ([Cert.strictDer], §9.2) is skipped like an unparseable one,
  *   before any work is charged, as webpki's `Cert::from_der` and mozilla::pkix's `BackCert::Init` fail it before the
  *   name test (webpki `verify_cert.rs` 112-113, pkix `pkixbuild.cpp` 141-146), unless [strictDer] is false: decide's
@@ -43,6 +43,13 @@ import okio.ByteString
  *   only a fatal error (§5.5, [isFatal]) propagates, so the walk never throws otherwise.
  * - **The first sound path ends the walk**, at every depth, the leaf included, as both references stop: [Walk.Found]
  *   carries that one path and its leaf-issuer key. A [Walk.Budget] therefore never carries a path.
+ * - **Preload terminals** (M2, §7.4 "The walk"): a candidate whose bytes are a preload certificate's
+ *   ([CandidateIndex.isPreloadBytes]) and whose link verifies is continued from, as any other issuer is; when that
+ *   search ends with no anchor, the path to it is recorded as a `PRELOAD` path, the first recorded only (B143: searches
+ *   end deepest first, so of nested preload certificates the path to the one nearest the root is kept). An `ANCHOR`
+ *   path or the spent budget drops it, and a walk that ends with no anchor returns it as [Walk.Found] with terminal
+ *   [TerminalKind.PRELOAD], so decision step 6 runs before step 7. Every candidate whose link verifies has passed the
+ *   issuer rules, so the kept path's members below the leaf may all issue.
  * - `unsupportedOids` follows mozilla::pkix's issuer-independent check (CheckIssuerIndependentProperties, run before
  *   the link's VerifySignedData): every explored candidate that is not an anchor adds its own signature OID when [probe]
  *   lists it, whether or not it verifies the child. The leaf's own OID is deferred, as pkix defers an end-entity
@@ -117,6 +124,9 @@ private class Reconstruction(
     private var relatedAtLeaf = false
     private var verifiedAtLeaf = false
 
+    /** The first `PRELOAD` path recorded, leaf first (M2, §7.4 "The walk", B143). */
+    private var preloadPath: List<Cert>? = null
+
     /** (child bytesHash, candidate spkiHash) → result. */
     private val memo = HashMap<Pair<ByteString, ByteString>, VerifyResult>()
 
@@ -132,8 +142,18 @@ private class Reconstruction(
                 Walk.Found(path, step.certs[1].spkiHash, unsupported, findings, stats)
             }
 
+            // No anchor: a recorded preload path is the walk's one path, a terminal of last resort.
             Step.DeadEnd -> {
-                Walk.NotFound(reason(), unsupported, findings, stats)
+                preloadPath?.let {
+                    Walk.Found(
+                        WalkPath(it, TerminalKind.PRELOAD),
+                        it[1].spkiHash,
+                        unsupported,
+                        findings,
+                        stats,
+                    )
+                }
+                    ?: Walk.NotFound(reason(), unsupported, findings, stats)
             }
 
             Step.Spent -> {
@@ -259,7 +279,13 @@ private class Reconstruction(
         }
         if (verifyOnce(child, candidate) != VerifyResult.VERIFIED) return Step.DeadEnd
         if (isLeaf) verifiedAtLeaf = true
-        // M2 continues from a preload-only candidate here and records its path when none is found through it (§5.1).
-        return if (anchor) Step.Path(path + candidate) else walk(path + candidate, seen + candidate.bytesHash)
+        if (anchor) return Step.Path(path + candidate)
+        val through = path + candidate
+        // A preload candidate is no terminal while an anchor may be reached through it: the walk continues from it, and
+        // when that search ends with no anchor the path to it is recorded, the first recorded only (B143), so of nested
+        // preload certificates the one nearest the root ends it.
+        val step = walk(through, seen + candidate.bytesHash)
+        if (step == Step.DeadEnd && preloadPath == null && index.isPreloadBytes(candidate)) preloadPath = through
+        return step
     }
 }

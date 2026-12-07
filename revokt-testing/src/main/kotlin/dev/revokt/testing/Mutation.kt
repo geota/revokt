@@ -10,7 +10,9 @@ import dev.revokt.RevoktTestingApi
  * list is the whole structured input. A selector picks from a list modulo its size, so any `Int` is valid. A mutation
  * that does not apply to a world (for example [DropIntermediate] at depth 0) leaves it unchanged and returns false.
  * Attacker certificates are inserted right after the leaf, ahead of every honest issuer the server sends; [Permute]
- * reorders them. [ChainGenerator.generate] applies every [WorldMutation] before any [AttackerMutation].
+ * reorders them. [ChainGenerator.generate] applies every [WorldMutation] before any [AttackerMutation]. [random] draws
+ * every kind but [Preload], which fills the world's preload set and so needs a walk that passes it to the candidate
+ * index; the walker fuzzer's input names it.
  */
 @RevoktTestingApi
 public sealed interface Mutation {
@@ -342,6 +344,36 @@ public data class ReEncode(
         val candidates = model.honestChildren.filter { it in model.presented }
         if (candidates.isEmpty()) return false
         model.reEncode(candidates.pick(target), replace)
+        return true
+    }
+}
+
+/**
+ * `Preload(child, retired)` (spec §9.1, from 0.4, B149): the honest intermediate above an honest leaf or intermediate
+ * ([child], so one of the intermediates, selected modulo the depth) leaves the presented chain for the preload set.
+ * With [retired] the preload set gets instead a certificate of that intermediate's name and key issued by a fresh root
+ * in neither the snapshot nor the preload, which replaces the honest one everywhere, so the only path ends at a
+ * `PRELOAD` terminal. Does not apply at depth 0, where the only certificate above the leaf is the anchor. Mozilla signs
+ * the preload set, so this is a world mutation; no attacker mutation touches the set.
+ */
+@RevoktTestingApi
+public data class Preload(
+    public val child: Int = 0,
+    public val retired: Boolean = false,
+) : WorldMutation {
+    override fun applyTo(model: WorldModel): Boolean {
+        if (model.depth == 0) return false
+        val above = model.honestPath[1 + child.mod(model.depth)]
+        val moved =
+            if (retired) {
+                model.issue(above.subject, model.freshName("Retired root"), above.key, model.freshKey()).also {
+                    model.replace(above, it)
+                }
+            } else {
+                above
+            }
+        model.presented.removeAll { it == moved }
+        if (moved !in model.preload) model.preload += moved
         return true
     }
 }

@@ -34,6 +34,7 @@ import dev.revokt.engine.walker.PathDetail
 import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.StepFour
 import dev.revokt.engine.walker.WalkerCerts
+import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.decide
@@ -149,6 +150,20 @@ class PathLayerTest {
         val crlSet = pathLayer(paths, mapOf(Dataset.CRLSET to listing(h.intermediate, "BlockedSPKIs")))
         assertEquals(1, crlSet.reported)
         assertEquals(emptySet(), crlSet.rules)
+    }
+
+    @Test
+    fun `only anchor paths aggregate when present, otherwise preload paths aggregate`() {
+        val b = Second(h)
+        val preload = FoundPath(listOf(cert(h.leaf), cert(h.intermediate)), TerminalKind.PRELOAD)
+        val anchor = anchored(h.leaf, b.intermediate, b.anchor)
+        val evidence = mapOf(Dataset.ONECRL to listing(b.intermediate, "rec-b"))
+        val anchoredResult = pathLayer(listOf(preload, anchor), evidence)
+        assertEquals(1, anchoredResult.reported)
+        assertEquals(setOf(Rule.ONECRL), anchoredResult.rules)
+        val preloadResult = pathLayer(listOf(preload), evidence)
+        assertEquals(0, preloadResult.reported)
+        assertEquals(emptySet(), preloadResult.rules)
     }
 
     @Test
@@ -412,6 +427,30 @@ class PathLayerTest {
         assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(listOf(hit(Rule.ONECRL, h.root, true, "rec-root")), hits(v))
+    }
+
+    @Test
+    fun `a path's preloaded issuer is read with the bytes the index holds`() {
+        val fixture =
+            WalkerFixture(
+                id = "preloaded-issuer",
+                variant = "",
+                presented = listOf(h.leaf.der),
+                snapshot = honest.snapshot,
+                ok = honest.ok,
+                walk = ExpectedWalk.found(h.path),
+                preload = listOf(h.intermediate.der),
+            )
+        val seen = ArrayList<ByteString>()
+        val evidence =
+            PathEvidence { path, i ->
+                seen += requireNotNull(path[i]).bytesHash
+                emptyList()
+            }
+        val verdict = Run.of(fixture, snapshot = layers(Dataset.ONECRL to evidence)).evaluate().verdict
+        assertIs<Verdict.Accepted>(verdict)
+        assertEquals(PathStatus.FOUND, verdict.path.status)
+        assertEquals(h.path.map { it.bytesHash }, seen)
     }
 
     @Test

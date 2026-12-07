@@ -23,6 +23,7 @@ import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
 import okio.ByteString
@@ -94,8 +95,8 @@ internal fun StoreLayout.place(
     name: String,
     file: GenerationFile,
 ): StoredGeneration? {
-    // A dataset whose records carry no attachment places nothing (store.md); its own checks at Load join with it.
-    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList())
+    // Another dataset places no filter (store.md): its records pass its handler's own checks or the file does not load.
+    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList()).takeIf { placed(file) }
     val crlite = (CrliteSchema.check(file.records, crliteChannel, maxChangesetRecords) as? RecordCheck.Passed)?.records
     val placed =
         crlite?.let { records ->
@@ -103,6 +104,20 @@ internal fun StoreLayout.place(
         } ?: return null
     return StoredGeneration(name, file, checkNotNull(crlite), placed)
 }
+
+/**
+ * The dataset's own Load step 2 callback ([StoreLayout.places]) over [file]: a non-fatal throw is a failed load
+ * (store.md: "any failure is a failed load"), never a store read that threw.
+ */
+@Suppress("TooGenericExceptionCaught") // The callback is the handler's: any failure of it fails the load.
+private fun StoreLayout.placed(file: GenerationFile): Boolean =
+    try {
+        places(file)
+    } catch (t: Throwable) {
+        restoreInterrupt(t)
+        if (isFatal(t)) throw t
+        false
+    }
 
 /**
  * Load's steps 1 and 2 (spec §6.5) for the generation file [name]: [StoreRead.Absent] when no file has the key,

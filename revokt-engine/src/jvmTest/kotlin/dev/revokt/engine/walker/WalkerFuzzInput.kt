@@ -14,6 +14,7 @@ import dev.revokt.testing.Loop
 import dev.revokt.testing.Mutation
 import dev.revokt.testing.NameEncoding
 import dev.revokt.testing.Permute
+import dev.revokt.testing.Preload
 import dev.revokt.testing.ReEncode
 import dev.revokt.testing.Recover
 import dev.revokt.testing.SameKeyDecoy
@@ -35,7 +36,7 @@ import java.io.ByteArrayOutputStream
  * | 1 | [anchors], 1 + the byte modulo `MAX_ANCHORS` |
  * | 4 | [throwSelector] |
  * | 8 | [permuteSeed] |
- * | … | up to [MAX_MUTATIONS] mutations, each a kind byte (modulo the 15 kinds, in [kinds] order) and its fields |
+ * | … | up to [MAX_MUTATIONS] mutations, each a kind byte (modulo the 16 kinds, `Preload` last) and its fields |
  *
  * A mutation's fields are read in declaration order: an `Int` as 4 bytes, a `Long` as 8, a `Boolean` as 1 (bit 0),
  * `Stuff.n` as 2 bytes modulo `Stuff.MAX + 1`, `DepthPad.length` as 1 byte (1 + modulo `DepthPad.MAX`), and
@@ -140,6 +141,11 @@ internal class WalkerFuzzInput(
                     int(out, m.target)
                     out.write(if (m.replace) 1 else 0)
                 }
+
+                is Preload -> {
+                    int(out, m.child)
+                    out.write(if (m.retired) 1 else 0)
+                }
             }
         }
         val bytes = out.toByteArray()
@@ -170,6 +176,7 @@ internal class WalkerFuzzInput(
                 "Duplicate",
                 "DepthPad",
                 "ReEncode",
+                "Preload",
             )
 
         fun decode(data: ByteArray): WalkerFuzzInput {
@@ -212,7 +219,8 @@ internal class WalkerFuzzInput(
                 11 -> Permute(r.long())
                 12 -> Duplicate(r.int(), r.int())
                 13 -> DepthPad(r.int(), 1 + r.byte() % DepthPad.MAX)
-                else -> ReEncode(r.int(), r.bool())
+                14 -> ReEncode(r.int(), r.bool())
+                else -> Preload(r.int(), r.bool())
             }
 
         private fun int(

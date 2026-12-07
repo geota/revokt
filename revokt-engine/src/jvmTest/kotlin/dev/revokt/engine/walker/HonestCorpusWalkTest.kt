@@ -5,6 +5,7 @@ package dev.revokt.engine.walker
 
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
+import dev.revokt.TerminalKind
 import dev.revokt.VerifyResult
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.parse.CertificateParse
@@ -87,6 +88,33 @@ class HonestCorpusWalkTest {
         val (presented, walk) = walk(CONTENT_SIGNING)
         assertIs<Walk.NotFound>(walk)
         assertTrue(presented[1].isCa, "a CA, so the extKeyUsage decides")
+    }
+
+    @Test
+    fun `walker (at) the TLS corpus leaves presented alone are Found through a preload holding their intermediates`() {
+        val verifier = JcaSignatureVerifier()
+        for (host in chains.keys - CONTENT_SIGNING) {
+            val ders = chain(host)
+            val intermediates = ders.drop(1).dropLast(1)
+            val walk = { anchor: ByteArray ->
+                val index = CandidateIndex(listOf(anchor), preload = intermediates.reversed())
+                val memo = lruMap<Pair<ByteString, ByteString>, VerifyResult>(RevoktLimits.CROSS_CALL_MEMO_ENTRIES)
+                val leaf = listOf(index.cert(WalkerCerts.parse(ders[0])))
+                reconstruct(leaf, index, verifier, verifier.unsupportedOids(), memo)
+            }
+            val anchored = assertIs<Walk.Found>(walk(ders.last()), host)
+            assertEquals(TerminalKind.ANCHOR, anchored.path.terminal, host)
+            assertEquals(
+                ders.map { it.toList() },
+                anchored.path.certs.map { it.der.toList() },
+                "$host: the whole chain",
+            )
+            // Under another host's root the walk reaches no anchor: the path to the top intermediate is PRELOAD.
+            val other = chain(if (host == "github.com") "www.google.com" else "github.com").last()
+            val preloadOnly = assertIs<Walk.Found>(walk(other), host)
+            assertEquals(TerminalKind.PRELOAD, preloadOnly.path.terminal, host)
+            assertEquals(ders.dropLast(1).map { it.toList() }, preloadOnly.path.certs.map { it.der.toList() }, host)
+        }
     }
 
     private companion object {

@@ -4,6 +4,7 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.NoIssuerReason
+import dev.revokt.TerminalKind
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureWorld
 import dev.revokt.testing.Honest
@@ -24,6 +25,12 @@ import okio.ByteString.Companion.decodeHex
 internal fun fromRecorded(r: RecordedFixture): WalkerFixture {
     val column = WalkColumn.parse(r.walk)
     val byLabel = r.labels.entries.associate { (hash, label) -> label to hash }
+    val anchors = r.snapshot.map { WalkerHarness.hash(it).hex() }.toSet()
+    // A path's terminal is implied (RecordedFixture): an anchor when its last certificate is in the snapshot, else a
+    // preload certificate.
+    val terminal =
+        column.path?.last()?.let { if (byLabel[it] in anchors) TerminalKind.ANCHOR else TerminalKind.PRELOAD }
+            ?: TerminalKind.ANCHOR
     return WalkerFixture(
         id = r.id,
         variant = r.variant,
@@ -48,10 +55,12 @@ internal fun fromRecorded(r: RecordedFixture): WalkerFixture {
                 verifications = column.verifications,
                 maxVerifications = column.maxVerifications,
                 candidatesExplored = column.candidatesExplored,
+                terminal = terminal,
             ),
         unsupported = r.unsupported,
         label = { h -> h.hex().let { r.labels[it] ?: it.take(8) } },
         recorded = r,
+        preload = r.preload,
     )
 }
 
@@ -197,6 +206,17 @@ internal object WalkerFixturesAs {
         permitted: List<ByteArray> = emptyList(),
         excluded: List<ByteArray> = emptyList(),
     ): ByteArray = WalkerRowsAs.nameConstraints(permitted, excluded)
+}
+
+/** Rows (at) to (aw), M2's preload (spec §7.4 "The walk"), recorded in revokt-testing. */
+internal object WalkerFixturesAtToAw {
+    fun at(): List<WalkerFixture> = rows("at")
+
+    fun au(): List<WalkerFixture> = rows("au")
+
+    fun av(): List<WalkerFixture> = rows("av")
+
+    fun aw(): List<WalkerFixture> = rows("aw")
 }
 
 /** Row (as)'s mozilla::pkix forms, recorded in revokt-testing, and their name builders. */
