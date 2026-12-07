@@ -2032,3 +2032,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `constants/src/gen/java/cert_verify_proc_blocklist.inc:427`, `TrustManagerImpl.java:729-731, 777-779`). A device
     with an older Conscrypt is where `DEFAULT` decided these leaves. On that device's plain delegate, an omitted G3B
     still gives `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see; that is #518.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **the `PRELOAD` path kept is the first recorded, recorded when
+  its search ends, so of nested preload certificates the path to the one nearest the root is kept; a preload candidate
+  is one with a preload certificate's bytes, wherever it is yielded (B143).** intermediates.md said "only the first in
+  exploration order", which for leaf → I → I2 with both preloaded and no anchor reads either way: leaf → I (I is
+  explored first) or leaf → I → I2 (I2's search ends first, and B123 records a path "when no anchor is found through
+  it"). The leaf-issuer key is I's in both; the reported path, and so what the L1/L2 layer tests on it (onecrl.md §4),
+  differs. Nested preload certificates are the usual shape: in the corpus chain letsencrypt.org → YE2 → ISRG Root X2
+  (cross-signed by X1), with both intermediates preloaded and no ISRG root in the snapshot, the longer path holds the
+  shorter as a prefix, so a OneCRL-listed cross-certificate above YE2 is tested on the reported path without a re-walk.
+  A presented certificate whose bytes are a preload certificate's (yielded at its presented position, §5.1 deferral
+  rule) ends a `PRELOAD` path as the preload copy would: the §5.1 invariant names a candidate "found in Mozilla's signed
+  preload by Mozilla's bytes", and equal bytes are the same certificate. intermediates.md and test-plan.md (au) now
+  state it.
+  - Firefox: a path ending at a preloaded intermediate is no path (`ERROR_UNKNOWN_ISSUER`, B123), so it has no rule to
+    follow; its `BuildForward` is a depth-first search like revokt's.
+  - webpki and upki: no preload (B123).
+  - Declined: keeping the path to the first explored preload candidate (leaf → I above), which tests fewer
+    certificates of the chain the platform accepted.

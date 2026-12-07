@@ -83,8 +83,9 @@ snapshot and id only when both its anchors' `sha256` and its `preloadGenerationI
 after the anchors and the presented certificates, related, deduplicated and checked as every candidate is (§5.1
 deferral rule and "Why this is sound"), each exploration charged to `MAX_EXPLORED`. A preload candidate whose link
 verifies is not a terminal while an anchor may be reached through it: the walk continues from it, and when that search
-ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first in exploration order
-being kept, and the walk goes on. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
+ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first recorded being kept,
+and the walk goes on; a search ends before the search it was continued from, so of nested preload certificates the path
+to the one nearest the root is kept. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
 at an exhausted budget, which is `Budget`; either drops a recorded `PRELOAD` path. A walk that reaches no anchor is
 `NotFound` when it recorded no `PRELOAD` path, and otherwise goes to decision step 6 first: a fallback path decide can
 use is `Found([fallback], usedFallback = true)`, and failing that the `PRELOAD` path is `Found` with

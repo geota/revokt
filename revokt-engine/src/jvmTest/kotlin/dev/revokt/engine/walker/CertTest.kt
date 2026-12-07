@@ -208,7 +208,11 @@ class CertTest {
             repeat(3) { assertNull(c.canonicalIssuer, name) }
             assertEquals(2, calls, "$name: the issuer's failure is cached")
             assertEquals("cn=leaf", c.canonicalSubject, name)
-            val index = CandidateIndex(listOf(WalkerCerts.der(SymName("Issuer"), SymName("Issuer")))) { thrower() }
+            val index =
+                CandidateIndex(
+                    listOf(WalkerCerts.der(SymName("Issuer"), SymName("Issuer"))),
+                    canonicaliser = { thrower() },
+                )
             val child = index.cert(WalkerCerts.parse(der))
             assertEquals(
                 1,

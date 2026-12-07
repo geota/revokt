@@ -12,7 +12,8 @@ import dev.revokt.RevoktTestingApi
  * snapshot | preload | verifier.unsupported | expected Walk | expected PathStatus / PathReason`. The verifier is the
  * §9.1 [SymVerifier] over [links] and [unsupported] ([verifier]). [pathStatus] and [pathReason] are the decision's in
  * the walker-only harness with the fallback disabled. The `Finding.Path` fields and the verdict are asserted by
- * revokt-engine's own tests. [preload] is M2's column (spec §7.4), empty in every row.
+ * revokt-engine's own tests. [preload] is M2's column (spec §7.4 "The walk"): the preload certificates the walk's
+ * candidate index holds after the anchors and the presented certificates, empty in every row before (at).
  *
  * [walk] is the expected Walk column as a string, since revokt's `Walk` is internal, in this fixed grammar (test-plan
  * §9; `WalkColumn` renders and parses it):
@@ -27,18 +28,21 @@ import dev.revokt.RevoktTestingApi
  * Fields appear at most once and in that order; `leafKey` (lowercase hex SHA-256 of the leaf issuer's SPKI) only on
  * `Found`; `unsupportedOids` sorted and only when not empty; `reason` a `PathReason` of status `NO_ISSUER`, the
  * walker's reason; a count a decimal without leading zeros, `maxVerifications` an upper bound. A `Found` path lists
- * the row's certificates leaf first by [label], each label naming exactly one of the certificates of [presented] and
- * [snapshot].
+ * the row's certificates leaf first by [label], each label naming exactly one of the certificates of [presented],
+ * [snapshot] and [preload]. Its terminal is implied: `ANCHOR` when its last certificate is in [snapshot], else
+ * (M2) `PRELOAD`, a preload certificate through which the walk reached no anchor.
  *
- * [labels] names the row's certificates, those of [presented] and [snapshot]: the lowercase-hex SHA-256 of a
- * certificate's DER to its label. A certificate without one (a generated world's) is named by its first 8 hex digits
+ * [labels] names the row's certificates, those of [presented], [snapshot] and [preload]: the lowercase-hex SHA-256 of
+ * a certificate's DER to its label. A certificate without one (a generated world's) is named by its first 8 hex digits
  * ([label]).
  */
+@Suppress("LongParameterList") // One parameter per column of the §9 walker schema.
 public class RecordedFixture internal constructor(
     public val id: String,
     public val variant: String,
     presented: List<ByteArray>,
     snapshot: List<ByteArray>,
+    preload: List<ByteArray>,
     links: Set<Pair<CertId, KeyId>>,
     labels: Map<String, String>,
     public val walk: String,
@@ -54,11 +58,12 @@ public class RecordedFixture internal constructor(
 
     private val presentedDer = presented.map { it.copyOf() }
     private val snapshotDer = snapshot.map { it.copyOf() }
+    private val preloadDer = preload.map { it.copyOf() }
 
-    /** The lowercase-hex SHA-256 of each of the row's certificates' DER, [presented] and [snapshot], once each. */
-    private val rowHashes: Set<String> = (presentedDer + snapshotDer).map { sha256(it).hex() }.toSet()
+    /** The lowercase-hex SHA-256 of each of the row's certificates' DER, [presented], [snapshot] and [preload], once each. */
+    private val rowHashes: Set<String> = (presentedDer + snapshotDer + preloadDer).map { sha256(it).hex() }.toSet()
 
-    /** The labels of the row's certificates, [presented] and [snapshot] only, by the lowercase-hex SHA-256 of DER. */
+    /** The labels of the row's certificates, [presented], [snapshot] and [preload] only, by the SHA-256 of DER. */
     public val labels: Map<String, String> = labels.filterKeys { it in rowHashes }
 
     init {
@@ -77,8 +82,8 @@ public class RecordedFixture internal constructor(
     /** The anchor snapshot as DER (copies). */
     public val snapshot: List<ByteArray> get() = snapshotDer.map { it.copyOf() }
 
-    /** M2's preload column (spec §7.4): empty. */
-    public val preload: List<ByteArray> get() = emptyList()
+    /** M2's preload column (spec §7.4) as DER (copies), in the order the candidate index is given it. */
+    public val preload: List<ByteArray> get() = preloadDer.map { it.copyOf() }
 
     /** The row's verifier: [links] verify, [unsupported] is the startup probe. */
     public fun verifier(): SymVerifier = SymVerifier(links, unsupported)
@@ -94,6 +99,7 @@ public class RecordedFixture internal constructor(
             variant == other.variant &&
             sameBytes(presentedDer, other.presentedDer) &&
             sameBytes(snapshotDer, other.snapshotDer) &&
+            sameBytes(preloadDer, other.preloadDer) &&
             unsupported == other.unsupported &&
             links == other.links &&
             labels == other.labels &&
@@ -107,6 +113,7 @@ public class RecordedFixture internal constructor(
             variant,
             presentedDer.map { it.contentHashCode() },
             snapshotDer.map { it.contentHashCode() },
+            preloadDer.map { it.contentHashCode() },
             unsupported,
             links,
             labels,

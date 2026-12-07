@@ -20,7 +20,8 @@ import okio.ByteString
  *   failing strict-DER clause of a `NOT_DER` decision's leaf, or of the first certificate not strict DER on the path
  *   that remained.
  * - [reportedPathSha256s]: the reported path's DER hashes, leaf to terminal (the walker's path, else the fallback
- *   path), and [terminalKind], null when it is empty.
+ *   path), and [terminalKind], null when it is empty, else [terminal]: `ANCHOR`, or (M2) `PRELOAD` for a walk's
+ *   preload-only path that step 6's fallback did not replace (§7.4 "The walk").
  * - [cacheHit]: whether the decision came from the trust manager's path cache (spec §5.1 "Caches", [hit]);
  *   [anchorSnapshotId]: the `AnchorSnapshot` the decision read, 0 when none was consulted.
  * - [usedFallback], [pathsFound] (1 when the decision found a path: step 2, the walk, or the fallback after a walk
@@ -38,9 +39,10 @@ internal class PathDetail(
     val walkStats: WalkStats = WalkStats(0, 0),
     val cacheHit: Boolean = false,
     val derClause: DerClause? = null,
+    val terminal: TerminalKind = TerminalKind.ANCHOR,
 ) {
-    /** The reported path's terminal: every M1 terminal is an anchor; M2's preload-only terminal will need its own. */
-    val terminalKind: TerminalKind? get() = if (reportedPathSha256s.isEmpty()) null else TerminalKind.ANCHOR
+    /** The reported path's terminal, null when there is no reported path. */
+    val terminalKind: TerminalKind? get() = if (reportedPathSha256s.isEmpty()) null else terminal
 
     /** This detail as a path-cache hit reports it: [cacheHit] set and [anchorSnapshotId] the cache key's [id]. */
     fun hit(id: Long): PathDetail =
@@ -55,6 +57,7 @@ internal class PathDetail(
             reportedPathSha256s = reportedPathSha256s,
             candidatesDropped = candidatesDropped,
             walkStats = walkStats,
+            terminal = terminal,
         )
 
     /** Every field, named, in declaration order: equality, hashing and [toString] (the `DEBUG` line) read this list. */

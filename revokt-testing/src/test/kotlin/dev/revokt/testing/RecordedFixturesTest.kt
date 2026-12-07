@@ -115,7 +115,7 @@ class RecordedFixturesTest {
     @Test
     fun `a record's labels name only its own certificates, so row (r)'s path resolves to the presented leaf`() {
         for (f in RecordedFixtures.all()) {
-            val row = (f.presented + f.snapshot).map { sha256(it).hex() }.toSet()
+            val row = (f.presented + f.snapshot + f.preload).map { sha256(it).hex() }.toSet()
             assertTrue(row.containsAll(f.labels.keys), "$f labels a certificate outside the row")
         }
         // withOuterAlgorithm labels its re-signed copy L too; the original leaf is in the world, not in the row.
@@ -195,6 +195,7 @@ class RecordedFixturesTest {
             variant = "",
             presented = presented.map { it.der },
             snapshot = snapshot.map { it.der },
+            preload = emptyList(),
             links = links,
             labels = emptyMap(),
             walk = walk,

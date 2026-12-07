@@ -116,6 +116,7 @@ internal class PathWant {
             candidatesDropped,
             walkStats,
             derClause = derClause,
+            terminal = terminalKind ?: TerminalKind.ANCHOR,
         )
 }
 

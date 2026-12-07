@@ -118,7 +118,10 @@ internal class StepFour(
  *   unparseable second certificate leaves no key, the boundary's `ENGINE_ERROR` in `evaluate`, as for a verified path.
  * - **Step 4 and strict DER:** a platform path holding a certificate that is not strict DER is not used; decide goes on to
  *   step 5 and remembers that such a path existed.
- * - **Step 5:** [reconstruct], which skips candidates that are not strict DER; a `Found` is final.
+ * - **Step 5:** [reconstruct], which skips candidates that are not strict DER; a `Found` is final, except that (M2) a
+ *   walk whose only path ends at a preload certificate runs step 6 first: a usable fallback path is `FOUND` with
+ *   `usedFallback`, and otherwise the `PRELOAD` path is `FOUND` with terminal `PRELOAD` and `anchorSha256` null, beside
+ *   step 6's one `FallbackNotUsed` (§7.4 "The walk").
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
  *   caught, except a fatal error ([isFatal], §5.5), keeps an interrupt ([absorb]) and sets [PathDecision.buildThrew].
@@ -473,18 +476,44 @@ private class Decider(
             leaf = leaf,
         )
 
+    /**
+     * Step 5's `Found`, final when its path ends at an anchor. A walk whose only path is `PRELOAD` runs step 6 first
+     * (§5.1 step 5 [M2], §7.4 "The walk"): a usable fallback path is `FOUND([fallback], usedFallback = true)`; failing
+     * that the `PRELOAD` path is `FOUND`, keyed by its leaf issuer, with terminal `PRELOAD` and no anchor, beside the one
+     * `FallbackNotUsed` of step 6's reason. It is a found path for L3, so no `NO_ISSUER`, `FALLBACK_LIMIT` or `NOT_DER`
+     * exit applies.
+     */
     private fun found(
         walk: Walk.Found,
         leaf: Cert,
-    ): PathDecision =
-        walked(
+    ): PathDecision {
+        val preload = walk.path.terminal == TerminalKind.PRELOAD
+        val fallback = if (preload) fallback() else null
+        if (fallback is Fallback.Path) {
+            return walked(
+                walk,
+                base(PathStatus.FOUND).apply {
+                    usedFallback = true
+                    pathsFound = 1
+                },
+                keys = listOf(fallback.key),
+                reported = fallback.hashes,
+                leaf = leaf,
+                notUsed = null,
+            )
+        }
+        return walked(
             walk,
-            base(PathStatus.FOUND).apply { pathsFound = 1 },
+            base(PathStatus.FOUND).apply {
+                pathsFound = 1
+                terminal = walk.path.terminal
+            },
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),
             leaf = leaf,
-            notUsed = null,
+            notUsed = (fallback as? Fallback.NotUsed)?.reason,
         )
+    }
 
     /**
      * Step 6 on a walk `NotFound`: a fallback path is `FOUND`; otherwise a chain over `FALLBACK_MAX_PRESENTED` is
@@ -696,7 +725,10 @@ private class Decider(
         return result(draft, keys, reported, leaf)
     }
 
-    /** The decision: [reported] is the reported path's DER hashes, leaf → anchor, empty when there is none. */
+    /**
+     * The decision: [reported] is the reported path's DER hashes, leaf → terminal, empty when there is none; its last is
+     * the anchor unless the terminal is `PRELOAD`, whose path has no anchor (§5.1 invariant).
+     */
     private fun result(
         draft: Draft,
         keys: List<ByteString>,
@@ -710,7 +742,7 @@ private class Decider(
                 .source(draft.source)
                 .reason(draft.reason)
                 .issuerSpkiSha256s(keys.map { it.toByteArray() })
-                .anchorSha256(reported.lastOrNull()?.toByteArray())
+                .anchorSha256(reported.lastOrNull()?.takeIf { draft.terminal == TerminalKind.ANCHOR }?.toByteArray())
                 .build()
         val detail =
             PathDetail(
@@ -723,6 +755,7 @@ private class Decider(
                 reportedPathSha256s = reported,
                 candidatesDropped = dropped,
                 walkStats = draft.walkStats,
+                terminal = draft.terminal,
             )
         return PathDecision(
             path,
@@ -751,6 +784,7 @@ private class Draft(
     var usedFallback = false
     var pathsFound = 0
     var walkStats = WalkStats(0, 0)
+    var terminal = TerminalKind.ANCHOR
 }
 
 /**

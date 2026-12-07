@@ -64,7 +64,7 @@ class PolicyVocabularyTest {
                 "ParseReason" to listOf("STRUCTURE", "OVERSIZE", "PRODUCER_UNKEYABLE"),
                 "KeyabilityClause" to
                     listOf("HEADER", "TBS_SHAPE", "INTEGER", "OID", "NAME", "TIME", "KEY", "EXTENSION"),
-                "TerminalKind" to listOf("ANCHOR"),
+                "TerminalKind" to listOf("ANCHOR", "PRELOAD"),
                 "Freshness" to listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME"),
                 "EngineErrorProducer" to listOf("BOUNDARY", "ENGINE", "EXEMPTION"),
                 "CrliteQueryResult" to
