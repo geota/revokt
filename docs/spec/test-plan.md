@@ -265,7 +265,9 @@ tests; **live checks** are informational.
   bundle fetched once, no attachment fetched per record, 1,903 certificates in the preload set (the three bodies with a
   space after the `BEGIN` line included); an entry changed by one byte and a missing entry → each fetched per record and
   the generation installs; the bundle answering 404, or over `MAX_FILTER_BYTES`, or not a zip → every attachment fetched
-  per record; the next sync with three new records → no bundle, three attachments fetched, every other blob reused; one
+  per record; a bundle of 16,385 entries in a 2,097,280-byte central directory → read, and one of 16,386 entries, a
+  central directory one byte longer, an end record with a comment, a zip64 record, two overlapping entries, or an
+  unread `.meta.json` entry whose local header names another file → every attachment fetched per record (B148); the next sync with three new records → no bundle, three attachments fetched, every other blob reused; one
   attachment fetch answering 404 → `FAILED` with `ATTACHMENT_FETCH`, the previous generation live, and the next sync
   fetches only the attachments not yet stored; a body that does not match its signed hash → `ATTACHMENT_MISMATCH`; a
   record declaring a `size` over `MAX_X5U_BYTES` → `ATTACHMENT_OVER_CAP` before any body is fetched; a CRLite or a
@@ -289,7 +291,10 @@ tests; **live checks** are informational.
   leaf has expired → `FAILED` with `CLOCK_SKEW`.
   **[M2] OneCRL and the denylist** (0.4 gates; [onecrl.md](onecrl.md) §2, §3): **(oc1)** a `remoteSettings` sync whose
   `monitor/changes` lists both collections changed → both installed, `installed = {CRLITE, ONECRL}`, `onecrl/all/`
-  holding generation files, `current` and `updater.json` only; only `onecrl` changed → only it fetched; **(oc2)** a
+  holding generation files, `current` and `updater.json` only, and `dataStates[ONECRL].generationId` its `<ts>`; only
+  `onecrl` changed → `installed = {ONECRL}`, CRLite `UNCHANGED` from its conditional changeset request's 304 with no
+  attachment, x5u or server-root request, and the intermediates changeset fetched with no `If-None-Match`, as on every
+  poll; **(oc2)** a
   OneCRL changeset with one valid record beside records carrying neither form, one member of a form, an undecodable or
   unpadded base64 value, or a 31-byte `pubKeyHash` → installs with the one valid entry, the others skipped and their
   count logged once at `WARN`; a record whose issuer-and-serial form does not decode beside a valid subject-and-key form
@@ -299,7 +304,14 @@ tests; **live checks** are informational.
   records (over `MAX_CHANGESET_RECORDS`) → installs; a record with `enabled: false` → enforced; a record with both
   forms → an issuer-and-serial entry only, a certificate matching only its subject and key not hit; **(oc4)** a OneCRL changeset older than the
   OneCRL watermark → `ROLLBACK_REFUSED` for `ONECRL` alone, the CRLite part installing; **(oc5)** a `seedFormat` 2
-  archive → both datasets seeded, `fromSeed` on each; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
+  archive → both datasets seeded, `fromSeed` on each, `dataStates[ONECRL]` with `freshness = LAST_VERIFIED_POLL`,
+  `seedFormat = 2`, `generationId` and `sourceTimestampMillis` the OneCRL part's signed `<ts>`, then
+  `sourceTimestampMillis` the local time of the first sync whose OneCRL changeset verifies, an `UNCHANGED` included; a
+  `seedFormat` 1 archive → CRLite seeded and no `ONECRL` generation; a `seedFormat` 2 header over a `seedFormat` 1
+  entry set, or `seedFormat` 1 over 2's, → `SEED_UNREADABLE`; the job with `revokt.oldestSupportedVersion` `0.3.0` →
+  a `seedFormat` 1 archive that both minors' smoke loads read, and with `0.4.0` or none → `seedFormat` 2, attested
+  under seed predicate version 2 with `onecrl.recordsLastModified`; a previous `seedFormat` 2 release whose OneCRL
+  `<ts>` is newer than the run's → the job fails, and a previous `seedFormat` 1 release sets no OneCRL floor; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
   the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part
   loaded; **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
   its 1,918 records hits the certificate built to match it, and none hits after one byte of the issuer, serial, subject
@@ -309,7 +321,9 @@ tests; **live checks** are informational.
   file over `MAX_JSON_BYTES` → `SEED_UNREADABLE` with `dataset = DENYLIST`, sticky, no generation, `start()` returning;
   **(dl3)** the job over recorded inputs (Chromium's `.inc` at `87c0b533`, rustls-webpki 0.103.17's `.crate`) → 109
   entries, the 8 webpki SPKIs among them, byte-identical on a second run; a `.crate` that fails its index checksum →
-  the job fails; inputs whose union equals the previous release's → nothing released.
+  the job fails; inputs whose union equals the previous release's → nothing released; the released jar attested under
+  denylist predicate version 1, whose fields equal the file's, and the job failing rather than attest a file it
+  would not load.
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
   (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
@@ -387,7 +401,7 @@ tests; **live checks** are informational.
   certificate → `Found([leaf])`, key = the leaf's own; **(y)** honest chain leaf → I1 → I2 → root with the root in the snapshot and 65 presented
   certificates whose subject equals I2's name and whose keys do **not** verify I1 (one `INVALID` exploration each), placed before I2:
   the budget is the walk's, so 253 of them → `Found` at `candidatesExplored = 256`, and 254 → `Budget`, the whole
-  walk aborted below the leaf, fallback skipped, `PATH_BUDGET_EXCEEDED`; **(y3)** (M2) leaf whose issuer I has one certificate under OneCRL-listed anchor A and another under a retired root present only in the preload → paths `leaf → I_A → A` (ANCHOR, hit) and `leaf → I_B` (PRELOAD); `ONECRL` fires (the PRELOAD path is not a clean alternative); **(pl1)** leaf → I → A with I OneCRL-listed by issuer and serial and no other path →
+  walk aborted below the leaf, fallback skipped, `PATH_BUDGET_EXCEEDED`; **(y3)** (M2) leaf whose issuer I has one certificate under OneCRL-listed anchor A and another under a retired root present only in the preload → paths `leaf → I_A → A` (ANCHOR, hit) and `leaf → I_B` (PRELOAD); `ONECRL` fires (the PRELOAD path is not a clean alternative), the re-walk yielding the `PRELOAD` path, `pathsFound = 2`; **(pl1)** leaf → I → A with I OneCRL-listed by issuer and serial and no other path →
   `Rejected(ONECRL)`, one `PathHit(ONECRL, I, onReportedPath = true, recordId)`; the same with A listed by subject and
   key hash → `Rejected(ONECRL)` (an anchor is tested); the same with I's SPKI in the denylist → `Rejected(DENYLIST)`
   under `exempt(ONECRL, anchorIn(A))` too; **(pl2)** I has a second certificate under anchor B, presented after the
@@ -402,7 +416,12 @@ tests; **live checks** are informational.
   re-walk spends `MAX_EXPLORED`, `rewalkEnd` budget, `Rejected(ONECRL)` over the hit path, never
   `PATH_BUDGET_EXCEEDED`; **(pl7)** a clean `PRELOAD`-terminal path and a hit `ANCHOR` path → `Rejected` ((y3)'s
   shape); **(pl8)** `Evaluator.evaluate` with a `verifiedPath` through a listed intermediate → `Rejected(ONECRL)`, no
-  re-walk; a fallback path with a hit → evaluated alone; **(pu1)** (B139) a leaf failing K8 (a subjectAltName holding
+  re-walk; a fallback path with a hit → evaluated alone; **(pl9)** (B150) no `ANCHOR` path and two `PRELOAD` paths:
+  I's certificate I_1 under preload P_1, OneCRL-listed by issuer and serial and found first, and I's certificate I_2
+  under preload P_2, clean, P_1 and P_2 under roots in neither the snapshot nor the preload → the first walk reports
+  leaf → I_1 → P_1, the re-walk yields it again, then leaf → I_2 → P_2, and stops there: no `ONECRL`, `Verdict.path`
+  leaf → I_2 → P_2 with `terminalKind = PRELOAD`, `rewalkEnd` complete, `pathsFound = 2`, `issuerSpkiSha256s` I's key
+  once; with I_2 listed too and a clean I_3 under P_3 after them → `Verdict.path` the P_3 path, `pathsFound = 3`; **(pu1)** (B139) a leaf failing K8 (a subjectAltName holding
   only a URI) → I → A with I's SPKI in the denylist → `Rejected(DENYLIST)` under `DEFAULT` and `STRICT`, `rules =
   {DENYLIST, PARSE_FAILED}`, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `keyabilityClause = EXTENSION`,
   `anchorSha256` A's, `issuerSpkiSha256s` empty, no `Finding.Crlite` and no engine query; the same with I OneCRL-listed
@@ -1063,7 +1082,9 @@ tests; **live checks** are informational.
     `UNSUPPORTED` → `CRX_INVALID`.
   - `CrlSetArchiveTest` (each → `CRLSET_MALFORMED` unless stated): the production archive's extra entries are left
     unread; no `crl-set`, two `crl-set`, `CRL-SET` alone, a local header naming another file than its central entry;
-    a deflated `crl-set` → reads; an entry that inflates past `MAX_CRX_BYTES`; a manifest that is not an object, has no
+    a deflated `crl-set` → reads; an entry that inflates past `MAX_CRX_BYTES`; a central directory of 1 MiB + 1 byte, an end record with a comment, a zip64 record, two overlapping entries, or
+    offsets counted from the CRX's first byte rather than the archive's; an unread entry whose local header names
+    another file; a stored `LICENSE` whose CRC-32 is wrong → reads, being unread (B148); a manifest that is not an object, has no
     `version`, a numeric `version`, `"1.02"`, `"1.2.3.4.5"`, `"4294967296"` or `""`; `"10968"` and `"1.0.0.0"` → read.
   - `CrlSetParseTest` (each → `CRLSET_MALFORMED` unless stated): the production file parses to Appendix A's low-memory counts; a
     header length past the file; a trailing comma, a duplicate key; `ContentType` absent or `"crlset"`; `Version` 1, or
@@ -1131,7 +1152,11 @@ Set<String>)` (dotted OIDs), which implements `SignatureVerifier.verify(sigAlg, 
 `EndEntityIssuer`'s end-entity certificate, so the relatedness invariant covers CAs only): an honest
 world (1–200 anchors, some with unsupported OIDs; chain depth 0–9, depth = the number of intermediates; cross-signs only between
 snapshot roots), then **world mutations** (`NameEncoding`, `AlgMismatch` (whose certificate is not §9.2 strict DER),
-`UnsupportedOwnSig` on honest certificates, `DropIntermediate`) and **attacker mutations** (`Recover(child)` with a fresh key
+`UnsupportedOwnSig` on honest certificates, `DropIntermediate`, and from 0.4 `Preload(child, retired)`, which moves the
+honest certificate above the child from the presented ones into the preload set, or with `retired` puts there instead a
+certificate of that one's name and key issued by a fresh root in neither the snapshot nor the preload and drops the
+honest one, so the only path ends at a `PRELOAD` terminal; the preload set is otherwise empty, and no attacker mutation
+touches it, since Mozilla signs it) and **attacker mutations** (`Recover(child)` with a fresh key
 in `ok`, optionally `CertifiedBy(anchor)`; `SameKeyDecoy`; `CrossCertToNonAnchor`; `Stuff(n ≤ 300,
 related)`; `SelfSignedNonAnchor`; `Loop`; `Permute`; `Duplicate`; `EndEntityIssuer(child, certifiedBy, unrelated)`, a recovered key
 in an end-entity certificate issued by a snapshot anchor, named like the child's issuer or, with `unrelated`, a fresh
@@ -1148,11 +1173,19 @@ so the result does not depend on the presented order; depth ≤ `MAX_DEPTH`; no 
 walkers with the platform canonicaliser) → `refKeys`, and `refKeysByName` over name-related links only (the
 walker's loop skip can cut a path whose repeated certificate was related to its child by SKI alone, a path neither
 reference builds; over name-related links a repeat can always be cut out, so `refKeysByName` is exact); a CRLite stub mapping the honest key to `REVOKED` in half the runs and every other key to `NOT_ENROLLED` (so `rules` is predictable under `Recover(CertifiedBy)`); a fake
-`PathBuilderFallback` equal to the reference. Properties:
-- **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot; every
-  certificate on it above the leaf strict DER.
-- **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅`; a
-  `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
+`PathBuilderFallback` equal to the reference. From 0.4 (B149) the reference also takes the preload certificates as
+candidates, after the anchors and the presented ones, and gives `refPreloadKeys` and `refPreloadKeysByName`, the keys of
+the paths that end at a preload certificate from which no anchor is reachable; an L1/L2 stub holds `listed`, empty in
+half the runs and otherwise one or two certificates of the honest world above the leaf, each a OneCRL hit; and a
+reference path is clean when it holds no listed certificate, `refClean` and `refCleanByName` being the clean paths of
+the kind [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer) aggregates (to an anchor, or to a preload certificate when the reference has no path to an
+anchor). Properties:
+- **P1 soundness**: every returned path's links are in `ok` and not unsupported; terminal bytes in the snapshot, or for
+  a `PRELOAD` terminal in the preload set; every certificate on it above the leaf strict DER; from 0.4 every path the
+  re-walk completes too.
+- **P2 completeness**: `Found ⇒ |leafKeys| = 1 ∧ leafKeys ⊆ refKeys`; `NotFound ⇒ refKeysByName == ∅` and, from 0.4,
+  `refPreloadKeysByName == ∅`; `Found` with `terminalKind = PRELOAD` ⇒ `refKeysByName == ∅ ∧ leafKeys ⊆
+  refPreloadKeys`; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with
@@ -1166,12 +1199,17 @@ reference builds; over name-related links a repeat can always be cut out, so `re
   `Found` under a `Recover(child, CertifiedBy(anchor))`, the anchor-certified CA supplied the path a world mutation
   (`DropIntermediate` or `UnsupportedOwnSig` above the child) removed: the walk finds the honest key (P2), and in
   place of both clauses the verdict follows that key's CRLite answer (`Rejected(REVOKED)` exactly when the stub
-  revokes it), in either direction from the honest world's (§10 residual 16).
+  revokes it), in either direction from the honest world's (§10 residual 16). From 0.4, with `listed` as generated,
+  `ONECRL` joins the rules a mutated `Rejected` may carry, a re-walk that spends a budget counts as a limit, and with
+  `listed` non-empty both clauses are lifted under any `Recover(child, CertifiedBy(anchor))`, whose anchor-certified CA can build a clean path
+  around a listed certificate (§10 residual 15).
 - **P4 order-independence**: `PathStatus` invariant under `Permute` when neither order produced `Budget`, and
   `leafKeys` too except under `Recover(leaf, CertifiedBy)`, where two keys verify the leaf and terminate and the
   presented order picks one, as in Firefox; `Budget` in one order ⇒ `Budget` or `Found` in the other.
 - **P5 budgets**: `verifications ≤ candidatesExplored ≤ MAX_EXPLORED`; `Budget ⇒ candidatesExplored == MAX_EXPLORED`
-  or the name-constraint comparison bound spent; the fallback invoked at most once.
+  or the name-constraint comparison bound spent; the fallback invoked at most once; from 0.4 the re-walk's own
+  counters obey the same bounds under its fresh budgets, and a re-walk that spends one never gives
+  `PATH_BUDGET_EXCEEDED`.
 - **P6 honest cost**: unmutated world, whose generator never emits two anchors with the same
   subject name, ⇒ `verifications ≤ depth + 1`.
 - **P7 no throw**: no attacker mutation produces `ENGINE_ERROR`, run with the real `X500Principal`
@@ -1188,10 +1226,17 @@ reference builds; over name-related links a repeat can always be cut out, so `re
   was (a world mutation under P3: the platform's acceptance of such a chain is the §5.2 residual, outside the
   fuzzer's model); with both, a `NotFound` walk, never `Budget`. The decision is then `NO_ISSUER(UNSUPPORTED_ALGORITHM)`, or `NO_ISSUER` with the walker's reason,
   for a chain of at most `FALLBACK_MAX_PRESENTED` certificates, and `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` above it
-  (§5.1 step 6; §10 residual 16).
+  (§5.1 step 6; §10 residual 16). From 0.4, with `listed` empty, `Preload` without `retired` ⇒ the unmutated world's
+  verdict, and with `retired` ⇒ `Found` with `terminalKind = PRELOAD` and `PathStatus.FOUND`.
+- **P9 re-walk** (from 0.4, B149; `listed` non-empty, under `DEFAULT`, no limit hit by the first walk): a listed leaf ⇒
+  no re-walk and `ONECRL` fires; otherwise `ONECRL` firing after a re-walk that spent no budget ⇒ `refCleanByName ==
+  ∅`, and `ONECRL` not firing ⇒ `Verdict.path` holds no listed certificate and is of the kind aggregated, an
+  `ANCHOR` one whenever `refKeysByName ≠ ∅`; `issuerSpkiSha256s` are distinct and each in `refKeys ∪ refPreloadKeys`;
+  `pathsFound` is the number of distinct paths the first walk and the re-walk found.
 Rounds 1–2 are `Recover` + P3; round 2's OID case is `UnsupportedOwnSig` + P1; round 3 is
 `SameKeyDecoy`/`CrossCertToNonAnchor` + `Permute` + P4; round 4 is `Recover(CertifiedBy)` + `Stuff` +
-P3. Run under Jazzer with the mutation list as the structured input, plus the committed corpus.
+P3; round 5 (0.4) is `Preload` + `listed` + P1, P2, P5 and P9. Run under Jazzer with the mutation list as the
+structured input, plus the committed corpus.
 
 ### 9.2 Differential parser oracle
 
