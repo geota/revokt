@@ -278,8 +278,9 @@ class CacheTest {
                 .sha256()
         val evidence =
             PathEvidence { path, i ->
-                seen += path[i].der.toByteString()
-                if (path[i].bytesHash == listed) listOf("rec-i") else emptyList()
+                val cert = requireNotNull(path[i])
+                seen += cert.bytesHash
+                if (cert.bytesHash == listed) listOf("rec-i") else emptyList()
             }
         r.rig.generation =
             GenerationSnapshot(
@@ -291,7 +292,7 @@ class CacheTest {
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(after).rule, "the cached path is tested anew")
         assertEquals(1, r.caches.pathCacheHits)
         assertEquals(1, r.decides)
-        assertEquals(h.path.map { it.der.toByteString() }, seen)
+        assertEquals(h.path.map { it.der.toByteString().sha256() }, seen)
     }
 
     @Test

@@ -14,6 +14,7 @@ import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.walker.LruMap
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
+import dev.revokt.engine.walker.PlatformMatchKeys
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.lruMap
@@ -91,6 +92,7 @@ internal fun cacheableDecision(decision: PathDecision): Boolean =
  * certificate's bytes or parse: the path, the detail, the leaf-issuer keys, the leaf's [serial] and [scts] (so a hit
  * queries step 7 without a parse) and decide's [findings], verbatim. [read] records which presented certificates
  * decide read, so an exemption on a hit reads exactly those from the live chain and sees the bytes the miss's saw.
+ * [platformMatchKeys] holds the detached L1/L2 keys of step 4's path, so a hit need not call the platform again.
  */
 internal class PathEntry private constructor(
     val path: Finding.Path,
@@ -100,6 +102,7 @@ internal class PathEntry private constructor(
     val scts: List<CrliteSct>,
     val findings: List<Finding>,
     private val read: BooleanArray,
+    private val platformMatchKeys: List<PlatformMatchKeys?>?,
 ) {
     /**
      * The decision a hit hands to steps 7 and 8 for the live [chain] under [key]: the stored path, the detail with
@@ -118,6 +121,7 @@ internal class PathEntry private constructor(
             findings,
             buildThrew = false,
             parses = LiveParses(chain, read),
+            platformMatchKeys = platformMatchKeys,
         )
 
     companion object {
@@ -134,6 +138,7 @@ internal class PathEntry private constructor(
                 decision.scts,
                 decision.findings,
                 BooleanArray(chain.size) { chain.wasRead(it) },
+                decision.platformMatchKeys,
             )
     }
 }

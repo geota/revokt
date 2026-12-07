@@ -237,7 +237,12 @@ internal fun evaluate(
             decided(decision)
             queryCrlite(decision, input.snapshot, published, engine.engine, acc)
         }
-        acc.decision?.let { decision -> guarded(acc) { acc.layer = layer(decision, input, index) } }
+        acc.decision?.let { decision ->
+            guarded(acc) {
+                acc.layer = layer(decision, input, index)
+                acc.layer.failure?.let { throw it }
+            }
+        }
     }
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
@@ -500,8 +505,8 @@ private fun described(t: Throwable): String =
 
 /**
  * What one evaluation has gathered so far, kept whole when the boundary catches a throw: the decision, the `Crlite`
- * findings of the keys answered, the L1/L2 [layer] ([PathLayerResult.NONE] until it completes, so a throw inside it
- * fires no path-level rule and leaves `ENGINE_ERROR`, which is not exemptable), the boundary's error messages, and the
+ * findings of the keys answered, the L1/L2 [layer] (including hits from an incomplete check, kept alongside
+ * `ENGINE_ERROR`), the boundary's error messages, and the
  * rules exempted and the exemptions' errors. [engineName] names the engine's errors.
  */
 private class Accumulator(

@@ -5,7 +5,7 @@ package dev.revokt.engine.generation
 
 import dev.revokt.Dataset
 import dev.revokt.Rule
-import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.PathMatchCertificate
 
 /**
  * One L1/L2 dataset's loaded generation as the path layer reads it (onecrl.md §4): which of its records hit one
@@ -18,11 +18,11 @@ internal fun interface PathEvidence {
     /**
      * The records that hit `path[index]`, each once, as their record ids (null for a hit with no record id, as the
      * denylist's); empty for no hit. [path] is a found path from the leaf to its terminal, with the bytes the path
-     * holds; the certificate after [index], when there is one, is the parent toward the terminal (crlset.md's serial
-     * clause).
+     * holds, as match keys. The certificate at [index] is available; a null elsewhere marks an unavailable certificate, not a gap to
+     * skip. Only the entry immediately after [index] can be the parent (crlset.md's serial clause).
      */
     fun hits(
-        path: List<Cert>,
+        path: List<PathMatchCertificate?>,
         index: Int,
     ): List<String?>
 }

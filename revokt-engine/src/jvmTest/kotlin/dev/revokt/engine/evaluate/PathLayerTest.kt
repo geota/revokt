@@ -46,9 +46,7 @@ import dev.revokt.testing.SymVerifier
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -72,7 +70,7 @@ class PathLayerTest {
     /** A fake dataset that hits each listed certificate, by DER hash, with its record ids. */
     private fun listing(vararg listed: Pair<FixtureCert, List<String?>>): PathEvidence {
         val records = listed.associate { (c, ids) -> c.bytesHash to ids }
-        return PathEvidence { path, i -> records[path[i].bytesHash].orEmpty() }
+        return PathEvidence { path, i -> records[requireNotNull(path[i]).bytesHash].orEmpty() }
     }
 
     private fun listing(
@@ -205,7 +203,7 @@ class PathLayerTest {
         val seen = ArrayList<Pair<List<ByteString>, Int>>()
         val crlSet =
             PathEvidence { p, i ->
-                seen += p.map { it.bytesHash } to i
+                seen += p.map { requireNotNull(it).bytesHash } to i
                 if (i == 1) listOf("BlockedSPKIs") else emptyList()
             }
         val result = pathLayer(listOf(path), mapOf(Dataset.CRLSET to crlSet))
@@ -214,11 +212,14 @@ class PathLayerTest {
     }
 
     @Test
-    fun `a throw from the evidence propagates to the boundary`() {
-        val boom = PathEvidence { _, _ -> error("evidence") }
-        assertFailsWith<IllegalStateException> {
-            pathLayer(listOf(anchored(h.leaf, h.intermediate, h.root)), mapOf(Dataset.ONECRL to boom))
-        }
+    fun `an incomplete path is never the clean alternative to a path with a hit`() {
+        val unavailable = FoundPath(listOf(cert(h.leaf), null, cert(h.root)), TerminalKind.ANCHOR)
+        val listed = anchored(h.leaf, h.intermediate, h.root)
+        val result = pathLayer(listOf(unavailable, listed), mapOf(Dataset.ONECRL to listing(h.intermediate, "rec-i")))
+        assertIs<IllegalStateException>(result.failure)
+        assertEquals(1, result.reported)
+        assertEquals(setOf(Rule.ONECRL), result.rules)
+        assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), result.hits)
     }
 
     // The layer in the evaluation, over today's decisions.
@@ -228,7 +229,7 @@ class PathLayerTest {
         val i = cert(h.intermediate)
         val byIssuerAndSerial =
             PathEvidence { path, n ->
-                val c = path[n]
+                val c = requireNotNull(path[n])
                 if (c.issuerRaw.contentEquals(i.issuerRaw) && c.serial.contentEquals(i.serial)) {
                     listOf("rec-i")
                 } else {
@@ -245,12 +246,12 @@ class PathLayerTest {
     @Test
     fun `walker (pl1) the anchor listed by subject and key hash is tested with the snapshot's bytes`() {
         val root = cert(h.root)
-        var held: ByteArray? = null
+        var held: ByteString? = null
         val bySubjectAndKey =
             PathEvidence { path, n ->
-                val c = path[n]
+                val c = requireNotNull(path[n])
                 if (c.subjectRaw.contentEquals(root.subjectRaw) && c.spkiHash == root.spkiHash) {
-                    held = c.der
+                    held = c.bytesHash
                     listOf("rec-root")
                 } else {
                     emptyList()
@@ -259,13 +260,16 @@ class PathLayerTest {
         val v = Run.of(honest, snapshot = layers(Dataset.ONECRL to bySubjectAndKey)).evaluate().verdict
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(listOf(hit(Rule.ONECRL, h.root, true, "rec-root")), hits(v))
-        assertContentEquals(h.root.der, held, "the anchor is read with the bytes the snapshot holds")
+        assertEquals(h.root.bytesHash, held, "the anchor is read with the bytes the snapshot holds")
     }
 
     @Test
     fun `walker (pl1) a denylisted intermediate rejects with DENYLIST under exempt(ONECRL, anchorIn(A)) too`() {
         val i = cert(h.intermediate)
-        val bySpki = PathEvidence { path, n -> if (path[n].spkiHash == i.spkiHash) listOf(null) else emptyList() }
+        val bySpki =
+            PathEvidence { path, n ->
+                if (requireNotNull(path[n]).spkiHash == i.spkiHash) listOf(null) else emptyList()
+            }
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -448,15 +452,35 @@ class PathLayerTest {
     }
 
     @Test
-    fun `a throwing dataset is the boundary's ENGINE_ERROR and fires no path rule`() {
-        val boom = PathEvidence { _, _ -> error("evidence") }
-        val snapshot = layers(Dataset.DENYLIST to listing(h.intermediate, null), Dataset.ONECRL to boom)
-        val v = Run.of(honest, RevoktPolicy.STRICT, snapshot).evaluate().verdict
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "the denylist's hit fires nothing once the layer threw")
-        assertEquals(emptyList(), hits(v))
+    fun `a throwing dataset does not erase an earlier hit or prevent a later match`() {
+        val boom = PathEvidence { _, i -> if (i == 1) error("evidence") else emptyList() }
+        val snapshot =
+            layers(
+                Dataset.DENYLIST to listing(h.intermediate, null),
+                Dataset.ONECRL to boom,
+                Dataset.CRLSET to listing(h.root, "BlockedSPKIs"),
+            )
+        val v = Run.of(honest, RevoktPolicy.DEFAULT, snapshot).evaluate().verdict
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(
+            listOf(hit(Rule.DENYLIST, h.intermediate, true, null), hit(Rule.CRLSET, h.root, true, "BlockedSPKIs")),
+            hits(v),
+        )
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
         assertEquals(1, v.findings.filterIsInstance<Finding.Crlite>().size, "step 7 answered before")
+    }
+
+    @Test
+    fun `an unavailable certificate does not erase hits on the readable certificates`() {
+        val path = decisionWithPath(listOf(h.leaf.bytesHash, key(9), h.root.bytesHash))
+        val snapshot = layers(Dataset.DENYLIST to listing(h.leaf to listOf(null), h.root to listOf(null)))
+        val index = CandidateIndex(honest.snapshot)
+        val v = Run(honest.presented, snapshot = snapshot, index = index, decide = { path }).evaluate().verdict
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
+        assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
 
     @Test

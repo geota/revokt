@@ -16,6 +16,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.Cert
 import dev.revokt.engine.walker.PathDecision
+import dev.revokt.engine.walker.PathMatchCertificate
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import okio.ByteString
@@ -23,10 +24,10 @@ import okio.ByteString.Companion.toByteString
 
 /**
  * One path found for the chain (onecrl.md §4 "Where it runs"): its [certs] from the leaf to the terminal, with the bytes
- * the path holds, and what its last certificate is ([terminal]).
+ * the path holds as match keys (null if unavailable), and what its last certificate is ([terminal]).
  */
 internal class FoundPath(
-    val certs: List<Cert>,
+    val certs: List<PathMatchCertificate?>,
     val terminal: TerminalKind,
 )
 
@@ -39,6 +40,7 @@ internal class PathLayerResult(
     val hits: List<Finding.PathHit>,
     val reported: Int,
     val rules: Set<Rule>,
+    val failure: Throwable? = null,
 ) {
     companion object {
         /** No path, or no L1/L2 dataset with a generation: nothing tested, nothing fires. */
@@ -61,7 +63,8 @@ internal class PathLayerResult(
  *   each rule with a hit on it fires, so a hit elsewhere fires nothing by itself. Nothing here reads the policy: an
  *   `ALLOW` outcome or an exemption applies afterwards, to the rules fired on the reported path.
  *
- * A throw from [evidence] propagates, to the catch boundary (§5.5).
+ * An unavailable certificate or a nonfatal matcher failure leaves that path unevaluable, not clean. The first
+ * such failure goes to the catch boundary (§5.5) without dropping hits on the readable certificates.
  */
 internal fun pathLayer(
     paths: List<FoundPath>,
@@ -70,24 +73,20 @@ internal fun pathLayer(
     if (paths.isEmpty() || evidence.isEmpty()) return PathLayerResult.NONE
     val tested = PATH_LAYER_RULES.mapNotNull { (dataset, rule) -> evidence[dataset]?.let { Triple(dataset, rule, it) } }
     val found = LinkedHashMap<Triple<Rule, ByteString, String?>, Dataset>()
+    val incomplete = BooleanArray(paths.size)
+    var failure: Throwable? = null
     val rulesOnPath =
-        paths.map { path ->
-            val rules = HashSet<Rule>()
-            for (index in path.certs.indices) {
-                for ((dataset, rule, matcher) in tested) {
-                    for (record in matcher.hits(path.certs, index)) {
-                        rules += rule
-                        found.getOrPut(Triple(rule, path.certs[index].bytesHash, record)) { dataset }
-                    }
-                }
+        paths.mapIndexed { i, path ->
+            testPath(path, tested, found) { problem ->
+                incomplete[i] = true
+                if (failure == null) failure = problem
             }
-            rules
         }
     val anchored = paths.indices.filter { paths[it].terminal == TerminalKind.ANCHOR }
     val aggregated = anchored.ifEmpty { paths.indices.toList() }
-    val clean = aggregated.firstOrNull { rulesOnPath[it].isEmpty() }
-    val reported = clean ?: aggregated.first()
-    val onReported = paths[reported].certs.mapTo(HashSet()) { it.bytesHash }
+    val clean = aggregated.firstOrNull { !incomplete[it] && rulesOnPath[it].isEmpty() }
+    val reported = clean ?: aggregated.firstOrNull { rulesOnPath[it].isNotEmpty() } ?: aggregated.first()
+    val onReported = paths[reported].certs.mapNotNullTo(HashSet()) { it?.bytesHash }
     val hits =
         found.map { (key, dataset) ->
             Finding.PathHit
@@ -99,19 +98,52 @@ internal fun pathLayer(
                 .recordId(key.third)
                 .build()
         }
-    return PathLayerResult(hits, reported, if (clean == null) rulesOnPath[reported] else emptySet())
+    return PathLayerResult(hits, reported, if (clean == null) rulesOnPath[reported] else emptySet(), failure)
+}
+
+private fun testPath(
+    path: FoundPath,
+    tested: List<Triple<Dataset, Rule, PathEvidence>>,
+    found: MutableMap<Triple<Rule, ByteString, String?>, Dataset>,
+    failed: (Throwable) -> Unit,
+): Set<Rule> {
+    val rules = HashSet<Rule>()
+    for (index in path.certs.indices) {
+        val cert = path.certs[index]
+        if (cert == null) {
+            failed(IllegalStateException("certificate at reported path position $index is unavailable"))
+            continue
+        }
+        for ((dataset, rule, matcher) in tested) {
+            guardMatch(failed) {
+                for (record in matcher.hits(path.certs, index)) {
+                    rules += rule
+                    found.getOrPut(Triple(rule, cert.bytesHash, record)) { dataset }
+                }
+            }
+        }
+    }
+    return rules
+}
+
+@Suppress("TooGenericExceptionCaught") // §5.5: catch every throwable but a fatal one, without dropping other hits.
+private inline fun guardMatch(failed: (Throwable) -> Unit, match: () -> Unit) {
+    try {
+        match()
+    } catch (t: Throwable) {
+        absorb(t)
+        failed(t)
+    }
 }
 
 /**
  * The paths [decision] found, for [pathLayer]: today at most one, its reported path (the walk's, a `PLATFORM` chain,
- * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"). A decision keeps only the
- * path's DER hashes, so a path-cache entry holds no presented certificate (trust-managers.md "Caches"); each is read back
- * with the bytes the path holds, from [index]'s anchors, else from the presented [chain] (on a path-cache hit the call's
- * live chain, whose bytes hash as the miss's did), each issuer read whose read throws being skipped as decide skips it.
+ * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"). A step-4 path has detached
+ * match keys from the actual platform path, which the path cache keeps without retaining its DER or parse. Else the
+ * decision keeps the path's DER hashes, and each certificate is read back from [index]'s anchors or the presented
+ * [chain] (on a cache hit the call's live chain); an issuer read that throws is skipped as decide skips it.
  *
- * A hash read back from neither, a `PLATFORM` chain certificate the server did not present that is no anchor of
- * [index], throws: the catch boundary's `ENGINE_ERROR` (unevaluable, §8), so a certificate the layer cannot test never
- * leaves its path read as clean.
+ * Missing certificates retain their positions: a gap is never bridged to infer a CRLSet serial's parent.
  */
 internal fun foundPaths(
     decision: PathDecision,
@@ -120,12 +152,9 @@ internal fun foundPaths(
 ): List<FoundPath> {
     val hashes = decision.detail.reportedPathSha256s
     val terminal = decision.detail.terminalKind ?: return emptyList()
+    decision.platformMatchKeys?.let { return listOf(FoundPath(it, terminal)) }
     val presented = PresentedByHash(chain, index)
-    val certs =
-        hashes.map { hash ->
-            index.anchor(hash) ?: presented[hash]
-                ?: error("the reported path's certificate ${hash.hex()} is neither presented nor an anchor")
-        }
+    val certs = hashes.map { hash -> index.anchor(hash) ?: presented[hash] }
     return listOf(FoundPath(certs, terminal))
 }
 
@@ -139,13 +168,13 @@ private class PresentedByHash(
 
     operator fun get(hash: ByteString): Cert? {
         val at = read[hash] ?: scanFor(hash) ?: return null
-        return (guarded { chain.parse(at) } as? CertificateParse.Parsed)?.let { index.cert(it.certificate) }
+        return guarded { (chain.parse(at) as? CertificateParse.Parsed)?.let { index.cert(it.certificate) } }
     }
 
     private fun scanFor(hash: ByteString): Int? {
         while (next < chain.size) {
             val i = next++
-            val bytes = (if (i == 0) chain.bytes(0) else guarded { chain.bytes(i) }) ?: continue
+            val bytes = guarded { chain.bytes(i) } ?: continue
             val h = bytes.toByteString().sha256()
             read.getOrPut(h) { i }
             if (h == hash) return i
