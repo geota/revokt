@@ -23,8 +23,9 @@ internal class ProtobufField(
 /**
  * A reader of the protobuf binary wire format (protobuf's "Encoding" guide) over `bytes[start, end)`, as much of it as
  * crx3.proto's three messages need, every field read the way protobuf's parser reads an unknown one so the caller keeps
- * only the fields it knows: varints of at most 10 bytes; a tag whose value fits 32 bits and whose field number is not 0;
- * wire types 0 (varint), 1 (8 bytes), 2 (a varint length, then that many bytes, within the message), 5 (4 bytes), and 3
+ * only the fields it knows: value varints of at most 10 bytes; a tag of at most 5 bytes whose value fits 32 bits and
+ * whose field number is not 0; wire types 0 (varint), 1 (8 bytes), 2 (a varint length of at most 5 bytes, then that
+ * many bytes, within the message), 5 (4 bytes), and 3
  * (a group, skipped to the end-group tag of its own field number, nested at most [MAX_DEPTH] deep, protobuf's default
  * recursion limit); an end-group tag outside its group, wire types 6 and 7, and a field cut by the message's end throw
  * [ProtobufException]. Nothing is allocated per field beyond [ProtobufField].
@@ -64,7 +65,7 @@ internal class ProtobufReader(
     /** The position after a length-delimited field's length, which is left unread for [skip]. */
     private fun lengthPrefix(): Int {
         val at = pos
-        val length = varint()
+        val length = varint(MAX_SHORT_VARINT_BYTES)
         val start = pos
         pos = at
         if (length < 0 || length > end - start) fail("a field of $length bytes past the message's end")
@@ -72,7 +73,7 @@ internal class ProtobufReader(
     }
 
     private fun tag(): Pair<Long, Int> {
-        val tag = varint()
+        val tag = varint(MAX_SHORT_VARINT_BYTES)
         if (tag < 0 || tag > MAX_TAG) fail("a tag over 32 bits")
         val number = tag ushr 3
         if (number == 0L) fail("field number 0")
@@ -95,7 +96,7 @@ internal class ProtobufReader(
             }
 
             LENGTH_DELIMITED -> {
-                val length = varint()
+                val length = varint(MAX_SHORT_VARINT_BYTES)
                 if (length < 0 || length > end - pos) fail("a field of $length bytes past the message's end")
                 pos += length.toInt()
             }
@@ -137,20 +138,21 @@ internal class ProtobufReader(
     }
 
     /**
-     * A varint of at most 10 bytes as an unsigned 64-bit value in a [Long] (negative above 2^63 − 1). Bits past the
-     * 64th, in a 10th byte above 1, are dropped, as protobuf's parser drops them.
+     * A varint of at most [maxBytes] bytes as an unsigned 64-bit value in a [Long] (negative above 2^63 − 1): 10 for a
+     * value, whose bits past the 64th, in a 10th byte above 1, are dropped as protobuf's parser drops them, and
+     * [MAX_SHORT_VARINT_BYTES] for a tag or a length, as protobuf's `ReadTag` and `ReadSize` read them.
      */
-    private fun varint(): Long {
+    private fun varint(maxBytes: Int = MAX_VARINT_BYTES): Long {
         var value = 0L
         var shift = 0
-        while (true) {
+        repeat(maxBytes) {
             if (pos == end) fail("a varint past the message's end")
             val b = bytes[pos++].toInt() and 0xFF
             value = value or ((b and 0x7F).toLong() shl shift)
             if (b and 0x80 == 0) return value
             shift += 7
-            if (shift == MAX_VARINT_BITS) fail("a varint over 10 bytes")
         }
+        fail("a varint over $maxBytes bytes")
     }
 
     private fun fail(message: String): Nothing = throw ProtobufException(message)
@@ -167,6 +169,7 @@ internal class ProtobufReader(
         const val MAX_DEPTH = 100
 
         private const val MAX_TAG = 0xFFFF_FFFFL
-        private const val MAX_VARINT_BITS = 70
+        private const val MAX_VARINT_BYTES = 10
+        private const val MAX_SHORT_VARINT_BYTES = 5
     }
 }

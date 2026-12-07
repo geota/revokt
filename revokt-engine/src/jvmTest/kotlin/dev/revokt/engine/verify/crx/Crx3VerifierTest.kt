@@ -139,6 +139,15 @@ class Crx3VerifierTest {
     fun `a header that is no CrxFileHeader, a signed_header_data that is no SignedData or another crx_id is refused`() {
         invalid(Crx3Clause.HEADER) { header = byteArrayOf(0x12, 0x05, 0x00) } // field 2, 5 bytes, 1 given
         invalid(Crx3Clause.HEADER) { header = byteArrayOf(0x07) } // wire type 7
+        // A tag or a length over 5 bytes, which protobuf refuses though the bytes are unsigned.
+        invalid(Crx3Clause.HEADER) {
+            headerBefore =
+                byteArrayOf(0xA2.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0, 0)
+        }
+        invalid(Crx3Clause.HEADER) {
+            headerBefore =
+                byteArrayOf(0x22, 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0)
+        }
         invalid(Crx3Clause.HEADER) { headerAfter = byteArrayOf(0x12, 0x02, 0x0A, 0x05) } // a proof cut inside
         invalid(Crx3Clause.HEADER) { signedHeaderData = byteArrayOf(0x0A, 0x10) } // crx_id of 16 bytes, none given
         invalid(Crx3Clause.HEADER) { signedHeaderData = byteArrayOf(0x0C) } // an end-group tag outside a group

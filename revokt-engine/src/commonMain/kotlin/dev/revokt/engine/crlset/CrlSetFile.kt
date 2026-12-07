@@ -31,8 +31,8 @@ internal class CrlSetMalformedException(
  * SPKI hashes. The known-interception list is parsed and kept but fires no rule (crlset.md "Not taken from Chrome").
  *
  * The serials stay in the file's own bytes: each parent keeps the offsets of its serials' length bytes, sorted by length
- * and then bytes, and a lookup is a binary search, so memory is the file and four bytes per serial (the full cohort
- * holds about 514,000). The instance is immutable and does no I/O, as the handshake path needs.
+ * and then bytes (an introsort in place), and a lookup is a binary search, so memory is the file and four bytes per
+ * serial (the full cohort holds about 514,000), parsing included (`CrlSetParseTest` measures it). The instance is immutable and does no I/O, as the handshake path needs.
  */
 internal class CrlSetFile private constructor(
     val sequence: Long,
@@ -120,6 +120,7 @@ internal class CrlSetFile private constructor(
         const val MAX_NOT_AFTER: Long = (1L shl 53) - 1
 
         private const val ZERO: Byte = 0
+        private const val SMALL_RANGE = 16
         private const val HASH_BYTES = 32
         private const val BASE64_HASH_CHARS = 44
 
@@ -278,9 +279,124 @@ internal class CrlSetFile private constructor(
             bytes: ByteArray,
             offsets: IntArray,
         ): IntArray {
-            val boxed = offsets.toTypedArray()
-            boxed.sortWith { a, b -> compareSerials(bytes, a, bytes, b + 1, bytes[b].toInt() and 0xFF) }
-            return boxed.toIntArray()
+            // An introsort in place: no boxing and no buffer, so a record costs only its IntArray. Three-way
+            // partitions keep runs of equal serials linear, and a heap sort below a depth limit keeps the worst case
+            // O(n log n) whatever the serials.
+            quicksort(bytes, offsets, 0, offsets.size, 2 * (32 - offsets.size.countLeadingZeroBits()))
+            return offsets
+        }
+
+        /** Sorts `offsets[from, to)`, falling back to a heap sort when [depth] runs out. */
+        private fun quicksort(
+            bytes: ByteArray,
+            offsets: IntArray,
+            from: Int,
+            to: Int,
+            depth: Int,
+        ) {
+            var lo = from
+            var hi = to
+            var budget = depth
+            while (hi - lo > SMALL_RANGE) {
+                if (budget-- == 0) {
+                    heapsort(bytes, offsets, lo, hi)
+                    return
+                }
+                val pivot = offsets[median(bytes, offsets, lo, lo + (hi - lo) / 2, hi - 1)]
+                // Dijkstra's three-way partition: [lo, lt) < pivot, [lt, i) == pivot, (gt, hi) > pivot.
+                var lt = lo
+                var gt = hi - 1
+                var i = lo
+                while (i <= gt) {
+                    val c = compareOffsets(bytes, offsets[i], pivot)
+                    when {
+                        c < 0 -> swap(offsets, lt++, i++)
+                        c > 0 -> swap(offsets, i, gt--)
+                        else -> i++
+                    }
+                }
+                // Recurse into the smaller side, loop on the larger: the stack stays O(log n).
+                if (lt - lo < hi - gt - 1) {
+                    quicksort(bytes, offsets, lo, lt, budget)
+                    lo = gt + 1
+                } else {
+                    quicksort(bytes, offsets, gt + 1, hi, budget)
+                    hi = lt
+                }
+            }
+            for (i in lo + 1 until hi) {
+                var j = i
+                while (j > lo && compareOffsets(bytes, offsets[j - 1], offsets[j]) > 0) swap(offsets, j - 1, j--)
+            }
+        }
+
+        /** The index among [a], [b] and [c] whose serial is the median. */
+        private fun median(
+            bytes: ByteArray,
+            offsets: IntArray,
+            a: Int,
+            b: Int,
+            c: Int,
+        ): Int {
+            val ab = compareOffsets(bytes, offsets[a], offsets[b])
+            val bc = compareOffsets(bytes, offsets[b], offsets[c])
+            val ac = compareOffsets(bytes, offsets[a], offsets[c])
+            return when {
+                (ab <= 0) == (bc <= 0) -> b
+                (ab <= 0) == (ac <= 0) -> c
+                else -> a
+            }
+        }
+
+        private fun heapsort(
+            bytes: ByteArray,
+            offsets: IntArray,
+            from: Int,
+            to: Int,
+        ) {
+            val n = to - from
+            for (root in n / 2 - 1 downTo 0) siftDown(bytes, offsets, from, root, n)
+            for (end in n - 1 downTo 1) {
+                swap(offsets, from, from + end)
+                siftDown(bytes, offsets, from, 0, end)
+            }
+        }
+
+        /** Restores the max-heap below [start] within the heap `offsets[base, base + end)`. */
+        private fun siftDown(
+            bytes: ByteArray,
+            offsets: IntArray,
+            base: Int,
+            start: Int,
+            end: Int,
+        ) {
+            var root = start
+            while (true) {
+                var child = 2 * root + 1
+                if (child >= end) return
+                if (child + 1 < end && compareOffsets(bytes, offsets[base + child], offsets[base + child + 1]) < 0) {
+                    child++
+                }
+                if (compareOffsets(bytes, offsets[base + root], offsets[base + child]) >= 0) return
+                swap(offsets, base + root, base + child)
+                root = child
+            }
+        }
+
+        private fun compareOffsets(
+            bytes: ByteArray,
+            a: Int,
+            b: Int,
+        ): Int = compareSerials(bytes, a, bytes, b + 1, bytes[b].toInt() and 0xFF)
+
+        private fun swap(
+            offsets: IntArray,
+            i: Int,
+            j: Int,
+        ) {
+            val t = offsets[i]
+            offsets[i] = offsets[j]
+            offsets[j] = t
         }
 
         /** The serial at [offset] of [data] (its length byte) against `serial[start, end)`: by length, then unsigned bytes. */

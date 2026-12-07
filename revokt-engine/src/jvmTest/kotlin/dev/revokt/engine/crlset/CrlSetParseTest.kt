@@ -6,6 +6,7 @@ package dev.revokt.engine.crlset
 import dev.revokt.engine.crlset.TestCrlSet.Companion.b64
 import dev.revokt.engine.crlset.TestCrlSet.Companion.hash
 import dev.revokt.engine.crlset.TestCrlSet.Companion.list
+import dev.revokt.engine.json.JsonBudget
 import okio.Buffer
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
@@ -225,6 +226,25 @@ class CrlSetParseTest {
         val empty = parse(TestCrlSet().record(hash(1)).record(hash(2), ByteArray(0), ByteArray(255) { 1 }))
         assertEquals(2, empty.parentCount)
         assertEquals(2, empty.serialCount)
+    }
+
+    @Test
+    fun `parsing allocates the file's serial offsets and little else`() {
+        // 2^20 one-byte serials in one record: the offsets are 4 MiB; a boxed sort would take about 20 bytes more each.
+        val count = 1 shl 20
+        val serials = kotlin.random.Random(531).nextBytes(count)
+        val header = TestCrlSet().bytes()
+        val bytes = Buffer().write(header).write(hash(1)).writeIntLe(count)
+        for (b in serials) bytes.writeByte(1).writeByte(b.toInt())
+        val file = bytes.readByteArray()
+        CrlSetFile.parse(TestCrlSet().record(hash(2), byteArrayOf(1), byteArrayOf(2)).bytes()) // warm-up
+        val (parsed, allocated) = JsonBudget.allocated { CrlSetFile.parse(file) }
+        assertEquals(count, parsed.serialCount)
+        for (b in serials.take(1000)) assertEquals(b >= 0, parsed.isListed(hash(1).toByteString(), byteArrayOf(b)))
+        if (JsonBudget.supported) {
+            val bound = 4L * count + 256 * 1024
+            assertTrue(allocated in 0..bound, "parsing allocated $allocated bytes, over ${4L * count} + 256 KiB")
+        }
     }
 
     @Test

@@ -48,11 +48,34 @@ class ProtobufReaderTest {
         rejects(Protobuf.tag(1, 7), "wire type 7")
         rejects(byteArrayOf(0x00), "field number 0")
         rejects(Protobuf.varint(1L shl 32), "over 32 bits")
-        rejects(Protobuf.varint(-1), "over 32 bits")
-        rejects(ByteArray(10) { 0x80.toByte() } + byteArrayOf(0), "over 10 bytes")
+        rejects(Protobuf.varint(-1), "over 5 bytes")
+        // A tag or a length takes at most 5 bytes, as protobuf's ReadTag and ReadSize read them; a value takes 10.
+        rejects(
+            byteArrayOf(0xA2.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0, 0),
+            "over 5 bytes",
+        )
+        rejects(
+            byteArrayOf(0x22, 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0),
+            "over 5 bytes",
+        )
+        rejects(
+            Protobuf.tag(1, 3) + Protobuf.tag(2, 2) + ByteArray(5) { 0x80.toByte() } + byteArrayOf(0),
+            "over 5 bytes",
+        )
+        assertEquals(
+            listOf(4L to 2),
+            fields(byteArrayOf(0xA2.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0, 0)),
+        )
+        assertEquals(
+            listOf(4L to 2),
+            fields(byteArrayOf(0x22, 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0)),
+        )
+        assertEquals(listOf(1L to 0), fields(Protobuf.tag(1, 0) + ByteArray(9) { 0x80.toByte() } + byteArrayOf(1)))
+        rejects(Protobuf.tag(1, 0) + ByteArray(10) { 0x80.toByte() } + byteArrayOf(0), "over 10 bytes")
         rejects(byteArrayOf(0x80.toByte()), "past the message's end")
         rejects(Protobuf.tag(1, 2) + Protobuf.varint(2) + byteArrayOf(1), "past the message's end")
-        rejects(Protobuf.tag(1, 2) + Protobuf.varint(-1), "past the message's end")
+        rejects(Protobuf.tag(1, 2) + Protobuf.varint(-1), "over 5 bytes")
+        rejects(Protobuf.tag(1, 2) + Protobuf.varint(0xFFFF_FFFFL), "past the message's end")
         rejects(Protobuf.tag(1, 1) + ByteArray(7), "past the message's end")
         rejects(Protobuf.tag(1, 5) + ByteArray(3), "past the message's end")
         rejects(Protobuf.tag(1, 4), "outside a group")

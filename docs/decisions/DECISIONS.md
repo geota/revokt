@@ -2117,7 +2117,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
 - 2026-12-06 (lead, #531, for the maintainer to confirm): **a `crl-set` hash's base64 must leave the last character's
   unused bits zero (B158).** crlset.md asks for "RFC 4648 base64 with padding of exactly 32 bytes"; 32 bytes take 43
-  characters and one `=`, the last character carrying two bits of data and four unused. RFC 4648 §3.5 has encoders zero
+  characters and one `=`, the last character carrying four bits of data and two unused. RFC 4648 §3.5 has encoders zero
   them and lets a decoder refuse them when they are not. revokt refuses them, so each hash has one spelling and two
   `LimitedSubjects` keys can never decode to the same subject (Chromium would keep one of them). Chromium's
   `base::Base64Decode` (`third_party/modp_b64/modp_b64.cc` at #508's pin) ignores them, so a file that set them would
