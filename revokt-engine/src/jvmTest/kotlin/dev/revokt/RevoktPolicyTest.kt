@@ -161,6 +161,52 @@ class RevoktPolicyTest {
     }
 
     @Test
+    fun `ONECRL is exempt through an explicit anchorIn on the reported anchor, DENYLIST and CRLSET never`() {
+        // onecrl.md §4 "Exemptions": the enterprise-CA case, by an explicit exempt() only.
+        for (preset in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            assertNull(
+                preset
+                    .newBuilder()
+                    .exemptAnchors(listOf(privateCa))
+                    .build()
+                    .exemption(Rule.ONECRL),
+                "$preset",
+            )
+            val policy =
+                preset
+                    .newBuilder()
+                    .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(privateCa)))
+                    .build()
+            val exemption = policy.exemption(Rule.ONECRL)!!
+            assertTrue(exemption.isExempt(context(privateCa)), "$preset under the private CA")
+            assertFalse(exemption.isExempt(context(ByteArray(32))), "$preset under another anchor")
+            assertFalse(exemption.isExempt(context(null)), "$preset on an empty path")
+            // A later exemptAnchors keeps it: it never touches an evidence rule.
+            assertSame(
+                exemption,
+                policy
+                    .newBuilder()
+                    .exemptAnchors(listOf(privateCa))
+                    .build()
+                    .exemption(Rule.ONECRL),
+            )
+        }
+        assertTrue(Rule.ONECRL.exemptable)
+        for (rule in listOf(Rule.DENYLIST, Rule.CRLSET)) {
+            assertFalse(rule.exemptable, "$rule")
+            assertTrue(
+                "$rule" in
+                    message {
+                        RevoktPolicy.DEFAULT
+                            .newBuilder()
+                            .exempt(rule, Exemption.anchorIn(listOf(privateCa)))
+                            .build()
+                    },
+            )
+        }
+    }
+
+    @Test
     fun `exemptAnchors leaves NO_ISSUER alone, since it fires only on an empty reported path`() {
         val anchors =
             RevoktPolicy.STRICT

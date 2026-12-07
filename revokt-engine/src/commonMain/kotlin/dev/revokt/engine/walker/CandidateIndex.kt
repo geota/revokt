@@ -33,7 +33,7 @@ internal class CandidateIndex(
     /** The parsed anchors in snapshot order, each exact-byte duplicate after the first removed. */
     val store: List<Cert>
 
-    private val anchorBytes: Set<ByteString>
+    private val anchorsByBytes: Map<ByteString, Cert>
 
     /** Whether the store holds a certificate that is not strict DER, which the walker skips (§9.2). */
     val hasNotStrictDer: Boolean
@@ -50,7 +50,7 @@ internal class CandidateIndex(
             unique.getOrPut(c.bytesHash) { c }
         }
         store = unique.values.toList()
-        anchorBytes = unique.keys
+        anchorsByBytes = unique
         hasNotStrictDer = store.any { !it.strictDer }
         val sorted = store.sortedBy { it.bytesHash }
         bySubjectRaw = sorted.groupByNotNull { it.subjectRaw.toByteString() }
@@ -80,7 +80,13 @@ internal class CandidateIndex(
         return distinct(storeRelated(child) + fromPresented, seen)
     }
 
-    fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorBytes
+    fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorsByBytes
+
+    /**
+     * The anchor whose DER hashes to [bytesHash], or null: how the L1/L2 layer reads a reported path's anchor with the
+     * bytes the snapshot holds (onecrl.md §4), since a decision keeps only the path's hashes.
+     */
+    fun anchor(bytesHash: ByteString): Cert? = anchorsByBytes[bytesHash]
 
     /** M2's preload set (spec §7.4); M1 has none. */
     @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant") // §5.1's declared member, filled in M2

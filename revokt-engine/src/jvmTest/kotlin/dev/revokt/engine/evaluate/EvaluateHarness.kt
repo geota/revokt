@@ -125,7 +125,10 @@ internal fun snapshot(crlite: DatasetGeneration? = generation()): GenerationSnap
         if (crlite?.generationId != null) StubEngine.COVERAGE_END else null,
     )
 
-/** One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default. */
+/**
+ * One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default;
+ * [index] is the candidate index the L1/L2 layer reads anchors back from (the fixture's snapshot for [of]).
+ */
 @OptIn(RevoktTestingApi::class)
 internal class Run(
     val presented: List<ByteArray>,
@@ -134,6 +137,7 @@ internal class Run(
     val engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     val host: String? = null,
     val clock: () -> Long = { NOW },
+    val index: CandidateIndex = CandidateIndex(emptyList()),
     val decide: (Long) -> PathDecision,
 ) {
     var chainsBuilt = 0
@@ -149,6 +153,7 @@ internal class Run(
             named,
             clock,
             decide,
+            index = index,
             chainOf = { ders, parses ->
                 chainsBuilt++
                 PresentedChain.of(ders, parses)
@@ -165,7 +170,10 @@ internal class Run(
             engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
             host: String? = null,
             fallback: PathBuilderFallback? = null,
-        ): Run = Run(f.presented, policy, snapshot, engine, host) { now -> decideFixture(f, fallback, now) }
+        ): Run =
+            Run(f.presented, policy, snapshot, engine, host, index = CandidateIndex(f.snapshot)) { now ->
+                decideFixture(f, fallback, now)
+            }
 
         fun decideFixture(
             f: WalkerFixture,

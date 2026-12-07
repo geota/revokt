@@ -17,6 +17,7 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.and
 import dev.revokt.engine.policy.PolicyForm
+import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
@@ -118,6 +119,7 @@ class ExemptionStageTest {
                     NamedEngine(engine),
                     { NOW },
                     { now -> Run.decideFixture(honest, null, now) },
+                    index = CandidateIndex(honest.snapshot),
                 ).verdict
             assertEquals(Rule.valueOf(result.name), assertIs<Verdict.Rejected>(v).rule, "$result")
         }

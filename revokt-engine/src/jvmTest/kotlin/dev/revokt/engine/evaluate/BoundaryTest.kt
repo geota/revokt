@@ -202,6 +202,7 @@ class BoundaryTest {
                 NamedEngine(run.engine),
                 run.clock,
                 run.decide,
+                index = run.index,
                 chainOf = { _, _ ->
                     built++
                     error("chain bug")

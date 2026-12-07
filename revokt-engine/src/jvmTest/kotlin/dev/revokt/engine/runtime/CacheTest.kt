@@ -36,6 +36,7 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.TestCert
@@ -262,6 +263,35 @@ class CacheTest {
         assertEquals(1, r.caches.pathCacheHits, "the path cache is valid across installs")
         assertEquals(1, r.decides)
         assertEquals(2, engine.queries.size, "a path-cache hit still queries step 7")
+    }
+
+    @Test
+    fun `a OneCRL install hits the path cache, and the L1-L2 layer tests the hit's path under it`() {
+        val r = Manager()
+        assertIs<Verdict.Accepted>(r.handshake())
+        // The entry holds the path's hashes only: the hit reads the intermediate from the live chain and the root from
+        // the index, and the new generation's evidence sees their bytes.
+        val seen = ArrayList<ByteString>()
+        val listed =
+            h.intermediate.der
+                .toByteString()
+                .sha256()
+        val evidence =
+            PathEvidence { path, i ->
+                seen += path[i].der.toByteString()
+                if (path[i].bytesHash == listed) listOf("rec-i") else emptyList()
+            }
+        r.rig.generation =
+            GenerationSnapshot(
+                EPOCH + 1,
+                snapshot().datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                snapshot().coverageEndMillis,
+            )
+        val after = r.handshake()
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(after).rule, "the cached path is tested anew")
+        assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(1, r.decides)
+        assertEquals(h.path.map { it.der.toByteString() }, seen)
     }
 
     @Test

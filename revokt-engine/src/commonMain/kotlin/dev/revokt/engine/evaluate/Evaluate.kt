@@ -21,6 +21,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.walker.ByteChain
+import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
@@ -109,6 +110,7 @@ internal class Evaluated(
             val acc = Accumulator(a.engineName)
             acc.decision = a.decision
             acc.crlite += a.crlite
+            acc.layer = a.layer
             val dataStates = dataStates(a.input.snapshot, policy, a.now)
             decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
         } catch (t: Throwable) {
@@ -136,7 +138,7 @@ internal class Evaluated(
                 .build()
         val crlite = a.crlite.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: a.crlite.firstOrNull()
         val rules = setOf(Rule.ENGINE_ERROR)
-        val findings = listOf(path) + a.decision.findings + a.crlite + error
+        val findings = listOf(path) + a.decision.findings + a.crlite + a.layer.hits + error
         val epoch = a.input.snapshot.generationEpoch
         return if (policy.outcome(Rule.ENGINE_ERROR) == Outcome.REJECT) {
             Verdict.Rejected
@@ -163,14 +165,15 @@ internal class Evaluated(
 
 /**
  * Decision step 7's answers, which a shadow re-reads (spec §5.1 flow step 3a): the [input], the clock read [now], the
- * [decision], its CRLite findings in key order ([crlite]) and whether a generation was [published]; with the engine's
- * name and the seams step 8 needs.
+ * [decision], its CRLite findings in key order ([crlite]), the L1/L2 [layer] (whose hits and aggregation never read the
+ * policy, onecrl.md §4) and whether a generation was [published]; with the engine's name and the seams step 8 needs.
  */
 internal class Answered(
     val input: EvaluationInput,
     val now: Long,
     val decision: PathDecision,
     val crlite: List<Finding.Crlite>,
+    val layer: PathLayerResult,
     val published: Boolean,
     val engineName: String,
     val timeSource: TimeSource,
@@ -186,6 +189,10 @@ internal class Answered(
  *   leaf-issuer key whose status fires no rule of its own (`FOUND`, `NOT_WALKED`) is the boundary's error, so no keys
  *   is never read as a clean answer.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
+ * - **Step 8's L1/L2 layer:** [pathLayer] over the decision's found paths ([foundPaths], read back through [index], the
+ *   candidate index the decision read), with the snapshot's L1/L2 evidence, under its own guard so a throw in step 7
+ *   leaves it to run (onecrl.md §4: a hit needs no other dataset). It runs once a decision exists, and not at all
+ *   when no L1/L2 dataset has a generation.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
  *   verdict ([verdict]). The exemptions' `PresentedChain` is built by [chainOf] (a test seam), and only once an
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
@@ -208,6 +215,7 @@ internal fun evaluate(
     engine: NamedEngine,
     clock: () -> Long,
     decide: (nowMillis: Long) -> PathDecision,
+    index: CandidateIndex,
     timeSource: TimeSource = TimeSource.Monotonic,
     chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain = PresentedChain::of,
     keepAnswers: Boolean = false,
@@ -229,13 +237,16 @@ internal fun evaluate(
             decided(decision)
             queryCrlite(decision, input.snapshot, published, engine.engine, acc)
         }
+        acc.decision?.let { decision -> guarded(acc) { acc.layer = layer(decision, input, index) } }
     }
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
     // No answers to keep after the boundary caught a throw: then the shadow is skipped (spec §5.1 flow step 3a).
     val answered =
         if (keepAnswers && now != null && !acc.boundaryError) {
-            decision?.let { Answered(input, now, it, acc.crlite, published, engine.name, timeSource, chainOf) }
+            decision?.let {
+                Answered(input, now, it, acc.crlite, acc.layer, published, engine.name, timeSource, chainOf)
+            }
         } else {
             null
         }
@@ -324,6 +335,20 @@ private fun queryCrlite(
 }
 
 /**
+ * Step 8's L1/L2 layer for [decision] (onecrl.md §4): nothing when the snapshot holds no L1/L2 generation, so no path
+ * is read back; otherwise [pathLayer] over its found paths.
+ */
+private fun layer(
+    decision: PathDecision,
+    input: EvaluationInput,
+    index: CandidateIndex,
+): PathLayerResult {
+    val evidence = input.snapshot.pathEvidence
+    if (evidence.isEmpty()) return PathLayerResult.NONE
+    return pathLayer(foundPaths(decision, input.certificates, index), evidence)
+}
+
+/**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
  * registered in [policy], in `Rule.PRECEDENCE` order. The `PresentedChain` is built only once one is about to run, from the
  * decision's own parses so nothing is parsed twice.
@@ -377,9 +402,10 @@ private fun exempt(
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
- * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the data states in `Dataset`
- * order, the engine errors (the engine's, the boundary's, the exemptions', each in the order they occurred) and one
- * `Exempted` per exempted rule, in `Rule.PRECEDENCE` order.
+ * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s in
+ * their order (onecrl.md §4 "Hits"), the data states in `Dataset` order, the engine errors (the engine's, the
+ * boundary's, the exemptions', each in the order they occurred) and one `Exempted` per exempted rule, in
+ * `Rule.PRECEDENCE` order.
  */
 @OptIn(RevoktInternalApi::class)
 private fun verdict(
@@ -398,6 +424,7 @@ private fun verdict(
             add(path)
             acc.decision?.let { addAll(it.findings) }
             addAll(acc.crlite)
+            addAll(acc.layer.hits)
             addAll(facts.dataStates.values)
             addAll(acc.engineErrors(Rule.ENGINE_ERROR in facts.crliteRules, facts.crlitePublished))
             Rule.PRECEDENCE.filter { it in outcomes.exempted }.forEach {
@@ -473,14 +500,16 @@ private fun described(t: Throwable): String =
 
 /**
  * What one evaluation has gathered so far, kept whole when the boundary catches a throw: the decision, the `Crlite`
- * findings of the keys answered, the boundary's error messages, and the rules exempted and the exemptions' errors.
- * [engineName] names the engine's errors.
+ * findings of the keys answered, the L1/L2 [layer] ([PathLayerResult.NONE] until it completes, so a throw inside it
+ * fires no path-level rule and leaves `ENGINE_ERROR`, which is not exemptable), the boundary's error messages, and the
+ * rules exempted and the exemptions' errors. [engineName] names the engine's errors.
  */
 private class Accumulator(
     private val engineName: String,
 ) {
     var decision: PathDecision? = null
     val crlite = ArrayList<Finding.Crlite>()
+    var layer: PathLayerResult = PathLayerResult.NONE
     val boundaryErrors = ArrayList<String>()
     val exempted = HashSet<Rule>()
     val exemptionErrors = ArrayList<String>()
@@ -499,6 +528,7 @@ private class Accumulator(
             dataStates = dataStates,
             boundaryError = boundaryError,
             exemptionError = exemptionErrors.isNotEmpty(),
+            pathRules = layer.rules,
         )
 
     /**

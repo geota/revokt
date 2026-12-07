@@ -155,6 +155,7 @@ internal class RevoktEvaluator(
                             )
                     }
                 },
+                index = indexed.index,
                 keepAnswers = keepAnswers,
                 decided = { if (!hit) paths?.store(it, input.certificates) },
             )
