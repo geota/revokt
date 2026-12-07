@@ -992,3 +992,17 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **Chromium** (`87c0b533`), `components/update_client/unpacker.cc` 106 to 123: once the CRX verifies, the whole file
     is handed to the component updater's `Unzipper` (minizip), which reads the zip after the header; its zip rules
     were not read.
+
+- **#531 sources** (crlset.md; the committed corpus entry, fetched 2026-12-07 at 02:09 UTC with a generic `User-Agent`):
+  - **`corpus/crlset/android-low-memory-10970.crx3`**: the `ANDROID_LOW_MEMORY` cohort's CRX from a `response=redirect`
+    update check with an empty `v` (`302` to `edgedl.me.gvt1.com`), `Sequence` 10970, 38,544 bytes, SHA-256
+    `9ffa6ce4c0aaae439b2d51bb60ac316de1cdf5e8c52a124edce139fc8b41e377`, the file "#520 sources" names; a second check at
+    02:59 UTC still answered 10970. It is `Cr24` version 3 with a 1,309-byte header and three proofs that verify under
+    the default pins; its archive holds stored `crl-set` (33,518 bytes), `manifest.json` (`version` "10970"),
+    `LICENSE` (the Chromium BSD-3-Clause text, "Copyright 2015 The Chromium Authors", so the file is BSD-3-Clause in
+    REUSE.toml), `_metadata/` and `_metadata/verified_contents.json`. Its `crl-set`: `NotAfter` 1796927482
+    (2026-12-10T18:31:22Z), 177 `BlockedSPKIs`, `KnownInterceptionSPKIs` `null`, 9 `BlockedInterceptionSPKIs`, no
+    `LimitedSubjects`, 210 parents and 1,088 serials, every hash with zero unused base64 bits (B158).
+  - **Chromium** (`87c0b533`): `components/crx_file/crx_verifier.cc` lines 51 to 60 hold `kPublisherKeyHash` and
+    `kPublisherTestKeyHash` (`6c46413b…12e9781e`) as `CrxVerifierTest` checks them; `third_party/modp_b64/modp_b64.cc`
+    `modp_b64_decode` ignores the unused bits of a final partial group (B158).

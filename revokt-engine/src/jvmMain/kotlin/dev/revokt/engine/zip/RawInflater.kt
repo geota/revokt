@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.engine.seed.parse
+package dev.revokt.engine.zip
 
 /**
- * One raw deflate stream's inflater (RFC 1951, no zlib wrapper), for a seed archive's deflated entries (spec §6.5): the
- * archive reader works over this seam, and [rawInflater]'s is `java.util.zip.Inflater`.
+ * One raw deflate stream's inflater (RFC 1951, no zlib wrapper), for the deflated entries [ZipArchive] reads
+ * (seed-archive.md "The zip the loader reads"): the reader works over this seam, and [rawInflater]'s is
+ * `java.util.zip.Inflater`.
  */
 internal interface RawInflater {
     /** Whether the end of the deflate stream was reached. */
@@ -25,7 +26,7 @@ internal interface RawInflater {
 
     /**
      * Inflates into [output] from [offset], at most [length] bytes, and returns the count. A malformed stream, and one
-     * that needs a preset dictionary, throws [SeedFormatException].
+     * that needs a preset dictionary, throws [ZipFormatException].
      */
     fun inflate(
         output: ByteArray,
