@@ -35,8 +35,8 @@ import dev.revokt.safeLog
  *
  * The source has one backoff and one `consecutiveFailures`, as Firefox has one poll and one server backoff for every
  * collection: they are written into every dataset's `updater.json` ([UpdaterTransitions.sourceAfter]) and read as the
- * longest backoff and the highest count any of them holds. A sync under that backoff is `SKIPPED` with `BACKOFF` whole,
- * with nothing fetched, and a sync with any `FAILED` dataset is a feed failure.
+ * longest backoff and the highest count any of them holds (B156). A sync under that backoff is `SKIPPED` with
+ * `BACKOFF` whole, with nothing fetched, and a sync with any `FAILED` dataset is a feed failure.
  */
 @OptIn(dev.revokt.RevoktInternalApi::class)
 internal class RemoteSettingsSync(
@@ -72,7 +72,8 @@ internal class RemoteSettingsSync(
      * 2. Under the source's backoff (the latest `backoffUntilMillis` after now) → `SKIPPED` (`BACKOFF`) whole, with no
      *    request made: each dataset's attempt fields written.
      * 3. `monitor/changes`, read once; each dataset takes its collection's `_expected` from it (one that lists it other
-     *    than once fails that dataset with `CHANGESET_MALFORMED`), and a failed poll fails every dataset.
+     *    than once fails that dataset with `CHANGESET_MALFORMED`), and a failed poll (its fetch, or a body that is not a
+     *    changeset envelope) fails every dataset with its code, so the sync's `dataset` is the first, `CRLITE`.
      * 4. Each dataset's sync, in order, sharing one x5u result per URL and one attachment base ([SourceSync]).
      * 5. The source's one backoff and count from the sync's outcome, written into each dataset's `updater.json` with
      *    that dataset's own fields (an install's record again only when they changed).

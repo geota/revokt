@@ -2115,3 +2115,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
   rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
+- 2026-12-06 (lead, #522, for the maintainer to confirm): **the source's one backoff and `consecutiveFailures` live in
+  every dataset's `updater.json` and are read as the latest and the highest (B156).** §7.1 "Datasets in one sync" gives
+  the source one backoff and one failure count, while store.md keeps them in each dataset's per-source entry. A sync
+  computes them once from its outcome (the first `FAILED` dataset's code, else the first `SKIPPED` one's; a dataset
+  whose `updater.json` read threw counts for nothing, as a lone one writes nothing) and writes the same values into every
+  dataset's file; an install still writes its own file at the flip and the loop writes it again only when the source's
+  fields differ. The next sync reads the latest `backoffUntilMillis` and the highest count of all the files, so a file a
+  crash left behind never shortens a backoff or forgives a failure (fail closed). Declined: one file for the source
+  (CRLite's), which would make the other datasets' files depend on it and change the layout. A generation file of a
+  dataset with no channel omits `channel`, its segment being `all`. Firefox keeps one server backoff for the whole poll
+  (the `services.settings.server.backoff` pref, `remote-settings.sys.mjs`), and every collection syncs in that poll.
+  upki and Chrome: not applicable (one dataset).
