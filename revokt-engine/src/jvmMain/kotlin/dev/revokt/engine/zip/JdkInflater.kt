@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.engine.seed.parse
+package dev.revokt.engine.zip
 
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -36,9 +36,9 @@ private class JdkInflater : RawInflater {
             try {
                 inflater.inflate(output, offset, length)
             } catch (e: DataFormatException) {
-                throw SeedFormatException("a malformed deflate stream: ${e.message}", e)
+                throw ZipFormatException("a malformed deflate stream: ${e.message}", e)
             }
-        if (inflater.needsDictionary()) throw SeedFormatException("a deflate stream that needs a preset dictionary")
+        if (inflater.needsDictionary()) throw ZipFormatException("a deflate stream that needs a preset dictionary")
         return n
     }
 
