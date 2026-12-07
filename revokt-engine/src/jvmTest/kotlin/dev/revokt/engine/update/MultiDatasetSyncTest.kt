@@ -21,6 +21,8 @@ import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonInteger
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationFileJson
@@ -471,6 +473,8 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
                             staleGateOpen = true,
                             generationFile = name,
                             signedTimestampMillis = ts.takeIf { polled },
+                            // An L1/L2 dataset's generation carries the evidence the path layer tests (onecrl.md §4).
+                            pathEvidence = PathEvidence { _, _ -> emptyList() }.takeIf { dataset in PATH_LAYER_RULES },
                         )
                     snapshot.publish(
                         GenerationSnapshot(
