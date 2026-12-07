@@ -46,7 +46,7 @@ class PolicyFormTest {
     @Test
     fun `exemptAnchors covers the exemptable non-evidence rules off the empty path`() {
         assertEquals(
-            listOf(Rule.NO_DATA, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.STALE),
+            listOf(Rule.NO_DATA, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE),
             Rule.entries.filter { it.anchorExemptable() },
         )
     }

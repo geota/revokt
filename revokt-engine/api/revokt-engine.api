@@ -41,6 +41,10 @@ public final class dev/revokt/CrliteQueryResult : java/lang/Enum {
 
 public final class dev/revokt/Dataset : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Dataset;
+	public static final field CRLSET Ldev/revokt/Dataset;
+	public static final field DENYLIST Ldev/revokt/Dataset;
+	public static final field INTERMEDIATES Ldev/revokt/Dataset;
+	public static final field ONECRL Ldev/revokt/Dataset;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/Dataset;
 	public static fun values ()[Ldev/revokt/Dataset;
@@ -268,6 +272,18 @@ public final class dev/revokt/Finding$Path : dev/revokt/Finding {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/Finding$PathHit : dev/revokt/Finding {
+	public synthetic fun <init> (Ldev/revokt/Finding$PathHit$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCertSha256 ()[B
+	public final fun getDataset ()Ldev/revokt/Dataset;
+	public final fun getOnReportedPath ()Z
+	public final fun getRecordId ()Ljava/lang/String;
+	public final fun getRule ()Ldev/revokt/Rule;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/Finding$UnsupportedAlgorithm : dev/revokt/Finding {
 	public synthetic fun <init> (Ldev/revokt/Finding$UnsupportedAlgorithm$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -314,6 +330,9 @@ public final class dev/revokt/JvmStorage {
 
 public final class dev/revokt/Layer : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Layer;
+	public static final field CRLSET Ldev/revokt/Layer;
+	public static final field DENYLIST Ldev/revokt/Layer;
+	public static final field ONECRL Ldev/revokt/Layer;
 	public static final field PATH Ldev/revokt/Layer;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/Layer;
@@ -634,14 +653,18 @@ public final class dev/revokt/RevoktWarning {
 }
 
 public final class dev/revokt/Rule : java/lang/Enum {
+	public static final field CRLSET Ldev/revokt/Rule;
 	public static final field Companion Ldev/revokt/Rule$Companion;
+	public static final field DENYLIST Ldev/revokt/Rule;
 	public static final field ENGINE_ERROR Ldev/revokt/Rule;
+	public static final field ISSUER_UNKNOWN_TO_MOZILLA Ldev/revokt/Rule;
 	public static final field NOT_COVERED Ldev/revokt/Rule;
 	public static final field NOT_DER Ldev/revokt/Rule;
 	public static final field NOT_ENROLLED Ldev/revokt/Rule;
 	public static final field NO_DATA Ldev/revokt/Rule;
 	public static final field NO_ISSUER Ldev/revokt/Rule;
 	public static final field NO_SCTS Ldev/revokt/Rule;
+	public static final field ONECRL Ldev/revokt/Rule;
 	public static final field PARSE_FAILED Ldev/revokt/Rule;
 	public static final field PATH_BUDGET_EXCEEDED Ldev/revokt/Rule;
 	public static final field PRECEDENCE Ljava/util/List;

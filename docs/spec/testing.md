@@ -87,6 +87,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
     @JvmStatic fun algorithmIdMismatch(certIndex: Int): Finding.AlgorithmIdMismatch
     @JvmStatic @JvmOverloads fun engineError(message: String, producer: EngineErrorProducer, engineName: String? = null): Finding.EngineError
     @JvmStatic fun exempted(rule: Rule): Finding.Exempted
+    @JvmStatic @JvmOverloads fun pathHit(rule: Rule, dataset: Dataset, certSha256: ByteArray, onReportedPath: Boolean, recordId: String? = null): Finding.PathHit   // [M2] onecrl.md §4
     @JvmStatic fun presentedChain(ders: List<ByteArray>): PresentedChain
     @JvmStatic fun presentedChainOf(certificates: List<X509Certificate>): PresentedChain   // each getEncoded(); an entry revokt's parser rejects is kept unparsed (§4)
     @JvmStatic fun exemptionContext(rule: Rule, chain: PresentedChain, path: Finding.Path, nowMillis: Long): ExemptionContextBuilder   // host, dataStates

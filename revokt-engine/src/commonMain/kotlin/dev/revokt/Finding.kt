@@ -298,6 +298,92 @@ public sealed class Finding {
     }
 
     /**
+     * One hit of the L1/L2 path layer (spec §4, onecrl.md §4): one per (rule, certificate, record), ordered by path in
+     * the order found, then leaf to terminal, then by rule precedence. A hit on a path other than `Verdict.path` fires
+     * no rule by itself.
+     */
+    public class PathHit private constructor(
+        builder: Builder,
+    ) : Finding() {
+        // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
+        // fields are added (the class is growable).
+
+        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL` or `CRLSET`. */
+        public val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
+
+        /** The dataset whose generation hit. */
+        public val dataset: Dataset = requireNotNull(builder.dataset) { "dataset is not set" }
+
+        private val cert: ByteString = requireNotNull(builder.certSha256) { "certSha256 is not set" }
+
+        /** Whether the certificate lies on `Verdict.path`. */
+        public val onReportedPath: Boolean = builder.onReportedPath
+
+        /**
+         * The record that hit: the OneCRL record's `id`, the part of the CRLSet that matched (crlset.md), null for the
+         * denylist.
+         */
+        public val recordId: String? = builder.recordId
+
+        /** The SHA-256 of the certificate's DER. A fresh copy. */
+        public val certSha256: ByteArray get() = cert.toByteArray()
+
+        /** A builder holding this finding's values. */
+        internal fun newBuilder(): Builder =
+            Builder()
+                .rule(rule)
+                .dataset(dataset)
+                .certSha256(certSha256)
+                .onReportedPath(onReportedPath)
+                .recordId(recordId)
+
+        /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
+        private fun fields(): List<Pair<String, Any?>> =
+            listOf(
+                "rule" to rule,
+                "dataset" to dataset,
+                "certSha256" to cert,
+                "onReportedPath" to onReportedPath,
+                "recordId" to recordId,
+            )
+
+        override fun equals(other: Any?): Boolean = other is PathHit && fields() == other.fields()
+
+        override fun hashCode(): Int = fields().hashCode()
+
+        override fun toString(): String =
+            fields().joinToString(prefix = "PathHit(", postfix = ")") { (name, value) -> "$name=${shown(value)}" }
+
+        /** Builds a [Finding.PathHit] for tests and fakes. */
+        @RevoktInternalApi
+        public class Builder {
+            internal var rule: Rule? = null
+                private set
+            internal var dataset: Dataset? = null
+                private set
+            internal var certSha256: ByteString? = null
+                private set
+            internal var onReportedPath: Boolean = false
+                private set
+            internal var recordId: String? = null
+                private set
+
+            public fun rule(rule: Rule): Builder = apply { this.rule = rule }
+
+            public fun dataset(dataset: Dataset): Builder = apply { this.dataset = dataset }
+
+            /** Sets a copy of [sha256]. */
+            public fun certSha256(sha256: ByteArray): Builder = apply { certSha256 = sha256.toByteString() }
+
+            public fun onReportedPath(onReportedPath: Boolean): Builder = apply { this.onReportedPath = onReportedPath }
+
+            public fun recordId(id: String?): Builder = apply { recordId = id }
+
+            public fun build(): PathHit = PathHit(this)
+        }
+    }
+
+    /**
      * An algorithm OID a layer could not verify (spec §4, §5.1): the walk emits one per OID it met, on every outcome,
      * with [outcomeDepended] true exactly when the path is `NO_ISSUER` with reason `UNSUPPORTED_ALGORITHM`.
      */

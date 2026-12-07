@@ -132,6 +132,25 @@ public object TestOutputs {
             .engineName(engineName)
             .build()
 
+    /** A hit of the L1/L2 path layer; [recordId] is null for the denylist (onecrl.md §4). */
+    @JvmStatic
+    @JvmOverloads
+    public fun pathHit(
+        rule: Rule,
+        dataset: Dataset,
+        certSha256: ByteArray,
+        onReportedPath: Boolean,
+        recordId: String? = null,
+    ): Finding.PathHit =
+        Finding.PathHit
+            .Builder()
+            .rule(rule)
+            .dataset(dataset)
+            .certSha256(certSha256)
+            .onReportedPath(onReportedPath)
+            .recordId(recordId)
+            .build()
+
     @JvmStatic
     public fun exempted(rule: Rule): Finding.Exempted =
         Finding.Exempted

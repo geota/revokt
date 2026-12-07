@@ -4,7 +4,7 @@ plugins {
     application
 }
 
-val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse("0.1.0-SNAPSHOT")
+val revoktVersion: String = providers.gradleProperty("revokt.version").getOrElse("0.4.0-SNAPSHOT")
 
 java {
     toolchain { languageVersion.set(JavaLanguageVersion.of(21)) }
