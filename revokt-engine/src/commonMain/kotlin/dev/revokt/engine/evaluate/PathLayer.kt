@@ -77,7 +77,7 @@ internal fun pathLayer(
                 for ((dataset, rule, matcher) in tested) {
                     for (record in matcher.hits(path.certs, index)) {
                         rules += rule
-                        found.putIfAbsent(Triple(rule, path.certs[index].bytesHash, record), dataset)
+                        found.getOrPut(Triple(rule, path.certs[index].bytesHash, record)) { dataset }
                     }
                 }
             }
@@ -147,7 +147,7 @@ private class PresentedByHash(
             val i = next++
             val bytes = (if (i == 0) chain.bytes(0) else guarded { chain.bytes(i) }) ?: continue
             val h = bytes.toByteString().sha256()
-            read.putIfAbsent(h, i)
+            read.getOrPut(h) { i }
             if (h == hash) return i
         }
         return null
