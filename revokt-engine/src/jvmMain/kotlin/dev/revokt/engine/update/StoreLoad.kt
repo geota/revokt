@@ -94,8 +94,8 @@ internal fun StoreLayout.place(
     name: String,
     file: GenerationFile,
 ): StoredGeneration? {
-    // A dataset whose records carry no attachment places nothing (store.md); its own checks at Load join with it.
-    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList())
+    // Another dataset places no filter (store.md): its records pass its handler's own checks or the file does not load.
+    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList()).takeIf { places(file) }
     val crlite = (CrliteSchema.check(file.records, crliteChannel, maxChangesetRecords) as? RecordCheck.Passed)?.records
     val placed =
         crlite?.let { records ->

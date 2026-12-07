@@ -31,6 +31,7 @@ import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.CrliteRecord
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.resets
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.store.BlobState
@@ -154,6 +155,96 @@ internal abstract class DatasetSync(
         expected: ClientResult<Long>,
         shared: SourceSync,
     ): DatasetRun = attempt(now, loaded, shared).run(expected)
+
+    /**
+     * Whether this dataset's start-time store read threw and has not resolved since: no sync of it runs until a re-read
+     * resolves (spec §7.1: "no sync runs after a stored-generation read that threw until that read resolves"), and the
+     * source loop re-reads first ([recover]). Only the loader reads and writes it.
+     */
+    var unresolved: Boolean = false
+        private set
+
+    /**
+     * The start task's store step for a dataset other than `CRLITE`, whose chain is the runtime's (spec §5.1 "one loader
+     * task", §6.5 crash recovery): the pointer's `live`, then its `previous`, each through Load's steps 1 and 2
+     * ([StoreLayout.stored], the dataset's own checks being [StoreLayout.places]) and its steps 3 and 4 ([serve]); the
+     * first that loads is published. A malformed pointer and each candidate that does not load count a store failure,
+     * returned; a store read that throws leaves the dataset [unresolved] and serves nothing. A fatal error propagates.
+     */
+    @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
+    fun recover(nowMillis: Long): Int {
+        var failures = 0
+        unresolved = false
+        try {
+            val pointer =
+                when (val read = store.pointer()) {
+                    is StoreRead.Found -> read.value
+                    StoreRead.Absent -> return 0
+                    StoreRead.Malformed -> return 1
+                }
+            val updater = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
+            for (name in listOfNotNull(pointer.live, pointer.previous)) {
+                val generation =
+                    (store.stored(name) as? StoreRead.Found)?.value?.let { serve(it, updater) }
+                if (generation == null) {
+                    failures++
+                    logger.safeLog(LogLevel.WARN, "${store.root}: the stored generation $name does not load")
+                    continue
+                }
+                val current = snapshot.snapshot
+                snapshot.publish(
+                    GenerationSnapshot(
+                        current.generationEpoch + 1,
+                        current.datasets + (dataset to generation),
+                        current.coverageEndMillis,
+                    ),
+                )
+                logger.safeLog(LogLevel.INFO, "${store.root}: loaded the stored generation ${generation.generationId}")
+                return failures
+            }
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            if (isFatal(t)) throw t
+            unresolved = true
+            logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
+        }
+        return failures
+    }
+
+    /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
+    fun resolved() {
+        unresolved = false
+    }
+
+    /**
+     * Load's steps 3 and 4 for [stored], a generation of this dataset that passed steps 1 and 2, and what the snapshot
+     * publishes for it, or null when it does not load: the handler's callback that builds the dataset's in-memory set
+     * (onecrl.md §2, intermediates.md "The preload set"). [updater] is the dataset's `updater.json` as it read, null when
+     * it did not. By default the generation is its records: published under its id, its signed `<ts>`, and for a
+     * `LAST_VERIFIED_POLL` file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, else the
+     * signed `<ts>`, so a lost poll time never makes data look fresher).
+     */
+    open fun serve(
+        stored: StoredGeneration,
+        updater: UpdaterRecord?,
+    ): DatasetGeneration? {
+        val file = stored.file
+        val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
+        val fromSeed = file.seedFormat != null
+        val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
+        val age = if (polled) updater?.datasetVerifiedPollAtMillis ?: file.lastModified else file.lastModified
+        return DatasetGeneration(
+            generationId = stored.generationId,
+            freshness = file.freshness,
+            fromSeed = fromSeed,
+            sourceTimestampMillis = age,
+            seedFormat = file.seedFormat,
+            pending = false,
+            staleGateOpen = !fromSeed || attempt >= (updater?.seedInstalledAtMillis ?: Long.MAX_VALUE),
+            generationFile = stored.name,
+            signedTimestampMillis = file.lastModified.takeIf { polled },
+        )
+    }
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(

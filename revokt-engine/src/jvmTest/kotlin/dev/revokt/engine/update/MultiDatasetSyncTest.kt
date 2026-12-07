@@ -48,16 +48,7 @@ import kotlin.test.assertTrue
  * test-only dataset ([RecordsSync]) that stores the verified records as a generation file under `<dataset>/all/`, with
  * no blob and no `index.bin`; their own handlers are #523 and #529.
  */
-internal class MultiDatasetSyncTest : CrliteSyncFixture() {
-    private val oneCrlStore = StoreLayout(storage, Dataset.ONECRL, null)
-    private val preloadStore = StoreLayout(storage, Dataset.INTERMEDIATES, null)
-    private val sources =
-        source
-            .newBuilder()
-            .collection(Dataset.ONECRL, "onecrl")
-            .collection(Dataset.INTERMEDIATES, "intermediates")
-            .build()
-
+internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     init {
         snapshot.publish(
             GenerationSnapshot(
@@ -71,81 +62,6 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
             ),
         )
     }
-
-    /**
-     * A collection of the source besides CRLite: its records at [ts], signed by the fixture's leaf, served at
-     * `<collection>/changeset`; `_since` a cursor serves the records modified after it, and `If-None-Match` at [ts] a 304.
-     */
-    private inner class Collection(
-        val name: String,
-        var ts: Long,
-        var records: List<String>,
-    ) {
-        /** Answers the next changeset request of this collection, whatever it asks, when set. */
-        var answer: ((FetchRequest) -> FetchResponse)? = null
-
-        val url: String get() = "$base/buckets/security-state/collections/$name/changeset?_expected=$ts"
-
-        fun serve(server: Server) {
-            server.prefixed[url] = ::changeset
-        }
-
-        fun changeset(request: FetchRequest): FetchResponse {
-            answer?.let { return it(request) }
-            val since = request.url.substringAfter("&_since=", "").toLongOrNull()
-            if (since != null && request.headers["If-None-Match"] == "\"$ts\"") return response(304)
-            val changes =
-                if (since == null) records else records.filter { lastModified(it) > since }
-            return ok(
-                """{"changes":[${changes.joinToString(",")}],"timestamp":$ts,"metadata":{"signatures":""" +
-                    """[{"x5u":"$x5u","signature":"${sign(records, ts)}","mode":"p384ecdsa"}]}}""",
-            )
-        }
-    }
-
-    private fun lastModified(record: String): Long =
-        checkNotNull((json(record)["last_modified"] as JsonInteger).toLongOrNull())
-
-    private fun record(
-        id: String,
-        lastModified: Long,
-    ): String = """{"id":"$id","last_modified":$lastModified}"""
-
-    private fun sign(
-        records: List<String>,
-        ts: Long,
-    ): String {
-        val payload = checkNotNull(ContentSignature.recordsJson(records.map(::json), ts))
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(
-            JcaFixtures.sign(
-                "SHA384withECDSAinP1363Format",
-                leafKey.private,
-                "Content-Signature:\u0000".encodeToByteArray() + payload,
-            ),
-        )
-    }
-
-    private val oneCrl = Collection("onecrl", ts, listOf(record("o1", ts)))
-    private val preload = Collection("intermediates", ts, listOf(record("i1", ts)))
-
-    /** The scripted server with `monitor/changes` listing the three collections, each at its own `<ts>`. */
-    private fun server(listing: () -> String = ::listing): Server {
-        val server = Server()
-        server.overrides[monitor] = { ok(listing()) }
-        return server
-    }
-
-    private fun listing(): String =
-        listed(
-            "cert-revocations" to ts,
-            "onecrl" to oneCrl.ts,
-            "intermediates" to preload.ts,
-        )
-
-    private fun listed(vararg collections: Pair<String, Long>): String =
-        collections.joinToString(",", """{"changes":[""", """],"timestamp":$ts}""") { (name, at) ->
-            """{"id":"$name","bucket":"security-state","collection":"$name","last_modified":$at}"""
-        }
 
     private fun syncAll(
         server: Server,
@@ -165,15 +81,6 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
             logger,
         ).syncOnce(now)
     }
-
-    private fun record(store: StoreLayout): UpdaterRecord =
-        (store.updater(ts + hour) as? StoreRead.Found)?.value?.record ?: UpdaterRecord()
-
-    private fun entry(store: StoreLayout): SourceRecord = record(store).sources.getValue(source.sourceId)
-
-    private fun generation(dataset: Dataset): DatasetGeneration = snapshot.snapshot.datasets.getValue(dataset)
-
-    private fun SyncResult.summary(): List<Any?> = listOf(outcome, failure, dataset, installed.keys)
 
     @Test
     fun `fixture (j) one sync reads monitor-changes once and syncs CRLITE, ONECRL, INTERMEDIATES in order`() {
@@ -404,84 +311,5 @@ internal class MultiDatasetSyncTest : CrliteSyncFixture() {
         val since = requests.single { it.url.startsWith(preload.url) }
         assertTrue("&_since=$ts" in since.url)
         assertNull(since.headers["If-None-Match"])
-    }
-
-    /**
-     * A dataset whose records carry no attachment, as `ONECRL` and `INTERMEDIATES` do in this test: its generation is
-     * the verified records alone, `"<ts>"` its id; a record with `"reject": true` fails the schema.
-     */
-    private inner class RecordsSync(
-        client: RemoteSettingsClient,
-        store: StoreLayout,
-        override val freshness: Freshness,
-        logger: RevoktLogger = this@MultiDatasetSyncTest.logger,
-    ) : DatasetSync(client, store, snapshot, logger) {
-        override fun attempt(
-            now: Long,
-            loaded: LoadedUpdater,
-            shared: SourceSync,
-        ): Attempt = RecordsAttempt(now, loaded, shared)
-
-        private inner class RecordsAttempt(
-            now: Long,
-            loaded: LoadedUpdater,
-            shared: SourceSync,
-        ) : Attempt(now, loaded, shared) {
-            override fun checked(verified: ChangesetVerification.Verified): SyncResult {
-                if (verified.records.any { it["reject"] != null }) {
-                    return end(
-                        Ended(SyncFailure.SCHEMA_REJECTED, "rejected"),
-                    )
-                }
-                val install =
-                    when (val decision = decide(verified.timestamp)) {
-                        is Decision.End -> return decision.result
-                        is Decision.Install -> decision
-                    }
-                val ts = verified.timestamp
-                val file =
-                    GenerationFile(
-                        dataset = dataset,
-                        channel = null,
-                        freshness = freshness,
-                        seedFormat = null,
-                        signature = checkNotNull(verified.entry.signature?.let(RawSignature::decode)).toByteString(),
-                        signerLeafSha256 =
-                            verified.path.links[0]
-                                .der
-                                .toByteString()
-                                .sha256(),
-                        records = checkNotNull(ContentSignature.payloadRecords(verified.records)),
-                        lastModified = ts,
-                    )
-                val before = snapshot.servedFile(dataset)
-                return installed(ts, install.noneLoaded, install.repair) { publication, updated ->
-                    val name = store.putGeneration(GenerationFileJson.write(file))
-                    val stored = (store.stored(name) as StoreRead.Found).value
-                    val polled = freshness == Freshness.LAST_VERIFIED_POLL
-                    val current = snapshot.snapshot
-                    val published =
-                        DatasetGeneration(
-                            generationId = stored.generationId,
-                            freshness = freshness,
-                            fromSeed = false,
-                            sourceTimestampMillis = if (polled) now else ts,
-                            seedFormat = null,
-                            pending = false,
-                            staleGateOpen = true,
-                            generationFile = name,
-                            signedTimestampMillis = ts.takeIf { polled },
-                        )
-                    snapshot.publish(
-                        GenerationSnapshot(
-                            current.generationEpoch + 1,
-                            current.datasets + (dataset to published),
-                            null,
-                        ),
-                    )
-                    reflip(stored, store, snapshot, publication, updated, before)
-                }
-            }
-        }
     }
 }

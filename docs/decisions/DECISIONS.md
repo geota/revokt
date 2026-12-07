@@ -2127,3 +2127,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   dataset with no channel omits `channel`, its segment being `all`. Firefox keeps one server backoff for the whole poll
   (the `services.settings.server.backoff` pref, `remote-settings.sys.mjs`), and every collection syncs in that poll.
   upki and Chrome: not applicable (one dataset).
+- 2026-12-06 (lead, #522, for the maintainer to confirm): **the start task serves each Remote Settings dataset other
+  than CRLite from its own pointer, and a read of it that throws holds back that dataset alone (B157).** One generic
+  chain runs for every such dataset (the pointer's `live`, then its `previous`), with the dataset's Load steps as its
+  handler's callbacks: step 2's record checks on the layout, steps 3 and 4 (building the in-memory set) on the handler,
+  so #523 and #529 share it. Each failed candidate counts a store failure. A store read that throws leaves that dataset
+  unresolved: every sync re-reads it first and, while it stays unresolved, the dataset is `FAILED` with `STORE_FAILED`,
+  fetches and writes nothing and leaves the source's count to the others, while the other datasets sync (§7.1: one
+  dataset's failure never stops another's). A `LAST_VERIFIED_POLL` generation served at start ages from
+  `datasetVerifiedPollAtMillis`, or from its signed `<ts>` when that is absent, so a lost poll time never makes data look
+  fresher (B151). Declined: stopping the whole sync, as CRLite's unresolved read does, which would let one dataset's
+  fault stop the others' installs. Firefox loads each collection's local data on its own when its client first syncs
+  (`RemoteSettingsClient.sys.mjs`), and a local read that throws fails that collection's sync only. upki and Chrome:
+  not applicable.

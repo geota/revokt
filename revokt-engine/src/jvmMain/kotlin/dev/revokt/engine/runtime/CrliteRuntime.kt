@@ -48,7 +48,7 @@ import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
-import dev.revokt.engine.update.CrliteDatasetSync
+import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.RemoteSettingsSync
@@ -105,6 +105,7 @@ public class CrliteRuntime internal constructor(
     private val logger: RevoktLogger,
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
+    datasets: (RemoteSettingsClient, StorageBackend, SnapshotRef) -> List<DatasetSync> = { _, _, _ -> emptyList() },
 ) {
     /**
      * Where the (policy, policyEpoch) pair is published (spec §4 `policy`, §5.1 flow step 2): by default the built
@@ -150,11 +151,11 @@ public class CrliteRuntime internal constructor(
      * datasets in sync order, `CRLITE` first; null when no fetching source serves CRLite.
      */
     private val updater: RemoteSettingsSync? =
-        if (client != null && store != null) {
-            RemoteSettingsSync(listOf(CrliteDatasetSync(client, store, engine, snapshot, logger)), verifier, logger)
-        } else {
-            null
-        }
+        RemoteSettingsSync.of(client, store, engine, snapshot, verifier, logger) { datasets(it, active, snapshot) }
+
+    /** The source's datasets other than `CRLITE` (spec §7.1), each pending until the start task's end too (§8). */
+    private val others: List<Dataset> =
+        updater?.others.orEmpty().also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
 
     /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
     private val gate = SyncGate(store, random, logger)
@@ -431,6 +432,8 @@ public class CrliteRuntime internal constructor(
         var fatal: Throwable? = null
         try {
             if (!seededSynchronously) settle(recover(nowMillis, withSeed = loadSeed))
+            // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did.
+            updater?.takeIf { others.isNotEmpty() }?.let { counters.storeFailures(it.recover(nowMillis())) }
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) fatal = t
@@ -697,7 +700,8 @@ public class CrliteRuntime internal constructor(
         updaterRecord = null
         // The re-run is the start task's own, never start()'s synchronous seed.
         seededSynchronously = false
-        val reloaded = SnapshotRef(emptySnapshot(crlite, pending = false, epoch = snapshot.snapshot.generationEpoch))
+        updater?.resolved()
+        val reloaded = SnapshotRef(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch, others))
         var recovery: Recovery? = null
         // Only a fatal error escapes recover().
         val fatal =
@@ -1101,7 +1105,7 @@ public class CrliteRuntime internal constructor(
      * configured dataset is published with no generation and not pending.
      */
     public fun clear() {
-        snapshot.publish(emptySnapshot(crlite, pending = false, epoch = snapshot.snapshot.generationEpoch + 1))
+        snapshot.publish(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch + 1, others))
     }
 
     /**
