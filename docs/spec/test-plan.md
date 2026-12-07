@@ -1065,9 +1065,9 @@ tests; **live checks** are informational.
     `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
     keys. No fixture holds a key recovered from the incident.
 - **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys
-  standing in for the two pins through `ChromeCrlSet.Builder`, plus the low-memory production CRX of Appendix A's
-  "#508 sources" (38,525 bytes, its archive under BSD-3-Clause), committed under `corpus/crlset/`, which verifies under
-  the default pins):
+  standing in for the two pins through `ChromeCrlSet.Builder`, plus the low-memory production CRX of `Sequence` 10970, fetched 2026-12-07 (references.md "#531 sources", 38,544
+  bytes, BSD-3-Clause), committed as `corpus/crlset/android-low-memory-10970.crx3`, which verifies under the default
+  pins):
   - `ChromeCrlSetBuilderTest`: no preset and no default configuration names a CRLSet source; `FULL` and
     `ANDROID_LOW_MEMORY` differ only in the cohort, which `newBuilder()` keeps; `updateUrl` follows §4's R source-URL
     rule and `allowedDomains` `MozillaRemoteSettings.Builder`'s checks (a single label, a host outside the grammar).
@@ -1086,10 +1086,10 @@ tests; **live checks** are informational.
     offsets counted from the CRX's first byte rather than the archive's; an unread entry whose local header names
     another file; a stored `LICENSE` whose CRC-32 is wrong → reads, being unread (B148); a manifest that is not an object, has no
     `version`, a numeric `version`, `"1.02"`, `"1.2.3.4.5"`, `"4294967296"` or `""`; `"10968"` and `"1.0.0.0"` → read.
-  - `CrlSetParseTest` (each → `CRLSET_MALFORMED` unless stated): the production file parses to Appendix A's low-memory counts; a
+  - `CrlSetParseTest` (each → `CRLSET_MALFORMED` unless stated): the production file parses to its own counts (210 parents, 1,088 serials); a
     header length past the file; a trailing comma, a duplicate key; `ContentType` absent or `"crlset"`; `Version` 1, or
     `0.0`; `Sequence` absent, -1, 2^31, `1.5`; `NotAfter` absent, -1, 2^53, `1.5`; `BlockedSPKIs` a string, an object,
-    holding a number, a 31-byte or unpadded hash; `KnownInterceptionSPKIs` `null` → empty; `LimitedSubjects` an array,
+    holding a number, a 31-byte or unpadded hash, or one whose unused base64 bits are set (B158); `KnownInterceptionSPKIs` `null` → empty; `LimitedSubjects` an array,
     a value that is not an array, a key that is not a 32-byte hash; a record cut inside its parent, its count or a
     serial; a count of 2^25 + 1; a parent listed twice; `DeltaFrom` 7 and an unknown member → parse, unread; an empty
     body → no serials; `BlockedInterceptionSPKIs` entries block as `BlockedSPKIs` do.

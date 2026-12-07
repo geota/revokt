@@ -54,6 +54,28 @@ class CrlSetArchiveTest {
     }
 
     @Test
+    fun `the production archive's extra entries are left unread`() {
+        val crx = ProductionCrlSet.crx
+        val contents = CrxArchive.read(crx, ProductionCrlSet.ARCHIVE_OFFSET)
+        assertEquals("10970", contents.manifestVersion)
+        // LICENSE is stored: one flipped byte of its text breaks only its CRC-32, which is never checked, being unread.
+        val license = "Copyright 2015 The Chromium Authors".encodeToByteArray()
+        val at = (0..crx.size - license.size).single { i -> license.indices.all { crx[i + it] == license[it] } }
+        val corrupt = crx.copyOf().also { it[at] = 'c'.code.toByte() }
+        assertContentEquals(contents.crlSet, CrxArchive.read(corrupt, ProductionCrlSet.ARCHIVE_OFFSET).crlSet)
+        // Offsets counted from the CRX's first byte are not the archive's.
+        kotlin.test.assertFailsWith<CrlSetMalformedException> { CrxArchive.read(crx, 0) }
+        val read =
+            CrlSetCrx.read(
+                crx,
+                dev.revokt.engine.verify.crx.Crx3.CRLSET_KEY_SHA256,
+                dev.revokt.engine.verify.crx.Crx3.PUBLISHER_KEY_SHA256,
+                JcaSignatureVerifier(),
+            )
+        assertEquals(ProductionCrlSet.SEQUENCE, assertIs<CrlSetRead.Read>(read, "$read").file.sequence)
+    }
+
+    @Test
     fun `exactly one crl-set and one manifest json, by exact name`() {
         malformed(archive().apply { entries.removeAt(0) }, "0 entries named \"crl-set\"")
         malformed(archive().apply { entries.removeAt(1) }, "0 entries named \"manifest.json\"")

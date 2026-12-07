@@ -76,6 +76,8 @@ tasks.withType<Test>().configureEach {
     // replay. Its tree is an input; its path reaches the tests without entering the cache key.
     // The committed fixture generation, whose filters' index maps the producer SPKI check covers (spec §9.2).
     jvmArgumentProviders.add(ClubcardCorpus(rootProject.file("corpus/clubcard")))
+    // The committed production CRLSet CRX (crlset.md, test-plan "M2 CRLSet rows").
+    jvmArgumentProviders.add(CrlSetCorpus(rootProject.file("corpus/crlset")))
     corpus?.let {
         jvmArgumentProviders.add(CorpusDir(it, fileTree(it) { exclude(".git", ".git/**") }))
         // About 178 000 more inputs (x509-limbo, the issuer corpus, the CT seed), their goldens held in memory,
@@ -179,6 +181,12 @@ tasks.named("check") {
         "koverVerifyUpdate",
         "koverVerifyFetch",
     )
+}
+
+class CrlSetCorpus(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.crlsetCorpus=${dir.absolutePath}")
 }
 
 class ClubcardCorpus(

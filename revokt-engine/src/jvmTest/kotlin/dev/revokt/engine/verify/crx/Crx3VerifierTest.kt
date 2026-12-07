@@ -5,6 +5,7 @@ package dev.revokt.engine.verify.crx
 
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
+import dev.revokt.engine.crlset.ProductionCrlSet
 import dev.revokt.engine.verify.crx.TestCrx.Companion.ECDSA
 import dev.revokt.engine.verify.crx.TestCrx.Companion.RSA
 import dev.revokt.verify.JcaSignatureVerifier
@@ -57,6 +58,18 @@ class Crx3VerifierTest {
     }
 
     @Test
+    fun `the production file verifies under the default pins`() {
+        val crx = ProductionCrlSet.crx
+        val result = Crx3.verify(crx, Crx3.CRLSET_KEY_SHA256, Crx3.PUBLISHER_KEY_SHA256, jca)
+        assertEquals(ProductionCrlSet.ARCHIVE_OFFSET, assertIs<Crx3Result.Verified>(result, "$result").archiveOffset)
+        // One flipped bit in the archive fails every proof; the test pins name another component.
+        val flipped = crx.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+        val broken = Crx3.verify(flipped, Crx3.CRLSET_KEY_SHA256, Crx3.PUBLISHER_KEY_SHA256, jca)
+        assertEquals(Crx3Clause.PROOF, assertIs<Crx3Result.Invalid>(broken).clause)
+        invalid(Crx3Clause.HEADER, crx)
+    }
+
+    @Test
     fun `the pins are Chromium's and the CRLSet key's id is the component id`() {
         val alphabet = "abcdefghijklmnop"
         val id =
@@ -83,9 +96,11 @@ class Crx3VerifierTest {
         invalid(Crx3Clause.FRAME) { version = 0x0300_0000 }
         val crx = TestCrx().bytes()
         for (n in 0 until 12) invalid(Crx3Clause.FRAME, crx.copyOf(n))
-        val header = TestCrx().headerBytes().size
-        // The header runs one byte past the file: every byte of the file is header, and one more is missing.
-        invalid(Crx3Clause.FRAME, TestCrx(archive = ByteArray(0)).apply { headerLength = header + 1L }.bytes())
+        // The header runs one byte past the file: every byte of the file is header, and one more is missing. One
+        // writer gives both lengths, since another's ECDSA signatures may differ in length.
+        val short = TestCrx(archive = ByteArray(0))
+        val header = short.headerBytes().size
+        invalid(Crx3Clause.FRAME, short.apply { headerLength = header + 1L }.bytes())
         invalid(Crx3Clause.FRAME) { headerLength = 0xFFFF_FFFFL }
         // 64 KiB of header verifies (an unknown field pads it); 64 KiB + 1 is over the bound.
         val padded = TestCrx()

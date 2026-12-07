@@ -32,6 +32,20 @@ class CrlSetParseTest {
     ) = malformed(TestCrlSet().apply(configure).bytes(), message)
 
     @Test
+    fun `the production file parses to its counts`() {
+        val crx = ProductionCrlSet.crx
+        val file = CrlSetFile.parse(CrxArchive.read(crx, ProductionCrlSet.ARCHIVE_OFFSET).crlSet)
+        assertEquals(ProductionCrlSet.SEQUENCE, file.sequence)
+        assertEquals(ProductionCrlSet.NOT_AFTER, file.notAfterSeconds)
+        assertEquals(ProductionCrlSet.BLOCKED, file.blockedSpkis.size)
+        assertEquals(ProductionCrlSet.KNOWN_INTERCEPTION, file.knownInterceptionSpkis.size)
+        assertTrue(file.blockedSpkis.containsAll(file.knownInterceptionSpkis))
+        assertTrue(file.limitedSubjects.isEmpty())
+        assertEquals(ProductionCrlSet.PARENTS, file.parentCount)
+        assertEquals(ProductionCrlSet.SERIALS, file.serialCount)
+    }
+
+    @Test
     fun `a production-shaped file parses`() {
         val file =
             parse(
