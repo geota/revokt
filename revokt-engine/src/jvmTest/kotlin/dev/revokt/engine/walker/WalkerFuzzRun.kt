@@ -134,7 +134,7 @@ internal class WalkerFuzzRun(
         p4(walk)
         if (input.throwKind == ThrowKind.NONE) {
             p6(walk)
-            p8(walk, evaluated)
+            if (world.mutations.none { it is Preload }) p8(walk, evaluated) else preloaded(walk, evaluated)
             p3(walk, evaluated)
         }
     }
@@ -439,11 +439,6 @@ internal class WalkerFuzzRun(
         val small = world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED
         val dropped = applied.filterIsInstance<DropIntermediate>()
         val unsupported = applied.any { it is UnsupportedOwnSig }
-        val preloads = applied.filterIsInstance<Preload>()
-        if (preloads.isNotEmpty()) {
-            if (applied.all { it is NameEncoding || it is Preload }) preloaded(walk, d, preloads.any { it.retired })
-            return
-        }
         if (applied.any { it is AlgMismatch }) return p8NotDer(walk, d, applied, small)
         when {
             applied.all { it is NameEncoding } -> {
@@ -495,8 +490,10 @@ internal class WalkerFuzzRun(
     private fun preloaded(
         walk: Walk,
         d: Decided,
-        retired: Boolean,
     ) {
+        val applied = world.mutations
+        if (!applied.all { it is NameEncoding || it is Preload }) return
+        val retired = applied.any { it is Preload && it.retired }
         honestAccepted(walk, d)
         val want = if (retired) TerminalKind.PRELOAD else TerminalKind.ANCHOR
         ensure((walk as Walk.Found).path.terminal == want) { "P8: Preload(retired=$retired) walked ${walk.path}" }

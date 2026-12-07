@@ -158,6 +158,7 @@ public data class CertSpec(
  * mutation filled it.
  */
 @RevoktTestingApi
+@Suppress("LongParameterList") // One parameter per part of a rendered world.
 public class World(
     public val depth: Int,
     public val presented: List<ByteArray>,

@@ -68,7 +68,7 @@ import javax.security.auth.x500.X500Principal
  * reached within the depth bound (a terminal of last resort, spec §7.4 "The walk"), and [walkPreloadByName] the same
  * over name-related links only.
  */
-public class ReferenceWalker @JvmOverloads constructor(
+public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
