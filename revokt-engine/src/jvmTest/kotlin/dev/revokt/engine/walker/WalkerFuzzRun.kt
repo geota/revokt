@@ -487,7 +487,8 @@ internal class WalkerFuzzRun(
         // A1: an anchor-certified CA supplied the path a world mutation removed. The walk found the honest key (P2), so
         // the verdict follows its CRLite answer, whatever the honest world's was.
         // A leaf that is not strict DER stops at decision step 3 (NOT_DER) before any walk: no bridge decides it.
-        if (leafStrict && certified.isNotEmpty() && honestWalk is Walk.NotFound && walk is Walk.Found) {
+        val bridged = certified.isNotEmpty() && honestWalk is Walk.NotFound && walk is Walk.Found
+        if (leafStrict && bridged) {
             val bv = d.verdict
             ensure((bv is Verdict.Rejected) == input.revoked && (bv !is Verdict.Rejected || bv.rule == Rule.REVOKED)) {
                 "P3: the certified bridge decided $bv"
