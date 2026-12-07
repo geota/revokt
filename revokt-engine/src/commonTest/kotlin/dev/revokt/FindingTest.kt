@@ -330,6 +330,63 @@ class FindingTest {
         )
     }
 
+    private fun pathHit() =
+        Finding.PathHit
+            .Builder()
+            .rule(Rule.ONECRL)
+            .dataset(Dataset.ONECRL)
+            .certSha256(hash(6))
+            .onReportedPath(true)
+            .recordId("a3b1")
+            .build()
+
+    @Test
+    fun `a path hit is a value type whose every field takes part in equality`() {
+        val hit = pathHit()
+        assertValueSemantics(hit, hit.newBuilder().build())
+        assertNotEquals(hit, hit.newBuilder().rule(Rule.DENYLIST).build())
+        assertNotEquals(hit, hit.newBuilder().dataset(Dataset.DENYLIST).build())
+        assertNotEquals(hit, hit.newBuilder().certSha256(hash(7)).build())
+        assertNotEquals(hit, hit.newBuilder().onReportedPath(false).build())
+        assertNotEquals(hit, hit.newBuilder().recordId(null).build())
+        assertNotEquals<Any>(hit, "hit")
+        assertEquals(
+            "PathHit(rule=ONECRL, dataset=ONECRL, certSha256=${"06".repeat(32)}, onReportedPath=true, recordId=a3b1)",
+            hit.toString(),
+        )
+    }
+
+    @Test
+    fun `a path hit's builder requires rule, dataset and certSha256, and copies the hash both ways`() {
+        val defaults =
+            Finding.PathHit
+                .Builder()
+                .rule(Rule.DENYLIST)
+                .dataset(Dataset.DENYLIST)
+                .certSha256(hash(1))
+                .build()
+        assertEquals(false, defaults.onReportedPath)
+        assertNull(defaults.recordId)
+
+        fun builder(
+            rule: Rule? = Rule.CRLSET,
+            dataset: Dataset? = Dataset.CRLSET,
+            sha256: ByteArray? = hash(1),
+        ) = Finding.PathHit.Builder().apply {
+            rule?.let(::rule)
+            dataset?.let(::dataset)
+            sha256?.let(::certSha256)
+        }
+        assertEquals("rule is not set", message { builder(rule = null).build() })
+        assertEquals("dataset is not set", message { builder(dataset = null).build() })
+        assertEquals("certSha256 is not set", message { builder(sha256 = null).build() })
+        val given = hash(2)
+        val hit = builder(sha256 = given).build()
+        given[0] = 9
+        hit.certSha256[0] = 9
+        assertContentEquals(hash(2), hit.certSha256)
+    }
+
     @Test
     fun `findings of different subtypes are never equal`() {
         val findings: List<Finding> =
@@ -353,6 +410,7 @@ class FindingTest {
                     .Builder()
                     .certIndex(0)
                     .build(),
+                pathHit(),
             )
         for (a in findings) for (b in findings) if (a !== b) assertNotEquals(a, b)
     }

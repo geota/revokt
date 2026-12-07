@@ -17,6 +17,16 @@ public enum class Rule(
     public val exemptable: Boolean,
 ) {
     REVOKED(RuleClass.EVIDENCE, Layer.CRLITE, false),
+
+    /** A certificate of the path has its SPKI in the bundled denylist (L1, onecrl.md §3, §4). */
+    DENYLIST(RuleClass.EVIDENCE, Layer.DENYLIST, false),
+
+    /** A certificate of the path is listed in OneCRL (L2, onecrl.md §2, §4); exemptable per anchor by `exempt()`. */
+    ONECRL(RuleClass.EVIDENCE, Layer.ONECRL, true),
+
+    /** A certificate of the path is listed in the Chrome CRLSet (L2, crlset.md, onecrl.md §4). */
+    CRLSET(RuleClass.EVIDENCE, Layer.CRLSET, false),
+
     PATH_BUDGET_EXCEEDED(RuleClass.UNEVALUABLE, Layer.PATH, false),
 
     /** Driven by `requiredDatasets`, never by [CrliteQueryResult.NO_DATA]. */
@@ -28,6 +38,10 @@ public enum class Rule(
     NOT_ENROLLED(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NO_SCTS(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NOT_COVERED(RuleClass.NON_ANSWER, Layer.CRLITE, false),
+
+    /** CRLite's `NOT_ENROLLED` for a key outside the preload keys (spec §4, §7.4; intermediates.md). */
+    ISSUER_UNKNOWN_TO_MOZILLA(RuleClass.NON_ANSWER, Layer.CRLITE, true),
+
     STALE(RuleClass.DATA_QUALITY, null, true),
     ;
 

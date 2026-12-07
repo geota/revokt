@@ -149,6 +149,20 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
+    fun `serving a stored L1 or L2 generation is refused before the engine, as it has no path evidence here`() {
+        for (dataset in listOf(Dataset.DENYLIST, Dataset.ONECRL, Dataset.CRLSET)) {
+            val layer = StoreLayout(storage, dataset, CrliteChannel.COMPAT)
+            val name = layer.putGeneration(GenerationFileJson.write(UpdateFixtures.pending(layer).file))
+            assertIs<GenerationLoad.Loaded>(layer.load(name), "it loads, so the refusal is the dataset's")
+            val prepares = engine.prepared.size
+            val served = assertIs<StoredServe.Failed>(serveStored(name, engine, layer, snapshot, false, now, logger))
+            assertTrue("$dataset is an L1/L2 dataset" in served.detail, served.detail)
+            assertEquals(prepares, engine.prepared.size, "nothing offered to prepare")
+            assertUntouched()
+        }
+    }
+
+    @Test
     fun `step 4 reads each filter's coverage alone, and the prepare that serves it refuses one that does not decode`() {
         // A v4 trailing byte (§6.3 rejects it) behind a coverage that reads: Load builds the index the whole filter's
         // coverage gives, and the serve fails at prepare, leaving the engine and the snapshot as they were.

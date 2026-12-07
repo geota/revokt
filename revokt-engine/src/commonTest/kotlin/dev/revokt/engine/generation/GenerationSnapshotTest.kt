@@ -5,6 +5,7 @@ package dev.revokt.engine.generation
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,5 +43,73 @@ class GenerationSnapshotTest {
         assertNotEquals(s, GenerationSnapshot(3, emptyMap(), s.coverageEndMillis))
         assertNotEquals(s, GenerationSnapshot(3, s.datasets, null))
         assertNotEquals<Any>(s, "snapshot")
+    }
+
+    private val onecrl = seed.copy(generationId = "1700000000000", fromSeed = false, seedFormat = null)
+
+    @Test
+    fun `the path layer reads each L1 or L2 dataset with a generation and evidence, in rule precedence`() {
+        val denylist = PathEvidence { _, _ -> listOf(null) }
+        val oneCrl = PathEvidence { _, _ -> listOf("record") }
+        val crlSet = PathEvidence { _, _ -> emptyList() }
+        val s =
+            GenerationSnapshot(
+                1,
+                mapOf(
+                    Dataset.CRLSET to onecrl.copy(pathEvidence = crlSet),
+                    Dataset.CRLITE to seed,
+                    Dataset.ONECRL to onecrl.copy(pathEvidence = oneCrl),
+                    Dataset.DENYLIST to onecrl.copy(pathEvidence = denylist),
+                    Dataset.INTERMEDIATES to onecrl,
+                ),
+                null,
+            )
+        assertEquals(listOf(Dataset.DENYLIST, Dataset.ONECRL, Dataset.CRLSET), s.pathEvidence.keys.toList())
+        assertEquals(listOf(oneCrl, crlSet), s.pathEvidence.values.drop(1))
+        assertEquals(PATH_LAYER_RULES.keys.toList(), s.pathEvidence.keys.toList())
+        assertEquals(listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET), PATH_LAYER_RULES.values.toList())
+        assertEquals(Rule.PRECEDENCE.filter { it in PATH_LAYER_RULES.values }, PATH_LAYER_RULES.values.toList())
+        for ((dataset, rule) in PATH_LAYER_RULES) assertEquals(dataset.name, rule.layer?.name, "$rule")
+        // A dataset with no generation tests nothing, and an empty snapshot holds none.
+        val pending = onecrl.copy(generationId = null, pending = true)
+        assertEquals(emptyMap(), GenerationSnapshot(1, mapOf(Dataset.ONECRL to pending), null).pathEvidence)
+        assertEquals(emptyMap(), GenerationSnapshot(1, emptyMap(), null).pathEvidence)
+    }
+
+    @Test
+    fun `evidence lives on its generation, so republishing keeps it and an install replaces it`() {
+        val first = PathEvidence { _, _ -> listOf("a") }
+        val datasets = mapOf(Dataset.CRLITE to seed, Dataset.ONECRL to onecrl.copy(pathEvidence = first))
+        val live = GenerationSnapshot(1, datasets, null)
+        // What the loader does to republish (a CRLite install, the STALE gate opening): every other generation kept.
+        val crlite = GenerationSnapshot(2, live.datasets + (Dataset.CRLITE to seed.copy(staleGateOpen = true)), null)
+        assertEquals(mapOf(Dataset.ONECRL to first), crlite.pathEvidence)
+        val second = PathEvidence { _, _ -> listOf("b") }
+        val installed =
+            GenerationSnapshot(3, crlite.datasets + (Dataset.ONECRL to onecrl.copy(pathEvidence = second)), null)
+        assertEquals(mapOf(Dataset.ONECRL to second), installed.pathEvidence)
+        assertNotEquals(crlite.datasets, installed.datasets)
+    }
+
+    @Test
+    fun `an L1 or L2 dataset carries evidence exactly when it has a generation, and no other dataset does`() {
+        val evidence = PathEvidence { _, _ -> emptyList() }
+        for (dataset in listOf(Dataset.CRLITE, Dataset.INTERMEDIATES)) {
+            assertFailsWith<IllegalArgumentException>("$dataset") {
+                GenerationSnapshot(1, mapOf(dataset to onecrl.copy(pathEvidence = evidence)), null)
+            }
+        }
+        // The other way: an L1/L2 generation without evidence would test nothing, so it is refused.
+        for (dataset in PATH_LAYER_RULES.keys) {
+            val thrown =
+                assertFailsWith<IllegalArgumentException>("$dataset") {
+                    GenerationSnapshot(1, mapOf(dataset to onecrl), null)
+                }
+            assertTrue("without the path evidence" in thrown.message!!, thrown.message)
+        }
+        val none = onecrl.copy(generationId = null, pathEvidence = evidence)
+        val thrown =
+            assertFailsWith<IllegalArgumentException> { GenerationSnapshot(1, mapOf(Dataset.ONECRL to none), null) }
+        assertTrue("without a generation" in thrown.message!!)
     }
 }

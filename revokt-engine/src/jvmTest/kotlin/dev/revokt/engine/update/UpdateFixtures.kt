@@ -122,7 +122,7 @@ internal object UpdateFixtures {
         val built = built(records, bodies, store.channel)
         for (p in built.filters) store.putBlob(bodies.getValue(p.record.filename))
         return PendingGeneration(
-            file(json, sourceTimestampMillis, freshness, signature, store.channel),
+            file(json, sourceTimestampMillis, freshness, signature, store.channel, store.dataset),
             built.filters,
             built.index,
             format,
@@ -136,9 +136,10 @@ internal object UpdateFixtures {
         freshness: Freshness = Freshness.RECORD_LAST_MODIFIED,
         signature: ByteArray = ByteArray(96) { 9 },
         channel: CrliteChannel = CrliteChannel.COMPAT,
+        dataset: Dataset = Dataset.CRLITE,
     ): GenerationFile =
         GenerationFile(
-            dataset = Dataset.CRLITE,
+            dataset = dataset,
             channel = channel,
             freshness = freshness,
             seedFormat = if (freshness == Freshness.SEED_SIGNED_TIME) 1 else null,

@@ -24,6 +24,31 @@ internal class GenerationSnapshot(
     /** One entry per configured dataset. */
     val datasets: Map<Dataset, DatasetGeneration> = buildMap { putAll(datasets) }
 
+    init {
+        // Two-way (onecrl.md §4 "Where it runs"): an L1/L2 dataset with a generation is tested, so it carries its
+        // evidence, and nothing else does. A generation published without it would test nothing and fail open.
+        for ((dataset, generation) in this.datasets) {
+            val layer = dataset in PATH_LAYER_RULES
+            val live = generation.generationId != null
+            require(generation.pathEvidence == null || layer) {
+                "$dataset is not an L1/L2 dataset, so it has no path evidence"
+            }
+            require(generation.pathEvidence == null || live) { "$dataset has path evidence without a generation" }
+            require(generation.pathEvidence != null || !layer || !live) {
+                "$dataset has a generation without the path evidence the L1/L2 layer tests it with"
+            }
+        }
+    }
+
+    /**
+     * The L1/L2 datasets the path layer tests (onecrl.md §4 "Where it runs"): each one with a generation, with its
+     * [PathEvidence], in `Rule.PRECEDENCE` order of their rules. A dataset with no generation tests nothing.
+     */
+    val pathEvidence: Map<Dataset, PathEvidence> =
+        this.datasets.let { held ->
+            buildMap { for (dataset in PATH_LAYER_RULES.keys) held[dataset]?.pathEvidence?.let { put(dataset, it) } }
+        }
+
     override fun equals(other: Any?): Boolean =
         other is GenerationSnapshot &&
             generationEpoch == other.generationEpoch &&
@@ -47,6 +72,9 @@ internal class GenerationSnapshot(
  * - [generationFile]: the name of the stored generation file the engine was given this generation from (spec §6.5: the
  *   loader keeps the served generation's name beside the snapshot), null when it has none. A hash name cannot be
  *   derived from [generationId], so the next install's `previous`, the delta base and a retried flip read it here.
+ * - [pathEvidence]: an L1/L2 dataset's matcher over this generation (onecrl.md §4): set exactly when the dataset is
+ *   L1/L2 and [generationId] is set, which [GenerationSnapshot] checks. It lives on the generation so that a
+ *   republication carrying the generation carries its evidence, and an install replacing it replaces both.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -57,4 +85,5 @@ internal data class DatasetGeneration(
     val pending: Boolean,
     val staleGateOpen: Boolean,
     val generationFile: String? = null,
+    val pathEvidence: PathEvidence? = null,
 )

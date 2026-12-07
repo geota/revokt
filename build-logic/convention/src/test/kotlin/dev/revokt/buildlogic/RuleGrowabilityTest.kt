@@ -45,30 +45,43 @@ class RuleGrowabilityTest {
 
     @Test
     fun `a new rule with ALLOW, introduced in the current minor and appended to its class group, is allowed`() {
-        val head = addAfter(committed, "NOT_COVERED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
+        val head = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
         assertEquals(emptyList(), problems(head, minor = "0.2"))
     }
 
     @Test
-    fun `a new rule that rejects, or carries an old introducedIn or a flippedIn, is rejected by name`() {
-        val rejecting = addAfter(committed, "NOT_COVERED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tREJECT")
-        assertOne(problems(rejecting, minor = "0.2"), "new rule NEW_ANSWER", "STRICT is REJECT")
-        val old = addAfter(committed, "NOT_COVERED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
+    fun `a new rule that rejects from 1_0, or carries an old introducedIn or a flippedIn, is rejected by name`() {
+        val rejecting = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t1.2\t-\t-\tALLOW\tREJECT")
+        assertOne(problems(rejecting, minor = "1.2"), "new rule NEW_ANSWER", "STRICT is REJECT", "from 1.0")
+        val old = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
         assertOne(problems(old, minor = "0.2"), "new rule NEW_ANSWER", "introducedIn is 0.1")
-        val flipped = addAfter(committed, "NOT_COVERED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
+        val flipped = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
         assertOne(problems(flipped, minor = "0.2"), "new rule NEW_ANSWER", "flippedIn.DEFAULT")
     }
 
     @Test
-    fun `M2's evidence rules may ship REJECT in both presets from 0_4, and only as evidence rejecting in both`() {
-        val onecrl = addAfter(committed, "REVOKED", "ONECRL\tEVIDENCE\tONECRL\ttrue\tfalse\tREVOKED\t0.4\t-\t-\tREJECT\tREJECT")
-        assertEquals(emptyList(), problems(onecrl, minor = "0.4"))
-        val early = onecrl.replace("\t0.4\t", "\t0.3\t")
-        assertEquals(2, problems(early, minor = "0.3").count { "new rule ONECRL" in it && "ALLOW" in it })
-        val notEvidence = addAfter(committed, "NOT_COVERED", "ONECRL\tNON_ANSWER\tONECRL\ttrue\tfalse\tREVOKED\t0.4\t-\t-\tREJECT\tREJECT")
-        assertTrue(problems(notEvidence, minor = "0.4").any { "new rule ONECRL: DEFAULT is REJECT" in it })
-        val mixed = addAfter(committed, "REVOKED", "DENYLIST\tEVIDENCE\tDENYLIST\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tALLOW\tREJECT")
-        assertOne(problems(mixed, minor = "0.4"), "new rule DENYLIST: STRICT is REJECT")
+    fun `before 1_0 a new rule may ship REJECT in any preset, as M2's rules do (B131)`() {
+        // The committed fixture against itself without the 0.4 rows: the diff this minor makes.
+        val m2Rules = setOf("DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA")
+        val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST")
+        val before =
+            committed.lines().filterNot { line ->
+                val cells = line.split("\t")
+                cells[0] in m2Rules || (cells.size == 4 && cells[1] in m2Datasets)
+            }.joinToString("\n")
+        assertTrue(before != committed)
+        assertEquals(emptyList(), problems(committed, minor = "0.4", base = before))
+        // Any 0.x minor: the rule is not tied to M2's names or to the evidence class.
+        val early = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tREJECT\tALLOW")
+        assertEquals(emptyList(), problems(early, minor = "0.2"))
+        // From 1.0 the same rows break the one-minor rule, once per preset that rejects.
+        val later = committed.replace("\t0.4\t", "\t1.1\t")
+        assertEquals(7, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
+        // A REJECT row still needs flippedIn null, and an outcome is ALLOW or REJECT.
+        val flipped = addAfter(committed, "CRLSET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
+        assertOne(problems(flipped, minor = "0.4"), "new rule NEW_EVIDENCE", "flippedIn.DEFAULT")
+        val unknown = addAfter(committed, "CRLSET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
+        assertOne(problems(unknown, minor = "0.4"), "new rule NEW_EVIDENCE: DEFAULT is DENY")
     }
 
     @Test
@@ -167,10 +180,10 @@ class RuleGrowabilityTest {
     fun `preset rows are frozen, and a new dataset's rows are allowed only outside the staleness map`() {
         assertOne(problems(committed.replace("DEFAULT\tCRLITE\t86400000", "DEFAULT\tCRLITE\t43200000")), "[presets] row DEFAULT", "signedSourceFailingAfterMillis")
         assertOne(problems(committed.replace("STRICT\tCRLITE\t259200000\t2592000000", "STRICT\tCRLITE\t259200000\t2592000001")), "row STRICT/CRLITE", "rejectStaleAfterMillis")
-        val outside = "$committed\nDEFAULT\tONECRL\t-\t-\nSTRICT\tONECRL\t-\t-\n"
+        val outside = "$committed\nDEFAULT\tCT_LOGS\t-\t-\nSTRICT\tCT_LOGS\t-\t-\n"
         assertEquals(emptyList(), problems(outside))
-        val stale = "$committed\nSTRICT\tONECRL\t259200000\t-\n"
-        assertOne(problems(stale), "[datasets] row STRICT/ONECRL was added", "set both staleness columns")
+        val stale = "$committed\nSTRICT\tCT_LOGS\t259200000\t-\n"
+        assertOne(problems(stale), "[datasets] row STRICT/CT_LOGS was added", "set both staleness columns")
     }
 
     @Test

@@ -9,6 +9,7 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Staleness
 import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.policy.PolicyForm
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,6 +89,28 @@ class DataRulesTest {
         assertEquals(setOf(Dataset.CRLITE), dataStates(snapshot(generation()), notRequired.form, NOW).keys)
         assertEquals(emptySet(), dataStates(snapshot(null), notRequired.form, NOW).keys)
         assertEquals(setOf(Dataset.CRLITE), dataStates(snapshot(null), RevoktPolicy.DEFAULT.form, NOW).keys)
+    }
+
+    @Test
+    fun `a fresh CRLite and a 30-day-old OneCRL generation fire nothing under either preset (onecrl md section 1)`() {
+        val oneCrl = generation(ageMillis = 30 * DAY + 1).copy(pathEvidence = { _, _ -> emptyList() })
+        val datasets = mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to oneCrl)
+        val snapshot = GenerationSnapshot(EPOCH, datasets, StubEngine.COVERAGE_END)
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val states = dataStates(snapshot, policy.form, NOW)
+            assertEquals(listOf(Dataset.CRLITE, Dataset.ONECRL), states.keys.toList())
+            assertEquals(emptySet(), states.values.flatMap { it.rules }.toSet())
+            assertFalse(states.getValue(Dataset.ONECRL).stale, "no staleness entry")
+        }
+        // A policy that requires ONECRL gets NO_DATA while it has no generation, under the data rules.
+        val requiring =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .requiredDatasets(setOf(Dataset.CRLITE, Dataset.ONECRL))
+                .build()
+        val noOneCrl = dataStates(snapshot(generation()), requiring.form, NOW)
+        assertEquals(setOf(Rule.NO_DATA), noOneCrl.getValue(Dataset.ONECRL).rules)
+        assertEquals(emptySet(), noOneCrl.getValue(Dataset.CRLITE).rules)
     }
 
     @Test
