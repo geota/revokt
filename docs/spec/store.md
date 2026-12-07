@@ -58,7 +58,7 @@ channel are lowercase enum names; persisted enum values are names, never ordinal
   `GenerationFileFuzzTest`). It is a JSON object in the engine's canonical encoding, read strictly, and only when its
   bytes are exactly the canonical encoding of what it decodes to (no other member, none twice, no whitespace, keys in
   order), so a change to the canonical encoder's output makes stored generation files unreadable and needs a
-  `store.version` bump: `generationVersion` (`1`), `dataset`, `channel`,
+  `store.version` bump: `generationVersion` (`1`), `dataset`, `channel` (absent for a dataset with no channel, B156),
   `freshness`, `seedFormat` (present exactly for a seed's generation: one whose `freshness` is `SEED_SIGNED_TIME`, and
   [M2] a seed's `ONECRL` generation, whose `freshness` is `LAST_VERIFIED_POLL`, [onecrl.md §2](onecrl.md#2-onecrl)), `signature` (lowercase hex of the
   raw r‖s pair that verified, any non-empty even length, §7.1), `signerLeafSha256` (lowercase hex), and `records`, the
@@ -92,7 +92,10 @@ channel are lowercase enum names; persisted enum values are names, never ordinal
   `updater.json` threw, which writes nothing; the §8 `STALE` gate; the loader evaluates the gate when it writes this file and carries the boolean in the published `DataState`, internal field, so handshakes read the snapshot only, never the store) and, [M2] for a `LAST_VERIFIED_POLL` dataset, a dataset-level `datasetVerifiedPollAtMillis` (written by every install and every `UNCHANGED` whose changeset verified, [intermediates.md](intermediates.md) "Freshness", as the local time, and by a seed's install as the seed's signed `<ts>`, [onecrl.md §2](onecrl.md#2-onecrl)), and a dataset-level `datasetLastSuccessAtMillis` (written in that same write by every `INSTALLED` or `UNCHANGED` sync, a seed re-check's included, and by `SKIPPED` with `ROLLBACK_REFUSED`, which the schedule also counts as a sync that did not fail, and by no other; §5.1's due-time gate; `SyncGateTest`) (while a generation is live, a changeset installs only if its timestamp passes the dataset watermark, whichever source delivered it, so a relabelled `sourceId` on a private mirror cannot start a fresh watermark and roll back); the per-source map is keyed by a **stable source id** (not the URL, so overriding a
   base URL keeps the cursor): `lastVerifiedLastModified` (the cursor; `_since` is the served generation's own `<ts>`, §7.1),
   `lastVerifiedAtMillis`, `lastAttemptAtMillis`, `backoffUntilMillis` (clamped to now + `MAX_BACKOFF` on write and again on read, so a clock that was far ahead at write time cannot leave a years-long backoff),
-  `consecutiveFailures`; written atomically. A sync whose read of `updater.json` throws
+  `consecutiveFailures`; written atomically. [M2] The source has one backoff and one `consecutiveFailures` (§7.1
+  "Datasets in one sync"): a sync writes the same `backoffUntilMillis` and `consecutiveFailures` into the source's
+  entry of every dataset's `updater.json`, and the next sync reads the latest backoff and the highest count any of them
+  holds, so a file a crash left behind never shortens a backoff (B156). A sync whose read of `updater.json` throws
   writes nothing to it: no attempt is recorded, `consecutiveFailures` does not rise and no backoff is written;
   `storeFailures` is the only persisted signal (the sync still returns `STORE_FAILED`). **The cursor, `lastVerified*`
   and the watermark advance only after the pointer flip of a successful install**, or in a repair at that install's

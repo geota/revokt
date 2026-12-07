@@ -51,7 +51,12 @@ internal class FeedHostRevokedSyncTest : CrliteDeltaFixture() {
         server: Server,
         engine: RevocationEngine,
         now: Long,
-    ): SyncRun = CrliteSync(client(server.fetcher, source), store, engine, snapshot, verifier, logger).syncOnce(now)
+    ): SyncRun =
+        RemoteSettingsSync(
+            listOf(CrliteDatasetSync(client(server.fetcher, source), store, engine, snapshot, logger)),
+            verifier,
+            logger,
+        ).syncOnce(now)
 
     @Test
     fun `data-path (g) the feed host's own chain revoked in the stored generation, the next changeset installs`() {

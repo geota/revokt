@@ -1,0 +1,331 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// detekt 1.23 resolves types with a Kotlin 2.0 compiler that cannot read the 2.4 stdlib's metadata, so it reports the code
+// after an inline lambda's non-local return or `Nothing` call as unreachable; kotlinc's own unreachable-code check holds.
+@file:Suppress("UnreachableCode")
+
+package dev.revokt.engine.update
+
+import dev.revokt.Dataset
+import dev.revokt.LogLevel
+import dev.revokt.RevoktLimits
+import dev.revokt.RevoktLogger
+import dev.revokt.RevoktWarning
+import dev.revokt.SignatureVerifier
+import dev.revokt.SyncFailure
+import dev.revokt.SyncOutcome
+import dev.revokt.SyncResult
+import dev.revokt.WarningCode
+import dev.revokt.engine.fetch.ChangesListing
+import dev.revokt.engine.fetch.ChangesetVerifier
+import dev.revokt.engine.fetch.ClientResult
+import dev.revokt.engine.store.SourceRecord
+import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.restoreInterrupt
+import dev.revokt.safeLog
+
+/**
+ * The updater of one Remote Settings source (spec §7.1 "Datasets in one sync"): [syncOnce] reads `monitor/changes` once
+ * and then syncs each dataset's collection on its own ([DatasetSync.sync]), in the order `CRLITE`, `ONECRL`,
+ * `INTERMEDIATES` ([SYNC_ORDER]), each with its own `updater.json`, watermark, cursor and `lastVerified*`, so one
+ * dataset's failure never stops or rolls back another's install. The schedule is the loader's (#147), which runs
+ * [syncOnce] on its dispatcher, never two at once.
+ *
+ * The source has one backoff and one `consecutiveFailures`, as Firefox has one poll and one server backoff for every
+ * collection: they are written into every dataset's `updater.json` ([UpdaterTransitions.sourceAfter]) and read as the
+ * longest backoff and the highest count any of them holds (B156). A sync under that backoff is `SKIPPED` with
+ * `BACKOFF` whole, with nothing fetched, and a sync with any `FAILED` dataset is a feed failure.
+ */
+@OptIn(dev.revokt.RevoktInternalApi::class)
+internal class RemoteSettingsSync(
+    datasets: List<DatasetSync>,
+    private val verifier: SignatureVerifier,
+    private val logger: RevoktLogger,
+) {
+    private val datasets: List<DatasetSync> = datasets.sortedBy { SYNC_ORDER.indexOf(it.dataset) }
+
+    init {
+        require(this.datasets.isNotEmpty()) { "a source syncs at least one dataset" }
+        require(this.datasets.all { it.dataset in SYNC_ORDER }) { "a Remote Settings source syncs only $SYNC_ORDER" }
+        require(
+            this.datasets
+                .map { it.dataset }
+                .toSet()
+                .size == this.datasets.size,
+        ) { "a dataset is synced once" }
+        val source =
+            this.datasets
+                .first()
+                .client.source
+        require(this.datasets.all { it.client.source == source }) { "every dataset is of one source" }
+    }
+
+    private val client = this.datasets.first().client
+    private val sourceId = client.source.sourceId
+
+    /**
+     * One sync at [nowMillis], the loader's one clock read for it (spec §5.1, §7.1):
+     * 1. Each dataset's `updater.json` is read. One whose read throws is `FAILED` with `STORE_FAILED` (`INTERNAL_ERROR`
+     *    for a fatal throwable), writes nothing (#209) and leaves the source's count to the others.
+     * 2. Under the source's backoff (the latest `backoffUntilMillis` after now) → `SKIPPED` (`BACKOFF`) whole, with no
+     *    request made: each dataset's attempt fields written.
+     * 3. `monitor/changes`, read once; each dataset takes its collection's `_expected` from it (one that lists it other
+     *    than once fails that dataset with `CHANGESET_MALFORMED`), and a failed poll (its fetch, or a body that is not a
+     *    changeset envelope) fails every dataset with its code, so the sync's `dataset` is the first, `CRLITE`.
+     * 4. Each dataset's sync, in order, sharing one x5u result per URL and one attachment base ([SourceSync]).
+     * 5. The source's one backoff and count from the sync's outcome, written into each dataset's `updater.json` with
+     *    that dataset's own fields (an install's record again only when they changed).
+     *
+     * `SyncResult.installed` lists every dataset installed; `outcome`, `failure`, `httpStatus` and `cause` are the first
+     * `FAILED` dataset's in order, else the first `SKIPPED` dataset's, else `INSTALLED` when any dataset installed and
+     * `UNCHANGED` otherwise, with the last response's status; `dataset` names the dataset they come from, null for
+     * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
+     */
+    fun syncOnce(nowMillis: Long): SyncRun = SyncPass(nowMillis).run()
+
+    /** One dataset's end in a sync: its [run], or [threw] when its `updater.json` read threw and nothing ran. */
+    private class Ended(
+        val dataset: DatasetSync,
+        val result: SyncResult,
+        val run: DatasetRun?,
+        val threw: Boolean,
+    )
+
+    private inner class SyncPass(
+        private val now: Long,
+    ) {
+        private var storeFailures = 0
+        private val warnings = ArrayList<RevoktWarning>()
+
+        /**
+         * The sync. A throw that escapes a step here (the poll, a listing's read, a logger's fatal error) ends every
+         * dataset that has not ended yet as `FAILED` with `INTERNAL_ERROR`, as a lone dataset's sync did (§6.5: every
+         * loader task catches `Throwable`): each readable one's `updater.json` written with the source's count
+         * advanced and its failure backoff, and nothing escapes [syncOnce].
+         */
+        @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
+        fun run(): SyncRun {
+            val ends = LinkedHashMap<DatasetSync, Ended>()
+            val loaded = LinkedHashMap<DatasetSync, LoadedUpdater?>()
+            var listing: ClientResult<ChangesListing>? = null
+            try {
+                for (d in datasets) loaded[d] = read(d, ends)
+                val records = loaded.values.filterNotNull().map { it.record }
+                val backoffUntil =
+                    records.mapNotNull { UpdaterTransitions.nextAttemptAtMillis(it, sourceId, now) }.maxOrNull()
+                if (backoffUntil != null && backoffUntil > now) return backedOff(loaded)
+                listing = if (loaded.values.any { it != null }) client.pollListing() else null
+                listing?.let(::nearCap)
+                val shared = SourceSync(ChangesetVerifier(client, verifier, now))
+                for (d in datasets) {
+                    val updater = loaded[d] ?: continue
+                    val expected =
+                        when (val polled = checkNotNull(listing)) {
+                            is ClientResult.Ok -> d.client.expected(polled)
+
+                            // monitor/changes is never conditional, so this is a failure.
+                            else -> polled as ClientResult.Failed
+                        }
+                    val run = d.sync(now, updater, expected, shared)
+                    ends[d] = Ended(d, run.result, run, threw = false)
+                }
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                for (d in datasets) if (d !in ends) ends[d] = crashed(d, loaded[d], t)
+                logger.safeLog(LogLevel.WARN, "$sourceId: INTERNAL_ERROR: the sync threw", t)
+            }
+            val ordered = datasets.map { ends.getValue(it) }
+            val records = loaded.values.filterNotNull().map { it.record }
+            val backoffs = listOfNotNull(listing?.backoffMillis) + ordered.mapNotNull { it.run?.serverBackoffMillis }
+            val written = writeAll(ordered, records, backoffs.maxOrNull())
+            return SyncRun(result(ordered), storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 }, written)
+        }
+
+        /** [d]'s `updater.json`, or null when its read threw, [d]'s end then in [ends] (#209). */
+        @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
+        private fun read(
+            d: DatasetSync,
+            ends: MutableMap<DatasetSync, Ended>,
+        ): LoadedUpdater? =
+            try {
+                LoadedUpdater.of(d.store.updater(now))
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                ends[d] = unread(d, t)
+                null
+            }
+
+        /**
+         * [d]'s end when [t] escaped the loop before [d]'s sync ended: `FAILED` with `INTERNAL_ERROR`, its record the
+         * failure's when its `updater.json` read ([loaded]), else nothing written.
+         */
+        private fun crashed(
+            d: DatasetSync,
+            loaded: LoadedUpdater?,
+            t: Throwable,
+        ): Ended {
+            val result = stopped(SyncFailure.INTERNAL_ERROR, d.dataset, null, t)
+            loaded ?: return Ended(d, result, null, threw = true)
+            val record = UpdaterTransitions.after(loaded.record, sourceId, SyncFailure.INTERNAL_ERROR, now)
+            return Ended(d, result, DatasetRun(result, loaded.storeFailures, record, false, null), threw = false)
+        }
+
+        /** [d]'s end when its `updater.json` read threw [t]: nothing ran and nothing is written (#209). */
+        private fun unread(
+            d: DatasetSync,
+            t: Throwable,
+        ): Ended {
+            val fatal = isFatal(t)
+            if (!fatal) storeFailures++
+            val failure = if (fatal) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
+            logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: $failure: reading updater.json threw", t)
+            return Ended(d, stopped(failure, d.dataset, null, t), null, threw = true)
+        }
+
+        /**
+         * The whole sync under the source's backoff: `SKIPPED` with `BACKOFF`, no request made, and each readable
+         * dataset's attempt fields written (spec §5.1: "setting `lastSync` and both `lastAttemptAtMillis` fields").
+         */
+        private fun backedOff(loaded: Map<DatasetSync, LoadedUpdater?>): SyncRun {
+            val records = loaded.values.filterNotNull().map { it.record }
+            val source = UpdaterTransitions.sourceAfter(records, sourceId, SyncFailure.BACKOFF, now, null)
+            var first: UpdaterRecord? = null
+            for ((d, updater) in loaded) {
+                storeFailures += updater?.storeFailures ?: continue
+                val next = UpdaterTransitions.after(updater.record, sourceId, SyncFailure.BACKOFF, now)
+                val kept = write(d, patched(next, source))
+                if (d == datasets.first()) first = kept
+            }
+            return SyncRun(stopped(SyncFailure.BACKOFF, null, null, null), storeFailures, first)
+        }
+
+        /**
+         * Writes each dataset's record with the source's one backoff and count after [ordered]'s outcome; returns the
+         * first dataset's record as written (null when it wrote none), for the schedule and the seed `STALE` gate.
+         */
+        private fun writeAll(
+            ordered: List<Ended>,
+            records: List<UpdaterRecord>,
+            serverBackoff: Long?,
+        ): UpdaterRecord? {
+            // A dataset whose updater.json read threw leaves the count to the others, as a lone one writes nothing.
+            val counted = ordered.filter { !it.threw }.map { it.result }
+            val failure =
+                (
+                    counted.firstOrNull { it.outcome == SyncOutcome.FAILED }
+                        ?: counted.firstOrNull { it.outcome == SyncOutcome.SKIPPED }
+                )?.failure
+            val source = UpdaterTransitions.sourceAfter(records, sourceId, failure, now, serverBackoff)
+            var first: UpdaterRecord? = null
+            for (e in ordered) {
+                val run = e.run ?: continue
+                val record = run.record
+                val next = patched(record, source)
+                // An install wrote its record at the flip: written again only when the source's fields changed.
+                val kept = if (run.written && next == record) record else write(e.dataset, next)
+                if (e.dataset == datasets.first()) first = kept ?: record.takeIf { run.written }
+            }
+            return first
+        }
+
+        /** [record] with the source's one backoff and count from [source]. */
+        private fun patched(
+            record: UpdaterRecord,
+            source: SourceRecord,
+        ): UpdaterRecord {
+            val own = record.sources[sourceId] ?: SourceRecord()
+            val entry =
+                own.copy(
+                    consecutiveFailures = source.consecutiveFailures,
+                    backoffUntilMillis = source.backoffUntilMillis,
+                )
+            return record.copy(sources = record.sources + (sourceId to entry))
+        }
+
+        /** Writes [record] as [d]'s `updater.json`: the record written, or null when the write threw (a store failure). */
+        @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
+        private fun write(
+            d: DatasetSync,
+            record: UpdaterRecord,
+        ): UpdaterRecord? =
+            try {
+                d.store.writeUpdater(record, now)
+                record
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                storeFailures++
+                logger.safeLog(LogLevel.WARN, "writing ${d.store.root}/updater.json failed", t)
+                null
+            }
+
+        /** A `CAP_NEAR_LIMIT` warning when `monitor/changes` read a body above half of `MAX_JSON_BYTES` (§4). */
+        private fun nearCap(listing: ClientResult<ChangesListing>) {
+            val size = (listing as? ClientResult.Ok)?.bodyBytes ?: return
+            val cap = RevoktLimits.MAX_JSON_BYTES
+            if (size <= cap / 2) return
+            warnings +=
+                RevoktWarning
+                    .Builder()
+                    .code(WarningCode.CAP_NEAR_LIMIT)
+                    .message("$sourceId: monitor/changes is $size bytes, above half of $cap")
+                    .build()
+        }
+
+        /** The sync's result from each dataset's, in order (spec §7.1 "Datasets in one sync"). */
+        private fun result(ordered: List<Ended>): SyncResult {
+            val results = ordered.map { it.result }
+            val first =
+                results.firstOrNull { it.outcome == SyncOutcome.FAILED }
+                    ?: results.firstOrNull { it.outcome == SyncOutcome.SKIPPED }
+            val installed = LinkedHashMap<Dataset, String>()
+            results.forEach { installed.putAll(it.installed) }
+            val outcome =
+                first?.outcome ?: if (installed.isEmpty()) SyncOutcome.UNCHANGED else SyncOutcome.INSTALLED
+            return SyncResult
+                .Builder()
+                .outcome(outcome)
+                .atMillis(now)
+                .installed(installed)
+                .sourceId(sourceId)
+                .dataset(first?.dataset)
+                .failure(first?.failure)
+                // The first FAILED or SKIPPED dataset's status, else the last response's (§7.1).
+                .httpStatus(
+                    if (first !=
+                        null
+                    ) {
+                        first.httpStatus
+                    } else {
+                        results.lastOrNull { it.httpStatus != null }?.httpStatus
+                    },
+                ).cause(first?.cause)
+                .warnings(warnings + results.flatMap { it.warnings })
+                .build()
+        }
+
+        /** A sync or dataset that stopped with [failure] before it fetched anything. */
+        private fun stopped(
+            failure: SyncFailure,
+            dataset: Dataset?,
+            httpStatus: Int?,
+            cause: Throwable?,
+        ): SyncResult =
+            SyncResult
+                .Builder()
+                .outcome(failure.outcome)
+                .atMillis(now)
+                .sourceId(sourceId)
+                .dataset(dataset)
+                .failure(failure)
+                .httpStatus(httpStatus)
+                .cause(cause)
+                .build()
+    }
+
+    companion object {
+        /** The datasets of a Remote Settings source, in the order one sync syncs them (spec §7.1). */
+        val SYNC_ORDER: List<Dataset> = listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)
+    }
+}

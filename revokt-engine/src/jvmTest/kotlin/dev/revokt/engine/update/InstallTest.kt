@@ -16,6 +16,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.json.CanonicalJson
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationNames
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreLayout
@@ -206,8 +207,22 @@ internal class InstallTest : InstallFixture() {
     @Test
     fun `the generic install refuses an L1 or L2 generation, which needs its path evidence, before writing anything`() {
         for (dataset in listOf(Dataset.DENYLIST, Dataset.ONECRL, Dataset.CRLSET)) {
-            val layer = StoreLayout(storage, dataset, CrliteChannel.COMPAT)
-            val p = UpdateFixtures.pending(layer)
+            // A dataset other than CRLite has no channel (store.md); its file is given CRLite's placed filters here.
+            val layer = StoreLayout(storage, dataset, null)
+            val crlite = UpdateFixtures.pending(store)
+            val f0 = crlite.file
+            val file =
+                GenerationFile(
+                    dataset,
+                    null,
+                    f0.freshness,
+                    null,
+                    f0.signature,
+                    f0.signerLeafSha256,
+                    f0.records,
+                    f0.lastModified,
+                )
+            val p = PendingGeneration(file, crlite.placed, crlite.index, crlite.format)
             storage.writes.clear()
             val f = failed(install(p, engine, layer, snapshot, publication, UpdaterRecord(watermarkMillis = 1), logger))
             assertEquals(SyncFailure.INTERNAL_ERROR, f.failure, "$dataset")
@@ -266,6 +281,15 @@ internal class InstallTest : InstallFixture() {
         engine: TestEngine,
         layout: StoreLayout,
     ): InstallResult = install(p, engine, layout, snapshot, publication, null, logger)
+
+    @Test
+    fun `an installed LAST_VERIFIED_POLL generation keeps its signed ts and ages from the install`() {
+        val p = pending(freshness = Freshness.LAST_VERIFIED_POLL)
+        installed(install(p))
+        val published = snapshot.snapshot.datasets.getValue(Dataset.CRLITE)
+        assertEquals(publication.nowMillis to TS, published.sourceTimestampMillis to published.signedTimestamp)
+        assertEquals(TS, published.signedTimestampMillis)
+    }
 
     @Test
     fun `a store write that throws is STORE_FAILED, deletes nothing, and offers nothing to the engine`() {

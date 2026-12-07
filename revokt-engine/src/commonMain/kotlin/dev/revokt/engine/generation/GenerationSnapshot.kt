@@ -37,6 +37,12 @@ internal class GenerationSnapshot(
             require(generation.pathEvidence != null || !layer || !live) {
                 "$dataset has a generation without the path evidence the L1/L2 layer tests it with"
             }
+            // Two-way too (§7.1): a LAST_VERIFIED_POLL generation's floor, UNCHANGED and _since read its signed <ts>, so
+            // one published without it would read as no generation loaded and drop the rollback floor.
+            val polled = generation.freshness == Freshness.LAST_VERIFIED_POLL && live
+            require(polled == (generation.signedTimestampMillis != null)) {
+                "$dataset: a signed <ts> is set exactly on a LAST_VERIFIED_POLL generation"
+            }
         }
     }
 
@@ -72,6 +78,9 @@ internal class GenerationSnapshot(
  * - [generationFile]: the name of the stored generation file the engine was given this generation from (spec §6.5: the
  *   loader keeps the served generation's name beside the snapshot), null when it has none. A hash name cannot be
  *   derived from [generationId], so the next install's `previous`, the delta base and a retried flip read it here.
+ * - [signedTimestampMillis]: a `LAST_VERIFIED_POLL` dataset's signed `<ts>`, its [sourceTimestampMillis] being the time
+ *   of its last verified poll (intermediates.md "Freshness"); null for every other dataset, whose
+ *   [sourceTimestampMillis] is its `<ts>`. [signedTimestamp] is what the rollback floor, `UNCHANGED` and `_since` read.
  * - [pathEvidence]: an L1/L2 dataset's matcher over this generation (onecrl.md §4): set exactly when the dataset is
  *   L1/L2 and [generationId] is set, which [GenerationSnapshot] checks. It lives on the generation so that a
  *   republication carrying the generation carries its evidence, and an install replacing it replaces both.
@@ -85,5 +94,10 @@ internal data class DatasetGeneration(
     val pending: Boolean,
     val staleGateOpen: Boolean,
     val generationFile: String? = null,
+    val signedTimestampMillis: Long? = null,
     val pathEvidence: PathEvidence? = null,
-)
+) {
+    /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
+    val signedTimestamp: Long?
+        get() = if (freshness == Freshness.LAST_VERIFIED_POLL) signedTimestampMillis else sourceTimestampMillis
+}

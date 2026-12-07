@@ -10,7 +10,9 @@ import dev.revokt.engine.json.JsonValue
 /**
  * A dataset and channel's `updater.json` (spec §6.5): the rollback watermark, [seedInstalledAtMillis],
  * [datasetLastAttemptAtMillis] and [datasetLastSuccessAtMillis] (§5.1's due-time gate) once per dataset and channel,
- * outside the per-source map [sources], which is keyed by each source's stable id.
+ * outside the per-source map [sources], which is keyed by each source's stable id. [datasetVerifiedPollAtMillis] is a
+ * `LAST_VERIFIED_POLL` dataset's freshness: the local time of its last install or `UNCHANGED` whose changeset verified
+ * (store.md, intermediates.md "Freshness").
  */
 internal data class UpdaterRecord(
     val watermarkMillis: Long? = null,
@@ -18,6 +20,7 @@ internal data class UpdaterRecord(
     val datasetLastAttemptAtMillis: Long? = null,
     val sources: Map<String, SourceRecord> = emptyMap(),
     val datasetLastSuccessAtMillis: Long? = null,
+    val datasetVerifiedPollAtMillis: Long? = null,
 )
 
 /**
@@ -61,6 +64,7 @@ internal object UpdaterJson {
             "seedInstalledAtMillis" to StoreFields.long(record.seedInstalledAtMillis),
             "datasetLastAttemptAtMillis" to StoreFields.long(record.datasetLastAttemptAtMillis),
             "datasetLastSuccessAtMillis" to StoreFields.long(record.datasetLastSuccessAtMillis),
+            "datasetVerifiedPollAtMillis" to StoreFields.long(record.datasetVerifiedPollAtMillis),
             "sources" to
                 StoreFields.objectOf(record.sources.map { (id, s) -> id to source(clamped(s, nowMillis)) }),
         )
@@ -90,14 +94,15 @@ internal object UpdaterJson {
                     datasetLastAttemptAtMillis = f.optLong("datasetLastAttemptAtMillis"),
                     datasetLastSuccessAtMillis = advisoryLong(f, "datasetLastSuccessAtMillis"),
                     sources = sources,
+                    datasetVerifiedPollAtMillis = advisoryLong(f, "datasetVerifiedPollAtMillis"),
                 )
             UpdaterRead(record, dropped, sourcesMalformed = f.presentNotObject("sources"))
         }
 
     /**
-     * The advisory dataset-level member [key] (§5.1's due-time gate reads `datasetLastSuccessAtMillis`), or null when it
-     * is absent or malformed: a bad scheduling hint leaves a trigger due and never makes the file malformed, which
-     * would cost the rollback watermark (§10).
+     * The advisory dataset-level member [key] (§5.1's due-time gate reads `datasetLastSuccessAtMillis`; a
+     * `LAST_VERIFIED_POLL` dataset's age reads `datasetVerifiedPollAtMillis`), or null when it is absent or malformed: a
+     * bad value is read as absent and never makes the file malformed, which would cost the rollback watermark (§10).
      */
     private fun advisoryLong(
         f: StoreFields,

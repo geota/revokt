@@ -48,9 +48,10 @@ import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
-import dev.revokt.engine.update.CrliteSync
+import dev.revokt.engine.update.CrliteDatasetSync
 import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.PollSchedule
+import dev.revokt.engine.update.RemoteSettingsSync
 import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.StoredServe
 import dev.revokt.engine.update.SyncRun
@@ -144,9 +145,16 @@ public class CrliteRuntime internal constructor(
     private fun seedLoader(ref: SnapshotRef): SeedLoader? =
         if (seed != null && store != null) SeedLoader(seed, store, engine, ref, verifier, seedPolicy, logger) else null
 
-    /** The CRLite updater over [client] (spec §11's 0.2 row), or null when no fetching source serves CRLite. */
-    private val updater: CrliteSync? =
-        if (client != null && store != null) CrliteSync(client, store, engine, snapshot, verifier, logger) else null
+    /**
+     * The updater of the Remote Settings source over [client] (spec §11's 0.2 row, §7.1 "Datasets in one sync"), its
+     * datasets in sync order, `CRLITE` first; null when no fetching source serves CRLite.
+     */
+    private val updater: RemoteSettingsSync? =
+        if (client != null && store != null) {
+            RemoteSettingsSync(listOf(CrliteDatasetSync(client, store, engine, snapshot, logger)), verifier, logger)
+        } else {
+            null
+        }
 
     /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
     private val gate = SyncGate(store, random, logger)
@@ -534,7 +542,7 @@ public class CrliteRuntime internal constructor(
      *    runs only once it resolves, and otherwise fetches nothing, writes nothing, ends `FAILED` with `STORE_FAILED`
      *    and is retried after the failure backoff of its consecutive re-reads ([PollSchedule.unresolvedRetryAtMillis]:
      *    15 min, doubled up to 6 h).
-     * 3. [CrliteSync.syncOnce]; its result is logged: `INSTALLED` at `INFO`, each warning at `WARN`; `FAILED` is logged
+     * 3. [RemoteSettingsSync.syncOnce]; its result is logged: `INSTALLED` at `INFO`, each warning at `WARN`; `FAILED` is logged
      *    by the sync.
      * 4. The seed's `STALE` gate (§8): once `updater.json` records an attempt since the seed's install, the seed
      *    generation is published again with the gate open and `generationEpoch++`.
@@ -626,7 +634,7 @@ public class CrliteRuntime internal constructor(
         public val fatal: Throwable?,
     )
 
-    /** A result for a sync that ended before [CrliteSync.syncOnce] ran, or after it threw ([syncStep]). */
+    /** A result for a sync that ended before [RemoteSettingsSync.syncOnce] ran, or after it threw ([syncStep]). */
     private fun ended(
         outcome: SyncOutcome,
         failure: SyncFailure?,
