@@ -122,8 +122,11 @@ and takes no part in path building, so the worst a forged denylist does is rejec
 
 **Loading** (`DenylistLoadTest`, fixtures (dl1), (dl2)). `start()` reads `/revokt/denylist.json` through `SeedSource::class.java.classLoader`,
 then the thread context loader, synchronously before the lifecycle flip, so no handshake past flow step 1 runs without
-it; there is no configuration member. Absent from the classpath, `DENYLIST` has no generation and nothing is reported
-beyond `dataStates`. A file over `MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
+it; there is no configuration member. For the configuration diagnostics in spec §4, a bundled denylist is a local
+data source when the resource is present, including when unreadable; before the read, a failed resource lookup is
+not treated as absence. After the read, its presence is the completed read's outcome for the life of the instance.
+Absent from the classpath, `DENYLIST` has no generation and nothing is reported beyond `dataStates`. A file over
+`MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
 that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending, a member missing or
 another member; member order and whitespace are not read, B162), or one whose read
 throws short of a fatal error, is ignored with the sticky warning `SEED_UNREADABLE` with `dataset = DENYLIST`, and

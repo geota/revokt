@@ -218,7 +218,8 @@ public class CrliteRuntime internal constructor(
     private var seedHeaderFailed = false
 
     /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
-    private val denylist = DenylistStep(snapshot, logger) { emptySnapshot(crlite, pending = false, epoch = it) }
+    private val denylist =
+        DenylistStep(snapshot, logger) { emptySnapshot(crlite, pending = false, epoch = it, others = others) }
 
     /** Guards the writes of [sticky]. */
     private val stickyLock = Any()
