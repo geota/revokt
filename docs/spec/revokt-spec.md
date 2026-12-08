@@ -616,7 +616,7 @@ remaining a subsequence.
 | `MAX_PRESENTED` / `MAX_PRESENTED_BYTES` | 64 / 1 MiB | presented certificates and their summed DER; beyond either the chain is `Budget(EXPLORATION_BUDGET)` without a walk (honest chains are under 20 KB; bounds per-handshake memory independently of `MAX_CERT_BYTES`) |
 | `MAX_EXPLORED` | 256 | the walk's one work budget, as webpki's `Budget` and mozilla::pkix's `buildForwardCallBudget`: candidates explored per walk, at every depth, an anchor, a memo hit and a candidate the issuer rules refuse included, a loop not (it is skipped uncharged); the 257th is not explored and ends the walk `Budget(EXPLORATION_BUDGET)`. Each exploration makes at most one verifier call, so it bounds the verifications too |
 | `FALLBACK_MAX_PRESENTED` | 8 | the PKIX fallback is skipped for longer presented chains; a `NotFound` on such a chain is `PATH_BUDGET_EXCEEDED`, never `NO_ISSUER`, whether the platform accepted it in step 1 or step 1 did not run (the walker-only harness, `Evaluator.evaluate`), and with the fallback enabled or disabled (decision step 6) |
-| `PATH_CACHE_ENTRIES` / `PATH_CACHE_TTL` | 256 / 10 min | per trust manager; TTLs are absolute from insertion on the monotonic `TimeSource`, not sliding; an entry holds `decide`'s result, no full certificate encoding or parse, and bounded step-4 L1/L2 match keys (trust-managers.md "Caches", B163) |
+| `PATH_CACHE_ENTRIES` / `PATH_CACHE_TTL` | 256 / 10 min | per trust manager; TTLs are absolute from insertion on the monotonic `TimeSource`, not sliding; an entry holds `decide`'s result, no full certificate encoding or parse, and bounded step-4 and fallback L1/L2 match keys (trust-managers.md "Caches", B163) |
 | `CROSS_CALL_MEMO_ENTRIES` | 1,024 | per `Revokt`; `VERIFIED` only; synchronized, shared by concurrent handshake threads across trust managers |
 | `ACCEPTANCE_MEMO_ENTRIES` / `ACCEPTANCE_MEMO_TTL` | 1,024 / 24 h | per trust manager; the 3-arg null-host retry memo (flow step 1), keyed (chain hash, host'), written only after a Socket/SSLEngine overload's flow step 1 returned; absolute TTL; an expired entry costs a failed lazy cleaner on a long-lived connection and buys no safety, hence long |
 | `ENGINE_CLOSE_DRAIN` | 5 s | `RevocationEngine.close()` waits this long for in-flight queries (§3.2) |
@@ -1131,8 +1131,8 @@ follows the JDK's TBS read, semantically lenient, at least as lenient as the pla
 leaf is parsed once at decision step 3; `PARSE_FAILED` applies to the leaf only; unparseable
 candidates are dropped, and so is a candidate whose read or parse throws anything short of a fatal error (as webpki
 and NSS skip one, §9.2 strict DER), so during path construction the boundary's `ENGINE_ERROR` comes from the leaf,
-not from one dropped issuer. In M2, step 8 reads path match keys from the actual found path, step 4's detached
-keys on a path-cache hit included (trust-managers.md "Caches", B163); an unavailable certificate on a found path or
+not from one dropped issuer. In M2, step 8 reads path match keys from the actual found path, step 4's and the
+validated fallback's detached keys on a path-cache hit included (trust-managers.md "Caches", B163); an unavailable certificate on a found path or
 an evidence matcher that throws is an incomplete check, not a clean path. Report the boundary's `ENGINE_ERROR`
 without dropping the independently established hits, continuing the checks of readable certificates and other
 matchers; a certificate missing from the path's match keys never makes the next readable certificate its issuer.

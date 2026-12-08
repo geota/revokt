@@ -508,6 +508,7 @@ class DecideFallbackTest {
                 .keys(h.intermediate)
         }
         assertEquals(RevoktLimits.MAX_EXPLORED, d.detail.walkStats.candidatesExplored)
+        assertEquals(d.detail.reportedPathSha256s, d.detachedMatchKeys?.map { it?.bytesHash })
         assertEquals(emptyList(), d.findings)
         assertEquals(1, fallback.calls)
         listOf(null to FallbackReason.DISABLED, FakeFallback.fails() to FallbackReason.FAILED).forEach { (fb, reason) ->

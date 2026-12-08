@@ -138,8 +138,8 @@ private inline fun guardMatch(failed: (Throwable) -> Unit, match: () -> Unit) {
 
 /**
  * The paths [decision] found, for [pathLayer]: today at most one, its reported path (the walk's, a `PLATFORM` chain,
- * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"). A step-4 path has detached
- * match keys from the actual platform path, which the path cache keeps without retaining its DER or parse. Else the
+ * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"). Step 4 and fallback paths
+ * have detached match keys from their actual bytes, which the path cache keeps without retaining DER or parses. Else the
  * decision keeps the path's DER hashes, and each certificate is read back from [index]'s anchors or the presented
  * [chain] (on a cache hit the call's live chain) or the index's preload; an issuer read that throws is skipped as decide skips it.
  *
@@ -152,7 +152,7 @@ internal fun foundPaths(
 ): List<FoundPath> {
     val hashes = decision.detail.reportedPathSha256s
     val terminal = decision.detail.terminalKind ?: return emptyList()
-    decision.platformMatchKeys?.let { return listOf(FoundPath(it, terminal)) }
+    decision.detachedMatchKeys?.let { return listOf(FoundPath(it, terminal)) }
     val presented = PresentedByHash(chain, index)
     val certs = hashes.map { hash -> index.anchor(hash) ?: presented[hash] ?: index.preload(hash) }
     return listOf(FoundPath(certs, terminal))

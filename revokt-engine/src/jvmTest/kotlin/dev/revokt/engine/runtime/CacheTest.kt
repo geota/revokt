@@ -296,6 +296,56 @@ class CacheTest {
     }
 
     @Test
+    fun `a fallback-completed path supplies the same detached evidence keys across a generation change`() {
+        var calls = 0
+        val fallback =
+            object : PathBuilderFallback {
+                override fun build(
+                    chainDer: List<ByteArray>,
+                    anchors: AnchorSnapshot,
+                    nowMillis: Long,
+                ): List<ByteArray> {
+                    calls++
+                    return h.path.map { it.der }
+                }
+            }
+        val r = Manager(fallback = fallback)
+        val expected = h.path.map { WalkerCerts.cert(it.der) }
+        val seen = ArrayList<ByteString>()
+        val evidence =
+            PathEvidence { path, i ->
+                val keys = requireNotNull(path[i])
+                val cert = expected[i]
+                assertEquals(cert.bytesHash, keys.bytesHash)
+                assertEquals(cert.spkiHash, keys.spkiHash)
+                assertContentEquals(cert.subjectRaw, keys.subjectRaw)
+                assertContentEquals(cert.issuerRaw, keys.issuerRaw)
+                assertContentEquals(cert.serial, keys.serial)
+                seen += keys.bytesHash
+                emptyList()
+            }
+        // An ordinary chain completed by the fallback's certificate store rather than the presented chain.
+        val leaf = certificates(h.leaf.der)
+        repeat(2) {
+            val old = r.rig.generation
+            r.rig.generation =
+                GenerationSnapshot(
+                    old.generationEpoch + 1,
+                    old.datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                    old.coverageEndMillis,
+                )
+            val verdict = r.handshake(presented = leaf)
+            assertIs<Verdict.Accepted>(verdict)
+            assertEquals(PathStatus.FOUND, verdict.path.status)
+            assertEquals(expected.map { it.bytesHash }, seen)
+            seen.clear()
+        }
+        assertEquals(1, r.caches.pathCacheHits)
+        assertEquals(1, r.decides)
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun `the generation the key holds is the one the evaluation read, read once`() {
         val r = Manager()
         r.handshake()

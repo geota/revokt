@@ -17,10 +17,10 @@ internal interface PathMatchCertificate {
 }
 
 /**
- * Detached match keys for a certificate on step 4's verified path, which may not be in the live presented chain
- * or anchor index. No certificate encoding or parse is held; only the exact Name and serial bytes and the two hashes.
+ * Detached match keys for a certificate on a step-4 or step-6 path, which may not be in the live presented chain
+ * or candidate index. No certificate encoding or parse is held; only the exact Name and serial bytes and the two hashes.
  */
-internal class PlatformMatchKeys(
+internal class DetachedMatchKeys(
     override val bytesHash: ByteString,
     override val spkiHash: ByteString,
     private val subject: ByteString,
@@ -34,8 +34,8 @@ internal class PlatformMatchKeys(
     val sizeBytes: Long get() = bytesHash.size.toLong() + spkiHash.size + subject.size + issuer.size + serialBytes.size
 
     companion object {
-        fun of(parsed: ParsedCertificate): PlatformMatchKeys =
-            PlatformMatchKeys(
+        fun of(parsed: ParsedCertificate): DetachedMatchKeys =
+            DetachedMatchKeys(
                 parsed.der.toByteString().sha256(),
                 parsed.rawSpki().toByteString().sha256(),
                 parsed.rawSubject().toByteString(),

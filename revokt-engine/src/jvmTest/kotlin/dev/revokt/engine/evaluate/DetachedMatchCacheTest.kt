@@ -10,9 +10,9 @@ import dev.revokt.Finding
 import dev.revokt.PathStatus
 import dev.revokt.RevoktLimits
 import dev.revokt.engine.walker.ByteChain
+import dev.revokt.engine.walker.DetachedMatchKeys
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
-import dev.revokt.engine.walker.PlatformMatchKeys
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -22,10 +22,10 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TestTimeSource
 
 /** The path-cache insertion bound of trust-managers.md "Caches" (B163), over synthetic match key cells only. */
-class PlatformMatchCacheTest {
+class DetachedMatchCacheTest {
     // Synthetic match-key cell of exactly the requested retained byte count; not a certificate input.
-    private fun keys(size: Int = 67): PlatformMatchKeys =
-        PlatformMatchKeys(
+    private fun keys(size: Int = 67): DetachedMatchKeys =
+        DetachedMatchKeys(
             key(1),
             key(2),
             ByteArray(size - 66).toByteString(),
@@ -34,7 +34,7 @@ class PlatformMatchCacheTest {
         )
 
     private fun assertInsertion(
-        keys: List<PlatformMatchKeys?>,
+        keys: List<DetachedMatchKeys?>,
         expected: Boolean,
     ) {
         val decision =
@@ -51,7 +51,7 @@ class PlatformMatchCacheTest {
                 emptyList(),
                 buildThrew = false,
                 parses = emptyList(),
-                platformMatchKeys = keys,
+                detachedMatchKeys = keys,
             )
         val cache = TtlCache<PathKey, PathEntry>(1, 10.minutes, TestTimeSource())
         val slot = PathSlot(cache, PathKey(key(1), 1, "peer.example")) {}
@@ -63,7 +63,7 @@ class PlatformMatchCacheTest {
     }
 
     @Test
-    fun `the platform path cache counts every position including gaps`() {
+    fun `the detached path cache counts every position including gaps`() {
         val max = RevoktLimits.MAX_DEPTH + 1
         val cells = List(max) { keys() }
         assertInsertion(cells, true)
@@ -71,7 +71,7 @@ class PlatformMatchCacheTest {
     }
 
     @Test
-    fun `the platform path cache counts all retained key bytes`() {
+    fun `the detached path cache counts all retained key bytes`() {
         val quarter = (RevoktLimits.MAX_PRESENTED_BYTES / 4).toInt()
         val cells = List(4) { keys(quarter) }
         assertInsertion(cells, true)

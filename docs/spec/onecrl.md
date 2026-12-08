@@ -137,7 +137,8 @@ null; it is never stored and never synced.
 **Where it runs.** L1 and L2 run at decision step 8 over every path found for the chain: the first walk's, a `PLATFORM`
 chain, step 2's anchor leaf, a fallback path, and every path the re-walk completes (`PathLayerTest`). On each path every
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
-holds (presented, the anchor snapshot's, the preload's, or the platform chain's). Each L1 and L2 dataset with a generation is tested;
+holds (presented, the anchor snapshot's, the preload's, the platform chain's, or the fallback's, including certificates
+it found elsewhere). Each L1 and L2 dataset with a generation is tested;
 a dataset with none tests nothing, and a hit needs no other dataset.
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
