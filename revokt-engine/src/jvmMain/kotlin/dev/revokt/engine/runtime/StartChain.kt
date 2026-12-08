@@ -86,48 +86,51 @@ internal fun serveChain(
 }
 
 /**
- * `start()`'s denylist step (onecrl.md §3 "Loading"), on the caller's thread before the lifecycle flip, so no handshake
- * past flow step 1 runs without it: [load]'s file published on [snapshot] as the `DENYLIST` generation, with its
- * [DatasetGeneration.pathEvidence] and `generationEpoch++`; returns that generation, which the instance keeps for its
- * life. A file that is there but does not load is logged and handed to [unreadable] (the sticky `SEED_UNREADABLE` with
- * `dataset = DENYLIST`), and the instance runs without it; an absent one publishes and reports nothing. Never throws
- * for the file: `start()` does not fail for it.
+ * Publishes [load]'s file on [snapshot] as the `DENYLIST` generation, or nothing when no file loaded. This step
+ * calls no external code: the caller retains the completed outcome before reporting it.
  */
-internal fun publishDenylist(
+private fun publishDenylist(
     load: DenylistLoad,
     snapshot: SnapshotRef,
+): DatasetGeneration? {
+    if (load !is DenylistLoad.Loaded) return null
+    val generation = DenylistLoader.generation(load.file)
+    val current = snapshot.snapshot
+    snapshot.publish(
+        GenerationSnapshot(
+            current.generationEpoch + 1,
+            current.datasets + (Dataset.DENYLIST to generation),
+            current.coverageEndMillis,
+        ),
+    )
+    return generation
+}
+
+/** Reports the committed [load] outcome. The sticky warning is recorded before calling the consumer's logger. */
+private fun reportDenylist(
+    load: DenylistLoad,
     logger: RevoktLogger,
     unreadable: (String) -> Unit,
-): DatasetGeneration? =
+) {
     when (load) {
         DenylistLoad.Absent -> {
-            null
+            return
         }
 
         is DenylistLoad.Unreadable -> {
             val message = "the bundled denylist /${DenylistLoader.RESOURCE} is ignored: ${load.reason}"
-            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message", load.cause)
             unreadable(message)
-            null
+            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message", load.cause)
         }
 
         is DenylistLoad.Loaded -> {
-            val generation = DenylistLoader.generation(load.file)
-            val current = snapshot.snapshot
-            snapshot.publish(
-                GenerationSnapshot(
-                    current.generationEpoch + 1,
-                    current.datasets + (Dataset.DENYLIST to generation),
-                    current.coverageEndMillis,
-                ),
-            )
             logger.safeLog(
                 LogLevel.INFO,
                 "loaded the bundled denylist ${load.file.date} (${load.file.spkiSha256.size} SPKIs)",
             )
-            generation
         }
     }
+}
 
 /**
  * The bundled denylist of one instance (onecrl.md §3 "Loading"), published on [snapshot]: [start] reads the class path
@@ -155,8 +158,9 @@ internal class DenylistStep(
     fun start(load: () -> DenylistLoad = { DenylistLoader.load() }) {
         if (sourcePresent != null) return
         val result = load()
-        generation = publishDenylist(result, snapshot, logger, unreadable)
+        generation = publishDenylist(result, snapshot)
         sourcePresent = result != DenylistLoad.Absent
+        reportDenylist(result, logger, unreadable)
     }
 
     /**

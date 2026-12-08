@@ -4,6 +4,7 @@
 package dev.revokt.engine.denylist
 
 import dev.revokt.Dataset
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.DenylistStep
 import dev.revokt.engine.update.SnapshotRef
@@ -11,6 +12,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class DenylistStepTest {
@@ -42,6 +45,43 @@ class DenylistStepTest {
         assertEquals(file.date, snapshot.snapshot.datasets[Dataset.DENYLIST]?.generationId)
         assertTrue(step.hasSource())
         assertEquals(emptyList(), warnings)
+    }
+
+    @Test
+    fun `a completed generation is retained and visible when it is reported`() {
+        var reportedSource = false
+        var reportedGeneration: DatasetGeneration? = null
+        var reportedSnapshot: DatasetGeneration? = null
+        lateinit var reporting: DenylistStep
+        reporting =
+            DenylistStep(snapshot, { _, _, _ ->
+                reportedSource = reporting.hasSource()
+                reportedGeneration = reporting.generation
+                reportedSnapshot = snapshot.snapshot.datasets[Dataset.DENYLIST]
+            }, ::empty, warnings::add)
+        val file = DenylistFile.parse(TestDenylist.json().encodeToByteArray())
+        reporting.start { DenylistLoad.Loaded(file) }
+        val retained = assertNotNull(reportedGeneration)
+        assertTrue(reportedSource)
+        assertSame(retained, reportedSnapshot)
+        reporting.clear()
+        assertSame(retained, snapshot.snapshot.datasets[Dataset.DENYLIST])
+    }
+
+    @Test
+    fun `an unreadable outcome records the warning before reporting`() {
+        var reportedSource = false
+        var warningsAtReport = 0
+        lateinit var reporting: DenylistStep
+        reporting =
+            DenylistStep(snapshot, { _, _, _ ->
+                reportedSource = reporting.hasSource()
+                warningsAtReport = warnings.size
+            }, ::empty, warnings::add)
+        reporting.start { DenylistLoad.Unreadable("test") }
+        assertTrue(reportedSource)
+        assertEquals(1, warningsAtReport)
+        assertEquals(emptyMap(), snapshot.snapshot.datasets)
     }
 
     @Test
