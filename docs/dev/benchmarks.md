@@ -1,10 +1,15 @@
 # Benchmarks
 
-The per-handshake benchmarks (#146): spec §2 goal 5 ("p95 under 1 ms with the JIT warm and the chain's path cached;
-first contact with an honest chain performs at most depth + 1 signature verifications") and test-plan.md's
-"benchmarks ... including verifications per honest handshake". JMH through kotlinx-benchmark, in revokt-engine's
+The per-handshake benchmarks (#146): spec §2 goal 5 (B164) requires fresh evaluation, p95 under 1 ms with
+the JIT warm and the signature memo populated; first contact with an honest chain performs at most depth + 1
+signature verifications. The test plan also requires measurement on a physical ARM device. The benchmark uses
+JMH through kotlinx-benchmark, in revokt-engine's
 `jvmBenchmark` compilation (`revokt-engine/src/jvmBenchmark`), which sees the engine's internals and is never
 published.
+
+**Transition:** Until the B164 implementation lands, the runnable benchmark and report schema below still
+include the legacy `pathCached` measurement. That measurement (and its `goal.met` field) is not evidence of
+the revised goal 5; the implementation PR replaces it with fresh warm handshake evaluation.
 
 ## One command
 
@@ -41,7 +46,7 @@ Two generation sizes:
 |---|---|
 | `firstContact` | `Evaluator.evaluate` of a chain the `Revokt` has never seen: a new verifier (no cached key) and an empty cross-call memo, built outside the measurement. The walk verifies every link. |
 | `evaluate` | `Evaluator.evaluate` of a chain seen before: the walk's verifications are memo hits. `Evaluator.evaluate` has no path cache (spec §4): this is 0.2's uncached measurement. |
-| `pathCached` | A trust manager's flow steps 2 and 3 (`Handshakes.evaluate`) with the chain's path cached and the verdict cache missing (a new policy epoch each call): goal 5's cached p95. Steps 7 and 8 and the verdict-cache put run in full. |
+| `pathCached` | A trust manager's flow steps 2 and 3 (`Handshakes.evaluate`) with the chain's path cached and the verdict cache missing (a new policy epoch each call): the legacy cached p95, superseded by B164. Steps 7 and 8 and the verdict-cache put run in full. |
 | `query` | `KotlinRevocationEngine.query` alone, each honest chain's query in turn. |
 | `prepare` | `KotlinRevocationEngine.prepare` of the whole generation (spec §6.4's load). |
 
@@ -52,7 +57,7 @@ also fails on a real chain over it.
 ## `perf/baseline.json`
 
 The output is the schema the private `revokt-bench` repository's device job writes back to `perf/baseline.json` by PR
-(CONTRIBUTING §6). Schema `revokt-bench/1`:
+(CONTRIBUTING §6). Current legacy schema `revokt-bench/1` (pending the B164 benchmark migration):
 
 | Field | Meaning |
 |---|---|
@@ -70,5 +75,6 @@ The output is the schema the private `revokt-bench` repository's device job writ
 JMH runs on HotSpot, so this task measures the JVM only. The physical ARM device run (test-plan.md, spec §6.4's API 28
 device) belongs to the private `revokt-bench` repository, a maintainer task that #150 checks has reported before 0.2
 closes, and does not exist yet. It needs an ART harness there (Jetpack Microbenchmark, say) over the same inputs and
-benchmarks (`BenchWorld`, the chains and both generations), writing this schema with `platform` naming the device, and
+benchmarks (`BenchWorld`, the chains and both generations), measuring the revised goal 5 and writing the
+corresponding updated schema with `platform` naming the device, and
 publishing it to `perf/baseline.json` by PR (GOVERNANCE.md: the file arrives with that first run).

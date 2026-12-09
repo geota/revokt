@@ -2189,11 +2189,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
 
 - 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
-  unmerged cache-specific part of B163 is not applicable. Firefox, webpki/upki and Conscrypt do not retain revokt-style
-  completed paths or verdicts (see references.md's comparison). Evaluate every eligible call freshly against one
+  unmerged cache-specific part of B163 is not applicable. For certificate-verification calls, not TLS session reuse,
+  the reference designs do not retain revokt-style completed paths or verdicts: see the prior B98/#423 review of
+  Firefox (mozilla::pkix `pkixbuild.cpp`), `references.md`'s Conscrypt `TrustManagerImpl` entry and revision 57
+  issuer/path comparison, and the #545 review of rustls-webpki 0.103.17 (`end_entity.rs`, lines 103–120;
+  `verify_cert.rs`, lines 45–55) and rustls-upki `9821cce` (`rustls-upki/src/lib.rs`, lines 90–134).
+  Firefox and Conscrypt were not re-read in that follow-up review. Evaluate every eligible call freshly against one
   generation, policy and anchor snapshot, retaining only the existing VERIFIED-only cross-call signature memo,
-  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every evaluation, report
-  ordinary timing, and run exemptions and shadow policy each time. Remove cache sizes, hit counters, hit detail,
+  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every eligible trust-manager
+  and `Revokt.evaluate` evaluation (not `Evaluator.evaluate`), report ordinary timing, and run exemptions and shadow
+  policy as prescribed on each evaluation. Remove cache sizes, hit counters, hit detail,
   TTLs, keys and storage; preserve public generation and enforced policy epochs. §2 goal 5 is warm evaluation
   with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
   on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional

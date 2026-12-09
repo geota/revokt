@@ -348,8 +348,9 @@ tests; **live checks** are informational.
   34, 36) including the PKIX fallback (the jvmMain `PkixPathBuilderFallback` through ojluni, JVM-tested in 0.2), the
   null-host extension-call probe, the default file system listing the `unix` attribute view (so `JvmStorage`'s
   ownership check reads `unix:uid` there and is never skipped), and the §9.2 corpus replay against the
-  platform `CertificateFactory` (a 0.3 gate; pinned system-image revisions, Conscrypt APEX version logged); **live checks**; **benchmarks** on a physical ARM device including
-  verifications per honest handshake.
+  platform `CertificateFactory` (a 0.3 gate; pinned system-image revisions, Conscrypt APEX version logged); **live checks**;
+  **benchmarks** on a physical ARM device: warm fresh handshake evaluation with the signature memo populated
+  (p95 < 1 ms), and first contact with an honest chain at most depth + 1 signature verifications (§2 goal 5).
 - **Walker fixtures**, schema `id | presented (ordered) | snapshot | preload | verifier.unsupported |
   expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented, snapshot and preload), each label naming exactly one of them, the path's terminal `PRELOAD` when its last certificate is not in the snapshot and `ANCHOR` otherwise, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
   relation to the honest chain`, on every platform path (JVM walker, JVM walker with the fallback
@@ -705,8 +706,9 @@ tests; **live checks** are informational.
     the sole-seed `ENFORCE` configuration with the seed's decode held, a `trustManager(d)` racing `start()` returns
     before the decode completes; a `RevoktState` collector and a listener executor that call `trustManager(d)` from
     inside `start()`'s publishes return without waiting for the lock.
-  - `FreshEvaluationTest`: each call decides, queries, counts and emits; a generation, anchor, policy or shadow policy
-    change applies on the next call; clock-only staleness transitions apply immediately; pending allows count per evaluation and NO_DATA fires once pending ends; each
+  - `FreshEvaluationTest`: each eligible handshake evaluation decides, counts and emits, and query-bearing evaluations query afresh;
+    a generation, anchor, policy or shadow policy change applies on the next call; clock-only staleness
+    transitions apply immediately; pending allows count per evaluation and NO_DATA fires once pending ends; each
     exemption sees the live chain; one DEBUG line per evaluation reports the snapshot id; transient errors do not
     survive the next call, and shadow-only errors count each time. A walker reason of `UNANCHORED` schedules one
     `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and the triggering verdict stands.

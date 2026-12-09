@@ -83,7 +83,8 @@ over `revokt.trustManager`, and a factory that another copy of revokt-jsse, in a
 
 **Anchor refresh.** Every eligible call evaluates freshly over one generation, policy and anchor snapshot read;
 no path or verdict is reused across calls. The bounded VERIFIED-only signature memo and Android's independent
-acceptance memo remain. Events, counters and diagnostics follow each actual evaluation.
+acceptance memo remain. Each eligible trust-manager call and `Revokt.evaluate` counts and emits its own
+evaluation and reports its diagnostics (`FreshEvaluationTest`). `Evaluator.evaluate` does not count or emit (§4).
 
 - **The walker-reason trigger.** A walker reason of `NO_CANDIDATE` or `UNANCHORED`, read before any `PLATFORM_ONLY`
   promotion, schedules `refreshAnchors()`, at most once per `ANCHOR_REFRESH_MIN_INTERVAL` and never while a rebuild is

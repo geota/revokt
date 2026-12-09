@@ -408,7 +408,7 @@ class RevoktPolicy private constructor(…) {           // newBuilder() on any p
 sealed interface Verdict {
     val rules: Set<Rule>                                 // every rule that fired, whatever its outcome; iterates in Rule.PRECEDENCE order (an ordered set sorted by Rule.PRECEDENCE; a LinkedHashSet in commonMain)
     val rule: Rule?                                      // Rejected: first fired, non-exempted REJECT rule in Rule.PRECEDENCE. Accepted: null
-    val findings: List<Finding>; val elapsedNanos: Long   // generationEpoch is @RevoktInternalApi (evaluation diagnostic; not stable across processes) and, like elapsedNanos, not part of equality, hashing or toString
+    val findings: List<Finding>; val elapsedNanos: Long   // generationEpoch is a Long incremented at every generation publish, @RevoktInternalApi (evaluation diagnostic; not stable across processes) and, like elapsedNanos, not part of equality, hashing or toString
     val path: Finding.Path                               // non-null; status NOT_WALKED when the engine did not reach the walk (catch boundary)
     val crlite: Finding.Crlite?                          // the first Finding.Crlite with result REVOKED in issuerSpkiSha256s order; else the finding for issuerSpkiSha256s[0]; else null
     val dataStates: Map<Dataset, Finding.DataState>      // an entry for every required dataset and every dataset consulted; generationId == null ⇔ no generation; Rule.NO_DATA fires only when the dataset is required and not pending. Computed before the catch boundary: present on every verdict, ENGINE_ERROR included
@@ -467,7 +467,7 @@ class RevoktStatus private constructor(…) {            // snapshot; counters m
     val readinessWaits: Long; val readinessTimeouts: Long; val readinessWaitNanosTotal: Long   // flow step 0: a wait counts only when it blocked (the data not ready and dataDeadline ahead), and an interrupted wait counts as a wait, not a timeout (`ReadinessTest` "a handshake after dataDeadline does not wait", "an interrupted handshake thread gets CertificateException(interrupted) with no verdict")
     val pendingAllows: Map<Dataset, Long> }               // verdicts computed while the dataset was pending (allowed without data), counted per dataset whose data state is pending, whatever the verdict (`ReadinessTest` "the SSLEngine and 2-arg overloads never wait, and pendingAllows counts their verdicts"); separates "checked" from "pending-allow"
 enum class UnevaluatedReason { NOT_STARTED, CLOSED, OFF }   // growable
-// Counters increment and events are emitted per evaluation (§5.1 steps 3a and 3b). ByteArray getters return copies; Verdict.rules is an unmodifiable view.
+// Each eligible trust-manager or Revokt.evaluate evaluation counts and emits (§5.1 steps 3a and 3b); Evaluator.evaluate does neither. ByteArray getters return copies; Verdict.rules is an unmodifiable view.
 class TrustManagerStatus private constructor(…) { val anchorCount: Int; val anchorSnapshotId: Long?; val anchorSnapshotAgeMillis: Long?; val anchorRefreshFailures: Long; val lastAnchorRefreshFailedAtMillis: Long? /* a failed refreshAnchors() rebuild is a status, not only a WARN log line */ }   // null only while the owning Revokt is CREATED or CLOSED (flow step 1 only); non-null for every instance that can go past flow step 1
 class RevoktState private constructor(…) { val lifecycle: RevoktLifecycle /* top-level enum in commonMain (RevoktState is an engine output type; Revokt lives in revokt-jsse): CREATED, STARTED, CLOSED; named to avoid androidx.lifecycle.Lifecycle */; val storageFallback: Boolean /* running on inMemory() for the life of the process instead of the configured storage (the lock held by another process, ownership, direct boot, STORE_NEWER_LAYOUT under IN_MEMORY); never retried, §3 */; val ready: Boolean /* lifecycle == STARTED && every required dataset has a generation (true at once when requiredDatasets is empty); anchor snapshots exist before any handshake can go past flow step 1 (§5.1 "Anchor snapshot") and play no part */; val enforcement: Enforcement
     val dataStates: Map<Dataset, Finding.DataState>      // an entry for every configured or required dataset; fromSeed and freshness say where the generation came from
@@ -704,7 +704,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    "Why this is sound" below, nameConstraints and the comparison bound included; `DecideFallbackTest`) is a
    **failed** fallback. A throw is caught here
    and is never an engine error, except that every `VirtualMachineError` other than `StackOverflowError` is rethrown,
-   as at §5.5's catch boundary. A failed fallback is:
+   as at §5.5's catch boundary. The decision outcomes are:
    - walk `NotFound`, or [M2] a walk whose only path is `PRELOAD`, and the fallback finds a path → `Found([fallback], usedFallback = true)`.
    - no strict-DER path, but one through a certificate that is not, step 4's or step 6's path included, and [M2] a
      `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`).
