@@ -1,9 +1,9 @@
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Trust managers per delegate and their caches (§5.1)
+# Trust managers per delegate and anchor refresh (§5.1)
 
-Normative: §5.1's "Trust managers per delegate" and "Caches", which §5.1 points to, so a citation of either name means
+Normative: §5.1's "Trust managers per delegate" and "Anchor refresh", which §5.1 points to, so a citation of either name means
 this file. Section numbers here are the core's, and flow and decision steps are §5.1's.
 
 **Trust managers per delegate.** `trustManager(d)` and `sslContext(d, km)` create, look up and count instances under
@@ -81,42 +81,19 @@ chain holds a `RevoktTrustManager`, cannot be told from the platform's: a consum
 (`JdkHttpFetcherLockoutTest` "a factory that wraps revokt's is not recognised, the residual"), a consumer `SSLContext`
 over `revokt.trustManager`, and a factory that another copy of revokt-jsse, in another class loader, recorded.
 
-**Caches.** Per trust manager, LRU-bounded at `caches { pathEntries; verdictEntries }` (§4; `PATH_CACHE_ENTRIES`,
-`VERDICT_CACHE_ENTRIES`) and safe for concurrent handshake threads. Each size is at least 1, with no value that turns
-a cache off: `build()` throws `IllegalArgumentException` below it; Java sets them with `pathCacheEntries(int)` and
-`verdictCacheEntries(int)` (`CacheWiringTest`). Every TTL is absolute from insertion on the
-monotonic `TimeSource`, and a hit never extends it (`CacheTest`).
+**Anchor refresh.** Every eligible call evaluates freshly over one generation, policy and anchor snapshot read;
+no path or verdict is reused across calls. The bounded VERIFIED-only signature memo and Android's independent
+acceptance memo remain. Events, counters and diagnostics follow each actual evaluation.
 
-- **The path cache** holds `Found`, `NotFound`, `Budget` and the fallback's result alike, under flow step 2's
-  `pathKey`, so a `PLATFORM` result is keyed with the host. An entry is `decide`'s result and holds no presented
-  certificate's bytes or parse: the `Finding.Path`, the decision's detail (`walkerReason`, `keyabilityClause`,
-  `terminalKind`, `usedFallback`, `pathsFound`, `reportedPathSha256s`, `candidatesDropped`, `WalkStats`), the
-  leaf-issuer keys, the leaf's `serial` and `scts`, `decide`'s findings verbatim, and which presented certificates
-  `decide` read (`CacheTest` "a path-cache entry holds no presented certificate bytes"); nor does it record the overload
-  that produced it (the 3-arg retry decision is the acceptance memo's, flow step 1). On a hit the `Finding.Path` is the
-  stored one, the detail's `cacheHit` (the `DEBUG` line) is true and its `anchorSnapshotId` is the key's, step 7 runs
-  without a parse, `pathCacheHits` advances, and an exemption's `PresentedChain` is rebuilt from the call's live
-  `chain` argument, reading the certificates the miss's `decide` read (`CacheTest`; the `Rule` model's [0.3] K6 leaf
-  "on a path-cache hit"). A hit's verdict and counters equal the miss's but for the detail's `cacheHit` and
-  `anchorSnapshotId` and the timing (`CacheTest` "a path-cache hit's verdict and counters equal the miss's"). Nothing
-  is cached, as a path or as a verdict, when `decide` threw, its decision failed the leaf-issuer key check, step 6's
-  `build` threw, or a `Finding.VerifierError` left the decision short of `FOUND`, since a verifier error is not
-  remembered (`CacheTest` "a decision a verifier error left short of FOUND caches neither its path nor its verdict").
-- **The verdict cache** is keyed (`chainHash`, `host'`, `generationEpoch`, `anchorSnapshotId`, `policyEpoch`,
-  `shadowPolicyEpoch`), as flow step 2 reads it, and holds the verdict and the shadow verdict as flow step 3a puts
-  them. `generationEpoch` is internal: a `Long` incremented on every generation publish and whenever a dataset leaves
-  `pending` without a generation at the end of the start task, so a verdict cached as a pending allow is never served
-  once `NO_DATA` should fire (`CacheTest`). A hit emits no event, writes no `DEBUG` line, and counts as flow step 2
-  states (`CacheTest` "a verdict-cache hit writes no DEBUG line").
 - **The walker-reason trigger.** A walker reason of `NO_CANDIDATE` or `UNANCHORED`, read before any `PLATFORM_ONLY`
   promotion, schedules `refreshAnchors()`, at most once per `ANCHOR_REFRESH_MIN_INTERVAL` and never while a rebuild is
-  in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`CacheTest`). Every
-  flow step 3 result fires it, a path-cache or verdict-cache hit and `Revokt.evaluate` included; `Evaluator.evaluate`
-  never does (`CacheTest`).
+  in flight. The triggering verdict stands, and the next call walks under the new snapshot id (`FreshEvaluationTest`). Every
+  flow step 3 result fires it, `Revokt.evaluate` included; `Evaluator.evaluate`
+  never does (`FreshEvaluationTest`).
 - **`refreshAnchors()`** starts a rebuild when none is in flight or deferred and none started within
   `ANCHOR_REFRESH_MIN_INTERVAL`; otherwise every call shares one deferred rebuild, started at the later of the
   in-flight rebuild's end and the interval's end, and the walker-reason trigger drops its request (`RefreshAnchorsTest`,
-  `CacheTest`). A rebuild whose snapshot `sha256` equals the current one keeps the current snapshot and id
+  `FreshEvaluationTest`). A rebuild whose snapshot `sha256` equals the current one keeps the current snapshot and id
   (`RefreshAnchorsTest`); [M2] a rebuild keeps the published preload set, and keeps the id only when the
   `preloadGenerationId` is unchanged too ([intermediates.md](intermediates.md) "The preload set"). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
   `refreshAnchors()` throws `IllegalStateException` in `CREATED` and `CLOSED`, and `close()` fails a pending or

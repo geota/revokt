@@ -2187,3 +2187,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
+
+- 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
+  unmerged cache-specific part of B163 is not applicable. Firefox, webpki/upki and Conscrypt do not retain revokt-style
+  completed paths or verdicts (see references.md's comparison). Evaluate every eligible call freshly against one
+  generation, policy and anchor snapshot, retaining only the existing VERIFIED-only cross-call signature memo,
+  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every evaluation, report
+  ordinary timing, and run exemptions and shadow policy each time. Remove cache sizes, hit counters, hit detail,
+  TTLs, keys and storage; preserve public generation and enforced policy epochs. §2 goal 5 is warm evaluation
+  with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
+  on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional
+  optimisation; it adds state and invalidation rules absent from the reference implementations.
