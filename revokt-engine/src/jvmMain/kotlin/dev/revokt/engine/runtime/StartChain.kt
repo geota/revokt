@@ -5,9 +5,16 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
+import dev.revokt.WarningCode
+import dev.revokt.engine.denylist.DenylistLoad
+import dev.revokt.engine.denylist.DenylistLoader
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.SnapshotRef
@@ -77,3 +84,104 @@ internal fun serveChain(
     }
     return StartChain.NONE
 }
+
+/**
+ * Publishes [load]'s file on [snapshot] as the `DENYLIST` generation, or nothing when no file loaded. This step
+ * calls no external code: the caller retains the completed outcome before reporting it.
+ */
+private fun publishDenylist(
+    load: DenylistLoad,
+    snapshot: SnapshotRef,
+): DatasetGeneration? {
+    if (load !is DenylistLoad.Loaded) return null
+    val generation = DenylistLoader.generation(load.file)
+    val current = snapshot.snapshot
+    snapshot.publish(
+        GenerationSnapshot(
+            current.generationEpoch + 1,
+            current.datasets + (Dataset.DENYLIST to generation),
+            current.coverageEndMillis,
+        ),
+    )
+    return generation
+}
+
+/** Reports the committed [load] outcome. The sticky warning is recorded before calling the consumer's logger. */
+private fun reportDenylist(
+    load: DenylistLoad,
+    logger: RevoktLogger,
+    unreadable: (String) -> Unit,
+) {
+    when (load) {
+        DenylistLoad.Absent -> {
+            return
+        }
+
+        is DenylistLoad.Unreadable -> {
+            val message = "the bundled denylist /${DenylistLoader.RESOURCE} is ignored: ${load.reason}"
+            unreadable(message)
+            // The exception may contain file contents in its message or cause chain (onecrl.md §3).
+            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message")
+        }
+
+        is DenylistLoad.Loaded -> {
+            logger.safeLog(
+                LogLevel.INFO,
+                "loaded the bundled denylist ${load.file.date} (${load.file.spkiSha256.size} SPKIs)",
+            )
+        }
+    }
+}
+
+/**
+ * The bundled denylist of one instance (onecrl.md §3 "Loading"), published on [snapshot]: [start] reads the class path
+ * once a read completes, so a `start()` retried after a later throw does not read it again; [generation] is kept for
+ * the instance's life. [empty] is the instance's empty snapshot at an epoch.
+ */
+internal class DenylistStep(
+    private val snapshot: SnapshotRef,
+    private val logger: RevoktLogger,
+    private val empty: (Long) -> GenerationSnapshot,
+    private val unreadable: (String) -> Unit,
+) {
+    /** The `DENYLIST` generation [start] published; null before, or when no file loaded. */
+    @Volatile
+    var generation: DatasetGeneration? = null
+        private set
+
+    @Volatile
+    private var sourcePresent: Boolean? = null
+
+    /** The completed read's presence, or a lookup on the calling thread before the read has completed. */
+    fun hasSource(): Boolean = sourcePresent ?: DenylistLoader.hasSource()
+
+    /** [publishDenylist] over [load]'s outcome, once a call has completed. A fatal error during load propagates. */
+    fun start(load: () -> DenylistLoad = { DenylistLoader.load() }) {
+        if (sourcePresent != null) return
+        val result = load()
+        generation = publishDenylist(result, snapshot)
+        sourcePresent = result != DenylistLoad.Absent
+        reportDenylist(result, logger, unreadable)
+    }
+
+    /**
+     * `resetState()`'s empty snapshot (spec §4), `generationEpoch++`, with the `DENYLIST` generation when one loaded:
+     * the denylist is never stored, so the reset deletes nothing of it (onecrl.md §3).
+     */
+    fun clear() {
+        val next = empty(snapshot.snapshot.generationEpoch + 1)
+        val kept = generation ?: return snapshot.publish(next)
+        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept), null))
+    }
+}
+
+/**
+ * The bundled denylist step (onecrl.md §3 "Loading"), on the `start()` caller before the lifecycle flip. Keeps the
+ * completed outcome for this instance; a nonfatal read failure raises the sticky `SEED_UNREADABLE` for `DENYLIST`.
+ */
+@RevoktInternalApi
+public fun CrliteRuntime.startDenylist(): Unit = denylist.start()
+
+/** A local denylist source for configuration validation, distinct from whether its file loaded. */
+@RevoktInternalApi
+public fun CrliteRuntime.hasDenylistSource(): Boolean = denylist.hasSource()
