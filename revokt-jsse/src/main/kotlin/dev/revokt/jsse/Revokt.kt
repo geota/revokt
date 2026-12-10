@@ -728,6 +728,13 @@ public class Revokt private constructor(
                     "the enforcement or policy changed during start() so that the seed's synchronous load is now " +
                         "${if (soleSeed) "not " else ""}required (spec §4 S bullet): start() again"
                 }
+                // onecrl.md §3: the completed denylist read is authoritative. Reconcile warnings for the
+                // latest settings, without a second throwing gate if a source vanished during start().
+                val current = settings
+                val warnings =
+                    validateConfiguration(config, current.policy.policy, current.enforcement, null)
+                        .filter { it.severity == Severity.WARNING }
+                settings = Settings(current.enforcement, current.policy, warnings)
                 val done = CountDownLatch(1)
                 // The start task's first sync is queued from the flip on: a sync() then joins it (spec §4 `sync`).
                 val first = if (runtime.polls) CompletableFuture<SyncResult?>() else null

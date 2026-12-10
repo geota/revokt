@@ -251,6 +251,37 @@ class DenylistLoadTest {
     }
 
     @Test
+    fun `nonfatal parser failures are unreadable and sanitized independently of the stream`() {
+        val bytes = TestDenylist.json().encodeToByteArray()
+        for (failure in listOf(StackOverflowError("private input"), IllegalStateException("private input"))) {
+            val result =
+                DenylistLoader.read({ bytes.inputStream() }, parse = { _, _ -> throw failure })
+            val unreadable = assertIs<DenylistLoad.Unreadable>(result)
+            assertEquals("the file's parse threw ${failure::class.java.name}", unreadable.reason)
+        }
+    }
+
+    @Test
+    fun `parser failures preserve the fatal and interrupt contract`() {
+        val bytes = TestDenylist.json().encodeToByteArray()
+        val fatal = OutOfMemoryError("test")
+        assertSame(
+            fatal,
+            assertFailsWith<OutOfMemoryError> {
+                DenylistLoader.read({ bytes.inputStream() }, parse = { _, _ -> throw fatal })
+            },
+        )
+        try {
+            assertIs<DenylistLoad.Unreadable>(
+                DenylistLoader.read({ bytes.inputStream() }, parse = { _, _ -> throw InterruptedException("test") }),
+            )
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `the read stops one byte past the cap`() {
         var served = 0L
         val endless =

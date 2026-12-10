@@ -8,22 +8,28 @@ package dev.revokt.jsse
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
+import dev.revokt.Finding
 import dev.revokt.Freshness
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
+import dev.revokt.Rule
 import dev.revokt.Severity
+import dev.revokt.Verdict
 import dev.revokt.WarningCode
+import dev.revokt.jsse.fetch.TestPki
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -161,6 +167,7 @@ class DenylistStartTest {
             instance.start()
         }
         assertTrue(instance.state.value.ready)
+        assertFalse(Rule.NO_DATA in assertNotNull(instance.state.value.dataStates[Dataset.DENYLIST]).rules)
         assertEquals(
             listOf(DiagnosticCode.NO_FETCHING_SOURCE),
             instance.validate(Enforcement.ENFORCE).filter { it.dataset == Dataset.DENYLIST }.map { it.code },
@@ -180,10 +187,104 @@ class DenylistStartTest {
                 .size,
         )
         assertFalse(instance.state.value.ready)
+        assertMissingRequired(instance)
         assertEquals(
             listOf(DiagnosticCode.NO_DATA_AT_FLIP),
             instance.validate(Enforcement.ENFORCE).filter { it.severity == Severity.ERROR }.map { it.code },
         )
+    }
+
+    @Test
+    fun `one presence observation per validation pass and diagnostics follow the completed absent read`() {
+        for (enforcement in listOf(Enforcement.OBSERVE, Enforcement.ENFORCE)) {
+            val instance = required()
+            withDenylist(denylist().encodeToByteArray()) {
+                instance.enforcement = enforcement
+                val thread = Thread.currentThread()
+                val present = thread.contextClassLoader
+                var lookups = 0
+                thread.contextClassLoader =
+                    object : ClassLoader(null) {
+                        override fun findResource(name: String) =
+                            if (name == RESOURCE && lookups++ == 0) present.getResource(name) else null
+                    }
+                instance.start()
+                assertEquals(2, lookups, "one validation lookup, one load")
+                assertEquals(RevoktLifecycle.STARTED, instance.state.value.lifecycle)
+                assertTrue(
+                    instance.state.value
+                        .denylistWarnings()
+                        .isEmpty(),
+                )
+                val diagnostics = instance.validate(enforcement).filter { it.dataset == Dataset.DENYLIST }
+                assertEquals(listOf(DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA), diagnostics.map { it.code })
+                assertEquals(
+                    diagnostics.filter { it.severity == Severity.WARNING },
+                    instance.state.value.diagnostics
+                        .filter { it.dataset == Dataset.DENYLIST },
+                )
+                assertEquals(2, lookups, "the completed outcome is retained")
+                assertMissingRequired(instance)
+            }
+        }
+    }
+
+    @Test
+    fun `an absent required denylist fires NO_DATA and is not pending`() {
+        val instance = required().also { it.start() }
+        assertMissingRequired(instance)
+        assertTrue(
+            instance.state.value
+                .denylistWarnings()
+                .isEmpty(),
+        )
+    }
+
+    private fun assertMissingRequired(instance: Revokt) {
+        val data = assertNotNull(instance.state.value.dataStates[Dataset.DENYLIST])
+        assertNull(data.generationId)
+        assertFalse(data.pending)
+        assertEquals(setOf(Rule.NO_DATA), data.rules)
+    }
+
+    @Test
+    fun `a bundled denylist rejects a leaf and a listed anchor and a fresh instance reads its own file`() {
+        val leaf = TestPki.loopback.certificate
+        val anchor = TestPki.ca
+        val chain = listOf(leaf, anchor)
+        for (listed in chain) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val hash = digest.digest(listed.publicKey.encoded).joinToString("") { "%02x".format(it) }
+            val instance =
+                withDenylist(denylist(entries = listOf(hash)).encodeToByteArray()) {
+                    bare()
+                        .enforcement(Enforcement.ENFORCE)
+                        .policy(noneRequired)
+                        .revocationEngine(StubEngine())
+                        .also { it.platformTrust = PerDelegateTrust() }
+                        .build()
+                        .also {
+                            opened += it
+                            it.start()
+                        }
+                }
+            val expected =
+                Finding.PathHit
+                    .Builder()
+                    .rule(Rule.DENYLIST)
+                    .dataset(Dataset.DENYLIST)
+                    .certSha256(digest.digest(listed.encoded))
+                    .onReportedPath(true)
+                    .recordId(null)
+                    .build()
+            val verdict = assertIs<Verdict.Rejected>(instance.evaluate(chain))
+            assertEquals(Rule.DENYLIST, verdict.rule)
+            assertEquals(listOf(expected), verdict.findings.filterIsInstance<Finding.PathHit>())
+            instance.resetStateBlocking()
+            val after = assertIs<Verdict.Rejected>(instance.evaluate(chain))
+            assertEquals(listOf(expected), after.findings.filterIsInstance<Finding.PathHit>())
+            instance.close()
+        }
     }
 
     /** Runs [block] with a thread context class loader serving [bytes] as `/revokt/denylist.json` from a temp file. */

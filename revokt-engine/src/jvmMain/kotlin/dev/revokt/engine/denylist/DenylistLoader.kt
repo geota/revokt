@@ -79,13 +79,14 @@ internal object DenylistLoader {
 
     /**
      * The file [open] opens (null: there is none, [DenylistLoad.Absent]), read to at most [maxBytes] + 1 bytes and
-     * parsed ([DenylistFile.parse]). An open or read that throws is [DenylistLoad.Unreadable]; a fatal error propagates
+     * parsed ([DenylistFile.parse]). An open, read or parse that throws is [DenylistLoad.Unreadable]; a fatal error propagates
      * (spec §5.5's catch rule).
      */
     @Suppress("TooGenericExceptionCaught") // onecrl.md §3: a read that throws short of a fatal error is ignored.
     fun read(
         open: () -> InputStream?,
         maxBytes: Long = RevoktLimits.MAX_JSON_BYTES,
+        parse: (ByteArray, Long) -> DenylistFile = DenylistFile::parse,
     ): DenylistLoad {
         var failure: Throwable? = null
         val bytes =
@@ -99,18 +100,23 @@ internal object DenylistLoader {
         return when {
             failure != null -> DenylistLoad.Unreadable("the file's read threw ${failure::class.java.name}", failure)
             bytes == null -> DenylistLoad.Absent
-            else -> parsed(bytes, maxBytes)
+            else -> parsed(bytes, maxBytes, parse)
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Same §5.5 boundary as the resource read.
     private fun parsed(
         bytes: ByteArray,
         maxBytes: Long,
+        parse: (ByteArray, Long) -> DenylistFile,
     ): DenylistLoad =
         try {
-            DenylistLoad.Loaded(DenylistFile.parse(bytes, maxBytes))
+            DenylistLoad.Loaded(parse(bytes, maxBytes))
         } catch (e: DenylistMalformedException) {
             DenylistLoad.Unreadable(e.message)
+        } catch (t: Throwable) {
+            absorb(t)
+            DenylistLoad.Unreadable("the file's parse threw ${t::class.java.name}", t)
         }
 
     /**

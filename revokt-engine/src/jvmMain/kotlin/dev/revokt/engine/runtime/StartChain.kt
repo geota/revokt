@@ -120,7 +120,8 @@ private fun reportDenylist(
         is DenylistLoad.Unreadable -> {
             val message = "the bundled denylist /${DenylistLoader.RESOURCE} is ignored: ${load.reason}"
             unreadable(message)
-            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message", load.cause)
+            // The exception may contain file contents in its message or cause chain (onecrl.md §3).
+            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message")
         }
 
         is DenylistLoad.Loaded -> {

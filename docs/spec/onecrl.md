@@ -124,15 +124,18 @@ and takes no part in path building, so the worst a forged denylist does is rejec
 then the thread context loader, synchronously before the lifecycle flip, so no handshake past flow step 1 runs without
 it; there is no configuration member. For the configuration diagnostics in spec §4, a bundled denylist is a local
 data source when the resource is present, including when unreadable; before the read, a failed resource lookup is
-not treated as absence. After the read, its presence is the completed read's outcome for the life of the instance.
-Absent from the classpath, `DENYLIST` has no generation and nothing is reported beyond `dataStates`. A file over
+not treated as absence. Each validation pass that needs denylist presence observes it once. After the read, its
+presence is the completed read's outcome for the life of the instance. Before the flip, startup reconciles the
+configuration WARNINGs with that outcome; a resource that disappears after initial validation does not throw at
+this step (`DenylistStartTest`). Absent from the classpath, `DENYLIST` has no generation and no loading warning. A file over
 `MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
 that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending, a member missing or
-another member; member order and whitespace are not read, B162), or one whose read
+another member; member order and whitespace are not read, B162), or one whose read or parse
 throws short of a fatal error, is ignored with the sticky warning `SEED_UNREADABLE` with `dataset = DENYLIST`, and
-`start()` does not throw for it; `inputs` is not read. A loaded file is the `DENYLIST` generation for the life of the
-instance: `generationId` is its `date`, `sourceTimestampMillis` that date at 00:00 UTC, `fromSeed` false and `seedFormat`
-null; it is never stored and never synced.
+`start()` does not throw for it; warnings and logs name the failed clause or operation and exception class, never
+file contents or exception text (`DenylistStepTest`); `inputs` is not read. A loaded file is the `DENYLIST` generation
+for the life of the instance: `generationId` is its `date`, `sourceTimestampMillis` that date at 00:00 UTC, `fromSeed`
+false and `seedFormat` null; it is never stored and never synced.
 
 **A denylist hit** on a certificate, the L1 test of §4 (`DenylistMatchTest`): `SHA-256(rawSpki)` is in `spkiSha256`.
 

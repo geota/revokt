@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -82,6 +83,37 @@ class DenylistStepTest {
         assertTrue(reportedSource)
         assertEquals(1, warningsAtReport)
         assertEquals(emptyMap(), snapshot.snapshot.datasets)
+    }
+
+    @Test
+    fun `completed failures are retained across subsequent start attempts`() {
+        for (outcome in listOf(DenylistLoad.Absent, DenylistLoad.Unreadable("test"))) {
+            val recorded = mutableListOf<String>()
+            val retried = DenylistStep(snapshot, { _, _, _ -> }, ::empty, recorded::add)
+            retried.start { outcome }
+            retried.start { error("must not read again") }
+            assertNull(retried.generation)
+            assertNull(snapshot.snapshot.pathEvidence[Dataset.DENYLIST])
+            assertEquals(outcome != DenylistLoad.Absent, retried.hasSource())
+            assertEquals(if (outcome == DenylistLoad.Absent) 0 else 1, recorded.size)
+        }
+    }
+
+    @Test
+    fun `unreadable read errors never send input contents to the logger`() {
+        val secret = "private input"
+        val logs = mutableListOf<Pair<String, Throwable?>>()
+        val reporting =
+            DenylistStep(snapshot, { _, message, cause -> logs += message to cause }, ::empty, warnings::add)
+        reporting.start {
+            DenylistLoader.read({ throw java.io.IOException(secret, IllegalStateException(secret)) })
+        }
+        assertEquals(1, warnings.size)
+        assertEquals(1, logs.size)
+        assertFalse(secret in warnings.single())
+        assertFalse(secret in logs.single().first)
+        assertTrue("read threw java.io.IOException" in logs.single().first)
+        assertNull(logs.single().second)
     }
 
     @Test
