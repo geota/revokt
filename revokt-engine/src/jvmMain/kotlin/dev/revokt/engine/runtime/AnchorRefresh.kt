@@ -21,7 +21,7 @@ import kotlin.time.TimeSource
 
 /**
  * When one trust manager rebuilds its anchor snapshot (spec §4 `refreshAnchors`, §5.1 "Anchor snapshot", the
- * walker-reason trigger of trust-managers.md "Caches"), and what its failed rebuilds left on its status. A rebuild
+ * walker-reason trigger of trust-managers.md "Anchor refresh"), and what its failed rebuilds left on its status. A rebuild
  * starts at most once per `ANCHOR_REFRESH_MIN_INTERVAL` on [timeSource], the monotonic `TimeSource`, and never while
  * another of this trust manager's is in flight: [request] then gets one deferred rebuild, shared, which starts at the
  * later of the in-flight rebuild's end and the interval's end; [trigger] starts nothing then. The rebuild itself is
@@ -65,7 +65,7 @@ public class AnchorRefresh(
     private var lastFailedAtMillis: Long? = null
 
     /**
-     * The walker-reason trigger (trust-managers.md "Caches"): a flow step 3 result whose walker reason, the walk's own,
+     * The walker-reason trigger (trust-managers.md "Anchor refresh"): a flow step 3 result whose walker reason, the walk's own,
      * read before any `PLATFORM_ONLY` promotion ([PathDetail.walkerReason]), is `NO_CANDIDATE` or `UNANCHORED` starts a
      * rebuild, unless one is in flight or deferred, or one started within `ANCHOR_REFRESH_MIN_INTERVAL`: then it drops
      * its request. It never throws a non-fatal error: the triggering verdict stands whatever the launch does.
@@ -86,7 +86,7 @@ public class AnchorRefresh(
     }
 
     /**
-     * `refreshAnchors()` (spec §4, trust-managers.md "Caches"): a new rebuild when none is in flight or deferred and
+     * `refreshAnchors()` (spec §4, trust-managers.md "Anchor refresh"): a new rebuild when none is in flight or deferred and
      * none started within `ANCHOR_REFRESH_MIN_INTERVAL`; else the one deferred rebuild, which every request until it
      * starts shares, and which starts at the later of the in-flight rebuild's end and the interval's end, so a rebuild
      * that may have read the store before this request never answers it. A launcher that cannot start or defer one

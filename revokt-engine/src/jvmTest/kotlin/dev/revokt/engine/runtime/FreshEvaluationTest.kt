@@ -55,7 +55,6 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -293,10 +292,10 @@ class FreshEvaluationTest {
         val r = Manager()
         r.handshake(host = "a.test")
         assertTrue("anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
-        val hit = r.handshake(host = "b.test")
+        val second = r.handshake(host = "b.test")
         assertTrue("anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
         assertEquals(2, events.size, "each evaluation emits")
-        assertEquals(PathStatus.FOUND, hit.path.status)
+        assertEquals(PathStatus.FOUND, second.path.status)
         assertEquals(2, r.decides)
     }
 
@@ -440,9 +439,9 @@ class FreshEvaluationTest {
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val r = Manager(engine)
         val k6 = certificates(leaf6.der, h.intermediate.der)
-        val miss = r.handshake(k6, host = "a.test")
-        val hit = r.handshake(k6, host = "b.test")
-        for (v in listOf(miss, hit)) {
+        val first = r.handshake(k6, host = "a.test")
+        val second = r.handshake(k6, host = "b.test")
+        for (v in listOf(first, second)) {
             assertEquals(PathStatus.PARSE_FAILED, v.path.status)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertNull(v.crlite)
@@ -509,21 +508,6 @@ class FreshEvaluationTest {
         val s = status()
         assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
         assertEquals(1, s.rejects.getValue(Rule.REVOKED))
-    }
-
-    @Test
-    fun `a TtlCache entry is absolute from insertion`() {
-        val cache =
-            dev.revokt.engine.evaluate
-                .TtlCache<String, String>(2, 10.milliseconds, time)
-        cache.put("a", "1")
-        time += 5.milliseconds
-        assertEquals("1", cache["a"])
-        time += 5.milliseconds
-        assertNull(cache["a"])
-        cache.put("a", "2")
-        assertEquals("2", cache["a"], "a put after expiry replaces it with a fresh entry")
-        assertEquals(1, cache.size)
     }
 
     private fun snapshotOf(epoch: Long): GenerationSnapshot =

@@ -24,7 +24,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * [owner]'s loader tasks that are not syncs or resets (spec §5.1 "Anchor snapshot", trust-managers.md "Caches", spec
+ * [owner]'s loader tasks that are not syncs or resets (spec §5.1 "Anchor snapshot", trust-managers.md "Anchor refresh", spec
  * testing.md): the `refreshAnchors()` rebuilds, launched, deferred and run on the loader, and the test-data publishes,
  * tracked in one set that [Revokt.close] fails once the loader's stop has dropped them. A handshake thread launches a
  * rebuild, so the launch never takes the factory lock; the test-data hook takes it exactly where [Revokt] took it.
@@ -86,7 +86,7 @@ internal class LoaderRebuilds(
     }
 
     /**
-     * Registers a deferred `refreshAnchors()` rebuild's [future] the moment it is created (trust-managers.md "Caches"),
+     * Registers a deferred `refreshAnchors()` rebuild's [future] the moment it is created (trust-managers.md "Anchor refresh"),
      * so [Revokt.close] fails it with `IllegalStateException("closed")` whatever it is waiting for: its timer, or a rebuild in
      * flight that the loader's stop may drop. Throws [IllegalStateException] once [Revokt.close] has cleared the loader.
      */
@@ -103,7 +103,7 @@ internal class LoaderRebuilds(
     }
 
     /**
-     * Sets a deferred rebuild's timer (trust-managers.md "Caches"): [task] runs on the loader's timer after
+     * Sets a deferred rebuild's timer (trust-managers.md "Anchor refresh"): [task] runs on the loader's timer after
      * [delayMillis]; the loader's stop drops it, and [Revokt.close] fails the future [trackRefresh] registered. Throws
      * [IllegalStateException] when no loader takes it.
      */
@@ -123,7 +123,7 @@ internal class LoaderRebuilds(
      * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
      * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
      * as one reference, on the instance and, for [Revokt.trustManager], for [Revokt.evaluator] too, unless its `sha256` equals the
-     * current one's: then the current snapshot and its id stay, so the caches are not flushed. A failed build keeps the
+     * current one's: then the current snapshot and its id stay. A failed build keeps the
      * current snapshot, is logged at `WARN` and counted on the instance's status. A build that ends once [Revokt.close] has
      * flipped the lifecycle publishes nothing; one that read `STARTED` just before the flip may still publish, which
      * nothing reads: handshakes in `CLOSED` stop at flow step 1, and [Revokt.close] clears [Revokt.indexed] only after the loader
@@ -174,7 +174,7 @@ internal class LoaderRebuilds(
                 }
             // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
             if (built == null || lifecycle != RevoktLifecycle.STARTED) return
-            // The same anchor set: the current snapshot and id stay, so the caches keep their entries.
+            // The same anchor set: the current snapshot and id stay.
             if (tm.anchors
                     ?.snapshot
                     ?.sha256

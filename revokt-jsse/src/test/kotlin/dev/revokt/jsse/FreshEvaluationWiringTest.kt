@@ -158,6 +158,7 @@ class FreshEvaluationWiringTest {
         assertIs<Verdict.Rejected>(evaluated)
         val other = TestPki.recordingTrustManager()
         revokt.evaluate(chain.toList(), delegate = other)
+        assertEquals(3, revokt.status().evaluations)
         assertEquals(3, events.size)
     }
 
@@ -176,7 +177,7 @@ class FreshEvaluationWiringTest {
                 .rule(Rule.NO_DATA, Outcome.REJECT)
                 .build()
         val revokt = builder(policy = requiring, fallback = true).seed(seed.source).open()
-        val starter = thread(name = "cache-start") { revokt.start() }
+        val starter = thread(name = "evaluation-start") { revokt.start() }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (revokt.lifecycleNow != RevoktLifecycle.STARTED) {
             check(System.nanoTime() < deadline) { "start() did not flip" }

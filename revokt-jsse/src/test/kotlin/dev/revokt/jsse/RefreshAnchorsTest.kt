@@ -150,7 +150,7 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `refreshAnchors() over an unchanged anchor set keeps the snapshot and its id, `() {
+    fun `refreshAnchors() over an unchanged anchor set keeps the snapshot and its id`() {
         val revokt = started()
         val tm = revokt.trustManager
         tm.checkServerTrusted(testChain, "UNKNOWN")

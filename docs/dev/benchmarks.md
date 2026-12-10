@@ -42,7 +42,7 @@ Two generation sizes:
 |---|---|
 | `firstContact` | `Evaluator.evaluate` of a chain the `Revokt` has never seen: a new verifier (no cached key) and an empty cross-call memo, built outside the measurement. The walk verifies every link. |
 | `evaluate` | `Evaluator.evaluate` of a chain seen before: the walk's verifications are memo hits. This is the evaluator-only measurement. |
-| `warmHandshake` | A trust manager's flow steps 2–3b (`Handshakes.evaluate`) with the signature memo populated: goal 5's warm p95. Every call evaluates freshly. It measures revokt's evaluation, not the delegate's platform validation (step 1). |
+| `warmHandshake` | A trust manager's flow steps 2–3a (`Handshakes.evaluate`) with no listener registered and the signature memo populated: goal 5's warm p95. Every call evaluates freshly. It measures revokt's evaluation, not the delegate's platform validation (step 1). |
 | `query` | `KotlinRevocationEngine.query` alone, each honest chain's query in turn. |
 | `prepare` | `KotlinRevocationEngine.prepare` of the whole generation (spec §6.4's load). |
 

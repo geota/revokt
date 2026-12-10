@@ -79,7 +79,7 @@ internal class BenchWorld(
     /** One evaluator over one verifier and memo, shared by every call: a running `Revokt`'s. */
     val evaluator: RevoktEvaluator = freshEvaluator()
 
-    /** The trust managers' handshakes over [evaluator], counting and emitting as a running `Revokt`'s do. */
+    /** The trust managers' handshakes over [evaluator], counting as a running `Revokt`'s do, with no listener registered. */
     val handshakes: Handshakes =
         StatusCounters().let { counters ->
             Handshakes(
@@ -93,7 +93,7 @@ internal class BenchWorld(
             )
         }
 
-    /** Flow steps 2–3b of a warm trust manager handshake. */
+    /** Flow steps 2–3a of a warm trust manager handshake, with no listener registered. */
     fun handshake(chain: Array<X509Certificate>): Verdict =
         handshakes.evaluate(chain, null, indexed, Enforcement.ENFORCE)
 
