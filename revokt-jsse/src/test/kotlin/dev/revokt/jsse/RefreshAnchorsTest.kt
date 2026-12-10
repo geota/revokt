@@ -41,10 +41,10 @@ import kotlin.time.TestTimeSource
 
 /**
  * `RevoktTrustManager.refreshAnchors()` and `status()` (spec §4, §5.1 "Anchor snapshot", the walker-reason trigger of
- * trust-managers.md "Caches"): a rebuild on the loader publishes a new snapshot and id whole, so both caches miss; a
+ * trust-managers.md "Anchor refresh"): a rebuild on the loader publishes a new snapshot and id whole, for the next evaluation; a
  * failed one keeps the snapshot and is counted; rebuilds start at most once per `ANCHOR_REFRESH_MIN_INTERVAL` on the
  * builder's `TimeSource`, never while one is in flight; refresh is disabled after `close()`. The trigger's own rules
- * are `CacheTest`'s (revokt-engine); the weak hold of a queued rebuild is `TrustManagerRegistryTest`'s.
+ * are `FreshEvaluationTest`'s (revokt-engine); the weak hold of a queued rebuild is `TrustManagerRegistryTest`'s.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class RefreshAnchorsTest {
@@ -120,14 +120,12 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `data-path (h) refreshAnchors() after the anchor set changed - the id advances, both caches miss`() {
+    fun `data-path (h) refreshAnchors() after the anchor set changed - the id advances`() {
         val revokt = started()
         val tm = revokt.trustManager
         tm.checkServerTrusted(testChain, "UNKNOWN")
         tm.checkServerTrusted(testChain, "UNKNOWN")
         val before = tm.statusNow()
-        assertEquals(1, before.verdictCacheHits)
-        assertEquals(0, before.pathCacheHits)
         assertEquals(1, before.anchorCount)
         store = changed
         tm.refreshAnchors().await()
@@ -136,8 +134,6 @@ class RefreshAnchorsTest {
         assertEquals(2, after.anchorCount)
         tm.checkServerTrusted(testChain, "UNKNOWN")
         val next = tm.statusNow()
-        assertEquals(1, next.verdictCacheHits, "a verdict-cache miss")
-        assertEquals(0, next.pathCacheHits, "a path-cache miss: pathCacheHits unchanged")
         assertTrue(
             logged.any { it.first == LogLevel.DEBUG && "anchorSnapshotId=${after.anchorSnapshotId}" in it.second },
         )
@@ -154,7 +150,7 @@ class RefreshAnchorsTest {
     }
 
     @Test
-    fun `refreshAnchors() over an unchanged anchor set keeps the snapshot and its id, and the caches keep hitting`() {
+    fun `refreshAnchors() over an unchanged anchor set keeps the snapshot and its id, `() {
         val revokt = started()
         val tm = revokt.trustManager
         tm.checkServerTrusted(testChain, "UNKNOWN")
@@ -166,7 +162,6 @@ class RefreshAnchorsTest {
         assertEquals(before.anchorSnapshotId, after.anchorSnapshotId)
         assertEquals(0, after.anchorRefreshFailures)
         tm.checkServerTrusted(testChain, "UNKNOWN")
-        assertEquals(1, tm.statusNow().verdictCacheHits, "a verdict-cache hit")
     }
 
     @Test
@@ -306,7 +301,6 @@ class RefreshAnchorsTest {
         assertNotEquals(before, tm.statusNow().anchorSnapshotId)
         tm.checkServerTrusted(testChain, "UNKNOWN")
         assertTrue(": ${PathStatus.FOUND}:" in logged.last { it.first == LogLevel.DEBUG }.second)
-        assertEquals(0, tm.statusNow().verdictCacheHits, "the new snapshot id missed the verdict cache")
     }
 
     @Test
@@ -345,7 +339,7 @@ class RefreshAnchorsTest {
         assertEquals(before, tm.anchors?.snapshot?.id, "nothing published after close()")
         assertEquals(
             0,
-            tm.refresh.status(tm.anchors, tm.caches, NOW).anchorRefreshFailures,
+            tm.refresh.status(tm.anchors, NOW).anchorRefreshFailures,
             "a closed rebuild is no failure",
         )
     }

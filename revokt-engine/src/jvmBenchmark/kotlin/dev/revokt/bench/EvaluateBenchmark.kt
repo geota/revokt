@@ -10,7 +10,6 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Verdict
-import dev.revokt.engine.runtime.TrustManagerCaches
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Level
@@ -33,9 +32,8 @@ import java.util.concurrent.TimeUnit
  *   and an empty cross-call memo for each call, built outside the measurement): the walk verifies every link, at most
  *   depth + 1.
  * - [evaluate]: `Evaluator.evaluate` of a chain seen before: the walk's verifications are cross-call memo hits. It has
- *   no path cache (spec §4), so this is the uncached cost 0.2's benchmark row names.
- * - [pathCached]: a trust manager's flow steps 2 and 3 with the chain's path cached and the verdict cache missing (a new
- *   policy epoch each call): goal 5's "p95 under 1 ms with the JIT warm and the chain's path cached".
+ *   signature memo hits only.
+ * - [warmHandshake]: the trust manager flow with the signature memo populated (goal 5).
  */
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.SampleTime)
@@ -50,7 +48,6 @@ public open class EvaluateBenchmark {
     private lateinit var world: BenchWorld
     private lateinit var request: EvaluationRequest
     private lateinit var certificates: Array<X509Certificate>
-    private lateinit var caches: TrustManagerCaches
 
     @Setup(Level.Trial)
     public fun setUp() {
@@ -58,12 +55,10 @@ public open class EvaluateBenchmark {
         val bytes = BenchInputs.chain(chain)
         request = BenchWorld.request(bytes)
         certificates = BenchInputs.certificates(bytes)
-        caches = TrustManagerCaches()
         val verdict = world.evaluator.evaluate(request)
         check(verdict.path.status == PathStatus.FOUND) { "$chain is not honest here: $verdict" }
-        world.handshake(certificates, caches)
-        world.handshake(certificates, caches)
-        check(caches.pathCacheHits == 1L) { "$chain: the second handshake missed the path cache" }
+        world.handshake(certificates)
+        world.handshake(certificates)
     }
 
     @TearDown(Level.Trial)
@@ -75,7 +70,7 @@ public open class EvaluateBenchmark {
     public fun evaluate(): Verdict = world.evaluator.evaluate(request)
 
     @Benchmark
-    public fun pathCached(): Verdict = world.handshake(certificates, caches)
+    public fun warmHandshake(): Verdict = world.handshake(certificates)
 }
 
 /** [EvaluateBenchmark]'s first contact, alone in its class for its per-call setup. */

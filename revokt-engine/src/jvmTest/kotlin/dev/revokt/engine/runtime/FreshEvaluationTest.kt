@@ -5,14 +5,12 @@
 
 package dev.revokt.engine.runtime
 
-import dev.revokt.AnchorSnapshot
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.EvaluatorRig
 import dev.revokt.Exemption
 import dev.revokt.FakeX509Certificate
-import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
 import dev.revokt.LogLevel
 import dev.revokt.Outcome
@@ -27,10 +25,9 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
-import dev.revokt.VerifyResult
+import dev.revokt.engine.evaluate.DAY
 import dev.revokt.engine.evaluate.EPOCH
-import dev.revokt.engine.evaluate.PathEntry
-import dev.revokt.engine.evaluate.PathKey
+import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
@@ -38,19 +35,13 @@ import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
-import dev.revokt.engine.parse.TestCert
-import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk
-import dev.revokt.engine.walker.PathDecision
-import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.testing.Honest
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
@@ -58,27 +49,20 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
-/**
- * A trust manager's path and verdict caches on the handshake path ([Handshakes] over [TrustManagerCaches]; spec §5.1
- * flow steps 2, 3a and 3b, "Caches" in trust-managers.md, §4 `RevoktStatus.verdictCacheHits`): the `CacheTest` row of
- * test-plan.md §9 and the `Rule` model's [0.3] cache items, on a fake `TimeSource`. Each key component, each TTL and
- * each no-cache rule has a test that fails when it is dropped. The `caches { }` member and the wiring into
- * `RevoktTrustManager` are `CacheWiringTest`'s (revokt-jsse); the walker-reason trigger is tested here over
- * [AnchorRefresh] with recorded launches, and `refreshAnchors()` itself in `RefreshAnchorsTest` (revokt-jsse).
- */
+/** Fresh evaluations and anchor refresh scheduling (spec §5.1; trust-managers.md). */
 @Timeout(60)
-@Suppress("LargeClass") // The test plan's one CacheTest row, which the spec cites by test name.
-class CacheTest {
+@Suppress("LargeClass") // The test plan's one FreshEvaluationTest row, which the spec cites by test name.
+class FreshEvaluationTest {
     private val counters = StatusCounters()
     private val listeners = Listeners(counters)
     private val time = TestTimeSource()
@@ -103,28 +87,24 @@ class CacheTest {
     private fun certificates(vararg ders: ByteArray): Array<X509Certificate> =
         ders.map { der -> FakeX509Certificate({ der }) }.toTypedArray()
 
-    private fun caches(
-        pathEntries: Int = 256,
-        verdictEntries: Int = 1_024,
-    ) = TrustManagerCaches(pathEntries, verdictEntries, time)
-
-    /** A trust manager's handshakes over [honest] and its own caches, its decisions counted in [decides]. */
+    /** A trust manager's handshakes over [honest]  its decisions counted in [decides]. */
     private inner class Manager(
         engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
         fallback: PathBuilderFallback? = null,
+        clock: () -> Long = { NOW },
         verifier: (SignatureVerifier) -> SignatureVerifier = { it },
         private val throwOnDecide: () -> Boolean = { false },
     ) {
         var decides = 0
         var policyPair = PolicyPair(policy, 0)
-        var shadowPair: PolicyPair<RevoktPolicy?> = PolicyPair(null, 0)
-        val caches = caches()
+        var shadowPair: RevoktPolicy? = null
         val rig =
             EvaluatorRig(
                 honest,
                 engine = engine,
                 fallback = fallback,
+                clock = clock,
                 verifier = verifier,
                 decidePresented = { c, index, snapshot, context ->
                     decides++
@@ -138,34 +118,30 @@ class CacheTest {
             presented: Array<X509Certificate> = chain,
             host: String? = null,
             enforcement: Enforcement = Enforcement.ENFORCE,
-            cache: TrustManagerCaches = caches,
-        ): Verdict = handshakes.evaluate(presented, host, rig.indexed!!, enforcement, caches = cache)
+        ): Verdict = handshakes.evaluate(presented, host, rig.indexed!!, enforcement)
 
-        /** The `DEBUG` line of the last evaluation that ran (a verdict-cache hit runs none). */
+        /** The `DEBUG` line of the last evaluation that ran. */
         fun lastDebug(): String = rig.logged.last { it.first == LogLevel.DEBUG }.second
     }
 
     private fun status() = counters.status(0)
 
     @Test
-    fun `a verdict-cache hit returns the cached verdict, counts as a miss does with verdictCacheHits, emits nothing`() {
+    fun `each handshake decides, counts and emits`() {
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         val first = r.handshake()
         val second = r.handshake()
-        assertSame(first, second, "the cached verdict")
-        assertEquals(1, r.decides, "no second decide: no parse")
-        assertEquals(1, events.size, "a hit emits no event")
-        assertEquals(1, r.caches.verdictCacheHits)
-        assertEquals(0, r.caches.pathCacheHits, "a verdict-cache hit never reaches the path cache")
+        assertNotSame(first, second)
+        assertEquals(2, r.decides)
+        assertEquals(2, events.size)
         val s = status()
-        assertEquals(1, s.verdictCacheHits)
         assertEquals(2, s.evaluations)
         assertEquals(2, s.fired.getValue(Rule.NO_SCTS))
         assertEquals(2, s.chainSources.values.sum())
     }
 
     @Test
-    fun `Rule model ENFORCE with a revoked chain twice within the verdict-cache TTL - two rejects, one event`() {
+    fun `Rule model ENFORCE with a revoked chain twice - two rejects, two events`() {
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val r = Manager(engine)
         repeat(2) {
@@ -175,79 +151,12 @@ class CacheTest {
         }
         val s = status()
         assertEquals(2, s.rejects.getValue(Rule.REVOKED))
-        assertEquals(1, events.size)
-        assertEquals(1, engine.queries.size, "the hit queries nothing")
+        assertEquals(2, events.size)
+        assertEquals(2, engine.queries.size)
     }
 
     @Test
-    fun `a verdict-cache entry expires 60 s after insertion and a hit does not extend it`() {
-        val r = Manager()
-        r.handshake()
-        time += 30.seconds
-        r.handshake()
-        assertEquals(1, r.caches.verdictCacheHits)
-        time += 30.seconds - 1.nanoseconds
-        r.handshake()
-        assertEquals(2, r.caches.verdictCacheHits, "59.999999999 s after insertion: still live")
-        time += 1.nanoseconds
-        r.handshake()
-        assertEquals(2, r.caches.verdictCacheHits, "60 s after insertion it has expired, however often it was hit")
-        assertEquals(2, events.size, "the expired entry is a miss: a second event")
-        assertEquals(1, r.caches.pathCacheHits, "and a path-cache hit")
-    }
-
-    @Test
-    fun `a path-cache entry expires 10 min after insertion and a hit does not extend it`() {
-        val r = Manager()
-        r.handshake(host = "a.test")
-        time += 5.minutes
-        // Another host: a verdict-cache miss, a path-cache hit on the JVM.
-        r.handshake(host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
-        time += 5.minutes - 1.nanoseconds
-        r.handshake(host = "c.test")
-        assertEquals(2, r.caches.pathCacheHits, "just under 10 min: still live")
-        assertEquals(1, r.decides)
-        time += 1.nanoseconds
-        r.handshake(host = "d.test")
-        assertEquals(2, r.caches.pathCacheHits, "10 min after insertion it has expired")
-        assertEquals(2, r.decides, "decided again")
-    }
-
-    @Test
-    fun `pathEntries = 2 - a third distinct chain evicts the least recently used`() {
-        val r = Manager()
-        val cache = caches(pathEntries = 2)
-        val a = chain
-        val b = certificates(h.leaf.der)
-        val c = certificates(h.leaf.der, h.intermediate.der, h.intermediate.der)
-        var host = 0
-
-        fun shake(presented: Array<X509Certificate>) = r.handshake(presented, "h${host++}.test", cache = cache)
-        shake(a)
-        shake(b)
-        shake(a) // a is now the most recently used
-        assertEquals(2, r.decides)
-        shake(c) // evicts b
-        shake(a)
-        assertEquals(3, r.decides, "a survived")
-        shake(b)
-        assertEquals(4, r.decides, "b was evicted")
-    }
-
-    @Test
-    fun `verdictEntries = 1 - a second chain evicts the first`() {
-        val r = Manager()
-        val cache = caches(verdictEntries = 1)
-        r.handshake(cache = cache)
-        r.handshake(certificates(h.leaf.der), cache = cache)
-        r.handshake(cache = cache)
-        assertEquals(0, cache.verdictCacheHits)
-        assertEquals(3, events.size)
-    }
-
-    @Test
-    fun `a generation install misses the verdict cache and hits the path cache`() {
+    fun `a generation install is visible on the next evaluation`() {
         var answer = CrliteQueryResult.NOT_REVOKED
         val engine = StubEngine { answer }
         val r = Manager(engine)
@@ -258,24 +167,45 @@ class CacheTest {
         val after = r.handshake()
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(after).rule, "the stale accept is not served")
         assertEquals(EPOCH + 1, after.generationEpoch)
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(1, r.caches.pathCacheHits, "the path cache is valid across installs")
-        assertEquals(1, r.decides)
-        assertEquals(2, engine.queries.size, "a path-cache hit still queries step 7")
+        assertEquals(2, r.decides)
+        assertEquals(2, engine.queries.size)
     }
 
     @Test
-    fun `the generation the key holds is the one the evaluation read, read once`() {
+    fun `a clock-only staleness transition applies on the next evaluation`() {
+        var now = NOW
+        val threshold = 3 * DAY
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.STALE, Outcome.REJECT)
+                .rejectStaleAfterMillis(Dataset.CRLITE, threshold)
+                .build()
+        val r = Manager(policy = policy, clock = { now })
+        val fresh = r.handshake()
+        assertIs<Verdict.Accepted>(fresh)
+        assertFalse(fresh.dataStates.getValue(Dataset.CRLITE).stale)
+        now += threshold + 1
+        val stale = r.handshake()
+        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(stale).rule)
+        assertTrue(stale.dataStates.getValue(Dataset.CRLITE).stale)
+        assertEquals(threshold + 1, stale.dataStates.getValue(Dataset.CRLITE).ageMillis)
+        assertEquals(fresh.generationEpoch, stale.generationEpoch)
+        assertEquals(2, r.decides)
+    }
+
+    @Test
+    fun `the generation is read once`() {
         val r = Manager()
         r.handshake()
-        assertEquals(1, r.rig.generationReads, "one read per handshake, shared by the key and the evaluation")
+        assertEquals(1, r.rig.generationReads, "one generation read per handshake")
         r.handshake()
         assertEquals(2, r.rig.generationReads)
         assertEquals(EPOCH, assertIs<Verdict.Accepted>(r.handshake()).generationEpoch)
     }
 
     @Test
-    fun `a cached pending allow is not served once NO_DATA should fire`() {
+    fun `pending allows are counted per evaluation and NO_DATA fires when pending ends`() {
         val requiring =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -288,219 +218,101 @@ class CacheTest {
         assertIs<Verdict.Accepted>(pending, "a pending dataset allows")
         assertEquals(1, status().pendingAllows.getValue(Dataset.CRLITE))
         assertIs<Verdict.Accepted>(r.handshake())
-        assertEquals(1, status().pendingAllows.getValue(Dataset.CRLITE), "pendingAllows counts verdicts computed")
+        assertEquals(2, status().pendingAllows.getValue(Dataset.CRLITE))
         // The start task ends with no generation: pending clears and generationEpoch advances (CrliteRuntime).
         r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)), null)
         assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rule)
     }
 
     @Test
-    fun `a policy change misses the verdict cache only`() {
+    fun `a policy change applies on the next call`() {
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         assertIs<Verdict.Accepted>(r.handshake())
         r.policyPair = PolicyPair(RevoktPolicy.STRICT, 1)
         assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(r.handshake()).rule)
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(1, r.caches.pathCacheHits)
-        // A setter call with the same policy still publishes a new epoch, and the key is the epoch.
+        // A setter call with the same policy still publishes a new event epoch.
         r.policyPair = PolicyPair(RevoktPolicy.STRICT, 2)
         r.handshake()
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(2, r.caches.pathCacheHits)
+        assertEquals(2, events.last().policyEpoch)
     }
 
     @Test
-    fun `a shadow-policy change misses the verdict cache only`() {
+    fun `a shadow policy change applies on the next call`() {
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         r.handshake()
         assertNull(events.last().shadowVerdict)
-        r.shadowPair = PolicyPair(RevoktPolicy.STRICT, 1)
+        r.shadowPair = RevoktPolicy.STRICT
         r.handshake()
-        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rule, "the shadow verdict is not the cached null")
-        r.shadowPair = PolicyPair(null, 2)
+        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rule, "the new shadow policy applies")
+        r.shadowPair = null
         r.handshake()
         assertNull(events.last().shadowVerdict)
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(2, r.caches.pathCacheHits)
         assertEquals(1, status().shadowWouldRejects.getValue(Rule.NO_SCTS))
     }
 
     @Test
-    fun `a verdict-cache hit counts the cached shadow verdict as a miss does`() {
+    fun `each evaluation counts its shadow verdict`() {
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
-        r.shadowPair = PolicyPair(RevoktPolicy.STRICT, 1)
+        r.shadowPair = RevoktPolicy.STRICT
         r.handshake()
         r.handshake()
-        assertEquals(1, r.caches.verdictCacheHits)
         assertEquals(2, status().shadowWouldRejects.getValue(Rule.NO_SCTS))
     }
 
     @Test
-    fun `the same chain under another host misses the verdict cache and, on the JVM, hits the path cache`() {
+    fun `each call uses its own normalized host`() {
         val r = Manager()
         r.handshake(host = "Example.COM.")
         r.handshake(host = "example.com")
-        assertEquals(1, r.caches.verdictCacheHits, "host' is the key: folded and the trailing dot stripped")
         r.handshake(host = "other.example")
         r.handshake(host = null)
-        assertEquals(1, r.caches.verdictCacheHits)
-        assertEquals(2, r.caches.pathCacheHits)
-        assertEquals(1, r.decides)
+        assertEquals(4, r.decides)
+        assertEquals(listOf("example.com", "example.com", "other.example", null), events.map { it.host })
     }
 
     @Test
-    fun `another anchor snapshot misses both caches`() {
+    fun `another anchor snapshot is used`() {
         val r = Manager()
         r.handshake()
         val other = EvaluatorRig.indexed(honest.snapshot, WalkerHarness.SNAPSHOT_ID + 1)
-        r.handshakes.evaluate(chain, null, other, Enforcement.ENFORCE, caches = r.caches)
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(0, r.caches.pathCacheHits)
+        r.handshakes.evaluate(chain, null, other, Enforcement.ENFORCE)
         assertEquals(2, r.decides)
         assertTrue("anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID + 1}" in r.lastDebug())
     }
 
     @Test
-    fun `another chain misses both caches`() {
+    fun `another chain is evaluated`() {
         val r = Manager()
         r.handshake()
         r.handshake(certificates(h.leaf.der))
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(0, r.caches.pathCacheHits)
         assertEquals(2, r.decides)
     }
 
     @Test
-    fun `a path-cache hit reports cacheHit and the key's anchorSnapshotId, counts, and emits one event`() {
+    fun `each call reports the anchorSnapshotId and emits one event`() {
         val r = Manager()
         r.handshake(host = "a.test")
-        assertTrue("cacheHit=false, anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
+        assertTrue("anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
         val hit = r.handshake(host = "b.test")
-        assertTrue("cacheHit=true, anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
-        assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(2, events.size, "a path-cache hit is a verdict-cache miss: it emits its event")
+        assertTrue("anchorSnapshotId=${WalkerHarness.SNAPSHOT_ID}" in r.lastDebug(), r.lastDebug())
+        assertEquals(2, events.size, "each evaluation emits")
         assertEquals(PathStatus.FOUND, hit.path.status)
-        assertEquals(1, r.decides)
+        assertEquals(2, r.decides)
     }
 
     @Test
-    fun `a path-cache entry holds no presented certificate bytes`() {
-        val r = Manager()
-        r.handshake()
-        val key = PathKey(chainHashOf(h.leaf.der, h.intermediate.der), WalkerHarness.SNAPSHOT_ID, host = null)
-        val entry = checkNotNull(r.caches.paths[key])
-        // Every value the entry holds, one level into its lists: none is, or holds, a presented certificate's encoding.
-        val held =
-            PathEntry::class.java.declaredFields.flatMap { field ->
-                field.isAccessible = true
-                val value = field.get(entry)
-                ((value as? List<*>) ?: listOf(value)).mapNotNull {
-                    when (it) {
-                        is ByteArray -> field.name to it.toByteString()
-                        is ByteString -> field.name to it
-                        else -> null
-                    }
-                }
-            }
-        for (der in listOf(h.leaf.der, h.intermediate.der).map { it.toByteString() }) {
-            for ((name, bytes) in held) assertTrue(bytes.indexOf(der) < 0, "$name holds a presented certificate")
-        }
-    }
-
-    private fun chainHashOf(vararg ders: ByteArray): ByteString {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        for (der in ders) {
-            digest.update(
-                java.nio.ByteBuffer
-                    .allocate(4)
-                    .putInt(der.size)
-                    .array(),
-            )
-            digest.update(der)
-        }
-        return digest.digest().toByteString()
-    }
-
-    /** A verifier that throws on every verification under one of [spkis], and asks [v] otherwise. */
-    private fun throwingFor(vararg spkis: ByteArray): (SignatureVerifier) -> SignatureVerifier =
-        { v ->
-            object : SignatureVerifier by v {
-                override fun verify(
-                    sigAlg: ByteArray,
-                    spki: ByteArray,
-                    message: ByteArray,
-                    signature: ByteArray,
-                ): VerifyResult =
-                    if (spkis.any { it.contentEquals(spki) }) {
-                        error("verifier threw")
-                    } else {
-                        v.verify(sigAlg, spki, message, signature)
-                    }
-            }
-        }
-
-    private fun spkiOf(der: ByteArray): ByteArray =
-        assertIs<CertificateParse.Parsed>(CertificateParser.parse(der)).certificate.rawSpki()
-
-    @Test
-    fun `a path-cache hit's verdict and counters equal the miss's, decide's findings and verifierErrors included`() {
-        // A decoy issuer, tried first, whose verification throws (INVALID plus a VerifierError on a branch the walk
-        // left), and a presented candidate whose outer and TBS AlgorithmIdentifiers differ (AlgorithmIdMismatch):
-        // decide findings no other field records. The path is FOUND through the intermediate, so it is cached.
-        val decoy = h.w.cert("Decoy", h.intermediate.subject, h.root.subject, signer = h.root.key)
-        val mismatched = TestCert(outerAlgorithm = TestDer.seq(TestDer.oid(WalkerCerts.SHA256_RSA))).der
-        val r = Manager(verifier = throwingFor(spkiOf(decoy.der)))
-
-        fun presented() = certificates(h.leaf.der, decoy.der, h.intermediate.der, mismatched)
-        val miss = r.handshake(presented(), host = "a.test")
-        val afterMiss = status()
-        val hit = r.handshake(presented(), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(PathStatus.FOUND, miss.path.status)
-        assertTrue(miss.findings.any { it is Finding.VerifierError }, "${miss.findings}")
-        assertTrue(miss.findings.any { it is Finding.AlgorithmIdMismatch }, "${miss.findings}")
-        assertEquals(miss, hit, "equal but for the timing field")
-        assertEquals(miss.findings, hit.findings)
-        val afterHit = status()
-        assertTrue(afterMiss.verifierErrors > 0)
-        assertEquals(2 * afterMiss.verifierErrors, afterHit.verifierErrors)
-        assertEquals(2 * afterMiss.candidatesDropped, afterHit.candidatesDropped)
-        assertEquals(2 * afterMiss.fallbackUsed, afterHit.fallbackUsed)
-        assertEquals(afterMiss.fired.mapValues { 2 * it.value }, afterHit.fired)
-        assertEquals(afterMiss.noIssuer.mapValues { 2 * it.value }, afterHit.noIssuer)
-        assertEquals(afterMiss.chainSources.mapValues { 2 * it.value }, afterHit.chainSources)
-        assertEquals(2 * afterMiss.evaluations, afterHit.evaluations)
-    }
-
-    @Test
-    fun `a decision a verifier error left short of FOUND caches neither its path nor its verdict`() {
-        // Every verification under the intermediate's key throws: NO_ISSUER(PLATFORM_ONLY) with a VerifierError, which
-        // DEFAULT allows with no CRLite query. A transient error is not remembered (spec §5.1 step 6).
-        val r = Manager(verifier = throwingFor(spkiOf(h.intermediate.der)))
-        val first = r.handshake()
-        assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
-        assertTrue(first.findings.any { it is Finding.VerifierError })
-        r.handshake()
-        assertEquals(2, r.decides, "decided again: no path-cache entry")
-        assertEquals(0, r.caches.pathCacheHits)
-        assertEquals(0, r.caches.verdictCacheHits, "and no verdict-cache entry")
-        assertEquals(2, events.size)
-    }
-
-    @Test
-    fun `a verdict-cache hit writes no DEBUG line, and a path-cache hit writes one`() {
+    fun `each call writes one DEBUG line`() {
         val r = Manager()
         r.handshake()
         val lines = r.rig.logged.count { it.first == LogLevel.DEBUG }
         r.handshake()
-        assertEquals(1, r.caches.verdictCacheHits)
-        assertEquals(lines, r.rig.logged.count { it.first == LogLevel.DEBUG }, "no evaluation ran")
-        r.handshake(host = "other.test")
         assertEquals(lines + 1, r.rig.logged.count { it.first == LogLevel.DEBUG })
+        r.handshake(host = "other.test")
+        assertEquals(lines + 2, r.rig.logged.count { it.first == LogLevel.DEBUG })
     }
 
     @Test
-    fun `a path-cache hit rebuilds an exemption's PresentedChain from the live chain`() {
+    fun `each call builds an exemption context from its live chain`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val exempting =
             RevoktPolicy.STRICT
@@ -518,7 +330,6 @@ class CacheTest {
         r.handshake(host = "a.test")
         // A live chain of other certificate objects with the same encodings: the same chain hash.
         r.handshake(certificates(h.leaf.der, h.intermediate.der), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
         assertEquals(2, seen.size)
         for (entries in seen) {
             assertContentEquals(h.leaf.der, entries[0].first)
@@ -528,15 +339,14 @@ class CacheTest {
     }
 
     @Test
-    fun `a path-cache hit's exemption parses only what the miss's decide parsed`() {
+    fun `each exemption parses only what decide parsed`() {
         val recorded = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(recorded))
-        // A presented certificate the parser rejects is dropped by decide, and never parsed on the hit.
+        // A presented certificate the parser rejects is dropped by decide, and never parsed on the next call.
         val garbage = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01)
         val presented = certificates(h.leaf.der, garbage, h.intermediate.der)
         r.handshake(presented, host = "a.test")
         r.handshake(certificates(h.leaf.der, garbage, h.intermediate.der), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
         assertEquals(
             listOf(listOf(true, false, true), listOf(true, false, true)),
             recorded.map { e ->
@@ -563,18 +373,17 @@ class CacheTest {
             ).build()
 
     @Test
-    fun `a path-cache hit on an anchor leaf parses only the leaf, as the miss did`() {
+    fun `each evaluation on an anchor leaf parses only the leaf`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen))
         // Decision step 2: the leaf is an anchor by bytes, so decide never reads the other certificate.
         r.handshake(certificates(h.root.der, h.intermediate.der), host = "a.test")
         r.handshake(certificates(h.root.der, h.intermediate.der), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
         assertEquals(listOf(listOf(true, false), listOf(true, false)), seen.map { e -> e.map { it.second } })
     }
 
     @Test
-    fun `a path-cache hit's exemption reads what the miss's decide read, a certificate read but not parsed included`() {
+    fun `each exemption reads what decide read, a certificate read but not parsed included`() {
         val seen = ArrayList<List<Pair<ByteArray, Boolean>>>()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS), policy = recordingExemption(seen, Rule.NO_ISSUER))
         // An issuer whose getEncoded() revokt's parser rejects (STRUCTURE): decide reads it once, as it is, and drops it.
@@ -583,7 +392,6 @@ class CacheTest {
         fun issuer() = FakeX509Certificate({ encoded })
         r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "a.test")
         r.handshake(arrayOf(FakeX509Certificate({ h.leaf.der }), issuer()), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
         assertEquals(2, seen.size)
         for ((n, entries) in seen.withIndex()) {
             assertContentEquals(encoded, entries[1].first, "the bytes decide read ($n)")
@@ -611,8 +419,7 @@ class CacheTest {
         fun presented() = arrayOf<X509Certificate>(FakeX509Certificate({ h.leaf.der }), issuer())
         r.handshake(presented(), host = "a.test")
         r.handshake(presented(), host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(2, seen.size, "NO_ISSUER fired on the miss and on the hit")
+        assertEquals(2, seen.size, "NO_ISSUER fired on the first evaluation and on the next call")
         for ((n, entries) in seen.withIndex()) {
             assertContentEquals(encoded, entries[1].first, "the presented encoding ($n)")
             assertEquals(false, entries[1].second, "dropped, not parsed ($n)")
@@ -621,7 +428,7 @@ class CacheTest {
     }
 
     @Test
-    fun `Rule model the K5 leaf on a path-cache hit is the same PARSE_FAILED(PRODUCER_UNKEYABLE) clause`() {
+    fun `Rule model the K5 leaf on repeated evaluation is the same PARSE_FAILED(PRODUCER_UNKEYABLE) clause`() {
         val leaf6 =
             h.w.cert(
                 "L6",
@@ -635,193 +442,73 @@ class CacheTest {
         val k6 = certificates(leaf6.der, h.intermediate.der)
         val miss = r.handshake(k6, host = "a.test")
         val hit = r.handshake(k6, host = "b.test")
-        assertEquals(1, r.caches.pathCacheHits)
         for (v in listOf(miss, hit)) {
             assertEquals(PathStatus.PARSE_FAILED, v.path.status)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertNull(v.crlite)
         }
         assertTrue("keyabilityClause=${KeyabilityClause.NAME}" in r.lastDebug())
-        assertTrue("cacheHit=true" in r.lastDebug())
-        assertEquals(emptyList(), engine.queries, "never queried, on the hit either")
+        assertEquals(emptyList(), engine.queries, "never queried, on the next call either")
         assertEquals(2, status().parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))
     }
 
     @Test
-    fun `a decide that throws caches nothing`() {
+    fun `a transient decide error does not survive the next call`() {
         var throwing = true
         val r = Manager(throwOnDecide = { throwing })
         val first = r.handshake()
         assertTrue(Rule.ENGINE_ERROR in first.rules)
         throwing = false
         val second = r.handshake()
-        assertEquals(2, r.decides, "decided again: no path-cache entry")
-        assertEquals(0, r.caches.verdictCacheHits, "and no verdict-cache entry")
+        assertEquals(2, r.decides, "decided again")
         assertTrue(Rule.ENGINE_ERROR !in second.rules)
         r.handshake()
-        assertEquals(1, r.caches.verdictCacheHits, "the clean verdict is cached")
     }
 
     @Test
-    fun `a decision the boundary refuses, FOUND with no leaf-issuer key, is not cached`() {
-        var keyless = true
-        var decides = 0
-        val rig =
-            EvaluatorRig(
-                honest,
-                decidePresented = { c, index, snapshot, context ->
-                    decides++
-                    val d = decide(c, index, snapshot, context)
-                    if (keyless) {
-                        PathDecision(
-                            d.path,
-                            d.detail,
-                            emptyList(),
-                            d.serial,
-                            d.scts,
-                            d.findings,
-                            false,
-                            d.parses,
-                        )
-                    } else {
-                        d
-                    }
-                },
-            )
-        val handshakes = rig.handshakes(counters, listeners)
-        val cache = caches()
-        val first = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE, caches = cache)
-        assertTrue(Rule.ENGINE_ERROR in first.rules, "no keys is never a clean answer")
-        keyless = false
-        val second = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE, caches = cache)
-        assertTrue(Rule.ENGINE_ERROR !in second.rules)
-        assertEquals(2, decides, "the refused decision was not path-cached")
-        assertEquals(0, cache.pathCacheHits)
-    }
-
-    @Test
-    fun `a build that throws caches nothing`() {
-        var builds = 0
-        val throwing =
-            object : PathBuilderFallback {
-                override fun build(
-                    chainDer: List<ByteArray>,
-                    anchors: AnchorSnapshot,
-                    nowMillis: Long,
-                ): List<ByteArray>? {
-                    builds++
-                    error("build threw")
-                }
-            }
-        // No signature verifies, so the walk finds nothing and step 6 asks the fallback.
-        val refusing: (SignatureVerifier) -> SignatureVerifier = { v ->
-            object : SignatureVerifier by v {
-                override fun verify(
-                    sigAlg: ByteArray,
-                    spki: ByteArray,
-                    message: ByteArray,
-                    signature: ByteArray,
-                ): VerifyResult = VerifyResult.INVALID
-            }
-        }
-        val r = Manager(fallback = throwing, verifier = refusing)
-        val first = r.handshake()
-        assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
-        r.handshake()
-        assertEquals(2, builds)
-        assertEquals(2, r.decides)
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(0, r.caches.pathCacheHits)
-        assertEquals(2, events.size)
-    }
-
-    @Test
-    fun `a fallback that fails without a throw is cached`() {
-        val failing =
-            object : PathBuilderFallback {
-                override fun build(
-                    chainDer: List<ByteArray>,
-                    anchors: AnchorSnapshot,
-                    nowMillis: Long,
-                ): List<ByteArray>? = null
-            }
-        val refusing: (SignatureVerifier) -> SignatureVerifier = { v ->
-            object : SignatureVerifier by v {
-                override fun verify(
-                    sigAlg: ByteArray,
-                    spki: ByteArray,
-                    message: ByteArray,
-                    signature: ByteArray,
-                ): VerifyResult = VerifyResult.INVALID
-            }
-        }
-        val r = Manager(fallback = failing, verifier = refusing)
-        r.handshake(host = "a.test")
-        r.handshake(host = "b.test")
-        r.handshake(host = "b.test")
-        assertEquals(1, r.decides)
-        assertEquals(1, r.caches.pathCacheHits)
-        assertEquals(1, r.caches.verdictCacheHits)
-    }
-
-    @Test
-    fun `an ENGINE_ERROR verdict is never cached, even where it allows, while its path is`() {
+    fun `an ENGINE_ERROR verdict is recomputed on every call`() {
         val engine = StubEngine.always(CrliteQueryResult.ENGINE_ERROR)
         val r = Manager(engine)
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first, "DEFAULT allows ENGINE_ERROR")
         assertTrue(Rule.ENGINE_ERROR in first.rules)
         r.handshake()
-        assertEquals(0, r.caches.verdictCacheHits)
-        assertEquals(1, r.caches.pathCacheHits, "decide did not throw: its path is cached")
         assertEquals(2, engine.queries.size)
         assertEquals(2, events.size)
     }
 
     @Test
-    fun `a shadow-only ENGINE_ERROR is stored as null - counted once, on its miss`() {
+    fun `a shadow-only ENGINE_ERROR is counted per evaluation`() {
         val shadow =
             RevoktPolicy.STRICT
                 .newBuilder()
                 .exempt(Rule.NO_SCTS, Exemption { error("shadow exemption threw") })
                 .build()
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
-        r.shadowPair = PolicyPair(shadow, 1)
+        r.shadowPair = shadow
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first)
         val shadowVerdict = checkNotNull(events.single().shadowVerdict)
         assertTrue(Rule.ENGINE_ERROR in shadowVerdict.rules)
         val counted = status().shadowWouldRejects.values.sum()
         assertEquals(1, counted)
-        assertSame(first, r.handshake(), "the enforced verdict is cached")
-        assertEquals(1, r.caches.verdictCacheHits)
+        assertNotSame(first, r.handshake())
         assertEquals(
-            counted,
+            counted * 2,
             status().shadowWouldRejects.values.sum(),
-            "the shadow-only ENGINE_ERROR is not counted again",
+            "the shadow error is counted on both evaluations",
         )
         assertEquals(2, status().evaluations)
     }
 
     @Test
-    fun `the verdict cache does not depend on the enforcement, which the counters apply on each hit`() {
+    fun `counters apply the enforcement of each evaluation`() {
         val r = Manager(StubEngine.always(CrliteQueryResult.REVOKED))
         r.handshake(enforcement = Enforcement.OBSERVE)
         r.handshake(enforcement = Enforcement.ENFORCE)
-        assertEquals(1, r.caches.verdictCacheHits)
         val s = status()
         assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
         assertEquals(1, s.rejects.getValue(Rule.REVOKED))
-    }
-
-    @Test
-    fun `without caches nothing is cached`() {
-        val r = Manager()
-        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE)
-        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE)
-        assertEquals(2, r.decides)
-        assertEquals(0, status().verdictCacheHits)
-        assertEquals(2, events.size)
     }
 
     @Test
@@ -843,15 +530,13 @@ class CacheTest {
         GenerationSnapshot(epoch, snapshot().datasets, snapshot().coverageEndMillis)
 
     @Test
-    fun `a generation publish with the same datasets still misses, since the key is the epoch`() {
+    fun `a generation publish reports its new epoch`() {
         val r = Manager()
         r.rig.generation = snapshotOf(EPOCH)
         r.handshake()
         r.rig.generation = snapshotOf(EPOCH + 1)
-        r.handshake()
-        assertEquals(0, r.caches.verdictCacheHits)
-        r.handshake()
-        assertEquals(1, r.caches.verdictCacheHits)
+        assertEquals(EPOCH + 1, assertIs<Verdict.Accepted>(r.handshake()).generationEpoch)
+        assertEquals(EPOCH + 1, assertIs<Verdict.Accepted>(r.handshake()).generationEpoch)
     }
 
     /** An [AnchorRefresh] launcher that records each rebuild it is asked to start and runs none. */
@@ -890,14 +575,13 @@ class CacheTest {
         val r = Manager()
         val launches = Launches()
         val refresh = AnchorRefresh(time, launches)
-        val untriggered = r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = caches())
+        val untriggered = r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE)
         val first =
             r.handshakes.evaluate(
                 chain,
                 null,
                 unanchored,
                 Enforcement.ENFORCE,
-                caches = r.caches,
                 refresh = refresh,
             )
         // Read before the promotion: the reported reason is PLATFORM_ONLY, the walker's own UNANCHORED.
@@ -908,15 +592,15 @@ class CacheTest {
         assertEquals(untriggered.path.status, first.path.status)
         assertIs<Verdict.Accepted>(first)
         refresh.finish(launches.futures.single(), null, null)
-        // A verdict-cache hit, then a path-cache hit once the verdict expired, both within the interval: none.
-        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        // Repeated evaluations within the refresh interval schedule none.
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, refresh = refresh)
         time += 59.seconds
-        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(1, launches.futures.size, "a second within ANCHOR_REFRESH_MIN_INTERVAL schedules none")
         time += 1.seconds
-        r.handshakes.evaluate(chain, "c.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, "c.test", unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(2, launches.futures.size, "one once the interval has passed")
-        assertEquals(2, r.decides, "every call after the first two was a cache hit, and each triggered")
+        assertEquals(5, r.decides, "every call decides and triggers")
     }
 
     @Test
@@ -924,10 +608,10 @@ class CacheTest {
         val r = Manager()
         val launches = Launches()
         val refresh = AnchorRefresh(time, launches)
-        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, null, r.rig.indexed!!, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(0, launches.futures.size, "FOUND")
         val leafOnly = certificates(h.leaf.der)
-        r.handshakes.evaluate(leafOnly, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(leafOnly, null, unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertTrue("walkerReason=NO_CANDIDATE" in r.lastDebug(), r.lastDebug())
         assertEquals(1, launches.futures.size)
     }
@@ -937,14 +621,14 @@ class CacheTest {
         val r = Manager()
         val launches = Launches()
         val refresh = AnchorRefresh(time, launches)
-        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(1, launches.futures.size)
         // The rebuild outlives the interval: still none while it is in flight.
         time += 61.seconds
-        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(1, launches.futures.size, "in flight")
         refresh.finish(launches.futures.single(), IllegalStateException("rebuild failed"), 5L)
-        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, "b.test", unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(2, launches.futures.size, "the failed rebuild ended; the interval had passed")
     }
 
@@ -976,11 +660,10 @@ class CacheTest {
                 null,
                 unanchored,
                 Enforcement.ENFORCE,
-                caches = r.caches,
                 refresh = refresh,
             )
         assertIs<Verdict.Accepted>(verdict)
-        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, "a.test", unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(2, refusals, "a refused launch starts no interval")
     }
 
@@ -997,7 +680,7 @@ class CacheTest {
         assertEquals(listOf(40_000L), launches.deferred.map { it.first }, "deferred to the interval's end")
         // At the interval's end, before the timer runs: the trigger leaves the start to the deferred rebuild.
         time += 40.seconds
-        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, caches = r.caches, refresh = refresh)
+        r.handshakes.evaluate(chain, null, unanchored, Enforcement.ENFORCE, refresh = refresh)
         assertEquals(1, launches.futures.size, "the trigger dropped its request")
         launches.deferred
             .single()

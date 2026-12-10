@@ -42,7 +42,7 @@ public object FakeRevokt {
      * Replaces the revoked set of [revokt], built from a [builder], with a copy of [revoked] (duplicates collapse; an
      * empty collection revokes nothing) and publishes it as the `CRLITE` generation `fake/<n>`, `n` counting the calls on
      * that instance from 1 (spec testing.md "`setRevoked`"). It runs on the loader after any in-flight task, with
-     * `generationEpoch++`, so the verdict caches miss, and returns once the generation is published: an evaluation that
+     * `generationEpoch++`, and returns once the generation is published: an evaluation that
      * starts after the return sees the set. A listed pair is then `REVOKED` whatever the leaf's SCTs; any other leaf is
      * `NO_SCTS` without SCTs and `NOT_REVOKED` with them. Nothing else moves: no store write, seed, pin, signature
      * check, rollback floor or `updater.json` write, no `SyncResult` and no event.

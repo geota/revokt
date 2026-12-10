@@ -499,9 +499,6 @@ public object TestOutputs {
         public fun candidatesDropped(candidatesDropped: Long): RevoktStatusBuilder =
             apply { builder.candidatesDropped = candidatesDropped }
 
-        public fun verdictCacheHits(verdictCacheHits: Long): RevoktStatusBuilder =
-            apply { builder.verdictCacheHits = verdictCacheHits }
-
         public fun storeFailures(storeFailures: Long): RevoktStatusBuilder =
             apply { builder.storeFailures = storeFailures }
 
@@ -548,12 +545,6 @@ public object TestOutputs {
 
         public fun anchorSnapshotAgeMillis(anchorSnapshotAgeMillis: Long?): TrustManagerStatusBuilder =
             apply { builder.anchorSnapshotAgeMillis = anchorSnapshotAgeMillis }
-
-        public fun pathCacheHits(pathCacheHits: Long): TrustManagerStatusBuilder =
-            apply { builder.pathCacheHits = pathCacheHits }
-
-        public fun verdictCacheHits(verdictCacheHits: Long): TrustManagerStatusBuilder =
-            apply { builder.verdictCacheHits = verdictCacheHits }
 
         public fun anchorRefreshFailures(anchorRefreshFailures: Long): TrustManagerStatusBuilder =
             apply { builder.anchorRefreshFailures = anchorRefreshFailures }

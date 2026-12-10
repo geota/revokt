@@ -63,7 +63,7 @@ class ShadowHandshakeTest {
     @Test
     fun `Rule model shadowPolicy STRICT under DEFAULT-ENFORCE with a NO_SCTS chain - Accepted, shadow Rejected`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
-        val handshakes = rig.handshakes(counters, listeners, shadow = { PolicyPair(RevoktPolicy.STRICT, 1) })
+        val handshakes = rig.handshakes(counters, listeners, shadow = { RevoktPolicy.STRICT })
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
         assertIs<Verdict.Accepted>(verdict)
         val event = events.single()
@@ -82,7 +82,7 @@ class ShadowHandshakeTest {
     @Test
     fun `under OBSERVE the shadow counts too, and the enforced reject stays a would-reject`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
-        val handshakes = rig.handshakes(counters, listeners, shadow = { PolicyPair(RevoktPolicy.STRICT, 1) })
+        val handshakes = rig.handshakes(counters, listeners, shadow = { RevoktPolicy.STRICT })
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.OBSERVE)
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rule)
         assertEquals(Rule.REVOKED, events.single().shadowVerdict?.rule)
@@ -142,7 +142,7 @@ class ShadowHandshakeTest {
     fun `the pair is read once per handshake, beside the policy, and a null shadow runs nothing`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         var reads = 0
-        var pair: PolicyPair<RevoktPolicy?> = PolicyPair(null, 0)
+        var pair: RevoktPolicy? = null
         val handshakes =
             rig.handshakes(
                 counters,
@@ -163,7 +163,7 @@ class ShadowHandshakeTest {
                 .shadowWouldRejects.values
                 .sum(),
         )
-        pair = PolicyPair(RevoktPolicy.STRICT, 1)
+        pair = RevoktPolicy.STRICT
         handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
         assertEquals(2, reads)
         assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rule)
@@ -172,7 +172,7 @@ class ShadowHandshakeTest {
     @Test
     fun `a handshake whose enforced boundary caught a throw runs no shadow, and its event has none`() {
         val rig = EvaluatorRig(honest, engine = StubEngine { error("engine") })
-        val handshakes = rig.handshakes(counters, listeners, shadow = { PolicyPair(RevoktPolicy.STRICT, 1) })
+        val handshakes = rig.handshakes(counters, listeners, shadow = { RevoktPolicy.STRICT })
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
         assertTrue(
             verdict.findings.any { it is Finding.EngineError && it.producer == EngineErrorProducer.BOUNDARY },

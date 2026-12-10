@@ -612,10 +612,9 @@ each, rewrite it while the news holds, close it once the pins are current, and s
 - The reproducible-build check (two clean builds on different runner images and dates, byte-identical jars), SBOM
   generation.
 - **JVM benchmarks** (#146, `docs/dev/benchmarks.md`): `./gradlew :revokt-engine:benchmarkBaseline` runs JMH over
-  `Evaluator.evaluate`, a handshake evaluation, the engine's query and `prepare`, and writes the verifications per
-  honest handshake and the p50, p95 and p99 in `perf/baseline.json`'s schema; `check` only builds them. B164
-  requires warm fresh handshake evaluation with the signature memo populated; the legacy `pathCached` leg and
-  schema remain until the separate implementation PR.
+  `Evaluator.evaluate`, the warm handshake (fresh evaluation, signature memo populated; B164), the engine's query
+  and `prepare`, and writes the verifications per honest handshake and the p50, p95 and p99 in
+  `perf/baseline.json`'s schema; `check` only builds them.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
   account): a personal account has no runner groups, and a self-hosted runner attached to a public
   repository is reachable by any fork's `pull_request` workflow, which GitHub's own hardening guide says

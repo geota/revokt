@@ -213,12 +213,11 @@ public class AnchorRefresh(
     }
 
     /**
-     * `RevoktTrustManager.status()` over [anchors], the trust manager's one read of its snapshot, and [caches], at
+     * `RevoktTrustManager.status()` over [anchors], the trust manager's one read of its snapshot, at
      * [nowMillis] on the wall clock that stamped the snapshot.
      */
     public fun status(
         anchors: IndexedSnapshot?,
-        caches: TrustManagerCaches,
         nowMillis: Long,
     ): TrustManagerStatus =
         TrustManagerStatus
@@ -228,8 +227,6 @@ public class AnchorRefresh(
                 it.anchorCount = snapshot?.anchorDers?.size ?: 0
                 it.anchorSnapshotId = snapshot?.id
                 it.anchorSnapshotAgeMillis = snapshot?.let { s -> (nowMillis - s.createdMillis).coerceAtLeast(0) }
-                it.pathCacheHits = caches.pathCacheHits
-                it.verdictCacheHits = caches.verdictCacheHits
                 it.anchorRefreshFailures = failures.get()
                 it.lastAnchorRefreshFailedAtMillis = lastFailedAtMillis
             }.build()

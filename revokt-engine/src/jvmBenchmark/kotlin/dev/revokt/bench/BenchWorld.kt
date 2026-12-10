@@ -26,7 +26,6 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.Listeners
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
-import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
@@ -68,7 +67,7 @@ internal class BenchWorld(
     /** Signature verifications through any evaluator of this world, since the last [take]. */
     val verifications: Counter = Counter()
 
-    /** The decision of the latest walk through any evaluator of this world; a path-cache hit walks nothing. */
+    /** The decision of the latest walk through any evaluator of this world. */
     var lastDecision: PathDecision? = null
 
     /**
@@ -80,8 +79,6 @@ internal class BenchWorld(
     /** One evaluator over one verifier and memo, shared by every call: a running `Revokt`'s. */
     val evaluator: RevoktEvaluator = freshEvaluator()
 
-    private var policyEpoch = 0L
-
     /** The trust managers' handshakes over [evaluator], counting and emitting as a running `Revokt`'s do. */
     val handshakes: Handshakes =
         StatusCounters().let { counters ->
@@ -90,29 +87,15 @@ internal class BenchWorld(
                 counters,
                 Listeners(counters),
                 { BenchInputs.NOW },
-                { PolicyPair(null, 0) },
-                { PolicyPair(RevoktPolicy.DEFAULT, policyEpoch) },
+                { null },
+                { PolicyPair(RevoktPolicy.DEFAULT, 0) },
                 { snapshot },
             )
         }
 
-    /**
-     * Flow steps 2 and 3 of a trust manager's handshake of [chain] through [caches] (spec §5.1): each call under a new
-     * policy epoch, as after a policy setter call, so the verdict cache misses and the path cache answers decision
-     * steps 1 to 6; steps 7 and 8 and the verdict-cache put run in full.
-     */
-    fun handshake(
-        chain: Array<X509Certificate>,
-        caches: TrustManagerCaches,
-    ): Verdict =
-        handshakes.evaluate(
-            chain,
-            null,
-            indexed,
-            Enforcement.ENFORCE,
-            policyPair = PolicyPair(RevoktPolicy.DEFAULT, ++policyEpoch),
-            caches = caches,
-        )
+    /** Flow steps 2–3b of a warm trust manager handshake. */
+    fun handshake(chain: Array<X509Certificate>): Verdict =
+        handshakes.evaluate(chain, null, indexed, Enforcement.ENFORCE)
 
     private fun evaluator(verifier: SignatureVerifier): RevoktEvaluator {
         val counted = CountingVerifier(verifier, verifications)

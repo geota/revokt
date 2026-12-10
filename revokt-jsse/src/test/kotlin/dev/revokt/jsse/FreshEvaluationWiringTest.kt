@@ -35,19 +35,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
+import kotlin.test.assertNotSame
 
-/**
- * The per-trust-manager caches as `Revokt` wires them (spec §4 `caches { }`, `Revokt.evaluate`, §5.1 "Caches" in
- * trust-managers.md, flow steps 2 and 4): each `RevoktTrustManager` owns its caches, sized by `caches { }` and timed on
- * the builder's `TimeSource`, `Revokt.evaluate` on it shares them, and step 4 throws on a verdict-cache hit as on a
- * miss. The cache rules themselves are `CacheTest`'s (revokt-engine).
- */
+/** Every eligible trust manager and Revokt.evaluate call evaluates, counts and emits (spec §5.1). */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class CacheWiringTest {
+class FreshEvaluationWiringTest {
     private val opened = ArrayList<Revokt>()
     private val holds = ArrayList<CountDownLatch>()
 
@@ -110,7 +102,6 @@ class CacheWiringTest {
             .build()
 
     private val chain: Array<X509Certificate> = arrayOf(TestPki.loopback.certificate, TestPki.ca)
-    private val leafOnly: Array<X509Certificate> = arrayOf(TestPki.loopback.certificate)
 
     private val events: MutableList<RevoktEvent> = Collections.synchronizedList(ArrayList())
 
@@ -143,7 +134,7 @@ class CacheWiringTest {
         }
 
     @Test
-    fun `ENFORCE with a rejected chain twice within the verdict-cache TTL - two exceptions, two rejects, one event`() {
+    fun `ENFORCE with a rejected chain twice - two exceptions, two rejects, two events`() {
         val revokt = builder(Enforcement.ENFORCE).open()
         revokt.start()
         val thrown =
@@ -152,82 +143,22 @@ class CacheWiringTest {
                     revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
                 }
             }
-        assertSame(thrown[0].verdict, thrown[1].verdict, "the second is the cached verdict")
+        assertNotSame(thrown[0].verdict, thrown[1].verdict)
         val status = revokt.status()
         assertEquals(2, status.rejects.getValue(Rule.NO_ISSUER))
-        assertEquals(1, status.verdictCacheHits)
-        assertEquals(1, events.size)
-        assertEquals(1, revokt.trustManager.caches.verdictCacheHits)
+        assertEquals(2, events.size)
     }
 
     @Test
-    fun `Revokt evaluate shares its trust manager's caches, and another delegate's trust manager has its own`() {
+    fun `Revokt evaluate and each delegate evaluate freshly`() {
         val revokt = builder().open()
         revokt.start()
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
         val evaluated = revokt.evaluate(chain.toList())
         assertIs<Verdict.Rejected>(evaluated)
-        assertEquals(1, revokt.trustManager.caches.verdictCacheHits, "Revokt.evaluate hit the handshake's entry")
         val other = TestPki.recordingTrustManager()
-        val manager = revokt.trustManager(other)
         revokt.evaluate(chain.toList(), delegate = other)
-        assertEquals(0, manager.caches.verdictCacheHits)
-        assertEquals(0, manager.caches.pathCacheHits)
-        assertEquals(1, revokt.status().verdictCacheHits)
-        assertEquals(2, events.size)
-    }
-
-    @Test
-    fun `caches sizes reach every trust manager`() {
-        val revokt =
-            builder()
-                .caches {
-                    pathEntries = 1
-                    verdictEntries = 2
-                }.open()
-        revokt.start()
-        val tm = revokt.trustManager
-        tm.checkServerTrusted(chain, "UNKNOWN", "a.test")
-        tm.checkServerTrusted(leafOnly, "UNKNOWN", "b.test") // the one path entry is now the leaf's
-        tm.checkServerTrusted(chain, "UNKNOWN", "a.test")
-        assertEquals(1, tm.caches.verdictCacheHits, "two verdict entries: both handshakes' are held")
-        tm.checkServerTrusted(chain, "UNKNOWN", "c.test")
-        assertEquals(0, tm.caches.pathCacheHits, "one path entry: the leaf's evicted the chain's")
-        tm.checkServerTrusted(chain, "UNKNOWN", "d.test")
-        assertEquals(1, tm.caches.pathCacheHits, "c.test's miss put the chain's back")
-    }
-
-    @Test
-    fun `the Java builder methods set the same sizes, and a size below 1 throws from build`() {
-        val b = Revokt.builder().pathCacheEntries(3).verdictCacheEntries(4)
-        assertEquals(3, b.pathCacheEntries)
-        assertEquals(4, b.verdictCacheEntries)
-        assertEquals(256, Revokt.builder().pathCacheEntries)
-        assertEquals(1_024, Revokt.builder().verdictCacheEntries)
-        for (bad in listOf(
-            builder().pathCacheEntries(0),
-            builder().verdictCacheEntries(0),
-            builder().pathCacheEntries(-1),
-        )) {
-            val e = assertFailsWith<IllegalArgumentException> { bad.build() }
-            assertTrue("caches" in e.message.orEmpty(), e.message)
-        }
-    }
-
-    @Test
-    fun `the caches run on the builder's TimeSource`() {
-        val time = TestTimeSource()
-        val revokt = builder().also { it.timeSource = time }.open()
-        revokt.start()
-        val tm = revokt.trustManager
-        tm.checkServerTrusted(chain, "UNKNOWN")
-        time += 59.seconds
-        tm.checkServerTrusted(chain, "UNKNOWN")
-        assertEquals(1, tm.caches.verdictCacheHits)
-        time += 1.seconds
-        tm.checkServerTrusted(chain, "UNKNOWN")
-        assertEquals(1, tm.caches.verdictCacheHits, "expired 60 s after insertion")
-        assertEquals(1, tm.caches.pathCacheHits)
+        assertEquals(3, events.size)
     }
 
     @Test
@@ -259,7 +190,6 @@ class CacheWiringTest {
         starter.join(30_000)
         // The unreadable seed installs nothing: pending clears with generationEpoch advanced.
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
-        assertEquals(0, revokt.trustManager.caches.verdictCacheHits)
         assertEquals(1, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
     }
 }
