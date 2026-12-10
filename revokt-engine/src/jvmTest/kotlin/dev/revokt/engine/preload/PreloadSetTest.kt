@@ -91,4 +91,28 @@ class PreloadSetTest {
         assertEquals(setOf(keyOf(b), keyOf(a)), set.keys)
         assertEquals(2, set.leftOut)
     }
+
+    /** A strict-DER certificate padded with a non-critical extension of [padding] octets, under an unknown OID. */
+    private fun padded(padding: Int): ByteArray =
+        TestCert(
+            subject = TestCert.name("Placeholder Intermediate CA P"),
+            extensions =
+                listOf(
+                    TestDer.extension("2.5.29.19", TestDer.seq(), critical = true),
+                    TestDer.extension("1.3.6.1.4.1.99999.1", TestDer.tlv(0x04, ByteArray(padding))),
+                ),
+        ).der
+
+    @Test
+    fun `a well-formed certificate over MAX_CERT_BYTES is left out, and one at the cap is kept`() {
+        val cap = RevoktLimits.MAX_CERT_BYTES
+        val base = padded(0).size
+        // Each wrapper's length grows with the padding; search for the paddings that land at the cap and one over.
+        val at = (cap - base - 64..cap - base).last { padded(it).size <= cap }
+        val atCap = padded(at)
+        val over = padded(at + 1)
+        assertEquals(true, atCap.size <= cap && over.size > cap, "${atCap.size}, ${over.size}")
+        assertContentEquals(atCap, PreloadSet.certificate(pem(atCap), Long.MAX_VALUE))
+        assertNull(PreloadSet.certificate(pem(over), Long.MAX_VALUE))
+    }
 }

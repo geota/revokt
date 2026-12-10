@@ -21,9 +21,9 @@ import dev.revokt.engine.preload.PreloadBundle
 import dev.revokt.engine.preload.PreloadRecord
 import dev.revokt.engine.preload.PreloadSchema
 import dev.revokt.engine.preload.PreloadSet
-import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.SignedBlob
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.verify.ContentSignature
@@ -68,19 +68,21 @@ internal class IntermediatesDatasetSync(
     override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
 
     /**
-     * Load's steps 3 and 4 over [stored] (intermediates.md "The generation"): each record's blob read and re-hashed, then
-     * the [PreloadSet] built from those bytes; null, a failed load, when a blob is missing or does not re-hash. The
-     * records left out are counted and logged here, once for each generation built. A blob read goes through
-     * [storeRead], so one that throws leaves a start-time read unresolved.
+     * Load's steps 3 and 4 over [stored] (intermediates.md "The generation"): each record's blob read, re-hashed and
+     * measured against its signed size, and added to the [PreloadSet] one at a time, so only the kept certificates are
+     * held, never the bodies; null, a failed load, when a blob is missing, does not re-hash or is of another size, and
+     * then nothing built so far is published. The records left out are counted and logged here, once for each
+     * generation built. A blob read goes through [storeRead]: one that throws leaves a start-time read unresolved and
+     * fails an install's load-back with `STORE_FAILED`.
      */
     override fun preload(stored: StoredGeneration): PreloadSet? {
-        val bodies = ArrayList<ByteArray>(stored.blobs.size)
-        for (sha256 in stored.blobs) bodies += storeRead { store.readBlob(sha256) } ?: return null
-        val set = PreloadSet.build(stored.generationId, bodies, client.limits.maxX5uBytes)
+        val builder = PreloadSet.Builder(stored.generationId, client.limits.maxX5uBytes)
+        for (blob in stored.blobs) builder.add(storeRead { store.readBlob(blob) } ?: return null)
+        val set = builder.build()
         if (set.leftOut > 0) {
             logger.safeLog(
                 LogLevel.WARN,
-                "${store.root}: ${set.leftOut} of ${bodies.size} records of ${stored.generationId} give no " +
+                "${store.root}: ${set.leftOut} of ${stored.blobs.size} records of ${stored.generationId} give no " +
                     "certificate and are left out (intermediates.md \"The preload set\")",
             )
         }
@@ -112,11 +114,13 @@ internal class IntermediatesDatasetSync(
                     is Decision.Install -> decision
                 }
             cap(records)?.let { return it }
+            // The reads that decide prune and the previous candidates precede the first write (store.md).
+            val before = stored { store.readPointer() }
             installing = true
             Bodies(records).store(bundle = install.noneLoaded)?.let { return it }
             val file = file(verified)
             return installed(file.lastModified, install.noneLoaded, install.repair) { publication, updated ->
-                installRecords(file, store, snapshot, publication, updated, logger) { serve(it, updated) }
+                installRecords(file, store, snapshot, publication, updated, logger, before) { serve(it, updated) }
             }
         }
 
@@ -167,18 +171,27 @@ internal class IntermediatesDatasetSync(
         private inner class Bodies(
             private val records: List<PreloadRecord>,
         ) {
-            /** The blobs this sync has seen stored and re-hashing, so none is read twice. */
-            private val matched = HashSet<ByteString>()
+            /**
+             * The (SHA-256, size) pairs this sync has seen stored, re-hashing and of that size, so none is read twice; a
+             * record counts as stored only when both its signed hash and its signed size are here.
+             */
+            private val matched = HashSet<Pair<ByteString, Long>>()
+
+            private val PreloadRecord.signed: Pair<ByteString, Long> get() = sha256 to size
 
             /**
              * Stores every record's blob: the bundle first when [bundle] (no generation loaded), then a fetch for each
              * still missing. The failure that ends the sync, or null.
              */
             fun store(bundle: Boolean): SyncResult? {
-                for (r in records) if (stored { store.blob(r.sha256) } == BlobState.MATCH) matched += r.sha256
-                if (bundle) fromBundle(records.filter { it.sha256 !in matched })
                 for (r in records) {
-                    if (r.sha256 in matched) continue
+                    if (r.signed !in matched && stored { store.readBlob(SignedBlob(r.sha256, r.size)) } != null) {
+                        matched += r.signed
+                    }
+                }
+                if (bundle) fromBundle(records.filter { it.signed !in matched })
+                for (r in records) {
+                    if (r.signed in matched) continue
                     val base = ok(sharedBase()) { return it }
                     val fetched =
                         client.fetchSigned(
@@ -200,7 +213,10 @@ internal class IntermediatesDatasetSync(
              * every record to its own fetch; a store failure while writing an entry propagates (`STORE_FAILED`).
              */
             private fun fromBundle(missing: List<PreloadRecord>) {
-                val base = (sharedBase() as? ClientResult.Ok)?.value
+                // The base response's backoff counts whatever the bundle then supplies (§7.1: every response's).
+                val baseResult = sharedBase()
+                backoff(baseResult.backoffMillis)
+                val base = (baseResult as? ClientResult.Ok)?.value
                 val fetched = base?.let { client.fetchBundle(it) }
                 backoff(fetched?.backoffMillis)
                 val bytes = (fetched as? ClientResult.Ok)?.value
@@ -215,7 +231,7 @@ internal class IntermediatesDatasetSync(
                 gates.nearCap(fetched, "the bundle", RevoktLimits.MAX_FILTER_BYTES)
                 val limits = PreloadBundle.limits(client.limits.maxPreloadRecords, client.limits.maxFilterBytes)
                 try {
-                    PreloadBundle.read(bytes, missing, limits) { r, data -> if (r.sha256 !in matched) put(data) }
+                    PreloadBundle.read(bytes, missing, limits) { r, data -> if (r.signed !in matched) put(data) }
                 } catch (e: PreloadBundle.BundleUnreadable) {
                     logger.safeLog(LogLevel.WARN, "${source.sourceId} ${store.root}: ${e.message}; fetching per record")
                 }
@@ -229,7 +245,7 @@ internal class IntermediatesDatasetSync(
                 val sha256 = bytes.toByteString().sha256()
                 val write = stored { store.putBlob(bytes) }
                 if (write == BlobWrite.REWRITTEN && sha256.hex() !in reads.countedBlobs) storeFailures++
-                matched += sha256
+                matched += sha256 to bytes.size.toLong()
             }
         }
     }
@@ -252,7 +268,8 @@ internal class IntermediatesDatasetSync(
 
         /**
          * `intermediates/all/` over [storage]: Load's step 2 is the intermediates schema under [maxPreloadRecords]
-         * (intermediates.md "The generation"), and a generation names one blob per record, its signed hash.
+         * (intermediates.md "The generation") over a file that is `LAST_VERIFIED_POLL` and from no seed, and a generation
+         * names one blob per record, its signed hash and size.
          */
         fun layout(
             storage: StorageBackend,
@@ -266,8 +283,12 @@ internal class IntermediatesDatasetSync(
                 Dataset.INTERMEDIATES,
                 null,
                 maxJsonBytes,
-                places = { records(it) != null },
-                blobsOf = { file -> checkNotNull(records(file)).map { it.sha256 } },
+                places = {
+                    it.freshness == Freshness.LAST_VERIFIED_POLL && it.seedFormat == null && records(
+                        it,
+                    ) != null
+                },
+                blobsOf = { file -> checkNotNull(records(file)).map { SignedBlob(it.sha256, it.size) } },
             )
         }
     }

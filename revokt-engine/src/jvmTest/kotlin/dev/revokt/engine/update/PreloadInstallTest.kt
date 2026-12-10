@@ -8,15 +8,18 @@ package dev.revokt.engine.update
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.MozillaRemoteSettings
+import dev.revokt.RevoktLimits
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.engine.fetch.client
+import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import okio.ByteString.Companion.decodeHex
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -136,7 +139,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         file: GenerationFile,
         store: StoreLayout = intermediates,
         serve: (StoredGeneration) -> DatasetGeneration?,
-    ): InstallResult = installRecords(file, store, snapshot, publication(), null, logger, serve)
+    ): InstallResult = installRecords(file, store, snapshot, publication(), null, logger, serve = serve)
 
     @Test
     fun `installRecords fails closed when the load-back or the serve does not give this generation`() {
@@ -206,4 +209,107 @@ internal class PreloadInstallTest : PreloadFixture() {
             snapshot,
             logger,
         )
+
+    @Test
+    fun `a record whose signed size disagrees with its body is ATTACHMENT_MISMATCH, its hash right or not`() {
+        val r = pres[1]
+        pres = listOf(pres[0], Pre(r.id, r.body, ts, size = r.body.size + 1L), pres[2])
+        bundle = bundleOf()
+        val server = preloadServer()
+        preloadSync(server).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        // Its bundle entry is of another size, so it is fetched, and the body is one byte short of the signed size.
+        assertEquals(listOf(attachments + r.location), server.attachmentFetches())
+        assertNull(preloadLive())
+    }
+
+    @Test
+    fun `a stored blob is reused only for its signed size too, so a newer record of the same hash and another size fails`() {
+        bundle = bundleOf()
+        preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
+        val first = preloadLive()
+        val next = ts + day
+        val odd = Pre(pre(9).id, pres[0].body, next, size = pres[0].body.size + 1L)
+        preload.ts = next
+        pres = pres + odd
+        val server = preloadServer()
+        preloadSync(server, now = next + hour).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        assertEquals(listOf(attachments + odd.location), server.attachmentFetches())
+        assertEquals(first, preloadLive())
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        assertEquals(ts, preloadUpdater(next + hour).watermarkMillis)
+    }
+
+    @Test
+    fun `a pointer read that throws fails the install before any attachment is written`() {
+        // The start-time store step reads the pointer first; the install's read before its first write is the second.
+        var reads = 0
+        storage.failRead = { if (it == "intermediates/all/current" && ++reads == 2) IOException("pointer") else null }
+        val run = preloadSync(preloadServer())
+        run.assert(SyncFailure.STORE_FAILED)
+        assertIs<IOException>(run.result.cause)
+        assertTrue(blobs().isEmpty(), "${blobs()}")
+        assertTrue(intermediates.generationNames().isEmpty())
+    }
+
+    @Test
+    fun `a store read that throws in the install's load-back is STORE_FAILED with its own cause`() {
+        // Blob reads fail only once a generation file is written: the load-back's, never the reuse check's.
+        storage.failRead = {
+            val loadBack = storage.inner.names().any { n -> n.startsWith("intermediates/all/generations/") }
+            if (loadBack && it.startsWith("intermediates/all/blobs/")) IOException("disk") else null
+        }
+        val run = preloadSync(preloadServer())
+        run.assert(SyncFailure.STORE_FAILED)
+        assertIs<IOException>(run.result.cause)
+        assertNull(generation(Dataset.INTERMEDIATES).generationId)
+        assertNull(preloadLive())
+    }
+
+    @Test
+    fun `the attachment base's Backoff counts when the bundle supplies every attachment`() {
+        bundle = bundleOf()
+        val server = preloadServer()
+        server.overrides["$base/"] = {
+            response(
+                200,
+                """{"capabilities":{"attachments":{"base_url":"$attachments"}}}""".encodeToByteArray(),
+                "Backoff" to "600",
+            )
+        }
+        val now = ts + hour
+        preloadSync(server, now = now).assert(SyncOutcome.INSTALLED)
+        assertEquals(emptyList(), server.attachmentFetches())
+        assertEquals(now + 600_000, preloadUpdater(now).sources.getValue(source.sourceId).backoffUntilMillis)
+    }
+
+    @Test
+    fun `a changeset whose signature fails fetches no attachment and installs nothing`() {
+        bundle = bundleOf()
+        val server = preloadServer()
+        val good = preload.records
+        preload.answer = {
+            // Signed over other records than those served.
+            ok(
+                """{"changes":[${good.joinToString(",")}],"timestamp":$ts,"metadata":{"signatures":""" +
+                    """[{"x5u":"$x5u","signature":"${sign(good.dropLast(1), ts)}","mode":"p384ecdsa"}]}}""",
+            )
+        }
+        val run = preloadSync(server)
+        assertEquals(SyncOutcome.FAILED, run.result.outcome, "${run.result}")
+        assertEquals(emptyList(), server.attachmentRequests())
+        assertNull(preloadLive())
+        assertTrue(blobs().isEmpty())
+    }
+
+    @Test
+    fun `each attachment request is capped at its signed size and the bundle request at MAX_FILTER_BYTES`() {
+        bundle = null
+        val server = preloadServer()
+        preloadSync(server).assert(SyncOutcome.INSTALLED)
+        val requests = server.fetcher.requests.filter { it.url.startsWith(attachments) }
+        assertEquals(
+            listOf(RevoktLimits.MAX_FILTER_BYTES) + pres.map { it.size },
+            requests.map { it.maxBodyBytes },
+        )
+    }
 }

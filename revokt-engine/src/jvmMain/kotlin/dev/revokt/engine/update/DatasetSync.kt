@@ -289,11 +289,6 @@ internal abstract class DatasetSync(
             throw StoreReadThrew(t)
         }
 
-    /** A store read that threw in a Load callback ([storeRead]): the dataset's read stays unresolved. */
-    private class StoreReadThrew(
-        cause: Throwable,
-    ) : RuntimeException(cause)
-
     /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
@@ -987,3 +982,11 @@ internal class SourceSync(
 
 /** The failure key of a malformed pointer, beside the generation names [DatasetSync.recover] counts. */
 private const val POINTER = "current"
+
+/**
+ * A store read that threw in a Load callback ([DatasetSync.storeRead]): at start the dataset's read stays unresolved;
+ * in an install's load-back it is `STORE_FAILED` with its own cause ([installRecords]).
+ */
+internal class StoreReadThrew(
+    cause: Throwable,
+) : RuntimeException(cause)

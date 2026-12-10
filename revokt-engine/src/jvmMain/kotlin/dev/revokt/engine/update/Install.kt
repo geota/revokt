@@ -166,8 +166,32 @@ internal fun installRecords(
     publication: Publication,
     updater: UpdaterRecord?,
     logger: RevoktLogger,
+    before: PointerRead? = null,
     serve: (StoredGeneration) -> DatasetGeneration?,
-): InstallResult = RecordsInstall(file, store, snapshot, publication, updater, logger, serve).run()
+): InstallResult = RecordsInstall(file, store, snapshot, publication, updater, logger, before, serve).run()
+
+/**
+ * The pointer and each generation it names through Load's steps 1 and 2, as read before an install's first write: a
+ * dataset that stores bodies before [installRecords] reads it first ([readPointer]) and passes it in, so the reads
+ * that decide prune and the `previous` candidates precede every store mutation (spec §6.5 "Order of an install").
+ */
+internal class PointerRead(
+    val pointer: StoreRead<Pointer>,
+    val pointed: Map<String, StoreRead<StoredGeneration>>,
+)
+
+/** Reads [PointerRead] now; a store read that throws propagates. */
+internal fun StoreLayout.readPointer(): PointerRead {
+    val pointer = pointer()
+    val pointed = LinkedHashMap<String, StoreRead<StoredGeneration>>()
+    if (pointer is StoreRead.Found) {
+        for (n in listOfNotNull(pointer.value.live, pointer.value.previous)) {
+            pointed[n] =
+                stored(n)
+        }
+    }
+    return PointerRead(pointer, pointed)
+}
 
 /** The name of the generation file the engine serves for [dataset], as the snapshot published it, or null. */
 internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? =
@@ -217,13 +241,11 @@ private open class PointerFlip(
      * malformed pointer and each named generation that does not read count a store failure, unless the caller counted
      * them ([Publication.pointerCounted], [Publication.counted]).
      */
-    protected fun readBefore() {
-        pointerBefore = store.pointer()
-        val read = pointerBefore
-        if (read is StoreRead.Malformed && !publication.pointerCounted) storeFailures++
-        if (read !is StoreRead.Found) return
-        for (n in listOfNotNull(read.value.live, read.value.previous)) {
-            val stored = store.stored(n)
+    protected fun readBefore(before: PointerRead? = null) {
+        val read = before ?: store.readPointer()
+        pointerBefore = read.pointer
+        if (read.pointer is StoreRead.Malformed && !publication.pointerCounted) storeFailures++
+        for ((n, stored) in read.pointed) {
             pointedBefore[n] = stored
             if (stored !is StoreRead.Found && !publication.pointerCounted && n !in publication.counted) storeFailures++
         }
@@ -306,15 +328,24 @@ private class RecordsInstall(
     publication: Publication,
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
+    private val before: PointerRead?,
     private val serve: (StoredGeneration) -> DatasetGeneration?,
 ) : PointerFlip(store, snapshot, publication) {
     private var published = false
     private var step = SyncFailure.STORE_FAILED
 
+    /**
+     * A throw ends the install: a store read the handler's [serve] made that threw ([StoreReadThrew]) is a store failure
+     * with its own cause, `STORE_FAILED` unless that cause is fatal; any other throw fails as the current step does.
+     */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError included.
     fun run(): InstallResult =
         try {
             steps()
+        } catch (t: StoreReadThrew) {
+            val cause = checkNotNull(t.cause)
+            restoreInterrupt(cause)
+            fail(if (isFatal(cause)) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED, cause)
         } catch (t: Throwable) {
             restoreInterrupt(t)
             fail(if (isFatal(t)) SyncFailure.INTERNAL_ERROR else step, t)
@@ -322,7 +353,7 @@ private class RecordsInstall(
 
     private fun steps(): InstallResult {
         require(file.dataset == store.dataset && file.channel == null) { "a records-only generation of ${store.root}" }
-        readBefore()
+        readBefore(before)
         val bytes = GenerationFileJson.write(file, store.generationCap)
         if (bytes == null) {
             // §6.5: never write a file this install's own load-back, or a later load, would refuse.

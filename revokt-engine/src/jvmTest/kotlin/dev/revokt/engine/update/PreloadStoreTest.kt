@@ -6,16 +6,25 @@
 package dev.revokt.engine.update
 
 import dev.revokt.Dataset
+import dev.revokt.Freshness
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.engine.fetch.client
+import dev.revokt.engine.fetch.json
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.json.CanonicalJson
+import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.json.JsonString
+import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.GenerationFileJson
+import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import okio.ByteString.Companion.decodeHex
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -158,5 +167,102 @@ internal class PreloadStoreTest : PreloadFixture() {
         assertEquals(StoreRead.Malformed, strict.stored(name))
         assertEquals(3, file.records.size)
         assertEquals(3, (intermediates.stored(name) as StoreRead.Found).value.blobs.size)
+    }
+
+    /** The live generation file rewritten with [records] and [freshness]/[seedFormat], stored and named live. */
+    private fun rewrite(
+        records: (List<JsonObject>) -> List<JsonObject> = { it },
+        freshness: Freshness = Freshness.LAST_VERIFIED_POLL,
+        seedFormat: Int? = null,
+    ): String {
+        val file = (intermediates.readGeneration(checkNotNull(preloadLive())) as StoreRead.Found).value
+        val changed =
+            GenerationFile(
+                Dataset.INTERMEDIATES,
+                null,
+                freshness,
+                seedFormat,
+                file.signature,
+                file.signerLeafSha256,
+                records(file.records),
+                file.lastModified,
+            )
+        val name = intermediates.putGeneration(GenerationFileJson.write(changed))
+        intermediates.point(Pointer(name, null))
+        return name
+    }
+
+    @Test
+    fun `Load's step 2 refuses an intermediates file that is not LAST_VERIFIED_POLL, or carries a seedFormat`() {
+        install(ts, pres)
+        assertEquals(StoreRead.Malformed, intermediates.stored(rewrite(freshness = Freshness.RECORD_LAST_MODIFIED)))
+        // A seed's file (SEED_SIGNED_TIME with its seedFormat; GenerationFile ties the two together).
+        assertEquals(
+            StoreRead.Malformed,
+            intermediates.stored(rewrite(freshness = Freshness.SEED_SIGNED_TIME, seedFormat = 1)),
+        )
+        assertIs<StoreRead.Found<*>>(intermediates.stored(rewrite()))
+    }
+
+    @Test
+    fun `Load's step 3 refuses a blob of another size than its record signs, whatever its hash`() {
+        install(ts, pres)
+        val name =
+            rewrite(records = { records ->
+                records.map { r ->
+                    val text = CanonicalJson.write(r).decodeToString()
+                    val size = pres.first { it.id == (r["id"] as JsonString).value }.size
+                    json(text.replace("\"size\":$size", "\"size\":${size + 1}"))
+                }
+            })
+        restart()
+        assertEquals(1, dataset().recover(ts + day))
+        assertNull(generation(Dataset.INTERMEDIATES).generationId)
+        assertTrue(!intermediates.blobsMatch((intermediates.stored(name) as StoreRead.Found).value))
+    }
+
+    @Test
+    fun `prune keeps a newer generation the pointer does not name, and its blobs`() {
+        install(ts, listOf(pre(1)))
+        // A newer install whose flip fails: its file and blobs are stored, named by no pointer.
+        storage.failWrite = { if (it == "intermediates/all/current") IllegalStateException("flip") else null }
+        preload.ts = ts + 2 * day
+        pres = listOf(pre(1), pre(3, ts + 2 * day))
+        bundle = bundleOf()
+        preloadSync(preloadServer(), now = ts + 2 * day + hour).assert(SyncFailure.STORE_FAILED)
+        storage.failWrite = { null }
+        val newer = intermediates.generationNames() - setOf(checkNotNull(preloadLive()))
+        // A fresh start serves live, then an install between the two prunes.
+        restart()
+        dataset().recover(ts + 2 * day + 2 * hour)
+        preload.ts = ts + day
+        pres = listOf(pre(1), pre(2, ts + day))
+        bundle = bundleOf()
+        preloadSync(preloadServer(), now = ts + 3 * day).assert(SyncOutcome.INSTALLED)
+        assertTrue(intermediates.generationNames().containsAll(newer), "${intermediates.generationNames()}")
+        assertTrue(pre(3).hash in blobs(), "${blobs()}")
+    }
+
+    @Test
+    fun `an UNCHANGED sync of an older served generation leaves a newer readable pointer as it is`() {
+        install(ts, pres)
+        install(ts + day, pres + pre(4, ts + day))
+        val newer = checkNotNull(preloadLive())
+        val older = checkNotNull((intermediates.pointer() as StoreRead.Found).value.previous)
+        // A start that served the older one: its blob for record 4 was unreadable then.
+        restart()
+        val key = intermediates.blobKey(pre(4).hash.decodeHex())
+        val saved = checkNotNull(storage.inner.read(key))
+        storage.inner.delete(key)
+        dataset().recover(ts + day + hour)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        // The server serves the older <ts> the served generation has: UNCHANGED, and no re-flip back, since the newer
+        // live still passes Load's steps 1 and 2 (its blob is step 3's).
+        preload.ts = ts
+        pres = pres.filter { it.lastModified == ts }
+        preloadSync(preloadServer(), now = ts + 2 * day).assert(SyncOutcome.UNCHANGED)
+        assertEquals(newer, preloadLive())
+        assertEquals(older, (intermediates.pointer() as StoreRead.Found).value.previous)
+        storage.inner.write(key, saved)
     }
 }

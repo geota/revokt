@@ -32,6 +32,17 @@ internal sealed interface StoreRead<out T> {
 /** What [StoreLayout.blob] found under a blob key. */
 internal enum class BlobState { ABSENT, MATCH, MISMATCH }
 
+/**
+ * A blob a signed record names: its [sha256], the blob's key, and its signed [size]. Bytes stand for it only when they
+ * have both (spec §7.4 "Attachments", §5.1: a body's size and SHA-256 are both checked against the signed record).
+ */
+internal class SignedBlob(
+    val sha256: ByteString,
+    val size: Long,
+) {
+    override fun toString(): String = "SignedBlob(${sha256.hex()}, $size bytes)"
+}
+
 /** What [StoreLayout.putBlob] did: wrote a new key, reused a matching blob, or rewrote a mismatching one. */
 internal enum class BlobWrite { WRITTEN, REUSED, REWRITTEN }
 
@@ -65,10 +76,11 @@ internal class StoreLayout(
     val places: (GenerationFile) -> Boolean = { true },
     /**
      * The blobs a generation file of a dataset other than `CRLITE` names, by their signed SHA-256, read only once
-     * [places] passed it: an `INTERMEDIATES` generation's attachments (intermediates.md "Attachments"), which Load's step
-     * 3 re-hashes and prune keeps; none by default (a `ONECRL` generation has no blob, store.md).
+     * [places] passed it: an `INTERMEDIATES` generation's attachments (intermediates.md "Attachments"), each with its
+     * signed size, which Load's step 3 re-hashes and re-measures and prune keeps; none by default (a `ONECRL` generation
+     * has no blob, store.md).
      */
-    val blobsOf: (GenerationFile) -> List<ByteString> = { emptyList() },
+    val blobsOf: (GenerationFile) -> List<SignedBlob> = { emptyList() },
 ) {
     init {
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }
@@ -107,6 +119,9 @@ internal class StoreLayout(
 
     /** The blob of [sha256], re-hashed against its key: its bytes on a match, null when it is absent or mismatches. */
     fun readBlob(sha256: ByteString): ByteArray? = checkedBlob(sha256)?.bytes
+
+    /** The blob [signed] names, re-hashed against its key and of its signed size: its bytes, or null. */
+    fun readBlob(signed: SignedBlob): ByteArray? = readBlob(signed.sha256)?.takeIf { it.size.toLong() == signed.size }
 
     /**
      * Load's step 3 (spec §6.5) for one blob: the blob of [sha256] read and re-hashed against its key, as the

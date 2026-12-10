@@ -39,19 +39,34 @@ internal class PreloadSet private constructor(
 
     override fun toString(): String = "PreloadSet($generationId: ${certificates.size} certificates, $leftOut left out)"
 
+    /**
+     * Builds the set of the generation [generationId] one body at a time ([add], in record order), each read by
+     * [certificate] under [maxBodyBytes] and dropped: only the kept certificates, their keys and the count left out are
+     * held, never the bodies (spec §5.1, §6.5: one body at a time). [build] gives the set once every body was added.
+     */
+    class Builder(
+        private val generationId: String,
+        private val maxBodyBytes: Long,
+    ) {
+        private val kept = ArrayList<Kept>()
+        private var leftOut = 0
+
+        fun add(body: ByteArray): Builder =
+            apply {
+                val one = read(body, maxBodyBytes)
+                if (one == null) leftOut++ else kept += one
+            }
+
+        fun build(): PreloadSet = PreloadSet(generationId, kept, leftOut)
+    }
+
     companion object {
-        /**
-         * The set of the generation [generationId] from its records' [bodies], in record order, each read by
-         * [certificate] under [maxBodyBytes].
-         */
+        /** The set of the generation [generationId] from its records' [bodies], in record order ([Builder]). */
         fun build(
             generationId: String,
             bodies: List<ByteArray>,
             maxBodyBytes: Long,
-        ): PreloadSet {
-            val kept = bodies.mapNotNull { read(it, maxBodyBytes) }
-            return PreloadSet(generationId, kept, bodies.size - kept.size)
-        }
+        ): PreloadSet = bodies.fold(Builder(generationId, maxBodyBytes)) { b, body -> b.add(body) }.build()
 
         /**
          * The one certificate of a record's [body], or null when the record is left out (spec §7.4): the body is read
