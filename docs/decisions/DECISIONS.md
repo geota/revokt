@@ -2187,6 +2187,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
+
+- 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
+  unmerged cache-specific part of B163 is not applicable. For certificate-verification calls, not TLS session reuse,
+  the reference designs do not retain revokt-style completed paths or verdicts: see the prior B98/#423 review of
+  Firefox (mozilla::pkix `pkixbuild.cpp`), `references.md`'s Conscrypt `TrustManagerImpl` entry and revision 57
+  issuer/path comparison, and the #545 review of rustls-webpki 0.103.17 (`end_entity.rs`, lines 103–120;
+  `verify_cert.rs`, lines 45–55) and rustls-upki `9821cce` (`rustls-upki/src/lib.rs`, lines 90–134).
+  Firefox and Conscrypt were not re-read in that follow-up review. Evaluate every eligible call freshly against one
+  generation, policy and anchor snapshot, retaining only the existing VERIFIED-only cross-call signature memo,
+  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every eligible trust-manager
+  and `Revokt.evaluate` evaluation (not `Evaluator.evaluate`), report ordinary timing, and run exemptions and shadow
+  policy as prescribed on each evaluation. Remove cache sizes, hit counters, hit detail,
+  TTLs, keys and storage; preserve public generation and enforced policy epochs. §2 goal 5 is warm evaluation
+  with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
+  on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional
+  optimisation; it adds state and invalidation rules absent from the reference implementations.
 - 2026-12-09 (maintainer, B165): **the DER allocation budget is 2·len + 64 KiB and each input is measured on its
   second decode on the same thread.** The JSON budget of revision 48 sets the constant-term precedent: the measured
   steady-state worst excess over 2·len was 14,654 B across 1,872 inputs, while first decodes allocated up to about

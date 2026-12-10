@@ -44,7 +44,7 @@ nothing and no CRLite rule fires (§4 status-to-rule table).
   `IllegalArgumentException`; and it runs in `STARTED` only, else `IllegalStateException`.
 - It replaces the engine's set with a copy of `revoked` (duplicates collapse; an empty collection revokes nothing) and
   publishes it as the `CRLITE` generation `fake/<n>`, where `n` counts the calls on that instance from 1. It does so on
-  the loader after any in-flight task, with `generationEpoch++`, so the verdict cache misses as on any install, and it
+  the loader after any in-flight task, with `generationEpoch++`, as on any install, and it
   returns once the generation is published: an evaluation that starts after the return sees the set.
 - The published `DataState`: `generationId` `fake/<n>`, `fromSeed` false, `pending` false, `freshness`
   `RECORD_LAST_MODIFIED`, and `sourceTimestampMillis` the instance's clock at the publish, so `STALE` follows the

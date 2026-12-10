@@ -148,7 +148,7 @@ activated, `storeFailures++`, and the engine and the published snapshot are unto
 `SEED_UNREADABLE` for the seed; the loader never queries the prepared state: test-plan.md §9.3's engine probes check
 each engine's answers in CI instead) → `engine.activate(prepared)` → publish the generation snapshot with that id
 (`generationEpoch++`; the window between `activate` and publish, i.e. between install and publish is stated: a verdict
-in it carries the new answer under the old epoch for at most the verdict-cache TTL) → flip the pointer → write
+in it carries the new answer under the old epoch during that evaluation) → flip the pointer → write
 `updater.json` → prune (below) (`InstallTest`, its order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
 are named by no pointer, so the next attempt reuses them by name (a changeset retried under backoff is the common
 case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). The loader keeps the name of
