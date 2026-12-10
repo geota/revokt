@@ -35,16 +35,18 @@ internal fun validateConfiguration(
     policy: RevoktPolicy,
     enforcement: Enforcement,
     started: RevoktState?,
-): List<PolicyDiagnostic> =
-    noDataRejectsWithoutLocalData(config, policy, enforcement) +
+): List<PolicyDiagnostic> {
+    val localSources = requiredDatasets(policy).filter(config::hasLocalSource).toSet()
+    return noDataRejectsWithoutLocalData(localSources, policy, enforcement) +
         noRequiredDatasets(config, policy) +
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
-        noFetchingSource(config, policy) +
+        noFetchingSource(config, localSources) +
         noDataAtFlip(policy, enforcement, started) +
         strictOnAndroid(config, policy) +
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
+}
 
 /**
  * A shadow policy's diagnostics (spec §4 `shadowPolicy`: validated under `OBSERVE` semantics, so every one is a
@@ -55,12 +57,14 @@ internal fun validateConfiguration(
 internal fun validateShadow(
     config: RevoktConfig,
     policy: RevoktPolicy,
-): List<PolicyDiagnostic> =
-    noDataRejectsWithoutLocalData(config, policy, Enforcement.OBSERVE) +
+): List<PolicyDiagnostic> {
+    val localSources = requiredDatasets(policy).filter(config::hasLocalSource).toSet()
+    return noDataRejectsWithoutLocalData(localSources, policy, Enforcement.OBSERVE) +
         noRequiredDatasets(config, policy) +
-        noFetchingSource(config, policy) +
+        noFetchingSource(config, localSources) +
         strictOnAndroid(config, policy) +
         validatePolicy(policy, Enforcement.OBSERVE)
+}
 
 private fun requiredDatasets(policy: RevoktPolicy): List<Dataset> =
     Dataset.entries.filter { it in policy.requiredDatasets }
@@ -74,20 +78,20 @@ private fun Enforcement.errorWhenEnforced(): Severity =
 
 /** `NO_DATA` rejects and a required dataset has no local source: every handshake rejects until a first fetch lands. */
 private fun noDataRejectsWithoutLocalData(
-    config: RevoktConfig,
+    localSources: Set<Dataset>,
     policy: RevoktPolicy,
     enforcement: Enforcement,
 ): List<PolicyDiagnostic> =
     if (policy.outcome(Rule.NO_DATA) != Outcome.REJECT) {
         emptyList()
     } else {
-        requiredDatasets(policy).filterNot(config::hasLocalSource).map { dataset ->
+        requiredDatasets(policy).filterNot { it in localSources }.map { dataset ->
             diagnostic(
                 DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA,
                 enforcement.errorWhenEnforced(),
                 dataset,
-                "NO_DATA rejects and required dataset $dataset has no local data source (a seed), so every " +
-                    "handshake is rejected until data arrives: add its seed artifact, or allow NO_DATA",
+                "NO_DATA rejects and required dataset $dataset has no local data source, so every " +
+                    "handshake is rejected until data arrives: add its local artifact, or allow NO_DATA",
             )
         }
     }
@@ -119,8 +123,8 @@ private fun noDataAtFlip(
                 Severity.ERROR,
                 dataset,
                 "NO_DATA rejects and required dataset $dataset has no data: the start task found its local source " +
-                    "unreadable, so every handshake would be rejected; fix the seed or the store and restart, allow " +
-                    "NO_DATA, or stay in OBSERVE",
+                    "unreadable, so every handshake would be rejected; fix the source and restart, allow NO_DATA, " +
+                    "or stay in OBSERVE",
             )
         }
 }
@@ -214,17 +218,22 @@ private fun formatUnsupported(
 /** A required dataset with a local source and no fetching source: it updates only through the seed re-check. */
 private fun noFetchingSource(
     config: RevoktConfig,
-    policy: RevoktPolicy,
+    localSources: Set<Dataset>,
 ): List<PolicyDiagnostic> =
-    requiredDatasets(policy)
-        .filter { config.hasLocalSource(it) && !config.hasFetchingSource(it) }
+    localSources
+        .filterNot(config::hasFetchingSource)
         .map { dataset ->
             diagnostic(
                 DiagnosticCode.NO_FETCHING_SOURCE,
                 Severity.WARNING,
                 dataset,
-                "required dataset $dataset has a seed and no fetching source, so its data changes only when the seed " +
-                    "is replaced",
+                if (dataset == Dataset.DENYLIST) {
+                    "required dataset $dataset has a bundled denylist and no fetching source, so its data changes " +
+                        "only when the artifact is replaced and the instance restarted"
+                } else {
+                    "required dataset $dataset has a seed and no fetching source, so its data changes only " +
+                        "when the seed is replaced"
+                },
             )
         }
 
