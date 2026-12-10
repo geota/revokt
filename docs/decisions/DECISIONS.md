@@ -2213,12 +2213,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
 - 2026-12-10 (maintainer, #518): **an omitted listed intermediate on the Android plain delegate is a documented
   residual, with no new mechanism (B167).** `verifiedChain` returns null and L1/L2 test only found paths; the preload
-  holds no OneCRL-listed intermediate (B124). Android's platform trust may accept a chain through eMudhra's
-  "EM DV TLS CA - G3B", cross-signed by the AOSP root "AAA Certificate Services", on Conscrypt predating the
-  2026-11-03 blocklist import (`c549700e`; `TrustManagerImpl.java:729-731, 777-779` at `dbd45d1b`). With the
-  intermediate omitted, the walk ends `NotFound` and the keyable-leaf case is `NO_ISSUER(PLATFORM_ONLY)`, allowed
-  in `DEFAULT` and rejected in `STRICT`; updated Conscrypt rejects G3B itself. §10 residual 19 records it, and
-  §8's enterprise `NO_ISSUER` exemption is unchanged.
+  collection as recorded on 2026-10-23 holds none of the OneCRL-listed eMudhra intermediates (B124). Android's
+  platform trust may accept a chain through eMudhra's "EM DV TLS CA - G3B", cross-signed by the AOSP
+  root "AAA Certificate Services", on Conscrypt predating the 2026-11-03 blocklist import (`c549700e`;
+  `TrustManagerImpl.java:729-731, 777-779` at `dbd45d1b`). With the intermediate omitted, if the fallback does not
+  complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path, the `NO_ISSUER` rule allows
+  in `DEFAULT` and rejects in `STRICT` for a keyable leaf; updated Conscrypt rejects G3B itself. §10 residual 19
+  records it, and §8's enterprise `NO_ISSUER` exemption is unchanged.
+  - This qualifies B139's "one way" rationale without changing its budget rule.
   - Firefox builds its own path; if no intermediate is found it returns `ERROR_UNKNOWN_ISSUER`, otherwise
     `GetCertTrust` rejects the listed intermediate on OneCRL. webpki has only the presented intermediates and returns
     `UnknownIssuer` for the missing-issuer case.

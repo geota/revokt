@@ -1467,7 +1467,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
 
      **[M2] What still checks such a leaf.** It is never queried, but from M2 it is walked (§5.1 step 3, B139), so the
      L1/L2 layers test its paths. A gap leaf on a found path through a denylisted or OneCRL-listed intermediate is
-     rejected in `DEFAULT` by the evidence rule, as Firefox rejects it through OneCRL and Chrome through its CRLSet.
+     rejected in `DEFAULT` when no eligible clean alternative path is found and the evidence rule fires
+     (onecrl.md §4), as Firefox rejects it through OneCRL and Chrome through its CRLSet.
      One example is the two strict-DER leaves of eMudhra's compromised "EM DV TLS CA - G3B" in the CT seed corpus,
      which fail K8; that CA's time-bad leaves are `NOT_DER`. Its revocation status stays unchecked; only the distrust
      layers reach it.
@@ -1554,10 +1555,11 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      this residual.
   19. [M2] **An omitted listed intermediate on the Android plain delegate.** Where `verifiedChain` returns null,
      the platform may accept a chain whose missing OneCRL-listed intermediate is not in the preload (residual 6). If
-     the walk ends `NotFound`, L1/L2 test no path: for a keyable leaf the result is `NO_ISSUER(PLATFORM_ONLY)`,
-     allowed in `DEFAULT` and rejected in `STRICT` (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist
-     rejects eMudhra's "EM DV TLS CA - G3B" itself. The §8 enterprise recipe's `NO_ISSUER` exemption with
-     `hostSuffixIn(corpDomains)` and `platformOnly()` is unchanged.
+     the fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path,
+     L1/L2 test nothing: for a keyable leaf the `NO_ISSUER` rule allows in `DEFAULT` and rejects in `STRICT`
+     (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist rejects eMudhra's "EM DV TLS CA - G3B"
+     itself. The §8 enterprise recipe's `NO_ISSUER` exemption with `hostSuffixIn(corpDomains)` and `platformOnly()`
+     is unchanged.
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
   `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its
