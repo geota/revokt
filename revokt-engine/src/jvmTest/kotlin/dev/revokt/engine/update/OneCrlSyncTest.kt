@@ -15,12 +15,21 @@ import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.json.CanonicalJson
+import dev.revokt.engine.json.Json
+import dev.revokt.engine.json.JsonArray
+import dev.revokt.engine.json.JsonInteger
+import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.onecrl.OneCrlSet
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.walker.Cert
 import dev.revokt.engine.walker.WalkerCerts
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import java.io.File
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,7 +39,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * onecrl.md §2, the OneCRL dataset of a Remote Settings source (`OneCrlSyncTest`; fixtures (oc1) to (oc4)): the
+ * onecrl.md §2, the OneCRL dataset of a Remote Settings source (`OneCrlSyncTest`; fixtures (oc1) to (oc4) and (oc6)): the
  * `onecrl` collection synced after `CRLITE` in every sync by [OneCrlDatasetSync], verified as §7.1 verifies any
  * collection, read as Firefox reads it, stored under `onecrl/all/` as the generation file alone, and published with its
  * [OneCrlSet] as the `ONECRL` path evidence.
@@ -302,6 +311,99 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         val set = assertIs<OneCrlSet>(served.pathEvidence)
         assertEquals(listOf<String?>("o1"), set.hits(listOf(cert(byteArrayOf(0x01))), 0))
         assertEquals(2, warnings().size)
+    }
+
+    @Test
+    fun `fixture (oc6) Firefox's bundled list re-signed and installed, each record hits the certificate built`() {
+        // Firefox's services/settings/dumps/security-state/onecrl.json at cac25a6 (corpus/onecrl, MPL-2.0, test data).
+        val dir = checkNotNull(System.getProperty("revokt.onecrlCorpus")) { "revokt.onecrlCorpus not set" }
+        val dump = Json.parse(File(dir, "onecrl-cac25a6.json").readBytes()) as JsonObject
+        val records = (dump["data"] as JsonArray).items.map { it as JsonObject }
+        assertEquals(1_918, records.size)
+        oneCrl.ts = checkNotNull((dump["timestamp"] as JsonInteger).toLongOrNull())
+        oneCrl.records = records.map { CanonicalJson.write(it).decodeToString() }
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        assertEquals("${oneCrl.ts}", generation(Dataset.ONECRL).generationId)
+        val set = evidence()
+        assertEquals(1_918, set.size, "every record gives an entry")
+        assertTrue(warnings().isEmpty())
+        // The records each (issuer, serial) pair lists: a changed serial can be another record's, listed under the same issuer.
+        val listed =
+            records.groupBy(
+                { (it["issuerName"] as? JsonString)?.value to (it["serialNumber"] as? JsonString)?.value },
+                { (it["id"] as JsonString).value },
+            )
+
+        fun listing(
+            issuer: ByteArray,
+            serial: ByteArray,
+        ): List<String> =
+            listed[
+                Base64.getEncoder().encodeToString(issuer) to
+                    Base64.getEncoder().encodeToString(serial),
+            ].orEmpty().sorted()
+        var bySerial = 0
+        var byKey = 0
+        for ((i, record) in records.withIndex()) {
+            val id = (record["id"] as JsonString).value
+
+            fun member(key: String): ByteArray? =
+                (record[key] as? JsonString)?.value?.let { Base64.getDecoder().decode(it) }
+            val issuerName = member("issuerName")
+            val serialNumber = member("serialNumber")
+            if (issuerName != null && serialNumber != null) {
+                bySerial++
+
+                // A certificate with that issuer TLV and serial content: hit; one byte of either changed: not this record,
+                // only one that lists the changed bytes.
+                fun built(
+                    issuer: ByteArray,
+                    serial: ByteArray,
+                ): Cert =
+                    WalkerCerts.cert(TestCert(serial = TestDer.tlv(0x02, serial), issuer = issuer, spki = key.spki).der)
+                assertEquals(listing(issuerName, serialNumber), set.hits(built(issuerName, serialNumber)).sorted(), id)
+                for ((issuer, serial) in listOf(
+                    flipped(issuerName, i) to serialNumber,
+                    issuerName to flipped(serialNumber, i),
+                )) {
+                    val hits = set.hits(built(issuer, serial))
+                    assertTrue(id !in hits, id)
+                    assertEquals(listing(issuer, serial), hits.sorted(), id)
+                }
+            } else {
+                byKey++
+                // No SPKI can be built from its SHA-256: the lookup is asked with the hash a matching SPKI has.
+                val subject = assertNotNull(member("subject")).toByteString()
+                val hash = assertNotNull(member("pubKeyHash")).toByteString()
+                val any = ByteString.EMPTY
+                assertEquals(listOf(id), set.hits(any, any, subject, hash), id)
+                assertEquals(
+                    emptyList(),
+                    set.hits(any, any, flipped(subject.toByteArray(), i).toByteString(), hash),
+                    id,
+                )
+                assertEquals(
+                    emptyList(),
+                    set.hits(any, any, subject, flipped(hash.toByteArray(), i).toByteString()),
+                    id,
+                )
+                // A certificate with that subject and any other key: no hit.
+                val other = WalkerCerts.cert(TestCert(subject = subject.toByteArray(), spki = key.spki).der)
+                assertEquals(emptyList(), set.hits(other), id)
+            }
+        }
+        assertEquals(1_909 to 9, bySerial to byKey)
+    }
+
+    /** [bytes] with one byte of its last 8 changed, so a Name TLV keeps parsing (a string byte) and a hash stays 32 bytes. */
+    private fun flipped(
+        bytes: ByteArray,
+        seed: Int,
+    ): ByteArray {
+        val copy = bytes.copyOf()
+        val at = copy.size - 1 - seed % minOf(copy.size, 8)
+        copy[at] = (copy[at].toInt() xor 0x01).toByte()
+        return copy
     }
 
     private fun ByteArray.sha(): ByteArray =

@@ -20,9 +20,8 @@ import kotlin.test.assertIs
  * onecrl.md §2 "A OneCRL hit" (`OneCrlMatchTest`): a record hits a certificate when its `issuerName` and `serialNumber`
  * bytes equal the certificate's `rawIssuer` and `rawSerial`, or its `subject` and `pubKeyHash` bytes equal its
  * `rawSubject` and `SHA-256(rawSpki)`, exactly: no name canonicalisation, the serial's sign byte and leading zeros kept;
- * every certificate of a path is tested, the anchor included. Fixture (oc6) over Firefox's bundled list waits for its
- * corpus entry; [`every record hits the certificate built for it and none after a one-byte change`] is its synthetic
- * counterpart.
+ * every certificate of a path is tested, the anchor included. Fixture (oc6), over Firefox's bundled list, is
+ * `OneCrlSyncTest`'s; the last case here is its synthetic counterpart, with both forms built as certificates.
  */
 class OneCrlMatchTest {
     private val leafKey = WalkerCerts.rsaKey()

@@ -32,9 +32,21 @@ internal class OneCrlSet(
     val size: Int = this.issuerSerial.values.sumOf { it.size } + this.subjectKey.values.sumOf { it.size }
 
     /** The records that hit [cert], issuer-and-serial entries first, each once (a record gives one entry). */
-    fun hits(cert: Cert): List<String> {
-        val bySerial = issuerSerial[cert.issuerRaw.toByteString() to cert.serial.toByteString()].orEmpty()
-        val byKey = subjectKey[cert.subjectRaw.toByteString() to cert.spkiHash].orEmpty()
+    fun hits(cert: Cert): List<String> =
+        hits(cert.issuerRaw.toByteString(), cert.serial.toByteString(), cert.subjectRaw.toByteString(), cert.spkiHash)
+
+    /**
+     * The records that hit a certificate whose `rawIssuer`, `rawSerial`, `rawSubject` and `SHA-256(rawSpki)` are
+     * [issuer], [serial], [subject] and [spkiSha256].
+     */
+    fun hits(
+        issuer: ByteString,
+        serial: ByteString,
+        subject: ByteString,
+        spkiSha256: ByteString,
+    ): List<String> {
+        val bySerial = issuerSerial[issuer to serial].orEmpty()
+        val byKey = subjectKey[subject to spkiSha256].orEmpty()
         return if (byKey.isEmpty()) bySerial else bySerial + byKey
     }
 

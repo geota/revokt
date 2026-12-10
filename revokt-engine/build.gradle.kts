@@ -78,6 +78,8 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(ClubcardCorpus(rootProject.file("corpus/clubcard")))
     // The committed production CRLSet CRX (crlset.md, test-plan "M2 CRLSet rows").
     jvmArgumentProviders.add(CrlSetCorpus(rootProject.file("corpus/crlset")))
+    // Firefox's bundled OneCRL list at cac25a6 (onecrl.md §2 fixture (oc6)).
+    jvmArgumentProviders.add(OneCrlCorpus(rootProject.file("corpus/onecrl")))
     corpus?.let {
         jvmArgumentProviders.add(CorpusDir(it, fileTree(it) { exclude(".git", ".git/**") }))
         // About 178 000 more inputs (x509-limbo, the issuer corpus, the CT seed), their goldens held in memory,
@@ -188,6 +190,12 @@ class CrlSetCorpus(
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> = listOf("-Drevokt.crlsetCorpus=${dir.absolutePath}")
+}
+
+class OneCrlCorpus(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.onecrlCorpus=${dir.absolutePath}")
 }
 
 class ClubcardCorpus(

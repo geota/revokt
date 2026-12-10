@@ -45,7 +45,7 @@ internal class OneCrlDatasetSync(
     logger: RevoktLogger,
 ) : DatasetSync(client, store, snapshot, logger) {
     init {
-        require(store.dataset == Dataset.ONECRL && store.channel == null) { "the OneCRL updater syncs onecrl/all" }
+        require(store.dataset == Dataset.ONECRL) { "the OneCRL updater syncs ONECRL, not ${store.dataset}" }
     }
 
     override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
@@ -120,16 +120,15 @@ internal class OneCrlDatasetSync(
 
     companion object {
         /**
-         * The OneCRL dataset of the source [client] serves, over [storage], or null when the source has no `onecrl`
-         * collection: its layout ([layout]) under the client's caps.
+         * The OneCRL dataset of the source [client] serves, over [storage]: its layout ([layout]) under the client's caps.
+         * Every source has a `onecrl` collection (onecrl.md §2: a default one, with no opt-out).
          */
         fun of(
             client: RemoteSettingsClient,
             storage: StorageBackend,
             snapshot: SnapshotRef,
             logger: RevoktLogger,
-        ): OneCrlDatasetSync? {
-            client.source.collection(Dataset.ONECRL) ?: return null
+        ): OneCrlDatasetSync {
             val layout = layout(storage, client.limits.maxJsonBytes, client.limits.maxChangesetRecords)
             return OneCrlDatasetSync(client.forDataset(Dataset.ONECRL), layout, snapshot, logger)
         }
