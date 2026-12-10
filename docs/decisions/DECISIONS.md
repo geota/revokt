@@ -2203,3 +2203,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
   on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional
   optimisation; it adds state and invalidation rules absent from the reference implementations.
+- 2026-12-09 (maintainer, B165): **the DER allocation budget is 2·len + 64 KiB and each input is measured on its
+  second decode on the same thread.** The JSON budget of revision 48 sets the constant-term precedent: the measured
+  steady-state worst excess over 2·len was 14,654 B across 1,872 inputs, while first decodes allocated up to about
+  300 KB in class loading. The fixed warm-up cannot cover all error paths; the first decode absorbs their one-off
+  class loading and JIT, and the parser keeps no state across calls. The coordinator's filter reading is to measure
+  `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
+  store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
+  allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
