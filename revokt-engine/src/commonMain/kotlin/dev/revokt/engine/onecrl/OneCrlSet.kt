@@ -4,7 +4,7 @@
 package dev.revokt.engine.onecrl
 
 import dev.revokt.engine.generation.PathEvidence
-import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -32,7 +32,7 @@ internal class OneCrlSet(
     val size: Int = this.issuerSerial.values.sumOf { it.size } + this.subjectKey.values.sumOf { it.size }
 
     /** The records that hit [cert], issuer-and-serial entries first, each once (a record gives one entry). */
-    fun hits(cert: Cert): List<String> =
+    fun hits(cert: PathMatchCertificate): List<String> =
         hits(cert.issuerRaw.toByteString(), cert.serial.toByteString(), cert.subjectRaw.toByteString(), cert.spkiHash)
 
     /**
@@ -52,9 +52,9 @@ internal class OneCrlSet(
 
     /** onecrl.md §4: `path[index]` is tested on its own bytes, whatever its place on the path. */
     override fun hits(
-        path: List<Cert>,
+        path: List<PathMatchCertificate?>,
         index: Int,
-    ): List<String?> = hits(path[index])
+    ): List<String?> = hits(requireNotNull(path[index]))
 
     override fun toString(): String = "OneCrlSet($size entries)"
 }
