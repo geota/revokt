@@ -76,6 +76,13 @@ tasks.withType<Test>().configureEach {
     // replay. Its tree is an input; its path reaches the tests without entering the cache key.
     // The committed fixture generation, whose filters' index maps the producer SPKI check covers (spec §9.2).
     jvmArgumentProviders.add(ClubcardCorpus(rootProject.file("corpus/clubcard")))
+    // The §6.5 filter allocation replay reads the clubcard module's committed decoder fuzz inputs too.
+    inputs
+        .dir(
+            rootProject.file(
+                "revokt-clubcard/src/jvmTest/resources/dev/revokt/clubcard/api/ClubcardDecoderFuzzTestInputs",
+            ),
+        ).withPathSensitivity(PathSensitivity.RELATIVE)
     // The committed production CRLSet CRX (crlset.md, test-plan "M2 CRLSet rows").
     jvmArgumentProviders.add(CrlSetCorpus(rootProject.file("corpus/crlset")))
     corpus?.let {
