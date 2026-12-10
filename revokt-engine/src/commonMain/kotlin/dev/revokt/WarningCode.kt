@@ -12,7 +12,10 @@ public enum class WarningCode {
     /** A sync's body or record count above half its `RevoktLimits` constant, the signed size notwithstanding (§5.1). */
     CAP_NEAR_LIMIT,
 
-    /** The seed could not be read, and is ignored (§6.5). */
+    /**
+     * The seed could not be read, and is ignored (§6.5); with `dataset = DENYLIST`, the bundled denylist (onecrl.md §3
+     * "Loading").
+     */
     SEED_UNREADABLE,
 
     /** The seed's channel is not the configured one (§6.5); `start()` throws on it. */

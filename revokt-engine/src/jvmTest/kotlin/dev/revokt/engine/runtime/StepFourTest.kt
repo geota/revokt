@@ -7,6 +7,7 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQueryResult
+import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.EvaluatorRig
 import dev.revokt.FakeX509Certificate
@@ -16,13 +17,19 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.fixture
 import dev.revokt.testing.Honest
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -76,6 +83,45 @@ class StepFourTest {
         assertEquals(h.root.bytesHashHex, hex(verdict.path.anchorSha256))
         assertEquals(0, rig.verifications, "step 4 found the path: no walk")
         assertTrue(verdict is Verdict.Accepted)
+    }
+
+    @Test
+    fun `L1-L2 tests the platform's completed path on every handshake, under each generation`() {
+        val expected = h.path.map { WalkerCerts.cert(it.der) }
+        val seen = ArrayList<ByteString>()
+        val evidence =
+            PathEvidence { path, i ->
+                val keys = requireNotNull(path[i])
+                val cert = expected[i]
+                assertEquals(cert.bytesHash, keys.bytesHash)
+                assertEquals(cert.spkiHash, keys.spkiHash)
+                assertContentEquals(cert.subjectRaw, keys.subjectRaw)
+                assertContentEquals(cert.issuerRaw, keys.issuerRaw)
+                assertContentEquals(cert.serial, keys.serial)
+                seen += keys.bytesHash
+                emptyList()
+            }
+
+        fun publish() {
+            val old = rig.generation
+            rig.generation =
+                GenerationSnapshot(
+                    old.generationEpoch + 1,
+                    old.datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                    old.coverageEndMillis,
+                )
+        }
+        // The platform completes an ordinary certificate chain from its own certificate store: the intermediate is
+        // neither presented nor an anchor, and is tested from this evaluation's parse.
+        val leaf = certificates(h.leaf.der)
+        publish()
+        repeat(2) {
+            assertIs<Verdict.Accepted>(handshake(chain = leaf))
+            assertEquals(h.path.map { it.der.toByteString().sha256() }, seen)
+            seen.clear()
+            publish()
+        }
+        assertEquals(listOf<String?>("peer.example", "peer.example"), asked, "each handshake asks the platform")
     }
 
     @Test

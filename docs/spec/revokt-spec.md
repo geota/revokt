@@ -542,7 +542,7 @@ three time fields, precedence)` whose CI diff accepts only: a new rule with
 remaining a subsequence.
 
 **`build()`, `validate(enforcement)` and `start()`**
-- V `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`: `requiredDatasets.isNotEmpty() && outcome(NO_DATA) == REJECT && no local data source` (a seed):
+- V `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`: `requiredDatasets.isNotEmpty() && outcome(NO_DATA) == REJECT && no local data source` (a seed or a bundled denylist):
   a `WARNING` under `OBSERVE`, an `ERROR` under `ENFORCE`, emitted once per required dataset with no
   local source (`PolicyDiagnostic.dataset` set); the setter throws iff any `ERROR`;
   `validate(enforcement)` returns the diagnostics. With `requiredDatasets` empty, `NO_DATA` can never
@@ -553,7 +553,7 @@ remaining a subsequence.
   (`RevoktValidateTest`).
   V `FORMAT_UNSUPPORTED`: a `remoteSettings` source while `V3 ∉ revocationEngine.formats` → `WARNING` under
   `OBSERVE`, `ERROR` under `ENFORCE` (Mozilla serves v3; the Kotlin and upki engines both list it, so it fires only for
-  another engine injected through the internal seam; `formats` is read once, at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (the instance updates only through `sync()`'s seed re-check, §4).
+  another engine injected through the internal seam; `formats` is read once, at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (a seed changes only through `sync()`'s seed re-check, §4; a denylist changes only with a new instance, onecrl.md §3).
 - **Under `Enforcement.OFF` every V diagnostic is a `WARNING`**, so an `ERROR` can never block the switch
   to the kill switch; this binds every `ERROR`-capable V code, the ones `validate()` adds in `revokt-jsse` included.
 - Each bullet names its code and the call that emits it. A code is a `DiagnosticCode` (on `PolicyDiagnostic`) when it reads the configuration: every B, R and V code, and the S codes `SEED_PAST_REJECT_THRESHOLD`, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`; it is a `WarningCode` (on `RevoktWarning`) when it reports the store's or the seed's state: `SEED_UNREADABLE`, `SEED_CHANNEL_MISMATCH`, `STORE_UNREADABLE`, `STORE_MIGRATED`, `STORE_NEWER_LAYOUT` and `STORE_LOCKED`, and the sync's `CAP_NEAR_LIMIT`. The enums list the codes whose producer is built; a bullet's code joins its enum when its producer is built. **B** = `RevoktPolicy.Builder`
@@ -745,9 +745,10 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
    the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose M2 paths only L1/L2 read, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
-8. Rules fire from the path status, the CRLite results, the `DataState`s and an exemption that throws; outcomes from the
-   policy; exemptions for fired exemptable `REJECT` rules; `Verdict.rule` is the first fired,
-   non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects` increment once on it;
+8. Rules fire from the path status, the CRLite results, the L1/L2 path evidence [M2] (onecrl.md §4), the `DataState`s
+   and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
+   `Verdict.rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
+   increment once on it;
    `fired` and `exempted` increment per rule.
    **Steps 7 and 8, in detail**:
    - **Engine results:** an engine `ERROR`, or a published `NO_DATA` that does not fire `ENGINE_ERROR` (another key is
@@ -1122,7 +1123,15 @@ All byte inputs come from one minimal DER parse of each certificate's `Cert.tbs`
 follows the JDK's TBS read, semantically lenient, at least as lenient as the platforms (§9.2 differential parser oracle). The
 leaf is parsed once at decision step 3; `PARSE_FAILED` applies to the leaf only; unparseable
 candidates are dropped, and so is a candidate whose read or parse throws anything short of a fatal error (as webpki
-and NSS skip one, §9.2 strict DER), so the boundary's `ENGINE_ERROR` comes from the leaf, never from one issuer. SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
+and NSS skip one, §9.2 strict DER), so during path construction the boundary's `ENGINE_ERROR` comes from the leaf,
+not from one dropped issuer. Step 8's L1/L2 layer [M2] tests a found path's certificates as the evaluation holds
+them, those of a step-4 `PLATFORM` path or a validated fallback path included, which may be neither presented nor
+anchors (onecrl.md §4). A certificate on a found path that decide could not parse, or an evidence matcher that
+throws, is an incomplete check, never a clean path: the boundary's `ENGINE_ERROR` fires beside the confirmed hits,
+which are the completed results of the matcher calls that returned (a call that throws contributes none of its
+records), the readable certificates and the other matchers are still tested, and an unavailable certificate never
+makes the next readable certificate its issuer.
+SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
 and `Evaluator.evaluate` (which throws `IllegalStateException` outside `STARTED`, §4, before any boundary) catch `Throwable` (every `VirtualMachineError` except `StackOverflowError` is rethrown; a `LinkageError` from a bad R8 config or a `StackOverflowError` is not a policy reject) into `ENGINE_ERROR`; the boundary closes at flow step 3, before event emission; **fired rules accumulate**: a throw after step 7 answered adds `ENGINE_ERROR` to the rules fired so far (`REVOKED` included) rather than replacing them, so a late failure is allow-safe by construction; `Verdict.path.status = NOT_WALKED` when
 the exception preceded the walk; the data rules and `dataStates`, computed before the boundary, are
 on the verdict regardless. `ENGINE_ERROR` has exactly three producers (`EngineErrorProducer`): the
@@ -1362,7 +1371,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
 | `STALE` | data quality | allow; never fires (`rejectStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
-| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable per anchor through `ExemptionContext.path.anchorSha256`, the enterprise-CA case, by an explicit `exempt()`; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
+| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`; `anchorIn` on `ExemptionContext.path.anchorSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
 | [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
 | [M3] `CT` | evidence | allow | reject (ships `ALLOW` for one minor in `STRICT`) | reject | reject | n/a | L4: CT policy verified and not met |
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable; ships `ALLOW` for one minor) | n/a | n/a | n/a | L4: log list missing, SCTs unverifiable, or the only SCTs delivered outside the certificate (TLS extension, OCSP), which an `X509TrustManager` cannot observe; this is why `CT` ships `ALLOW` in `DEFAULT`. M3 adds `EvaluationRequest.Builder.tlsScts(...)`, a full-SCT type separate from `CrliteSct`, and the evaluation keeps the raw extension bytes until its decision is complete |

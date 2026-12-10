@@ -37,7 +37,7 @@ internal object DerTime {
     }
 
     /** Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's `days_from_civil`). */
-    private fun daysFromCivil(
+    fun daysFromCivil(
         y0: Long,
         month: Int,
         day: Int,

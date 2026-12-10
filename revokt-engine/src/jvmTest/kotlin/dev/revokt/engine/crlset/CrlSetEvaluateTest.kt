@@ -126,6 +126,17 @@ class CrlSetEvaluateTest {
     }
 
     @Test
+    fun `an unavailable issuer does not hide a SPKI hit or make the next readable certificate the issuer`() {
+        val p = path()
+        val listed =
+            TestCrlSet()
+                .set("BlockedSPKIs", list(sha256(leafKey.spki)))
+                .record(sha256(rootKey.spki), byteArrayOf(0x11))
+        val parsed = CrlSetFile.parse(listed.bytes())
+        assertEquals(listOf<String?>("BlockedSPKIs"), parsed.hits(listOf(p[0], null, p[2]), 0))
+    }
+
+    @Test
     fun `serials compare as Chromium's CheckSerial does`() {
         val parent = sha256(intermediateKey.spki)
         val listed = TestCrlSet().record(parent, byteArrayOf(0x80.toByte(), 0x01), byteArrayOf(0x00))

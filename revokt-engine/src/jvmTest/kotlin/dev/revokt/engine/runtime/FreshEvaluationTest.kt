@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.AnchorSnapshot
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
@@ -33,15 +34,19 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.k5Name
 import dev.revokt.engine.walker.nestedInSequence
 import dev.revokt.testing.Honest
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
@@ -168,6 +173,85 @@ class FreshEvaluationTest {
         assertEquals(EPOCH + 1, after.generationEpoch)
         assertEquals(2, r.decides)
         assertEquals(2, engine.queries.size)
+    }
+
+    @Test
+    fun `a OneCRL install is tested on the next evaluation's path`() {
+        val r = Manager()
+        assertIs<Verdict.Accepted>(r.handshake())
+        // The next evaluation decides again: its walk's path holds the presented intermediate and the snapshot's root,
+        // and the new generation's evidence sees their bytes.
+        val seen = ArrayList<ByteString>()
+        val listed =
+            h.intermediate.der
+                .toByteString()
+                .sha256()
+        val evidence =
+            PathEvidence { path, i ->
+                val cert = requireNotNull(path[i])
+                seen += cert.bytesHash
+                if (cert.bytesHash == listed) listOf("rec-i") else emptyList()
+            }
+        r.rig.generation =
+            GenerationSnapshot(
+                EPOCH + 1,
+                snapshot().datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                snapshot().coverageEndMillis,
+            )
+        val after = r.handshake()
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(after).rule, "the path is tested under the install")
+        assertEquals(2, r.decides)
+        assertEquals(h.path.map { it.der.toByteString().sha256() }, seen)
+    }
+
+    @Test
+    fun `a fallback-completed path is tested from each evaluation's own fallback call`() {
+        var calls = 0
+        val fallback =
+            object : PathBuilderFallback {
+                override fun build(
+                    chainDer: List<ByteArray>,
+                    anchors: AnchorSnapshot,
+                    nowMillis: Long,
+                ): List<ByteArray> {
+                    calls++
+                    return h.path.map { it.der }
+                }
+            }
+        val r = Manager(fallback = fallback)
+        val expected = h.path.map { WalkerCerts.cert(it.der) }
+        val seen = ArrayList<ByteString>()
+        val evidence =
+            PathEvidence { path, i ->
+                val keys = requireNotNull(path[i])
+                val cert = expected[i]
+                assertEquals(cert.bytesHash, keys.bytesHash)
+                assertEquals(cert.spkiHash, keys.spkiHash)
+                assertContentEquals(cert.subjectRaw, keys.subjectRaw)
+                assertContentEquals(cert.issuerRaw, keys.issuerRaw)
+                assertContentEquals(cert.serial, keys.serial)
+                seen += keys.bytesHash
+                emptyList()
+            }
+        // An ordinary chain completed by the fallback's certificate store rather than the presented chain: the
+        // intermediate is neither presented nor an anchor.
+        val leaf = certificates(h.leaf.der)
+        repeat(2) {
+            val old = r.rig.generation
+            r.rig.generation =
+                GenerationSnapshot(
+                    old.generationEpoch + 1,
+                    old.datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                    old.coverageEndMillis,
+                )
+            val verdict = r.handshake(presented = leaf)
+            assertIs<Verdict.Accepted>(verdict)
+            assertEquals(PathStatus.FOUND, verdict.path.status)
+            assertEquals(expected.map { it.bytesHash }, seen)
+            seen.clear()
+        }
+        assertEquals(2, r.decides)
+        assertEquals(2, calls, "each evaluation calls the fallback")
     }
 
     @Test

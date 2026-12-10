@@ -76,9 +76,11 @@ internal fun decideVerified(
         } else {
             emptyList()
         }
-    (StrictDer.firstViolation(leafParse) ?: path.drop(1).firstNotNullOfOrNull { derViolation(it) })?.let {
-        return notDer(base, snapshotId, it, findings, parses)
-    }
+    val issuers = path.drop(1).map { CertificateParser.parse(it) }
+    val notStrict =
+        StrictDer.firstViolation(leafParse)
+            ?: issuers.withIndex().firstNotNullOfOrNull { (i, r) -> derViolation(r, path[i + 1]) }
+    notStrict?.let { return notDer(base, snapshotId, it, findings, parses) }
     // Step 2: only a leaf that is an anchor by bytes in the snapshot read at entry skips the keyability check.
     if (!(path.size == 1 && index.isAnchorBytes(leaf))) {
         leaf.keyabilityClause?.let {
@@ -89,7 +91,7 @@ internal fun decideVerified(
         if (path.size == 1) {
             leaf.spkiHash
         } else {
-            (CertificateParser.parse(path[1]) as? CertificateParse.Parsed)?.certificate?.let { issuer ->
+            (issuers[0] as? CertificateParse.Parsed)?.certificate?.let { issuer ->
                 parses[1] = issuer
                 issuer.rawSpki().toByteString().sha256()
             }
@@ -106,7 +108,9 @@ internal fun decideVerified(
             pathsFound = 1,
             reportedPathSha256s = hashes,
         )
-    return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, parses.toList())
+    // The L1/L2 layer tests the caller's path as given: the leaf, then each issuer this parse read (null where none).
+    val certs = listOf(leaf) + issuers.map { r -> (r as? CertificateParse.Parsed)?.certificate?.let(MatchKeys::of) }
+    return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, parses.toList(), certs)
 }
 
 /** A `NOT_DER` decision for the verified path: no key, no reported path, nothing queried. */
