@@ -6,8 +6,6 @@ package dev.revokt.engine.walker
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
 import dev.revokt.NoIssuerReason
-import dev.revokt.ParseReason
-import dev.revokt.PathBuilderFallback
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
@@ -15,7 +13,6 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktTestingApi
 import dev.revokt.TerminalKind
 import dev.revokt.WalkStats
-import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.budget
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
 import dev.revokt.testing.FixtureCert
@@ -28,7 +25,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -104,7 +100,6 @@ class DecideFallbackTest {
             }
             assertEquals(listOf(notUsed(FallbackReason.FAILED)), d.findings, at)
             assertEquals(1, fallback.calls, at)
-            assertFalse(d.buildThrew, at)
         }
     }
 
@@ -120,7 +115,6 @@ class DecideFallbackTest {
                     .walkerReason(NoIssuerReason.UNANCHORED)
             }
             assertEquals(listOf(notUsed(FallbackReason.FAILED)), d.findings, at)
-            assertTrue(d.buildThrew, at)
         }
         assertFailsWith<OutOfMemoryError> { WalkerHarness.decide(f, FakeFallback.throws(OutOfMemoryError())) }
         assertFailsWith<InternalError> { WalkerHarness.decide(f, FakeFallback.throws(InternalError())) }
@@ -167,7 +161,6 @@ class DecideFallbackTest {
                 val d2 = WalkerHarness.decide(f, FakeFallback { answer })
                 assertEquals(PathStatus.NO_ISSUER, d2.path.status, case)
                 assertEquals(listOf(notUsed(FallbackReason.FAILED)), d2.findings, case)
-                assertFalse(d2.buildThrew, case)
             }
 
             // The builder gets copies: changing them leaves the caller's chain as it was.
@@ -207,7 +200,6 @@ class DecideFallbackTest {
                         .walkerReason(NoIssuerReason.UNANCHORED)
                 }
                 assertEquals(listOf(notUsed(FallbackReason.FAILED)), d.findings, case)
-                assertFalse(d.buildThrew, case)
                 assertEquals(1, fallback.calls, case)
             }
         }
@@ -508,7 +500,7 @@ class DecideFallbackTest {
                 .keys(h.intermediate)
         }
         assertEquals(RevoktLimits.MAX_EXPLORED, d.detail.walkStats.candidatesExplored)
-        assertEquals(d.detail.reportedPathSha256s, d.detachedMatchKeys?.map { it?.bytesHash })
+        assertEquals(d.detail.reportedPathSha256s, d.reportedPath.map { it?.bytesHash })
         assertEquals(emptyList(), d.findings)
         assertEquals(1, fallback.calls)
         listOf(null to FallbackReason.DISABLED, FakeFallback.fails() to FallbackReason.FAILED).forEach { (fb, reason) ->
@@ -519,7 +511,6 @@ class DecideFallbackTest {
         val threw = WalkerHarness.decide(f, FakeFallback.throws(IllegalStateException()))
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, threw.path.status)
         assertEquals(listOf(notUsed(FallbackReason.FAILED)), threw.findings)
-        assertTrue(threw.buildThrew)
     }
 
     @Test

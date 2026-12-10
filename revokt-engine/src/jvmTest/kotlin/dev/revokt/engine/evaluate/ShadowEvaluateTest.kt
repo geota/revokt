@@ -15,7 +15,6 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
-import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.fixture
 import dev.revokt.testing.Honest
@@ -158,7 +157,6 @@ class ShadowEvaluateTest {
                 NamedEngine(StubEngine.always(CrliteQueryResult.NO_SCTS)),
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
-                index = CandidateIndex(honest.snapshot),
                 chainOf = { _, _ ->
                     chains++
                     error("chain build")
@@ -196,7 +194,6 @@ class ShadowEvaluateTest {
                 NamedEngine(StubEngine.always(CrliteQueryResult.NO_SCTS)),
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
-                index = CandidateIndex(honest.snapshot),
                 chainOf = { _, _ -> error("chain build") },
                 keepAnswers = true,
             )
@@ -250,7 +247,6 @@ class ShadowEvaluateTest {
                     NamedEngine(StubEngine.always(CrliteQueryResult.REVOKED)),
                     { NOW },
                     { now -> Run.decideFixture(honest, null, now) },
-                    index = CandidateIndex(honest.snapshot),
                     timeSource = FailingAfter(1, StackOverflowError("deep")),
                     keepAnswers = true,
                 )
@@ -283,7 +279,6 @@ class ShadowEvaluateTest {
                 NamedEngine(StubEngine.always(CrliteQueryResult.NOT_REVOKED)),
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
-                index = CandidateIndex(honest.snapshot),
                 timeSource = FailingAfter(1, OutOfMemoryError("fatal")),
                 keepAnswers = true,
             )

@@ -8,7 +8,6 @@ package dev.revokt
 import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.EvaluationInput
 import dev.revokt.engine.evaluate.NamedEngine
-import dev.revokt.engine.evaluate.PathSlot
 import dev.revokt.engine.evaluate.evaluate
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.policy.PolicyForm
@@ -28,8 +27,7 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
 /**
  * The single [Evaluator] (spec §4 `revokt.evaluator`, §11's 0.2 row): decision steps 1 to 8 over one candidate index,
  * outside any trust manager, so with no step 1 to fall back to, no step 4 and no `PLATFORM_ONLY` promotion (the
- * walker's reason is reported directly). [evaluate] shares no path or verdict cache with the trust managers and keeps
- * none of its own, emits no event and counts nothing (§4, B32).
+ * walker's reason is reported directly). [evaluate] emits no event and counts nothing (§4, B32).
  *
  * - **Before any boundary** (§4, §5.5): [lifecycle] outside `STARTED`, and [anchors] with no index yet (a start over an
  *   empty or throwing default trust store), throw `IllegalStateException`.
@@ -90,13 +88,9 @@ internal class RevoktEvaluator(
      * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
      * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
      * With [shadow] the result keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`).
-     * [snapshot] is the caller's one read of the generation reference, the one its verdict-cache key holds (by default
-     * one read here). [paths] is the trust manager's path cache under this handshake's key (spec §5.1 flow step 2): a
-     * hit is the decision, with no walk and no parse; a miss decides and stores the decision unless decide or step 6's
-     * `build` threw. [platform] is decision step 4's platform call (Android); it runs only when host' is known, and
-     * without it step 4 does not run.
+     * [snapshot] is the caller's one generation read. [platform] is decision step 4's platform call (Android).
      */
-    @Suppress("LongParameterList") // The handshake's one read of each input, then its path-cache slot.
+    @Suppress("LongParameterList") // One read of each handshake input.
     fun handshake(
         certificates: PresentedCertificates,
         host: String?,
@@ -104,7 +98,6 @@ internal class RevoktEvaluator(
         form: PolicyForm = policy(),
         shadow: Boolean = false,
         snapshot: GenerationSnapshot = generation(),
-        paths: PathSlot? = null,
         platform: PlatformPaths? = null,
     ): Evaluated {
         val hostPrime = normalisedHost(host)
@@ -116,7 +109,6 @@ internal class RevoktEvaluator(
             verified = false,
             nowMillis = null,
             keepAnswers = shadow,
-            paths = paths,
             stepFour = if (platform != null && hostPrime != null) StepFour(hostPrime, platform) else null,
         )
     }
@@ -125,7 +117,7 @@ internal class RevoktEvaluator(
      * Decision steps 1 to 8 inside the one catch boundary, then the one `DEBUG` line, which names the [route]. The chain
      * is read inside decide.
      */
-    @Suppress("LongParameterList") // One evaluation's inputs, its path-cache slot and decision step 4's call.
+    @Suppress("LongParameterList") // One evaluation's inputs, decision step 4's call.
     private fun run(
         route: Route,
         input: EvaluationInput,
@@ -133,10 +125,8 @@ internal class RevoktEvaluator(
         verified: Boolean,
         nowMillis: Long?,
         keepAnswers: Boolean = false,
-        paths: PathSlot? = null,
         stepFour: StepFour? = null,
     ): Evaluated {
-        var hit = false
         val evaluated =
             evaluate(
                 input,
@@ -146,18 +136,15 @@ internal class RevoktEvaluator(
                     if (verified) {
                         deciders.verified(input.presented, indexed.index, indexed.snapshot)
                     } else {
-                        paths?.lookup(input.certificates)?.also { hit = true }
-                            ?: deciders.presented(
-                                input.certificates,
-                                indexed.index,
-                                indexed.snapshot,
-                                walk.at(now, platformOnly = route.platformOnly, stepFour = stepFour),
-                            )
+                        deciders.presented(
+                            input.certificates,
+                            indexed.index,
+                            indexed.snapshot,
+                            walk.at(now, platformOnly = route.platformOnly, stepFour = stepFour),
+                        )
                     }
                 },
-                index = indexed.index,
                 keepAnswers = keepAnswers,
-                decided = { if (!hit) paths?.store(it, input.certificates) },
             )
         val verdict = evaluated.verdict
         val detail =

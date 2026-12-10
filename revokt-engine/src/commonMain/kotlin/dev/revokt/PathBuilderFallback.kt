@@ -11,8 +11,7 @@ public interface PathBuilderFallback {
     /**
      * Builds a path for [chainDer] (the presented chain, leaf first) under [anchors] at [nowMillis]. Returns the path's
      * DERs, leaf first, with the trust anchor's certificate appended last; null when no path is found. A throw counts
-     * as a failed build, `Finding.FallbackNotUsed(FAILED)`, and its outcome is cached in neither the path nor the
-     * verdict cache; every `VirtualMachineError` except `StackOverflowError` is rethrown (§5.1 decision step 6).
+     * as a failed build, `Finding.FallbackNotUsed(FAILED)`; every `VirtualMachineError` except `StackOverflowError` is rethrown (§5.1 decision step 6).
      *
      * A returned path must meet RFC 5280's issuer rules: every certificate between the leaf and the anchor a CA
      * (`cA = TRUE`) within its `pathLenConstraint`, with `keyCertSign` when it has keyUsage, and listing the request's

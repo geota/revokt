@@ -319,7 +319,6 @@ class RevoktSettersTest {
             )
         threads.forEach { it.join() }
         assertEquals(2L * calls, revokt.policyEpoch)
-        assertEquals(calls.toLong(), revokt.shadowPolicyEpoch)
     }
 
     @Test

@@ -42,8 +42,8 @@ internal class CandidateIndex(
     /** The parsed, strict-DER preload certificates in the order given, without an anchor's or an earlier one's bytes. */
     val preload: List<Cert>
 
-    private val anchorsByBytes: Map<ByteString, Cert>
-    private val preloadByBytes: Map<ByteString, Cert>
+    private val anchorBytes: Set<ByteString>
+    private val preloadBytes: Set<ByteString>
 
     /** Whether the store holds a certificate that is not strict DER, which the walker skips (§9.2). */
     val hasNotStrictDer: Boolean
@@ -59,17 +59,17 @@ internal class CandidateIndex(
             unique.getOrPut(c.bytesHash) { c }
         }
         store = unique.values.toList()
-        anchorsByBytes = unique
+        anchorBytes = unique.keys
         hasNotStrictDer = store.any { !it.strictDer }
         anchorGroups = Groups(store)
         val kept = LinkedHashMap<ByteString, Cert>()
         for (der in preload) {
             val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: continue
             val c = cert(parsed.certificate)
-            if (c.strictDer && c.bytesHash !in anchorsByBytes) kept.getOrPut(c.bytesHash) { c }
+            if (c.strictDer && c.bytesHash !in anchorBytes) kept.getOrPut(c.bytesHash) { c }
         }
         this.preload = kept.values.toList()
-        preloadByBytes = kept
+        preloadBytes = kept.keys
         preloadGroups = Groups(this.preload)
     }
 
@@ -96,22 +96,13 @@ internal class CandidateIndex(
         return distinct(anchorGroups.related(child) + fromPresented + preloadGroups.related(child), seen)
     }
 
-    fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorsByBytes
-
-    /**
-     * The anchor whose DER hashes to [bytesHash], or null: how the L1/L2 layer reads a reported path's anchor with the
-     * bytes the snapshot holds (onecrl.md §4), since a decision keeps only the path's hashes.
-     */
-    fun anchor(bytesHash: ByteString): Cert? = anchorsByBytes[bytesHash]
+    fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorBytes
 
     /**
      * Whether [c]'s bytes are a [preload] certificate's, wherever [related] yielded it (spec §5.1 invariant: "found in
      * Mozilla's signed preload by Mozilla's bytes"); never for an anchor's bytes, which the preload drops.
      */
-    fun isPreloadBytes(c: Cert): Boolean = c.bytesHash in preloadByBytes
-
-    /** The preload certificate whose DER hashes to [bytesHash], as held by this index. */
-    fun preload(bytesHash: ByteString): Cert? = preloadByBytes[bytesHash]
+    fun isPreloadBytes(c: Cert): Boolean = c.bytesHash in preloadBytes
 
     private fun isRelated(
         candidate: Cert,

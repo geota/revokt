@@ -27,7 +27,6 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
-import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
@@ -125,10 +124,7 @@ internal fun snapshot(crlite: DatasetGeneration? = generation()): GenerationSnap
         if (crlite?.generationId != null) StubEngine.COVERAGE_END else null,
     )
 
-/**
- * One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default;
- * [index] is the candidate index the L1/L2 layer reads anchors back from (the fixture's snapshot for [of]).
- */
+/** One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default. */
 @OptIn(RevoktTestingApi::class)
 internal class Run(
     val presented: List<ByteArray>,
@@ -137,7 +133,6 @@ internal class Run(
     val engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     val host: String? = null,
     val clock: () -> Long = { NOW },
-    val index: CandidateIndex = CandidateIndex(emptyList()),
     val decide: (Long) -> PathDecision,
 ) {
     var chainsBuilt = 0
@@ -153,7 +148,6 @@ internal class Run(
             named,
             clock,
             decide,
-            index = index,
             chainOf = { ders, parses ->
                 chainsBuilt++
                 PresentedChain.of(ders, parses)
@@ -170,10 +164,7 @@ internal class Run(
             engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
             host: String? = null,
             fallback: PathBuilderFallback? = null,
-        ): Run =
-            Run(f.presented, policy, snapshot, engine, host, index = f.index()) { now ->
-                decideFixture(f, fallback, now)
-            }
+        ): Run = Run(f.presented, policy, snapshot, engine, host) { now -> decideFixture(f, fallback, now) }
 
         fun decideFixture(
             f: WalkerFixture,
@@ -224,7 +215,6 @@ internal fun decision(
         serial = if (status == PathStatus.PARSE_FAILED) null else byteArrayOf(1),
         scts = emptyList(),
         findings = emptyList(),
-        buildThrew = false,
         parses = List(presented) { null },
     )
 }

@@ -7,7 +7,10 @@ import dev.revokt.engine.parse.ParsedCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
-/** The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md). */
+/**
+ * The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md): the DER and raw SPKI SHA-256s, and
+ * the exact subject and issuer Name TLVs and serial INTEGER content as encoded.
+ */
 internal interface PathMatchCertificate {
     val bytesHash: ByteString
     val spkiHash: ByteString
@@ -17,10 +20,11 @@ internal interface PathMatchCertificate {
 }
 
 /**
- * Detached match keys for a certificate on a step-4 or step-6 path, which may not be in the live presented chain
- * or candidate index. No certificate encoding or parse is held; only the exact Name and serial bytes and the two hashes.
+ * The match keys of a certificate that decide parsed for a path but holds no [Cert] for: a step-4 `PLATFORM` path or a
+ * validated step-6 fallback path, whose certificates may be neither presented nor anchors. They come from that
+ * evaluation's parse and live as long as its decision.
  */
-internal class DetachedMatchKeys(
+internal class MatchKeys private constructor(
     override val bytesHash: ByteString,
     override val spkiHash: ByteString,
     private val subject: ByteString,
@@ -31,11 +35,9 @@ internal class DetachedMatchKeys(
     override val issuerRaw: ByteArray get() = issuer.toByteArray()
     override val serial: ByteArray get() = serialBytes.toByteArray()
 
-    val sizeBytes: Long get() = bytesHash.size.toLong() + spkiHash.size + subject.size + issuer.size + serialBytes.size
-
     companion object {
-        fun of(parsed: ParsedCertificate): DetachedMatchKeys =
-            DetachedMatchKeys(
+        fun of(parsed: ParsedCertificate): MatchKeys =
+            MatchKeys(
                 parsed.der.toByteString().sha256(),
                 parsed.rawSpki().toByteString().sha256(),
                 parsed.rawSubject().toByteString(),

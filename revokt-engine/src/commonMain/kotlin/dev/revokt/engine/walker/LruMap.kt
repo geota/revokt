@@ -6,7 +6,7 @@ package dev.revokt.engine.walker
 /**
  * A bounded, access-ordered map (spec §5.1 declarations): [get] and [put] refresh an entry, and a [put] that would hold
  * more than `capacity` entries evicts the least recently used one. Safe for concurrent handshake threads (the cross-call
- * memo, `CROSS_CALL_MEMO_ENTRIES`, and the per-trust-manager caches). Made by [lruMap].
+ * memo, `CROSS_CALL_MEMO_ENTRIES`, and the per-trust-manager acceptance memo). Made by [lruMap].
  */
 internal interface LruMap<K, V> {
     operator fun get(key: K): V?

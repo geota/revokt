@@ -21,7 +21,6 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.walker.ByteChain
-import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
@@ -189,8 +188,8 @@ internal class Answered(
  *   leaf-issuer key whose status fires no rule of its own (`FOUND`, `NOT_WALKED`) is the boundary's error, so no keys
  *   is never read as a clean answer.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
- * - **Step 8's L1/L2 layer:** [pathLayer] over the decision's found paths ([foundPaths], read back through [index], the
- *   candidate index the decision read), with the snapshot's L1/L2 evidence, under its own guard so a throw in step 7
+ * - **Step 8's L1/L2 layer:** [pathLayer] over the decision's found paths ([foundPaths], with the certificates this
+ *   evaluation's decision holds), with the snapshot's L1/L2 evidence, under its own guard so a throw in step 7
  *   leaves it to run (onecrl.md §4: a hit needs no other dataset). It runs once a decision exists, and not at all
  *   when no L1/L2 dataset has a generation.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
@@ -198,9 +197,6 @@ internal class Answered(
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
  * - **[keepAnswers]:** keeps step 7's answers on the result for [Evaluated.shadow], for a handshake with a shadow policy
  *   set; otherwise nothing is kept.
- * - **[decided]:** given the decision once [decide] returned and it passed the keys check, inside the boundary and
- *   before step 7: the trust manager's path-cache put (spec §5.1 flow step 2), so a decision that threw, or failed the
- *   check, is never cached.
  *
  * The boundary catches every throwable but a fatal one ([isFatal]: every `VirtualMachineError` except
  * `StackOverflowError`, rethrown) and adds `ENGINE_ERROR` with a `Finding.EngineError(BOUNDARY)` to the rules fired so
@@ -209,17 +205,15 @@ internal class Answered(
  * `Finding.EngineError(EXEMPTION)`. A caught `InterruptedException` sets the thread's interrupt flag again ([absorb]).
  */
 @OptIn(RevoktInternalApi::class)
-@Suppress("LongParameterList") // The evaluation's inputs, then its seams and the trust manager's path-cache hook.
+@Suppress("LongParameterList") // The evaluation's inputs, then its seams.
 internal fun evaluate(
     input: EvaluationInput,
     engine: NamedEngine,
     clock: () -> Long,
     decide: (nowMillis: Long) -> PathDecision,
-    index: CandidateIndex,
     timeSource: TimeSource = TimeSource.Monotonic,
     chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain = PresentedChain::of,
     keepAnswers: Boolean = false,
-    decided: (PathDecision) -> Unit = {},
 ): Evaluated {
     val start = timeSource.markNow()
     val acc = Accumulator(engine.name)
@@ -234,12 +228,11 @@ internal fun evaluate(
             check(decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED)) {
                 "a $status decision with no leaf-issuer key: no keys is never a clean answer"
             }
-            decided(decision)
             queryCrlite(decision, input.snapshot, published, engine.engine, acc)
         }
         acc.decision?.let { decision ->
             guarded(acc) {
-                acc.layer = layer(decision, input, index)
+                acc.layer = layer(decision, input)
                 acc.layer.failure?.let { throw it }
             }
         }
@@ -340,17 +333,16 @@ private fun queryCrlite(
 }
 
 /**
- * Step 8's L1/L2 layer for [decision] (onecrl.md §4): nothing when the snapshot holds no L1/L2 generation, so no path
- * is read back; otherwise [pathLayer] over its found paths.
+ * Step 8's L1/L2 layer for [decision] (onecrl.md §4): nothing when the snapshot holds no L1/L2 generation; otherwise
+ * [pathLayer] over its found paths.
  */
 private fun layer(
     decision: PathDecision,
     input: EvaluationInput,
-    index: CandidateIndex,
 ): PathLayerResult {
     val evidence = input.snapshot.pathEvidence
     if (evidence.isEmpty()) return PathLayerResult.NONE
-    return pathLayer(foundPaths(decision, input.certificates, index), evidence)
+    return pathLayer(foundPaths(decision), evidence)
 }
 
 /**
@@ -377,7 +369,6 @@ private fun exempt(
     for ((rule, exemption) in running) {
         val presented =
             chain ?: run {
-                // The parses first: a path-cache hit reads them from the live chain now, so the bytes are those read.
                 val parses = decision.parses.toList()
                 chainOf(input.presented, parses)
             }.also { chain = it }

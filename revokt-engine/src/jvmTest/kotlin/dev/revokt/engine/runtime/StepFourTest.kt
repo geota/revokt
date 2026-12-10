@@ -16,14 +16,12 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
-import dev.revokt.engine.evaluate.PathKey
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerCerts
-import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.fixture
 import dev.revokt.testing.Honest
 import okio.ByteString
@@ -34,18 +32,13 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
 /**
- * Decision step 4 on the handshake path (spec §5.1 decision step 4, flow step 2's `pathKey`, `android.md` "Verified
+ * Decision step 4 on the handshake path (spec §5.1 decision step 4, `android.md` "Verified
  * chain"): with a platform call ([PlatformChain], which the Android binding's trust managers pass), the platform's
  * verified chain at host' is the path, `source = PLATFORM`; a throw takes the null-host retry; a null, or a retry that
- * fails too, goes on to step 5. The path-cache key carries host' exactly when step 4 can run, so a `PLATFORM` result is
- * never served for another host (#369's note on #379). The trust-manager wiring is `PlainDelegateChainTest`'s
+ * fails too, goes on to step 5. The platform is called on every eligible evaluation. The trust-manager wiring is `PlainDelegateChainTest`'s
  * (revokt-android, Robolectric).
  */
 @Timeout(60)
@@ -57,8 +50,6 @@ class StepFourTest {
         h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
     private val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED))
     private val handshakes = rig.handshakes(counters, listeners)
-    private val time = TestTimeSource()
-    private val caches = TrustManagerCaches(256, 1_024, time)
     private val presented: Array<X509Certificate> = certificates(h.leaf.der, h.intermediate.der)
     private val verifiedPath: List<X509Certificate> = certificates(h.leaf.der, h.intermediate.der, h.root.der).toList()
 
@@ -78,8 +69,7 @@ class StepFourTest {
         host: String? = "peer.example",
         platform: PlatformChain? = platform { verifiedPath },
         chain: Array<X509Certificate> = presented,
-    ): Verdict =
-        handshakes.evaluate(chain, host, rig.indexed!!, Enforcement.ENFORCE, caches = caches, platform = platform)
+    ): Verdict = handshakes.evaluate(chain, host, rig.indexed!!, Enforcement.ENFORCE, platform = platform)
 
     private fun hex(bytes: ByteArray?): String? = bytes?.toByteString()?.hex()
 
@@ -96,7 +86,7 @@ class StepFourTest {
     }
 
     @Test
-    fun `L1-L2 reads the platform's completed path on a miss and after a generation change`() {
+    fun `L1-L2 tests the platform's completed path on every handshake, under each generation`() {
         val expected = h.path.map { WalkerCerts.cert(it.der) }
         val seen = ArrayList<ByteString>()
         val evidence =
@@ -121,7 +111,8 @@ class StepFourTest {
                     old.coverageEndMillis,
                 )
         }
-        // The platform completes an ordinary certificate chain from its own certificate store.
+        // The platform completes an ordinary certificate chain from its own certificate store: the intermediate is
+        // neither presented nor an anchor, and is tested from this evaluation's parse.
         val leaf = certificates(h.leaf.der)
         publish()
         repeat(2) {
@@ -130,8 +121,7 @@ class StepFourTest {
             seen.clear()
             publish()
         }
-        assertEquals(listOf<String?>("peer.example"), asked, "a path cache hit never asks the platform again")
-        assertEquals(1, caches.pathCacheHits)
+        assertEquals(listOf<String?>("peer.example", "peer.example"), asked, "each handshake asks the platform")
     }
 
     @Test
@@ -236,46 +226,10 @@ class StepFourTest {
     }
 
     @Test
-    fun `with step 4 the path-cache key carries host', so a PLATFORM path is never served for another host`() {
+    fun `step 4 asks the platform on every eligible call`() {
         handshake(host = "a.example")
         handshake(host = "b.example")
-        assertEquals(listOf<String?>("a.example", "b.example"), asked, "each host asks the platform")
-        assertEquals(0, caches.pathCacheHits, "the second host misses the path cache")
-        assertNotNull(caches.paths[PathKey(chainHash(), WalkerHarness.SNAPSHOT_ID, host = "a.example")])
-        assertNotNull(caches.paths[PathKey(chainHash(), WalkerHarness.SNAPSHOT_ID, host = "b.example")])
-        assertNull(caches.paths[PathKey(chainHash(), WalkerHarness.SNAPSHOT_ID, host = null)])
-        // The same host again once its verdict expired (60 s) is a path-cache hit (10 min).
-        time += 61.seconds
         handshake(host = "a.example")
-        assertEquals(1, caches.pathCacheHits)
-        assertEquals(2, asked.size, "a path-cache hit asks the platform nothing")
-    }
-
-    @Test
-    fun `without step 4 the path-cache key carries no host, and a second host hits`() {
-        handshake(host = "a.example", platform = null)
-        handshake(host = "b.example", platform = null)
-        assertEquals(1, caches.pathCacheHits)
-        assertNotNull(caches.paths[PathKey(chainHash(), WalkerHarness.SNAPSHOT_ID, host = null)])
-    }
-
-    @Test
-    fun `with step 4 but no host the path-cache key carries no host`() {
-        handshake(host = null)
-        assertNotNull(caches.paths[PathKey(chainHash(), WalkerHarness.SNAPSHOT_ID, host = null)])
-    }
-
-    private fun chainHash(): okio.ByteString {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        for (der in listOf(h.leaf.der, h.intermediate.der)) {
-            digest.update(
-                java.nio.ByteBuffer
-                    .allocate(Int.SIZE_BYTES)
-                    .putInt(der.size)
-                    .array(),
-            )
-            digest.update(der)
-        }
-        return digest.digest().toByteString()
+        assertEquals(listOf<String?>("a.example", "b.example", "a.example"), asked)
     }
 }

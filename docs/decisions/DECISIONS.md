@@ -2200,3 +2200,32 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   so a hash-only Name comparison is declined. upki's single `VerifiedPath` and our walker use a bounded path; the
   Conscrypt reference has no validated-path cache. The detached-key cache strategy and its retention bound are revokt's,
   not a reference verifier's. An incomplete L1/L2 check reports `ENGINE_ERROR` without erasing independent hits (§5.5).
+  *Amended 2026-12-09 by B164, below: with no path cache, nothing outlives the evaluation, so the detached keys,
+  their insertion bounds and the retest on a cache hit are dropped. What stands: step 8 tests the paths that
+  evaluation found, platform and fallback certificates that were neither presented nor anchors included, from
+  that evaluation's own parse, by exact Name and serial bytes and the SPKI hash; an incomplete check reports
+  `ENGINE_ERROR` without erasing independent hits.*
+
+- 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
+  unmerged cache-specific part of B163 is not applicable. For certificate-verification calls, not TLS session reuse,
+  the reference designs do not retain revokt-style completed paths or verdicts: see the prior B98/#423 review of
+  Firefox (mozilla::pkix `pkixbuild.cpp`), `references.md`'s Conscrypt `TrustManagerImpl` entry and revision 57
+  issuer/path comparison, and the #545 review of rustls-webpki 0.103.17 (`end_entity.rs`, lines 103–120;
+  `verify_cert.rs`, lines 45–55) and rustls-upki `9821cce` (`rustls-upki/src/lib.rs`, lines 90–134).
+  Firefox and Conscrypt were not re-read in that follow-up review. Evaluate every eligible call freshly against one
+  generation, policy and anchor snapshot, retaining only the existing VERIFIED-only cross-call signature memo,
+  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every eligible trust-manager
+  and `Revokt.evaluate` evaluation (not `Evaluator.evaluate`), report ordinary timing, and run exemptions and shadow
+  policy as prescribed on each evaluation. Remove cache sizes, hit counters, hit detail,
+  TTLs, keys and storage; preserve public generation and enforced policy epochs. §2 goal 5 is warm evaluation
+  with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
+  on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional
+  optimisation; it adds state and invalidation rules absent from the reference implementations.
+- 2026-12-09 (maintainer, B165): **the DER allocation budget is 2·len + 64 KiB and each input is measured on its
+  second decode on the same thread.** The JSON budget of revision 48 sets the constant-term precedent: the measured
+  steady-state worst excess over 2·len was 14,654 B across 1,872 inputs, while first decodes allocated up to about
+  300 KB in class loading. The fixed warm-up cannot cover all error paths; the first decode absorbs their one-off
+  class loading and JIT, and the parser keeps no state across calls. The coordinator's filter reading is to measure
+  `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
+  store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
+  allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).

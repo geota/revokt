@@ -12,15 +12,10 @@ import dev.revokt.Rule
 import dev.revokt.TerminalKind
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
-import dev.revokt.engine.parse.CertificateParse
-import dev.revokt.engine.walker.CandidateIndex
-import dev.revokt.engine.walker.Cert
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathMatchCertificate
-import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import okio.ByteString
-import okio.ByteString.Companion.toByteString
 
 /**
  * One path found for the chain (onecrl.md §4 "Where it runs"): its [certs] from the leaf to the terminal, with the bytes
@@ -138,57 +133,15 @@ private inline fun guardMatch(failed: (Throwable) -> Unit, match: () -> Unit) {
 
 /**
  * The paths [decision] found, for [pathLayer]: today at most one, its reported path (the walk's, a `PLATFORM` chain,
- * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"). Step 4 and fallback paths
- * have detached match keys from their actual bytes, which the path cache keeps without retaining DER or parses. Else the
- * decision keeps the path's DER hashes, and each certificate is read back from [index]'s anchors or the presented
- * [chain] (on a cache hit the call's live chain) or the index's preload; an issuer read that throws is skipped as decide skips it.
- *
- * Missing certificates retain their positions: a gap is never bridged to infer a CRLSet serial's parent.
+ * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"), with the certificates this
+ * evaluation holds for it ([PathDecision.reportedPath]). A position decide could not parse, or whose certificate is not
+ * the one the reported path's DER hash names, is null: the layer reports it unevaluable, never clean, and never
+ * bridges it to infer a CRLSet serial's parent.
  */
-internal fun foundPaths(
-    decision: PathDecision,
-    chain: PresentedCertificates,
-    index: CandidateIndex,
-): List<FoundPath> {
+internal fun foundPaths(decision: PathDecision): List<FoundPath> {
     val hashes = decision.detail.reportedPathSha256s
     val terminal = decision.detail.terminalKind ?: return emptyList()
-    decision.detachedMatchKeys?.let { return listOf(FoundPath(it, terminal)) }
-    val presented = PresentedByHash(chain, index)
-    val certs = hashes.map { hash -> index.anchor(hash) ?: presented[hash] ?: index.preload(hash) }
+    val held = decision.reportedPath
+    val certs = hashes.mapIndexed { i, hash -> held.getOrNull(i)?.takeIf { it.bytesHash == hash } }
     return listOf(FoundPath(certs, terminal))
-}
-
-/** The presented certificates by DER hash, read lazily in presented order and kept, as [index]'s [Cert]s. */
-private class PresentedByHash(
-    private val chain: PresentedCertificates,
-    private val index: CandidateIndex,
-) {
-    private val read = HashMap<ByteString, Int>()
-    private var next = 0
-
-    operator fun get(hash: ByteString): Cert? {
-        val at = read[hash] ?: scanFor(hash) ?: return null
-        return guarded { (chain.parse(at) as? CertificateParse.Parsed)?.let { index.cert(it.certificate) } }
-    }
-
-    private fun scanFor(hash: ByteString): Int? {
-        while (next < chain.size) {
-            val i = next++
-            val bytes = guarded { chain.bytes(i) } ?: continue
-            val h = bytes.toByteString().sha256()
-            read.getOrPut(h) { i }
-            if (h == hash) return i
-        }
-        return null
-    }
-
-    /** [block], or null when it throws anything but a fatal error (§5.5), an interrupt kept ([absorb]). */
-    @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
-    private inline fun <T> guarded(block: () -> T): T? =
-        try {
-            block()
-        } catch (t: Throwable) {
-            absorb(t)
-            null
-        }
 }
