@@ -223,7 +223,7 @@ internal class PreloadInstallTest : PreloadFixture() {
     }
 
     @Test
-    fun `a stored blob is reused only for its signed size too, so a newer record of the same hash and another size fails`() {
+    fun `a stored blob is reused only at its signed size, so a newer record of its hash and another size fails`() {
         bundle = bundleOf()
         preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
         val first = preloadLive()
