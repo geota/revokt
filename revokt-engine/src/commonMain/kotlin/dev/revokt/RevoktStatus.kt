@@ -65,9 +65,6 @@ public class RevoktStatus private constructor(
     /** Presented certificates the parser rejected, or whose read threw, which the walker never saw. */
     public val candidatesDropped: Long = builder.candidatesDropped
 
-    /** Verdicts applied from a verdict cache. */
-    public val verdictCacheHits: Long = builder.verdictCacheHits
-
     /** Store faults the data path counted, each once (spec §5.1, §6.5); the next install heals them. */
     public val storeFailures: Long = builder.storeFailures
 
@@ -125,7 +122,6 @@ public class RevoktStatus private constructor(
             it.fallbackUsed = fallbackUsed
             it.verifierErrors = verifierErrors
             it.candidatesDropped = candidatesDropped
-            it.verdictCacheHits = verdictCacheHits
             it.storeFailures = storeFailures
             it.trustManagerCount = trustManagerCount
             it.droppedEvents = droppedEvents
@@ -158,7 +154,6 @@ public class RevoktStatus private constructor(
             "fallbackUsed" to fallbackUsed,
             "verifierErrors" to verifierErrors,
             "candidatesDropped" to candidatesDropped,
-            "verdictCacheHits" to verdictCacheHits,
             "storeFailures" to storeFailures,
             "trustManagerCount" to trustManagerCount,
             "droppedEvents" to droppedEvents,
@@ -197,7 +192,6 @@ public class RevoktStatus private constructor(
         public var fallbackUsed: Long = 0
         public var verifierErrors: Long = 0
         public var candidatesDropped: Long = 0
-        public var verdictCacheHits: Long = 0
         public var storeFailures: Long = 0
         public var trustManagerCount: Int = 0
         public var droppedEvents: Long = 0

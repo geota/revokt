@@ -106,7 +106,7 @@ internal fun decideVerified(
             pathsFound = 1,
             reportedPathSha256s = hashes,
         )
-    return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, false, parses.toList())
+    return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, parses.toList())
 }
 
 /** A `NOT_DER` decision for the verified path: no key, no reported path, nothing queried. */
@@ -124,7 +124,6 @@ private fun notDer(
         null,
         emptyList(),
         findings,
-        false,
         parses.toList(),
     )
 
@@ -147,7 +146,6 @@ private fun parseFailed(
         null,
         emptyList(),
         findings,
-        false,
         parses.toList(),
     )
 

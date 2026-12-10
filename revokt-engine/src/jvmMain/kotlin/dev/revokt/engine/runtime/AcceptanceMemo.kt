@@ -20,8 +20,7 @@ import kotlin.time.TimeSource
  * that chain for that host. Only a hit lets the Android 3-arg overload retry its extension call without a host.
  *
  * LRU-bounded at [entries], each entry living `ACCEPTANCE_MEMO_TTL` from its insertion on [timeSource], absolute (a hit
- * never extends it); independent of the path and verdict caches, and keyed without the anchor snapshot id, so neither a
- * cache eviction nor `refreshAnchors()` empties it. Nothing but [accepted] writes it: never a 3-arg call, never
+ * never extends it); keyed without the anchor snapshot id, so `refreshAnchors()` does not empty it. Nothing but [accepted] writes it: never a 3-arg call, never
  * `Revokt.evaluate`. Safe for concurrent handshake threads. `@RevoktInternalApi`: the JVM binding's plumbing.
  */
 @RevoktInternalApi
@@ -53,7 +52,7 @@ public class AcceptanceMemo(
     /** The entries held, expired ones not yet replaced included; for tests. */
     internal val size: Int get() = memo.size
 
-    /** Flow step 2's `chainHash` of [chain], as the verdict and path caches key it. */
+    /** Flow step 2's `chainHash` of [chain], for the acceptance memo. */
     private fun chainHash(chain: Array<out X509Certificate?>?): ByteString =
         PlatformCertificates(chain?.toList().orEmpty()).chainSha256().toByteString()
 }

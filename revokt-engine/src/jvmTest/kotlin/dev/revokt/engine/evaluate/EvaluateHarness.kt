@@ -216,7 +216,6 @@ internal fun decision(
         serial = if (status == PathStatus.PARSE_FAILED) null else byteArrayOf(1),
         scts = emptyList(),
         findings = emptyList(),
-        buildThrew = false,
         parses = List(presented) { null },
     )
 }

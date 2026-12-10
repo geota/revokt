@@ -462,7 +462,7 @@ class AcceptanceMemoTest {
     }
 
     @Test
-    fun `the socket overload then the 3-arg call within the verdict TTL emit one event`() {
+    fun `the socket overload then the 3-arg call emit two events`() {
         val trust = ExtensionsTrust()
         val revokt = started(trust)
         val events = ArrayList<RevoktEvent>()
@@ -480,7 +480,7 @@ class AcceptanceMemoTest {
         trust.ctGap()
         assertSame(retryList, manager.checkServerTrusted(chain, "RSA", HOST))
         held.runAll()
-        assertEquals(1, events.size)
+        assertEquals(2, events.size)
         assertEquals(2L, revokt.status().evaluations)
     }
 
