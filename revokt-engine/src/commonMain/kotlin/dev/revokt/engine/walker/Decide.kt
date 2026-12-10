@@ -38,7 +38,10 @@ import okio.ByteString.Companion.toByteString
  * in candidate order, then the fallback key if new); [serial] and [scts] are the leaf's, null and empty when the leaf
  * is `PARSE_FAILED`, which is never queried; [findings] are the parse, walk and step-6 findings. [parses] holds the
  * parse of each presented certificate, in presented order, null where the parser rejected it or decide never read it,
- * so an exemption's `PresentedChain` (#133) parses nothing twice.
+ * so an exemption's `PresentedChain` (#133) parses nothing twice. [reportedPath] is the reported path's certificates,
+ * leaf → terminal, as this evaluation holds them for the L1/L2 layer (onecrl.md §4 "Where it runs"): the walk's
+ * [Cert]s, or the [MatchKeys] of a `PLATFORM` or fallback path's own certificates, which may be neither presented
+ * nor anchors; null at a position decide could not parse, and empty when there is no reported path.
  *
  */
 internal class PathDecision(
@@ -49,6 +52,7 @@ internal class PathDecision(
     val scts: List<CrliteSct>,
     val findings: List<Finding>,
     val parses: List<ParsedCertificate?>,
+    val reportedPath: List<PathMatchCertificate?> = emptyList(),
 )
 
 /**
@@ -202,11 +206,14 @@ private inline fun platformCall(
 
 /** Step 6's PKIX fallback, as decide uses it. */
 private sealed interface Fallback {
-    /** A fallback path: its DER hashes, leaf → anchor, and its leaf-issuer key. */
+    /** A validated fallback path: its certificates' match keys, leaf → anchor; their DER hashes; its leaf-issuer key. */
     class Path(
-        val hashes: List<ByteString>,
-        val key: ByteString,
-    ) : Fallback
+        val certs: List<MatchKeys>,
+    ) : Fallback {
+        // Single source: the reported hashes are the held certificates' own DER hashes, in path order.
+        val hashes: List<ByteString> get() = certs.map { it.bytesHash }
+        val key: ByteString get() = certs[1].spkiHash
+    }
 
     /** No fallback path was evaluated, for [reason]. */
     class NotUsed(
@@ -369,35 +376,27 @@ private class Decider(
                 }
             }
         val ders = path.ders
-        val notStrict = ders.firstNotNullOfOrNull { derViolation(it) }
-        if (notStrict != null) {
-            notDerPath = notStrict
-            return null
-        }
-        val key =
-            if (ders.size == 1) {
-                leaf.spkiHash
-            } else {
-                when (val issuer = CertificateParser.parse(ders[1])) {
-                    is CertificateParse.Parsed -> {
-                        issuer.certificate
-                            .rawSpki()
-                            .toByteString()
-                            .sha256()
-                    }
-
-                    is CertificateParse.Failed -> {
-                        null
-                    }
+        val certs =
+            ders.mapIndexed { i, der ->
+                // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
+                if (i == 0) return@mapIndexed leaf
+                val parsed = CertificateParser.parse(der)
+                derViolation(parsed, der)?.let {
+                    notDerPath = it
+                    return null
                 }
+                (parsed as? CertificateParse.Parsed)?.let { MatchKeys.of(it.certificate) }
             }
+        val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(
             base(PathStatus.FOUND).apply {
                 source = ChainSource.PLATFORM
                 pathsFound = 1
+                reportedPath = certs
             },
             keys = listOfNotNull(key),
-            reported = ders.map { it.toByteString().sha256() },
+            // Single source: each reported hash is the held certificate's own DER hash, parsed from ders[i].
+            reported = ders.mapIndexed { i, der -> certs[i]?.bytesHash ?: der.toByteString().sha256() },
             leaf = leaf,
         )
     }
@@ -457,7 +456,10 @@ private class Decider(
     /** Step 2: `Found([WalkPath([leaf], terminal = ANCHOR)])`; no walk ran. */
     private fun anchorLeaf(leaf: Cert): PathDecision =
         result(
-            base(PathStatus.FOUND).apply { pathsFound = 1 },
+            base(PathStatus.FOUND).apply {
+                pathsFound = 1
+                reportedPath = listOf(leaf)
+            },
             keys = listOf(leaf.spkiHash),
             reported = listOf(leaf.bytesHash),
             leaf = leaf,
@@ -491,6 +493,7 @@ private class Decider(
                 base(PathStatus.FOUND).apply {
                     usedFallback = true
                     pathsFound = 1
+                    reportedPath = fallback.certs
                 },
                 keys = listOf(fallback.key),
                 reported = fallback.hashes,
@@ -503,6 +506,7 @@ private class Decider(
             base(PathStatus.FOUND).apply {
                 pathsFound = 1
                 terminal = walk.path.terminal
+                reportedPath = walk.path.certs
             },
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),
@@ -533,6 +537,7 @@ private class Decider(
                 draft.apply {
                     usedFallback = true
                     pathsFound = 1
+                    reportedPath = fallback.certs
                 },
                 keys = listOf(fallback.key),
                 reported = fallback.hashes,
@@ -578,6 +583,7 @@ private class Decider(
             base(PathStatus.PATH_BUDGET_EXCEEDED).apply {
                 reason = PathReason.EXPLORATION_BUDGET
                 usedFallback = path != null
+                reportedPath = path?.certs.orEmpty()
             },
             keys = listOfNotNull(path?.key),
             reported = path?.hashes.orEmpty(),
@@ -646,8 +652,7 @@ private class Decider(
             notDerPath = notStrict
             return null
         }
-        val key = parsed[1].rawSpki().toByteString().sha256()
-        return Fallback.Path(ders.map { it.toByteString().sha256() }, key)
+        return Fallback.Path(parsed.map(MatchKeys::of))
     }
 
     /**
@@ -760,6 +765,7 @@ private class Decider(
             leaf?.scts.orEmpty(),
             findings.toList(),
             parses.toList(),
+            draft.reportedPath,
         )
     }
 
@@ -779,16 +785,23 @@ private class Draft(
     var pathsFound = 0
     var walkStats = WalkStats(0, 0)
     var terminal = TerminalKind.ANCHOR
+    var reportedPath: List<PathMatchCertificate?> = emptyList()
 }
 
 /**
  * The first failing strict-DER clause of [der] (§9.2): of its parse, or of its TLVs when the parser rejects it as
  * `STRUCTURE`; null when it is strict DER, or the parser rejects it otherwise (`OVERSIZE`).
  */
-internal fun derViolation(der: ByteArray): DerClause? =
-    when (val r = CertificateParser.parse(der)) {
-        is CertificateParse.Parsed -> StrictDer.firstViolation(r.certificate)
-        is CertificateParse.Failed -> unparsedClause(r, der)
+internal fun derViolation(der: ByteArray): DerClause? = derViolation(CertificateParser.parse(der), der)
+
+/** The first failing strict-DER clause of [der], whose parse is [parse], as [derViolation] reads it. */
+internal fun derViolation(
+    parse: CertificateParse,
+    der: ByteArray,
+): DerClause? =
+    when (parse) {
+        is CertificateParse.Parsed -> StrictDer.firstViolation(parse.certificate)
+        is CertificateParse.Failed -> unparsedClause(parse, der)
     }
 
 /** The strict-DER clause [der] fails where the parser rejects it as `STRUCTURE` ([failed]); else null. */

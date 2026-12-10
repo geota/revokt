@@ -12,7 +12,7 @@ import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.json.JsonParseException
 import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.json.JsonValue
-import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -82,17 +82,18 @@ internal class CrlSetFile private constructor(
      * is not the terminal (the path's last certificate) and its serial is listed under the next certificate's SPKI hash.
      */
     override fun hits(
-        path: List<Cert>,
+        path: List<PathMatchCertificate?>,
         index: Int,
     ): List<String?> {
-        val cert = path[index]
+        val cert = requireNotNull(path[index])
         val out = ArrayList<String?>(3)
         if (cert.spkiHash in blockedSpkis) out += BLOCKED_SPKIS
         if (limitedSubjects.isNotEmpty()) {
             val allowed = limitedSubjects[cert.subjectRaw.toByteString().sha256()]
             if (allowed != null && cert.spkiHash !in allowed) out += LIMITED_SUBJECTS
         }
-        if (index + 1 < path.size && isListed(path[index + 1].spkiHash, cert.serial)) out += SERIALS
+        val parent = path.getOrNull(index + 1)
+        if (parent != null && isListed(parent.spkiHash, cert.serial)) out += SERIALS
         return out
     }
 
