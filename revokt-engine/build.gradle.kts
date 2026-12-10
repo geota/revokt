@@ -12,7 +12,13 @@ plugins {
     id("revokt.kmp-library")
     // The per-handshake benchmarks (#146): the jvmBenchmark compilation below, never published.
     id("org.jetbrains.kotlinx.benchmark")
+    // API-28 safety for Android consumers (CONTRIBUTING §3): the jvm main and benchmark compilations against
+    // gummy-bears-api-28, on check, as revokt.jvm-library does for the jvm modules (#555 review: URLEncoder's Charset
+    // overload is API 33).
+    id("ru.vyarus.animalsniffer")
 }
+
+dependencies { "signature"("${libs.gummy.bears.api28.get()}@signature") }
 
 kotlin {
     // This module declares @RevoktInternalApi (spec §3.1 item 4), so its own code opts in throughout: the output types'

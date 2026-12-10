@@ -339,4 +339,63 @@ class CrlSetSyncTest {
         assertEquals(SyncFailure.BACKOFF, skipped.failure)
         assertEquals(1, f.checks().size)
     }
+
+    @Test
+    fun `a persisted watermark above the served Sequence floors the sync, whatever the sourceId`() {
+        val f = CrlSetFixture()
+        f.serve(CrlSetFixture.crx(100))
+        f.sync()
+        // An interrupted install of 105 left the watermark ahead of the served generation.
+        f.store.writeUpdater(f.updater()!!.copy(watermarkMillis = 105), CrlSetFixture.NOW)
+        f.serve(CrlSetFixture.crx(104))
+        assertEquals(SyncFailure.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.failure)
+        // A relabelled source over the same store reads the same dataset floor.
+        val mirror =
+            CrlSetFixture(
+                f.storage,
+                ChromeCrlSet.FULL
+                    .newBuilder()
+                    .sourceId("mirror")
+                    .build(),
+            )
+        mirror.serve(CrlSetFixture.crx(104))
+        assertEquals(SyncFailure.ROLLBACK_REFUSED, mirror.sync(CrlSetFixture.NOW + 2).result.failure)
+        // At the watermark it installs (Firefox's strict <).
+        mirror.serve(CrlSetFixture.crx(105))
+        assertEquals(SyncOutcome.INSTALLED, mirror.sync(CrlSetFixture.NOW + 3).result.outcome)
+        assertEquals(setOf("chrome-crlset", "mirror"), mirror.updater()!!.sources.keys)
+    }
+
+    @Test
+    fun `a store read that throws during the re-read is STORE_FAILED, a fatal one INTERNAL_ERROR, nothing fetched`() {
+        for (key in listOf("crlset/full/current", "generation")) {
+            val storage = FaultyStorage()
+            val seeded = CrlSetFixture(storage)
+            seeded.serve(CrlSetFixture.crx(100))
+            seeded.sync()
+            val name = (seeded.store.pointer() as StoreRead.Found).value.live
+            val target = if (key == "generation") "crlset/full/generations/$name" else key
+            val f = CrlSetFixture(storage)
+            storage.readFails += target
+            val ordinary = f.sync(CrlSetFixture.NOW + 1)
+            assertEquals(SyncFailure.STORE_FAILED, ordinary.result.failure, key)
+            assertEquals(1, ordinary.storeFailures, key)
+            assertTrue(f.sync.unresolved)
+            storage.fault = { OutOfMemoryError("injected") }
+            storage.readFails += target
+            val fatal = f.sync(CrlSetFixture.NOW + 2)
+            assertEquals(SyncFailure.INTERNAL_ERROR, fatal.result.failure, key)
+            assertTrue(f.sync.unresolved)
+            assertTrue(f.fetcher.requests.isEmpty(), "nothing fetched while unresolved")
+            assertNull(fatal.updater, "nothing written")
+            // Once the reads succeed the store resolves and the sync runs.
+            assertEquals(
+                SyncOutcome.UNCHANGED,
+                f
+                    .apply { check = { response(204) } }
+                    .sync(CrlSetFixture.NOW + 3)
+                    .result.outcome,
+            )
+        }
+    }
 }
