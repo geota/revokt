@@ -28,7 +28,6 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.Collections
-import java.util.concurrent.CyclicBarrier
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
@@ -225,28 +224,24 @@ class ShadowPolicyTest {
     }
 
     @Test
-    fun `ShadowPolicyTest setting null bumps shadowPolicyEpoch, and the setter works in every lifecycle state`() {
+    fun `ShadowPolicyTest the setter works in every lifecycle state`() {
         val revokt = builder().open()
         assertNull(revokt.shadowPolicy)
-        assertEquals(0, revokt.shadowPolicyEpoch)
         revokt.shadowPolicy = null
-        assertEquals(1, revokt.shadowPolicyEpoch, "CREATED, null included")
         revokt.start()
         revokt.shadowPolicy = throwingShadow
-        assertEquals(2, revokt.shadowPolicyEpoch)
+        assertSame(throwingShadow, revokt.shadowPolicy)
         revokt.shadowPolicy = throwingShadow
-        assertEquals(3, revokt.shadowPolicyEpoch, "the same policy again is a new epoch")
+        assertSame(throwingShadow, revokt.shadowPolicy)
         revokt.shadowPolicy = null
-        assertEquals(4, revokt.shadowPolicyEpoch)
         assertNull(revokt.shadowPolicy)
         revokt.check()
         assertNull(events.single().shadowVerdict, "a null shadow runs nothing")
         assertEquals(0, exemptionCalls)
         revokt.close()
         revokt.shadowPolicy = RevoktPolicy.STRICT
-        assertEquals(5, revokt.shadowPolicyEpoch, "CLOSED")
+        assertSame(RevoktPolicy.STRICT, revokt.shadowPolicy)
         assertTrue(shadowWarnings().isNotEmpty())
-        assertEquals(0, builder().shadowPolicy(null).open().shadowPolicyEpoch)
     }
 
     @Suppress("InjectDispatcher") // Injected into the builder: the configuration under test.
@@ -261,21 +256,5 @@ class ShadowPolicyTest {
         assertTrue(lines.isNotEmpty())
         assertTrue(lines.none { DiagnosticCode.IO_DISPATCHER_UNCONFINED.name in it }, "$lines")
         assertTrue(lines.any { DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA.name in it }, "$lines")
-    }
-
-    @Test
-    fun `concurrent setter calls each publish their own epoch`() {
-        val revokt = builder().open()
-        val calls = 20_000
-        val ready = CyclicBarrier(2)
-        val threads =
-            List(2) {
-                thread {
-                    ready.await()
-                    repeat(calls) { revokt.shadowPolicy = null }
-                }
-            }
-        threads.forEach { it.join() }
-        assertEquals(2L * calls, revokt.shadowPolicyEpoch)
     }
 }

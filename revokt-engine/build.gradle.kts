@@ -72,14 +72,22 @@ tasks.withType<Test>().configureEach {
     // so a cached result from another patch would stand in for this one.
     inputs.property("testJavaRuntimeVersion", javaLauncher.map { it.metadata.javaRuntimeVersion })
     inputs.property("testJavaVendor", javaLauncher.map { it.metadata.vendor })
-    // The large corpus (docs/dev/corpus.md): `-Prevokt.corpus=<checkout>` adds its inputs, goldens and records to the
-    // replay. Its tree is an input; its path reaches the tests without entering the cache key.
     // The committed fixture generation, whose filters' index maps the producer SPKI check covers (spec §9.2).
     jvmArgumentProviders.add(ClubcardCorpus(rootProject.file("corpus/clubcard")))
+    // The §6.5 filter allocation replay reads the clubcard module's committed decoder fuzz inputs too.
+    jvmArgumentProviders.add(
+        ClubcardDecoderFuzzInputs(
+            rootProject.file(
+                "revokt-clubcard/src/jvmTest/resources/dev/revokt/clubcard/api/ClubcardDecoderFuzzTestInputs",
+            ),
+        ),
+    )
     // The committed production CRLSet CRX (crlset.md, test-plan "M2 CRLSet rows").
     jvmArgumentProviders.add(CrlSetCorpus(rootProject.file("corpus/crlset")))
     // Firefox's bundled OneCRL list at cac25a6 (onecrl.md §2 fixture (oc6)).
     jvmArgumentProviders.add(OneCrlCorpus(rootProject.file("corpus/onecrl")))
+    // The large corpus (docs/dev/corpus.md): `-Prevokt.corpus=<checkout>` adds its inputs, goldens and records to the
+    // replay. Its tree is an input; its path reaches the tests without entering the cache key.
     corpus?.let {
         jvmArgumentProviders.add(CorpusDir(it, fileTree(it) { exclude(".git", ".git/**") }))
         // About 178 000 more inputs (x509-limbo, the issuer corpus, the CT seed), their goldens held in memory,
@@ -202,6 +210,12 @@ class ClubcardCorpus(
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> = listOf("-Drevokt.clubcardCorpus=${dir.absolutePath}")
+}
+
+class ClubcardDecoderFuzzInputs(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.clubcardDecoderFuzzInputs=${dir.absolutePath}")
 }
 
 class CorpusDir(

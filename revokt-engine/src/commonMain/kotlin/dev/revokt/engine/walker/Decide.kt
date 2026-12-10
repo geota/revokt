@@ -40,8 +40,6 @@ import okio.ByteString.Companion.toByteString
  * parse of each presented certificate, in presented order, null where the parser rejected it or decide never read it,
  * so an exemption's `PresentedChain` (#133) parses nothing twice.
  *
- * [buildThrew] is true when step 6's `PathBuilderFallback.build` threw: the result is then cached nowhere, neither in
- * the path cache nor, through its verdict, in the verdict cache (§5.1 flow steps 2 and 3a, revision 50).
  */
 internal class PathDecision(
     val path: Finding.Path,
@@ -50,7 +48,6 @@ internal class PathDecision(
     val serial: ByteArray?,
     val scts: List<CrliteSct>,
     val findings: List<Finding>,
-    val buildThrew: Boolean,
     val parses: List<ParsedCertificate?>,
 )
 
@@ -124,7 +121,7 @@ internal class StepFour(
  *   step 6's one `FallbackNotUsed` (§7.4 "The walk").
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
- *   caught, except a fatal error ([isFatal], §5.5), keeps an interrupt ([absorb]) and sets [PathDecision.buildThrew].
+ *   caught, except a fatal error ([isFatal], §5.5), keeps an interrupt ([absorb]).
  *   Exactly one `FallbackNotUsed` is reported when no fallback path was evaluated. A fallback path holding a
  *   certificate that is not strict DER is a failed fallback. When no strict-DER path was found, a path through a
  *   certificate that is not strict DER (step 4's, step 6's, or a second walk's that does not skip them) makes the
@@ -300,7 +297,6 @@ private class Decider(
 ) {
     private val findings = ArrayList<Finding>()
     private var dropped = 0
-    private var buildThrew = false
     private val parses = arrayOfNulls<ParsedCertificate>(chain.size)
 
     /** The walk's candidates, leaf first, once step 5 has read them. */
@@ -631,7 +627,6 @@ private class Decider(
             builder.build(presented.map { it.copyOf() }, snapshot, context.nowMillis)?.let { path(it) }
         } catch (t: Throwable) {
             absorb(t)
-            buildThrew = true
             null
         } ?: Fallback.NotUsed(FallbackReason.FAILED)
     }
@@ -764,7 +759,6 @@ private class Decider(
             leaf?.serial,
             leaf?.scts.orEmpty(),
             findings.toList(),
-            buildThrew,
             parses.toList(),
         )
     }

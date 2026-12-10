@@ -26,7 +26,6 @@ import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.DatasetGeneration
 import okio.ByteString
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -190,7 +189,6 @@ internal object WalkerDecisionRunner {
             if (fallback is SymPathBuilder) {
                 assertTrue(fallback.agreed, "$at: the harness fallback agrees with the reference walker")
             }
-            assertFalse(d.buildThrew, "$at: build threw")
             verdicts(row, want, enabled, d, at)
         }
         if (row.harness && row.fixture.presented.size > RevoktLimits.MAX_PRESENTED) cut(row)

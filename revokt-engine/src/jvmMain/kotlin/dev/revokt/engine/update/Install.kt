@@ -125,8 +125,7 @@ internal sealed interface InstallResult {
  * throwable is caught, an `OutOfMemoryError` included, which is `ENGINE_FAILED` in the engine's steps and
  * `INTERNAL_ERROR` elsewhere, so nothing escapes the loader thread.
  *
- * The publish follows `activate`: a verdict in between carries the new answer under the old epoch, for at most the
- * verdict-cache TTL (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
+ * The publish follows `activate`: a verdict in between carries the new answer under the old epoch for that evaluation (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
  * two at once. [cancelled] is read before the generation file is written and again between `prepare` and `activate`:
  * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
  * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).

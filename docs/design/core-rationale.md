@@ -130,8 +130,7 @@ cap evicts cleared referents without waiting for the `ReferenceQueue`, whose del
 rebuilt client's dropped instance never counts against it. The `sslContext` memo holds its contexts weakly because an
 `SSLContext` holds its trust managers strongly, and a strong memo would pin every instance.
 
-**Caches.** A path-cache entry keeps the leaf only, never the other presented certificates, which would let a server
-park `PATH_CACHE_ENTRIES × MAX_PRESENTED_BYTES` in the cache. Each `Cert`, presented or in the store, computes its
+**Fresh evaluation.** Only verified signatures are memoised across walks. Each `Cert`, presented or in the store, computes its
 canonical subject once, at construction, and its canonical issuer at most once, on first use, so the relation test
 never canonicalises a name twice per pair.
 

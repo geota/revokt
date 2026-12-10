@@ -144,8 +144,6 @@ public final class JavaConsumer {
                         .policy(policy)
                         .enforcement(Enforcement.ENFORCE)
                         .awaitData(Duration.ofSeconds(1))
-                        .pathCacheEntries(16)
-                        .verdictCacheEntries(16)
                         .build()) {
             revokt.addListener(listener, listenerExecutor);
             // start() on revokt's own thread; the future fails with what start() throws.

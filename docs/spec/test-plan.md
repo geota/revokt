@@ -239,9 +239,8 @@ tests; **live checks** are informational.
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
   `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
-  manager and the next handshake for a previously cached chain misses both caches, `pathCacheHits`
-  unchanged; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
-  handshake is a verdict-cache miss (`generationEpoch`) and a path-cache hit; Android instrumented,
+  manager and the next handshake evaluates against the new snapshot; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
+  handshake evaluates against the new generation; Android instrumented,
   wired on the main thread under `StrictMode.detectDiskReads()` → no violation on a
   cold process (the `start()` warm-up), after a trust-store change (the guarded delegate call) and
   with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate;
@@ -352,8 +351,9 @@ tests; **live checks** are informational.
   34, 36) including the PKIX fallback (the jvmMain `PkixPathBuilderFallback` through ojluni, JVM-tested in 0.2), the
   null-host extension-call probe, the default file system listing the `unix` attribute view (so `JvmStorage`'s
   ownership check reads `unix:uid` there and is never skipped), and the §9.2 corpus replay against the
-  platform `CertificateFactory` (a 0.3 gate; pinned system-image revisions, Conscrypt APEX version logged); **live checks**; **benchmarks** on a physical ARM device including
-  verifications per honest handshake.
+  platform `CertificateFactory` (a 0.3 gate; pinned system-image revisions, Conscrypt APEX version logged); **live checks**;
+  **benchmarks** on a physical ARM device: warm fresh handshake evaluation with the signature memo populated
+  (p95 < 1 ms), and first contact with an honest chain at most depth + 1 signature verifications (§2 goal 5).
 - **Walker fixtures**, schema `id | presented (ordered) | snapshot | preload | verifier.unsupported |
   expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented, snapshot and preload), each label naming exactly one of them, the path's terminal `PRELOAD` when its last certificate is not in the snapshot and `ANCHOR` otherwise, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
   relation to the honest chain`, on every platform path (JVM walker, JVM walker with the fallback
@@ -554,8 +554,7 @@ tests; **live checks** are informational.
   with the cross-call memo cleared; (aa) presents the root's exact bytes; (z) has a related candidate that verifies but
   is unanchored; stuffing fixtures present their junk.
 - **Trust-manager invariants**: never accept what the platform rejected (the 3-arg overload's null-host retry only after a socket or engine overload accepted the chain and host); under `DEFAULT` never
-  reject on a step-2 failure alone except `PATH_BUDGET_EXCEEDED`; at most one event per (connection, verdict-cache TTL window) on Android
-  OkHttp (the chain cleaner runs lazily, §5.1 flow step 1); at most two platform validations per 3-arg call, the second only the null-host retry; a direct 3-arg call for a chain and host no socket or engine overload accepted gets no retry; a plain delegate on the JVM throws `IllegalArgumentException` at wiring; an empty or throwing anchor set throws `IllegalStateException`
+  reject on a step-2 failure alone except `PATH_BUDGET_EXCEEDED`; one event per evaluation on Android OkHttp (the chain cleaner runs lazily, §5.1 flow step 1); at most two platform validations per 3-arg call, the second only the null-host retry; a direct 3-arg call for a chain and host no socket or engine overload accepted gets no retry; a plain delegate on the JVM throws `IllegalArgumentException` at wiring; an empty or throwing anchor set throws `IllegalStateException`
   at wiring (`STARTED`) or from `start()` (instances created in `CREATED`) on both platforms and
   consumes no cap slot; the cap throws at `maxTrustManagers + 1` live instances and instances are collected when their
   client is dropped; a trust manager that can go past flow step 1 has a snapshot; `enforcement = ENFORCE` after the start task found the sole seed unreadable → `IllegalStateException` `NO_DATA_AT_FLIP`, enforcement unchanged; two concurrent
@@ -591,7 +590,7 @@ tests; **live checks** are informational.
   `ENGINE_ERROR(BOUNDARY)`, `NOT_WALKED`, `ageMillis` null, no `STALE`, `NO_DATA` still computed, no exemption; an
   engine whose `query` throws on the second key → `ENGINE_ERROR(BOUNDARY)` with `engineName` null, the first key's
   finding kept and no third query.
-- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, caches, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
+- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
   additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rule` is the
   first fired non-exempted `REJECT` rule; a leaf failing K5 →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = NAME` in the decision's detail and `crlite == null` (a
@@ -606,13 +605,12 @@ tests; **live checks** are informational.
   `rules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
   once per rule and preset and rejects a second; [0.3] the parts of former [0.2] items that need 0.3
   machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
-  `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed` (`StatusCountersTest`); the K5 leaf above on a path-cache hit → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
+  `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed` (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
   is non-null from Java; every preset passes `validate(ENFORCE)` with no `ERROR` at every release
-  (including the M3/M4 one-minor `ALLOW` rows), on the live builder too (`RevoktValidateTest`, `consumers/java-consumer`); ENFORCE with a revoked chain twice within the
-  verdict-cache TTL → two exceptions, `rejects[REVOKED] == 2`, one event; a Java consumer compile (`consumers/java-consumer`, run against
+  (including the M3/M4 one-minor `ALLOW` rows), on the live builder too (`RevoktValidateTest`, `consumers/java-consumer`); ENFORCE with a revoked chain twice → two exceptions, `rejects[REVOKED] == 2`, two events; a Java consumer compile (`consumers/java-consumer`, run against
   the published artifacts) that builds a policy with `staleness` and
   `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, non-null on a live `Rejected`, implements `Exemption` as a
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
@@ -675,7 +673,7 @@ tests; **live checks** are informational.
     `removeListener` during a drain → nothing after the current event is delivered to it; the side queue is empty once
     the slowest of two listeners has drained; with the listener drained, 64 `Rejected` events then one `Accepted` → the
     `Accepted` one delivered, `droppedEvents == 0`; `onVerdict` runs on the listener's executor, never on the
-    handshake thread; a verdict-cache hit emits no event, and a path-cache hit emits one; a second `addListener` of the
+    handshake thread; every evaluation emits an event; a second `addListener` of the
     same instance on another executor → each event and the state delivered once, on the first executor, and one
     `removeListener` → nothing more delivered; 64 `Accepted` events, the drain blocked in `onVerdict(1)`, then one more
     `Accepted` → `droppedEvents == 0` and the listener receives 1..65; a state published while the drain holds its
@@ -711,22 +709,15 @@ tests; **live checks** are informational.
     the sole-seed `ENFORCE` configuration with the seed's decode held, a `trustManager(d)` racing `start()` returns
     before the decode completes; a `RevoktState` collector and a listener executor that call `trustManager(d)` from
     inside `start()`'s publishes return without waiting for the lock.
-  - `CacheTest` (a fake `TimeSource`): a path-cache entry expires 10 min after insertion and a verdict-cache entry
-    60 s after, a hit extending neither; `caches { pathEntries = 2 }` → a third distinct chain evicts the least
-    recently used; a generation install misses the verdict cache and hits the path cache; a policy or shadow-policy
-    change misses the verdict cache only; the same chain under another host misses the verdict cache and, on the JVM,
-    hits the path cache; a cached pending allow is not served once `NO_DATA` should fire; a path-cache entry holds no
-    presented certificate bytes; a decision a verifier error left short of `FOUND` caches neither its path nor its
-    verdict; a path-cache hit's exemption reads what the miss's `decide` read; a path-cache hit (a verdict-cache miss) reports
-    `cacheHit = true` and the key's `anchorSnapshotId`, advances `pathCacheHits`, emits one event, and rebuilds an
-    exemption's `PresentedChain` from the live chain; a path-cache hit's verdict and counters equal the miss's,
-    `decide`'s findings and `verifierErrors` included; a verdict-cache hit advances `verdictCacheHits` and the counters
-    as a miss does and emits no event and no `DEBUG` line; a `decide` or `build` that throws caches nothing; a walker
-    reason of `UNANCHORED` schedules one `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and
-    the triggering verdict stands.
+  - `FreshEvaluationTest`: each eligible handshake evaluation decides, counts and emits, and query-bearing evaluations query afresh;
+    a generation, anchor, policy or shadow policy change applies on the next call; clock-only staleness
+    transitions apply immediately; pending allows count per evaluation and NO_DATA fires once pending ends; each
+    exemption sees the live chain; one DEBUG line per evaluation reports the snapshot id; transient errors do not
+    survive the next call, and shadow-only errors count each time. A walker reason of `UNANCHORED` schedules one
+    `refreshAnchors()`, a second within `ANCHOR_REFRESH_MIN_INTERVAL` none, and the triggering verdict stands.
   - `ShadowPolicyTest`: a throwing shadow exemption → not exempt plus a shadow-only `EngineError`, the enforced verdict
     unchanged; under `OFF` no shadow runs; a shadow whose `validate(ENFORCE)` has an `ERROR` is accepted, with a `WARN`
-    line; setting `null` bumps `shadowPolicyEpoch`.
+    line; setting `null` disables the shadow.
   - `RevoktSettersTest`: a flip to `ENFORCE` while `pending` is accepted; a policy change that empties
     `requiredDatasets` makes `ready` true and completes `awaitReady()`; the next event's `policyEpoch` advances after a
     setter call; either setter in `CREATED` and in `CLOSED` succeeds.
@@ -772,7 +763,7 @@ tests; **live checks** are informational.
     `OBSERVE` succeeds with one event whose verdict is that one; a leaf with another serial → `Accepted` with
     `NO_SCTS` fired, and with an SCT list that parses → `Accepted` with `crlite.result == NOT_REVOKED`; the revoked leaf
     with an SCT list that parses → `Rejected(REVOKED)` too; a second call
-    without the leaf within the verdict-cache TTL → the next handshake is a verdict-cache miss and `Accepted`, and
+    without the leaf → the next handshake is `Accepted`, and
     `dataStates[CRLITE].generationId` goes `fake/1` → `fake/2`; an empty collection → `generationId == "fake/1"` and
     no leaf `REVOKED`; after a call, `fromSeed` and `pending` false, `freshness == RECORD_LAST_MODIFIED`,
     `sourceTimestampMillis` the fake clock's, and under `rule(STALE, REJECT)` and `rejectStaleAfter(CRLITE, 3 d)` the
@@ -924,12 +915,11 @@ tests; **live checks** are informational.
     passes. Over an extended delegate the 3-arg call returns the delegate's verified list, asked once at host' with no
     2-arg call, and its throw propagates; the engine overload over it takes that chain at decision step 4
     (`source = PLATFORM`), a plain delegate's walks (`RECONSTRUCTED`).
-  - `StepFourTest` [JVM; a fake platform call] (§5.1 decision step 4, flow step 2's `pathKey`): the platform's chain at
+  - `StepFourTest` [JVM; a fake platform call] (§5.1 decision step 4, flow step 2): the platform's chain at
     host' is the path, `PLATFORM`, keyed by its second certificate (a one-certificate chain by the leaf), with no walk;
     a throw takes the null-host retry; a retry that throws too, or a null (no retry), walks; a chain that is empty,
     holds a null or does not start with the presented leaf counts as a throw; an unparseable second certificate gives
-    no key, `ENGINE_ERROR`; no host or no platform call → no step 4; with step 4 the path-cache key carries host', so a
-    second host misses and asks the platform again, and without it a second host hits.
+    no key, `ENGINE_ERROR`; no host or no platform call → no step 4; step 4 asks the platform on every eligible call.
   - `RevoktLifecycleObserverTest` [Robolectric] (§5.2 "The lifecycle observer"): `onStart` syncs once; the gate's skip:
     a second `onStart` within `POLL_INTERVAL` − 1 h of that successful sync fetches nothing, writes nothing and leaves
     `lastSync` unchanged; an `onStart` during the start task, with no success within the interval → its sync queues
@@ -969,9 +959,7 @@ tests; **live checks** are informational.
   - `AndroidTrustManagerDeviceTest` [emulator] (§5.2): the PKIX fallback through ojluni; the null-host extension call
     with and without a `<domain-config>`; the CT-gap path, without a `<domain-config>` → the null-host retry's chain
     (`PLATFORM`), with one → `reconstruct` (`RECONSTRUCTED`); a host whose `<domain-config>` declares its own
-    `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (one event for
-    a connection whose 3-arg call threw at host' and took the null-host retry, none for a second connection in the
-    verdict-cache TTL window; with a `<domain-config>` the retry throws and the call fails); an OkHttp
+    `<trust-anchors>` → `NO_ISSUER(PLATFORM_ONLY)` on the CT-gap path; the 3-arg memo leg on Android OkHttp (two events for each connection whose 3-arg call took the null-host retry; with a `<domain-config>` the retry throws and the call fails); an OkHttp
     `CertificatePinner` over a plain delegate pins against the path §5.2 builds, so a pin matching only an extra presented
     certificate fails the call; `isSameTrustConfiguration` through `X509TrustManagerExtensions`, and `false` over a
     plain delegate; the 2-arg overload throws its flow step 1 with a `<domain-config>`; the 5-arg `checkServerTrusted`
@@ -1052,7 +1040,7 @@ tests; **live checks** are informational.
     fires, the key's answer being `NOT_COVERED`.
   - `PreloadIndexTest` (§7.4 "The preload set"): an install republishes every live trust manager's index under a new
     `AnchorSnapshot.id` whose `preloadGenerationId` is the generation's, `getAcceptedIssuers()` not called, and the next
-    handshake for a cached chain misses both caches; a set whose build throws → the published set kept and a failed
+    handshake uses the new snapshot; a set whose build throws → the published set kept and a failed
     load counted; `Verdict.dataStates[INTERMEDIATES].generationId` equals the decision index's `preloadGenerationId`
     while an install races the handshake.
   - `AndroidTrustManagerDeviceTest` [emulator] (§7.4 "Android"): on the plain delegate, a chain whose intermediate is
@@ -1256,7 +1244,7 @@ the platform: presented chain, platform-built chain, anchors and preloads all ar
 Conscrypt returns `i2d_X509` of the parsed object). revokt parses those bytes once, as they are, whichever provider
 made the object, and a parse failure fails the certificate, as webpki and mozilla::pkix fail a certificate whose
 presented bytes do not parse (Appendix A, "#478 sources"); nothing is rebuilt from `getTBSCertificate()` or
-`getSignature()` (`PlatformReadTest`; `CacheTest` "a strict-DER issuer that is not a Certificate is never rebuilt
+`getSignature()` (`PlatformReadTest`; `FreshEvaluationTest` "a strict-DER issuer that is not a Certificate is never rebuilt
 from its TBS and signature"; `AnchorSnapshotsTest` "anchors an anchor whose getEncoded() is strict DER but not a
 Certificate is kept as it is and not indexed"). `PARSE_FAILED` on the leaf allows in `DEFAULT` and an unparseable
 candidate is dropped (decision, §10 item 8); a certificate that is not strict DER is rejected or skipped instead

@@ -75,7 +75,7 @@ blocks, or whose certificate is over the cap, not strict DER or unparseable, is 
 logged once per generation at `WARN` through `RevoktLogger`. The **preload keys** are the `SHA-256(rawSpki)` of the
 certificates kept. One immutable preload set per generation is shared by every trust manager's `CandidateIndex` and by
 `Evaluator.evaluate`: publishing it republishes each index with its anchors as they are and the new set, under a new
-`AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the path and verdict caches miss, and no
+`AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the next evaluation reads the new index, and no
 anchor is read again; a set that fails to build leaves the published one in place. A `refreshAnchors()` rebuild keeps
 the published set, rebuilds and republications run on the loader one at a time, and a rebuild keeps the current
 snapshot and id only when both its anchors' `sha256` and its `preloadGenerationId` equal the current ones

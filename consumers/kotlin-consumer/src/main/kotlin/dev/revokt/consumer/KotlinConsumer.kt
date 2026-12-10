@@ -60,7 +60,7 @@ private fun generatedWorld() {
 }
 
 /**
- * The `@JvmSynthetic` sugar Java cannot see (spec §4): the `Revokt { }` block with its `sources { }`, `caches { }` and
+ * The `@JvmSynthetic` sugar Java cannot see (spec §4): the `Revokt { }` block with its `sources { }` and
  * `limits { }` blocks and assignment-style `var`s, `awaitData` and the policy's `kotlin.time.Duration` overloads, the
  * `suspend` `awaitReady()`, `sync()` and `resetState()`, and `state` collected as a flow.
  */
@@ -83,10 +83,6 @@ private fun facade() {
             this.policy = policy
             enforcement = Enforcement.OBSERVE
             awaitData(1.seconds)
-            caches {
-                pathEntries = 16
-                verdictEntries = 16
-            }
             limits { maxTrustManagers = 4 }
         }
     check(revokt.state.value.lifecycle == RevoktLifecycle.CREATED) { "state before start(): ${revokt.state.value}" }

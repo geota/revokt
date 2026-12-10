@@ -1083,7 +1083,7 @@ public class CrliteRuntime internal constructor(
         lifecycle: () -> RevoktLifecycle,
         anchors: () -> IndexedSnapshot?,
         fallback: PathBuilderFallback?,
-        shadow: () -> PolicyPair<RevoktPolicy?> = { PolicyPair(null, 0) },
+        shadow: () -> RevoktPolicy? = { null },
         clock: () -> Long,
     ): Evaluators =
         Evaluators(

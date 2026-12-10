@@ -35,8 +35,7 @@ internal interface PresentedCertificates {
     fun unparsedBytes(i: Int): ByteArray
 
     /**
-     * Whether certificate [i] has been read ([bytes] or [parse] taken), so [unparsedBytes] returns the bytes read: what a
-     * path-cache hit reads again from the live chain, so its exemption sees the bytes the miss's saw.
+     * Whether certificate [i] has been read ([bytes] or [parse] taken), so [unparsedBytes] returns the bytes read.
      */
     fun wasRead(i: Int): Boolean
 }

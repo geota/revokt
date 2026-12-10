@@ -18,7 +18,6 @@ import dev.revokt.engine.runtime.AcceptanceMemo
 import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.PlatformChain
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.TrustManagerCaches
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.ref.WeakReference
@@ -57,14 +56,10 @@ import kotlin.concurrent.withLock
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read as each
- *    certificate's `getEncoded()` (§5.3). Then this instance's caches (§5.1 "Caches"): a verdict cached under (chain hash, host', generation
- *    epoch, anchor snapshot id, policy epoch, shadow-policy epoch) within `VERDICT_CACHE_TTL` is the verdict, with no
- *    walk and no event; else a path cached under (chain hash, anchor snapshot id) within `PATH_CACHE_TTL` is decision
- *    steps 1 to 6.
+ *    certificate's `getEncoded()` (§5.3).
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
- *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, and cached unless it fired `ENGINE_ERROR` or the
- *    PKIX fallback threw; then counted on `revokt.status()` under the enforcement read at step 2 (step 3a), a cached
- *    verdict as a computed one, and, on a verdict-cache miss while a listener is registered, enqueued as a
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, then counted on `revokt.status()` under the
+ *    enforcement read at step 2 (step 3a), and, while a listener is registered, enqueued as a
  *    `RevoktEvent` for the listeners' executors (step 3b), which never run a listener on this thread.
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
  *
@@ -91,14 +86,7 @@ public class RevoktTrustManager internal constructor(
         }
 
     /**
-     * This instance's path and verdict caches (spec §5.1 "Caches"), sized by `caches { }`, which its handshakes and
-     * `Revokt.evaluate` on it share.
-     */
-    internal val caches =
-        TrustManagerCaches(owner.config.pathCacheEntries, owner.config.verdictCacheEntries, owner.config.timeSource)
-
-    /**
-     * When this instance rebuilds its anchor snapshot (spec §4 [refreshAnchors], trust-managers.md "Caches"), and its
+     * When this instance rebuilds its anchor snapshot (spec §4 [refreshAnchors], trust-managers.md "Anchor refresh"), and its
      * failed rebuilds. Its launcher ([RefreshLauncher], a top-level class, so it has no outer reference) holds this
      * instance through a [WeakReference] only, as the loader task and the deferred rebuild's timer task do, so a queued,
      * deferred or running rebuild never keeps a dropped client's instance live.
@@ -269,12 +257,12 @@ public class RevoktTrustManager internal constructor(
     /**
      * Rebuilds this instance's anchor snapshot on the loader (spec §4, §5.1 "Anchor snapshot"), for a delegate that
      * reloaded its trust store: `getAcceptedIssuers()` read again and, when the anchor set changed, the new snapshot and
-     * its index published as one reference under a new `anchorSnapshotId`, so both caches miss from the next handshake
+     * its index published as one reference under a new `anchorSnapshotId`, used by the next handshake
      * on; an unchanged set keeps the snapshot and its id. A rebuild starts at most once per
      * `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call then gets the
      * one deferred rebuild, which every call until it starts shares, and which starts at the later of the in-flight
      * rebuild's end and the interval's end. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is
-     * in flight or deferred and the interval has passed, and otherwise starts nothing (trust-managers.md "Caches").
+     * in flight or deferred and the interval has passed, and otherwise starts nothing (trust-managers.md "Anchor refresh").
      *
      * A rebuild that fails (a throwing `getAcceptedIssuers()`, an empty or null anchor set, none that parses) keeps the
      * current snapshot, is logged at `WARN`, counts `TrustManagerStatus.anchorRefreshFailures`, sets
@@ -287,7 +275,7 @@ public class RevoktTrustManager internal constructor(
     public fun refreshAnchors(): CompletableFuture<Void> = owner.rebuilds.refreshAnchors(this)
 
     /**
-     * This instance's anchor snapshot, cache hits and refresh failures (spec §4 [TrustManagerStatus]); null while the
+     * This instance's anchor snapshot and refresh failures (spec §4 [TrustManagerStatus]); null while the
      * owning [Revokt] is `CREATED` or `CLOSED`, where it runs flow step 1 only.
      */
     public fun status(): TrustManagerStatus? =
@@ -296,7 +284,6 @@ public class RevoktTrustManager internal constructor(
         } else {
             refresh.status(
                 anchors,
-                caches,
                 owner.config.clock
                     .now()
                     .toEpochMilliseconds(),
@@ -338,7 +325,6 @@ public class RevoktTrustManager internal constructor(
                 current.enforcement,
                 current.policy,
                 owner.shadowNow,
-                caches,
                 refresh,
                 platform,
             )
@@ -371,7 +357,7 @@ public class RevoktTrustManager internal constructor(
                 owner.counters.unevaluated(skipped)
             } else {
                 val current = checkNotNull(settings)
-                // The shadow pair, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).
+                // The shadow policy, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).
                 val shadow = owner.shadowNow
                 // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
                 if (waits) owner.readiness.awaitData(current.policy.policy)
@@ -397,13 +383,13 @@ public class RevoktTrustManager internal constructor(
 
     /**
      * Flow steps 2 to 4 in `STARTED` under [settings]' enforcement, `ENFORCE` or `OBSERVE`, its policy pair and the
-     * [shadow] pair read beside it.
+     * [shadow] policy read beside it.
      */
     private fun evaluate(
         chain: Array<out X509Certificate>?,
         host: String?,
         settings: Settings,
-        shadow: PolicyPair<RevoktPolicy?>,
+        shadow: RevoktPolicy?,
         platform: PlatformChain?,
     ) {
         val enforcement = settings.enforcement
@@ -418,7 +404,6 @@ public class RevoktTrustManager internal constructor(
                 enforcement,
                 settings.policy,
                 shadow,
-                caches,
                 refresh,
                 platform,
             )
