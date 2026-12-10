@@ -27,8 +27,12 @@ public class ChromeCrlSet private constructor(
     // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
     // fields are added (the class is growable).
 
-    /** The update check's base, to which the check's query is appended (crlset.md "The update check"). */
-    internal val updateUrl: String = builder.updateUrl
+    /**
+     * The update check's base, to which the check's query is appended (crlset.md "The update check"); `Revokt.Builder`
+     * checks it under spec §4's R source-URL rule.
+     */
+    @RevoktInternalApi
+    public val updateUrl: String = builder.updateUrl
 
     /**
      * The domains a CRX's host must be under, read as [MozillaRemoteSettings]'s allowed domains are: a host is allowed

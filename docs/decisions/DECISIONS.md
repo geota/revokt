@@ -2235,3 +2235,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
   restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
   denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.
+- 2026-12-10 (lead, #532, for the maintainer to confirm, B168): **the CRLSet source syncs after Remote Settings in each
+  sync step, with its own backoff and failure count, and the step merges the two results.** Remote Settings (or, with
+  no Remote Settings source, `sync()`'s seed re-check) runs first, then the CRLSet. Each source keeps its
+  `backoffUntilMillis` and `consecutiveFailures` in its own `updater.json` entry, keyed by its `sourceId`, and a source
+  under its own backoff is `SKIPPED` with `BACKOFF` alone. The step's `SyncResult` follows §7.1's dataset merge in that
+  order (first `FAILED`, else first `SKIPPED`, else `INSTALLED` when either installed, else `UNCHANGED`; `installed`
+  holds both). The next sync is the earlier of the two sources' §5.1 times; the due-time gate adds the CRLSet's
+  `datasetLastSuccessAtMillis`; `signedSourceFailing` stays the Remote Settings source's. A CRLSet with no Remote
+  Settings source polls alone. Chromium's component updater checks every registered component, the CRLSet among them,
+  in one batched update check on one timer (`Configurator::NextCheckDelay`, 5 h in Chrome), each component installing
+  or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
+  CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
+  per-source backoff does not give.

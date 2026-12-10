@@ -44,7 +44,15 @@ Java `maxCrxBytes(…)`; §5.1 limits table) as its `maxBodyBytes`; a status
 other than 200, a failed fetch or a body over the cap is `FAILED` with `CRX_FETCH`. §7.1's transport rules apply to
 both requests as to Remote Settings: `User-Agent`, gzip, and `Backoff` and `Retry-After` honoured up to `MAX_BACKOFF`
 (`CrlSetSyncTest` "a Retry-After on the update check is honoured as on Remote Settings"). The source syncs on §5.1's
-schedule beside the others, with its own entry, keyed by `sourceId`, in `updater.json`'s per-source map. With the
+schedule beside the others, with its own entry, keyed by `sourceId`, in `updater.json`'s per-source map (B168): each
+sync step, scheduled or explicit, syncs Remote Settings first (or, with none, `sync()`'s seed re-check) and then the
+CRLSet source, which has its own backoff and `consecutiveFailures` in its own entry; under its own backoff it alone is
+`SKIPPED` with `BACKOFF`. The step's one `SyncResult` merges the two in that order as §7.1 merges the datasets of one
+sync: the first `FAILED`, else the first `SKIPPED`, else `INSTALLED` when either installed, else `UNCHANGED`;
+`installed` holds both, and `sourceId`, `dataset`, `httpStatus` and `cause` come from the result the outcome comes from.
+The next sync is the earlier of the two sources' §5.1 times, the due-time gate reads the CRLSet's
+`datasetLastSuccessAtMillis` beside the others', and `signedSourceFailing` stays the Remote Settings source's. A
+CRLSet with no Remote Settings source polls the CRLSet alone (`CrliteRuntimeCrlSetTest`). With the
 defaults the fetcher contacts `clients2.google.com` and CRX hosts under `google.com` and `gvt1.com`, today
 `dl.google.com`, `www.google.com` and `edgedl.me.gvt1.com` (the NSC and egress allowlist; Appendix A).
 

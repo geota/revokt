@@ -7,8 +7,10 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
+import dev.revokt.engine.crlset.CrlSetSync
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.DueGate
@@ -29,6 +31,8 @@ internal class SyncGate(
     private val logger: RevoktLogger,
     /** The source's other datasets (§7.1 "Datasets in one sync"): their successes and store steps join CRLite's. */
     private val others: List<DatasetSync> = emptyList(),
+    /** The CRLSet source (crlset.md, B168): its success and store step join the others'. */
+    private val crlSet: CrlSetSync? = null,
 ) {
     /**
      * Whether the start task's store step (or a re-read of it) served no `live` generation: it fell to `previous`, the
@@ -55,8 +59,9 @@ internal class SyncGate(
         holds: () -> Boolean,
     ): Long? {
         if (servedNoLive || others.any { it.servedNoLive || it.unresolved }) return null
-        val crlite = store ?: return null
-        val records = (listOf(crlite) + others.map { it.store }).map { read(it, nowMillis) ?: return null }
+        if (crlSetHeld()) return null
+        val records = updaters(nowMillis).map { (root, updater) -> read(root, updater) ?: return null }
+        if (records.isEmpty()) return null
         // s: the earliest success of the datasets synced (§5.1); a seed installed since any of them keeps it due.
         val s = DueGate.earliest(records.map { it.datasetLastSuccessAtMillis })
         val seedInstalled = records.mapNotNull { it.seedInstalledAtMillis }.maxOrNull()
@@ -65,18 +70,26 @@ internal class SyncGate(
         return DueGate.nextAtMillis(checkNotNull(s), random)
     }
 
-    /** [store]'s `updater.json`, or null when it is absent, malformed or its read throws (logged): the trigger is due. */
+    /** Whether the CRLSet source's store step served no `live` generation or stays unresolved: every trigger is due. */
+    private fun crlSetHeld(): Boolean = crlSet != null && (crlSet.servedNoLive || crlSet.unresolved)
+
+    /** Every synced dataset's `updater.json` read, by its key prefix: CRLite's, the source's others', the CRLSet's. */
+    private fun updaters(nowMillis: Long): List<Pair<String, () -> StoreRead<UpdaterRead>>> =
+        (listOfNotNull(store) + others.map { it.store }).map { l -> l.root to { l.updater(nowMillis) } } +
+            listOfNotNull(crlSet?.store?.let { c -> c.root to { c.updater(nowMillis) } })
+
+    /** [root]'s `updater.json`, or null when it is absent, malformed or its read throws (logged): the trigger is due. */
     @Suppress("TooGenericExceptionCaught") // A read that throws leaves the trigger due.
     private fun read(
-        store: StoreLayout,
-        nowMillis: Long,
+        root: String,
+        updater: () -> StoreRead<UpdaterRead>,
     ): UpdaterRecord? =
         try {
-            (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
+            (updater() as? StoreRead.Found)?.value?.record
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) throw t
-            logger.safeLog(LogLevel.WARN, "${store.root}: reading updater.json for the due-time gate threw", t)
+            logger.safeLog(LogLevel.WARN, "$root: reading updater.json for the due-time gate threw", t)
             null
         }
 

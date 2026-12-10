@@ -124,7 +124,11 @@ internal class CrlSetSync(
      * code is a feed failure that advances nothing. Every throwable is caught: `STORE_FAILED` in a store access, else
      * `INTERNAL_ERROR`.
      */
-    fun syncOnce(nowMillis: Long): SyncRun = Attempt(nowMillis).run()
+    fun syncOnce(nowMillis: Long): SyncRun =
+        Attempt(nowMillis).run().also {
+            // A sync that wrote datasetLastSuccessAtMillis lets the due-time gate skip again (spec §5.1).
+            if (it.updater?.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
+        }
 
     /** Publishes [generation] as the `CRLSET` dataset's live generation, `generationEpoch++`. */
     private fun publish(generation: CrlSetGeneration): Long {

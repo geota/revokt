@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
@@ -31,6 +32,7 @@ import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
 import dev.revokt.WarningCode
+import dev.revokt.engine.crlset.CrlSetSync
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.RemoteSettingsClient
@@ -106,6 +108,7 @@ public class CrliteRuntime internal constructor(
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
     datasets: (RemoteSettingsClient, StorageBackend, SnapshotRef) -> List<DatasetSync> = { _, _, _ -> emptyList() },
+    crlSet: ((SnapshotRef, StorageBackend) -> CrlSetSync)? = null,
 ) {
     /**
      * Where the (policy, policyEpoch) pair is published (spec §4 `policy`, §5.1 flow step 2): by default the built
@@ -153,18 +156,30 @@ public class CrliteRuntime internal constructor(
     private val updater: RemoteSettingsSync? =
         RemoteSettingsSync.of(client, store, engine, snapshot, verifier, logger) { datasets(it, active, snapshot) }
 
-    /** The source's datasets other than `CRLITE` (spec §7.1), each pending until the start task's end too (§8). */
+    /** The opt-in Chrome CRLSet source (crlset.md), synced after Remote Settings in each sync step (B168). */
+    private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active)
+
+    /**
+     * The source's datasets other than `CRLITE` (spec §7.1), then `CRLSET` when the CRLSet source is configured, each
+     * pending until the start task's end too (§8).
+     */
     private val others: List<Dataset> =
-        updater?.others.orEmpty().also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
+        crlSetDatasets(
+            updater?.others.orEmpty(),
+            crlSetSync,
+        ).also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
 
     /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
-    private val gate = SyncGate(store, random, logger, updater?.otherSyncs.orEmpty())
+    private val gate = SyncGate(store, random, logger, updater?.otherSyncs.orEmpty(), crlSetSync)
 
     /** The fetching source's id, for its entry in `updater.json`. */
     private val sourceId: String? = client?.source?.sourceId
 
-    /** Whether a fetching source is configured, so the loader schedules a [sync] after the start task (#147). */
-    public val polls: Boolean get() = updater != null
+    /**
+     * Whether a fetching source is configured (Remote Settings or the CRLSet), so the loader schedules a [sync] after
+     * the start task (#147).
+     */
+    public val polls: Boolean get() = updater != null || crlSetSync != null
 
     /** The verifier's startup probe (spec §3 "Verifier contract"), read once, here, for the walk and the S diagnostics. */
     private val probe: Set<String> = verifier.unsupportedOids().toSet()
@@ -443,6 +458,8 @@ public class CrliteRuntime internal constructor(
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
         fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(updater?.recover(nowMillis) ?: 0) }
+        // The CRLSet's own pointer (crlset.md); one that does not run here stays unresolved for its first sync.
+        fatal = fatal ?: guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
         reportNoData()
         // The install's publish (spec §4 `state`), before the first sync's fetches.
         val publishFatal = guarded("the start task's publish threw", afterStoreStep)
@@ -534,7 +551,7 @@ public class CrliteRuntime internal constructor(
      * swallows what it rethrows, so the log line is its only trace). Throws [IllegalStateException] when nothing polls.
      */
     public fun sync(nowMillis: Long): Long {
-        checkNotNull(updater) { "no fetching source" }
+        check(polls) { "no fetching source" }
         val step = syncStep(nowMillis)
         step.fatal?.let { throw it }
         return checkNotNull(step.nextAtMillis)
@@ -558,9 +575,13 @@ public class CrliteRuntime internal constructor(
      * before the throw, else `FAILED` with `INTERNAL_ERROR` and the throwable as its cause. The result, and the
      * `updater.json` the sync wrote, are kept for [state].
      */
-    public fun syncStep(nowMillis: Long): SyncStep = runSyncStep(nowMillis).also { lastSync = it.result }
+    public fun syncStep(nowMillis: Long): SyncStep =
+        // The Remote Settings step or the seed re-check, then the CRLSet source's, merged in that order (B168).
+        withCrlSet(crlSetSync, updater != null || loader != null, { runSyncStep(nowMillis) }) {
+            crlSetStep(it, nowMillis, random, logger, counters)
+        }.also { lastSync = it.result }
 
-    /** [syncStep]'s body; [syncStep] keeps its result for `RevoktState.lastSync`. */
+    /** [syncStep]'s body without the CRLSet source; [syncStep] keeps its result for `RevoktState.lastSync`. */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
     private fun runSyncStep(nowMillis: Long): SyncStep {
         val sync =
@@ -647,15 +668,7 @@ public class CrliteRuntime internal constructor(
         failure: SyncFailure?,
         nowMillis: Long,
         cause: Throwable?,
-    ): SyncResult =
-        SyncResult
-            .Builder()
-            .outcome(outcome)
-            .atMillis(nowMillis)
-            .sourceId(sourceId)
-            .failure(failure)
-            .cause(cause)
-            .build()
+    ): SyncResult = stepResult(outcome, failure, nowMillis, cause, sourceId)
 
     /**
      * The start task's store step again (#147), for [sync] while [storeReadUnresolved]: no sync while it does not
@@ -674,7 +687,8 @@ public class CrliteRuntime internal constructor(
     /** What the start task's store step left ([recover]), for the syncs and the due-time gate that follow it. */
     private fun settle(recovery: Recovery) {
         storeReadUnresolved = recovery.unresolved
-        gate.servedNoLive = !recovery.servedLive
+        // With no CRLite store there is no CRLite step to keep the gate open for (a CRLSet-only configuration).
+        gate.servedNoLive = store != null && !recovery.servedLive
         if (!recovery.unresolved) unresolvedReReads = 0
     }
 
@@ -705,6 +719,7 @@ public class CrliteRuntime internal constructor(
         // The re-run is the start task's own, never start()'s synchronous seed.
         seededSynchronously = false
         updater?.resolved()
+        crlSetSync?.resolved()
         val reloaded = SnapshotRef(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch, others))
         var recovery: Recovery? = null
         // Only a fatal error escapes recover().
@@ -886,20 +901,7 @@ public class CrliteRuntime internal constructor(
      * installed", `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`, both in [record], which the sync wrote; null when
      * it wrote none, which is no attempt): published again with the gate open and `generationEpoch++`.
      */
-    private fun openGate(record: UpdaterRecord?) {
-        val attempt = record?.datasetLastAttemptAtMillis ?: return
-        val current = snapshot.snapshot
-        val live = current.datasets[Dataset.CRLITE] ?: return
-        if (live.generationId == null || !live.fromSeed || live.staleGateOpen) return
-        if (attempt < (record.seedInstalledAtMillis ?: Long.MIN_VALUE)) return
-        snapshot.publish(
-            GenerationSnapshot(
-                current.generationEpoch + 1,
-                current.datasets + (Dataset.CRLITE to live.copy(staleGateOpen = true)),
-                current.coverageEndMillis,
-            ),
-        )
-    }
+    private fun openGate(record: UpdaterRecord?) = snapshot.openSeedGate(record)
 
     /**
      * What the loader does with a seed load's end: the warning for a load that did not install. Returns whether the
@@ -1152,7 +1154,7 @@ public class CrliteRuntime internal constructor(
          * The runtime of a `Revokt` whose store is [storage]: the seed pins and collection from [remoteSettings], else
          * `MozillaRemoteSettings.DEFAULT`'s. When [remoteSettings] serves CRLite and a channel is set, its client fetches
          * through [http] on [ioDispatcher] under the four caps (spec §4 `limits { }`), and the schedule draws its jitter
-         * from [random] (#147).
+         * from [random] (#147). A [crlSet] source syncs after it, or alone, under [FetchCaps.maxCrxBytes] (crlset.md).
          */
         @Suppress("LongParameterList") // One per configuration value the data side reads.
         public fun of(
@@ -1168,6 +1170,7 @@ public class CrliteRuntime internal constructor(
             ioDispatcher: CoroutineDispatcher,
             caps: FetchCaps,
             random: Random,
+            crlSet: ChromeCrlSet? = null,
         ): CrliteRuntime {
             val source = remoteSettings ?: MozillaRemoteSettings.DEFAULT
             val fetching = remoteSettings?.collection(Dataset.CRLITE) != null
@@ -1196,22 +1199,30 @@ public class CrliteRuntime internal constructor(
                 logger = logger,
                 client = client,
                 random = random,
+                crlSet = crlSet?.let { crlSetSyncOf(it, http, ioDispatcher, caps, verifier, logger) },
             )
         }
     }
 
-    /** The four caps a fetching source fetches under (spec §4 `limits { }`), each at least its `RevoktLimits` constant. */
+    /**
+     * The caps a fetching source fetches under (spec §4 `limits { }`), each at least its `RevoktLimits` constant;
+     * [maxCrxBytes] is the CRLSet source's (crlset.md).
+     */
     @RevoktInternalApi
     public class FetchCaps(
         public val maxFilterBytes: Long,
         public val maxJsonBytes: Long,
         public val maxX5uBytes: Long,
         public val maxChangesetRecords: Int,
+        public val maxCrxBytes: Long = RevoktLimits.MAX_CRX_BYTES,
     )
 }
 
 /** The log line of a throw from the start task's step for the source's other datasets. */
 private const val OTHERS_THREW = "the start task's other datasets threw"
+
+/** The log line of a throw from the start task's step for the CRLSet source. */
+private const val CRLSET_THREW = "the start task's CRLSet step threw"
 
 /**
  * The storage a runtime's layout runs on (spec §3): [target], the configured one until `openStore()` replaces it with
