@@ -18,6 +18,7 @@ import dev.revokt.engine.seed.parse.TestZip
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.verify.crx.TestCrx
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -40,8 +41,15 @@ class CrlSetSyncTest {
         answer: (String) -> FetchResponse,
     ): Pair<CrlSetClient, ScriptedFetcher> {
         val fetcher = ScriptedFetcher { answer(it.url) }
-        return CrlSetClient(source, fetcher, Dispatchers.Default) to fetcher
+        return crlSetClient(source, fetcher) to fetcher
     }
+
+    private fun crlSetClient(
+        source: ChromeCrlSet,
+        fetcher: ScriptedFetcher,
+        maxCrxBytes: Long = RevoktLimits.MAX_CRX_BYTES,
+        io: CoroutineDispatcher = Dispatchers.Default,
+    ): CrlSetClient = CrlSetClient(source, fetcher, io, maxCrxBytes)
 
     private fun redirect(vararg locations: String): FetchResponse =
         response(302, ByteArray(0), *locations.map { "Location" to it }.toTypedArray())
@@ -49,9 +57,9 @@ class CrlSetSyncTest {
     @Test
     fun `the update check names the component, the live version and the cohort`() {
         val id = "id%3Dhfnkpimlhhgieaddgfemjhofmfblmnib"
-        val full = CrlSetClient(ChromeCrlSet.FULL, ScriptedFetcher { error("unused") }, Dispatchers.Default)
+        val full = crlSetClient(ChromeCrlSet.FULL, ScriptedFetcher { error("unused") })
         val low =
-            CrlSetClient(ChromeCrlSet.ANDROID_LOW_MEMORY, ScriptedFetcher { error("unused") }, Dispatchers.Default)
+            crlSetClient(ChromeCrlSet.ANDROID_LOW_MEMORY, ScriptedFetcher { error("unused") })
         assertEquals("$base$id%26v%3D10968%26uc%26acceptformat%3Dcrx3&tag=force_full", full.updateCheckUrl("10968"))
         assertEquals("$base$id%26v%3D%26uc%26acceptformat%3Dcrx3&tag=force_full", full.updateCheckUrl(null))
         assertEquals("$base$id%26v%3D1.0.0.7%26uc%26acceptformat%3Dcrx3", low.updateCheckUrl("1.0.0.7"))
@@ -170,13 +178,7 @@ class CrlSetSyncTest {
         val over = ByteArray((RevoktLimits.MAX_CRX_BYTES + 1).toInt())
         client { response(200, over) }.first.fetchCrx(crx).assertFailed(SyncFailure.CRX_FETCH, "cap")
         // A raised cap takes the larger body.
-        val raised =
-            CrlSetClient(
-                ChromeCrlSet.FULL,
-                ScriptedFetcher { response(200, over) },
-                Dispatchers.Default,
-                over.size.toLong(),
-            )
+        val raised = crlSetClient(ChromeCrlSet.FULL, ScriptedFetcher { response(200, over) }, over.size.toLong())
         assertEquals(over.size, raised.fetchCrx(crx).assertOk().size)
     }
 

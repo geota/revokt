@@ -18,6 +18,7 @@ import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.SyncRun
 import dev.revokt.engine.verify.crx.TestCrx
 import dev.revokt.verify.JcaSignatureVerifier
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -30,6 +31,7 @@ internal class CrlSetFixture(
     cohort: ChromeCrlSet = ChromeCrlSet.FULL,
     val snapshot: SnapshotRef =
         SnapshotRef(emptySnapshot(crlite = false, pending = false, epoch = 0, listOf(Dataset.CRLSET))),
+    io: CoroutineDispatcher = Dispatchers.Default,
 ) {
     val source: ChromeCrlSet =
         cohort
@@ -66,7 +68,7 @@ internal class CrlSetFixture(
     private val logger = RevoktLogger { _, message, _ -> logged += message }
 
     val store = CrlSetStore(storage, source, JcaSignatureVerifier(), CrxArchive.MAX_CRX_BYTES)
-    val sync = CrlSetSync(CrlSetClient(source, fetcher, Dispatchers.Default), store, snapshot, logger)
+    val sync = CrlSetSync(CrlSetClient(source, fetcher, io), store, snapshot, logger)
 
     fun sync(now: Long = NOW): SyncRun = sync.syncOnce(now)
 
