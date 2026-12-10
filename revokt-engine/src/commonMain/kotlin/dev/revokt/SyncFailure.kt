@@ -92,4 +92,22 @@ public enum class SyncFailure(
      * and the live generation stays.
      */
     SEED_UNREADABLE(SyncOutcome.FAILED),
+
+    /**
+     * The CRLSet update check (crlset.md): its fetch failed, it answered a status other than `204` or `302`, a `302`'s
+     * `Location` is missing, doubled or breaks the URL rules, or a `204` answered a check that named no live version.
+     */
+    UPDATE_CHECK(SyncOutcome.FAILED),
+
+    /**
+     * The CRLSet CRX fetch: the fetcher threw or returned null, a timeout, a status other than 200, or a body over
+     * `MAX_CRX_BYTES`.
+     */
+    CRX_FETCH(SyncOutcome.FAILED),
+
+    /** The CRX fails a clause of crlset.md's "CRX3 verification". */
+    CRX_INVALID(SyncOutcome.FAILED),
+
+    /** The verified CRX's archive, its `manifest.json` or its `crl-set` file breaks a clause of crlset.md. */
+    CRLSET_MALFORMED(SyncOutcome.FAILED),
 }
