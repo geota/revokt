@@ -68,8 +68,12 @@ class FilterAllocationTest {
     @Test
     fun `every committed decoder fuzz input stays within len + 1 MiB + entries × 128 B`() {
         AllocationBudget.assumeSupported()
-        val root = ClubcardCorpus.dir.parentFile.parentFile
-        val dir = File(root, FUZZ_INPUTS).also { check(it.isDirectory) { "missing $it" } }
+        val dir =
+            File(
+                checkNotNull(System.getProperty("revokt.clubcardDecoderFuzzInputs")) {
+                    "revokt.clubcardDecoderFuzzInputs not set"
+                },
+            ).also { check(it.isDirectory) { "missing $it" } }
         val inputs = checkNotNull(dir.listFiles()).sortedBy { it.name }.map { "fuzz/${it.name}" to it.readBytes() }
         check("ClubcardDecoderFuzzTestInputs", inputs)
     }
@@ -90,7 +94,5 @@ class FilterAllocationTest {
     private companion object {
         const val MIB = 1L shl 20
         const val ENTRY = 128L
-        const val FUZZ_INPUTS =
-            "revokt-clubcard/src/jvmTest/resources/dev/revokt/clubcard/api/ClubcardDecoderFuzzTestInputs"
     }
 }
