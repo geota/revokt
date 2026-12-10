@@ -33,6 +33,7 @@ import java.io.File
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -404,6 +405,15 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         val at = copy.size - 1 - seed % minOf(copy.size, 8)
         copy[at] = (copy[at].toInt() xor 0x01).toByte()
         return copy
+    }
+
+    @Test
+    fun `the OneCRL handler syncs ONECRL only`() {
+        val crlite = client(Server().fetcher, sources)
+        assertFailsWith<IllegalArgumentException> {
+            OneCrlDatasetSync(crlite.forDataset(Dataset.INTERMEDIATES), preloadStore, snapshot, logger)
+        }
+        assertEquals("onecrl/all", OneCrlDatasetSync.of(crlite, storage, snapshot, logger).store.root)
     }
 
     private fun ByteArray.sha(): ByteArray =

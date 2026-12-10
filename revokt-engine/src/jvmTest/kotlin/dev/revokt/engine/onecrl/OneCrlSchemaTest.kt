@@ -91,6 +91,9 @@ class OneCrlSchemaTest {
             val read = OneCrlRecords.read(records(issuerSerial("valid"), bad))
             assertIs<OneCrlRecords.Read.Rejected>(read, bad)
         }
+        // The detail names the record, by its index.
+        val second = assertIs<OneCrlRecords.Read.Rejected>(OneCrlRecords.read(records(issuerSerial("a"), "1")))
+        assertEquals("record 1 is not an object", second.detail)
         // An empty id is a string id.
         assertEquals(1, read(issuerSerial("")).set.size)
     }
@@ -123,6 +126,8 @@ class OneCrlSchemaTest {
             }
         }
         assertEquals(byteArrayOf(-5, -1).toByteString(), OneCrlRecords.decode("+/8="))
+        // Each end of each range of the alphabet.
+        assertEquals(Base64.getDecoder().decode("AZaz09+/").toByteString(), OneCrlRecords.decode("AZaz09+/"))
         for (bad in listOf(
             "QQ", // unpadded
             "QQ=", // short padding
@@ -133,6 +138,9 @@ class OneCrlSchemaTest {
             "QU=I", // padding inside
             "=QQ=",
             "-_8=", // the URL-safe alphabet
+            "[[[[", // the character after each range of the alphabet
+            "{{{{",
+            "::::",
             "QQ==\n",
             " QQ==",
             "QQ==QQ==", // padding before the end
