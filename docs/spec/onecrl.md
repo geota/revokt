@@ -137,8 +137,9 @@ null; it is never stored and never synced.
 **Where it runs.** L1 and L2 run at decision step 8 over every path found for the chain: the first walk's, a `PLATFORM`
 chain, step 2's anchor leaf, a fallback path, and every path the re-walk completes (`PathLayerTest`). On each path every
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
-holds (presented, the anchor snapshot's, or the platform chain's). Each L1 and L2 dataset with a generation is tested;
-a dataset with none tests nothing, and a hit needs no other dataset.
+holds: presented, the anchor snapshot's or the preload's, and on a `PLATFORM` or fallback path the platform's or the
+fallback's own certificates, which may be neither presented nor anchors. Each L1 and L2 dataset with a generation is
+tested; a dataset with none tests nothing, and a hit needs no other dataset.
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or
@@ -182,9 +183,9 @@ their certificates' DER leaf to terminal, so the first walk's path, which the re
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.
 
-**Exemptions.** `ONECRL` is exemptable through `anchorIn` on `Verdict.path`'s anchor, the enterprise-CA case, by an
-explicit `exempt()` only (`exemptAnchors` skips evidence rules, §4; `RevoktPolicyTest`); `DENYLIST` and `CRLSET` are not
-exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+**Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
+`Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
+evidence rules (§4; `RevoktPolicyTest`). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 
