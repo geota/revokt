@@ -1,0 +1,312 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(dev.revokt.RevoktInternalApi::class)
+
+package dev.revokt.engine.update
+
+import dev.revokt.Dataset
+import dev.revokt.Freshness
+import dev.revokt.LogLevel
+import dev.revokt.RevoktLimits
+import dev.revokt.SyncFailure
+import dev.revokt.SyncOutcome
+import dev.revokt.engine.fetch.client
+import dev.revokt.engine.fetch.ok
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.onecrl.OneCrlSet
+import dev.revokt.engine.parse.TestCert
+import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.WalkerCerts
+import java.util.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * onecrl.md §2, the OneCRL dataset of a Remote Settings source (`OneCrlSyncTest`; fixtures (oc1) to (oc4)): the
+ * `onecrl` collection synced after `CRLITE` in every sync by [OneCrlDatasetSync], verified as §7.1 verifies any
+ * collection, read as Firefox reads it, stored under `onecrl/all/` as the generation file alone, and published with its
+ * [OneCrlSet] as the `ONECRL` path evidence.
+ */
+internal class OneCrlSyncTest : MultiDatasetFixture() {
+    private val oneCrlLayout =
+        OneCrlDatasetSync.layout(storage, RevoktLimits.MAX_JSON_BYTES, RevoktLimits.MAX_CHANGESET_RECORDS)
+
+    private val issuer = TestCert.name("Placeholder Issuing CA")
+    private val key = WalkerCerts.rsaKey()
+
+    /** A certificate under [issuer] with [serial], its subject [subject]. */
+    private fun cert(
+        serial: ByteArray,
+        subject: ByteArray = TestCert.name("leaf.example"),
+    ): Cert =
+        WalkerCerts.cert(
+            TestCert(serial = TestDer.tlv(0x02, serial), issuer = issuer, subject = subject, spki = key.spki).der,
+        )
+
+    private fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    /** A record listing [issuer] and [serial], modified at [at], with [extra] members. */
+    private fun listed(
+        id: String,
+        serial: ByteArray,
+        at: Long = ts,
+        extra: String = "",
+    ): String =
+        """{"id":"$id","issuerName":"${b64(issuer)}","last_modified":$at,"serialNumber":"${b64(serial)}"$extra}"""
+
+    init {
+        snapshot.publish(
+            GenerationSnapshot(
+                0,
+                mapOf(
+                    Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false),
+                    Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, false, false),
+                ),
+                null,
+            ),
+        )
+        oneCrl.records = listOf(listed("o1", byteArrayOf(0x01)))
+    }
+
+    private fun syncBoth(
+        server: Server,
+        now: Long = server.ts + hour,
+    ): SyncRun {
+        oneCrl.serve(server)
+        val crlite = client(server.fetcher, sources)
+        return RemoteSettingsSync(
+            listOf(
+                CrliteDatasetSync(crlite, store, UpdateFixtures.TestEngine(), snapshot, logger),
+                OneCrlDatasetSync(crlite.forDataset(Dataset.ONECRL), oneCrlLayout, snapshot, logger),
+            ),
+            verifier,
+            logger,
+        ).syncOnce(now)
+    }
+
+    private fun evidence(): OneCrlSet = assertIs<OneCrlSet>(generation(Dataset.ONECRL).pathEvidence)
+
+    private fun warnings(): List<String> =
+        recording.messages.filter { it.first == LogLevel.WARN && "give no entry" in it.second }.map { it.second }
+
+    @Test
+    fun `fixture (oc1) both collections changed, both installed and the OneCRL generation the file alone under all`() {
+        val now = ts + hour
+        val run = syncBoth(server(), now)
+        assertEquals(
+            listOf(SyncOutcome.INSTALLED, null, null, setOf(Dataset.CRLITE, Dataset.ONECRL)),
+            run.result.summary(),
+        )
+        assertEquals("$ts", run.result.installed[Dataset.ONECRL])
+        // onecrl/all/ holds generation files, current and updater.json only: no blobs, no index.bin.
+        val keys = storage.names().filter { it.startsWith("onecrl/") }
+        assertEquals(
+            setOf("onecrl/all/current", "onecrl/all/updater.json"),
+            keys.filterNot { it.startsWith("onecrl/all/generations/") }.toSet(),
+            "$keys",
+        )
+        assertEquals(1, keys.count { it.startsWith("onecrl/all/generations/") })
+        val live = generation(Dataset.ONECRL)
+        assertEquals("$ts", live.generationId)
+        assertEquals(Freshness.LAST_VERIFIED_POLL, live.freshness)
+        assertEquals(now, live.sourceTimestampMillis, "a LAST_VERIFIED_POLL generation ages from its verified poll")
+        assertEquals(ts, live.signedTimestampMillis)
+        assertEquals(false to null, live.fromSeed to live.seedFormat)
+        // Published with the evidence its records give.
+        assertEquals(listOf<String?>("o1"), evidence().hits(listOf(cert(byteArrayOf(0x01))), 0))
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x02))), 0))
+        assertEquals(ts, record(oneCrlLayout).watermarkMillis)
+        assertEquals(now, record(oneCrlLayout).datasetVerifiedPollAtMillis)
+    }
+
+    @Test
+    fun `fixture (oc1) only onecrl changed, ONECRL installed and CRLite UNCHANGED from its 304 with no body fetched`() {
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        oneCrl.ts = ts + hour
+        oneCrl.records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
+        val server = server()
+        val run = syncBoth(server, now = ts + 2 * hour)
+        assertEquals(listOf(SyncOutcome.INSTALLED, null, null, setOf(Dataset.ONECRL)), run.result.summary())
+        val requests = server.fetcher.requests
+        val crlite = requests.single { it.url.startsWith(server.changesetUrl) }
+        assertEquals("\"$ts\"", crlite.headers["If-None-Match"], "CRLite's conditional changeset request")
+        assertTrue(server.attachmentRequests().isEmpty())
+        assertTrue(requests.none { it.url == "$base/" }, "no server-root request")
+        // OneCRL is LAST_VERIFIED_POLL: its _since request carries no If-None-Match.
+        val oneCrlRequest = requests.single { it.url.startsWith(oneCrl.url) }
+        assertEquals("${oneCrl.url}&_since=$ts", oneCrlRequest.url)
+        assertNull(oneCrlRequest.headers["If-None-Match"])
+        assertEquals("${ts + hour}", generation(Dataset.ONECRL).generationId)
+        assertEquals(listOf<String?>("o2"), evidence().hits(listOf(cert(byteArrayOf(0x02))), 0))
+        assertEquals(listOf<String?>("o1"), evidence().hits(listOf(cert(byteArrayOf(0x01))), 0))
+    }
+
+    @Test
+    fun `fixture (oc2) one valid record beside records that give no entry installs with it, the count logged once`() {
+        oneCrl.records =
+            listOf(
+                listed("valid", byteArrayOf(0x01)),
+                """{"id":"neither","last_modified":$ts}""",
+                """{"id":"one-member","issuerName":"${b64(issuer)}","last_modified":$ts}""",
+                """{"id":"unpadded","issuerName":"${b64(issuer)}","last_modified":$ts,"serialNumber":"AQ"}""",
+                """{"id":"short-hash","last_modified":$ts,"pubKeyHash":"${b64(
+                    ByteArray(31),
+                )}","subject":"${b64(issuer)}"}""",
+                // The issuer-and-serial form does not decode: no fall back to its valid subject and key.
+                """{"id":"no-fallback","issuerName":"%%%%","last_modified":$ts,"pubKeyHash":"${b64(
+                    key.spki.sha(),
+                )}",""" +
+                    """"serialNumber":"AQ==","subject":"${b64(TestCert.name("leaf.example"))}"}""",
+            )
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        assertEquals(1, evidence().size)
+        assertEquals(listOf<String?>("valid"), evidence().hits(listOf(cert(byteArrayOf(0x01))), 0))
+        // The no-fallback record's subject and key match this certificate: not hit.
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x09))), 0))
+        assertEquals(1, warnings().size, "${recording.messages}")
+        assertTrue("5 of 6 records" in warnings().single(), warnings().single())
+    }
+
+    @Test
+    fun `fixture (oc2) a cert-revocations changeset served for onecrl installs with no entries`() {
+        oneCrl.records = listOf(full.json(), delta.json())
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        assertEquals(0, evidence().size)
+        assertTrue("2 of 2 records" in warnings().single(), warnings().single())
+    }
+
+    /**
+     * The schema's own arm (`SCHEMA_REJECTED`, `OneCrlSchemaTest`) sits behind §7.1's earlier steps on the wire: a change
+     * that is not an object is not the changeset envelope (`CHANGESET_MALFORMED`), and a record with no string id has no
+     * canonical payload (`SIGNATURE_INVALID`). Either fails ONECRL alone, the CRLite install of the same sync kept.
+     */
+    private fun failsAlone(
+        failure: SyncFailure,
+        body: String,
+    ) {
+        oneCrl.answer = { ok(body) }
+        val run = syncBoth(server())
+        assertEquals(listOf(SyncOutcome.FAILED, failure, Dataset.ONECRL, setOf(Dataset.CRLITE)), run.result.summary())
+        assertNull(generation(Dataset.ONECRL).generationId)
+        assertEquals(ts, record(store).watermarkMillis, "the CRLite install stands")
+        for (s in listOf(store, oneCrlLayout)) assertEquals(1, entry(s).consecutiveFailures, s.root)
+        assertNull(record(oneCrlLayout).watermarkMillis)
+        assertTrue(oneCrlLayout.generationNames().isEmpty())
+    }
+
+    @Test
+    fun `fixture (oc2) a change that is not an object fails ONECRL alone, the CRLite install kept`() {
+        failsAlone(SyncFailure.CHANGESET_MALFORMED, """{"changes":[1],"timestamp":$ts,"metadata":{"signatures":[]}}""")
+    }
+
+    @Test
+    fun `fixture (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
+        failsAlone(
+            SyncFailure.SIGNATURE_INVALID,
+            """{"changes":[{"id":1,"last_modified":$ts}],"timestamp":$ts,"metadata":{"signatures":""" +
+                """[{"x5u":"$x5u","signature":"${"A".repeat(128)}","mode":"p384ecdsa"}]}}""",
+        )
+    }
+
+    @Test
+    fun `fixture (oc3) 2,000 records install, enabled false is enforced and both forms give issuer and serial only`() {
+        val leaf = TestCert.name("leaf.example")
+        val both =
+            """{"id":"zz-both","issuerName":"${b64(issuer)}","last_modified":$ts,""" +
+                """"pubKeyHash":"${b64(key.spki.sha())}","serialNumber":"${b64(byteArrayOf(0x7e))}",""" +
+                """"subject":"${b64(leaf)}"}"""
+        val disabled =
+            (0 until 2_000).map { i ->
+                listed(
+                    "r%04d".format(i),
+                    byteArrayOf(0x10, (i shr 8).toByte(), i.toByte()),
+                    extra = ""","enabled":false""",
+                )
+            }
+        oneCrl.records = disabled + both
+        assertTrue(oneCrl.records.size > RevoktLimits.MAX_CHANGESET_RECORDS)
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        assertEquals(2_001, evidence().size)
+        assertEquals(listOf<String?>("r1999"), evidence().hits(listOf(cert(byteArrayOf(0x10, 0x07, 0xcf.toByte()))), 0))
+        // Matching only its subject and key, the leaf is not hit by the record with both forms; its serial is.
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x09), leaf)), 0))
+        assertEquals(listOf<String?>("zz-both"), evidence().hits(listOf(cert(byteArrayOf(0x7e), leaf)), 0))
+        assertTrue(warnings().isEmpty())
+    }
+
+    @Test
+    fun `fixture (oc4) a OneCRL changeset older than its watermark is ROLLBACK_REFUSED for ONECRL alone`() {
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        oneCrl.ts = ts - hour
+        oneCrl.records = listOf(listed("o0", byteArrayOf(0x05), at = ts - hour))
+        // A newer CRLite changeset beside it: the CRLite part installs.
+        val server = Server(ts = ts + hour)
+        server.overrides[monitor] = { ok(listed("cert-revocations" to ts + hour, "onecrl" to oneCrl.ts)) }
+        val run = syncBoth(server, now = ts + 2 * hour)
+        assertEquals(
+            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+            run.result.summary(),
+        )
+        assertEquals("$ts", generation(Dataset.ONECRL).generationId)
+        assertEquals(ts, record(oneCrlLayout).watermarkMillis)
+        assertEquals(ts + hour, record(store).watermarkMillis)
+    }
+
+    @Test
+    fun `a verified UNCHANGED restarts the OneCRL age, and the next install prunes past previous`() {
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        syncBoth(server(), now = ts + 3 * hour).assert(SyncOutcome.UNCHANGED)
+        assertEquals(ts + 3 * hour, generation(Dataset.ONECRL).sourceTimestampMillis)
+        assertEquals(ts + 3 * hour, record(oneCrlLayout).datasetVerifiedPollAtMillis)
+        for (step in 1..2) {
+            oneCrl.ts = ts + step * hour
+            oneCrl.records = oneCrl.records + listed("n$step", byteArrayOf(step.toByte()), at = oneCrl.ts)
+            syncBoth(server(), now = ts + (3 + step) * hour).assert(SyncOutcome.INSTALLED)
+        }
+        val pointer = assertIs<StoreRead.Found<dev.revokt.engine.store.Pointer>>(oneCrlLayout.pointer()).value
+        assertEquals(setOfNotNull(pointer.live, pointer.previous), oneCrlLayout.generationNames())
+        assertEquals(2, oneCrlLayout.generationNames().size)
+    }
+
+    @Test
+    fun `a restart serves the stored OneCRL generation with its evidence, its skipped count logged again`() {
+        oneCrl.records = listOf(listed("o1", byteArrayOf(0x01)), """{"id":"neither","last_modified":$ts}""")
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        val restarted =
+            SnapshotRef(
+                GenerationSnapshot(
+                    0,
+                    mapOf(Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, true, false)),
+                    null,
+                ),
+            )
+        val sync =
+            OneCrlDatasetSync(
+                client(Server().fetcher, sources).forDataset(Dataset.ONECRL),
+                oneCrlLayout,
+                restarted,
+                logger,
+            )
+        assertEquals(0, sync.recover(ts + 2 * hour))
+        val served = restarted.snapshot.datasets.getValue(Dataset.ONECRL)
+        assertEquals("$ts", served.generationId)
+        assertEquals(ts + hour, served.sourceTimestampMillis, "the live generation ages from its last verified poll")
+        val set = assertIs<OneCrlSet>(served.pathEvidence)
+        assertEquals(listOf<String?>("o1"), set.hits(listOf(cert(byteArrayOf(0x01))), 0))
+        assertEquals(2, warnings().size)
+    }
+
+    private fun ByteArray.sha(): ByteArray =
+        okio.ByteString
+            .of(*this)
+            .sha256()
+            .toByteArray()
+}
