@@ -2246,3 +2246,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
   restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
   denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.
+- 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
+  `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
+  source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its
+  signed `<ts>`, the existing conservative fallback. An `UNCHANGED` writes the poll time only when the served generation
+  is the one `current` names as `live`; one served in its place restarts its age in memory only. This fixes two cases
+  from the PR #553 review: an install whose flip landed and whose `updater.json` write did not, which read the previous
+  generation's poll time, and an `UNCHANGED` of a fallback beside a newer `live`, whose poll time was later read for
+  the newer generation. The rule is in the shared dataset sync, so it covers `ONECRL` too. Firefox stores a collection's
+  last-check time in its local database in the same transaction as the records, so the association is implicit there;
+  upki has no poll-time freshness. Declined: a new advisory member holding the polled `<ts>` (option A), a persisted
+  format change for the same effect.
+

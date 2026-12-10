@@ -70,8 +70,8 @@ own, and a failure of either part is `SEED_UNREADABLE` for that part's dataset a
 part loading (`OneCrlSeedTest` "a OneCRL signature failure leaves the CRLite seed"; fixture (oc5)). The seed-load rule, the adopt scan
 and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). A seed's `ONECRL` generation keeps `freshness`
 `LAST_VERIFIED_POLL`, with `fromSeed` true and `seedFormat` 2: a seed load is no poll, so the seed's install writes
-`datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries, and `ageMillis` runs from
-it until a sync verifies the `onecrl` changeset, an `UNCHANGED` at the seed's `<ts>` included, which writes the local
+`datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries (a load that does not
+read it under store.md's rule ages the generation from that same `<ts>`, B169), and `ageMillis` runs from it until a sync verifies the `onecrl` changeset, an `UNCHANGED` at the seed's `<ts>` included, which writes the local
 time as for any generation ([intermediates.md](intermediates.md) "Freshness"; `OneCrlSeedTest`; fixture (oc5); B151).
 When the job writes `seedFormat` 2 ([seed-archive.md](seed-archive.md) "The published format", B146), it writes the
 OneCRL part from the `onecrl` changeset it fetched in the same run, refuses a OneCRL `<ts>` older than the previous

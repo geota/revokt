@@ -19,6 +19,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
@@ -229,8 +230,18 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         val name = assertNotNull((layout.pointer() as StoreRead.Found).value.live)
         val stored = (layout.stored(name) as StoreRead.Found).value
         val preloaded = bare(Dataset.INTERMEDIATES, layout)
-        val polled = assertNotNull(preloaded.serve(stored, UpdaterRecord(datasetVerifiedPollAtMillis = ts + 9)))
+
+        // The poll time is this generation's only while the source's cursor is its signed <ts> (B169).
+        fun at(cursor: Long?) =
+            UpdaterRecord(
+                datasetVerifiedPollAtMillis = ts + 9,
+                sources = mapOf(sources.sourceId to SourceRecord(lastVerifiedLastModified = cursor)),
+            )
+        val polled = assertNotNull(preloaded.serve(stored, at(ts)))
         assertEquals(ts + 9 to ts, polled.sourceTimestampMillis to polled.signedTimestamp)
+        for (other in listOf(null, ts - 1, ts + 1)) {
+            assertEquals(ts, assertNotNull(preloaded.serve(stored, at(other))).sourceTimestampMillis, "cursor $other")
+        }
         val lost = assertNotNull(preloaded.serve(stored, null))
         assertEquals(ts, lost.sourceTimestampMillis, "no poll time: the signed <ts>, never fresher")
         assertTrue(lost.staleGateOpen)

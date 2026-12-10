@@ -9,8 +9,12 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.verify.X5uChainFixture.Companion.millis
+import okio.ByteString.Companion.decodeHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -96,5 +100,72 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         run.assert(SyncFailure.CLOCK_SKEW)
         assertEquals(ts + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
         assertNull(preloadUpdater(late).datasetVerifiedPollAtMillis?.takeIf { it == late })
+    }
+
+    /** A fresh start's store step over the stored state at [now]: the snapshot emptied, then the recovery chain. */
+    private fun restart(now: Long) {
+        snapshot.publish(
+            GenerationSnapshot(
+                snapshot.snapshot.generationEpoch + 1,
+                mapOf(Dataset.INTERMEDIATES to DatasetGeneration(null, null, false, null, null, false, false)),
+                null,
+            ),
+        )
+        IntermediatesDatasetSync(
+            client(preloadServer().fetcher, sources).forDataset(Dataset.INTERMEDIATES),
+            intermediates,
+            snapshot,
+            logger,
+        ).recover(now)
+    }
+
+    private fun next(at: Long) {
+        preload.ts = at
+        pres = pres + pre(pres.size + 1, at)
+        bundle = bundleOf()
+    }
+
+    @Test
+    fun `B169 an install whose updater json write was lost ages from its own signed ts at the next start`() {
+        installed(ts + hour)
+        val b = ts + day
+        next(b)
+        storage.failWrite =
+            { if (it.endsWith("intermediates/all/updater.json")) IllegalStateException("write") else null }
+        preloadSync(preloadServer(), now = b + hour).assert(SyncFailure.STORE_FAILED)
+        storage.failWrite = { null }
+        // The pointer names B; updater.json is still A's, its poll time and cursor A's.
+        assertEquals(ts + hour, preloadUpdater(b + hour).datasetVerifiedPollAtMillis)
+        restart(b + 2 * hour)
+        val served = generation(Dataset.INTERMEDIATES)
+        assertEquals("$b", served.generationId)
+        assertEquals(b, served.sourceTimestampMillis)
+    }
+
+    @Test
+    fun `B169 an UNCHANGED of a fallback persists no poll time, so the newer live keeps its own at the next start`() {
+        installed(ts + hour)
+        val b = ts + day
+        next(b)
+        preloadSync(preloadServer(), now = b + hour).assert(SyncOutcome.INSTALLED)
+        val newer = checkNotNull(preloadLive())
+        // A start that served A: B's own blob was unreadable then.
+        val key = intermediates.blobKey(pres.last().hash.decodeHex())
+        val saved = checkNotNull(storage.inner.read(key))
+        storage.inner.delete(key)
+        restart(b + 2 * hour)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        // The server serves A's <ts>: UNCHANGED, A's age in memory restarts, and nothing reaches updater.json.
+        preload.ts = ts
+        pres = pres.filter { it.lastModified == ts }
+        val t2 = b + 3 * hour
+        preloadSync(preloadServer(), now = t2).assert(SyncOutcome.UNCHANGED)
+        assertEquals(t2, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
+        assertEquals(b + hour, preloadUpdater(t2).datasetVerifiedPollAtMillis)
+        assertEquals(newer, preloadLive())
+        storage.inner.write(key, saved)
+        restart(t2 + hour)
+        assertEquals("$b", generation(Dataset.INTERMEDIATES).generationId)
+        assertEquals(b + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
     }
 }

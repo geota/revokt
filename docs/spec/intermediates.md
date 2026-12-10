@@ -63,7 +63,9 @@ generation whose preload set fails to build is a failed load (`PreloadStoreTest`
 **Freshness** (`LAST_VERIFIED_POLL`; `PreloadFreshnessTest`). `DataState.sourceTimestampMillis` is the local time at
 which a sync last verified the content signature over the served records, by an install or by an `UNCHANGED` whose
 changeset verified, kept as the dataset-level `datasetVerifiedPollAtMillis` in `updater.json` beside the watermark, and
-`ageMillis` is measured from it. A 304 verifies nothing, so this dataset never sends `If-None-Match`: every poll fetches
+`ageMillis` is measured from it. An `UNCHANGED` of a generation the pointer does not name as `live` (one served in its
+place) restarts its age in memory only; a load reads the stored time only for the pointer's `live` and only while the
+source's `lastVerifiedLastModified` is its signed `<ts>`, and otherwise ages it from that `<ts>` (store.md, B169). A 304 verifies nothing, so this dataset never sends `If-None-Match`: every poll fetches
 the changeset, with `_since` the served `<ts>` while a generation is served, and a `_since` changeset with no changes
 verifies over the stored records (§7.1 "Datasets in one sync"). The rollback floor, `UNCHANGED` and `_since` (§7.1, the store) read the generation's
 signed `<ts>`, never `sourceTimestampMillis`. `fromSeed` is always false.
