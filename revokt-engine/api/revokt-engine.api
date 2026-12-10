@@ -329,6 +329,7 @@ public final class dev/revokt/Finding$VerifierError : dev/revokt/Finding {
 
 public final class dev/revokt/Freshness : java/lang/Enum {
 	public static final field LAST_VERIFIED_POLL Ldev/revokt/Freshness;
+	public static final field NOT_AFTER Ldev/revokt/Freshness;
 	public static final field RECORD_LAST_MODIFIED Ldev/revokt/Freshness;
 	public static final field SEED_SIGNED_TIME Ldev/revokt/Freshness;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

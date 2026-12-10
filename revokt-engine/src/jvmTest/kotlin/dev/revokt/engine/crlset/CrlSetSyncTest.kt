@@ -4,14 +4,20 @@
 package dev.revokt.engine.crlset
 
 import dev.revokt.ChromeCrlSet
+import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktLimits
 import dev.revokt.SyncFailure
+import dev.revokt.SyncOutcome
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.ScriptedFetcher
 import dev.revokt.engine.fetch.assertFailed
 import dev.revokt.engine.fetch.assertOk
 import dev.revokt.engine.fetch.response
+import dev.revokt.engine.seed.parse.TestZip
+import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.verify.crx.TestCrx
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -22,7 +28,8 @@ import kotlin.test.assertTrue
 /**
  * crlset.md "The update check", the requests half of `CrlSetSyncTest` (test-plan "M2 CRLSet rows"): the check's URL per
  * cohort and live version, how its answer is read (a `204`, a `302`'s `Location`, anything else), the CRX fetch's cap
- * and statuses, and the server's wait. The install, rollback and failure-count rows join with the sync loop (#532 part 2).
+ * and statuses, and the server's wait; then the source's sync ([CrlSetSync]): the `Sequence` floor, `UNCHANGED`, the
+ * failure codes and `updater.json`.
  */
 class CrlSetSyncTest {
     private val crx = "https://dl.google.com/release2/chrome_component/abc/crl-set.crx3"
@@ -192,5 +199,142 @@ class CrlSetSyncTest {
         val crxWait = client { response(200, byteArrayOf(1), "Backoff" to "90") }.first.fetchCrx(crx)
         assertEquals(90_000L, crxWait.backoffMillis)
         assertTrue(RevoktLimits.MAX_BACKOFF >= 90_000L)
+    }
+
+    @Test
+    fun `sequence 100 live - 99 is ROLLBACK_REFUSED, 100 is UNCHANGED, 101 installs`() {
+        val f = CrlSetFixture()
+        f.serve(CrlSetFixture.crx(100))
+        val first = f.sync()
+        assertEquals(SyncOutcome.INSTALLED, first.result.outcome, "${first.result}")
+        assertEquals(mapOf(Dataset.CRLSET to "100"), first.result.installed)
+        assertEquals("chrome-crlset", first.result.sourceId)
+        assertEquals(100L, f.updater()?.watermarkMillis)
+        val stored = f.live()!!.name
+
+        f.serve(CrlSetFixture.crx(99))
+        val older = f.sync(CrlSetFixture.NOW + 1).result
+        assertEquals(SyncFailure.ROLLBACK_REFUSED, older.failure)
+        assertEquals(Dataset.CRLSET, older.dataset)
+        assertEquals("100", f.live()!!.generationId)
+
+        // 100 with other bytes: UNCHANGED, the stored file kept.
+        f.serve(CrlSetFixture.crx(100, notAfterSeconds = 1))
+        val same = f.sync(CrlSetFixture.NOW + 2).result
+        assertEquals(SyncOutcome.UNCHANGED, same.outcome, "$same")
+        assertEquals(stored, f.live()!!.name)
+        assertEquals(stored, (f.store.pointer() as StoreRead.Found).value.live)
+
+        f.serve(CrlSetFixture.crx(101))
+        val newer = f.sync(CrlSetFixture.NOW + 3)
+        assertEquals(SyncOutcome.INSTALLED, newer.result.outcome)
+        assertEquals("101", f.live()!!.generationId)
+        assertEquals(101L, f.updater()?.watermarkMillis)
+        assertEquals(
+            101L,
+            f
+                .updater()
+                ?.sources
+                ?.get("chrome-crlset")
+                ?.lastVerifiedLastModified,
+        )
+        assertEquals(newer.updater, f.updater())
+    }
+
+    @Test
+    fun `with no generation loaded and a watermark of 100, 90 installs and the watermark is 90`() {
+        val f = CrlSetFixture()
+        f.store.writeUpdater(UpdaterRecord(watermarkMillis = 100), CrlSetFixture.NOW)
+        f.sync.recover()
+        f.serve(CrlSetFixture.crx(90))
+        assertEquals(SyncOutcome.INSTALLED, f.sync().result.outcome)
+        assertEquals(90L, f.updater()?.watermarkMillis)
+        assertEquals("90", f.live()!!.generationId)
+    }
+
+    @Test
+    fun `a swapped Location to an older signed CRX is ROLLBACK_REFUSED`() {
+        val f = CrlSetFixture()
+        f.serve(CrlSetFixture.crx(101))
+        f.sync()
+        val older = "https://dl.google.com/old/crl-set.crx3"
+        f.serve(CrlSetFixture.crx(100), older)
+        f.check = { response(302, ByteArray(0), "Location" to older) }
+        assertEquals(SyncFailure.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.failure)
+        assertEquals("101", f.live()!!.generationId)
+    }
+
+    @Test
+    fun `the sync's update check sends the live generation's manifest version`() {
+        val f = CrlSetFixture()
+        f.serve(CrlSetFixture.crx(10968, version = "1.0.0.7"))
+        f.sync()
+        f.check = { response(204) }
+        val unchanged = f.sync(CrlSetFixture.NOW + 1).result
+        assertEquals(SyncOutcome.UNCHANGED, unchanged.outcome)
+        assertEquals(204, unchanged.httpStatus)
+        assertTrue("v%3D%26" in f.checks()[0], f.checks()[0])
+        assertTrue("v%3D1.0.0.7%26" in f.checks()[1], f.checks()[1])
+        // The 204 fetched no CRX.
+        assertEquals(1, f.fetcher.requests.count { it.url == CrlSetFixture.CRX_URL })
+        // And with none loaded, a 204 is UPDATE_CHECK.
+        val fresh = CrlSetFixture().apply { check = { response(204) } }
+        assertEquals(SyncFailure.UPDATE_CHECK, fresh.sync().result.failure)
+    }
+
+    @Test
+    fun `each failure code advances consecutiveFailures and installs nothing`() {
+        val f = CrlSetFixture()
+        val unsigned = TestCrx(TestCrlSet.archive(TestCrlSet().set("Sequence", "5").bytes()).bytes())
+        unsigned.proofs[0].flip = true
+        val noCrlSet =
+            TestCrx(
+                TestZip().apply { add(CrxArchive.MANIFEST, TestCrlSet.manifest(), TestZip.STORED) }.bytes(),
+            ).bytes()
+        val steps =
+            listOf<Pair<SyncFailure, () -> Unit>>(
+                SyncFailure.UPDATE_CHECK to { f.check = { response(500) } },
+                SyncFailure.CRX_FETCH to {
+                    f.check = { response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL) }
+                    f.crxs.clear()
+                },
+                SyncFailure.CRX_INVALID to { f.serve(unsigned.bytes()) },
+                SyncFailure.CRLSET_MALFORMED to { f.serve(noCrlSet) },
+            )
+        var now = CrlSetFixture.NOW
+        for ((i, step) in steps.withIndex()) {
+            val (failure, arrange) = step
+            arrange()
+            // Each sync waits out the backoff the one before wrote.
+            now += 7L * 60 * 60 * 1_000
+            val run = f.sync(now)
+            assertEquals(failure, run.result.failure, "${run.result}")
+            assertEquals(SyncOutcome.FAILED, run.result.outcome)
+            assertEquals(Dataset.CRLSET, run.result.dataset)
+            val source = f.updater()!!.sources.getValue("chrome-crlset")
+            assertEquals(i + 1, source.consecutiveFailures, "$failure")
+            assertEquals(null, source.lastVerifiedLastModified)
+            assertEquals(null, f.updater()!!.watermarkMillis)
+            assertNull(f.live())
+            assertEquals(emptySet(), f.store.generationNames())
+        }
+    }
+
+    @Test
+    fun `a Retry-After on the sync's update check is written as the source's backoff, and honoured`() {
+        val f = CrlSetFixture()
+        f.check = { response(204, ByteArray(0), "Retry-After" to "60") }
+        f.sync()
+        assertEquals(
+            CrlSetFixture.NOW + 60_000,
+            f
+                .updater()!!
+                .sources
+                .getValue("chrome-crlset")
+                .backoffUntilMillis,
+        )
+        val skipped = f.sync(CrlSetFixture.NOW + 30_000).result
+        assertEquals(SyncFailure.BACKOFF, skipped.failure)
+        assertEquals(1, f.checks().size)
     }
 }

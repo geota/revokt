@@ -19,4 +19,10 @@ public enum class Freshness {
      * install or an `UNCHANGED` whose changeset verified, never by a 304 (spec §7.1 "Datasets in one sync", §7.2).
      */
     LAST_VERIFIED_POLL,
+
+    /**
+     * A Chrome CRLSet: its signed `NotAfter`, so its age is 0 until then and the time past it after (crlset.md "Expiry,
+     * freshness and `NO_DATA`").
+     */
+    NOT_AFTER,
 }
