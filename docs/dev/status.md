@@ -121,5 +121,5 @@ The re-decision threshold is 10^-4 of the unexpired leaves of index issuers (spe
 
 ## Totals
 
-- implemented-fixtures: 59
+- implemented-fixtures: 61
 - fixtures-in-spec: 85
