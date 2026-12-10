@@ -14,7 +14,7 @@ import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterJson
 import dev.revokt.engine.store.UpdaterRead
 import dev.revokt.engine.store.UpdaterRecord
-import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString.Companion.toByteString
 
 /**
@@ -34,7 +34,7 @@ internal class CrlSetGeneration(
     val generationId: String get() = file.sequence.toString()
 
     override fun hits(
-        path: List<Cert>,
+        path: List<PathMatchCertificate?>,
         index: Int,
     ): List<String?> = file.hits(path, index)
 
@@ -42,15 +42,11 @@ internal class CrlSetGeneration(
 }
 
 /**
- * The CRLSet store of one cohort (crlset.md "Install, rollback and the store"), store.md's layout over [storage] under
- * `crlset/<cohort>/` (`crlset/full/`, `crlset/android-low-memory/`): `generations/<sha256>` holds a verified CRX as
- * fetched, named by the SHA-256 of its bytes and re-hashed against its name on every read; `current` is the pointer and
- * `updater.json` the updater record, in their store.md encodings. There are no blobs. A cohort change reads another
- * prefix, so it neither reads nor floors on the other cohort's state.
- *
- * [load] is store.md's Load for a CRLSet: the file read, its size checked against [maxCrxBytes], re-hashed, and then
- * verified and parsed again as at fetch ([CrlSetCrx.read]) under [source]'s pins through [verifier]. Any failure is a
- * failed load ([StoreRead.Malformed]); a storage read that fails throws.
+ * The CRLSet store of one cohort (crlset.md "Install, rollback and the store"): store.md's layout under
+ * `crlset/<cohort>/`, with no blobs. `generations/<sha256>` is a verified CRX as fetched, re-hashed against its name on
+ * every read; `current` and `updater.json` keep their store.md encodings. A cohort change reads another prefix. [load]
+ * is Load: the size cap ([maxCrxBytes]), the re-hash, then [CrlSetCrx.read] under [source]'s pins again; any failure is
+ * [StoreRead.Malformed], and a storage read that fails throws.
  */
 internal class CrlSetStore(
     private val storage: StorageBackend,

@@ -119,10 +119,9 @@ public class ChromeCrlSet private constructor(
     }
 
     /**
-     * Builds a [ChromeCrlSet] from a preset's values ([FULL] or [ANDROID_LOW_MEMORY], through [newBuilder]), whose
-     * cohort it keeps. [build] throws [IllegalArgumentException] when an [allowedDomains] entry is a single label or not
-     * a DNS host name (as [MozillaRemoteSettings.Builder.build] does), when a pin is not 32 bytes, and when the two pins
-     * are equal, since one proof would then satisfy both required keys.
+     * Builds a [ChromeCrlSet] from a preset's values through [newBuilder], keeping its cohort. [build] throws
+     * [IllegalArgumentException] for an [allowedDomains] entry that is a single label or not a DNS host name (as
+     * [MozillaRemoteSettings.Builder.build]), a pin that is not 32 bytes, and two equal pins.
      */
     public class Builder internal constructor(
         internal val cohort: Cohort,

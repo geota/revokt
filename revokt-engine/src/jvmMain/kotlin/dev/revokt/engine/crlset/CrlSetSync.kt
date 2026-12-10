@@ -34,15 +34,11 @@ import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
 
 /**
- * The Chrome CRLSet source's updater (crlset.md): Google's component-updater CRX source, which syncs beside Remote
- * Settings with its own loop, store ([store], one cohort) and `updater.json` entry keyed by its `sourceId`. The loader
- * runs [recover] in the start task's store step and [syncOnce] in each sync, on its dispatcher, never two at once.
- *
- * The `Sequence` orders CRLSets as the signed `<ts>` orders Remote Settings generations (§7.1): it is the watermark
- * (`updater.json`'s `watermarkMillis`) and the source's cursor (`lastVerifiedLastModified`), and [SyncRules] decides
- * against the higher of it and the live `Sequence`. The generation published for `CRLSET` carries the
- * [CrlSetGeneration] as its path evidence, `NotAfter` as its source timestamp ([Freshness.NOT_AFTER]) and the decimal
- * `Sequence` as its id.
+ * The Chrome CRLSet source's updater (crlset.md): its own loop beside Remote Settings, its own store ([store], one
+ * cohort) and `updater.json` entry keyed by its `sourceId`; the loader runs [recover] and [syncOnce] on its dispatcher.
+ * The `Sequence` is the watermark (`watermarkMillis`) and the cursor (`lastVerifiedLastModified`), decided by
+ * [SyncRules] as a signed `<ts>` is (§7.1). The published `CRLSET` generation carries the [CrlSetGeneration] as its path
+ * evidence, `NotAfter` as its source timestamp ([Freshness.NOT_AFTER]) and the decimal `Sequence` as its id.
  */
 internal class CrlSetSync(
     val client: CrlSetClient,
@@ -120,21 +116,13 @@ internal class CrlSetSync(
 
     /**
      * One sync of the source at [nowMillis] (crlset.md "The update check", "Install, rollback and the store", "Sync
-     * failures"):
-     * 1. A store read the start task left unresolved is re-read first ([recover]); while it stays unresolved the sync
-     *    is `FAILED` with `STORE_FAILED` and fetches and writes nothing.
-     * 2. `updater.json` is read; a read that throws is `FAILED` with `STORE_FAILED` (`INTERNAL_ERROR` for a fatal one) and
-     *    writes nothing.
-     * 3. Under the source's `backoffUntilMillis`: `SKIPPED` with `BACKOFF`, nothing fetched.
-     * 4. The update check for the live generation's manifest version; a `204` beside it is `UNCHANGED`.
-     * 5. The CRX it names, verified and parsed ([CrlSetStore.read]).
-     * 6. The rollback guard on its `Sequence` ([SyncRules]): `ROLLBACK_REFUSED`, `UNCHANGED` (a store repair when the
-     *    pointer does not name the served generation as `live`), or the install in store.md's order: the generation file,
-     *    its load-back, the publish (`generationEpoch++`), the pointer flip and `updater.json`, then prune.
-     *
-     * Every outcome but an install's writes `updater.json` at its end ([UpdaterTransitions.after]). Each `FAILED` code is
-     * a feed failure that advances nothing, with §7.1's backoff. Every throwable is caught: `STORE_FAILED` for a
-     * non-fatal one in a store access, else `INTERNAL_ERROR`.
+     * failures"): an unresolved store read re-read first (`STORE_FAILED` while it stays so, nothing written); then
+     * `updater.json` (a read that throws is `STORE_FAILED` and writes nothing); `BACKOFF` under the source's backoff; the
+     * update check for the live manifest version (a `204` beside it is `UNCHANGED`); the CRX, verified and parsed; the
+     * rollback guard on its `Sequence` ([SyncRules]); and the install in store.md's order (file, load-back, publish,
+     * flip, `updater.json`, prune). Every other end writes `updater.json` ([UpdaterTransitions.after]); each `FAILED`
+     * code is a feed failure that advances nothing. Every throwable is caught: `STORE_FAILED` in a store access, else
+     * `INTERNAL_ERROR`.
      */
     fun syncOnce(nowMillis: Long): SyncRun = Attempt(nowMillis).run()
 
@@ -242,11 +230,9 @@ internal class CrlSetSync(
         }
 
         /**
-         * A verified CRLSet at the live `Sequence`: `UNCHANGED`, whatever its bytes, keeping the stored file. When the
-         * pointer does not name the served file as `live` (a flip that failed after the publish, or a pointer that does
-         * not read), store.md's re-flip points it there once the file loads, else the heal-install installs the CRX as
-         * fetched; both stay `UNCHANGED` and are never pruned after. When `updater.json` is behind the `Sequence`, it is
-         * rewritten as the install's would be.
+         * A verified CRLSet at the live `Sequence`: `UNCHANGED` whatever its bytes, the stored file kept, and
+         * `updater.json` written as the install's when behind it. A pointer that does not name the served file as `live`
+         * gets store.md's re-flip, else the heal-install of the CRX as fetched: both `UNCHANGED`, never pruned after.
          */
         private fun unchanged(
             live: CrlSetGeneration,

@@ -20,15 +20,10 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
- * The two requests of one CRLSet sync (crlset.md "The update check"), over [source]'s values, through [fetcher] on [io]:
- * the update check ([updateCheck]), whose answer is read as data, and the CRX it names ([fetchCrx]). Both carry
- * `User-Agent` and no `Accept-Encoding` (the fetcher decodes gzip itself, spec §3), run under [fetchTimeoutMillis]
- * ([fetchWithin]), and carry the server's `Backoff` or `Retry-After` on their result, as the Remote Settings client's
- * do (§7.1). The fetcher follows no redirect (§3 `HttpFetcher`), so a `302` reaches here. Every result is a
- * [ClientResult], never a throw: a fetcher's throwable is `FAILED` with it as the cause.
- *
- * [maxCrxBytes] is the configured `MAX_CRX_BYTES`, the CRX fetch's `maxBodyBytes`; [maxCheckBytes] caps the update
- * check's body, which is never read.
+ * The two requests of one CRLSet sync (crlset.md "The update check") through [fetcher] on [io]: the update check, read
+ * as data (the fetcher follows no redirect, §3), and the CRX it names, under [maxCrxBytes]; [maxCheckBytes] caps the
+ * check's unread body. Both send `User-Agent` and no `Accept-Encoding`, run under [fetchTimeoutMillis] ([fetchWithin]),
+ * and carry the server's `Backoff` or `Retry-After` (§7.1). Every result is a [ClientResult], never a throw.
  */
 internal class CrlSetClient(
     val source: ChromeCrlSet,
