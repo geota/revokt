@@ -135,6 +135,20 @@ internal class PreloadStoreTest : PreloadFixture() {
     }
 
     @Test
+    fun `a generation whose blob rotted does not qualify as previous, and its failure is counted`() {
+        install(ts, listOf(pre(1), pre(2)))
+        val key = intermediates.blobKey(pre(2).hash.decodeHex())
+        storage.inner.write(key, "rotted".encodeToByteArray())
+        preload.ts = ts + day
+        pres = listOf(pre(1), pre(3, ts + day))
+        bundle = bundleOf()
+        val run = preloadSync(preloadServer(), now = ts + day + hour)
+        run.assert(SyncOutcome.INSTALLED)
+        assertNull((intermediates.pointer() as StoreRead.Found).value.previous)
+        assertTrue(run.storeFailures >= 1, "${run.storeFailures}")
+    }
+
+    @Test
     fun `Load's step 2 refuses a generation file whose records fail the schema`() {
         install(ts, pres)
         val name = checkNotNull(preloadLive())

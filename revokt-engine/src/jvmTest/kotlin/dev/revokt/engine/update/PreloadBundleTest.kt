@@ -137,6 +137,13 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
+    fun `an entry declaring another size than its record's is not inflated, so a lie there spoils nothing else`() {
+        // The central directory claims 2 GiB for the first record's entry: inflating it would fail the whole bundle.
+        val bytes = bundleOf { entry(pres[0].id).size = 0x7FFF_FFFFL }
+        assertEquals(listOf(pres[1].id, pres[2].id), read(bytes).keys.toList())
+    }
+
+    @Test
     fun `of two entries named one record's id, the one that matches is given`() {
         val wrong = pres[0].body.copyOf().also { it[it.size - 3] = 'A'.code.toByte() }
         val bytes = bundleOf { entries.add(0, TestZip.Entry(pres[0].id, wrong)) }

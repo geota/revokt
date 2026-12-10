@@ -260,8 +260,9 @@ tests; **live checks** are informational.
   `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
   (i) (M2, §7.4 "Records" and "Attachments"; `PreloadSyncTest`, `PreloadSchemaTest`, `PreloadBundleTest`,
-  `PreloadIndexTest`) the corpus intermediates changeset (1,903 records) and its bundle with no generation loaded → the
-  bundle fetched once, no attachment fetched per record, 1,903 certificates in the preload set (the three bodies with a
+  `PreloadIndexTest`) the corpus intermediates changeset (1,903 records) and its bundle with no generation loaded (the
+  corpus tier's `PreloadCorpusTest`, over revokt-corpus `issuer/mozilla-intermediates/`; a synthetic collection of
+  1,903 records and its bundle in the PR tier) → the bundle fetched once, no attachment fetched per record, 1,903 certificates in the preload set (the three bodies with a
   space after the `BEGIN` line included); an entry changed by one byte and a missing entry → each fetched per record and
   the generation installs; the bundle answering 404, or over `MAX_FILTER_BYTES`, or not a zip → every attachment fetched
   per record; a bundle of 16,385 entries in a 2,097,280-byte central directory → read, and one of 16,386 entries, a

@@ -10,6 +10,7 @@ import dev.revokt.LogLevel
 import dev.revokt.RevoktLimits
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.seed.parse.TestZip
@@ -161,6 +162,18 @@ internal class PreloadSyncTest : PreloadFixture() {
         assertEquals(emptyList(), server.attachmentRequests())
         assertTrue(blobs().isEmpty())
         assertNull(preloadLive())
+    }
+
+    @Test
+    fun `a record declaring exactly MAX_X5U_BYTES is not over the cap, and its body is fetched and stored`() {
+        val body = ByteArray(RevoktLimits.MAX_X5U_BYTES.toInt()) { 'A'.code.toByte() }
+        pres = pres.dropLast(1) + Pre(pre(3).id, body, ts)
+        val server = preloadServer()
+        // Above half of MAX_X5U_BYTES: a CAP_NEAR_LIMIT warning (§4), and the sync goes on.
+        preloadSync(server).assert(SyncOutcome.INSTALLED, WarningCode.CAP_NEAR_LIMIT)
+        assertTrue(pres.last().hash in blobs())
+        // A body with no certificate block is left out of the set.
+        assertEquals(2, preloadSet().certificates.size)
     }
 
     @Test
