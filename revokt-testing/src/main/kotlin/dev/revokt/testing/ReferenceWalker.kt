@@ -61,18 +61,60 @@ import javax.security.auth.x500.X500Principal
  *
  * [canonicalSubject] exists for relatedness tests only; the fuzzer runs both walkers with the platform canonicaliser
  * (§9.1).
+ *
+ * [preload] (from 0.4, B149) is the preload set: its certificates are candidates too, after the anchors and the
+ * presented ones (an exact-byte duplicate of either is that one), held to the same rules. [walkPreload] gives
+ * `refPreloadKeys`, the leaf-issuer keys of the sound paths that end at a preload certificate from which no anchor can be
+ * reached within the depth bound (a terminal of last resort, spec §7.4 "The walk"), and [walkPreloadByName] the same
+ * over name-related links only.
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
+    preload: List<ByteArray> = emptyList(),
 ) {
     private val anchors: Map<String, Node> =
         anchors.mapNotNull { node(it)?.takeIf { n -> n.strictDer } }.associateBy { it.bytesHash }
 
+    private val preload: Map<String, Node> =
+        preload
+            .mapNotNull { node(it)?.takeIf { n -> n.strictDer && n.bytesHash !in this.anchors } }
+            .associateBy { it.bytesHash }
+
     public fun walk(presented: List<ByteArray>): Set<String> = walk(presented, byName = false)
 
     public fun walkByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true)
+
+    public fun walkPreload(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = false)
+
+    public fun walkPreloadByName(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = true)
+
+    /**
+     * The leaf issuers with a path to a preload certificate P, P itself included, within the depth bound, such that no
+     * anchor is reachable from P on a path that fits in it: from P's shortest distance from the issuer, P's shortest
+     * distance to an anchor would take the path past `MAX_DEPTH + 1` certificates, or there is none.
+     */
+    private fun walkPreload(
+        presented: List<ByteArray>,
+        byName: Boolean,
+    ): Set<String> {
+        if (presented.isEmpty() || preload.isEmpty()) return emptySet()
+        val leaf = node(presented[0]) ?: return emptySet()
+        if (leaf.bytesHash in anchors) return emptySet()
+        val search = Search(presented, leaf, byName)
+        val maxDistance = MAX_DEPTH - 1
+        val keys = LinkedHashSet<String>()
+        for (issuer in search.verified) {
+            val hops = search.graph.hops(issuer, maxDistance)
+            val terminal =
+                hops.any { (hash, h) ->
+                    hash in preload && search.distances[hash].let { d -> d == null || h + d > maxDistance }
+                }
+            if (terminal) keys += issuer.spkiHash
+        }
+        return keys
+    }
 
     private fun walk(
         presented: List<ByteArray>,
@@ -114,6 +156,9 @@ public class ReferenceWalker(
         val distances: Map<String, Int>
         val issuers: List<Node>
 
+        /** The leaf's candidates whose link verifies, any distance from an anchor. */
+        val verified: List<Node>
+
         init {
             val others = LinkedHashMap<String, Node>()
             for (der in presented.drop(1)) {
@@ -123,7 +168,7 @@ public class ReferenceWalker(
             }
             graph = Graph(others.values.toList(), leaf, byName)
             val maxDistance = MAX_DEPTH - 1 // [leaf, candidate, …, anchor] holds distance + 2 certificates
-            val verified = graph.candidates(leaf).filter { graph.verified(leaf, it) }
+            verified = graph.candidates(leaf).filter { graph.verified(leaf, it) }
             distances = graph.distances(verified)
             issuers = verified.filter { (distances[it.bytesHash] ?: Int.MAX_VALUE) <= maxDistance }
         }
@@ -151,7 +196,8 @@ public class ReferenceWalker(
 
         fun candidates(child: Node): List<Node> {
             val store = anchors.values.filter { a -> presented.none { p -> p.bytesHash == a.bytesHash } }
-            return (presented + store).filter {
+            val preloaded = preload.values.filter { c -> presented.none { p -> p.bytesHash == c.bytesHash } }
+            return (presented + store + preloaded).filter {
                 it.bytesHash != child.bytesHash &&
                     it.isRelatedTo(child, byName) &&
                     !it.repeats(leaf) &&
@@ -182,6 +228,30 @@ public class ReferenceWalker(
             edges.getOrPut(child.bytesHash) {
                 candidates(child).filter { verified(child, it) }
             }
+
+        /**
+         * The certificates reachable from [start] through non-anchors, by bytes hash, each with its fewest links from
+         * [start] (0 for [start]), up to [max] links.
+         */
+        fun hops(
+            start: Node,
+            max: Int,
+        ): Map<String, Int> {
+            val hops = linkedMapOf(start.bytesHash to 0)
+            val queue = ArrayDeque(listOf(start))
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                val h = hops.getValue(n.bytesHash)
+                if (h == max || n.bytesHash in anchors) continue
+                for (i in issuers(n)) {
+                    if (i.bytesHash !in hops) {
+                        hops[i.bytesHash] = h + 1
+                        queue.addLast(i)
+                    }
+                }
+            }
+            return hops
+        }
 
         /** Each certificate reachable from [start]'s distance (in links) to an anchor; unreachable ones are absent. */
         fun distances(start: List<Node>): Map<String, Int> {

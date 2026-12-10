@@ -26,7 +26,6 @@ import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.DatasetGeneration
 import okio.ByteString
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -86,7 +85,8 @@ internal enum class Verdicts(
  * [usedFallback], the reported [path] as fixture labels, leaf → anchor (null: the walk's own path, for the generated
  * rows), whose second certificate's key is the one leaf-issuer key (a one-certificate path: its own), the decision's
  * [findings] before step 6's, then exactly one `FallbackNotUsed` with [notUsed] when it is set, and the [verdict].
- * `pathsFound` is 1 on `FOUND` and 0 otherwise.
+ * `pathsFound` is 1 on `FOUND` and 0 otherwise. [terminal] is the reported path's (M2: `PRELOAD`, whose
+ * `anchorSha256` is null).
  */
 internal data class Want(
     val status: PathStatus,
@@ -98,6 +98,7 @@ internal data class Want(
     val notUsed: FallbackReason? = null,
     val findings: List<Finding> = emptyList(),
     val derClause: DerClause? = null,
+    val terminal: TerminalKind = TerminalKind.ANCHOR,
 ) {
     /**
      * The same row on the disabled path, where the fallback never runs: a walk that is final ([usedFallback] false)
@@ -159,11 +160,13 @@ internal class DecisionRow(
     /** Null when the row holds no honest issuer certificate ((g), (z), (ae)): no key the stub answers is honest. */
     val honestKey: ByteString? = fixture.walk.leafKey ?: find(honest)?.let { WalkerCerts.cert(it).spkiHash }
 
-    /** The certificate labelled [label] among the row's presented and snapshot certificates. */
+    /** The certificate labelled [label] among the row's presented, snapshot and preload certificates. */
     fun der(label: String): ByteArray = find(label) ?: error("$fixture: no certificate labelled $label")
 
     private fun find(label: String): ByteArray? =
-        (fixture.presented + fixture.snapshot).firstOrNull { fixture.label(WalkerHarness.hash(it)) == label }
+        (fixture.presented + fixture.snapshot + fixture.preload).firstOrNull {
+            fixture.label(WalkerHarness.hash(it)) == label
+        }
 
     override fun toString(): String = fixture.toString()
 }
@@ -186,7 +189,6 @@ internal object WalkerDecisionRunner {
             if (fallback is SymPathBuilder) {
                 assertTrue(fallback.agreed, "$at: the harness fallback agrees with the reference walker")
             }
-            assertFalse(d.buildThrew, "$at: build threw")
             verdicts(row, want, enabled, d, at)
         }
         if (row.harness && row.fixture.presented.size > RevoktLimits.MAX_PRESENTED) cut(row)
@@ -208,9 +210,12 @@ internal object WalkerDecisionRunner {
                 .usedFallback(want.usedFallback)
                 .pathsFound(if (want.status == PathStatus.FOUND) 1 else 0)
                 .reportedPathSha256s(path.map { WalkerHarness.hash(it).toByteArray() })
-                .terminalKind(if (path.isEmpty()) null else TerminalKind.ANCHOR)
-                .anchorSha256(path.lastOrNull()?.let { WalkerHarness.hash(it).toByteArray() })
-                .issuerSpkiSha256s(listOfNotNull(key?.let { WalkerCerts.cert(it).spkiHash.toByteArray() }))
+                .terminalKind(if (path.isEmpty()) null else want.terminal)
+                .anchorSha256(
+                    path.lastOrNull()?.takeIf { want.terminal == TerminalKind.ANCHOR }?.let {
+                        WalkerHarness.hash(it).toByteArray()
+                    },
+                ).issuerSpkiSha256s(listOfNotNull(key?.let { WalkerCerts.cert(it).spkiHash.toByteArray() }))
         }
         assertEquals(want.findings + listOfNotNull(want.notUsed?.let(::notUsed)), d.findings, "$at: findings")
         val stats = d.detail.walkStats

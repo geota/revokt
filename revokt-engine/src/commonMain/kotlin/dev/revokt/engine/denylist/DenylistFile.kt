@@ -13,7 +13,7 @@ import dev.revokt.engine.json.JsonParseException
 import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.json.JsonValue
 import dev.revokt.engine.parse.DerTime
-import dev.revokt.engine.walker.Cert
+import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 
@@ -45,9 +45,9 @@ internal class DenylistFile private constructor(
      * ids, so a hit is one null.
      */
     override fun hits(
-        path: List<Cert>,
+        path: List<PathMatchCertificate?>,
         index: Int,
-    ): List<String?> = if (path[index].spkiHash in spkiSha256) HIT else emptyList()
+    ): List<String?> = if (requireNotNull(path[index]).spkiHash in spkiSha256) HIT else emptyList()
 
     override fun toString(): String = "DenylistFile(date=$date, entries=${spkiSha256.size})"
 

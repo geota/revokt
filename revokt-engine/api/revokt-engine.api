@@ -625,7 +625,6 @@ public final class dev/revokt/RevoktStatus {
 	public final fun getStoreFailures ()J
 	public final fun getTrustManagerCount ()I
 	public final fun getUnevaluated ()Ljava/util/Map;
-	public final fun getVerdictCacheHits ()J
 	public final fun getVerifierErrors ()J
 	public final fun getWouldRejects ()Ljava/util/Map;
 	public fun hashCode ()I
@@ -812,8 +811,6 @@ public final class dev/revokt/TrustManagerStatus {
 	public final fun getAnchorSnapshotAgeMillis ()Ljava/lang/Long;
 	public final fun getAnchorSnapshotId ()Ljava/lang/Long;
 	public final fun getLastAnchorRefreshFailedAtMillis ()Ljava/lang/Long;
-	public final fun getPathCacheHits ()J
-	public final fun getVerdictCacheHits ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

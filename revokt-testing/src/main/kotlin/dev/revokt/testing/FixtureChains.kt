@@ -53,6 +53,7 @@ public class Honest(
     ): List<FixtureCert> = List(n) { w.cert("J$it", subject, w.name("Junk issuer $it")) }
 
     /** One recorded row of this chain's world, the snapshot the root by default ([FixtureWorld.fixture]). */
+    @Suppress("LongParameterList") // FixtureWorld.fixture's columns, the snapshot and the defaults included.
     public fun fixture(
         id: String,
         variant: String = "",
@@ -61,7 +62,8 @@ public class Honest(
         snapshot: List<FixtureCert> = listOf(root),
         status: PathStatus = WalkColumn.statusOf(walk),
         reason: PathReason? = WalkColumn.reasonOf(walk),
-    ): RecordedFixture = w.fixture(id, variant, presented, snapshot, walk, status, reason)
+        preload: List<FixtureCert> = emptyList(),
+    ): RecordedFixture = w.fixture(id, variant, presented, snapshot, walk, status, reason, preload)
 
     /** (o)'s attacker CA: a second key that verifies the leaf, named like the intermediate, certified by the root. */
     public fun subCa(): FixtureCert =

@@ -22,7 +22,7 @@
 - [x] (dl2)
 - [ ] (dl3)
 
-## walker fixtures: 44 / 67 implemented
+## walker fixtures: 52 / 67 implemented
 
 - [x] (a)
 - [x] (b)
@@ -56,14 +56,14 @@
 - [x] (w)
 - [x] (x)
 - [ ] (y3)
-- [ ] (pl1)
+- [x] (pl1)
 - [ ] (pl2)
-- [ ] (pl3)
-- [ ] (pl4)
+- [x] (pl3)
+- [x] (pl4)
 - [ ] (pl5)
 - [ ] (pl6)
 - [ ] (pl7)
-- [ ] (pl8)
+- [x] (pl8)
 - [ ] (pl9)
 - [ ] (pu1)
 - [ ] (pu2)
@@ -87,10 +87,10 @@
 - [x] (aq)
 - [x] (ar)
 - [x] (as)
-- [ ] (at)
-- [ ] (au)
-- [ ] (av)
-- [ ] (aw)
+- [x] (at)
+- [x] (au)
+- [x] (av)
+- [x] (aw)
 
 ## §11 deliverables (by milestone)
 
@@ -104,7 +104,7 @@ a minimal `Revokt` (`build()` and `validate()`, with no `storage` member: the st
 
 ### 0.3
 
-moved from 0.2 (#312): the CI-only upki engine and the cross-engine suite (the issuer taken from the corpus chain's presented order, no walk needed), and benchmarks; §6.5 store (`store.version`, blobs and generation files, pointer flip, crash recovery, lock); the §9 data-path fixtures (e), (f), (h) and the (g) items deferred from 0.2 (the Android and OkHttp fetcher halves); caches; `RevoktTrustManager` (flow steps 0 to 4), `RevoktCertificateException`, `sslContext()`, the enforcement and policy setters, `resetState()`, listeners and `refreshAnchors()`; per-delegate trust managers and `Revokt.evaluate(…, delegate)`; public `sync()`, `syncAsync()` and `syncBlocking()`, with `SyncResult`, `SyncOutcome`, `SyncFailure`, `RevoktWarning` and `WarningCode`; the `RevoktStorage` factories over its sealed type (§3); lifecycle state machine and readiness future; OkHttp and per-engine Ktor bindings; `OBSERVE` events, `shadowPolicy`, `status()` and `state`, with the §9 `Rule` model's [0.3] tests; Android instrumented suite including the PKIX fallback, the null-host probe and the main-thread wiring probe under `StrictMode.detectDiskReads` on API 28/31/34/36, cold process and after a trust-store change (induced by `am broadcast -a android.security.STORE_CHANGED` as root on AOSP userdebug images, or by installing a user CA through `KeyChain.createInstallIntent()` under UiAutomator on images without root; the image matrix carries a userdebug variant for this); a consumer fixture built with AGP 8.10.0 that dexes the published artifacts (the Android floor; Appendix A); Baseline Profile and measured `AWAIT_DATA` (JVM default 2 s); WorkManager (`RevoktSyncWorker`, `Revokt.Provider`); the emulator matrix's pinned system images and emulator downloaded from Google by each job and SHA-256-verified before use; `revokt-testing`, with the output-type test factories (§4); optional `revokt-bc`
+moved from 0.2 (#312): the CI-only upki engine and the cross-engine suite (the issuer taken from the corpus chain's presented order, no walk needed), and benchmarks; §6.5 store (`store.version`, blobs and generation files, pointer flip, crash recovery, lock); the §9 data-path fixtures (e), (f), (h) and the (g) items deferred from 0.2 (the Android and OkHttp fetcher halves); `RevoktTrustManager` (flow steps 0 to 4), `RevoktCertificateException`, `sslContext()`, the enforcement and policy setters, `resetState()`, listeners and `refreshAnchors()`; per-delegate trust managers and `Revokt.evaluate(…, delegate)`; public `sync()`, `syncAsync()` and `syncBlocking()`, with `SyncResult`, `SyncOutcome`, `SyncFailure`, `RevoktWarning` and `WarningCode`; the `RevoktStorage` factories over its sealed type (§3); lifecycle state machine and readiness future; OkHttp and per-engine Ktor bindings; `OBSERVE` events, `shadowPolicy`, `status()` and `state`, with the §9 `Rule` model's [0.3] tests; Android instrumented suite including the PKIX fallback, the null-host probe and the main-thread wiring probe under `StrictMode.detectDiskReads` on API 28/31/34/36, cold process and after a trust-store change (induced by `am broadcast -a android.security.STORE_CHANGED` as root on AOSP userdebug images, or by installing a user CA through `KeyChain.createInstallIntent()` under UiAutomator on images without root; the image matrix carries a userdebug variant for this); a consumer fixture built with AGP 8.10.0 that dexes the published artifacts (the Android floor; Appendix A); Baseline Profile and measured `AWAIT_DATA` (JVM default 2 s); WorkManager (`RevoktSyncWorker`, `Revokt.Provider`); the emulator matrix's pinned system images and emulator downloaded from Google by each job and SHA-256-verified before use; `revokt-testing`, with the output-type test factories (§4); optional `revokt-bc`
 
 ## D8 gap over the CT seed corpus (spec §9.2)
 
@@ -121,5 +121,5 @@ The re-decision threshold is 10^-4 of the unexpired leaves of index issuers (spe
 
 ## Totals
 
-- implemented-fixtures: 53
+- implemented-fixtures: 59
 - fixtures-in-spec: 85

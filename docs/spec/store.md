@@ -148,7 +148,7 @@ activated, `storeFailures++`, and the engine and the published snapshot are unto
 `SEED_UNREADABLE` for the seed; the loader never queries the prepared state: test-plan.md §9.3's engine probes check
 each engine's answers in CI instead) → `engine.activate(prepared)` → publish the generation snapshot with that id
 (`generationEpoch++`; the window between `activate` and publish, i.e. between install and publish is stated: a verdict
-in it carries the new answer under the old epoch for at most the verdict-cache TTL) → flip the pointer → write
+in it carries the new answer under the old epoch during that evaluation) → flip the pointer → write
 `updater.json` → prune (below) (`InstallTest`, its order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
 are named by no pointer, so the next attempt reuses them by name (a changeset retried under backoff is the common
 case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). The loader keeps the name of
@@ -203,7 +203,8 @@ the load then falls down the chain. Install-time memory peak
 `ByteBuffer.asLongBuffer().get(LongArray)`. Allocation budgets per decoder: filter ≤ len + 1 MiB +
 entries × 128 B; JSON ≤ 20·len + 64 KiB on any input, asserted on every fuzz and replay input, and ≤ 4·len + 64 KiB on
 Remote Settings data, asserted on named fixtures (a committed CRLite-shaped changeset, and the pinned corpus's real
-Remote Settings changeset in the corpus tier; why two JSON bounds: [core-rationale.md §6.5](../design/core-rationale.md#65-store-persistence-and-seeds)); DER ≤ 2·len; asserted in the §9.1
+Remote Settings changeset in the corpus tier; why two JSON bounds: [core-rationale.md §6.5](../design/core-rationale.md#65-store-persistence-and-seeds)); DER ≤ 2·len + 64 KiB, each input measured on its second decode on the same thread
+(the parser keeps no state across calls, so the second decode carries every buffer it uses; `DerAllocationTest`); asserted in the §9.1
 replay by `com.sun.management.ThreadMXBean.getThreadAllocatedBytes` deltas (HotSpot), after one warm-up decode, on the same thread,
 of a fixed small document that contains every value kind (for example `{"a":[0,-1.5e3,18446744073709551616,"é😀\u00e9\ud83d\ude00",true,false,null,{}]}`, covering exponents, negative and beyond-`Long` numbers, multi-byte UTF-8 and `\u` escapes with a surrogate pair), and of one fixed rejected input such as `[`
 (the error path loads its own classes), so that per-process class loading does not count; every buffer a decoder keeps across calls counts toward its budget. The

@@ -16,7 +16,7 @@ Agents read `AGENTS.md` first (it points back here). Governance is in `GOVERNANC
    §9.1 fuzzing and the walker properties, §9.2 the parser oracle, §9.3 the cross-engine suite); and the
    companions the core points to, each a self-contained block of one section: `docs/spec/testing.md` (§3's
    `FakeRevokt` and output-type factories), `docs/spec/name-constraints.md`
-   (§5.1's nameConstraints rule), `docs/spec/trust-managers.md` (§5.1's trust managers per delegate and their caches),
+   (§5.1's nameConstraints rule), `docs/spec/trust-managers.md` (§5.1's trust managers per delegate and anchor refresh),
    `docs/spec/android.md` (§5.2's Android binding), `docs/spec/ktor.md` (§5.4's Ktor adapters),
    `docs/spec/store.md` (§6.5's store, with §3's storage seam it runs on),
    `docs/spec/seed-archive.md` (§6.5's seed archive and writer),
@@ -612,8 +612,9 @@ each, rewrite it while the news holds, close it once the pins are current, and s
 - The reproducible-build check (two clean builds on different runner images and dates, byte-identical jars), SBOM
   generation.
 - **JVM benchmarks** (#146, `docs/dev/benchmarks.md`): `./gradlew :revokt-engine:benchmarkBaseline` runs JMH over
-  `Evaluator.evaluate`, the path-cached handshake, the engine's query and `prepare`, and writes the verifications per
-  honest handshake and the p50, p95 and p99 in `perf/baseline.json`'s schema; `check` only builds them.
+  `Evaluator.evaluate`, the warm handshake (fresh evaluation, signature memo populated; B164), the engine's query
+  and `prepare`, and writes the verifications per honest handshake and the p50, p95 and p99 in
+  `perf/baseline.json`'s schema; `check` only builds them.
 - **Benchmarks on the physical ARM device live in a private sibling repository** (`revokt-bench`, same
   account): a personal account has no runner groups, and a self-hosted runner attached to a public
   repository is reachable by any fork's `pull_request` workflow, which GitHub's own hardening guide says

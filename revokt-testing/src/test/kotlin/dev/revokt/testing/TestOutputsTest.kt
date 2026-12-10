@@ -308,13 +308,11 @@ class TestOutputsTest {
         assertEquals(0, status.trustManagerCount)
         val tm = TestOutputs.trustManagerStatus().build()
         assertEquals(
-            listOf<Any?>(0, null, null, 0L, 0L, 0L, null),
+            listOf<Any?>(0, null, null, 0L, null),
             listOf(
                 tm.anchorCount,
                 tm.anchorSnapshotId,
                 tm.anchorSnapshotAgeMillis,
-                tm.pathCacheHits,
-                tm.verdictCacheHits,
                 tm.anchorRefreshFailures,
                 tm.lastAnchorRefreshFailedAtMillis,
             ),
@@ -777,7 +775,6 @@ class TestOutputsTest {
                 .fallbackUsed(s.fallbackUsed)
                 .verifierErrors(s.verifierErrors)
                 .candidatesDropped(s.candidatesDropped)
-                .verdictCacheHits(s.verdictCacheHits)
                 .storeFailures(s.storeFailures)
                 .trustManagerCount(s.trustManagerCount)
                 .droppedEvents(s.droppedEvents)
@@ -796,8 +793,6 @@ class TestOutputsTest {
                 .anchorCount(t.anchorCount)
                 .anchorSnapshotId(t.anchorSnapshotId)
                 .anchorSnapshotAgeMillis(t.anchorSnapshotAgeMillis)
-                .pathCacheHits(t.pathCacheHits)
-                .verdictCacheHits(t.verdictCacheHits)
                 .anchorRefreshFailures(t.anchorRefreshFailures)
                 .lastAnchorRefreshFailedAtMillis(t.lastAnchorRefreshFailedAtMillis)
                 .build()

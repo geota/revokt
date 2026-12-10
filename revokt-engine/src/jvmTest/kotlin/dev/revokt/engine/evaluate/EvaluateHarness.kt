@@ -27,7 +27,6 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
-import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
@@ -172,7 +171,7 @@ internal class Run(
             fallback: PathBuilderFallback?,
             now: Long,
         ): PathDecision {
-            val index = CandidateIndex(f.snapshot)
+            val index = f.index()
             val sym = SymVerifier(f.ok, f.unsupported)
             val context =
                 DecideContext(
@@ -216,7 +215,6 @@ internal fun decision(
         serial = if (status == PathStatus.PARSE_FAILED) null else byteArrayOf(1),
         scts = emptyList(),
         findings = emptyList(),
-        buildThrew = false,
         parses = List(presented) { null },
     )
 }

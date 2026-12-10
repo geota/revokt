@@ -547,13 +547,9 @@ class PlainDelegateChainTest {
         assertSame(verified, manager.checkServerTrusted(presented, "RSA", HOST))
         // Two platform validations, the second the null-host retry; decision step 4 asks nothing more.
         assertEquals(listOf("three:UNKNOWN:leaf.example", "three:UNKNOWN:null"), delegate.calls)
-        assertEquals(1, events.size)
-        assertEquals(
-            ChainSource.PLATFORM,
-            events
-                .single()
-                .verdict.path.source,
-        )
+        // The engine-overload call and the 3-arg call are two eligible evaluations, each emitting its own event (B164).
+        assertEquals(2, events.size)
+        assertEquals(listOf(ChainSource.PLATFORM, ChainSource.PLATFORM), events.map { it.verdict.path.source })
     }
 
     @Test

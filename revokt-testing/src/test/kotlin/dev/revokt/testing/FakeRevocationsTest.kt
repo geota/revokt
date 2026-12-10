@@ -139,17 +139,15 @@ class FakeRevocationsTest {
     }
 
     @Test
-    fun `a second call without the leaf is a verdict-cache miss and Accepted, fake 1 then fake 2`() {
+    fun `a second call without the leaf is Accepted on the next evaluation, fake 1 then fake 2`() {
         val leaf = FakePki.leaf()
         val revokt = started()
         val events = revokt.listen()
         FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
         val first = assertIs<Verdict.Rejected>(verdictOf(revokt, events, leaf))
         assertEquals("fake/1", first.dataStates.getValue(Dataset.CRLITE).generationId)
-        val hits = revokt.status().verdictCacheHits
         FakeRevokt.setRevoked(revokt, emptyList())
         val second = assertIs<Verdict.Accepted>(verdictOf(revokt, events, leaf))
-        assertEquals(hits, revokt.status().verdictCacheHits, "the new epoch misses the verdict cache")
         assertEquals("fake/2", second.dataStates.getValue(Dataset.CRLITE).generationId)
         assertEquals(
             "fake/2",

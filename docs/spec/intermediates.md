@@ -75,7 +75,7 @@ blocks, or whose certificate is over the cap, not strict DER or unparseable, is 
 logged once per generation at `WARN` through `RevoktLogger`. The **preload keys** are the `SHA-256(rawSpki)` of the
 certificates kept. One immutable preload set per generation is shared by every trust manager's `CandidateIndex` and by
 `Evaluator.evaluate`: publishing it republishes each index with its anchors as they are and the new set, under a new
-`AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the path and verdict caches miss, and no
+`AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the next evaluation reads the new index, and no
 anchor is read again; a set that fails to build leaves the published one in place. A `refreshAnchors()` rebuild keeps
 the published set, rebuilds and republications run on the loader one at a time, and a rebuild keeps the current
 snapshot and id only when both its anchors' `sha256` and its `preloadGenerationId` equal the current ones
@@ -86,13 +86,17 @@ snapshot and id only when both its anchors' `sha256` and its `preloadGenerationI
 after the anchors and the presented certificates, related, deduplicated and checked as every candidate is (§5.1
 deferral rule and "Why this is sound"), each exploration charged to `MAX_EXPLORED`. A preload candidate whose link
 verifies is not a terminal while an anchor may be reached through it: the walk continues from it, and when that search
-ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first in exploration order
-being kept (the re-walk yields every one, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer)), and the walk goes on. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
+ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` path, only the first recorded being kept
+(the re-walk yields every one, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer)), and the walk goes on; a search ends
+before the search it was continued from, so of nested preload certificates the path to the one nearest the root is
+kept. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
 at an exhausted budget, which is `Budget`; either drops a recorded `PRELOAD` path. A walk that reaches no anchor is
 `NotFound` when it recorded no `PRELOAD` path, and otherwise goes to decision step 6 first: a fallback path decide can
 use is `Found([fallback], usedFallback = true)`, and failing that the `PRELOAD` path is `Found` with
 `terminalKind = PRELOAD` and `anchorSha256 = null` (§5.1 invariant), beside step 6's `FallbackNotUsed`. A `PRELOAD`
-path is a found path for L3, so `NO_ISSUER` does not fire for it.
+path is a found path for L3, so `NO_ISSUER` does not fire for it. A walk with no path at all, where a path through a
+presented certificate that is not strict DER exists, is `NOT_DER` (§5.1 step 6) when that path ends at a preload
+certificate as when it ends at an anchor (walker fixture (au)).
 
 **The `NOT_ENROLLED` split** (decision step 8; `EnrolmentSplitTest`). When the engine answers `NOT_ENROLLED` for an
 evaluated key and the decision's index holds a preload set, the key is looked up among the preload keys: a key among

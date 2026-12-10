@@ -7,7 +7,7 @@ package dev.revokt
  * The policy result of one evaluation (spec §4), independent of `Enforcement`: [Rejected] means "policy says reject",
  * and only the trust manager decides whether to throw. Closed: exactly [Accepted] and [Rejected]. Both are output types,
  * values with a private constructor and an internal builder; equality, hashing and `toString` are by content
- * except [elapsedNanos], a timing field, and the internal cache key `generationEpoch`. Every field is plain data:
+ * except [elapsedNanos], a timing field, and the internal diagnostic epoch `generationEpoch`. Every field is plain data:
  * rules, findings and data states, no lambdas and no platform objects, so the same facts can be handed to a policy
  * language later (#81, #84).
  */
@@ -38,7 +38,7 @@ public sealed interface Verdict {
     /** An entry for every required and every consulted dataset, on every verdict, `ENGINE_ERROR` included. */
     public val dataStates: Map<Dataset, Finding.DataState>
 
-    // generationEpoch, the verdict-cache key (§4: @RevoktInternalApi, not stable across processes), is declared on each
+    // generationEpoch, the diagnostic epoch (§4: @RevoktInternalApi, not stable across processes), is declared on each
     // class rather than here, because the API dump does not leave out an opt-in member of an interface.
 
     /** The policy accepts the chain: no fired `REJECT` rule is left once exemptions have run. */
@@ -61,7 +61,7 @@ public sealed interface Verdict {
         override val dataStates: Map<Dataset, Finding.DataState> = builder.dataStates
 
         /**
-         * The generation epoch the verdict was computed under: a verdict-cache key, not stable across processes, so not
+         * The generation epoch the verdict was computed under: a diagnostic epoch, not stable across processes, so not
          * part of equality, hashing or `toString`.
          */
         @RevoktInternalApi
@@ -158,7 +158,7 @@ public sealed interface Verdict {
         override val dataStates: Map<Dataset, Finding.DataState> = builder.dataStates
 
         /**
-         * The generation epoch the verdict was computed under: a verdict-cache key, not stable across processes, so not
+         * The generation epoch the verdict was computed under: a diagnostic epoch, not stable across processes, so not
          * part of equality, hashing or `toString`.
          */
         @RevoktInternalApi
@@ -250,7 +250,7 @@ private fun inPrecedence(rules: Set<Rule>): Set<Rule> = buildSet { Rule.PRECEDEN
 /**
  * Every field of [verdict] but `elapsedNanos` and `generationEpoch`, named, in declaration order: equality, hashing and
  * `toString` of both verdicts read this one list. `elapsedNanos` is a timing field (spec §4); `generationEpoch` is an
- * internal cache key a consumer cannot see, and not stable across processes.
+ * internal diagnostic epoch a consumer cannot see, and not stable across processes.
  */
 private fun fieldsOf(verdict: Verdict): List<Pair<String, Any?>> =
     listOf(

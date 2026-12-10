@@ -159,7 +159,6 @@ class TestOutputsJavaTest {
                 .fallbackUsed(1L)
                 .verifierErrors(1L)
                 .candidatesDropped(1L)
-                .verdictCacheHits(1L)
                 .storeFailures(1L)
                 .trustManagerCount(1)
                 .droppedEvents(1L)
@@ -176,8 +175,6 @@ class TestOutputsJavaTest {
                 .anchorCount(1)
                 .anchorSnapshotId(2L)
                 .anchorSnapshotAgeMillis(3L)
-                .pathCacheHits(4L)
-                .verdictCacheHits(5L)
                 .anchorRefreshFailures(6L)
                 .lastAnchorRefreshFailedAtMillis(7L)
                 .build();

@@ -137,8 +137,7 @@ class RevoktListenerTest {
     private var hosts = 0
 
     /**
-     * One handshake of [chain], each at a host of its own, so each is a verdict-cache miss and emits its event (a hit
-     * emits none, spec §5.1 flow step 3b).
+     * One handshake of [chain], each with a different host to distinguish events.
      */
     private fun Revokt.check() {
         trustManager.checkServerTrusted(chain, "UNKNOWN", "h${hosts++}.test")

@@ -205,7 +205,7 @@ class AndroidTrustManagerDeviceTest {
     }
 
     @Test
-    fun threeArgMemoLegOnOkHttpIsOneEventPerConnectionAndVerdictCacheWindow() {
+    fun threeArgMemoLegOnOkHttpEvaluatesEachCall() {
         val server = TlsServer(baseLeaf.chain, baseLeaf.keys.private).closed()
         val revokt = started()
         val events = events(revokt)
@@ -215,7 +215,7 @@ class AndroidTrustManagerDeviceTest {
         val second = TlsServer(baseLeaf.chain, baseLeaf.keys.private).closed()
         val client = client(revokt, delegate, CT, baseCa.certificate)
         assertEquals(200, client.get(CT, server.port))
-        assertEquals("the first connection: one event", 1, events.drain())
+        assertEquals("the first connection: two evaluations", 2, events.drain())
         // The delegate's 3-arg method answers both the handshake's decision step 4 (host', then the null-host retry)
         // and then OkHttp's 3-arg call, whose extension call at host' threw and whose memo hit took the retry.
         val hosts = delegate.threeArgHosts.toList()
@@ -230,14 +230,13 @@ class AndroidTrustManagerDeviceTest {
         assertEquals(200, client.get(CT, second.port))
         assertEquals("the second connection was a full handshake, not a resumption", 2, delegate.handshakeChecks.get())
         assertEquals("the second server's one handshake", 1, second.handshakes.get())
-        // A verdict-cache hit runs no decision step 4, so the second connection adds exactly its 3-arg call's two
-        // delegate calls: host', which threw, and the memo's null-host retry.
+        // Both the socket and 3-arg evaluations run again on the second connection.
         assertEquals(
             "its 3-arg call took the memo's retry too",
-            before + listOf(CT, null),
+            before + listOf(CT, null, CT, null),
             delegate.threeArgHosts.toList(),
         )
-        assertEquals("a second connection in the verdict cache's TTL window: none", 0, events.drain())
+        assertEquals("the second connection: two evaluations", 2, events.drain())
         assertEquals(listOf(1, 1), listOf(server.requests.size, second.requests.size))
     }
 

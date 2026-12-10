@@ -75,8 +75,6 @@ internal class RevoktConfig(
     val maxX5uBytes = builder.maxX5uBytes
     val maxChangesetRecords = builder.maxChangesetRecords
     val maxTrustManagers = builder.maxTrustManagers
-    val pathCacheEntries = builder.pathCacheEntries
-    val verdictCacheEntries = builder.verdictCacheEntries
     val pkixFallback = builder.pkixFallback
 
     /** The loader's timer and the schedule's jitter source (#147): internal test seams. */
@@ -98,7 +96,7 @@ internal class RevoktConfig(
 
     /**
      * Whether this is an Android runtime (spec §4 R `PLATFORM_TRUST_MISMATCH`), where `build()` has already required
-     * `AndroidPlatformTrust`: decision step 4 runs there (§5.1), and the path-cache key carries host'.
+     * `AndroidPlatformTrust`: decision step 4 runs there (§5.1).
      */
     val androidRuntime: Boolean = AndroidRuntime.isAndroid
 
@@ -174,10 +172,6 @@ private fun requireBuildable(builder: Revokt.Builder) {
     requireCap("maxChangesetRecords", builder.maxChangesetRecords.toLong(), RevoktLimits.MAX_CHANGESET_RECORDS.toLong())
     require(builder.maxTrustManagers >= 1) {
         "maxTrustManagers is ${builder.maxTrustManagers}: at least one trust manager must fit (spec §4 `limits { }`)"
-    }
-    require(builder.pathCacheEntries >= 1 && builder.verdictCacheEntries >= 1) {
-        "caches { pathEntries = ${builder.pathCacheEntries}; verdictEntries = ${builder.verdictCacheEntries} }: each " +
-            "cache holds at least one entry (spec §4 `caches { }`)"
     }
     fallbackRefusal(builder.pkixFallback, builder.policy)?.let { throw IllegalArgumentException(it) }
     // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.

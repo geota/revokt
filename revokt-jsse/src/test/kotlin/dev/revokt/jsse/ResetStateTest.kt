@@ -58,7 +58,7 @@ import kotlin.test.assertTrue
 /**
  * `resetState()`, `resetStateBlocking()` and `resetStateAsync()` as `Revokt` wires them (spec §4 `resetState`, test-plan
  * (h)): `STARTED` only, a loader task that keeps `store.version` and `.lock`, re-serves the seed with the anchor
- * snapshots untouched (a verdict-cache miss and a path-cache hit), is never `NO_DATA` while the previous generation is
+ * snapshots untouched, is never `NO_DATA` while the previous generation is
  * published, queues the first sync before it completes, completes on the I/O executor and is failed by `close()`. The
  * data side's rules (the delete, the swap, the empty snapshot before `engine.clear()`) are `CrliteRuntimeResetTest`'s.
  */
@@ -220,20 +220,16 @@ class ResetStateTest {
     }
 
     @Test
-    fun `h - a reset re-serves the seed, keeps store version and lock, and anchors - verdict miss, path hit`() {
+    fun `h - a reset re-serves the seed, keeps store version and lock, and anchors`() {
         val root = dir.resolve("store")
         val revokt = seeded(root = root).started()
         val seedId = revokt.crliteId()
         val tm = revokt.trustManager
         val first = revokt.evaluate(chain)
         revokt.evaluate(chain)
-        assertEquals(1, tm.caches.verdictCacheHits)
-        val paths = tm.caches.pathCacheHits
         val anchors = assertNotNull(tm.status()).anchorSnapshotId
         revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
         val after = revokt.evaluate(chain)
-        assertEquals(1, tm.caches.verdictCacheHits, "a new generationEpoch: the verdict cache misses")
-        assertEquals(paths + 1, tm.caches.pathCacheHits, "the anchor snapshot is untouched: the path cache hits")
         assertEquals(anchors, assertNotNull(tm.status()).anchorSnapshotId)
         assertEquals(seedId, revokt.crlite(after).generationId)
         assertTrue(revokt.crlite(after).fromSeed)

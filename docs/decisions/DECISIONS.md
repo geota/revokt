@@ -2115,6 +2115,37 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
   rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **the `PRELOAD` path kept is the first recorded, recorded when
+  its search ends, so of nested preload certificates the path to the one nearest the root is kept; a preload candidate
+  is one with a preload certificate's bytes, wherever it is yielded (B143).** intermediates.md said "only the first in
+  exploration order", which for leaf → I → I2 with both preloaded and no anchor reads either way: leaf → I (I is
+  explored first) or leaf → I → I2 (I2's search ends first, and B123 records a path "when no anchor is found through
+  it"). The leaf-issuer key is I's in both; the reported path, and so what the L1/L2 layer tests on it (onecrl.md §4),
+  differs. Nested preload certificates are the usual shape: in the corpus chain letsencrypt.org → YE2 → ISRG Root X2
+  (cross-signed by X1), with both intermediates preloaded and no ISRG root in the snapshot, the longer path holds the
+  shorter as a prefix, so a OneCRL-listed cross-certificate above YE2 is tested on the reported path without a re-walk.
+  A presented certificate whose bytes are a preload certificate's (yielded at its presented position, §5.1 deferral
+  rule) ends a `PRELOAD` path as the preload copy would: the §5.1 invariant names a candidate "found in Mozilla's signed
+  preload by Mozilla's bytes", and equal bytes are the same certificate. intermediates.md and test-plan.md (au) now
+  state it.
+  - Firefox: a path ending at a preloaded intermediate is no path (`ERROR_UNKNOWN_ISSUER`, B123), so it has no rule to
+    follow; its `BuildForward` is a depth-first search like revokt's.
+  - webpki and upki: no preload (B123).
+  - Declined: keeping the path to the first explored preload candidate (leaf → I above), which tests fewer
+    certificates of the chain the platform accepted.
+- 2026-12-06 (lead, #528, for the maintainer to confirm): **a `PRELOAD` path through a presented certificate that is not
+  strict DER makes the decision `NOT_DER`, as an `ANCHOR` path through it does (B144).** Found by #537's review: when
+  the strict walk finds no path, decision step 6's second walk, which does not skip such certificates, can find one that
+  ends at a preload certificate. Step 6 said "no strict-DER path, but one through a certificate that is not → `NOT_DER`"
+  without saying whether a `PRELOAD` path counts. It counts: finding a path through a certificate that is not strict DER
+  is not finding none, and §9.2's rule is about the certificate, not where the path ends. With an empty preload the same
+  chain is `NO_ISSUER` (allowed by `DEFAULT`); with the preload it is `NOT_DER` (rejected), so the preload can turn an
+  allow into a reject, never the other way. §5.1 step 6, intermediates.md "The walk" and fixture (au) state it.
+  - Firefox (`cac25a6`): `BackCert::Init` rejects a certificate that is not DER before it is a candidate
+    (`pkixbuild.cpp` 141-146), so such a chain has no path and fails; revokt reports why, as for an `ANCHOR` path.
+  - webpki: `Cert::from_der` fails it before the name test (`verify_cert.rs` 112-113), the same.
+  - Declined: counting only `ANCHOR` paths in the second walk, which keeps the M1 verdict but reports a chain that has a
+    path through a malformed certificate as having none.
 - 2026-12-06 (lead, #522, for the maintainer to confirm): **the source's one backoff and `consecutiveFailures` live in
   every dataset's `updater.json` and are read as the latest and the highest (B156).** §7.1 "Datasets in one sync" gives
   the source one backoff and one failure count, while store.md keeps them in each dataset's per-source entry. A sync
@@ -2167,3 +2198,51 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   No reference reads such a file: Chromium compiles `kSPKIBlockList` in and webpki compiles `DISTRUSTED_SPKIS` in;
   Chromium's CRLSet header, the nearest JSON it reads, is a parsed dictionary whose unknown keys it ignores
   (`net/cert/crl_set.cc`). Firefox and upki have no bundled SPKI denylist file.
+- 2026-12-07 (lead, #526, for the maintainer to confirm): **the path cache keeps bounded exact L1/L2 keys of the
+  step-4 and validated fallback paths (B163).** The platform or PKIX fallback builder may complete a path with
+  certificates absent from the presented chain and revokt's anchor snapshot (PKIX fallback contract, §5.1).
+  Holding the actual path's detached DER and SPKI hashes, exact issuer and subject Name TLVs and serial INTEGER
+  content, in order with unreadable positions retained as gaps, permits a cache hit to test each current generation
+  without another platform or fallback call or retaining full DER or a parse. The fallback path is retained even
+  when the walk spent its budget. Above `MAX_DEPTH + 1`
+  positions or `MAX_PRESENTED_BYTES` total key bytes, only path-cache insertion is skipped, not the live evaluation
+  or its verdict-cache rules; no keys are truncated. The live presented-chain exemption contract stays unchanged.
+  Firefox `GetRevocationState` requires exact Name and serial bytes and the SPKI hash (`cert_storage/src/lib.rs:405-440`),
+  so a hash-only Name comparison is declined. upki's single `VerifiedPath` and our walker use a bounded path; the
+  Conscrypt reference has no validated-path cache. The detached-key cache strategy and its retention bound are revokt's,
+  not a reference verifier's. An incomplete L1/L2 check reports `ENGINE_ERROR` without erasing independent hits (§5.5).
+  *Amended 2026-12-09 by B164, below: with no path cache, nothing outlives the evaluation, so the detached keys,
+  their insertion bounds and the retest on a cache hit are dropped. What stands: step 8 tests the paths that
+  evaluation found, platform and fallback certificates that were neither presented nor anchors included, from
+  that evaluation's own parse, by exact Name and serial bytes and the SPKI hash; an incomplete check reports
+  `ENGINE_ERROR` without erasing independent hits.*
+
+- 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
+  unmerged cache-specific part of B163 is not applicable. For certificate-verification calls, not TLS session reuse,
+  the reference designs do not retain revokt-style completed paths or verdicts: see the prior B98/#423 review of
+  Firefox (mozilla::pkix `pkixbuild.cpp`), `references.md`'s Conscrypt `TrustManagerImpl` entry and revision 57
+  issuer/path comparison, and the #545 review of rustls-webpki 0.103.17 (`end_entity.rs`, lines 103–120;
+  `verify_cert.rs`, lines 45–55) and rustls-upki `9821cce` (`rustls-upki/src/lib.rs`, lines 90–134).
+  Firefox and Conscrypt were not re-read in that follow-up review. Evaluate every eligible call freshly against one
+  generation, policy and anchor snapshot, retaining only the existing VERIFIED-only cross-call signature memo,
+  independent acceptance memo and unrelated anchor/seed/engine caches. Emit and count every eligible trust-manager
+  and `Revokt.evaluate` evaluation (not `Evaluator.evaluate`), report ordinary timing, and run exemptions and shadow
+  policy as prescribed on each evaluation. Remove cache sizes, hit counters, hit detail,
+  TTLs, keys and storage; preserve public generation and enforced policy epochs. §2 goal 5 is warm evaluation
+  with the signature memo populated (p95 < 1 ms): #493 measured 37–163 µs warm uncached versus 3.5–7.2 µs cached
+  on the JVM; physical Android remains unmeasured. Declined: keeping the path or verdict cache as an optional
+  optimisation; it adds state and invalidation rules absent from the reference implementations.
+- 2026-12-09 (maintainer, B165): **the DER allocation budget is 2·len + 64 KiB and each input is measured on its
+  second decode on the same thread.** The JSON budget of revision 48 sets the constant-term precedent: the measured
+  steady-state worst excess over 2·len was 14,654 B across 1,872 inputs, while first decodes allocated up to about
+  300 KB in class loading. The fixed warm-up cannot cover all error paths; the first decode absorbs their one-off
+  class loading and JIT, and the parser keeps no state across calls. The coordinator's filter reading is to measure
+  `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
+  store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
+  allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
+- 2026-12-10 (maintainer, #526, PR #543 review must-fix 1): **`ONECRL` is exemptable by any predicate passed to an
+  explicit `exempt()`; `exemptAnchors` never covers it (B166).** `anchorIn` on the reported path's anchor is the
+  enterprise-CA example, not a limit, so the code stays as it is and onecrl.md §4 and the §8 table say so. `DENYLIST`
+  and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
+  restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
+  denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.

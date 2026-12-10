@@ -40,15 +40,15 @@ import okio.ByteString.Companion.toByteString
 internal class Cert private constructor(
     p: ParsedCertificate,
     canonicaliser: (ByteArray) -> String?,
-) {
+) : PathMatchCertificate {
     val der: ByteArray = p.der
-    val bytesHash: ByteString = der.toByteString().sha256()
+    override val bytesHash: ByteString = der.toByteString().sha256()
     val tbs: ByteArray = p.tbsBytes
     val sig: ByteArray = p.envelope.signature
     val tbsSigAlg: ByteArray = p.tbs.signature.bytes(tbs)
     val tbsSigOid: String = Keyability.algorithm(tbs, p.tbs.signature)?.let { Oid.dotted(tbs, it.first) }.orEmpty()
     val spki: ByteArray = p.rawSpki()
-    val spkiHash: ByteString = spki.toByteString().sha256()
+    override val spkiHash: ByteString = spki.toByteString().sha256()
     private val keyAlgorithm = Keyability.spki(tbs, p.tbs.spki, exact = false)?.first
     val keyOid: String = keyAlgorithm?.let { Oid.dotted(tbs, it.first) }.orEmpty()
     val curveOid: String? =
@@ -58,15 +58,15 @@ internal class Cert private constructor(
                 it.tag == OBJECT_IDENTIFIER
             }?.let { Oid.dotted(tbs, it.content) }
     val keyFamily: KeyFamily = KeyFamily.ofKey(keyOid)
-    val subjectRaw: ByteArray = p.rawSubject()
-    val issuerRaw: ByteArray = p.rawIssuer()
+    override val subjectRaw: ByteArray = p.rawSubject()
+    override val issuerRaw: ByteArray = p.rawIssuer()
     val canonicalSubject: String? = canonical(canonicaliser, subjectRaw)
     val canonicalIssuer: String? by lazy {
         if (issuerRaw.contentEquals(subjectRaw)) canonicalSubject else canonical(canonicaliser, issuerRaw)
     }
     val ski: ByteArray? = p.fields.ski?.bytes(tbs)
     val akiKeyId: ByteArray? = p.fields.akiKeyId?.bytes(tbs)
-    val serial: ByteArray = p.rawSerial()
+    override val serial: ByteArray = p.rawSerial()
 
     /** §6.1: the union over every SCT-list extension of the items §9.2 keeps, in first-seen order. */
     val scts: List<CrliteSct> = p.fields.scts.map { CrliteSct.of(it.logId, it.timestamp) }

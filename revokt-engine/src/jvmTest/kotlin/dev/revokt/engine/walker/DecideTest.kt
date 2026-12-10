@@ -25,7 +25,6 @@ import dev.revokt.testing.SymOids
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
@@ -55,7 +54,6 @@ class DecideTest {
             assertEquals(0, calls, "$case: no walk")
             assertEquals(0, fallback.calls, "$case: no fallback")
             assertContentEquals(WalkerCerts.cert(root.der).serial, d.serial, case)
-            assertFalse(d.buildThrew, case)
         }
     }
 
