@@ -12,6 +12,8 @@ import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import okio.ByteString.Companion.decodeHex
@@ -119,4 +121,89 @@ internal class PreloadInstallTest : PreloadFixture() {
         val stored = (intermediates.stored(checkNotNull(preloadLive())) as StoreRead.Found).value
         assertEquals(generation(Dataset.INTERMEDIATES).generationFile, stored.name)
     }
+
+    /** The generation file a sync of the fixture's collection stores, read back; its pointer and snapshot reset. */
+    private fun storedFile(): GenerationFile {
+        preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
+        val name = checkNotNull(preloadLive())
+        return (intermediates.readGeneration(name) as StoreRead.Found).value
+    }
+
+    private fun publication() =
+        Publication(fromSeed = false, seedFormat = null, staleGateOpen = true, nowMillis = ts + hour)
+
+    private fun install(
+        file: GenerationFile,
+        store: StoreLayout = intermediates,
+        serve: (StoredGeneration) -> DatasetGeneration?,
+    ): InstallResult = installRecords(file, store, snapshot, publication(), null, logger, serve)
+
+    @Test
+    fun `installRecords fails closed when the load-back or the serve does not give this generation`() {
+        val file = storedFile()
+        val epoch = snapshot.snapshot.generationEpoch
+        val served = { stored: StoredGeneration -> dataset().serve(stored, null) }
+        // The serve refuses it, gives another generation's id, or another file's name: STORE_FAILED, nothing published.
+        for (serve in listOf<(StoredGeneration) -> DatasetGeneration?>(
+            { null },
+            { served(it)?.copy(generationId = "0", preload = null) },
+            { served(it)?.copy(generationFile = "other") },
+        )) {
+            val failed = assertIs<InstallResult.Failed>(install(file, serve = serve))
+            assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+            assertEquals(epoch, snapshot.snapshot.generationEpoch)
+        }
+        // A serve that throws a fatal error: INTERNAL_ERROR, nothing published.
+        val fatal = assertIs<InstallResult.Failed>(install(file) { throw OutOfMemoryError("test") })
+        assertEquals(SyncFailure.INTERNAL_ERROR, fatal.failure)
+        // A load-back that does not read: STORE_FAILED.
+        storage.hidden = { "/generations/" in it }
+        val unread = assertIs<InstallResult.Failed>(install(file, serve = served))
+        assertEquals(SyncFailure.STORE_FAILED, unread.failure)
+        storage.hidden = { false }
+        // With no updater to write, the install flips and writes nothing more.
+        val updater = intermediates.updater(ts + hour)
+        assertIs<InstallResult.Installed>(install(file, serve = served))
+        assertEquals(updater, intermediates.updater(ts + hour))
+    }
+
+    @Test
+    fun `installRecords refuses a file of another dataset or channel before anything is written`() {
+        val file = storedFile()
+        val names = storage.names()
+        val other =
+            GenerationFile(
+                Dataset.ONECRL,
+                null,
+                file.freshness,
+                null,
+                file.signature,
+                file.signerLeafSha256,
+                file.records,
+                file.lastModified,
+            )
+        // The refusal is a non-fatal throw at the install's first step, a store step: STORE_FAILED.
+        val failed = assertIs<InstallResult.Failed>(install(other) { error("never served") })
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertEquals(names, storage.names())
+    }
+
+    @Test
+    fun `a Load step 2 callback that throws fails the load, and a fatal one propagates`() {
+        val name = checkNotNull(storedFile().let { preloadLive() })
+        val throwing = StoreLayout(storage, Dataset.INTERMEDIATES, null, places = { error("schema") })
+        assertEquals(StoreRead.Malformed, throwing.stored(name))
+        val fatal = StoreLayout(storage, Dataset.INTERMEDIATES, null, places = { throw OutOfMemoryError("test") })
+        assertFailsWith<OutOfMemoryError> { fatal.stored(name) }
+        val blobs = StoreLayout(storage, Dataset.INTERMEDIATES, null, blobsOf = { error("blobs") })
+        assertEquals(StoreRead.Malformed, blobs.stored(name))
+    }
+
+    private fun dataset(): IntermediatesDatasetSync =
+        IntermediatesDatasetSync(
+            client(preloadServer().fetcher, sources).forDataset(Dataset.INTERMEDIATES),
+            intermediates,
+            snapshot,
+            logger,
+        )
 }
