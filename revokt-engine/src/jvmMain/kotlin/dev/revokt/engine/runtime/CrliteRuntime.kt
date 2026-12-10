@@ -24,7 +24,6 @@ import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
-import dev.revokt.RevoktWarning
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncFailure
@@ -218,15 +217,13 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var seedHeaderFailed = false
 
-    /** Guards the writes of [sticky]. */
-    private val stickyLock = Any()
+    private val sticky = StickyWarnings()
 
-    /**
-     * The session-sticky warnings raised so far (spec §4 `RevoktState.warnings`): the store's and the seed's, one per
-     * code and dataset, the first kept, in the order raised. Replaced whole under [stickyLock], read without it.
-     */
-    @Volatile
-    private var sticky: List<RevoktWarning> = emptyList()
+    /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
+    internal val denylist =
+        DenylistStep(snapshot, logger, { emptySnapshot(crlite, pending = false, epoch = it, others = others) }) {
+            sticky.add(WarningCode.SEED_UNREADABLE, Dataset.DENYLIST, it)
+        }
 
     /**
      * The served seed generation's signed `<ts>` and the clock reading of the step that took it, for
@@ -283,7 +280,7 @@ public class CrliteRuntime internal constructor(
         val open = StoreOpen.open(storage, logger)
         active.target = open.storage
         opened = open
-        open.warning?.let { warn(it, null, open.message ?: it.name) }
+        open.warning?.let { sticky.add(it, null, open.message ?: it.name) }
     }
 
     /**
@@ -719,7 +716,9 @@ public class CrliteRuntime internal constructor(
         val kept = !resolved && !reloaded.snapshot.yieldsGeneration()
         if (kept) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
         recovery?.let(::settle)
-        val swapFatal = guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, ::clear) }
+        // An empty swap keeps the denylist start() loaded: the instance's for its life, never stored (onecrl.md §3).
+        val swapFatal =
+            guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, denylist::clear) }
         reportNoData()
         return ResetEnd(fatal, fatal ?: swapFatal)
     }
@@ -748,7 +747,7 @@ public class CrliteRuntime internal constructor(
             "the start task left no generation (the stored one does not load or its read failed, and the seed does " +
                 "not install), so NO_DATA rejects every handshake until one installs (spec §4)"
         logger.safeLog(LogLevel.ERROR, "${WarningCode.SEED_UNREADABLE}: $message")
-        warn(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, message)
+        sticky.add(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, message)
     }
 
     /**
@@ -918,30 +917,10 @@ public class CrliteRuntime internal constructor(
      * a seed that opened no archive, which carries none of its own; the loader logs the others.
      */
     private fun noteSeed(load: SeedLoad) {
-        for (w in load.warnings) warn(w)
+        for (w in load.warnings) sticky.add(w)
         if (load is SeedLoad.Absent) {
             logAbsent()
-            warn(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, ABSENT)
-        }
-    }
-
-    private fun warn(
-        code: WarningCode,
-        dataset: Dataset?,
-        message: String,
-    ) = warn(
-        RevoktWarning
-            .Builder()
-            .code(code)
-            .dataset(dataset)
-            .message(message)
-            .build(),
-    )
-
-    /** Adds [w] to [sticky] unless a warning of its code and dataset is there. */
-    private fun warn(w: RevoktWarning) {
-        synchronized(stickyLock) {
-            if (sticky.none { it.code == w.code && it.dataset == w.dataset }) sticky = sticky + w
+            sticky.add(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, ABSENT)
         }
     }
 
@@ -1036,7 +1015,7 @@ public class CrliteRuntime internal constructor(
                 )
         val since = record?.let { it.sources[id]?.lastVerifiedAtMillis ?: it.seedInstalledAtMillis }
         // The sticky codes, then the last sync's CAP_NEAR_LIMIT: true until a sync that does not raise it.
-        val warnings = if (started) sticky + sync?.warnings.orEmpty() else emptyList()
+        val warnings = if (started) sticky.values + sync?.warnings.orEmpty() else emptyList()
         return RevoktState
             .Builder()
             .lifecycle(lifecycle)
