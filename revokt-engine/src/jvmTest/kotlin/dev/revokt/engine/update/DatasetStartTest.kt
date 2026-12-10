@@ -16,6 +16,7 @@ import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
@@ -176,6 +177,10 @@ internal class DatasetStartTest : MultiDatasetFixture() {
     ): DatasetSync =
         object : DatasetSync(client(server().fetcher, sources).forDataset(dataset), layout, snapshot, logger) {
             override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
+
+            // INTERMEDIATES is published with a preload set: an empty one, these records carrying no attachment.
+            override fun preload(stored: StoredGeneration): PreloadSet? =
+                PreloadSet.build(stored.generationId, emptyList(), 0).takeIf { dataset == Dataset.INTERMEDIATES }
 
             override fun attempt(
                 now: Long,
@@ -416,6 +421,9 @@ internal class DatasetStartTest : MultiDatasetFixture() {
                     check(stored.timestampMillis != ts + hour) { "the set does not build" }
                     return super.serve(stored, updater, live)
                 }
+
+                override fun preload(stored: StoredGeneration): PreloadSet =
+                    PreloadSet.build(stored.generationId, emptyList(), 0)
 
                 override fun attempt(
                     now: Long,

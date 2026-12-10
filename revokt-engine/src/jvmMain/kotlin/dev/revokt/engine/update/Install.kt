@@ -147,6 +147,29 @@ internal fun install(
 /** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
 internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
 
+/**
+ * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file alone, no
+ * blobs and no `index.bin`), in spec §6.5's order with no engine step: the generation file's cap, then its write (not
+ * again when stored and re-hashing) → the load-back (the file re-read, re-hashed and through the dataset's Load step 2)
+ * → [serve], the handler's Load steps 3 and 4 over it, which builds what the snapshot publishes (an L1/L2 dataset's
+ * `PathEvidence` included) → publish (`generationEpoch++`) → flip the pointer → write [updater] when given.
+ *
+ * Nothing is live before every check passes, and nothing is deleted: a failure before the publish leaves [snapshot] and
+ * the pointer untouched. Every failure counts a store failure: a store failure, or a load-back or [serve] that refuses
+ * the file, is `STORE_FAILED`; any other throwable `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated]
+ * is true, as after a CRLite `activate`, and the next sync re-flips. Only the loader runs it, on its dispatcher.
+ */
+@Suppress("LongParameterList") // The install's inputs, and the handler's Load steps 3 and 4.
+internal fun installRecords(
+    file: GenerationFile,
+    store: StoreLayout,
+    snapshot: SnapshotRef,
+    publication: Publication,
+    updater: UpdaterRecord?,
+    logger: RevoktLogger,
+    serve: (StoredGeneration) -> DatasetGeneration?,
+): InstallResult = RecordsInstall(file, store, snapshot, publication, updater, logger, serve).run()
+
 /** The name of the generation file the engine serves for [dataset], as the snapshot published it, or null. */
 internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? =
     snapshot.datasets[dataset]?.takeIf { it.generationId != null }?.generationFile
@@ -273,6 +296,71 @@ private class Reflip(
             val failure = if (isFatal(t)) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
             InstallResult.Failed(failure, t, activated = true, storeFailures = storeFailures)
         }
+}
+
+/** One records-only install ([installRecords]). */
+@Suppress("LongParameterList") // installRecords' inputs.
+private class RecordsInstall(
+    private val file: GenerationFile,
+    store: StoreLayout,
+    snapshot: SnapshotRef,
+    publication: Publication,
+    private val updater: UpdaterRecord?,
+    private val logger: RevoktLogger,
+    private val serve: (StoredGeneration) -> DatasetGeneration?,
+) : PointerFlip(store, snapshot, publication) {
+    private var published = false
+    private var step = SyncFailure.STORE_FAILED
+
+    @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError included.
+    fun run(): InstallResult =
+        try {
+            steps()
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            fail(if (isFatal(t)) SyncFailure.INTERNAL_ERROR else step, t)
+        }
+
+    private fun steps(): InstallResult {
+        require(file.dataset == store.dataset && file.channel == null) { "a records-only generation of ${store.root}" }
+        readBefore()
+        val bytes = GenerationFileJson.write(file, store.generationCap)
+        if (bytes == null) {
+            // §6.5: never write a file this install's own load-back, or a later load, would refuse.
+            val detail = "the generation file is over maxJsonBytes (${store.maxJsonBytes}) + 64 KiB"
+            logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
+            return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
+        }
+        val name = store.putGeneration(bytes)
+        val stored =
+            (store.stored(name) as? StoreRead.Found)?.value?.takeIf { it.timestampMillis == file.lastModified }
+                ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
+        step = SyncFailure.INTERNAL_ERROR
+        val generation =
+            serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
+                ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
+        val current = snapshot.snapshot
+        val epoch = current.generationEpoch + 1
+        snapshot.publish(
+            GenerationSnapshot(epoch, current.datasets + (file.dataset to generation), current.coverageEndMillis),
+        )
+        published = true
+        step = SyncFailure.STORE_FAILED
+        store.point(Pointer(name, previous(name)))
+        updater?.let { store.writeUpdater(it, publication.nowMillis) }
+        val healed = pointerBefore is StoreRead.Malformed
+        val prunable = pointerBefore is StoreRead.Found && pointedBefore.values.all { it is StoreRead.Found }
+        return InstallResult.Installed(name, stored.generationId, epoch, storeFailures, healed, prunable)
+    }
+
+    /** Ends the install as [failure], counting its store failure; nothing is deleted. */
+    private fun fail(
+        failure: SyncFailure,
+        cause: Throwable?,
+    ): InstallResult {
+        storeFailures++
+        return InstallResult.Failed(failure, cause, activated = published, storeFailures = storeFailures)
+    }
 }
 
 /** One install's steps. */

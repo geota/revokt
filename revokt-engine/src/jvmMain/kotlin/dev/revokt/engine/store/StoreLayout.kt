@@ -63,6 +63,12 @@ internal class StoreLayout(
      * own checks, its handler's callback (onecrl.md §2, intermediates.md); every file passes by default.
      */
     val places: (GenerationFile) -> Boolean = { true },
+    /**
+     * The blobs a generation file of a dataset other than `CRLITE` names, by their signed SHA-256, read only once
+     * [places] passed it: an `INTERMEDIATES` generation's attachments (intermediates.md "Attachments"), which Load's step
+     * 3 re-hashes and prune keeps; none by default (a `ONECRL` generation has no blob, store.md).
+     */
+    val blobsOf: (GenerationFile) -> List<ByteString> = { emptyList() },
 ) {
     init {
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }

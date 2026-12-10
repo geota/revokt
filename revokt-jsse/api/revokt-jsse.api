@@ -82,6 +82,7 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final fun maxChangesetRecords (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxFilterBytes (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxJsonBytes (J)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun maxPreloadRecords (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxTrustManagers (I)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun maxX5uBytes (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun pathCacheEntries (I)Ldev/revokt/jsse/Revokt$Builder;
@@ -123,11 +124,13 @@ public final class dev/revokt/jsse/Revokt$Limits {
 	public final synthetic fun getMaxChangesetRecords ()I
 	public final synthetic fun getMaxFilterBytes ()J
 	public final synthetic fun getMaxJsonBytes ()J
+	public final synthetic fun getMaxPreloadRecords ()I
 	public final synthetic fun getMaxTrustManagers ()I
 	public final synthetic fun getMaxX5uBytes ()J
 	public final synthetic fun setMaxChangesetRecords (I)V
 	public final synthetic fun setMaxFilterBytes (J)V
 	public final synthetic fun setMaxJsonBytes (J)V
+	public final synthetic fun setMaxPreloadRecords (I)V
 	public final synthetic fun setMaxTrustManagers (I)V
 	public final synthetic fun setMaxX5uBytes (J)V
 }

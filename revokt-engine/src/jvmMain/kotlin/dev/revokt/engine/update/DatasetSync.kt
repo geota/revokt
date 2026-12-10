@@ -36,6 +36,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
@@ -315,7 +316,8 @@ internal abstract class DatasetSync(
      * default the generation is its records: published under its id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL`
      * file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, only for the `live`; else, and
      * when it is absent, the signed `<ts>`, so a lost poll time or a fallback never makes data look fresher), with the
-     * [evidence] an L1/L2 dataset carries. A store read here goes through [storeRead].
+     * [evidence] an L1/L2 dataset carries and the [preload] set an `INTERMEDIATES` one is. A store read here goes through
+     * [storeRead].
      */
     open fun serve(
         stored: StoredGeneration,
@@ -325,6 +327,8 @@ internal abstract class DatasetSync(
         val file = stored.file
         val evidence = evidence(stored)
         if (evidence == null && dataset in PATH_LAYER_RULES) return null
+        val preload = preload(stored)
+        if (preload == null && dataset == Dataset.INTERMEDIATES) return null
         val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
         val fromSeed = file.seedFormat != null
         val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
@@ -342,6 +346,7 @@ internal abstract class DatasetSync(
             generationFile = stored.name,
             signedTimestampMillis = file.lastModified.takeIf { polled },
             pathEvidence = evidence,
+            preload = preload,
         )
     }
 
@@ -351,6 +356,12 @@ internal abstract class DatasetSync(
      * would test nothing).
      */
     protected open fun evidence(stored: StoredGeneration): PathEvidence? = null
+
+    /**
+     * An `INTERMEDIATES` generation's [PreloadSet] over [stored] (intermediates.md "The generation": Load's steps 3 and
+     * 4), the handler's callback; null for any other dataset. An `INTERMEDIATES` generation without one does not load.
+     */
+    protected open fun preload(stored: StoredGeneration): PreloadSet? = null
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(

@@ -34,6 +34,7 @@ internal data class FetchLimits(
     val maxFilterBytes: Long = RevoktLimits.MAX_FILTER_BYTES,
     val maxChangesetRecords: Int = RevoktLimits.MAX_CHANGESET_RECORDS,
     val fetchTimeoutMillis: Long = RevoktLimits.FETCH_TIMEOUT,
+    val maxPreloadRecords: Int = RevoktLimits.MAX_PRELOAD_RECORDS,
 ) {
     init {
         require(maxJsonBytes >= RevoktLimits.MAX_JSON_BYTES) { "maxJsonBytes below MAX_JSON_BYTES: $maxJsonBytes" }
@@ -45,6 +46,9 @@ internal data class FetchLimits(
             "maxChangesetRecords below MAX_CHANGESET_RECORDS: $maxChangesetRecords"
         }
         require(fetchTimeoutMillis > 0) { "fetchTimeoutMillis must be positive, got $fetchTimeoutMillis" }
+        require(maxPreloadRecords >= RevoktLimits.MAX_PRELOAD_RECORDS) {
+            "maxPreloadRecords below MAX_PRELOAD_RECORDS: $maxPreloadRecords"
+        }
     }
 }
 
@@ -305,32 +309,55 @@ internal class RemoteSettingsClient(
         record: CrliteRecord,
         base: String,
     ): ClientResult<ByteString> {
-        val attachment = record.attachment
-        if (attachment.size > limits.maxFilterBytes) {
-            return ClientResult.Failed(
-                SyncFailure.ATTACHMENT_OVER_CAP,
-                "${record.id}: ${attachment.size} bytes declared, cap ${limits.maxFilterBytes}",
-            )
+        val a = record.attachment
+        return fetchSigned(record.id, a.sha256, a.size, a.location, base, limits.maxFilterBytes)
+    }
+
+    /**
+     * The signed attachment of the record [id] (its signed [sha256] and [size]) from [base] + its relative [location],
+     * capped at `min(size, cap)`: a declared [size] above [cap] is `ATTACHMENT_OVER_CAP` before any fetch, a failed
+     * fetch `ATTACHMENT_FETCH`, and a body whose size or SHA-256 is not the signed one `ATTACHMENT_MISMATCH`. CRLite's
+     * cap is `MAX_FILTER_BYTES`, an intermediates record's `MAX_X5U_BYTES` (spec §7.4 "Attachments").
+     */
+    @Suppress("LongParameterList") // The signed record's three attachment fields, the base and the cap.
+    fun fetchSigned(
+        id: String,
+        sha256: ByteString,
+        size: Long,
+        location: String,
+        base: String,
+        cap: Long,
+    ): ClientResult<ByteString> {
+        if (size > cap) {
+            return ClientResult.Failed(SyncFailure.ATTACHMENT_OVER_CAP, "$id: $size bytes declared, cap $cap")
         }
-        val url = joinUrl(base, attachment.location)
+        val url = joinUrl(base, location)
         val body =
-            when (val exchange = exchange(SyncFailure.ATTACHMENT_FETCH, url, attachment.size, cursor = null)) {
+            when (val exchange = exchange(SyncFailure.ATTACHMENT_FETCH, url, size, cursor = null)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Body -> exchange
             }
-        if (body.bytes.size.toLong() != attachment.size) {
-            return body.failed(
-                SyncFailure.ATTACHMENT_MISMATCH,
-                "${record.id}: ${body.bytes.size} bytes, signed size ${attachment.size}",
-            )
+        if (body.bytes.size.toLong() != size) {
+            return body.failed(SyncFailure.ATTACHMENT_MISMATCH, "$id: ${body.bytes.size} bytes, signed size $size")
         }
-        if (body.bytes.sha256() != attachment.sha256) {
-            return body.failed(
-                SyncFailure.ATTACHMENT_MISMATCH,
-                "${record.id}: SHA-256 differs from the signed hash",
-            )
+        if (body.bytes.sha256() != sha256) {
+            return body.failed(SyncFailure.ATTACHMENT_MISMATCH, "$id: SHA-256 differs from the signed hash")
         }
         return ClientResult.Ok(body.bytes, body.status, body.backoffMillis, body.size)
+    }
+
+    /**
+     * The collection's attachment bundle, `<base>bundles/<bucket>--<collection>.zip` (spec §7.4 "The bundle",
+     * Firefox's `Attachments.cacheAll`), joined to [base] with exactly one `/`: an unsigned body capped at
+     * `MAX_FILTER_BYTES`. A failure is `ATTACHMENT_FETCH`, which the caller never ends a sync with: each entry counts only
+     * when it matches a signed record.
+     */
+    fun fetchBundle(base: String): ClientResult<ByteString> {
+        val url = joinUrl(base, "bundles/${source.bucket}--$collection.zip")
+        return when (val exchange = exchange(SyncFailure.ATTACHMENT_FETCH, url, limits.maxFilterBytes, cursor = null)) {
+            is Exchange.Ended -> exchange.result
+            is Exchange.Body -> ClientResult.Ok(exchange.bytes, exchange.status, exchange.backoffMillis, exchange.size)
+        }
     }
 
     private sealed class Exchange {

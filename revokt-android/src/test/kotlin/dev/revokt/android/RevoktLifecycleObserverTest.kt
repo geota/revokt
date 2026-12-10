@@ -13,6 +13,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.revokt.CrliteChannel
+import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
@@ -339,7 +340,12 @@ class RevoktLifecycleObserverTest {
                 assertNull(appFailure.get())
                 assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
                 assertEquals(emptyList<String>(), warnings())
-                assertEquals(SyncOutcome.UNCHANGED, revokt.awaitLastSync().outcome)
+                // CRLite UNCHANGED; the intermediates, which no seed carries, INSTALLED (spec §7.4).
+                val first = revokt.awaitLastSync()
+                assertEquals(
+                    SyncOutcome.INSTALLED to setOf(Dataset.INTERMEDIATES),
+                    first.outcome to first.installed.keys,
+                )
                 assertNull(revokt.gated())
                 assertEquals("the start task's first sync, joined", syncs + 1, feed.syncs.get())
             }

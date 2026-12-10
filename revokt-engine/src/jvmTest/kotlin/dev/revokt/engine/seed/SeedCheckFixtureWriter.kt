@@ -5,9 +5,15 @@ package dev.revokt.engine.seed
 
 import dev.revokt.ClubcardCorpus
 import dev.revokt.CrliteChannel
+import dev.revokt.FetchRequest
+import dev.revokt.RevoktLimits
 import dev.revokt.engine.fetch.ScriptedFetcher
+import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.update.UpdateFixtures
+import dev.revokt.engine.verify.ContentSignature
+import dev.revokt.verify.JcaFixtures
 import java.io.File
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertIs
 
@@ -16,7 +22,9 @@ import kotlin.test.assertIs
  * x5u chain of [dev.revokt.engine.verify.X5uChainFixture], never a real or Mozilla key), recorded from [SeedJob] over the
  * scripted server, so the data/seed build runs its write, pack and smoke-load tasks with no network. Run only to
  * regenerate it: `./gradlew :revokt-engine:jvmTest --tests '*SeedCheckFixtureWriter*' -Drevokt.writeSeedFixture=$PWD/data/seed/src/test/resources/fixture`.
- * The attachments are routed to the committed `corpus/clubcard` filters rather than copied.
+ * The attachments are routed to the committed `corpus/clubcard` filters rather than copied. `monitor/changes` also lists
+ * the `intermediates` collection, a default one (spec §7.4), and its changeset, an empty collection at its own `<ts>`, is
+ * recorded after the job, so a `Revokt` syncing the fixture's source syncs it too (no attachment; its bundle is a 404).
  *
  * Files: `routes.tsv` (each URL the job fetched and the file that answers it, `corpus:<path>` for a corpus filter),
  * one `<n>.body` per other response, `pin.txt` (the test root's SPKI SHA-256), `now.txt` (the fetch clock) and
@@ -51,8 +59,39 @@ internal class SeedCheckFixtureWriter : SeedFixture() {
                     .append('\n')
                 response
             }
+        val preloadTs = ts - 2 * hour
+        val preloadUrl = "$base/buckets/security-state/collections/intermediates/changeset?_expected=$preloadTs"
+        server.overrides[monitor] = {
+            ok(
+                """{"changes":[{"id":"x","bucket":"security-state","collection":"cert-revocations",""" +
+                    """"last_modified":$ts},{"id":"z","bucket":"security-state","collection":"intermediates",""" +
+                    """"last_modified":$preloadTs}],"timestamp":$ts}""",
+            )
+        }
+        server.overrides[preloadUrl] = {
+            val payload = checkNotNull(ContentSignature.recordsJson(emptyList(), preloadTs))
+            val signature =
+                Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    JcaFixtures.sign(
+                        "SHA384withECDSAinP1363Format",
+                        leafKey.private,
+                        "Content-Signature:\u0000".encodeToByteArray() + payload,
+                    ),
+                )
+            ok(
+                """{"changes":[],"timestamp":$preloadTs,"metadata":{"signatures":""" +
+                    """[{"x5u":"$x5u","signature":"$signature","mode":"p384ecdsa"}]}}""",
+            )
+        }
         val now = ts + hour
         assertIs<SeedJobResult.Built>(SeedJob(source, recording, verifier, CrliteChannel.COMPAT).build(now))
+        recording.fetch(
+            FetchRequest
+                .Builder()
+                .url(preloadUrl)
+                .maxBodyBytes(RevoktLimits.MAX_JSON_BYTES)
+                .build(),
+        )
         File(dir, "routes.tsv").writeText(routes.toString())
         File(dir, "pin.txt").writeText(pinned.single().hex() + "\n")
         File(dir, "now.txt").writeText("$now\n")
