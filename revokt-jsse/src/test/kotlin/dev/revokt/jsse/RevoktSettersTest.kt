@@ -385,6 +385,7 @@ class RevoktSettersTest {
             val state = revokt.state.value
             assertTrue(state.warnings.any { it.code == WarningCode.SEED_UNREADABLE }, "${state.warnings}")
             // The fetching source configures ONECRL beside CRLITE (onecrl.md §2): both pending.
+            assertEquals(setOf(Dataset.CRLITE, Dataset.ONECRL), state.dataStates.keys)
             assertTrue(state.dataStates.values.all { it.pending }, "${state.dataStates}")
             revokt.enforcement = Enforcement.ENFORCE
             assertEquals(Enforcement.ENFORCE, revokt.enforcement)

@@ -40,9 +40,11 @@ backoff and feed-failure accounting. `MAX_CHANGESET_RECORDS` bounds attachment f
 record has no attachment, and the changeset is bounded by `MAX_JSON_BYTES` alone (`OneCrlSyncTest` "2,000 records
 install"). **The records** (`OneCrlSchemaTest`, fixtures (oc2), (oc3)), read as Firefox reads them
 (`RemoteSecuritySettings.sys.mjs:207-229`, `cert_storage/src/lib.rs:388-395`). Each record is an object with a string
-`id` (§7.1's merge needs it; anything else makes the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`, which a
-sync never reaches: §7.1 refuses a change that is not an object as `CHANGESET_MALFORMED`, and a record with no string
-`id`, which has no canonical payload, as `SIGNATURE_INVALID`). Each
+`id` (§7.1's merge needs it; anything else makes the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`). §7.1's
+earlier steps refuse most such changes first: a change that is not an object is `CHANGESET_MALFORMED`, and a record with
+no string `id` that is not a tombstone leaves the payload no canonical form, `SIGNATURE_INVALID`. A tombstone with no
+string `id` in a whole collection is left out of the signed payload, so the collection verifies as served and the
+schema refuses it, `SCHEMA_REJECTED`. Each
 record then gives at most one entry, by the first of two forms whose two members are both non-empty strings:
 - `issuerName` and `serialNumber`: the DER bytes of an issuer Name and the content bytes of a serial INTEGER;
 - else `subject` and `pubKeyHash`: the DER bytes of a subject Name and the SHA-256 of a SubjectPublicKeyInfo.

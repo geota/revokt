@@ -99,6 +99,14 @@ class OneCrlSchemaTest {
     }
 
     @Test
+    fun `a pubKeyHash gives an entry only at 32 bytes`() {
+        for ((size, expected) in listOf(31 to (0 to 1), 32 to (1 to 0), 33 to (0 to 1))) {
+            val read = read(subjectKey("r", pubKeyHash = b64(ByteArray(size) { it.toByte() })))
+            assertEquals(expected, read.set.size to read.skipped, "$size bytes")
+        }
+    }
+
+    @Test
     fun `fixture (oc3) enabled false, details and schema are not read`() {
         val read =
             read(

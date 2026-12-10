@@ -102,6 +102,36 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         ).syncOnce(now)
     }
 
+    /** One source over [server] whose handlers live across its syncs, as the runtime's do. */
+    private fun source(server: Server): RemoteSettingsSync {
+        oneCrl.serve(server)
+        val crlite = client(server.fetcher, sources)
+        return RemoteSettingsSync(
+            listOf(
+                CrliteDatasetSync(crlite, store, UpdateFixtures.TestEngine(), snapshot, logger),
+                OneCrlDatasetSync(crlite.forDataset(Dataset.ONECRL), oneCrlLayout, snapshot, logger),
+            ),
+            verifier,
+            logger,
+        )
+    }
+
+    /** What a failed OneCRL sync must leave as it was: the served generation, the pointer and updater.json's fields. */
+    private fun oneCrlState(): List<Any?> {
+        val updater = record(oneCrlLayout)
+        val entry = updater.sources[source.sourceId]
+        return listOf(
+            generation(Dataset.ONECRL),
+            (oneCrlLayout.pointer() as? StoreRead.Found)?.value,
+            updater.watermarkMillis,
+            entry?.lastVerifiedLastModified,
+            entry?.lastVerifiedAtMillis,
+            updater.datasetVerifiedPollAtMillis,
+            updater.datasetLastSuccessAtMillis,
+            oneCrlLayout.generationNames(),
+        )
+    }
+
     private fun evidence(): OneCrlSet = assertIs<OneCrlSet>(generation(Dataset.ONECRL).pathEvidence)
 
     private fun warnings(): List<String> =
@@ -194,9 +224,10 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     /**
-     * The schema's own arm (`SCHEMA_REJECTED`, `OneCrlSchemaTest`) sits behind §7.1's earlier steps on the wire: a change
-     * that is not an object is not the changeset envelope (`CHANGESET_MALFORMED`), and a record with no string id has no
-     * canonical payload (`SIGNATURE_INVALID`). Either fails ONECRL alone, the CRLite install of the same sync kept.
+     * §7.1's earlier steps refuse these before the schema: a change that is not an object is not the changeset envelope
+     * (`CHANGESET_MALFORMED`), and a record with no string id that is not a tombstone has no canonical payload
+     * (`SIGNATURE_INVALID`). Either fails ONECRL alone, the CRLite install of the same sync kept. A tombstone with no
+     * string id reaches the schema (`SCHEMA_REJECTED`, the test after these).
      */
     private fun failsAlone(
         failure: SyncFailure,
@@ -405,6 +436,165 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         val at = copy.size - 1 - seed % minOf(copy.size, 8)
         copy[at] = (copy[at].toInt() xor 0x01).toByte()
         return copy
+    }
+
+    @Test
+    fun `fixture (oc2) a tombstone with no string id in a whole collection is SCHEMA_REJECTED`() {
+        // The tombstone is left out of the signed payload (§7.1) but stops the merge, so the whole collection is
+        // verified as served and the record reaches the schema: SCHEMA_REJECTED, the live generation kept.
+        val server = server()
+        val sync = source(server)
+        sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
+        val before = oneCrlState()
+        oneCrl.ts = ts + hour
+        oneCrl.serve(server)
+        oneCrl.records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour) +
+            """{"deleted":true,"last_modified":${ts + hour}}"""
+        val run = sync.syncOnce(ts + 2 * hour)
+        assertEquals(
+            listOf(SyncOutcome.FAILED, SyncFailure.SCHEMA_REJECTED, Dataset.ONECRL, emptySet<Dataset>()),
+            run.result.summary(),
+        )
+        assertEquals(before, oneCrlState())
+        assertEquals("$ts", generation(Dataset.ONECRL).generationId)
+        assertEquals(1, entry(oneCrlLayout).consecutiveFailures)
+    }
+
+    @Test
+    fun `fixture (oc2) signature and x5u failures leave an installed OneCRL generation untouched`() {
+        val server = server()
+        val sync = source(server)
+        sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
+        val before = oneCrlState()
+        val records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
+        val failures =
+            listOf(
+                SyncFailure.SIGNATURE_INVALID to x5u,
+                SyncFailure.X5U_FETCH to "https://content-signature-2.cdn.mozilla.net/chains/absent.chain",
+            )
+        for ((n, failure) in failures.withIndex()) {
+            val (code, chain) = failure
+            oneCrl.ts = ts + hour
+            oneCrl.serve(server)
+            oneCrl.answer = {
+                ok(
+                    """{"changes":[${records.joinToString(",")}],"timestamp":${ts + hour},"metadata":""" +
+                        """{"signatures":[{"x5u":"$chain","signature":"${"A".repeat(128)}","mode":"p384ecdsa"}]}}""",
+                )
+            }
+            val run = sync.syncOnce(ts + (2 + n) * hour)
+            assertEquals(listOf(SyncOutcome.FAILED, code, Dataset.ONECRL), run.result.summary().take(3), "$code")
+            assertEquals(before, oneCrlState(), "$code")
+            assertEquals(n + 1, entry(oneCrlLayout).consecutiveFailures, "$code")
+        }
+        assertEquals(listOf<String?>("o1"), evidence().hits(listOf(cert(byteArrayOf(0x01))), 0))
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x02))), 0))
+    }
+
+    @Test
+    fun `a flip that fails after the publish is repaired by the next sync's re-flip`() {
+        val server = server()
+        val sync = source(server)
+        sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
+        val first = assertIs<StoreRead.Found<dev.revokt.engine.store.Pointer>>(oneCrlLayout.pointer()).value.live
+        oneCrl.ts = ts + hour
+        oneCrl.serve(server)
+        oneCrl.records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
+        storage.failWrite = { if (it == "onecrl/all/current") java.io.IOException("flip") else null }
+        val failed = sync.syncOnce(ts + 2 * hour)
+        assertEquals(
+            listOf(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, Dataset.ONECRL),
+            failed.result.summary().take(3),
+        )
+        // Published, so served, but the pointer and updater.json still name the first generation.
+        assertEquals("${ts + hour}", generation(Dataset.ONECRL).generationId)
+        val evidence = evidence()
+        assertEquals(listOf<String?>("o2"), evidence.hits(listOf(cert(byteArrayOf(0x02))), 0))
+        assertEquals(first, (oneCrlLayout.pointer() as StoreRead.Found).value.live)
+        assertEquals(ts, record(oneCrlLayout).watermarkMillis)
+        assertEquals(ts, entry(oneCrlLayout).lastVerifiedLastModified)
+        storage.failWrite = { null }
+        val repaired = sync.syncOnce(ts + 3 * hour)
+        repaired.assert(SyncOutcome.UNCHANGED)
+        val served = assertNotNull(generation(Dataset.ONECRL).generationFile)
+        assertEquals(
+            dev.revokt.engine.store
+                .Pointer(served, first),
+            (oneCrlLayout.pointer() as StoreRead.Found).value,
+        )
+        assertEquals(ts + hour, record(oneCrlLayout).watermarkMillis)
+        assertEquals(ts + hour, entry(oneCrlLayout).lastVerifiedLastModified)
+        assertEquals(ts + 3 * hour, record(oneCrlLayout).datasetVerifiedPollAtMillis)
+        assertEquals(ts + 3 * hour, generation(Dataset.ONECRL).sourceTimestampMillis)
+        assertTrue(evidence === evidence(), "the re-flip republishes the served generation's evidence")
+        assertEquals(setOf(served, first), oneCrlLayout.generationNames())
+    }
+
+    @Test
+    fun `an updater json write that fails after the flip is repaired by the next sync`() {
+        val server = server()
+        val sync = source(server)
+        sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
+        val first = (oneCrlLayout.pointer() as StoreRead.Found).value.live
+        oneCrl.ts = ts + hour
+        oneCrl.serve(server)
+        oneCrl.records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
+        storage.failWrite = { if (it == "onecrl/all/updater.json") java.io.IOException("updater") else null }
+        val failed = sync.syncOnce(ts + 2 * hour)
+        assertEquals(
+            listOf(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, Dataset.ONECRL),
+            failed.result.summary().take(3),
+        )
+        val served = assertNotNull(generation(Dataset.ONECRL).generationFile)
+        assertEquals(
+            dev.revokt.engine.store
+                .Pointer(served, first),
+            (oneCrlLayout.pointer() as StoreRead.Found).value,
+        )
+        assertEquals(ts, record(oneCrlLayout).watermarkMillis, "updater.json is the first install's")
+        storage.failWrite = { null }
+        sync.syncOnce(ts + 3 * hour).assert(SyncOutcome.UNCHANGED)
+        assertEquals(
+            dev.revokt.engine.store
+                .Pointer(served, first),
+            (oneCrlLayout.pointer() as StoreRead.Found).value,
+        )
+        assertEquals(ts + hour, record(oneCrlLayout).watermarkMillis)
+        assertEquals(ts + hour, entry(oneCrlLayout).lastVerifiedLastModified)
+        assertEquals(ts + 3 * hour, record(oneCrlLayout).datasetVerifiedPollAtMillis)
+        assertEquals(listOf<String?>("o2"), evidence().hits(listOf(cert(byteArrayOf(0x02))), 0))
+    }
+
+    @Test
+    fun `a watermark above the served generation refuses a changeset between them after a fall back to previous`() {
+        syncBoth(server()).assert(SyncOutcome.INSTALLED)
+        oneCrl.ts = ts + 2 * hour
+        oneCrl.records = oneCrl.records + listed("o3", byteArrayOf(0x03), at = ts + 2 * hour)
+        syncBoth(server(), now = ts + 3 * hour).assert(SyncOutcome.INSTALLED)
+        val pointer = (oneCrlLayout.pointer() as StoreRead.Found).value
+        // The live file rots: a restart serves previous, at ts, beside a watermark of ts + 2 h.
+        storage.write(oneCrlLayout.generationKey(pointer.live), "{}".encodeToByteArray())
+        snapshot.publish(
+            GenerationSnapshot(
+                snapshot.snapshot.generationEpoch + 1,
+                snapshot.snapshot.datasets +
+                    (Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, true, false)),
+                null,
+            ),
+        )
+        oneCrl.ts = ts + hour
+        oneCrl.records = listOf(listed("o1", byteArrayOf(0x01)), listed("o2", byteArrayOf(0x02), at = ts + hour))
+        val run = syncBoth(server(), now = ts + 4 * hour)
+        assertEquals(
+            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.ONECRL),
+            run.result.summary().take(3),
+        )
+        assertEquals("$ts", generation(Dataset.ONECRL).generationId, "previous, served")
+        assertEquals(pointer.previous, generation(Dataset.ONECRL).generationFile)
+        assertEquals(ts + 2 * hour, record(oneCrlLayout).watermarkMillis)
+        assertEquals(pointer, (oneCrlLayout.pointer() as StoreRead.Found).value)
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x02))), 0))
+        assertEquals(emptyList(), evidence().hits(listOf(cert(byteArrayOf(0x03))), 0))
     }
 
     @Test

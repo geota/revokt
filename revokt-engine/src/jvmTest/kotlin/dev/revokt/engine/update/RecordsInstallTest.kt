@@ -112,6 +112,39 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     }
 
     @Test
+    fun `a pointed generation that is absent or malformed makes the install not prunable, deleting nothing`() {
+        for (rot in listOf<(String) -> Unit>({ storage.delete(it) }, { storage.write(it, "{}".encodeToByteArray()) })) {
+            storage.names().toList().forEach(storage::delete)
+            snapshot.publish(before)
+            val first = assertIs<InstallResult.Installed>(install())
+            rot(layout.generationKey(first.name))
+            val names = storage.names().toSet()
+            val next = assertIs<InstallResult.Installed>(install(file(ts + hour)))
+            assertEquals(false to false, next.healed to next.prunable)
+            assertEquals(1, next.storeFailures, "the unreadable pointed generation, counted once")
+            assertTrue(storage.names().containsAll(names), "nothing deleted")
+            // No previous qualifies: the pointed one does not read.
+            assertEquals(Pointer(next.name, null), (layout.pointer() as StoreRead.Found).value)
+        }
+    }
+
+    @Test
+    fun `a pointed generation whose read throws fails the install before anything is written or flipped`() {
+        val first = assertIs<InstallResult.Installed>(install())
+        val pointer = (layout.pointer() as StoreRead.Found).value
+        val names = storage.names().toSet()
+        val published = snapshot.snapshot
+        storage.failRead = { if (it == layout.generationKey(first.name)) IOException("read") else null }
+        val failed = assertIs<InstallResult.Failed>(install(file(ts + hour)))
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertIs<IOException>(failed.cause)
+        storage.failRead = { null }
+        assertEquals(pointer, (layout.pointer() as StoreRead.Found).value)
+        assertEquals(names, storage.names().toSet())
+        assertSame(published, snapshot.snapshot)
+    }
+
+    @Test
     fun `a file over the cap is STORE_FAILED with nothing written or published`() {
         val failed = assertIs<InstallResult.Failed>(install(file(pad = 2 shl 20)))
         assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)

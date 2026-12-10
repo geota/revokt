@@ -297,10 +297,12 @@ tests; **live checks** are informational.
   OneCRL changeset with one valid record beside records carrying neither form, one member of a form, an undecodable or
   unpadded base64 value, or a 31-byte `pubKeyHash` → installs with the one valid entry, the others skipped and their
   count logged once at `WARN`; a record whose issuer-and-serial form does not decode beside a valid subject-and-key form
-  → skipped, with no fall back; a change that is not an object → `FAILED` with `CHANGESET_MALFORMED`, and a record
-  with no string `id` → `FAILED` with `SIGNATURE_INVALID` (§7.1's envelope and canonical-payload steps come before the
-  schema, whose own `SCHEMA_REJECTED` arm `OneCrlSchemaTest` holds at the record reader), each for `ONECRL` alone, the
-  CRLite install of the same sync kept, the sync's `outcome` `FAILED` and `consecutiveFailures` advanced; a
+  → skipped, with no fall back; a change that is not an object → `FAILED` with `CHANGESET_MALFORMED`, a record with no
+  string `id` that is not a tombstone → `FAILED` with `SIGNATURE_INVALID` (no canonical payload), and a whole
+  collection holding a tombstone with no string `id` → `FAILED` with `SCHEMA_REJECTED` (the tombstone is left out of
+  the signed payload, so the collection verifies and reaches the schema), the live OneCRL generation, watermark and
+  cursor unchanged; each for `ONECRL` alone, the CRLite install of the same sync kept, the sync's `outcome` `FAILED`
+  and `consecutiveFailures` advanced; a
   `cert-revocations` changeset served for `onecrl` → installs with no entries (§10 residual 18); **(oc3)** 2,000 valid
   records (over `MAX_CHANGESET_RECORDS`) → installs; a record with `enabled: false` → enforced; a record with both
   forms → an issuer-and-serial entry only, a certificate matching only its subject and key not hit; **(oc4)** a OneCRL changeset older than the
