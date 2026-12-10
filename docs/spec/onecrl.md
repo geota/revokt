@@ -138,7 +138,8 @@ null; it is never stored and never synced.
 chain, step 2's anchor leaf, a fallback path, and every path the re-walk completes (`PathLayerTest`). On each path every
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
 holds (presented, the anchor snapshot's, or the platform chain's). Each L1 and L2 dataset with a generation is tested;
-a dataset with none tests nothing, and a hit needs no other dataset.
+a dataset with none tests nothing, and a hit needs no other dataset. On the Android plain delegate a path the walk
+does not find is not tested (§10 residual 19, `EmudhraSuiteTest`).
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or

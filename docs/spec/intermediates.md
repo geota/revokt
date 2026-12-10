@@ -117,7 +117,9 @@ presented with G3B's two CCADB certificates under their roots (six are `NOT_DER`
 rejected by the denylist, §5.1 decision step 3, B139); the OneCRL records Mozilla published for the compromise,
 from the recorded OneCRL changeset that lists them; and the intermediates collection as recorded on 2026-10-23, which
 holds none of the listed intermediates. Where no real chain exists, a stand-in CA named like each listed intermediate
-signs fixture leaves under a fixture root with a fixture key; no key is recovered or used from the incident.
+signs fixture leaves under a fixture root with a fixture key; no key is recovered or used from the incident. On the
+Android plain delegate the omitted-intermediate case with a stand-in leaf, where the platform accepts the chain, is
+`NO_ISSUER(PLATFORM_ONLY)`, allowed in `DEFAULT` and rejected in `STRICT` (§10 residual 19).
 
 **Residual** (§10 residual 17). Remote Settings carries no signed time, so `LAST_VERIFIED_POLL` cannot detect a replay:
 a party that replays an older, validly signed changeset keeps `ageMillis` low while holding back newer records, until

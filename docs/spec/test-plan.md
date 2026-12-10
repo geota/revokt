@@ -1052,9 +1052,10 @@ tests; **live checks** are informational.
     (nameConstraints in the leaf) and `b6d56ade…` (a URI-only subjectAltName) → walked, status
     `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `Rejected(DENYLIST)` in both presets (G3B's SPKI `ebed6475…` is in
     `kSPKIBlockList`), and `ONECRL` fired beside it once the recorded OneCRL changeset is installed; stand-in leaves under a stand-in for each OneCRL-listed
-    eMudhra intermediate → the OneCRL rule (§7.5) on every path through it, with the intermediate presented and, on the
-    Android plain delegate, omitted (the preload holds no listed intermediate, so the omitted case is
-    `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see, #518); a stand-in leaf whose issuer key is in no preload, with the engine answering
+    eMudhra intermediate → the OneCRL rule (§7.5) on every path through it with the intermediate presented; on the
+    Android plain delegate, with the intermediate omitted and the platform accepting, the preload holds no listed
+    intermediate → `NO_ISSUER(PLATFORM_ONLY)`, allowed in `DEFAULT` and rejected in `STRICT` (§10 residual 19);
+    a stand-in leaf whose issuer key is in no preload, with the engine answering
     `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
     keys. No fixture holds a key recovered from the incident.
 - **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys

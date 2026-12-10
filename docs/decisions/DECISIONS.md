@@ -2211,3 +2211,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
   store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
   allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
+- 2026-12-10 (maintainer, #518): **an omitted listed intermediate on the Android plain delegate is a documented
+  residual, with no new mechanism (B167).** `verifiedChain` returns null and L1/L2 test only found paths; the preload
+  holds no OneCRL-listed intermediate (B124). Android's platform trust may accept a chain through eMudhra's
+  "EM DV TLS CA - G3B", cross-signed by the AOSP root "AAA Certificate Services", on Conscrypt predating the
+  2026-11-03 blocklist import (`c549700e`; `TrustManagerImpl.java:729-731, 777-779` at `dbd45d1b`). With the
+  intermediate omitted, the walk ends `NotFound` and the keyable-leaf case is `NO_ISSUER(PLATFORM_ONLY)`, allowed
+  in `DEFAULT` and rejected in `STRICT`; updated Conscrypt rejects G3B itself. §10 residual 19 records it, and
+  §8's enterprise `NO_ISSUER` exemption is unchanged.
+  - Firefox builds its own path; if no intermediate is found it returns `ERROR_UNKNOWN_ISSUER`, otherwise
+    `GetCertTrust` rejects the listed intermediate on OneCRL. webpki has only the presented intermediates and returns
+    `UnknownIssuer` for the missing-issuer case.
+  - Chrome completes its own path and applies CRLSet and `kSPKIBlockList` on every path
+    (`cert_verify_proc_builtin.cc:685-697` at `87c0b533`); its source of the missing intermediate was not checked.
+  - Declined: giving the walker the bundled denylist's certificates as last-resort candidates after the preload,
+    which would need a format carrying certificates and break onecrl.md §3's guarantee that the denylist takes no
+    part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
+    issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
+    outcome after an incident.
