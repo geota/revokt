@@ -32,23 +32,11 @@ public object RevoktLimits {
     /** The PKIX fallback is skipped for longer presented chains. */
     internal val FALLBACK_MAX_PRESENTED: Int = 8
 
-    /** Path-cache entries per trust manager, `caches { pathEntries }`'s default (spec §5.1 "Caches"). */
-    internal val PATH_CACHE_ENTRIES: Int = 256
-
-    /** A path-cache entry's life in milliseconds, absolute from insertion on the monotonic `TimeSource`. */
-    internal val PATH_CACHE_TTL: Long = 10L * 60 * 1_000
-
     internal val CROSS_CALL_MEMO_ENTRIES: Int = 1_024
 
     internal val ENGINE_CLOSE_DRAIN: Long = 5_000
 
     internal val FETCH_TIMEOUT: Long = 30_000
-
-    /** Verdict-cache entries per trust manager, `caches { verdictEntries }`'s default (spec §5.1 "Caches"). */
-    internal val VERDICT_CACHE_ENTRIES: Int = 1_024
-
-    /** A verdict-cache entry's life in milliseconds, absolute from insertion on the monotonic `TimeSource`. */
-    internal val VERDICT_CACHE_TTL: Long = 60_000
 
     /** Acceptance-memo entries per trust manager, the 3-arg null-host retry memo (spec §5.1 flow step 1). */
     internal val ACCEPTANCE_MEMO_ENTRIES: Int = 1_024

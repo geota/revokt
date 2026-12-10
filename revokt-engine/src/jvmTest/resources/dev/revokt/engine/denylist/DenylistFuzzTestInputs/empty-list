@@ -1,0 +1,1 @@
+{"denylistFormat":1,"date":"2026.12.07","inputs":[{"name":"chromium","commit":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","sha256":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"},{"name":"rustls-webpki","version":"0.0.0","cksum":"a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"}],"spkiSha256":[]}

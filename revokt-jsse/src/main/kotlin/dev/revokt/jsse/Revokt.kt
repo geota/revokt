@@ -36,7 +36,7 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
-import dev.revokt.engine.runtime.TrustManagerCaches
+import dev.revokt.engine.runtime.startDenylist
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.CoroutineDispatcher
@@ -276,11 +276,10 @@ public class Revokt private constructor(
     private val setterLock = Any()
 
     /**
-     * The (shadowPolicy, shadowPolicyEpoch) pair (spec §4), one `@Volatile` reference that a handshake reads once at flow
-     * step 2: the builder's shadow policy at epoch 0, then one pair per [shadowPolicy] setter call.
+     * One shadow policy reference, read once per handshake beside the enforced settings (spec §4).
      */
     @Volatile
-    private var shadow: PolicyPair<RevoktPolicy?> = PolicyPair(config.shadowPolicy, 0)
+    private var shadow: RevoktPolicy? = config.shadowPolicy
         set(value) {
             checkGuard("Revokt.shadow written") { Thread.holdsLock(setterLock) }
             field = value
@@ -312,14 +311,13 @@ public class Revokt private constructor(
      * under `OBSERVE` semantics, with the V codes that depend on a policy: every diagnostic is a `WARNING`, logged at
      * `WARN` and never thrown or added to `state`'s diagnostics, so a shadow can measure what the fleet's data cannot yet
      * support.
-     * Every call, `null` included, publishes the policy with a new epoch.
      */
     public var shadowPolicy: RevoktPolicy?
-        get() = shadow.policy
+        get() = shadow
         set(value) {
             synchronized(setterLock) {
                 warnShadow(value)
-                shadow = PolicyPair(value, shadow.epoch + 1)
+                shadow = value
             }
         }
 
@@ -407,11 +405,8 @@ public class Revokt private constructor(
         return validateConfiguration(config, policy, enforcement, started)
     }
 
-    /** The epoch of [shadowPolicy] (spec §4 `shadowPolicyEpoch`): 0 at `build()`, one more per setter call. */
-    internal val shadowPolicyEpoch: Long get() = shadow.epoch
-
-    /** What a handshake reads, once, beside [settingsNow]: the (shadowPolicy, shadowPolicyEpoch) pair (spec §4). */
-    internal val shadowNow: PolicyPair<RevoktPolicy?> get() = shadow
+    /** What a handshake reads, once, beside [settingsNow]: the shadow policy (spec §4). */
+    internal val shadowNow: RevoktPolicy? get() = shadow
 
     /** Logs [policy]'s own diagnostics under `OBSERVE` at `WARN` (spec §4 `shadowPolicy`; [validateShadow]). */
     private fun warnShadow(policy: RevoktPolicy?) {
@@ -437,8 +432,7 @@ public class Revokt private constructor(
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
      * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
-     * `verdictCacheHits` counts the verdicts served from a trust manager's verdict cache, which every counter but
-     * `pendingAllows` counts as a computed verdict. `trustManagerCount` is the live trust managers ([trustManager]),
+     * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
     public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
@@ -717,6 +711,8 @@ public class Revokt private constructor(
                     ?: runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
             // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
             runtime.openStore()
+            // The bundled denylist (onecrl.md §3 "Loading"): read once, on this thread, before the flip.
+            runtime.startDenylist()
             val step = runtime.startSeedHeader(soleSeed)
             if (step == CrliteRuntime.SeedStep.DECODE) decodeUnlocked()
             val loadSeed = step == CrliteRuntime.SeedStep.LOADER
@@ -732,6 +728,13 @@ public class Revokt private constructor(
                     "the enforcement or policy changed during start() so that the seed's synchronous load is now " +
                         "${if (soleSeed) "not " else ""}required (spec §4 S bullet): start() again"
                 }
+                // onecrl.md §3: the completed denylist read is authoritative. Reconcile warnings for the
+                // latest settings, without a second throwing gate if a source vanished during start().
+                val current = settings
+                val warnings =
+                    validateConfiguration(config, current.policy.policy, current.enforcement, null)
+                        .filter { it.severity == Severity.WARNING }
+                settings = Settings(current.enforcement, current.policy, warnings)
                 val done = CountDownLatch(1)
                 // The start task's first sync is queued from the flip on: a sync() then joins it (spec §4 `sync`).
                 val first = if (runtime.polls) CompletableFuture<SyncResult?>() else null
@@ -971,8 +974,7 @@ public class Revokt private constructor(
      * published and the engine then cleared, in that order. A handshake during the reset is never `NO_DATA` while the
      * previous generation is published. With a fetching source the first sync is queued before the call completes, as
      * the start task's: an automatic trigger, which the due-time gate finds due since the success it reads was deleted,
-     * and which a `sync()` from then on joins. Anchor snapshots are untouched, so the path caches keep their entries,
-     * while the verdict caches miss on the new epoch. A call that arrives while a reset is queued or running gets that
+     * and which a `sync()` from then on joins. Anchor snapshots are untouched; the next evaluation sees the new generation. A call that arrives while a reset is queued or running gets that
      * reset's end and queues none of its own.
      *
      * Throws [IllegalStateException] in `CREATED`, after [close], when [close] runs before the reset ends, and when a
@@ -1399,12 +1401,6 @@ public class Revokt private constructor(
         internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
             private set
 
-        internal var pathCacheEntries: Int = TrustManagerCaches.DEFAULT_PATH_ENTRIES
-            private set
-
-        internal var verdictCacheEntries: Int = TrustManagerCaches.DEFAULT_VERDICT_ENTRIES
-            private set
-
         internal var pkixFallback: Boolean = true
             private set
 
@@ -1503,22 +1499,6 @@ public class Revokt private constructor(
         public fun maxTrustManagers(count: Int): Builder = apply { maxTrustManagers = count }
 
         /**
-         * The path-cache entries per trust manager (spec §4 `caches { pathEntries }`, §5.1 `PATH_CACHE_ENTRIES`, default
-         * 256); [build] throws below 1.
-         */
-        public fun pathCacheEntries(count: Int): Builder = apply { pathCacheEntries = count }
-
-        /**
-         * The verdict-cache entries per trust manager (spec §4 `caches { verdictEntries }`, §5.1
-         * `VERDICT_CACHE_ENTRIES`, default 1,024); [build] throws below 1.
-         */
-        public fun verdictCacheEntries(count: Int): Builder = apply { verdictCacheEntries = count }
-
-        /** Sizes each trust manager's caches (Kotlin DSL; Java: [pathCacheEntries] and [verdictCacheEntries]). */
-        @JvmSynthetic
-        public fun caches(block: Caches.() -> Unit): Builder = apply { Caches(this).block() }
-
-        /**
          * Whether the PKIX fallback runs when the walker finds no path (spec §5.1 decision step 6); default true. The
          * fallback is load-bearing where `NO_ISSUER` allows, as under [RevoktPolicy.DEFAULT]: [build] throws when it is
          * disabled and the policy's `NO_ISSUER` outcome is `ALLOW`.
@@ -1543,7 +1523,6 @@ public class Revokt private constructor(
          * - the Remote Settings `baseUrl`, or a pinned `attachmentBaseUrl`, is not an `https` URL with a host, no
          *   userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch path accepts;
          * - a download or record cap is below its `RevoktLimits` constant, or `maxTrustManagers` is below 1;
-         * - a cache size (`caches { }`) is below 1;
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
@@ -1617,25 +1596,6 @@ public class Revokt private constructor(
             get() = builder.maxTrustManagers
             set(value) {
                 builder.maxTrustManagers(value)
-            }
-    }
-
-    /** The `caches { }` scope (spec §4): each trust manager's path- and verdict-cache sizes, each at least 1. */
-    public class Caches internal constructor(
-        private val builder: Builder,
-    ) {
-        @get:JvmSynthetic @set:JvmSynthetic
-        public var pathEntries: Int
-            get() = builder.pathCacheEntries
-            set(value) {
-                builder.pathCacheEntries(value)
-            }
-
-        @get:JvmSynthetic @set:JvmSynthetic
-        public var verdictEntries: Int
-            get() = builder.verdictCacheEntries
-            set(value) {
-                builder.verdictCacheEntries(value)
             }
     }
 }

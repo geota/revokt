@@ -43,7 +43,7 @@ public fun CrliteRuntime.testDataEngine(formats: Set<FilterFormat>): TestDataEng
 /**
  * Publishes the [TestDataEngine]'s own generation (spec testing.md `setRevoked`), on the loader only: [install] replaces
  * the engine's data and returns its generation id, then the `CRLITE` entry is that id, not from a seed, not pending,
- * `RECORD_LAST_MODIFIED` at [nowMillis], with `generationEpoch++` so the verdict caches miss. It writes nothing else: no
+ * `RECORD_LAST_MODIFIED` at [nowMillis], with `generationEpoch++`. It writes nothing else: no
  * store, seed, pin, rollback floor or `updater.json`, and no sync result. Throws [IllegalArgumentException] before
  * [install] runs as [testDataEngine] does, [formats] being the engine's, read at `build()`.
  */

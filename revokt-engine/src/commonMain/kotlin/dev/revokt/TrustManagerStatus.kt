@@ -4,7 +4,7 @@
 package dev.revokt
 
 /**
- * One trust manager's anchor snapshot, cache hits and anchor-refresh failures (spec §4
+ * One trust manager's anchor snapshot and anchor-refresh failures (spec §4
  * `RevoktTrustManager.status()`): cheap to take, and not atomic across fields. A trust manager reports one only while
  * its owning `Revokt` is `STARTED`; while it is `CREATED` or `CLOSED` it runs flow step 1 only and reports null. An
  * output type: a value with a private constructor and an internal builder, equal by content except
@@ -22,17 +22,11 @@ public class TrustManagerStatus private constructor(
      */
     public val anchorCount: Int = builder.anchorCount
 
-    /** The current anchor snapshot's id, which keys both caches; a `refreshAnchors()` that finds new anchors advances it. */
+    /** The current anchor snapshot's id; a `refreshAnchors()` that finds new anchors advances it. */
     public val anchorSnapshotId: Long? = builder.anchorSnapshotId
 
     /** How long ago the current anchor snapshot was built, on the wall clock. A timing field. */
     public val anchorSnapshotAgeMillis: Long? = builder.anchorSnapshotAgeMillis
-
-    /** Path-cache hits on this trust manager. */
-    public val pathCacheHits: Long = builder.pathCacheHits
-
-    /** Verdict-cache hits on this trust manager. */
-    public val verdictCacheHits: Long = builder.verdictCacheHits
 
     /** `refreshAnchors()` rebuilds that failed, each keeping the snapshot before it. */
     public val anchorRefreshFailures: Long = builder.anchorRefreshFailures
@@ -46,8 +40,6 @@ public class TrustManagerStatus private constructor(
             it.anchorCount = anchorCount
             it.anchorSnapshotId = anchorSnapshotId
             it.anchorSnapshotAgeMillis = anchorSnapshotAgeMillis
-            it.pathCacheHits = pathCacheHits
-            it.verdictCacheHits = verdictCacheHits
             it.anchorRefreshFailures = anchorRefreshFailures
             it.lastAnchorRefreshFailedAtMillis = lastAnchorRefreshFailedAtMillis
         }
@@ -57,8 +49,6 @@ public class TrustManagerStatus private constructor(
         listOf(
             "anchorCount" to anchorCount,
             "anchorSnapshotId" to anchorSnapshotId,
-            "pathCacheHits" to pathCacheHits,
-            "verdictCacheHits" to verdictCacheHits,
             "anchorRefreshFailures" to anchorRefreshFailures,
             "lastAnchorRefreshFailedAtMillis" to lastAnchorRefreshFailedAtMillis,
         )
@@ -76,8 +66,6 @@ public class TrustManagerStatus private constructor(
         public var anchorCount: Int = 0
         public var anchorSnapshotId: Long? = null
         public var anchorSnapshotAgeMillis: Long? = null
-        public var pathCacheHits: Long = 0
-        public var verdictCacheHits: Long = 0
         public var anchorRefreshFailures: Long = 0
         public var lastAnchorRefreshFailedAtMillis: Long? = null
 

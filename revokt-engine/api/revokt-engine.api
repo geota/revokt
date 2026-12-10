@@ -304,6 +304,7 @@ public final class dev/revokt/Finding$VerifierError : dev/revokt/Finding {
 }
 
 public final class dev/revokt/Freshness : java/lang/Enum {
+	public static final field ARTIFACT_DATE Ldev/revokt/Freshness;
 	public static final field LAST_VERIFIED_POLL Ldev/revokt/Freshness;
 	public static final field RECORD_LAST_MODIFIED Ldev/revokt/Freshness;
 	public static final field SEED_SIGNED_TIME Ldev/revokt/Freshness;
@@ -625,7 +626,6 @@ public final class dev/revokt/RevoktStatus {
 	public final fun getStoreFailures ()J
 	public final fun getTrustManagerCount ()I
 	public final fun getUnevaluated ()Ljava/util/Map;
-	public final fun getVerdictCacheHits ()J
 	public final fun getVerifierErrors ()J
 	public final fun getWouldRejects ()Ljava/util/Map;
 	public fun hashCode ()I
@@ -812,8 +812,6 @@ public final class dev/revokt/TrustManagerStatus {
 	public final fun getAnchorSnapshotAgeMillis ()Ljava/lang/Long;
 	public final fun getAnchorSnapshotId ()Ljava/lang/Long;
 	public final fun getLastAnchorRefreshFailedAtMillis ()Ljava/lang/Long;
-	public final fun getPathCacheHits ()J
-	public final fun getVerdictCacheHits ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -22,6 +22,7 @@ import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.hasDenylistSource
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.net.URISyntaxException
@@ -75,8 +76,6 @@ internal class RevoktConfig(
     val maxChangesetRecords = builder.maxChangesetRecords
     val maxPreloadRecords = builder.maxPreloadRecords
     val maxTrustManagers = builder.maxTrustManagers
-    val pathCacheEntries = builder.pathCacheEntries
-    val verdictCacheEntries = builder.verdictCacheEntries
     val pkixFallback = builder.pkixFallback
 
     /** The loader's timer and the schedule's jitter source (#147): internal test seams. */
@@ -98,7 +97,7 @@ internal class RevoktConfig(
 
     /**
      * Whether this is an Android runtime (spec §4 R `PLATFORM_TRUST_MISMATCH`), where `build()` has already required
-     * `AndroidPlatformTrust`: decision step 4 runs there (§5.1), and the path-cache key carries host'.
+     * `AndroidPlatformTrust`: decision step 4 runs there (§5.1).
      */
     val androidRuntime: Boolean = AndroidRuntime.isAndroid
 
@@ -139,8 +138,13 @@ internal class RevoktConfig(
     /** This build's place in the process's sequence, from 1: the loader thread's name (spec §5.1). */
     val sequence: Long = BUILDS.incrementAndGet()
 
-    /** Whether [dataset] has a local data source: a seed, for `CRLITE`. */
-    fun hasLocalSource(dataset: Dataset): Boolean = dataset == Dataset.CRLITE && seed != null
+    /** Whether [dataset] has a local data source: the CRLite seed or the bundled denylist. */
+    fun hasLocalSource(dataset: Dataset): Boolean =
+        when (dataset) {
+            Dataset.CRLITE -> seed != null
+            Dataset.DENYLIST -> runtime.hasDenylistSource()
+            else -> false
+        }
 
     /** Whether [dataset] has a fetching source: a Remote Settings source with a collection for it. */
     fun hasFetchingSource(dataset: Dataset): Boolean = remoteSettings?.collection(dataset) != null
@@ -170,10 +174,6 @@ private fun requireBuildable(builder: Revokt.Builder) {
     requireCap("maxPreloadRecords", builder.maxPreloadRecords.toLong(), RevoktLimits.MAX_PRELOAD_RECORDS.toLong())
     require(builder.maxTrustManagers >= 1) {
         "maxTrustManagers is ${builder.maxTrustManagers}: at least one trust manager must fit (spec §4 `limits { }`)"
-    }
-    require(builder.pathCacheEntries >= 1 && builder.verdictCacheEntries >= 1) {
-        "caches { pathEntries = ${builder.pathCacheEntries}; verdictEntries = ${builder.verdictCacheEntries} }: each " +
-            "cache holds at least one entry (spec §4 `caches { }`)"
     }
     fallbackRefusal(builder.pkixFallback, builder.policy)?.let { throw IllegalArgumentException(it) }
     // A binding's fetcher checks its own client (spec §4 `http`), after the builder's own checks.

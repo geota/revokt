@@ -122,13 +122,20 @@ and takes no part in path building, so the worst a forged denylist does is rejec
 
 **Loading** (`DenylistLoadTest`, fixtures (dl1), (dl2)). `start()` reads `/revokt/denylist.json` through `SeedSource::class.java.classLoader`,
 then the thread context loader, synchronously before the lifecycle flip, so no handshake past flow step 1 runs without
-it; there is no configuration member. Absent from the classpath, `DENYLIST` has no generation and nothing is reported
-beyond `dataStates`. A file over `MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
-that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending), or one whose read
+it; there is no configuration member. For the configuration diagnostics in spec §4, a bundled denylist is a local
+data source when the resource is present, including when unreadable; before the read, a failed resource lookup is
+not treated as absence. Each validation pass that needs denylist presence observes it once. After the read, its
+presence is the completed read's outcome for the life of the instance. Before the flip, startup reconciles the
+configuration WARNINGs with that outcome; a resource that disappears after initial validation does not throw at
+this step (`DenylistStartTest`). Absent from the classpath, `DENYLIST` has no generation and no loading warning. A file over
+`MAX_JSON_BYTES`, one that is not that JSON (a `denylistFormat` other than 1, a `date`
+that is not a calendar date, an entry that is not 64 lowercase hex, entries not strictly ascending, a member missing or
+another member; member order and whitespace are not read, B162), or one whose read or parse
 throws short of a fatal error, is ignored with the sticky warning `SEED_UNREADABLE` with `dataset = DENYLIST`, and
-`start()` does not throw for it; `inputs` is not read. A loaded file is the `DENYLIST` generation for the life of the
-instance: `generationId` is its `date`, `sourceTimestampMillis` that date at 00:00 UTC, `fromSeed` false and `seedFormat`
-null; it is never stored and never synced.
+`start()` does not throw for it; warnings and logs name the failed clause or operation and exception class, never
+file contents or exception text (`DenylistStepTest`); `inputs` is not read. A loaded file is the `DENYLIST` generation
+for the life of the instance: `generationId` is its `date`, `sourceTimestampMillis` that date at 00:00 UTC, `fromSeed`
+false and `seedFormat` null; it is never stored and never synced.
 
 **A denylist hit** on a certificate, the L1 test of §4 (`DenylistMatchTest`): `SHA-256(rawSpki)` is in `spkiSha256`.
 
@@ -137,8 +144,9 @@ null; it is never stored and never synced.
 **Where it runs.** L1 and L2 run at decision step 8 over every path found for the chain: the first walk's, a `PLATFORM`
 chain, step 2's anchor leaf, a fallback path, and every path the re-walk completes (`PathLayerTest`). On each path every
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
-holds (presented, the anchor snapshot's, or the platform chain's). Each L1 and L2 dataset with a generation is tested;
-a dataset with none tests nothing, and a hit needs no other dataset.
+holds: presented, the anchor snapshot's or the preload's, and on a `PLATFORM` or fallback path the platform's or the
+fallback's own certificates, which may be neither presented nor anchors. Each L1 and L2 dataset with a generation is
+tested; a dataset with none tests nothing, and a hit needs no other dataset.
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or
@@ -182,9 +190,9 @@ their certificates' DER leaf to terminal, so the first walk's path, which the re
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.
 
-**Exemptions.** `ONECRL` is exemptable through `anchorIn` on `Verdict.path`'s anchor, the enterprise-CA case, by an
-explicit `exempt()` only (`exemptAnchors` skips evidence rules, §4; `RevoktPolicyTest`); `DENYLIST` and `CRLSET` are not
-exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+**Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
+`Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
+evidence rules (§4; `RevoktPolicyTest`). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 

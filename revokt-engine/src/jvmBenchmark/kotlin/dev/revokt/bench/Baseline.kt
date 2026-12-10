@@ -8,7 +8,6 @@ package dev.revokt.bench
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Verdict
-import dev.revokt.engine.runtime.TrustManagerCaches
 import org.openjdk.jmh.results.RunResult
 import org.openjdk.jmh.runner.Runner
 import org.openjdk.jmh.runner.options.OptionsBuilder
@@ -87,10 +86,8 @@ internal fun countVerifications(): Map<Triple<String, String, String>, Counted> 
                 world.evaluator.evaluate(request)
                 counts[Triple("evaluate", generation.key, host)] = counted { world.evaluator.evaluate(request) }
                 val certificates = BenchInputs.certificates(bytes)
-                val caches = TrustManagerCaches()
-                world.handshake(certificates, caches)
-                counts[Triple("pathCached", generation.key, host)] = counted { world.handshake(certificates, caches) }
-                check(caches.pathCacheHits == 1L) { "$host: the counted handshake missed the path cache" }
+                world.handshake(certificates)
+                counts[Triple("warmHandshake", generation.key, host)] = counted { world.handshake(certificates) }
             }
         }
     }
@@ -123,7 +120,7 @@ internal class JmhRun(
     }
 }
 
-/** `perf/baseline.json`'s schema, `revokt-bench/1` (docs/dev/benchmarks.md). */
+/** `perf/baseline.json`'s schema, `revokt-bench/2` (docs/dev/benchmarks.md). */
 internal object BaselineJson {
     private const val GOAL_P95_MICROS = 1_000.0
 
@@ -137,11 +134,11 @@ internal object BaselineJson {
             results
                 .map { r -> row(r, counts) }
                 .sortedWith(compareBy({ it.benchmark }, { it.generation }, { it.chain.orEmpty() }))
-        val cached = rows.filter { it.benchmark == "pathCached" }
+        val warm = rows.filter { it.benchmark == "warmHandshake" }
         val runtime = Runtime.getRuntime()
         return buildString {
             append("{\n")
-            append("  \"schema\": \"revokt-bench/1\",\n")
+            append("  \"schema\": \"revokt-bench/2\",\n")
             append("  \"revoktVersion\": ${str(version)},\n")
             append("  \"commit\": ${str(System.getenv("GITHUB_SHA"))},\n")
             append("  \"recordedAt\": ${str(Instant.now().truncatedTo(ChronoUnit.SECONDS).toString())},\n")
@@ -158,9 +155,9 @@ internal object BaselineJson {
                 "\"mode\": \"sample\", \"warmupIterations\": ${run.warmups}, \"measurementIterations\": ${run.iterations}, ",
             )
             append("\"iterationSeconds\": ${run.seconds}, \"forks\": ${run.forks}},\n")
-            append("  \"goal\": {\"pathCachedP95MaxMicros\": ${num(GOAL_P95_MICROS)}, ")
-            append("\"pathCachedP95WorstMicros\": ${cached.maxOfOrNull { it.p95 }?.let(::num)}, ")
-            append("\"met\": ${if (cached.isEmpty()) null else cached.all { it.p95 < GOAL_P95_MICROS }}},\n")
+            append("  \"goal\": {\"warmHandshakeP95MaxMicros\": ${num(GOAL_P95_MICROS)}, ")
+            append("\"warmHandshakeP95WorstMicros\": ${warm.maxOfOrNull { it.p95 }?.let(::num)}, ")
+            append("\"met\": ${if (warm.isEmpty()) null else warm.all { it.p95 < GOAL_P95_MICROS }}},\n")
             append("  \"handshakes\": [\n")
             append(
                 counts.entries

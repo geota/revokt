@@ -2187,6 +2187,35 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
+- 2026-12-07 (lead, #525, for the maintainer to confirm): **the denylist loader reads `/revokt/denylist.json` as an
+  object of exactly its four members, in any order and with any whitespace (B162).** onecrl.md §3 has the job write
+  compact JSON with `denylistFormat`, `date`, `inputs` and `spkiSha256` in that order, and the loader ignore a file
+  "that is not that JSON", naming the format, date and entry clauses. The loader refuses a file with a member missing
+  or another member (as it refuses a duplicate one, under spec §7.1's parser), so an unknown file is never taken for a
+  denylist; it does not check member order or whitespace, which the engine's parser does not keep and which change no
+  entry, nor what `inputs` holds. A well-formed `spkiSha256` with no entries loads (a generation that hits nothing).
+  A stricter byte-for-byte check would lose the whole denylist over a reformatting, and the denylist only adds hits.
+  No reference reads such a file: Chromium compiles `kSPKIBlockList` in and webpki compiles `DISTRUSTED_SPKIS` in;
+  Chromium's CRLSet header, the nearest JSON it reads, is a parsed dictionary whose unknown keys it ignores
+  (`net/cert/crl_set.cc`). Firefox and upki have no bundled SPKI denylist file.
+- 2026-12-07 (lead, #526, for the maintainer to confirm): **the path cache keeps bounded exact L1/L2 keys of the
+  step-4 and validated fallback paths (B163).** The platform or PKIX fallback builder may complete a path with
+  certificates absent from the presented chain and revokt's anchor snapshot (PKIX fallback contract, §5.1).
+  Holding the actual path's detached DER and SPKI hashes, exact issuer and subject Name TLVs and serial INTEGER
+  content, in order with unreadable positions retained as gaps, permits a cache hit to test each current generation
+  without another platform or fallback call or retaining full DER or a parse. The fallback path is retained even
+  when the walk spent its budget. Above `MAX_DEPTH + 1`
+  positions or `MAX_PRESENTED_BYTES` total key bytes, only path-cache insertion is skipped, not the live evaluation
+  or its verdict-cache rules; no keys are truncated. The live presented-chain exemption contract stays unchanged.
+  Firefox `GetRevocationState` requires exact Name and serial bytes and the SPKI hash (`cert_storage/src/lib.rs:405-440`),
+  so a hash-only Name comparison is declined. upki's single `VerifiedPath` and our walker use a bounded path; the
+  Conscrypt reference has no validated-path cache. The detached-key cache strategy and its retention bound are revokt's,
+  not a reference verifier's. An incomplete L1/L2 check reports `ENGINE_ERROR` without erasing independent hits (§5.5).
+  *Amended 2026-12-09 by B164, below: with no path cache, nothing outlives the evaluation, so the detached keys,
+  their insertion bounds and the retest on a cache hit are dropped. What stands: step 8 tests the paths that
+  evaluation found, platform and fallback certificates that were neither presented nor anchors included, from
+  that evaluation's own parse, by exact Name and serial bytes and the SPKI hash; an incomplete check reports
+  `ENGINE_ERROR` without erasing independent hits.*
 
 - 2026-12-09 (maintainer, B164): **Remove the path and verdict caches entirely.** Supersedes B98; the
   unmerged cache-specific part of B163 is not applicable. For certificate-verification calls, not TLS session reuse,
@@ -2211,3 +2240,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
   store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
   allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
+- 2026-12-10 (maintainer, #526, PR #543 review must-fix 1): **`ONECRL` is exemptable by any predicate passed to an
+  explicit `exempt()`; `exemptAnchors` never covers it (B166).** `anchorIn` on the reported path's anchor is the
+  enterprise-CA example, not a limit, so the code stays as it is and onecrl.md §4 and the §8 table say so. `DENYLIST`
+  and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
+  restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
+  denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.

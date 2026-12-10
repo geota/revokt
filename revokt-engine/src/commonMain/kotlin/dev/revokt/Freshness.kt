@@ -19,4 +19,7 @@ public enum class Freshness {
      * install or an `UNCHANGED` whose changeset verified, never by a 304 (spec §7.1 "Datasets in one sync", §7.2).
      */
     LAST_VERIFIED_POLL,
+
+    /** The bundled denylist: its artifact's date at 00:00 UTC, the file's `date` (onecrl.md §3, spec §7.2). */
+    ARTIFACT_DATE,
 }

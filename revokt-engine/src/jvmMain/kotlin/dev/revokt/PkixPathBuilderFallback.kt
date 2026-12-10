@@ -32,7 +32,7 @@ import java.util.IdentityHashMap
  *   `CollectionCertStore` holding every presented certificate the factory reads, the leaf included (one it rejects is
  *   left out, as webpki and mozilla::pkix skip a candidate that does not parse), and runs a fresh
  *   `CertPathBuilder.getInstance("PKIX")`. A leaf the factory rejects, or no path (`CertPathBuilderException`), is
- *   null; any other throw propagates, which decide counts as a failed build and caches nowhere.
+ *   null; any other throw propagates, which decide counts as a failed build.
  * - **The result** lists the leaf first, as the presented leaf's exact bytes (decide requires them), then each
  *   intermediate as the presented bytes it was read from (its `getEncoded()` only when the builder found it elsewhere,
  *   through AIA), then **the trust anchor's certificate** as the snapshot's bytes for it (`AnchorSnapshot.anchors`),

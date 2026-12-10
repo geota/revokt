@@ -22,7 +22,6 @@ import java.io.File
 import java.util.zip.ZipInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -160,7 +159,6 @@ class WalkerPreloadTest {
         assertEquals(PathStatus.FOUND, t.path.status)
         assertEquals(TerminalKind.PRELOAD, t.detail.terminalKind)
         assertEquals(listOf(notUsed(FallbackReason.FAILED)), t.findings)
-        assertTrue(t.buildThrew, "a thrown build is cached nowhere")
         // A fallback path that ends at no anchor is unusable: the PRELOAD path stands.
         val unanchored = FakeFallback { listOf(it[0], DecisionRow(row, preloadOnly("L", "I")).der("I")) }
         val u = WalkerHarness.decide(row, unanchored)

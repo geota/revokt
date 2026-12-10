@@ -193,7 +193,6 @@ class RevoktStatusTest {
             fallbackUsed,
             verifierErrors,
             candidatesDropped,
-            verdictCacheHits,
             storeFailures,
             droppedEvents,
             droppedRejectedEvents,

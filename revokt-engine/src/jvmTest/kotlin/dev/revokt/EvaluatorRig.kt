@@ -157,7 +157,7 @@ internal class EvaluatorRig(
     fun handshakes(
         counters: StatusCounters,
         listeners: Listeners,
-        shadow: () -> PolicyPair<RevoktPolicy?> = { PolicyPair(null, 0) },
+        shadow: () -> RevoktPolicy? = { null },
         policy: () -> PolicyPair<RevoktPolicy> = { PolicyPair(this.policy.also { policyReads++ }, 0) },
         clock: () -> Long = { NOW },
     ): Handshakes =
