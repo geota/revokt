@@ -2229,3 +2229,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `ClubcardFilters.decode` directly on the in-memory bytes: the fresh input copy in `prepare` is the "one body" of
   store.md's install-time peak rule, not decoder allocation. webpki and mozilla::pkix parse zero-copy and have no
   allocation budget. Declined: 2·len + 16 KiB (too tight), a fixed warm-up over DER error inputs (brittle).
+- 2026-12-10 (maintainer, #526, PR #543 review must-fix 1): **`ONECRL` is exemptable by any predicate passed to an
+  explicit `exempt()`; `exemptAnchors` never covers it (B166).** `anchorIn` on the reported path's anchor is the
+  enterprise-CA example, not a limit, so the code stays as it is and onecrl.md §4 and the §8 table say so. `DENYLIST`
+  and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
+  restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
+  denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.

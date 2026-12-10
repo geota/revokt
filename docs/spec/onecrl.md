@@ -183,9 +183,9 @@ their certificates' DER leaf to terminal, so the first walk's path, which the re
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.
 
-**Exemptions.** `ONECRL` is exemptable through `anchorIn` on `Verdict.path`'s anchor, the enterprise-CA case, by an
-explicit `exempt()` only (`exemptAnchors` skips evidence rules, §4; `RevoktPolicyTest`); `DENYLIST` and `CRLSET` are not
-exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+**Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
+`Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
+evidence rules (§4; `RevoktPolicyTest`). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 

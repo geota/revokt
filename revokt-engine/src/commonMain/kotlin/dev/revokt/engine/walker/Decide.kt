@@ -210,6 +210,7 @@ private sealed interface Fallback {
     class Path(
         val certs: List<MatchKeys>,
     ) : Fallback {
+        // Single source: the reported hashes are the held certificates' own DER hashes, in path order.
         val hashes: List<ByteString> get() = certs.map { it.bytesHash }
         val key: ByteString get() = certs[1].spkiHash
     }
@@ -394,6 +395,7 @@ private class Decider(
                 reportedPath = certs
             },
             keys = listOfNotNull(key),
+            // Single source: each reported hash is the held certificate's own DER hash, parsed from ders[i].
             reported = ders.mapIndexed { i, der -> certs[i]?.bytesHash ?: der.toByteString().sha256() },
             leaf = leaf,
         )

@@ -3,14 +3,24 @@
 
 package dev.revokt
 
+import dev.revokt.engine.evaluate.EPOCH
+import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.policy.PolicyTable
 import dev.revokt.engine.policy.Preset
+import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.fixture
+import dev.revokt.testing.Honest
+import okio.ByteString.Companion.toByteString
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -161,7 +171,7 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `ONECRL is exempt through an explicit anchorIn on the reported anchor, DENYLIST and CRLSET never`() {
+    fun `ONECRL is exempt only through an explicit exempt(), never exemptAnchors, and DENYLIST and CRLSET never`() {
         // onecrl.md §4 "Exemptions": the enterprise-CA case, by an explicit exempt() only.
         for (preset in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             assertNull(
@@ -204,6 +214,45 @@ class RevoktPolicyTest {
                     },
             )
         }
+    }
+
+    @Test
+    fun `a predicate that reads no anchor, passed to exempt(ONECRL), exempts a OneCRL hit`() {
+        // onecrl.md §4: any predicate passed to an explicit exempt(); anchorIn is an example, not a limit.
+        val h = Honest()
+        val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
+        val listed =
+            h.intermediate.der
+                .toByteString()
+                .sha256()
+        val onecrl =
+            PathEvidence { path, i ->
+                if (requireNotNull(path[i]).bytesHash ==
+                    listed
+                ) {
+                    listOf("rec-i")
+                } else {
+                    emptyList()
+                }
+            }
+        val generation =
+            GenerationSnapshot(
+                EPOCH,
+                mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to generation().copy(pathEvidence = onecrl)),
+                StubEngine.COVERAGE_END,
+            )
+        val hostOnly =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .exempt(Rule.ONECRL, Exemption.hostSuffixIn(listOf("intranet.test")))
+                .build()
+        val rig = EvaluatorRig(honest, policy = hostOnly, generation = generation)
+        val chain = listOf(h.leaf.der, h.intermediate.der)
+        val exempt = rig.presented(chain, host = "app.intranet.test")
+        assertIs<Verdict.Accepted>(exempt)
+        assertEquals(setOf(Rule.ONECRL), exempt.rules)
+        assertEquals(listOf(Rule.ONECRL), exempt.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(rig.presented(chain, host = "other.test")).rule)
     }
 
     @Test

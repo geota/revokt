@@ -7,6 +7,7 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.Dataset
 import dev.revokt.Finding
+import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Rule
 import dev.revokt.TerminalKind
@@ -136,11 +137,17 @@ private inline fun guardMatch(failed: (Throwable) -> Unit, match: () -> Unit) {
  * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"), with the certificates this
  * evaluation holds for it ([PathDecision.reportedPath]). A position decide could not parse, or whose certificate is not
  * the one the reported path's DER hash names, is null: the layer reports it unevaluable, never clean, and never
- * bridges it to infer a CRLSet serial's parent.
+ * bridges it to infer a CRLSet serial's parent. A `FOUND` decision with no reported path is inconsistent and throws to
+ * the catch boundary (§5.5); any other decision without one has no path to test.
  */
 internal fun foundPaths(decision: PathDecision): List<FoundPath> {
     val hashes = decision.detail.reportedPathSha256s
-    val terminal = decision.detail.terminalKind ?: return emptyList()
+    val terminal = decision.detail.terminalKind
+    if (terminal == null) {
+        // A FOUND decision always reports its path: one without is inconsistent, never a clean answer (§5.5).
+        check(decision.path.status != PathStatus.FOUND) { "a FOUND decision reports no path" }
+        return emptyList()
+    }
     val held = decision.reportedPath
     val certs = hashes.mapIndexed { i, hash -> held.getOrNull(i)?.takeIf { it.bytesHash == hash } }
     return listOf(FoundPath(certs, terminal))

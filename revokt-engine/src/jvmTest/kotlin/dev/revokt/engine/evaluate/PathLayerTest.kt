@@ -48,8 +48,10 @@ import dev.revokt.testing.SymVerifier
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -403,16 +405,16 @@ class PathLayerTest {
         assertEquals(listOf(hit(Rule.ONECRL, intermediate, true, "rec-i")), hits(v))
     }
 
-    @Test
-    fun `a PLATFORM chain is tested with the bytes it holds, a certificate neither presented nor an anchor included`() {
-        val index = CandidateIndex(honest.snapshot)
-        // The server presents its leaf alone; the platform completes the path from its own store.
-        val presented = listOf(h.leaf.der)
-        val decideStepFour = { now: Long ->
+    /** Decide [presented] over [honest]'s anchors, with a step-4 platform that returns [platformPath]. */
+    private fun decideStepFour(
+        presented: List<ByteArray>,
+        platformPath: List<ByteArray>,
+    ): (Long) -> PathDecision =
+        { now ->
             val sym = SymVerifier(honest.ok, honest.unsupported)
             decide(
                 presented,
-                index,
+                CandidateIndex(honest.snapshot),
                 WalkerHarness.snapshot(honest.snapshot),
                 DecideContext(
                     sym,
@@ -421,13 +423,42 @@ class PathLayerTest {
                     null,
                     now,
                     platformOnly = true,
-                    stepFour = StepFour("h.test", PlatformPaths { h.path.map { it.der } }),
+                    stepFour = StepFour("h.test", PlatformPaths { platformPath }),
                 ),
             )
         }
+
+    /** A certificate the parser rejects as `OVERSIZE`, which has no strict-DER clause, so decide keeps the path. */
+    private val oversized = ByteArray(RevoktLimits.MAX_CERT_BYTES + 1)
+
+    /** Each position [d] holds is the certificate parsed from [ders] at that position, by every match key. */
+    private fun assertHeldFrom(
+        d: PathDecision,
+        ders: List<ByteArray>,
+    ) {
+        assertEquals(ders.map { it.toByteString().sha256() }, d.detail.reportedPathSha256s)
+        assertEquals(ders.size, d.reportedPath.size)
+        ders.forEachIndexed { i, der ->
+            val held = assertNotNull(d.reportedPath[i], "position $i")
+            val actual = WalkerCerts.cert(der)
+            assertEquals(actual.bytesHash, held.bytesHash, "position $i")
+            assertEquals(actual.spkiHash, held.spkiHash, "position $i")
+            assertContentEquals(actual.subjectRaw, held.subjectRaw, "position $i")
+            assertContentEquals(actual.issuerRaw, held.issuerRaw, "position $i")
+            assertContentEquals(actual.serial, held.serial, "position $i")
+        }
+    }
+
+    @Test
+    fun `a PLATFORM chain is tested with the bytes it holds, a certificate neither presented nor an anchor included`() {
+        // The server presents its leaf alone; the platform completes the path from its own store.
+        val presented = listOf(h.leaf.der)
         val snapshot =
             layers(Dataset.ONECRL to listing(h.intermediate to listOf("rec-i"), h.root to listOf("rec-root")))
-        val v = Run(presented, snapshot = snapshot, decide = decideStepFour).evaluate().verdict
+        val v =
+            Run(presented, snapshot = snapshot, decide = decideStepFour(presented, h.path.map { it.der }))
+                .evaluate()
+                .verdict
         assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(setOf(Rule.ONECRL), v.rules, "tested, not unevaluable")
@@ -435,6 +466,66 @@ class PathLayerTest {
             listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i"), hit(Rule.ONECRL, h.root, true, "rec-root")),
             hits(v),
         )
+    }
+
+    @Test
+    fun `a PLATFORM or fallback decision holds each position's certificate parsed from that position's DER`() {
+        val platform = h.path.map { it.der }
+        assertHeldFrom(decideStepFour(listOf(h.leaf.der), platform)(NOW), platform)
+        val w = FixtureWorld()
+        val root = w.root("R", "Root")
+        val intermediate = w.cert("I", w.name("Intermediate"), root.subject) // no link: the walk cannot verify it
+        val leaf = w.cert("L", w.name("leaf.example"), intermediate.subject, w.leafKey(), signer = intermediate.key)
+        val f = w.fixture("held", "fallback", listOf(leaf), listOf(root), ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND))
+        val path = listOf(leaf.der, intermediate.der, root.der)
+        val fallback =
+            object : PathBuilderFallback {
+                override fun build(
+                    chainDer: List<ByteArray>,
+                    anchors: AnchorSnapshot,
+                    nowMillis: Long,
+                ): List<ByteArray> = path
+            }
+        val d = Run.decideFixture(f, fallback, NOW)
+        assertTrue(d.detail.usedFallback)
+        assertHeldFrom(d, path)
+    }
+
+    @Test
+    fun `a PLATFORM path with an unparsable later certificate is ENGINE_ERROR beside the hits on the others`() {
+        val presented = listOf(h.leaf.der)
+        val platform = listOf(h.leaf.der, h.intermediate.der, oversized, h.root.der)
+        val snapshot = layers(Dataset.DENYLIST to listing(h.leaf to listOf(null), h.root to listOf(null)))
+        val v = Run(presented, snapshot = snapshot, decide = decideStepFour(presented, platform)).evaluate().verdict
+        assertEquals(ChainSource.PLATFORM, v.path.source)
+        assertEquals(PathStatus.FOUND, v.path.status)
+        assertEquals(listOf(h.intermediate.keyHashHex), v.path.issuerSpkiSha256s.map { it.toByteString().hex() })
+        assertEquals(CrliteQueryResult.NOT_REVOKED, v.crlite?.result, "the issuer key is valid: step 7 answered")
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
+        assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
+    }
+
+    @Test
+    fun `a verified path with an unparsable later certificate is ENGINE_ERROR beside the hits on the others`() {
+        val snapshot = layers(Dataset.DENYLIST to listing(h.leaf to listOf(null), h.root to listOf(null)))
+        val rig = EvaluatorRig(honest, generation = snapshot)
+        val v =
+            rig.evaluate(
+                EvaluationRequest
+                    .Builder()
+                    .verifiedPath(listOf(h.leaf.der, h.intermediate.der, oversized, h.root.der))
+                    .build(),
+            )
+        assertEquals(ChainSource.PLATFORM, v.path.source)
+        assertEquals(PathStatus.FOUND, v.path.status)
+        assertEquals(listOf(h.intermediate.keyHashHex), v.path.issuerSpkiSha256s.map { it.toByteString().hex() })
+        assertEquals(CrliteQueryResult.NOT_REVOKED, v.crlite?.result, "the issuer key is valid: step 7 answered")
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
+        assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
 
     @Test
@@ -540,6 +631,29 @@ class PathLayerTest {
         assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
         assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
+    }
+
+    @Test
+    fun `a FOUND decision with an issuer key but no reported path is ENGINE_ERROR, never clean`() {
+        val snapshot = layers(Dataset.DENYLIST to listing(h.leaf, null))
+        for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+            val v =
+                Run(
+                    honest.presented,
+                    policy,
+                    snapshot,
+                    decide = { decisionWithPath(emptyList()) },
+                ).evaluate().verdict
+            assertEquals(PathStatus.FOUND, v.path.status)
+            assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "$policy")
+            assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer }, "$policy")
+            assertEquals(policy == RevoktPolicy.STRICT, v is Verdict.Rejected, "$policy")
+        }
+        // A decision that legitimately has no path has nothing to test, and the layer adds nothing to it.
+        val budget = decisionWithPath(emptyList(), PathStatus.PATH_BUDGET_EXCEEDED)
+        val v = Run(honest.presented, snapshot = snapshot, decide = { budget }).evaluate().verdict
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.rules)
+        assertEquals(emptyList(), engineErrors(v))
     }
 
     @Test
