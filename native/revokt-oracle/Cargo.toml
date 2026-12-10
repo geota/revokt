@@ -31,4 +31,4 @@ canonical_json = "=0.7.0"
 # Already a dependency of clubcard-crlite and canonical_json, whose to_string takes a serde_json::Value. Pinned: its
 # serializer splits the strings canonical_json escapes and its parser reads the numbers. float_roundtrip reads a
 # decimal as the nearest double, as revokt does; canonical_json's output rules do not depend on it.
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
