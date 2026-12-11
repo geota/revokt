@@ -22,6 +22,7 @@ import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -145,6 +146,16 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     }
 
     @Test
+    fun `a file of another dataset is STORE_FAILED before anything is written`() {
+        val other = StoreLayout(storage, Dataset.INTERMEDIATES, null)
+        val failed = assertIs<InstallResult.Failed>(install(store = other) { error("unexpected serve") })
+        assertTrue(storage.names().isEmpty())
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertEquals(1, failed.storeFailures)
+        assertSame(before, snapshot.snapshot)
+    }
+
+    @Test
     fun `a file over the cap is STORE_FAILED with nothing written or published`() {
         val failed = assertIs<InstallResult.Failed>(install(file(pad = 2 shl 20)))
         assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
@@ -178,6 +189,26 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
         assertEquals(SyncFailure.INTERNAL_ERROR to false, fatal.failure to fatal.activated)
         assertSame(before, snapshot.snapshot)
         assertEquals(StoreRead.Absent, layout.pointer())
+    }
+
+    @Test
+    fun `a serve with another generation id is STORE_FAILED before publication`() {
+        assertServeMismatch { it.copy(generationId = "${ts + hour}") }
+    }
+
+    @Test
+    fun `a serve with another generation file is STORE_FAILED before publication`() {
+        assertServeMismatch { it.copy(generationFile = "0".repeat(64)) }
+    }
+
+    private fun assertServeMismatch(mismatch: (DatasetGeneration) -> DatasetGeneration) {
+        val failed = assertIs<InstallResult.Failed>(install { mismatch(assertNotNull(sync.serve(it, updater))) })
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertEquals(1, failed.storeFailures)
+        assertSame(before, snapshot.snapshot)
+        // Load-back needed the generation file. Neither current nor updater.json was written.
+        val name = layout.generationNames().single()
+        assertEquals(setOf(layout.generationKey(name)), storage.names().toSet())
     }
 
     @Test

@@ -27,6 +27,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -160,6 +161,25 @@ internal class PreloadInstallTest : PreloadFixture() {
         assertEquals(SyncFailure.STORE_FAILED, unread.failure)
         storage.hidden = { false }
         assertIs<InstallResult.Installed>(install(file, serve = served))
+    }
+
+    @Test
+    fun `a preload serve with another generation file leaves the live install untouched`() {
+        val file = storedFile()
+        val published = snapshot.snapshot
+        val writes = mutableListOf<String>()
+        storage.failWrite = { key ->
+            writes.add(key)
+            null
+        }
+        val failed =
+            assertIs<InstallResult.Failed>(
+                install(file) { assertNotNull(dataset().serve(it, null)).copy(generationFile = "0".repeat(64)) },
+            )
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertEquals(1, failed.storeFailures)
+        assertSame(published, snapshot.snapshot)
+        assertEquals(emptyList(), writes)
     }
 
     @Test
