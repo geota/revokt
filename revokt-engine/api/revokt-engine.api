@@ -521,6 +521,7 @@ public final class dev/revokt/RevoktLimits {
 	public static final field MAX_CHANGESET_RECORDS I
 	public static final field MAX_FILTER_BYTES J
 	public static final field MAX_JSON_BYTES J
+	public static final field MAX_PRELOAD_RECORDS I
 	public static final field MAX_X5U_BYTES J
 }
 

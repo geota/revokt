@@ -73,7 +73,8 @@ internal object UpdaterTransitions {
      * timestamp becomes the imported data's; otherwise it is raised to the higher of the two. [serverBackoffMillis] is
      * the longest `Backoff` or `Retry-After` of the sync's responses (`ClientResult.backoffMillis`), null when none.
      * [verifiedPoll] when the sync, `INSTALLED` or `UNCHANGED`, verified a `LAST_VERIFIED_POLL` dataset's changeset: it
-     * then sets `datasetVerifiedPollAtMillis` to now in the same write (store.md, intermediates.md "Freshness").
+     * then sets `datasetVerifiedPollAtMillis` and the source's `lastVerifiedAtMillis` to now in the same write, so a load
+     * can tell the poll is that source's (store.md, intermediates.md "Freshness", B169).
      */
     @Suppress("LongParameterList") // One per input of the transition; the last two are a dataset's or an install's.
     fun after(
@@ -99,11 +100,13 @@ internal object UpdaterTransitions {
         val success = if (succeeded) nowMillis else record.datasetLastSuccessAtMillis
         val poll = if (verifiedPoll) nowMillis else record.datasetVerifiedPollAtMillis
         if (signedTimestampMillis == null) {
+            // A verified poll stamps its source's lastVerifiedAtMillis with the poll time, as an install does (B169).
+            val stamped = if (verifiedPoll) source.copy(lastVerifiedAtMillis = nowMillis) else source
             return record.copy(
                 datasetLastAttemptAtMillis = nowMillis,
                 datasetLastSuccessAtMillis = success,
                 datasetVerifiedPollAtMillis = poll,
-                sources = record.sources + (sourceId to source),
+                sources = record.sources + (sourceId to stamped),
             )
         }
         val verified = source.copy(lastVerifiedAtMillis = nowMillis)

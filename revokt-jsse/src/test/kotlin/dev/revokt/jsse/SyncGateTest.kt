@@ -196,15 +196,16 @@ class SyncGateTest {
     ) = assertEquals(outcome to failure, this?.outcome to this?.failure, "$this")
 
     /**
-     * A first instance whose start task installs the seed and syncs, CRLite `UNCHANGED` and OneCRL, which a
-     * `seedFormat` 1 seed does not carry, `INSTALLED` (onecrl.md §2): the success, now, then closed.
+     * A first instance whose start task installs the seed and syncs, CRLite `UNCHANGED`, and OneCRL, which a
+     * `seedFormat` 1 seed does not carry, and the intermediates, which no seed carries, `INSTALLED` (onecrl.md §2, spec
+     * §7.4): the success, now, then closed.
      */
     private fun succeeded(): Long {
         val revokt = open()
         revokt.start()
         val first = revokt.state.value.lastSync
         first.assert(SyncOutcome.INSTALLED)
-        assertEquals(setOf(Dataset.ONECRL), first?.installed?.keys, "$first")
+        assertEquals(setOf(Dataset.ONECRL, Dataset.INTERMEDIATES), first?.installed?.keys, "$first")
         revokt.close()
         timer.clear()
         return clock.millis

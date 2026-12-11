@@ -36,6 +36,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
@@ -288,11 +289,6 @@ internal abstract class DatasetSync(
             throw StoreReadThrew(t)
         }
 
-    /** A store read that threw in a Load callback ([storeRead]): the dataset's read stays unresolved. */
-    private class StoreReadThrew(
-        cause: Throwable,
-    ) : RuntimeException(cause)
-
     /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
@@ -314,8 +310,11 @@ internal abstract class DatasetSync(
      * it did not; [live] when [stored] is the pointer's `live`, which the dataset's last verified poll verified. By
      * default the generation is its records: published under its id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL`
      * file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, only for the `live`; else, and
-     * when it is absent, the signed `<ts>`, so a lost poll time or a fallback never makes data look fresher), with the
-     * [evidence] an L1/L2 dataset carries. A store read here goes through [storeRead].
+     * when it is absent, the configured source's `lastVerifiedLastModified` is not its signed `<ts>` or that source's
+     * `lastVerifiedAtMillis` is not the poll time, the signed `<ts>`, so a lost poll time, a poll of another generation or
+     * source, or a fallback never makes data look fresher, B169), with the
+     * [evidence] an L1/L2 dataset carries and the [preload] set an `INTERMEDIATES` one is. A store read here goes through
+     * [storeRead].
      */
     open fun serve(
         stored: StoredGeneration,
@@ -325,11 +324,20 @@ internal abstract class DatasetSync(
         val file = stored.file
         val evidence = evidence(stored)
         if (evidence == null && dataset in PATH_LAYER_RULES) return null
+        val preload = preload(stored)
+        if (preload == null && dataset == Dataset.INTERMEDIATES) return null
         val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
         val fromSeed = file.seedFormat != null
         val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
-        // The verified poll is the pointer's live generation's: any other candidate ages from its own signed <ts>.
-        val polledAt = updater?.datasetVerifiedPollAtMillis?.takeIf { live }
+        // The verified poll is this generation's only when it is the pointer's live, the configured source's cursor is
+        // its signed <ts>, and that source's lastVerifiedAtMillis is the poll time, which every verified poll stamps in
+        // the same write (B169): a lost updater.json write, another source's poll, a cursor written without a fresh poll
+        // or any other candidate ages from the signed <ts>.
+        val entry = updater?.sources?.get(client.source.sourceId)
+        val polledAt =
+            updater?.datasetVerifiedPollAtMillis?.takeIf {
+                live && entry?.lastVerifiedLastModified == file.lastModified && entry.lastVerifiedAtMillis == it
+            }
         val age = if (polled) polledAt ?: file.lastModified else file.lastModified
         return DatasetGeneration(
             generationId = stored.generationId,
@@ -342,6 +350,7 @@ internal abstract class DatasetSync(
             generationFile = stored.name,
             signedTimestampMillis = file.lastModified.takeIf { polled },
             pathEvidence = evidence,
+            preload = preload,
         )
     }
 
@@ -351,6 +360,12 @@ internal abstract class DatasetSync(
      * would test nothing).
      */
     protected open fun evidence(stored: StoredGeneration): PathEvidence? = null
+
+    /**
+     * An `INTERMEDIATES` generation's [PreloadSet] over [stored] (intermediates.md "The generation": Load's steps 3 and
+     * 4), the handler's callback; null for any other dataset. An `INTERMEDIATES` generation without one does not load.
+     */
+    protected open fun preload(stored: StoredGeneration): PreloadSet? = null
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(
@@ -581,8 +596,10 @@ internal abstract class DatasetSync(
             val decision = SyncRules.decide(ts, record.watermarkMillis, live)
             // The live generation's install activated but its flip did not land: retry it, never stop (#190).
             // Never back: a pointer whose live is newer than the served generation and reads is left alone (#335 review).
-            val reflip = decision == SyncDecision.UNCHANGED && !reads.pointed() && !reads.newerLive(ts)
-            if (!reflip) decided(decision, ts)?.let { return Decision.End(it) }
+            // The pointer is read once here, for the re-flip and for whether the UNCHANGED persists its poll (B169).
+            val pointed = decision == SyncDecision.UNCHANGED && reads.pointed()
+            val reflip = decision == SyncDecision.UNCHANGED && !pointed && !reads.newerLive(ts)
+            if (!reflip) decided(decision, ts, pointed)?.let { return Decision.End(it) }
             if (reflip) {
                 reflipped(ts)?.let { repaired ->
                     // The re-flip verified the served generation's changeset: a LAST_VERIFIED_POLL age restarts.
@@ -668,10 +685,14 @@ internal abstract class DatasetSync(
             }
         }
 
-        /** The sync for a changeset at [ts] that [decision] does not install, or null. */
+        /**
+         * The sync for a changeset at [ts] that [decision] does not install, or null; [pointed] when the pointer names
+         * the served generation as `live`, read once by [decide] for an `UNCHANGED`.
+         */
         private fun decided(
             decision: SyncDecision,
             ts: Long,
+            pointed: Boolean,
         ): SyncResult? =
             when (decision) {
                 SyncDecision.INSTALL -> {
@@ -680,7 +701,9 @@ internal abstract class DatasetSync(
 
                 SyncDecision.UNCHANGED -> {
                     verifiedPoll()
-                    end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind), verifiedPoll = true))
+                    // Persisted only for the generation the pointer names (B169): a fallback served beside a newer live
+                    // ages from this poll in memory, and its poll never reaches updater.json to be read for the newer one.
+                    end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind), verifiedPoll = pointed))
                 }
 
                 SyncDecision.ROLLBACK_REFUSED -> {
@@ -976,3 +999,11 @@ internal class SourceSync(
 
 /** The failure key of a malformed pointer, beside the generation names [DatasetSync.recover] counts. */
 private const val POINTER = "current"
+
+/**
+ * A store read that threw in a Load callback ([DatasetSync.storeRead]): at start the dataset's read stays unresolved;
+ * in an install's load-back it is `STORE_FAILED` with its own cause ([installRecords]).
+ */
+internal class StoreReadThrew(
+    cause: Throwable,
+) : RuntimeException(cause)

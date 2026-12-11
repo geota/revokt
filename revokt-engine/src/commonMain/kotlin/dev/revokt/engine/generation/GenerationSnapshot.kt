@@ -5,6 +5,7 @@ package dev.revokt.engine.generation
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.engine.preload.PreloadSet
 
 /**
  * What the loader publishes for handshakes to read (spec §3 "Purity gate", §5.1 flow step 2): one immutable value
@@ -42,6 +43,15 @@ internal class GenerationSnapshot(
             val polled = generation.freshness == Freshness.LAST_VERIFIED_POLL && live
             require(polled == (generation.signedTimestampMillis != null)) {
                 "$dataset: a signed <ts> is set exactly on a LAST_VERIFIED_POLL generation"
+            }
+            // Two-way (intermediates.md "The preload set"): an INTERMEDIATES generation is its preload set, built by
+            // Load's step 4, and nothing else carries one.
+            val preloads = dataset == Dataset.INTERMEDIATES && live
+            require(preloads == (generation.preload != null)) {
+                "$dataset: a preload set is set exactly on a live INTERMEDIATES generation"
+            }
+            require(generation.preload == null || generation.preload.generationId == generation.generationId) {
+                "$dataset: the preload set is another generation's"
             }
         }
     }
@@ -84,6 +94,8 @@ internal class GenerationSnapshot(
  * - [pathEvidence]: an L1/L2 dataset's matcher over this generation (onecrl.md §4): set exactly when the dataset is
  *   L1/L2 and [generationId] is set, which [GenerationSnapshot] checks. It lives on the generation so that a
  *   republication carrying the generation carries its evidence, and an install replacing it replaces both.
+ * - [preload]: an `INTERMEDIATES` generation's preload set (intermediates.md "The preload set"), built by Load's step
+ *   4: set exactly when the dataset is `INTERMEDIATES` and [generationId] is set, which [GenerationSnapshot] checks.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -96,6 +108,7 @@ internal data class DatasetGeneration(
     val generationFile: String? = null,
     val signedTimestampMillis: Long? = null,
     val pathEvidence: PathEvidence? = null,
+    val preload: PreloadSet? = null,
 ) {
     /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
     val signedTimestamp: Long?

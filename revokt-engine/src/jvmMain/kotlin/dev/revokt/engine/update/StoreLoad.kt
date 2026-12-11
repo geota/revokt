@@ -21,6 +21,7 @@ import dev.revokt.engine.fetch.CrliteSchema
 import dev.revokt.engine.fetch.RecordCheck
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.SignedBlob
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.walker.isFatal
@@ -32,13 +33,16 @@ import okio.ByteString
  * A stored generation through Load's steps 1 and 2 (spec §6.5): the generation file [name] read, re-hashed and parsed
  * ([file]), and its channel's [records] schema-checked and placed ([placed], in `index.bin` order). Everything a
  * generation has beyond its file is derived here: [generationId], [timestampMillis] and each placed filter's signed
- * SHA-256 ([sha256]).
+ * SHA-256 ([sha256]). A dataset other than `CRLITE` places no filter; the blobs its records name ([blobs], by their
+ * signed SHA-256: an `INTERMEDIATES` generation's attachments) are re-hashed by Load's step 3 and kept by prune as a
+ * placed filter's are.
  */
 internal class StoredGeneration(
     val name: String,
     val file: GenerationFile,
     val records: List<CrliteRecord>,
     val placed: List<PlacedFilter>,
+    val blobs: List<SignedBlob> = emptyList(),
 ) {
     private val byId: Map<String, CrliteRecord> = records.associateBy { it.id }
 
@@ -59,7 +63,11 @@ internal class StoredGeneration(
     fun sha256(p: PlacedFilter): ByteString = record(p).attachment.sha256
 
     /** The blobs this generation names, as lowercase hex: what prune keeps for it. */
-    val blobNames: Set<String> get() = placed.mapTo(LinkedHashSet()) { sha256(it).hex() }
+    val blobNames: Set<String>
+        get() =
+            placed.mapTo(LinkedHashSet()) { sha256(it).hex() }.also { names ->
+                blobs.mapTo(names) { it.sha256.hex() }
+            }
 
     override fun toString(): String = "StoredGeneration($generationId in $name)"
 }
@@ -95,8 +103,13 @@ internal fun StoreLayout.place(
     name: String,
     file: GenerationFile,
 ): StoredGeneration? {
-    // Another dataset places no filter (store.md): its records pass its handler's own checks or the file does not load.
-    if (dataset != Dataset.CRLITE) return StoredGeneration(name, file, emptyList(), emptyList()).takeIf { placed(file) }
+    // Another dataset places no filter (store.md): its records pass its handler's own checks or the file does not load,
+    // and the blobs they name are its handler's to say.
+    if (dataset !=
+        Dataset.CRLITE
+    ) {
+        return placed(file)?.let { StoredGeneration(name, file, emptyList(), emptyList(), it) }
+    }
     val crlite = (CrliteSchema.check(file.records, crliteChannel, maxChangesetRecords) as? RecordCheck.Passed)?.records
     val placed =
         crlite?.let { records ->
@@ -106,17 +119,18 @@ internal fun StoreLayout.place(
 }
 
 /**
- * The dataset's own Load step 2 callback ([StoreLayout.places]) over [file]: a non-fatal throw is a failed load
- * (store.md: "any failure is a failed load"), never a store read that threw.
+ * The dataset's own Load step 2 callback ([StoreLayout.places]) over [file], then the blobs it names
+ * ([StoreLayout.blobsOf]), or null when it fails: a non-fatal throw of either is a failed load (store.md: "any failure
+ * is a failed load"), never a store read that threw.
  */
-@Suppress("TooGenericExceptionCaught") // The callback is the handler's: any failure of it fails the load.
-private fun StoreLayout.placed(file: GenerationFile): Boolean =
+@Suppress("TooGenericExceptionCaught") // The callbacks are the handler's: any failure of them fails the load.
+private fun StoreLayout.placed(file: GenerationFile): List<SignedBlob>? =
     try {
-        places(file)
+        if (places(file)) blobsOf(file) else null
     } catch (t: Throwable) {
         restoreInterrupt(t)
         if (isFatal(t)) throw t
-        false
+        null
     }
 
 /**
@@ -131,9 +145,13 @@ internal fun StoreLayout.stored(name: String): StoreRead<StoredGeneration> =
         is StoreRead.Found -> place(name, read.value)?.let { StoreRead.Found(it) } ?: StoreRead.Malformed
     }
 
-/** Load's step 3 without keeping the bytes: whether every blob [generation] names is stored and re-hashes. */
+/**
+ * Load's step 3 without keeping the bytes: whether every blob [generation] names is stored and re-hashes, and each of
+ * its signed blobs is of its signed size.
+ */
 internal fun StoreLayout.blobsMatch(generation: StoredGeneration): Boolean =
-    generation.placed.all { blob(generation.sha256(it)) == BlobState.MATCH }
+    generation.placed.all { blob(generation.sha256(it)) == BlobState.MATCH } &&
+        generation.blobs.all { readBlob(it) != null }
 
 /**
  * Load's steps 3 and 4 for [generation]: each placed filter's blob read and re-hashed against its record, then

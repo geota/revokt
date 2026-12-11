@@ -24,6 +24,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonInteger
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.GenerationFileJson
 import dev.revokt.engine.store.SourceRecord
@@ -156,6 +157,10 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
         /** The path layer tests nothing in these tests: an L1/L2 dataset carries evidence that hits nothing. */
         override fun evidence(stored: StoredGeneration): PathEvidence? =
             PathEvidence { _, _ -> emptyList() }.takeIf { dataset in PATH_LAYER_RULES }
+
+        /** `INTERMEDIATES` is published with a preload set: an empty one here, as its records carry no attachment. */
+        override fun preload(stored: StoredGeneration): PreloadSet? =
+            PreloadSet.build(stored.generationId, emptyList(), 0).takeIf { dataset == Dataset.INTERMEDIATES }
 
         override fun attempt(
             now: Long,
