@@ -2384,3 +2384,27 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `onecrl.json` dump by the file it ships, as revokt binds the seed by the attested job. Declined: rejecting a part
     whose records all give no entry, which B126 and onecrl.md §2 rule out (Firefox skips such records). upki and
     Chrome: not applicable (no OneCRL).
+
+- 2026-12-11 (maintainer, #566): **after a walk whose only path is `PRELOAD` and whose fallback found none, an `ANCHOR`
+  path through a certificate that is not strict DER makes the decision `NOT_DER` (B171).** Found by #564's walker-fuzzer
+  soak (P3): with leaf → X → Y → R, X only in the preload and Y or R OneCRL-listed, the chain is `Rejected(ONECRL)`;
+  re-encoding Y's unsigned outer `signatureAlgorithm` made the strict walk skip Y and record only leaf → X, which step 6
+  reported as `FOUND` with terminal `PRELOAD`. That path is clean, so the verdict was `Accepted`. §5.1 step 6 read
+  literally allowed it, since a strict `PRELOAD` path counted as a strict-DER path.
+  - Decided: fail closed, narrowly. After such a walk `decide` runs step 6's second walk, which does not skip
+    certificates that are not strict DER, and only an `ANCHOR` path it finds (or a fallback path, which always ends at an
+    anchor) makes the decision `NOT_DER`; a second walk that spends its budget is `PATH_BUDGET_EXCEEDED`, as after a walk
+    `NotFound`. A `PRELOAD` path through such a certificate leaves the strict `PRELOAD` path standing. §5.1 step 6,
+    intermediates.md "The walk" and walker fixture (au) state it; a walk `NotFound` keeps B144's rule.
+  - Why narrowly: the issue's first reading, the whole `NotFound` check, made a re-encoded copy presented beside an
+    honest certificate on a `PRELOAD`-only chain `NOT_DER` (the second walk found the `PRELOAD` path through the copy),
+    turning that chain's accept into a reject; the soak found 9 such P3 failures in 4,000 inputs, and none with the
+    narrow rule. An `ANCHOR` path is the one a `PRELOAD` path must not hide, since a `PRELOAD` terminal is one of last
+    resort.
+  - Firefox (`cac25a6`): a path ending at a preloaded intermediate is no path (`ERROR_UNKNOWN_ISSUER`, B123), and
+    `BackCert::Init` rejects a certificate that is not DER before it is a candidate (`pkixbuild.cpp` 141-146), so the
+    re-encoded chain fails there; only an anchor path matters to it, as here. B144 already made a `PRELOAD` path through
+    such a certificate `NOT_DER` when no strict path exists.
+  - Declined: the literal reading, under which a re-encoded envelope, which an on-path attacker can produce without a
+    key, turns a OneCRL rejection into an allow wherever a preload path exists; and the whole `NotFound` check, for the
+    false reject above.

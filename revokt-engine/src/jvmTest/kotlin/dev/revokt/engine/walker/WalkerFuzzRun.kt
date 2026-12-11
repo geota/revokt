@@ -79,6 +79,7 @@ import java.io.IOException
  * P5's exact fallback count; P6 as `verifications == candidatesExplored == depth + 1`; P7's interrupt flag (#134 F6);
  * and the production `decide` agreeing with the harness within `MAX_PRESENTED`.
  */
+@Suppress("LargeClass") // One checker per input for all nine §9.1 properties, sharing one world, walk and evaluation.
 internal class WalkerFuzzRun(
     private val input: WalkerFuzzInput,
 ) {
@@ -209,6 +210,9 @@ internal class WalkerFuzzRun(
         return Outcome(detail.rewalkEnd, detail.pathsFound, Rule.ONECRL in evaluated.verdict.rules, p3)
     }
 
+    /** The decision's status for this input, for the committed inputs' own assertions (`WalkerFuzzCorpusTest`). */
+    fun status(): PathStatus = evaluate(world, verifier, reference).decision.path.status
+
     private fun fail(message: String): Nothing = throw AssertionError("$message; $at")
 
     private fun ensure(
@@ -275,14 +279,6 @@ internal class WalkerFuzzRun(
         WalkSoundness.assertSound(walk.path, walk.path.certs[0], index, ::verifies, "P1: $at")
     }
 
-    /** The reference's keys (§9.1): anchor-terminal paths, by any relation and by name, and (B149) preload-terminal. */
-    private class Reference(
-        val keys: Set<String>,
-        val byName: Set<String>,
-        val preloadKeys: Set<String>,
-        val preloadByName: Set<String>,
-    )
-
     /** P2: the bracket against the reference, and the generator's issuer identity. */
     private fun p2(
         walk: Walk,
@@ -344,12 +340,6 @@ internal class WalkerFuzzRun(
         }
     }
 
-    private class Decided(
-        val verdict: Verdict,
-        val decision: PathDecision,
-        val fallbackCalls: Int,
-    )
-
     private fun evaluate(
         w: World,
         v: SignatureVerifier,
@@ -406,7 +396,7 @@ internal class WalkerFuzzRun(
             return
         }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
-        if (walk is Walk.Found) {
+        if (walk is Walk.Found && !notStrictExit(walk, decision)) {
             // A PRELOAD walk runs the fallback first; the reference's, anchors only, has no path where the walk had none.
             ensure(status == PathStatus.FOUND && !decision.detail.usedFallback) { "P1: Found walk decided $status" }
             // A re-walk may report another path it found and add keys (P9 checks them); the walk's key leads otherwise.
@@ -439,6 +429,29 @@ internal class WalkerFuzzRun(
         // P7: no ENGINE_ERROR, which DEFAULT would allow.
         ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
         ensure(d.verdict.findings.none { it is Finding.EngineError }) { "P7: an EngineError finding: ${d.verdict}" }
+    }
+
+    /**
+     * §5.1 step 6 (#566, B171): whether [decision] is a `PRELOAD`-only walk's strict-DER exit, `NOT_DER` or a spent second
+     * walk's `PATH_BUDGET_EXCEEDED`; if so, a presented certificate is not strict DER and the decision keeps no path or key.
+     */
+    private fun notStrictExit(
+        walk: Walk.Found,
+        decision: PathDecision,
+    ): Boolean {
+        val status = decision.path.status
+        val exit =
+            walk.path.terminal == TerminalKind.PRELOAD &&
+                (status == PathStatus.NOT_DER || status == PathStatus.PATH_BUDGET_EXCEEDED)
+        if (exit) {
+            ensure(
+                certs(world.presented).any { !it.strictDer },
+            ) { "P1: a PRELOAD walk decided $status with all strict" }
+            ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
+                "P1: a PRELOAD walk decided $status keeps a path or a key"
+            }
+        }
+        return exit
     }
 
     /** The production `decide` agrees with the harness within step 3's cut, and cuts above it with no walk. */
@@ -870,28 +883,40 @@ internal class WalkerFuzzRun(
      */
     private fun rewrittenNotDer(mv: Verdict): Boolean =
         world.mutations.any { it is ReEncode && it.replace } && mv is Verdict.Rejected && mv.rule == Rule.NOT_DER
-
-    private companion object {
-        /** The rules a mutated `Rejected` may carry when the honest world rejects (P3); `ONECRL` from 0.4. */
-        val P3_REJECTIONS = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NOT_DER, Rule.ONECRL)
-
-        /** Mixed into the seed to draw `listed`, so the draw is not the generator's own sequence. */
-        const val LISTED_SALT: Long = 0x6c69_7374_6564L
-
-        /** A certificate's issuer Name and serial as encoded, OneCRL's issuer-and-serial key; null when it fails. */
-        fun issuerAndSerial(der: ByteArray): Pair<ByteString, ByteString>? {
-            val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: return null
-            return parsed.certificate.rawIssuer().toByteString() to parsed.certificate.rawSerial().toByteString()
-        }
-
-        fun throwable(kind: ThrowKind): Throwable =
-            when (kind) {
-                ThrowKind.NONE -> error("no throw")
-                ThrowKind.RUNTIME -> IllegalStateException("walker fuzz: the verifier throws")
-                ThrowKind.IO -> IOException("walker fuzz: the verifier throws")
-                ThrowKind.ASSERTION -> AssertionError("walker fuzz: the verifier throws")
-                ThrowKind.STACK_OVERFLOW -> StackOverflowError("walker fuzz: the verifier throws")
-                ThrowKind.INTERRUPTED -> InterruptedException("walker fuzz: the verifier throws")
-            }
-    }
 }
+
+/** The rules a mutated `Rejected` may carry when the honest world rejects (P3); `ONECRL` from 0.4. */
+private val P3_REJECTIONS = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NOT_DER, Rule.ONECRL)
+
+/** Mixed into the seed to draw `listed`, so the draw is not the generator's own sequence. */
+private const val LISTED_SALT: Long = 0x6c69_7374_6564L
+
+/** A certificate's issuer Name and serial as encoded, OneCRL's issuer-and-serial key; null when it fails. */
+private fun issuerAndSerial(der: ByteArray): Pair<ByteString, ByteString>? {
+    val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: return null
+    return parsed.certificate.rawIssuer().toByteString() to parsed.certificate.rawSerial().toByteString()
+}
+
+private fun throwable(kind: ThrowKind): Throwable =
+    when (kind) {
+        ThrowKind.NONE -> error("no throw")
+        ThrowKind.RUNTIME -> IllegalStateException("walker fuzz: the verifier throws")
+        ThrowKind.IO -> IOException("walker fuzz: the verifier throws")
+        ThrowKind.ASSERTION -> AssertionError("walker fuzz: the verifier throws")
+        ThrowKind.STACK_OVERFLOW -> StackOverflowError("walker fuzz: the verifier throws")
+        ThrowKind.INTERRUPTED -> InterruptedException("walker fuzz: the verifier throws")
+    }
+
+/** The reference's keys (§9.1): anchor-terminal paths, by any relation and by name, and (B149) preload-terminal. */
+private class Reference(
+    val keys: Set<String>,
+    val byName: Set<String>,
+    val preloadKeys: Set<String>,
+    val preloadByName: Set<String>,
+)
+
+private class Decided(
+    val verdict: Verdict,
+    val decision: PathDecision,
+    val fallbackCalls: Int,
+)
