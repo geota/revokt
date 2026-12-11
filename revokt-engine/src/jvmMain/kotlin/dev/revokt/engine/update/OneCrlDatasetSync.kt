@@ -132,7 +132,8 @@ internal class OneCrlDatasetSync(
 
         /**
          * The `ONECRL` dataset a seed alone supplies, with no fetching source (onecrl.md §2): its chain over [store]
-         * ([layout]), each generation published with its evidence and aged from its signed `<ts>`, since no source polls.
+         * ([layout]), each generation published with its evidence, aged from its signed `<ts>`, since no source polls,
+         * and its seed `STALE` gate open (§8: with no fetching source the gate is open at once).
          */
         fun seedOnlyChain(
             store: StoreLayout,
@@ -140,7 +141,9 @@ internal class OneCrlDatasetSync(
             logger: RevoktLogger,
         ): DatasetChain =
             DatasetChain(store, snapshot, logger) { stored, updater, live ->
-                evidence(stored, store, logger)?.let { recordsGeneration(stored, updater, live, null, it, null) }
+                evidence(stored, store, logger)?.let {
+                    recordsGeneration(stored, updater, live, null, it, null, fetchingSource = false)
+                }
             }
 
         /**

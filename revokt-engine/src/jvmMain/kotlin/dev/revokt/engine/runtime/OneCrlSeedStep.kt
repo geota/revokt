@@ -15,6 +15,7 @@ import dev.revokt.SyncFailure
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedPolicy
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.update.DatasetChain
@@ -63,9 +64,6 @@ internal class OneCrlSeedStep(
     /** The `ONECRL` chain the part loads into: the source's, else [seedOnly]; null when there is neither. */
     private val chain: DatasetChain? = sourceChain ?: seedOnly
 
-    /** Whether the part may be read: until `start()` finds the seed's header absent or unreadable ([disable]). */
-    private var enabled = true
-
     init {
         chain?.let { c ->
             c.seed = loader(c, snapshot)
@@ -73,15 +71,15 @@ internal class OneCrlSeedStep(
         }
     }
 
-    /**
-     * The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store,
-     * or once [disable]d.
-     */
+    /** Whether the `ONECRL` dataset is this step's own (only the seed supplies it), not a fetching source's. */
+    val owns: Boolean get() = seedOnly != null
+
+    /** The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store. */
     private fun loader(
         chain: DatasetChain,
         ref: SnapshotRef,
     ): SeedLoader? {
-        val seed = seed?.takeIf { enabled } ?: return null
+        val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
         return SeedLoader(
             seed,
@@ -96,57 +94,60 @@ internal class OneCrlSeedStep(
         )
     }
 
-    /** `start()` found the seed's header absent or unreadable: no step reads the seed again, as for `CRLITE`. */
+    /**
+     * `start()` found the seed's header absent or unreadable: no re-run of the store step reads the seed again, as for
+     * `CRLITE`; `sync()`'s re-check still re-opens the source ([recheck]), as `CRLITE`'s does.
+     */
     fun disable() {
-        enabled = false
-        chain?.seed = null
+        chain?.seedEnabled = false
     }
 
     /**
-     * The start task's store step for [seedOnly] (a source's chain runs in its own step), at [nowMillis]: its store
-     * failures.
+     * The start task's store step for [seedOnly] (a source's chain runs in the source's step), at [nowMillis], over
+     * [read], the seed read the start task's parts share: its store failures.
      */
-    fun start(nowMillis: () -> Long): Int = seedOnly?.recover(nowMillis()) ?: 0
+    fun start(
+        nowMillis: () -> Long,
+        read: SeedRead?,
+    ): Int = seedOnly?.recover(nowMillis(), read) ?: 0
 
     /**
-     * The seed re-check of the part with no fetching source (spec §4 `sync`), when only the seed supplies it: while its
-     * store read is unresolved, the chain runs again first (its failures counted through [count]), and a read that stays
-     * unresolved ends the part `FAILED` with `STORE_FAILED`, loading nothing; otherwise the loader's re-check
-     * ([SeedLoader.load]'s `sync`). Null when there is no such part.
+     * The seed re-check of the part with no fetching source (spec §4 `sync`), when only the seed supplies it, over [read],
+     * the read both parts' re-checks share, whatever the `CRLITE` part's store did: while its store read is unresolved
+     * the chain runs again first (its failures counted through [count]), and a read that stays unresolved ends the part
+     * `FAILED` with `STORE_FAILED`, loading nothing; otherwise the loader's re-check ([SeedLoader.load]'s `sync`). Null
+     * when there is no such part.
      */
     fun recheck(
         nowMillis: Long,
+        read: SeedRead,
         count: (Int) -> Unit,
     ): Pair<Dataset, SeedLoad>? {
         val chain = seedOnly ?: return null
         val loader = chain.seed ?: return null
         if (chain.unresolved) {
-            count(chain.recover(nowMillis))
+            count(chain.recover(nowMillis, read))
             if (chain.unresolved) {
                 val failed = SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
                 return Dataset.ONECRL to failed
             }
         }
-        return Dataset.ONECRL to loader.load(nowMillis, sync = true)
-    }
-
-    /** `resetState()` deleted the store: [seedOnly] has nothing left to re-read. */
-    fun resolved() {
-        seedOnly?.resolved()
+        return Dataset.ONECRL to loader.load(nowMillis, sync = true, read = read)
     }
 
     /**
      * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
-     * loader's start step runs it: a chain over the same store and a seed loader over [ref]. Its store failures.
+     * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
+     * unresolved, for the next sync to re-read) with a seed loader over [ref]. Its store failures, and whether the read
+     * stays unresolved, in which case the reset must swap nothing ([CrliteRuntime.reset]).
      */
     fun reseed(
         nowMillis: () -> Long,
         ref: SnapshotRef,
-    ): Int {
-        val chain = chain ?: return 0
-        val fresh = DatasetChain(chain.store, ref, logger, chain.serve)
-        fresh.seed = loader(fresh, ref) ?: return 0
-        fresh.onSeedLoad = keep
-        return fresh.recover(nowMillis())
+        read: SeedRead?,
+    ): Pair<Int, Boolean> {
+        val chain = chain ?: return 0 to false
+        val failures = chain.recover(nowMillis(), read, ref, loader(chain, ref))
+        return failures to chain.unresolved
     }
 }
