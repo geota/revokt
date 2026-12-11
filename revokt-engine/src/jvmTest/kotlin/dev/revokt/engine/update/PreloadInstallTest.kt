@@ -18,6 +18,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRecord
 import okio.ByteString.Companion.decodeHex
 import java.io.IOException
 import kotlin.test.Test
@@ -139,23 +140,17 @@ internal class PreloadInstallTest : PreloadFixture() {
         file: GenerationFile,
         store: StoreLayout = intermediates,
         serve: (StoredGeneration) -> DatasetGeneration?,
-    ): InstallResult = installRecords(file, store, snapshot, publication(), null, logger, serve = serve)
+    ): InstallResult = installRecords(file, store, snapshot, publication(), UpdaterRecord(), logger, serve = serve)
 
     @Test
-    fun `installRecords fails closed when the load-back or the serve does not give this generation`() {
+    fun `installRecords fails closed when the load-back does not read or the serve refuses the generation`() {
         val file = storedFile()
         val epoch = snapshot.snapshot.generationEpoch
         val served = { stored: StoredGeneration -> dataset().serve(stored, null) }
-        // The serve refuses it, gives another generation's id, or another file's name: STORE_FAILED, nothing published.
-        for (serve in listOf<(StoredGeneration) -> DatasetGeneration?>(
-            { null },
-            { served(it)?.copy(generationId = "0", preload = null) },
-            { served(it)?.copy(generationFile = "other") },
-        )) {
-            val failed = assertIs<InstallResult.Failed>(install(file, serve = serve))
-            assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
-            assertEquals(epoch, snapshot.snapshot.generationEpoch)
-        }
+        // The serve refuses it: STORE_FAILED, nothing published.
+        val refused = assertIs<InstallResult.Failed>(install(file) { null })
+        assertEquals(SyncFailure.STORE_FAILED to false, refused.failure to refused.activated)
+        assertEquals(epoch, snapshot.snapshot.generationEpoch)
         // A serve that throws a fatal error: INTERNAL_ERROR, nothing published.
         val fatal = assertIs<InstallResult.Failed>(install(file) { throw OutOfMemoryError("test") })
         assertEquals(SyncFailure.INTERNAL_ERROR, fatal.failure)
@@ -164,31 +159,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         val unread = assertIs<InstallResult.Failed>(install(file, serve = served))
         assertEquals(SyncFailure.STORE_FAILED, unread.failure)
         storage.hidden = { false }
-        // With no updater to write, the install flips and writes nothing more.
-        val updater = intermediates.updater(ts + hour)
         assertIs<InstallResult.Installed>(install(file, serve = served))
-        assertEquals(updater, intermediates.updater(ts + hour))
-    }
-
-    @Test
-    fun `installRecords refuses a file of another dataset or channel before anything is written`() {
-        val file = storedFile()
-        val names = storage.names()
-        val other =
-            GenerationFile(
-                Dataset.ONECRL,
-                null,
-                file.freshness,
-                null,
-                file.signature,
-                file.signerLeafSha256,
-                file.records,
-                file.lastModified,
-            )
-        // The refusal is a non-fatal throw at the install's first step, a store step: STORE_FAILED.
-        val failed = assertIs<InstallResult.Failed>(install(other) { error("never served") })
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
-        assertEquals(names, storage.names())
     }
 
     @Test

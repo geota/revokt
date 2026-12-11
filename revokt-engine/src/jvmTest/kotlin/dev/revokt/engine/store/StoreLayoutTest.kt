@@ -11,6 +11,10 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.update.OneCrlDatasetSync
+import dev.revokt.engine.update.StoredGeneration
+import dev.revokt.engine.update.blobsMatch
+import dev.revokt.engine.update.stored
 import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -18,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Spec §6.5's content-addressed key layout over a `RevoktStorage` (#109, #287): the keys, the blobs, the generation
@@ -50,6 +55,23 @@ class StoreLayoutTest {
         assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.CRLITE, null) }
         assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.ONECRL, CrliteChannel.COMPAT) }
         assertFailsWith<IllegalStateException> { StoreLayout(storage, Dataset.ONECRL, null).crliteChannel }
+    }
+
+    @Test
+    fun `a OneCRL generation has no blobs`() {
+        // onecrl.md §2, store.md: the generation file alone, its records placing no filter, its id "<ts>".
+        val oneCrl = OneCrlDatasetSync.layout(storage, RevoktLimits.MAX_JSON_BYTES, RevoktLimits.MAX_CHANGESET_RECORDS)
+        val record = """{"id":"a","issuerName":"MAA=","serialNumber":"AQ=="}"""
+        val records = listOf(Json.parse(record.encodeToByteArray()) as JsonObject)
+        val file = Generations.sync(records, channel = null, dataset = Dataset.ONECRL)
+        val name = oneCrl.putGeneration(GenerationFileJson.write(file))
+        val stored = assertIs<StoreRead.Found<StoredGeneration>>(oneCrl.stored(name)).value
+        assertEquals("1762430400000", stored.generationId)
+        assertEquals(emptySet(), stored.blobNames)
+        assertEquals(emptyList(), stored.placed)
+        assertTrue(oneCrl.blobsMatch(stored), "no blob to re-hash")
+        assertEquals(listOf(oneCrl.generationKey(name)), storage.writes)
+        assertEquals(emptySet(), oneCrl.blobNames())
     }
 
     @Test

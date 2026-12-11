@@ -513,13 +513,13 @@ class RevoktSyncTest {
                 @Volatile var loaderReads = 0
 
                 override fun now(): Instant {
-                    // The loader's first read is the store step's for INTERMEDIATES (spec §7.4, §6.5 crash recovery),
-                    // its second the first sync's.
+                    // The loader's first reads are the store steps for ONECRL and INTERMEDIATES (onecrl.md §2, spec
+                    // §7.4, §6.5 crash recovery), the next the first sync's.
                     if (Thread.currentThread().name.startsWith("revokt-loader") && ++loaderReads == 2) {
-                        entered.countDown()
-                        release.await()
-                        throw clockError
-                    }
+                    entered.countDown()
+                    release.await()
+                    throw clockError
+                }
                     return Instant.fromEpochMilliseconds(clock.millis)
                 }
             }

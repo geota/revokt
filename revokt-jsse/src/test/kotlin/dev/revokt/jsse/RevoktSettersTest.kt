@@ -384,7 +384,9 @@ class RevoktSettersTest {
             assertTrue(feed.entered.await(10, TimeUnit.SECONDS))
             val state = revokt.state.value
             assertTrue(state.warnings.any { it.code == WarningCode.SEED_UNREADABLE }, "${state.warnings}")
-            // The fetching source configures INTERMEDIATES beside CRLITE (spec §7.4): both pending.
+            // The fetching source configures ONECRL and INTERMEDIATES beside CRLITE (onecrl.md §2, spec §7.4): all
+            // pending.
+            assertEquals(setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES), state.dataStates.keys)
             assertTrue(state.dataStates.values.all { it.pending }, "${state.dataStates}")
             revokt.enforcement = Enforcement.ENFORCE
             assertEquals(Enforcement.ENFORCE, revokt.enforcement)
@@ -409,8 +411,9 @@ class RevoktSettersTest {
                 .open()
         revokt.start()
         val state = revokt.awaitState { s -> s.dataStates.values.none { it.pending } }
-        // The fetching source configures INTERMEDIATES beside CRLITE (spec §7.4): neither has data.
-        assertEquals(setOf(Dataset.CRLITE, Dataset.INTERMEDIATES), state.dataStates.keys)
+        // The fetching source configures ONECRL and INTERMEDIATES beside CRLITE (onecrl.md §2, spec §7.4): none has
+        // data.
+        assertEquals(setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES), state.dataStates.keys)
         assertTrue(state.dataStates.values.all { it.generationId == null }, "${state.dataStates}")
         assertTrue(
             state.warnings.none {

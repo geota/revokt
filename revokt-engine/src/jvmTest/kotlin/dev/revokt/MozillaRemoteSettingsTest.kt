@@ -27,7 +27,8 @@ class MozillaRemoteSettingsTest {
         assertEquals("https://firefox.settings.services.mozilla.com/v1", d.baseUrl)
         assertEquals("security-state", d.bucket)
         assertEquals("cert-revocations", d.collection(Dataset.CRLITE))
-        // Spec §7.4: the intermediates collection is a default one, synced in every sync with no opt-out.
+        // onecrl.md §2 and spec §7.4: the onecrl and intermediates collections are default ones, synced beside CRLite.
+        assertEquals("onecrl", d.collection(Dataset.ONECRL))
         assertEquals("intermediates", d.collection(Dataset.INTERMEDIATES))
         assertEquals("intermediates", d.newBuilder().build().collection(Dataset.INTERMEDIATES))
         assertEquals(
@@ -327,6 +328,7 @@ class MozillaRemoteSettingsTest {
             "baseUrl=https://firefox.settings.services.mozilla.com/v1",
             "bucket=security-state",
             "CRLITE=cert-revocations",
+            "ONECRL=onecrl",
             "INTERMEDIATES=intermediates",
             "attachmentBaseUrl=null",
             "allowedDomains=[$mozillaCdn]",

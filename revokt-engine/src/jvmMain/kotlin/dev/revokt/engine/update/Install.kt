@@ -147,16 +147,19 @@ internal fun install(
 internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
 
 /**
- * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file alone, no
- * blobs and no `index.bin`), in spec §6.5's order with no engine step: the generation file's cap, then its write (not
- * again when stored and re-hashing) → the load-back (the file re-read, re-hashed and through the dataset's Load step 2)
- * → [serve], the handler's Load steps 3 and 4 over it, which builds what the snapshot publishes (an L1/L2 dataset's
- * `PathEvidence` included) → publish (`generationEpoch++`) → flip the pointer → write [updater] when given.
+ * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file, no
+ * `index.bin`, and for `INTERMEDIATES` the blobs its records name, stored before this is called), in spec §6.5's order
+ * with no engine step: the generation file's cap, then its write (not again when stored and re-hashing) → the load-back
+ * (the file re-read, re-hashed and through the dataset's Load step 2) → [serve], the handler's Load steps 3 and 4 over
+ * it, which builds what the snapshot publishes (an L1/L2 dataset's `PathEvidence`, an `INTERMEDIATES` preload set) →
+ * publish (`generationEpoch++`) → flip the pointer → write [updater]. [file] is of [store]'s dataset, which has no
+ * channel. [before] is the pointer as read before the caller's first write ([readPointer]); null reads it here.
  *
  * Nothing is live before every check passes, and nothing is deleted: a failure before the publish leaves [snapshot] and
- * the pointer untouched. Every failure counts a store failure: a store failure, or a load-back or [serve] that refuses
- * the file, is `STORE_FAILED`; any other throwable `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated]
- * is true, as after a CRLite `activate`, and the next sync re-flips. Only the loader runs it, on its dispatcher.
+ * the pointer untouched. Every failure counts a store failure: a store failure, a store read in [serve] that threw (with
+ * its own cause), or a load-back or [serve] that refuses the file, is `STORE_FAILED`; any other throwable
+ * `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite `activate`, and the
+ * next sync re-flips. Only the loader runs it, on its dispatcher.
  */
 @Suppress("LongParameterList") // The install's inputs, and the handler's Load steps 3 and 4.
 internal fun installRecords(
@@ -164,7 +167,7 @@ internal fun installRecords(
     store: StoreLayout,
     snapshot: SnapshotRef,
     publication: Publication,
-    updater: UpdaterRecord?,
+    updater: UpdaterRecord,
     logger: RevoktLogger,
     before: PointerRead? = null,
     serve: (StoredGeneration) -> DatasetGeneration?,
@@ -185,10 +188,7 @@ internal fun StoreLayout.readPointer(): PointerRead {
     val pointer = pointer()
     val pointed = LinkedHashMap<String, StoreRead<StoredGeneration>>()
     if (pointer is StoreRead.Found) {
-        for (n in listOfNotNull(pointer.value.live, pointer.value.previous)) {
-            pointed[n] =
-                stored(n)
-        }
+        for (n in listOfNotNull(pointer.value.live, pointer.value.previous)) pointed[n] = stored(n)
     }
     return PointerRead(pointer, pointed)
 }
@@ -326,7 +326,7 @@ private class RecordsInstall(
     store: StoreLayout,
     snapshot: SnapshotRef,
     publication: Publication,
-    private val updater: UpdaterRecord?,
+    private val updater: UpdaterRecord,
     private val logger: RevoktLogger,
     private val before: PointerRead?,
     private val serve: (StoredGeneration) -> DatasetGeneration?,
@@ -352,7 +352,6 @@ private class RecordsInstall(
         }
 
     private fun steps(): InstallResult {
-        require(file.dataset == store.dataset && file.channel == null) { "a records-only generation of ${store.root}" }
         readBefore(before)
         val bytes = GenerationFileJson.write(file, store.generationCap)
         if (bytes == null) {
@@ -363,11 +362,11 @@ private class RecordsInstall(
         }
         val name = store.putGeneration(bytes)
         val stored =
-            (store.stored(name) as? StoreRead.Found)?.value?.takeIf { it.timestampMillis == file.lastModified }
+            (store.stored(name) as? StoreRead.Found)?.value
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.INTERNAL_ERROR
         val generation =
-            serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
+            serve(stored)
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1
@@ -377,7 +376,7 @@ private class RecordsInstall(
         published = true
         step = SyncFailure.STORE_FAILED
         store.point(Pointer(name, previous(name)))
-        updater?.let { store.writeUpdater(it, publication.nowMillis) }
+        store.writeUpdater(updater, publication.nowMillis)
         val healed = pointerBefore is StoreRead.Malformed
         val prunable = pointerBefore is StoreRead.Found && pointedBefore.values.all { it is StoreRead.Found }
         return InstallResult.Installed(name, stored.generationId, epoch, storeFailures, healed, prunable)

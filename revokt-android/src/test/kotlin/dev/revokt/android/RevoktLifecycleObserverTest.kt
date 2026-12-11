@@ -340,10 +340,11 @@ class RevoktLifecycleObserverTest {
                 assertNull(appFailure.get())
                 assertEquals(RevoktLifecycle.STARTED, revokt.state.value.lifecycle)
                 assertEquals(emptyList<String>(), warnings())
-                // CRLite UNCHANGED; the intermediates, which no seed carries, INSTALLED (spec §7.4).
+                // CRLite UNCHANGED; OneCRL, which a seedFormat 1 seed does not carry, and the intermediates, which no
+                // seed carries, INSTALLED (onecrl.md §2, spec §7.4).
                 val first = revokt.awaitLastSync()
                 assertEquals(
-                    SyncOutcome.INSTALLED to setOf(Dataset.INTERMEDIATES),
+                    SyncOutcome.INSTALLED to setOf(Dataset.ONECRL, Dataset.INTERMEDIATES),
                     first.outcome to first.installed.keys,
                 )
                 assertNull(revokt.gated())
