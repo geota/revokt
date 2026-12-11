@@ -54,7 +54,7 @@ internal class CandidateIndex private constructor(
     val store: List<Cert> get() = anchorPart.store
 
     /** The parsed, strict-DER preload certificates in the order given, without an anchor's or an earlier one's bytes. */
-    val preload: List<Cert> by lazy { preloadPart?.certs.orEmpty().filter { it.bytesHash !in anchorBytes } }
+    val preload: List<Cert> get() = preloadPart?.certs?.filter { it.bytesHash !in anchorBytes } ?: emptyList()
 
     private val anchorBytes: Set<ByteString> get() = anchorPart.bytes
 
@@ -112,8 +112,8 @@ internal class CandidateIndex private constructor(
         seen: Set<ByteString>,
     ): Sequence<Cert> {
         val fromPresented = presented.asSequence().filter { isRelated(it, child) }
-        val fromPreload = preloadPart?.groups?.related(child).orEmpty()
-        return distinct(anchorPart.groups.related(child) + fromPresented + fromPreload, seen)
+        val candidates = anchorPart.groups.related(child) + fromPresented
+        return distinct(if (preloadPart == null) candidates else candidates + preloadPart.groups.related(child), seen)
     }
 
     fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorBytes

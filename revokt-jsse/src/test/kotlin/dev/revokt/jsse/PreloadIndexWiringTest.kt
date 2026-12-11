@@ -233,7 +233,10 @@ class PreloadIndexWiringTest {
         // first sync's future under the lock start() holds), and the flip queues a republication besides.
         lateinit var revokt: Revokt
         val clock =
-            FlipAfter { revokt.state.value.dataStates[Dataset.INTERMEDIATES]?.generationId != null }
+            FlipAfter {
+                revokt.state.value.dataStates[Dataset.INTERMEDIATES]
+                    ?.generationId != null
+            }
         revokt = fixture(store, HttpFetcher { throw IOException("no network in tests") }, clock)
         val early = revokt.trustManager(TestPki.recordingTrustManager())
         clock.thread = Thread.currentThread()

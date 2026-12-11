@@ -4,6 +4,7 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.FakeX509Certificate
+import dev.revokt.Freshness
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PathStatus
 import dev.revokt.PkixPathBuilderFallback
@@ -11,9 +12,13 @@ import dev.revokt.PkixPki
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
+import dev.revokt.canonicalSubject
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.preload.PreloadIndex
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.verify.JcaSignatureVerifier
 import okio.ByteString.Companion.toByteString
 import java.security.KeyStore
@@ -115,6 +120,55 @@ class AnchorSnapshotsTest {
             one.sha256.toByteString(),
         )
         assertNotEquals(one.sha256.toByteString(), build(a).snapshot.sha256.toByteString())
+    }
+
+    /** A published intermediates generation [id] whose preload set is [certificates]. */
+    private fun preload(
+        id: String,
+        vararg certificates: X509Certificate,
+    ): PreloadIndex {
+        val pem = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
+        val bodies =
+            certificates.map {
+                ("-----BEGIN CERTIFICATE-----\n" + pem.encodeToString(it.encoded) + "\n-----END CERTIFICATE-----\n")
+                    .encodeToByteArray()
+            }
+        val set = PreloadSet.build(id, bodies, 1L shl 20)
+        val generation =
+            DatasetGeneration(id, Freshness.LAST_VERIFIED_POLL, false, 1, null, false, true, preload = set)
+        return PreloadIndex.of(generation, ::canonicalSubject)
+    }
+
+    @Test
+    fun `anchors M2 a build holds the preload set it is given, and withPreload swaps it under a new id`() {
+        val a = PkixPki.root("Snapshot Root Preload").x509
+        val i = PkixPki.root("Snapshot Preloaded CA").x509
+        val held = preload("1800000000000", i, a)
+        val built = AnchorSnapshots.build(FakeTrust({ listOf(a) }), delegate, 7, held)
+        assertEquals("1800000000000", built.snapshot.preloadGenerationId)
+        assertSame(held, built.preload)
+        assertSame(held.candidates, built.index.preloadPart)
+        // The anchor's own bytes in the set are no preload certificate of this index.
+        assertEquals(listOf(i.encoded.toByteString()), built.index.preload.map { it.der.toByteString() })
+        assertEquals(
+            listOf(false, true),
+            built.index.preloadPart
+                ?.certs
+                ?.map { built.index.isPreloadBytes(it) }
+                ?.reversed(),
+        )
+        assertSame(built, AnchorSnapshots.withPreload(built, held), "the set it holds: the same snapshot")
+        val none = AnchorSnapshots.withPreload(built, null)
+        assertNull(none.snapshot.preloadGenerationId)
+        assertTrue(none.snapshot.id > built.snapshot.id)
+        assertEquals(emptyList(), none.index.preload)
+        assertSame(built.index.store, none.index.store, "the anchors are not parsed again")
+        assertContentEquals(built.snapshot.sha256, none.snapshot.sha256)
+        assertEquals(built.snapshot.createdMillis, none.snapshot.createdMillis)
+        // An indexed snapshot pairs the snapshot, the index and the set it names, or it does not build.
+        assertFailsWith<IllegalArgumentException> { IndexedSnapshot(built.snapshot, none.index, held) }
+        assertFailsWith<IllegalArgumentException> { IndexedSnapshot(none.snapshot, built.index, null) }
+        assertFailsWith<IllegalArgumentException> { IndexedSnapshot(built.snapshot, built.index, null) }
     }
 
     @Test
