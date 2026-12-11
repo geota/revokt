@@ -362,9 +362,10 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         val engine = runtime.engine as TestEngine
         scripted.bytes = Seed(ts = ts + hour, oneCrl = partAt(oneTs + hour)).bytes()
         // The pointer write after activate is interrupted.
-        storage.failWrite = { if (it == pointerKey) java.io.InterruptedIOException("interrupted") else null }
+        storage.failWrite = { if (it == pointerKey) InterruptedException("interrupted") else null }
         try {
             runtime.reset { now + hour }
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
             val published = runtime.dataset(Dataset.CRLITE)?.generationId
             assertEquals("${ts + hour}/${delta.id}", engine.live, "the engine holds the new generation")
             assertEquals(engine.live, published, "the snapshot publishes the generation the engine holds")
