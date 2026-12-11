@@ -255,41 +255,30 @@ internal class SeedJob(
         val policy = SeedPolicy(source.pinnedRootSpkis, fetchingSource = true)
         val loader =
             SeedLoader(seed, StoreLayout(storage, Dataset.CRLITE, channel), engine, snapshot, verifier, policy, logger)
-        build.oneCrlTimestampMillis?.let { ts ->
-            // The OneCRL part loads by its own loader, as at any start (onecrl.md §2), into the same fresh store.
-            val layout =
-                OneCrlDatasetSync.layout(
-                    storage,
-                    RevoktLimits.MAX_JSON_BYTES,
-                    RevoktLimits.MAX_CHANGESET_RECORDS,
-                )
-            val chain = OneCrlDatasetSync.seedOnlyChain(layout, snapshot, logger)
-            val serve: (StoredGeneration, UpdaterRecord?) -> DatasetGeneration? = { s, u -> chain.serve(s, u, true) }
-            val one = SeedLoader(seed, layout, engine, snapshot, verifier, policy, logger, channel, serve).load(ts)
-            if (one !is SeedLoad.Installed || one.generationId != "$ts") return "the OneCRL part: $one"
-        }
-        return when (val load = loader.load(build.timestampMillis)) {
-            is SeedLoad.Installed -> {
-                when {
-                    load.generationId != build.generationId -> {
-                        "installed ${load.generationId}, not ${build.generationId}"
-                    }
-
-                    load.timestampMillis != build.timestampMillis -> {
-                        "installed at ${load.timestampMillis}, not ${build.timestampMillis}"
-                    }
-
-                    else -> {
-                        null
-                    }
-                }
-            }
-
-            else -> {
-                "$load"
-            }
-        }
+        // One read of the archive for both parts, CRLite first, as every logical seed load reads it (onecrl.md §2).
+        val read = loader.read()
+        crliteProblem(build, loader.load(build.timestampMillis, read = read))?.let { return it }
+        val ts = build.oneCrlTimestampMillis ?: return null
+        val layout =
+            OneCrlDatasetSync.layout(storage, RevoktLimits.MAX_JSON_BYTES, RevoktLimits.MAX_CHANGESET_RECORDS)
+        val chain = OneCrlDatasetSync.seedOnlyChain(layout, snapshot, logger)
+        val serve: (StoredGeneration, UpdaterRecord?) -> DatasetGeneration? = { s, u -> chain.serve(s, u, true) }
+        val one = SeedLoader(seed, layout, engine, snapshot, verifier, policy, logger, channel, serve)
+        val load = one.load(ts, read = read)
+        return if (load is SeedLoad.Installed && load.generationId == "$ts") null else "the OneCRL part: $load"
     }
+
+    /** Why [load], the CRLite part's self-load, is not exactly [build]'s generation at its `<ts>`, or null. */
+    private fun crliteProblem(
+        build: SeedBuild.Built,
+        load: SeedLoad,
+    ): String? =
+        when {
+            load !is SeedLoad.Installed -> "$load"
+            load.generationId != build.generationId -> "installed ${load.generationId}, not ${build.generationId}"
+            load.timestampMillis != build.timestampMillis -> "installed at ${load.timestampMillis}, not its signed <ts>"
+            else -> null
+        }
 
     private inline fun <T> ClientResult<T>.ok(fail: (SeedJobResult.Failed) -> Nothing): T =
         when (this) {

@@ -1317,7 +1317,8 @@ that do not depend on the seed format: `seed.json`'s channel, the x5u chain insi
 raw signature over `records.json`, the canonical payload, and the x5u validity at its signed `<ts>`, and no schema,
 since the content signature names no collection: the attestation binds the jar to the job that fetched
 `cert-revocations` and schema-checked it in its full self-load; it requires that `<ts>` to equal the attested one,
-refuses a signed `<ts>` older than it, and releases nothing when every channel's equals it, as Firefox ignores a
+refuses a signed `<ts>` older than it, and releases nothing when every channel's equals it and no OneCRL part is newer or
+new ([onecrl.md](onecrl.md) §2), as Firefox ignores a
 changeset older than its local data once that data verifies; a previous release that does not verify fails the job,
 where Firefox imports the older changeset; `SeedSignatureTest`, `SeedTimestampTest`, `test_seed_scripts.py`
 `FloorTest`),

@@ -79,7 +79,9 @@ read it under store.md's rule ages the generation from that same `<ts>`, B169), 
 time as for any generation ([intermediates.md](intermediates.md) "Freshness"; `OneCrlSeedTest`; fixture (oc5); B151).
 When the job writes `seedFormat` 2 ([seed-archive.md](seed-archive.md) "The published format", B146), it writes the
 OneCRL part from the `onecrl` changeset it fetched in the same run, refuses a OneCRL `<ts>` older than the previous
-release's, and applies §7.2's three-day bound to the CRLite `<ts>` only. The previous release's OneCRL `<ts>` is read
+release's, or a seed without OneCRL after a `seedFormat` 2 release, releases a OneCRL `<ts>` newer than the previous
+release's, or a first OneCRL part, even when every CRLite `<ts>` is unchanged, and applies §7.2's three-day bound to the
+CRLite `<ts>` only (`test_seed_scripts.py`). The previous release's OneCRL `<ts>` is read
 as §7.2 reads its CRLite one: its `onecrl/` entries verified again, and that `<ts>` equal to the release's attested
 `onecrl.recordsLastModified` ([seed predicate version 2](../attestation/seed-v2.md)); a previous release in
 `seedFormat` 1 sets no OneCRL floor (`SeedWriterTest`, `SeedTimestampTest`, `test_seed_scripts.py`; B152). Firefox bundles the same

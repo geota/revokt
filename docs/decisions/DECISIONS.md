@@ -2334,6 +2334,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.
   - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
+  - PR #565, the weekly job: a newer OneCRL `<ts>`, or a first OneCRL part after a `seedFormat` 1 release, is
+    released even when every channel's CRLite `<ts>` equals the previous release's (§7.2's "nothing new" predates
+    OneCRL; onecrl.md §2 now says so); a new seed without OneCRL after a `seedFormat` 2 release fails the run, since
+    it would silently drop the OneCRL seed (only `revokt.oldestSupportedVersion` going backwards does that); and
+    `seed_predicate.sh` requires `seedFormat` 1 or 2, where it took any integer, failing closed on a format it cannot
+    attest.
   - The OneCRL part is verified exactly as a live `onecrl` fetch: one signer name,
     `onecrl.content-signature.mozilla.org`, serves every security-state collection, and the content signature binds
     no collection id (§7.1), so a sibling collection's signed changeset in the `onecrl/` entries installs as whatever
