@@ -6,8 +6,8 @@ package dev.revokt.engine.walker
 import com.code_intelligence.jazzer.junit.FuzzTest
 
 /**
- * Spec §9.1's walker fuzzer (#144, the 0.2 P1–P8 gate): each input is a generator seed, world shape and mutation list
- * ([WalkerFuzzInput]), checked by [WalkerFuzzRun] against P1 to P8. A property failure is a walker bug.
+ * Spec §9.1's walker fuzzer (#144, the 0.2 P1–P8 gate; P9 from 0.4): each input is a generator seed, world shape and
+ * mutation list ([WalkerFuzzInput]), checked by [WalkerFuzzRun] against P1 to P9. A property failure is a walker bug.
  *
  * With `JAZZER_FUZZ` unset JUnit replays `WalkerFuzzTestInputs/` (the PR tier; `WalkerFuzzCorpusTest` checks what each
  * committed input decodes to); the nightly job runs it with `-max_len=129` (the 128 bytes the input reads, plus one) and
