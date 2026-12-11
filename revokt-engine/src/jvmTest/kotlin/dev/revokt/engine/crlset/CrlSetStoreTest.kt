@@ -193,7 +193,7 @@ class CrlSetStoreTest {
     private fun unnamed(
         f: CrlSetFixture,
         sequence: Long,
-    ): String = f.store.putGeneration(CrlSetFixture.crx(sequence))
+    ): String = checkNotNull(f.store.putGeneration(CrlSetFixture.crx(sequence)))
 
     @Test
     fun `an install that repairs a damaged pointed generation deletes nothing`() {
@@ -572,5 +572,26 @@ class CrlSetStoreTest {
                 .lastAttemptAtMillis,
         )
         assertEquals(epoch, f.snapshot.snapshot.generationEpoch)
+    }
+
+    @Test
+    fun `a cancel during the staging write's preparatory read admits no write`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val crx = CrlSetFixture.crx(100)
+        val key = key(CrlSetFixture.sha256Hex(crx))
+        var signalled = false
+        f.closed = { signalled }
+        // close() lands while putGeneration reads the content-addressed key, which returns normally.
+        storage.onRead = { if (it == key) signalled = true }
+        f.serve(crx)
+        val run = f.sync()
+        storage.onRead = {}
+        assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+        assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled)
+        assertNull(storage.inner.read(key), "no staging write after the signal")
+        assertTrue(f.store.pointer() !is StoreRead.Found)
+        assertNull(f.updater())
+        assertNull(f.live())
     }
 }

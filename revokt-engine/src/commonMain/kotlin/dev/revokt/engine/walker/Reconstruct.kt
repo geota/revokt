@@ -81,6 +81,12 @@ internal typealias VerificationMemo = HashMap<Pair<ByteString, ByteString>, Veri
 /** How the re-walk ended (onecrl.md §4 `rewalkEnd`): [COMPLETE] when its candidates ran out or it stopped at a clean path, [BUDGET] when it spent a budget. */
 internal enum class RewalkEnd { COMPLETE, BUDGET }
 
+/** One re-walk: how it [end]ed and its own counters ([stats]), under its fresh budgets (§9.1 P5). */
+internal class Enumerated(
+    val end: RewalkEnd,
+    val stats: WalkStats,
+)
+
 /**
  * The re-walk's enumeration (onecrl.md §4 "The re-walk"): [reconstruct]'s search over the same candidates, in the same
  * order, under fresh `MAX_EXPLORED` and comparison budgets and sharing the first walk's [memo], that does not stop at a
@@ -103,9 +109,9 @@ internal fun enumerate(
     requiredEku: RequiredEku,
     memo: VerificationMemo,
     visit: (WalkPath) -> Boolean,
-): RewalkEnd {
+): Enumerated {
     val walk = Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, true, memo, visit)
-    return if (walk.enumerate()) RewalkEnd.COMPLETE else RewalkEnd.BUDGET
+    return walk.enumerate()
 }
 
 /**
@@ -201,10 +207,14 @@ private class Reconstruction(
         }
     }
 
-    /** The re-walk ([enumerate]): false when it spent a budget, true when it ran out of candidates or was stopped (a `Path`). */
-    fun enumerate(): Boolean {
+    /** The re-walk ([enumerate]): `BUDGET` when it spent a budget, `COMPLETE` when it ran out of candidates or was stopped. */
+    fun enumerate(): Enumerated {
         val leaf = presented[0]
-        return walk(listOf(leaf), setOf(leaf.bytesHash)) != Step.Spent
+        val spent = walk(listOf(leaf), setOf(leaf.bytesHash)) == Step.Spent
+        return Enumerated(
+            if (spent) RewalkEnd.BUDGET else RewalkEnd.COMPLETE,
+            WalkStats(verifications, budget.explored),
+        )
     }
 
     /** Gives [certs] to the re-walk's visitor: [Step.Path] when it ends the walk there, else [Step.DeadEnd] to go on. */

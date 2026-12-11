@@ -32,7 +32,7 @@ internal class Rewalk(
      * The re-walk: [clean] tests each path as it completes with L1 and L2 and answers whether it is clean. A path that
      * is not clean, or clean but not of the kind it stops at, never ends it.
      */
-    fun run(clean: (WalkPath) -> Boolean): RewalkEnd =
+    fun run(clean: (WalkPath) -> Boolean): Enumerated =
         enumerate(
             candidates(),
             index,

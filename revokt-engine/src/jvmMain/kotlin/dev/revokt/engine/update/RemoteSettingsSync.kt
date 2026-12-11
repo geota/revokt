@@ -104,13 +104,15 @@ internal class RemoteSettingsSync(
     fun recover(
         nowMillis: Long,
         read: SeedRead? = null,
-    ): Int = otherSyncs.sumOf { it.recover(nowMillis, read) }
+        skip: Dataset? = null,
+    ): Int = otherSyncs.filter { it.dataset != skip }.sumOf { it.recover(nowMillis, read) }
 
-    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset. */
+    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset, but [skip] (run already). */
     fun recover(
         nowMillis: () -> Long,
         read: SeedRead? = null,
-    ): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis(), read)
+        skip: Dataset? = null,
+    ): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis(), read, skip)
 
     /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {

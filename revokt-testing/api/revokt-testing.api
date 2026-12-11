@@ -59,12 +59,16 @@ public final class dev/revokt/testing/RecordedFixtures {
 
 public final class dev/revokt/testing/ReferenceWalker {
 	public static final field Companion Ldev/revokt/testing/ReferenceWalker$Companion;
+	public fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Lkotlin/jvm/functions/Function1;Ljava/util/List;)V
 	public synthetic fun <init> (Ljava/util/List;Ldev/revokt/SignatureVerifier;Lkotlin/jvm/functions/Function1;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun path (Ljava/util/List;)Ljava/util/List;
 	public static final fun platformCanonicalSubject ([B)Ljava/lang/String;
 	public final fun walk (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkByName (Ljava/util/List;)Ljava/util/Set;
+	public final fun walkClean (Ljava/util/List;)Ljava/util/Set;
+	public final fun walkCleanByName (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkPreload (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkPreloadByName (Ljava/util/List;)Ljava/util/Set;
 }

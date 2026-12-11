@@ -2266,6 +2266,28 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
     issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
     outcome after an incident.
+- 2026-12-10 (lead, #532, for the maintainer to confirm, B168): **the CRLSet source syncs after Remote Settings in each
+  sync step, with its own backoff and failure count, and the step merges the two results.** Remote Settings (or, with
+  no Remote Settings source, `sync()`'s seed re-check) runs first, then the CRLSet. Each source keeps its
+  `backoffUntilMillis` and `consecutiveFailures` in its own `updater.json` entry, keyed by its `sourceId`, and a source
+  under its own backoff is `SKIPPED` with `BACKOFF` alone. The step's `SyncResult` follows §7.1's dataset merge in that
+  order (first `FAILED`, else first `SKIPPED`, else `INSTALLED` when either installed, else `UNCHANGED`; `installed`
+  holds both). The next sync is the earlier of the two sources' §5.1 times; the due-time gate adds the CRLSet's
+  `datasetLastSuccessAtMillis`; `signedSourceFailing` stays the Remote Settings source's. A CRLSet with no Remote
+  Settings source polls alone. Chromium's component updater checks every registered component, the CRLSet among them,
+  in one batched update check on one timer (`Configurator::NextCheckDelay`, 5 h in Chrome), each component installing
+  or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
+  CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
+  per-source backoff does not give. *Amended (lead, #557 review, for the maintainer to confirm):* the merged result keeps
+  the selected result's fields (`FAILED`, `SKIPPED` or `INSTALLED`), a null `httpStatus` included, and only an all-`UNCHANGED`
+  step takes the last response's status; a `close()` that cancels the loader (its lifecycle signal, which an inline I/O
+  executor cannot lose as it loses the interrupt) after the first source starts no CRLSet request, and a CRLSet install
+  cancelled before its commit point ends there with nothing more written, a staged CRX kept for the next install or
+  prune (the commit point is the last successful check of the signal, immediately before the publish: an install, like
+  a request or a staging write, admitted before the signal may finish after it);
+  the gate and its unresolved-read hold read only the sources that sync (a channel alone makes CRLite no participant);
+  and the CRLSet's unresolved store re-reads back off on their own count, 15 min doubling to 6 h (§5.1), a fatal one
+  rethrown by the loader.
 - 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
   `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
   source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its
@@ -2323,18 +2345,28 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part verifies and places, the `attachments/` entries exactly its placed records' filenames. Then verify all, then
     commit: before the first write of either part (an install, an adoption, a heal re-flip, the re-check's attempt
     record), one more pass over the whole archive checks every attachment body against its signed record, every local
-    header and the archive's identity; a load that writes nothing inflates nothing, so a start beside a current stored
-    generation costs no inflation. `CRLITE` writes first and `ONECRL` after it, and a source or zip fault in `CRLITE`'s
-    install re-read is the archive's too. Any archive fault means neither part writes, reported once, as
-    `SEED_UNREADABLE` for `CRLITE`. Only a part's own signature, payload, x5u validity or schema fault, decided by the
-    read, is `SEED_UNREADABLE` for that part's dataset alone; a store write that fails is the store's (onecrl.md §2).
-    (PR #563 review rounds 1 to 3.)
+    header and the archive's identity, through its end and its close; a load that writes nothing inflates no
+    attachment, so a start beside a current stored generation costs no attachment inflation. When the first writer is
+    `CRLITE`'s install, that pass stages each verified body as its content-addressed blob, unreferenced (so not live)
+    until the install's pointer flips, and pruned if it never does; the install reads those blobs and never the archive
+    again. An adopt that went first and whose generation the engine then refuses is followed by one more staging pass
+    for the install. An archive fault in the pass leaves only unreferenced blobs; a blob write that fails stops further
+    writes but not the pass, and is `CRLITE`'s store failure unless the source faults too, which wins. Any archive fault
+    means neither part writes, reported once, as `SEED_UNREADABLE` for `CRLITE`. Only a part's own signature, payload,
+    x5u validity or schema fault, decided by the read, is `SEED_UNREADABLE` for that part's dataset alone (onecrl.md §2).
+    Write everything, then activate once: `CRLITE`'s install writes its blobs and generation file and prepares, the
+    `ONECRL` part writes between that `prepare` and `activate`, and `CRLITE`'s activation publishes both datasets in one
+    snapshot, at `start()` and at `resetState()`, so no handshake reads a new engine under an old snapshot. When
+    `CRLITE` installs nothing (skipped, adopted, `start()`'s synchronous sole-seed path), `ONECRL` loads after it and
+    publishes alone. (PR #563 review rounds 1 to 4.)
   - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
-    `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` is staged: the `ONECRL` store must read
-    before `CRLITE`'s re-run can activate a generation; `CRLITE` then writes, then `ONECRL`. Before `CRLITE` activates,
-    any dataset's unresolved read, an interrupt or a fatal error swaps nothing and fails the call; once it has
-    activated, the swap completes whatever follows, an interrupt included, so the engine and the snapshot never split.
+    `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
+    activation: the `ONECRL` store must read first, and the `ONECRL` part's unresolved read or `close()`'s cancellation,
+    checked up to `activate`, stops `CRLITE`'s activation. Before it, any dataset's unresolved read, an interrupt or a
+    fatal error swaps nothing and fails the call; `CRLITE`'s publish right after its activation is the swap, so the
+    reset completes whatever follows, an interrupt or a throw in later bookkeeping included, and the engine and the
+    snapshot never split.
   - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.

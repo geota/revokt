@@ -126,7 +126,8 @@ internal sealed interface InstallResult {
  * `INTERNAL_ERROR` elsewhere, so nothing escapes the loader thread.
  *
  * The publish follows `activate`: a verdict in between carries the new answer under the old epoch for that evaluation (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once. [cancelled] is read before the generation file is written and again between `prepare` and `activate`:
+ * two at once. [beforeActivate] runs between `prepare` and `activate` (a seed's other parts' writes, onecrl.md §2):
+ * false stops the install as a cancel does. [cancelled] is read before the generation file is written and again there:
  * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
  * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).
  */
@@ -141,7 +142,9 @@ internal fun install(
     updater: UpdaterRecord?,
     logger: RevoktLogger,
     cancelled: () -> Boolean = { false },
-): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger, cancelled).run()
+    beforeActivate: () -> Boolean = { true },
+): InstallResult =
+    Install(generation, engine, store, snapshot, publication, updater, logger, cancelled, beforeActivate).run()
 
 /** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
 internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
@@ -149,17 +152,19 @@ internal class InstallCancelled : RuntimeException("cancelled before activate by
 /**
  * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file, no
  * `index.bin`, and for `INTERMEDIATES` the blobs its records name, stored before this is called), in spec §6.5's order
- * with no engine step: the generation file's cap, then its write (not again when stored and re-hashing) → the load-back
- * (the file re-read, re-hashed and through the dataset's Load step 2) → [serve], the handler's Load steps 3 and 4 over
- * it, which builds what the snapshot publishes (an L1/L2 dataset's `PathEvidence`, an `INTERMEDIATES` preload set) →
- * publish (`generationEpoch++`) → flip the pointer → write [updater]. [file] is of [store]'s dataset, which has no
- * channel. [before] is the pointer as read before the caller's first write ([readPointer]); null reads it here.
+ * with no engine step: check that [file] belongs to [store]'s dataset and has no channel → check the generation file's
+ * cap, then write it (not again when stored and re-hashing) → the load-back (the file re-read, re-hashed and through
+ * the dataset's Load step 2) → [serve], the handler's Load steps 3 and 4 over it, which builds what the snapshot
+ * publishes (an L1/L2 dataset's `PathEvidence`, an `INTERMEDIATES` preload set) → check the served generation's id and
+ * file name → publish (`generationEpoch++`) → flip the pointer → write [updater]. [before] is the pointer as read
+ * before the caller's first write ([readPointer]); null reads it here.
  *
  * Nothing is live before every check passes, and nothing is deleted: a failure before the publish leaves [snapshot] and
- * the pointer untouched. Every failure counts a store failure: a store failure, a store read in [serve] that threw (with
- * its own cause), or a load-back or [serve] that refuses the file, is `STORE_FAILED`; any other throwable
- * `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite `activate`, and the
- * next sync re-flips. Only the loader runs it, on its dispatcher.
+ * the pointer untouched. Every failure counts a store failure. A non-fatal store failure (including a store read
+ * in [serve], with its own cause), a file for another dataset or with a channel, a failed load-back, or a [serve]
+ * that refuses the file or returns a different id or file name is `STORE_FAILED`. Fatal errors and other throwables
+ * from [serve] are `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite
+ * `activate`, and the next sync re-flips. Only the loader runs it, on its dispatcher.
  */
 @Suppress("LongParameterList") // The install's inputs, and the handler's Load steps 3 and 4.
 internal fun installRecords(
@@ -352,6 +357,7 @@ private class RecordsInstall(
         }
 
     private fun steps(): InstallResult {
+        require(file.dataset == store.dataset && file.channel == null) { "a records-only generation of ${store.root}" }
         readBefore(before)
         val bytes = GenerationFileJson.write(file, store.generationCap)
         if (bytes == null) {
@@ -366,7 +372,7 @@ private class RecordsInstall(
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.INTERNAL_ERROR
         val generation =
-            serve(stored)
+            serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1
@@ -403,6 +409,7 @@ private class Install(
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
     private val cancelled: () -> Boolean,
+    private val beforeActivate: () -> Boolean,
 ) : PointerFlip(store, snapshot, publication) {
     private val file = generation.file
 
@@ -454,9 +461,13 @@ private class Install(
             loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
+        // A seed's other parts write here, before the one activation (onecrl.md §2); false stops it, as a cancel does.
+        step = SyncFailure.INTERNAL_ERROR
+        val proceed = beforeActivate()
+        step = SyncFailure.ENGINE_FAILED
         // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, never
         // activated, and nothing is published or flipped.
-        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
+        if (!proceed || cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         engine.activate(p)
         activated = true
         step = SyncFailure.INTERNAL_ERROR

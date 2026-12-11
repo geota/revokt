@@ -14,6 +14,7 @@ import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.Timed
 import dev.revokt.engine.fetch.X5uUrl
 import dev.revokt.engine.fetch.fetchWithin
+import dev.revokt.engine.update.InstallCancelled
 import kotlinx.coroutines.CoroutineDispatcher
 import okio.ByteString
 import java.net.URLEncoder
@@ -31,6 +32,12 @@ internal class CrlSetClient(
     private val maxCrxBytes: Long = RevoktLimits.MAX_CRX_BYTES,
     private val maxCheckBytes: Long = RevoktLimits.MAX_JSON_BYTES,
     private val fetchTimeoutMillis: Long = RevoktLimits.FETCH_TIMEOUT,
+    /**
+     * `close()`'s lifecycle signal (spec §5.1): the request admission boundary. It is read on the loader before a request
+     * is dispatched and again on the I/O thread before the fetcher is entered, so no request starts once it is set,
+     * dispatched work included. Never the I/O thread's interrupt, which is that worker's own.
+     */
+    private val closed: () -> Boolean = { false },
 ) {
     init {
         require(maxCrxBytes >= RevoktLimits.MAX_CRX_BYTES) { "maxCrxBytes below MAX_CRX_BYTES: $maxCrxBytes" }
@@ -141,8 +148,19 @@ internal class CrlSetClient(
         for ((name, value) in request.headers) {
             if ('\r' in value || '\n' in value) return ended(failure, "$name holds a CR or LF")
         }
+        if (closed()) {
+            return Exchange.Ended(
+                ClientResult.Failed(failure, "cancelled by close()", cause = InstallCancelled()),
+            )
+        }
         val response =
-            when (val timed = fetchWithin(io, request.timeoutMillis) { fetcher.fetch(request) }) {
+            when (
+                val timed =
+                    fetchWithin(io, request.timeoutMillis) {
+                        if (closed()) throw InstallCancelled()
+                        fetcher.fetch(request)
+                    }
+            ) {
                 is Timed.Done -> timed.response ?: return ended(failure, "the fetcher returned null")
 
                 is Timed.Threw -> return Exchange.Ended(

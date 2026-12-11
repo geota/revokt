@@ -68,7 +68,12 @@ internal class CrlSetFixture(
     private val logger = RevoktLogger { _, message, _ -> logged += message }
 
     val store = CrlSetStore(storage, source, JcaSignatureVerifier(), CrxArchive.MAX_CRX_BYTES)
-    val sync = CrlSetSync(CrlSetClient(source, fetcher, io), store, snapshot, logger)
+
+    /** `close()`'s signal as the sync and its client read it: false unless a test sets it. */
+    var closed: () -> Boolean = { false }
+
+    val sync =
+        CrlSetSync(CrlSetClient(source, fetcher, io, closed = { closed() }), store, snapshot, logger) { closed() }
 
     fun sync(now: Long = NOW): SyncRun = sync.syncOnce(now)
 

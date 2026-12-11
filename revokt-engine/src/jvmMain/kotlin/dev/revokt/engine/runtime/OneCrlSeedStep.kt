@@ -12,6 +12,8 @@ import dev.revokt.RevoktLogger
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncFailure
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedPolicy
@@ -39,7 +41,7 @@ import dev.revokt.engine.walker.restoreInterrupt
 internal class OneCrlSeedStep(
     private val seed: SeedSource?,
     private val crlite: StoreLayout?,
-    source: RemoteSettingsSync?,
+    private val source: RemoteSettingsSync?,
     storage: StorageBackend,
     private val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
@@ -93,6 +95,7 @@ internal class OneCrlSeedStep(
             logger,
             channel = channel,
             serve = { stored, updater -> chain.serve(stored, updater, true) },
+            crliteStore = crlite,
         )
     }
 
@@ -105,13 +108,88 @@ internal class OneCrlSeedStep(
     }
 
     /**
-     * The start task's store step for [seedOnly] (a source's chain runs in the source's step), at [nowMillis], over
-     * [read], the seed read the start task's parts share: its store failures.
+     * The start task's step for the source's datasets other than `CRLITE`, each from its own pointer, at [nowMillis] over
+     * [read], with the part [staged] ([staging]), which runs here unless `CRLITE`'s install ran it: their store failures.
      */
-    fun start(
+    fun others(
         nowMillis: () -> Long,
         read: SeedRead?,
-    ): Int = seedOnly?.recover(nowMillis(), read) ?: 0
+        staged: Staged?,
+    ): Int = (source?.recover(nowMillis, read, staged?.let { Dataset.ONECRL }) ?: 0) + (staged?.finish() ?: 0)
+
+    /**
+     * The start task's store step for the part (write everything, then activate once; onecrl.md §2), at [nowMillis],
+     * over [read], the seed read the start task's parts share, publishing on [public] ([Staged]). Null with no part to
+     * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step.
+     */
+    fun staging(
+        nowMillis: () -> Long,
+        read: SeedRead?,
+        public: SnapshotRef,
+    ): Staged? {
+        val chain = chain?.takeIf { seed != null && crlite != null } ?: return null
+        val staged = Staged(public) { staging -> chain.recover(nowMillis(), read, staging, loader(chain, staging)) }
+        (read as? SeedRead.Read)?.beforeActivate = { staged.run().let { true } }
+        return staged
+    }
+
+    /**
+     * The `ONECRL` part of a start task, published on [public] with `CRLITE`'s step: [run] runs its chain ([recover])
+     * once, publishing into a private reference, between `CRLITE`'s seed `prepare` and `activate` (the read's
+     * [SeedRead.Read.beforeActivate]), and sets [public]'s [SnapshotRef.carry] so `CRLITE`'s publish carries it: an
+     * activation and both datasets in one publish. [release] ends the carry after `CRLITE`'s step; [finish] runs the
+     * part when it did not run, and publishes it alone when no publish carried it.
+     */
+    class Staged(
+        private val public: SnapshotRef,
+        private val recover: (SnapshotRef) -> Int,
+    ) {
+        private var failures: Int? = null
+        private var generation: DatasetGeneration? = null
+        private var carried = false
+
+        private fun with(next: GenerationSnapshot): GenerationSnapshot {
+            val g = generation ?: return next
+            carried = true
+            return GenerationSnapshot(
+                next.generationEpoch,
+                next.datasets + (Dataset.ONECRL to g),
+                next.coverageEndMillis,
+            )
+        }
+
+        /** Runs the part's chain, once: what it publishes rides on [public]'s next publishes until [release]. */
+        fun run() {
+            if (failures != null) return
+            val initial = public.snapshot
+            val staging = SnapshotRef(initial)
+            failures = recover(staging)
+            generation =
+                staging.snapshot
+                    .takeIf { it !== initial }
+                    ?.datasets
+                    ?.get(Dataset.ONECRL)
+            public.carry = ::with
+        }
+
+        /** Ends the carry: `CRLITE`'s step is over. */
+        fun release() {
+            public.carry = null
+        }
+
+        /** [run] when it did not, then publishes the part alone unless a publish carried it; its store failures. */
+        fun finish(): Int {
+            run()
+            release()
+            if (!carried && generation != null) {
+                val current = public.snapshot
+                public.publish(
+                    with(GenerationSnapshot(current.generationEpoch + 1, current.datasets, current.coverageEndMillis)),
+                )
+            }
+            return failures ?: 0
+        }
+    }
 
     /**
      * The seed re-check of the part with no fetching source (spec §4 `sync`), when only the seed supplies it, over [read],
@@ -159,17 +237,34 @@ internal class OneCrlSeedStep(
     /**
      * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
-     * unresolved, for the next sync to re-read) with a seed loader over [ref]. Its store failures go to [count]; returns
-     * whether the read stays unresolved ([CrliteRuntime.reset]).
+     * unresolved, for the next sync to re-read) with a seed loader over [ref], run between `CRLITE`'s `prepare` and
+     * `activate` ([SeedRead.Read.beforeActivate], an unresolved read stopping the activation), else after it.
+     * Its store failures go to [count]. Null when the `ONECRL` store does not read ([readable]): the reset ends first.
      */
-    fun reseed(
+    fun reseeding(
         nowMillis: () -> Long,
         ref: SnapshotRef,
         read: SeedRead?,
         count: (Int) -> Unit,
-    ): Boolean {
-        val chain = chain ?: return false
-        count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
-        return chain.unresolved
+    ): Reseed? {
+        if (!readable(nowMillis)) return null
+        val chain = chain
+        val reseed =
+            Reseed {
+                if (chain != null) count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
+                chain?.unresolved ?: false
+            }
+        (read as? SeedRead.Read)?.beforeActivate = { !reseed.run() }
+        return reseed
+    }
+
+    /** A reset's re-run of the part ([reseeding]). */
+    class Reseed(
+        private val recover: () -> Boolean,
+    ) {
+        private var unresolved: Boolean? = null
+
+        /** Runs the part, once (the activation's hook, else after it): whether its read stays unresolved. */
+        fun run(): Boolean = unresolved ?: recover().also { unresolved = it }
     }
 }
