@@ -9,7 +9,6 @@ import dev.revokt.AnchorSnapshot
 import dev.revokt.ChainSource
 import dev.revokt.DerClause
 import dev.revokt.Finding
-import dev.revokt.KeyabilityClause
 import dev.revokt.ParseReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
@@ -18,6 +17,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.StrictDer
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
@@ -33,7 +33,9 @@ import okio.ByteString.Companion.toByteString
  * - **Strict DER** (§9.2): the path is the only one, so when any certificate on it is not strict DER, the leaf
  *   first, the decision is `NOT_DER` with that certificate's clause, as webpki and mozilla::pkix fail such a chain.
  * - **Step 3's leaf checks** run on the path's leaf: unparseable or over `MAX_CERT_BYTES` is `PARSE_FAILED`, outside
- *   the §9.2 keyability profile `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried. The `MAX_PRESENTED` cut is over a
+ *   the §9.2 keyability profile `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its clause, never queried: from M2 (B139,
+ *   B170) its path stays the reported path, with its anchor, so step 8's L1/L2 layer tests it as it tests step 4's;
+ *   there is no re-walk. The `MAX_PRESENTED` cut is over a
  *   presented chain that is walked, so it does not apply. The leaf carries `AlgorithmIdMismatch` at index 0 when its
  *   signature algorithms differ.
  * - **The leaf-issuer key** is the path's second certificate's SPKI hash, or the leaf's own for a one-certificate path
@@ -57,7 +59,7 @@ internal fun decideVerified(
         when (val r = CertificateParser.parse(path[0])) {
             is CertificateParse.Failed -> {
                 derViolation(path[0])?.let { return notDer(base, snapshotId, it, emptyList(), parses) }
-                return parseFailed(base, snapshotId, r.reason, null, emptyList(), parses)
+                return parseFailed(base, snapshotId, r.reason, emptyList(), parses)
             }
 
             is CertificateParse.Parsed -> {
@@ -82,35 +84,51 @@ internal fun decideVerified(
             ?: issuers.withIndex().firstNotNullOfOrNull { (i, r) -> derViolation(r, path[i + 1]) }
     notStrict?.let { return notDer(base, snapshotId, it, findings, parses) }
     // Step 2: only a leaf that is an anchor by bytes in the snapshot read at entry skips the keyability check.
-    if (!(path.size == 1 && index.isAnchorBytes(leaf))) {
-        leaf.keyabilityClause?.let {
-            return parseFailed(base, snapshotId, ParseReason.PRODUCER_UNKEYABLE, it, findings, parses)
-        }
-    }
-    val key =
-        if (path.size == 1) {
-            leaf.spkiHash
-        } else {
-            (issuers[0] as? CertificateParse.Parsed)?.certificate?.let { issuer ->
-                parses[1] = issuer
-                issuer.rawSpki().toByteString().sha256()
-            }
-        }
-    val keys = listOfNotNull(key)
+    val unkeyable = if (path.size == 1 && index.isAnchorBytes(leaf)) null else leaf.keyabilityClause
+    val key = leafIssuerKey(leaf, issuers, parses)
+    // A leaf outside the keyability profile keeps the path for L1/L2, as step 4's does, and is never queried (B170).
+    val keys = if (unkeyable == null) listOfNotNull(key) else emptyList()
     val hashes = path.map { it.toByteString().sha256() }
     base
-        .status(PathStatus.FOUND)
+        .status(if (unkeyable == null) PathStatus.FOUND else PathStatus.PARSE_FAILED)
+        .reason(unkeyable?.let { parseReason(ParseReason.PRODUCER_UNKEYABLE) })
         .issuerSpkiSha256s(keys.map { it.toByteArray() })
         .anchorSha256(hashes.last().toByteArray())
     val detail =
         PathDetail(
+            keyabilityClause = unkeyable,
             anchorSnapshotId = snapshotId,
             pathsFound = 1,
             reportedPathSha256s = hashes,
         )
     // The L1/L2 layer tests the caller's path as given: the leaf, then each issuer this parse read (null where none).
     val certs = listOf(leaf) + issuers.map { r -> (r as? CertificateParse.Parsed)?.certificate?.let(MatchKeys::of) }
-    return PathDecision(base.build(), detail, keys, leaf.serial, leaf.scts, findings, parses.toList(), certs)
+    val queried = leaf.takeIf { unkeyable == null }
+    return PathDecision(
+        base.build(),
+        detail,
+        keys,
+        queried?.serial,
+        queried?.scts.orEmpty(),
+        findings,
+        parses.toList(),
+        certs,
+    )
+}
+
+/**
+ * The verified path's leaf-issuer key: the SPKI hash of its second certificate ([issuers]' first), kept in [parses], or
+ * the [leaf]'s own for a one-certificate path; null when revokt cannot parse the second certificate.
+ */
+private fun leafIssuerKey(
+    leaf: Cert,
+    issuers: List<CertificateParse>,
+    parses: Array<ParsedCertificate?>,
+): ByteString? {
+    if (issuers.isEmpty()) return leaf.spkiHash
+    val issuer = (issuers[0] as? CertificateParse.Parsed)?.certificate ?: return null
+    parses[1] = issuer
+    return issuer.rawSpki().toByteString().sha256()
 }
 
 /** A `NOT_DER` decision for the verified path: no key, no reported path, nothing queried. */
@@ -131,12 +149,11 @@ private fun notDer(
         parses.toList(),
     )
 
-/** A `PARSE_FAILED` decision for the verified leaf: no key, no reported path, nothing queried. */
+/** A `PARSE_FAILED` decision for a verified leaf the parser rejects: no key, no reported path, nothing queried. */
 private fun parseFailed(
     base: Finding.Path.Builder,
     snapshotId: Long,
     reason: ParseReason,
-    clause: KeyabilityClause?,
     findings: List<Finding>,
     parses: Array<ParsedCertificate?>,
 ): PathDecision =
@@ -145,7 +162,7 @@ private fun parseFailed(
             .status(PathStatus.PARSE_FAILED)
             .reason(parseReason(reason))
             .build(),
-        PathDetail(keyabilityClause = clause, anchorSnapshotId = snapshotId),
+        PathDetail(anchorSnapshotId = snapshotId),
         emptyList(),
         null,
         emptyList(),

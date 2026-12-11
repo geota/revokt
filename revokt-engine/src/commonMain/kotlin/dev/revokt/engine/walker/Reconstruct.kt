@@ -60,6 +60,7 @@ import okio.ByteString
  *
  * [presented] must not be empty (decision step 3 parsed the leaf); it is read, never changed.
  */
+@Suppress("LongParameterList") // The walk's inputs, then the decision's options and the memo the re-walk shares.
 internal fun reconstruct(
     presented: List<Cert>,
     index: CandidateIndex,
@@ -68,9 +69,43 @@ internal fun reconstruct(
     crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     requiredEku: RequiredEku = RequiredEku.SERVER_AUTH,
     strictDer: Boolean = true,
+    memo: VerificationMemo = HashMap(),
 ): Walk {
     require(presented.isNotEmpty()) { "reconstruct needs the leaf: the presented chain is empty" }
-    return Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, strictDer).run()
+    return Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, strictDer, memo).run()
+}
+
+/** One walk's verification memo: (child bytesHash, candidate spkiHash) → result. The re-walk shares the first walk's. */
+internal typealias VerificationMemo = HashMap<Pair<ByteString, ByteString>, VerifyResult>
+
+/** How the re-walk ended (onecrl.md §4 `rewalkEnd`): [COMPLETE] when its candidates ran out or it stopped at a clean path, [BUDGET] when it spent a budget. */
+internal enum class RewalkEnd { COMPLETE, BUDGET }
+
+/**
+ * The re-walk's enumeration (onecrl.md §4 "The re-walk"): [reconstruct]'s search over the same candidates, in the same
+ * order, under fresh `MAX_EXPLORED` and comparison budgets and sharing the first walk's [memo], that does not stop at a
+ * path. [visit] gets every sound path as it completes, in candidate order, and ends the walk by answering true.
+ *
+ * - An `ANCHOR` path completes when its anchor's link verifies; the search then goes on to the next candidate.
+ * - A `PRELOAD` path is the path to a preload certificate whose link verified and through which no path at all was
+ *   yielded: as the first walk keeps the one nearest the root (B143), a shorter path is never yielded beside a longer one
+ *   through the same preload certificate, so a listed certificate above it cannot be cut off to make a clean path (B170).
+ *
+ * Its findings and counters are not reported: the decision keeps the first walk's.
+ */
+@Suppress("LongParameterList") // reconstruct's inputs, then the memo and the visitor.
+internal fun enumerate(
+    presented: List<Cert>,
+    index: CandidateIndex,
+    verifier: SignatureVerifier,
+    probe: Set<String>,
+    crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
+    requiredEku: RequiredEku,
+    memo: VerificationMemo,
+    visit: (WalkPath) -> Boolean,
+): RewalkEnd {
+    val walk = Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, true, memo, visit)
+    return if (walk.enumerate()) RewalkEnd.COMPLETE else RewalkEnd.BUDGET
 }
 
 /**
@@ -92,7 +127,7 @@ private class WalkBudget {
         }
 }
 
-/** A node's search result: [Path] is the first sound path through it. */
+/** A node's search result: [Path] is the first sound path through it, or the path the re-walk's visitor stopped at. */
 private sealed interface Step {
     class Path(
         val certs: List<Cert>,
@@ -114,6 +149,10 @@ private class Reconstruction(
     private val crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     private val requiredEku: RequiredEku,
     private val strictDer: Boolean,
+    /** (child bytesHash, candidate spkiHash) → result; the re-walk's is the first walk's. */
+    private val memo: VerificationMemo,
+    /** The re-walk's visitor ([enumerate]); null for a walk that ends at its first path. */
+    private val visit: ((WalkPath) -> Boolean)? = null,
 ) {
     private val budget = WalkBudget()
     private val unsupported = LinkedHashSet<String>()
@@ -127,8 +166,8 @@ private class Reconstruction(
     /** The first `PRELOAD` path recorded, leaf first (M2, §7.4 "The walk", B143). */
     private var preloadPath: List<Cert>? = null
 
-    /** (child bytesHash, candidate spkiHash) → result. */
-    private val memo = HashMap<Pair<ByteString, ByteString>, VerifyResult>()
+    /** The paths [visit] was given so far. */
+    private var yielded = 0
 
     @OptIn(RevoktInternalApi::class)
     fun run(): Walk {
@@ -162,6 +201,22 @@ private class Reconstruction(
         }
     }
 
+    /** The re-walk ([enumerate]): false when it spent a budget, true when it ran out of candidates or was stopped (a `Path`). */
+    fun enumerate(): Boolean {
+        val leaf = presented[0]
+        return walk(listOf(leaf), setOf(leaf.bytesHash)) != Step.Spent
+    }
+
+    /** Gives [certs] to the re-walk's visitor: [Step.Path] when it ends the walk there, else [Step.DeadEnd] to go on. */
+    private fun yieldPath(
+        visit: (WalkPath) -> Boolean,
+        certs: List<Cert>,
+        terminal: TerminalKind,
+    ): Step {
+        yielded++
+        return if (visit(WalkPath(certs, terminal))) Step.Path(certs) else Step.DeadEnd
+    }
+
     private fun reason(): NoIssuerReason =
         when {
             !relatedAtLeaf -> NoIssuerReason.NO_CANDIDATE
@@ -181,7 +236,12 @@ private class Reconstruction(
     ): VerifyResult {
         val key = child.bytesHash to candidate.spkiHash
         memo[key]?.let { return it }
-        crossCallMemo[key]?.let { return it }
+        // A cross-call hit is kept in this evaluation's memo too, so the re-walk sees the first walk's answer even after
+        // the shared memo evicts it.
+        crossCallMemo[key]?.let {
+            memo[key] = it
+            return it
+        }
         verifications++
         val classified = verifier.verifyClassified(child.tbsSigAlg, candidate.spki, child.tbs, child.sig)
         classified.error?.let { findings += Finding.VerifierError.of(child.tbsSigOid, it) }
@@ -279,13 +339,27 @@ private class Reconstruction(
         }
         if (verifyOnce(child, candidate) != VerifyResult.VERIFIED) return Step.DeadEnd
         if (isLeaf) verifiedAtLeaf = true
-        if (anchor) return Step.Path(path + candidate)
         val through = path + candidate
-        // A preload candidate is no terminal while an anchor may be reached through it: the walk continues from it, and
-        // when that search ends with no anchor the path to it is recorded, the first recorded only (B143), so of nested
-        // preload certificates the one nearest the root ends it.
+        if (anchor) return if (visit == null) Step.Path(through) else yieldPath(visit, through, TerminalKind.ANCHOR)
+        return through(candidate, through, seen)
+    }
+
+    /**
+     * The search through [candidate], an issuer whose link verified and that is no anchor, at the end of [through].
+     * A preload candidate is no terminal while an anchor may be reached through it: the walk continues from it, and when
+     * that search ends with no anchor the path to it is recorded, the first recorded only (B143), so of nested preload
+     * certificates the one nearest the root ends it. The re-walk yields it when nothing was yielded through it.
+     */
+    private fun through(
+        candidate: Cert,
+        through: List<Cert>,
+        seen: Set<ByteString>,
+    ): Step {
+        val before = yielded
         val step = walk(through, seen + candidate.bytesHash)
-        if (step == Step.DeadEnd && preloadPath == null && index.isPreloadBytes(candidate)) preloadPath = through
+        if (step != Step.DeadEnd || !index.isPreloadBytes(candidate)) return step
+        visit?.let { return if (yielded == before) yieldPath(it, through, TerminalKind.PRELOAD) else step }
+        if (preloadPath == null) preloadPath = through
         return step
     }
 }
