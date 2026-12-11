@@ -418,8 +418,14 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         assertFailsWith<IllegalArgumentException> {
             RemoteSettingsSync(listOf(crliteSync(other), oneCrlSync), verifier, logger)
         }
+        // A dataset the source has no collection for (onecrl and intermediates are default ones; the denylist is not
+        // a Remote Settings collection).
         assertFailsWith<IllegalArgumentException> {
-            RecordsSync(client(server().fetcher, source), oneCrlStore, Freshness.RECORD_LAST_MODIFIED)
+            RecordsSync(
+                client(server().fetcher, source),
+                StoreLayout(storage, Dataset.DENYLIST, null),
+                Freshness.LAST_VERIFIED_POLL,
+            )
         }
     }
 }

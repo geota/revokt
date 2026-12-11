@@ -31,3 +31,12 @@ path = ["corpus/crlset/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2015 The Chromium Authors"
 SPDX-License-Identifier = "BSD-3-Clause"
+
+# Firefox's bundled OneCRL list (services/settings/dumps/security-state/onecrl.json at
+# cac25a6fa321b0051932359b84c4e2fe3caabdc5), kept byte for byte: test data for fixture (oc6), never in a published
+# artifact (onecrl.md §2, docs/dev/corpus.md "OneCRL corpus"; maintainer decision 2026-12-09).
+[[annotations]]
+path = ["corpus/onecrl/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Mozilla Foundation"
+SPDX-License-Identifier = "MPL-2.0"

@@ -2246,6 +2246,26 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
   restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
   denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.
+- 2026-12-10 (maintainer, #518): **an omitted listed intermediate on the Android plain delegate is a documented
+  residual, with no new mechanism (B167).** `verifiedChain` returns null and L1/L2 test only found paths; the preload
+  collection as recorded on 2026-10-23 holds none of the OneCRL-listed eMudhra intermediates (B124). Android's
+  platform trust may accept a chain through eMudhra's "EM DV TLS CA - G3B", cross-signed by the AOSP
+  root "AAA Certificate Services", on Conscrypt predating the 2026-11-03 blocklist import (`c549700e`;
+  `TrustManagerImpl.java:729-731, 777-779` at `dbd45d1b`). With the intermediate omitted, if the fallback does not
+  complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path, the `NO_ISSUER` rule allows
+  in `DEFAULT` and rejects in `STRICT` for a keyable leaf; updated Conscrypt rejects G3B itself. §10 residual 19
+  records it, and §8's enterprise `NO_ISSUER` exemption is unchanged.
+  - This qualifies B139's "one way" rationale without changing its budget rule.
+  - Firefox builds its own path; if no intermediate is found it returns `ERROR_UNKNOWN_ISSUER`, otherwise
+    `GetCertTrust` rejects the listed intermediate on OneCRL. webpki has only the presented intermediates and returns
+    `UnknownIssuer` for the missing-issuer case.
+  - Chrome completes its own path and applies CRLSet and `kSPKIBlockList` on every path
+    (`cert_verify_proc_builtin.cc:685-697` at `87c0b533`); its source of the missing intermediate was not checked.
+  - Declined: giving the walker the bundled denylist's certificates as last-resort candidates after the preload,
+    which would need a format carrying certificates and break onecrl.md §3's guarantee that the denylist takes no
+    part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
+    issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
+    outcome after an incident.
 - 2026-12-10 (lead, #532, for the maintainer to confirm, B168): **the CRLSet source syncs after Remote Settings in each
   sync step, with its own backoff and failure count, and the step merges the two results.** Remote Settings (or, with
   no Remote Settings source, `sync()`'s seed re-check) runs first, then the CRLSet. Each source keeps its
@@ -2259,3 +2279,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
   CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
   per-source backoff does not give.
+- 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
+  `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
+  source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its
+  signed `<ts>`, the existing conservative fallback. An `UNCHANGED` writes the poll time only when the served generation
+  is the one `current` names as `live`; one served in its place restarts its age in memory only. This fixes two cases
+  from the PR #553 review: an install whose flip landed and whose `updater.json` write did not, which read the previous
+  generation's poll time, and an `UNCHANGED` of a fallback beside a newer `live`, whose poll time was later read for
+  the newer generation. *Amended (lead, 2026-12-10, for the maintainer to confirm; PR #553 follow-up review):* the poll time is dataset-wide and the cursor
+  per-source, so the cursor alone does not prove ownership across a source change or a cursor written without a fresh
+  poll. Every verified poll of a `LAST_VERIFIED_POLL` dataset therefore stamps the writing source's
+  `lastVerifiedAtMillis` with the poll time in the same write, and a load also requires the configured source's
+  `lastVerifiedAtMillis` to equal `datasetVerifiedPollAtMillis`; any other state ages from the signed `<ts>`. The rule is
+  in the shared dataset sync, so it covers `ONECRL` too. Firefox stores a collection's
+  last-check time in its local database in the same transaction as the records, so the association is implicit there;
+  upki has no poll-time freshness. Declined: a new advisory member holding the polled `<ts>` (option A), a persisted
+  format change for the same effect.

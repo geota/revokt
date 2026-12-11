@@ -5,9 +5,18 @@ package dev.revokt.engine.seed
 
 import dev.revokt.ClubcardCorpus
 import dev.revokt.CrliteChannel
+import dev.revokt.FetchRequest
+import dev.revokt.FetchResponse
+import dev.revokt.RevoktLimits
 import dev.revokt.engine.fetch.ScriptedFetcher
+import dev.revokt.engine.fetch.json
+import dev.revokt.engine.fetch.ok
+import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.update.UpdateFixtures
+import dev.revokt.engine.verify.ContentSignature
+import dev.revokt.verify.JcaFixtures
 import java.io.File
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertIs
 
@@ -16,7 +25,11 @@ import kotlin.test.assertIs
  * x5u chain of [dev.revokt.engine.verify.X5uChainFixture], never a real or Mozilla key), recorded from [SeedJob] over the
  * scripted server, so the data/seed build runs its write, pack and smoke-load tasks with no network. Run only to
  * regenerate it: `./gradlew :revokt-engine:jvmTest --tests '*SeedCheckFixtureWriter*' -Drevokt.writeSeedFixture=$PWD/data/seed/src/test/resources/fixture`.
- * The attachments are routed to the committed `corpus/clubcard` filters rather than copied.
+ * The attachments are routed to the committed `corpus/clubcard` filters rather than copied. `monitor/changes` also lists
+ * the `onecrl` collection, a default one (onecrl.md §2), and the `intermediates` collection, another (spec §7.4): the
+ * onecrl changeset, one placeholder issuer-and-serial record at its own `<ts>`, and the intermediates changeset, an empty
+ * collection at its own `<ts>` (no attachment; its bundle is a 404), are recorded after the job, so a `Revokt` syncing
+ * the fixture's source syncs all three datasets.
  *
  * Files: `routes.tsv` (each URL the job fetched and the file that answers it, `corpus:<path>` for a corpus filter),
  * one `<n>.body` per other response, `pin.txt` (the test root's SPKI SHA-256), `now.txt` (the fetch clock) and
@@ -51,8 +64,54 @@ internal class SeedCheckFixtureWriter : SeedFixture() {
                     .append('\n')
                 response
             }
+        val oneCrlTs = ts - hour
+        val oneCrlUrl = "$base/buckets/security-state/collections/onecrl/changeset?_expected=$oneCrlTs"
+        val preloadTs = ts - 2 * hour
+        val preloadUrl = "$base/buckets/security-state/collections/intermediates/changeset?_expected=$preloadTs"
+        server.overrides[monitor] = {
+            ok(
+                """{"changes":[{"id":"x","bucket":"security-state","collection":"cert-revocations",""" +
+                    """"last_modified":$ts},{"id":"y","bucket":"security-state","collection":"onecrl",""" +
+                    """"last_modified":$oneCrlTs},{"id":"z","bucket":"security-state","collection":"intermediates",""" +
+                    """"last_modified":$preloadTs}],"timestamp":$ts}""",
+            )
+        }
+        val issuer = Base64.getEncoder().encodeToString(TestCert.name("Placeholder Revoked CA"))
+        val oneCrl =
+            """{"id":"00000000-0000-4000-8000-000000000001","issuerName":"$issuer","last_modified":$oneCrlTs,""" +
+                """"serialNumber":"AQ=="}"""
+
+        fun signed(
+            records: List<String>,
+            at: Long,
+        ): FetchResponse {
+            val payload = checkNotNull(ContentSignature.recordsJson(records.map(::json), at))
+            val signature =
+                Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    JcaFixtures.sign(
+                        "SHA384withECDSAinP1363Format",
+                        leafKey.private,
+                        "Content-Signature:\u0000".encodeToByteArray() + payload,
+                    ),
+                )
+            return ok(
+                """{"changes":[${records.joinToString(",")}],"timestamp":$at,"metadata":{"signatures":""" +
+                    """[{"x5u":"$x5u","signature":"$signature","mode":"p384ecdsa"}]}}""",
+            )
+        }
+        server.overrides[oneCrlUrl] = { signed(listOf(oneCrl), oneCrlTs) }
+        server.overrides[preloadUrl] = { signed(emptyList(), preloadTs) }
         val now = ts + hour
         assertIs<SeedJobResult.Built>(SeedJob(source, recording, verifier, CrliteChannel.COMPAT).build(now))
+        for (url in listOf(oneCrlUrl, preloadUrl)) {
+            recording.fetch(
+                FetchRequest
+                    .Builder()
+                    .url(url)
+                    .maxBodyBytes(RevoktLimits.MAX_JSON_BYTES)
+                    .build(),
+            )
+        }
         File(dir, "routes.tsv").writeText(routes.toString())
         File(dir, "pin.txt").writeText(pinned.single().hex() + "\n")
         File(dir, "now.txt").writeText("$now\n")

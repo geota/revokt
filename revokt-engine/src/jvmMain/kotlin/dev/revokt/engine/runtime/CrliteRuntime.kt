@@ -51,6 +51,8 @@ import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.InstallCancelled
+import dev.revokt.engine.update.IntermediatesDatasetSync
+import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.RemoteSettingsSync
 import dev.revokt.engine.update.SnapshotRef
@@ -1132,8 +1134,10 @@ public class CrliteRuntime internal constructor(
         /**
          * The runtime of a `Revokt` whose store is [storage]: the seed pins and collection from [remoteSettings], else
          * `MozillaRemoteSettings.DEFAULT`'s. When [remoteSettings] serves CRLite and a channel is set, its client fetches
-         * through [http] on [ioDispatcher] under the four caps (spec §4 `limits { }`), and the schedule draws its jitter
-         * from [random] (#147). A [crlSet] source syncs after it, or alone, under [FetchCaps.maxCrxBytes] (crlset.md).
+         * through [http] on [ioDispatcher] under the caps (spec §4 `limits { }`), each sync also syncs its `onecrl`
+         * collection (onecrl.md §2) and its `intermediates` collection when it has one (spec §7.4), and the schedule
+         * draws its jitter from [random] (#147). A [crlSet] source syncs after it, or alone, under
+         * [FetchCaps.maxCrxBytes] (crlset.md).
          */
         @Suppress("LongParameterList") // One per configuration value the data side reads.
         public fun of(
@@ -1160,7 +1164,13 @@ public class CrliteRuntime internal constructor(
                         Dataset.CRLITE,
                         http,
                         ioDispatcher,
-                        FetchLimits(caps.maxJsonBytes, caps.maxX5uBytes, caps.maxFilterBytes, caps.maxChangesetRecords),
+                        FetchLimits(
+                            caps.maxJsonBytes,
+                            caps.maxX5uBytes,
+                            caps.maxFilterBytes,
+                            caps.maxChangesetRecords,
+                            maxPreloadRecords = caps.maxPreloadRecords,
+                        ),
                     )
                 } else {
                     null
@@ -1178,6 +1188,12 @@ public class CrliteRuntime internal constructor(
                 logger = logger,
                 client = client,
                 random = random,
+                datasets = { c, backend, ref ->
+                    listOfNotNull(
+                        OneCrlDatasetSync.of(c, backend, ref, logger),
+                        IntermediatesDatasetSync.of(c, backend, ref, logger),
+                    )
+                },
                 crlSet = crlSet?.let { crlSetSyncOf(it, http, ioDispatcher, caps, verifier, logger) },
             )
         }
@@ -1193,6 +1209,7 @@ public class CrliteRuntime internal constructor(
         public val maxJsonBytes: Long,
         public val maxX5uBytes: Long,
         public val maxChangesetRecords: Int,
+        public val maxPreloadRecords: Int = RevoktLimits.MAX_PRELOAD_RECORDS,
         public val maxCrxBytes: Long = RevoktLimits.MAX_CRX_BYTES,
     )
 }

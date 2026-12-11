@@ -72,6 +72,7 @@ class RevoktBuilderTest {
         assertEquals(RevoktLimits.MAX_JSON_BYTES, config.maxJsonBytes)
         assertEquals(RevoktLimits.MAX_X5U_BYTES, config.maxX5uBytes)
         assertEquals(RevoktLimits.MAX_CHANGESET_RECORDS, config.maxChangesetRecords)
+        assertEquals(RevoktLimits.MAX_PRELOAD_RECORDS, config.maxPreloadRecords)
         assertEquals(MAX_TRUST_MANAGERS, config.maxTrustManagers)
         assertEquals(16, MAX_TRUST_MANAGERS, "spec §5.1 limits table")
         assertTrue(config.pkixFallback)
@@ -479,6 +480,9 @@ class RevoktBuilderTest {
                 Triple("maxChangesetRecords", RevoktLimits.MAX_CHANGESET_RECORDS.toLong()) { b, v ->
                     b.maxChangesetRecords(v.toInt())
                 },
+                Triple("maxPreloadRecords", RevoktLimits.MAX_PRELOAD_RECORDS.toLong()) { b, v ->
+                    b.maxPreloadRecords(v.toInt())
+                },
             )
         for ((name, floor, set) in caps) {
             set(bare(), floor).build()
@@ -524,6 +528,10 @@ class RevoktBuilderTest {
         assertRefused(
             "maxChangesetRecords",
             bare().limits { maxChangesetRecords = RevoktLimits.MAX_CHANGESET_RECORDS - 1 },
+        )
+        assertRefused(
+            "maxPreloadRecords",
+            bare().limits { maxPreloadRecords = RevoktLimits.MAX_PRELOAD_RECORDS - 1 },
         )
     }
 

@@ -682,7 +682,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
        no hit, and `STRICT` still rejects it;
      - where it would be `PATH_BUDGET_EXCEEDED` (the presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or `NOT_DER`
        (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability: only junk reaches
-       the budget, and under an unkeyable leaf junk is the one way to keep a listed intermediate from L1/L2.
+       the budget. L1/L2 test only found paths (§10 residual 19).
 
      Step 7 queries no key for it, and the leaf stays "never queried". An L1/L2 hit fires its evidence rule, which
      comes before `PARSE_FAILED` in `Rule.PRECEDENCE`. In M1 nothing reads the paths, so the leaf stops here.
@@ -1450,7 +1450,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      under a cross-issuing key with a different serial is a data-model limit, not a walker defect.
   6. The named Android residual (§5.2), including any app whose NSC carries a `<domain-config>`, where `RootTrustManager` rejects a null host: the plain-delegate binding and any path where the
      null-host extension call is unavailable. [M2] The preload closes it for a missing certificate in the served
-     `INTERMEDIATES` generation (§7.4 "Android"); it remains for one outside it and before the first install.
+     `INTERMEDIATES` generation (§7.4 "Android"); it remains for one outside it and before the first install
+     (residual 19 for the L1/L2 layers).
   7. **Kept, narrower than Firefox.** A certificate issued without
      embedded SCTs, or whose every SCT list fails under §9.2 (for example an empty list, a first item that fails, an inner identifier other than `0x04`; §9.2 states every case), yields `NO_SCTS`, which allows in `DEFAULT`: an issuance-time
      opt-out from checking. `STRICT` rejects. A list §9.2 accepts in part is queried, so `STRICT` then sees the
@@ -1474,10 +1475,12 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      measurements so far: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations)).
 
      **[M2] What still checks such a leaf.** It is never queried, but from M2 it is walked (§5.1 step 3, B139), so the
-     L1/L2 layers test its paths. A gap leaf under a denylisted or OneCRL-listed intermediate is rejected in `DEFAULT`
-     by the evidence rule, as Firefox rejects it through OneCRL and Chrome through its CRLSet. One example is the two
-     strict-DER leaves of eMudhra's compromised "EM DV TLS CA - G3B" in the CT seed corpus, which fail K8; that CA's
-     time-bad leaves are `NOT_DER`. Its revocation status stays unchecked; only the distrust layers reach it.
+     L1/L2 layers test its paths. A gap leaf on a found path through a denylisted or OneCRL-listed intermediate is
+     rejected in `DEFAULT` when no eligible clean alternative path is found and the evidence rule fires
+     (onecrl.md §4), as Firefox rejects it through OneCRL and Chrome through its CRLSet.
+     One example is the two strict-DER leaves of eMudhra's compromised "EM DV TLS CA - G3B" in the CT seed corpus,
+     which fail K8; that CA's time-bad leaves are `NOT_DER`. Its revocation status stays unchecked; only the distrust
+     layers reach it.
 
      The profile reads only the signed content of `tbsCertificate`, and the parser accepts every unsigned header form
      the JDK verifies (§9.2), including the indefinite chain the JDK re-encodes and the cleared signature padding,
@@ -1559,6 +1562,13 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      with no entries, or with the older intermediates records' subject-and-key entries, at that changeset's `<ts>`.
      Reaching the URL needs the TLS connection to the Remote Settings host, as for every §7.1 fetch. Firefox shares
      this residual.
+  19. [M2] **An omitted listed intermediate on the Android plain delegate.** Where `verifiedChain` returns null,
+     the platform may accept a chain whose missing OneCRL-listed intermediate is not in the preload (residual 6). If
+     the fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path,
+     L1/L2 test nothing: for a keyable leaf the `NO_ISSUER` rule allows in `DEFAULT` and rejects in `STRICT`
+     (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist rejects eMudhra's "EM DV TLS CA - G3B"
+     itself. The §8 enterprise recipe's `NO_ISSUER` exemption with `hostSuffixIn(corpDomains)` and `platformOnly()`
+     is unchanged.
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
   `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its

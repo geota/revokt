@@ -286,11 +286,11 @@ class ResetStateTest {
         val fetcher = CountingFetcher()
         val revokt = seeded(fetcher = fetcher).started()
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the start task's first sync")
-        assertEquals(
-            SyncOutcome.UNCHANGED,
-            revokt.state.value.lastSync
-                ?.outcome,
-        )
+        // CRLite UNCHANGED; OneCRL, which a seedFormat 1 seed does not carry, and the intermediates, which no seed
+        // carries, INSTALLED (onecrl.md §2, spec §7.4).
+        val first = revokt.state.value.lastSync
+        assertEquals(SyncOutcome.INSTALLED, first?.outcome, "$first")
+        assertEquals(setOf(Dataset.ONECRL, Dataset.INTERMEDIATES), first?.installed?.keys, "$first")
         // The start task's first sync succeeded just now: an automatic trigger is skipped.
         assertNull(revokt.syncIfDue().get(30, TimeUnit.SECONDS))
         fetcher.polled = CountDownLatch(1)
@@ -311,7 +311,14 @@ class ResetStateTest {
         val joined = revokt.syncAsync()
         assertTrue(fetcher.entered.await(30, TimeUnit.SECONDS), "the first sync ran")
         held.countDown()
-        assertEquals(SyncOutcome.UNCHANGED, joined.get(30, TimeUnit.SECONDS).outcome)
+        // The reset deleted the OneCRL and intermediates generations too, which the seed does not carry: the first sync
+        // installs them again.
+        val result = joined.get(30, TimeUnit.SECONDS)
+        assertEquals(
+            SyncOutcome.INSTALLED to setOf(Dataset.ONECRL, Dataset.INTERMEDIATES),
+            result.outcome to result.installed.keys,
+            "$result",
+        )
         assertEquals(polls + 1, fetcher.polls.get(), "one sync: the call joined the reset's first sync")
     }
 

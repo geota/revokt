@@ -260,3 +260,13 @@ carries the Chromium BSD-3-Clause `LICENSE`, so `REUSE.toml` annotates the direc
 directory to `revokt-engine`'s tests as `-Drevokt.crlsetCorpus`; `Crx3VerifierTest`, `CrlSetArchiveTest` and
 `CrlSetParseTest` read it, the counts they check coming from the file itself. A newer CRX replaces it only in its own
 PR, with the counts and references.md updated (maintainer approval, #531).
+
+## OneCRL corpus (`corpus/onecrl/`)
+
+`onecrl-cac25a6.json`: Firefox's bundled OneCRL list, `services/settings/dumps/security-state/onecrl.json` at
+`cac25a6fa321b0051932359b84c4e2fe3caabdc5`, kept byte for byte (1,064,378 bytes; 1,918 records, `timestamp`
+1793208925525; references.md "M2: OneCRL, the denylist and the path layer"). It is MPL-2.0 data, so `REUSE.toml`
+annotates the directory MPL-2.0; it is a test input only, read by no main source set and packed into no published
+artifact, so it adds nothing MPL to an Apache artifact (spec §3.1). The build passes the directory to `revokt-engine`'s
+tests as `-Drevokt.onecrlCorpus`; `OneCrlSyncTest`'s fixture (oc6) re-signs its records with the test signer and
+installs them. A newer list replaces it only in its own PR (maintainer approval, 2026-12-09, #523).

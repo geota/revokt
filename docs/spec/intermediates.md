@@ -37,8 +37,9 @@ nothing. The record cap is `MAX_PRELOAD_RECORDS` (8,192), a public `RevoktLimits
 `ATTACHMENT_OVER_CAP` before any body is fetched (`PreloadSchemaTest`).
 
 **Attachments.** An install needs every record's attachment, each a blob under its signed `attachment.hash` (the
-store). For each record a stored blob that re-hashes is reused; otherwise the bytes come from the bundle or a fetch,
-are checked against the record's signed `size` and SHA-256, and are written one at a time. A body over its cap, a
+store). For each record a stored blob that re-hashes and has the record's signed `size` is reused; otherwise the bytes
+come from the bundle or a fetch, are checked against the record's signed `size` and SHA-256, and are written one at a
+time. A body over its cap, a
 failed fetch or a mismatch fails the sync (`ATTACHMENT_OVER_CAP`, `ATTACHMENT_FETCH`, `ATTACHMENT_MISMATCH`): nothing
 advances, the previous generation stays live, and the blobs already written are reused by the next sync (data-path
 fixture (i)). **The bundle**: while no INTERMEDIATES generation is loaded, the sync first fetches
@@ -55,15 +56,21 @@ bundle that fails to fetch or to read, a missing entry and an entry that does no
 
 **The generation.** The generation file is the store's, with `freshness` `LAST_VERIFIED_POLL` and `records` the whole
 verified collection; `generationId` is `"<ts>"`. Load's step 2 schema-checks `records` with this schema under
-`MAX_PRELOAD_RECORDS`, its step 3 reads and re-hashes every record's blob, and its step 4 builds the preload set
-(below) in place of `index.bin` and `GenerationFiles`; no INTERMEDIATES generation reaches `prepare()` (§3.2). An
-install is: the bodies, the generation file, its load-back, the pointer flip, then the preload set's publication; a
-generation whose preload set fails to build is a failed load (`PreloadStoreTest`).
+`MAX_PRELOAD_RECORDS` over a `LAST_VERIFIED_POLL` file from no seed, its step 3 reads every record's blob, re-hashed and
+of its signed `size`, one at a time, and its step 4 builds the preload set from them as they are read (below), in place
+of `index.bin` and `GenerationFiles`; no INTERMEDIATES generation reaches `prepare()` (§3.2). An install is: the pointer
+and the generations it names read (store.md), the bodies, the generation file, its load-back, the publication of the
+generation with its preload set, the pointer flip and `updater.json`; the set's republication to the trust managers
+("The preload set") follows. A generation whose preload set fails to build is a failed load, and nothing of it is
+published (`PreloadStoreTest`).
 
 **Freshness** (`LAST_VERIFIED_POLL`; `PreloadFreshnessTest`). `DataState.sourceTimestampMillis` is the local time at
 which a sync last verified the content signature over the served records, by an install or by an `UNCHANGED` whose
 changeset verified, kept as the dataset-level `datasetVerifiedPollAtMillis` in `updater.json` beside the watermark, and
-`ageMillis` is measured from it. A 304 verifies nothing, so this dataset never sends `If-None-Match`: every poll fetches
+`ageMillis` is measured from it. An `UNCHANGED` of a generation the pointer does not name as `live` (one served in its
+place) restarts its age in memory only; a load reads the stored time only for the pointer's `live`, only while the
+configured source's `lastVerifiedLastModified` is its signed `<ts>` and that source's `lastVerifiedAtMillis` is the poll
+time, which every verified poll stamps, and otherwise ages it from that `<ts>` (store.md, B169). A 304 verifies nothing, so this dataset never sends `If-None-Match`: every poll fetches
 the changeset, with `_since` the served `<ts>` while a generation is served, and a `_since` changeset with no changes
 verifies over the stored records (§7.1 "Datasets in one sync"). The rollback floor, `UNCHANGED` and `_since` (§7.1, the store) read the generation's
 signed `<ts>`, never `sourceTimestampMillis`. `fromSeed` is always false.
@@ -117,7 +124,10 @@ presented with G3B's two CCADB certificates under their roots (six are `NOT_DER`
 rejected by the denylist, §5.1 decision step 3, B139); the OneCRL records Mozilla published for the compromise,
 from the recorded OneCRL changeset that lists them; and the intermediates collection as recorded on 2026-10-23, which
 holds none of the listed intermediates. Where no real chain exists, a stand-in CA named like each listed intermediate
-signs fixture leaves under a fixture root with a fixture key; no key is recovered or used from the incident.
+signs fixture leaves under a fixture root with a fixture key; no key is recovered or used from the incident. On the
+Android plain delegate the omitted-intermediate case with a keyable stand-in leaf, where the platform accepts the
+chain and the fallback does not complete a path, ends with no usable path as `NO_ISSUER(PLATFORM_ONLY)`: its rule
+allows in `DEFAULT` and rejects in `STRICT` (§10 residual 19).
 
 **Residual** (§10 residual 17). Remote Settings carries no signed time, so `LAST_VERIFIED_POLL` cannot detect a replay:
 a party that replays an older, validly signed changeset keeps `ageMillis` low while holding back newer records, until

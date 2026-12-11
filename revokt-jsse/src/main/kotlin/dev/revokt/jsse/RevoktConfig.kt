@@ -76,6 +76,7 @@ internal class RevoktConfig(
     val maxJsonBytes = builder.maxJsonBytes
     val maxX5uBytes = builder.maxX5uBytes
     val maxChangesetRecords = builder.maxChangesetRecords
+    val maxPreloadRecords = builder.maxPreloadRecords
     val maxCrxBytes = builder.maxCrxBytes
     val maxTrustManagers = builder.maxTrustManagers
     val pkixFallback = builder.pkixFallback
@@ -129,7 +130,14 @@ internal class RevoktConfig(
             logger,
             http,
             ioDispatcher,
-            CrliteRuntime.FetchCaps(maxFilterBytes, maxJsonBytes, maxX5uBytes, maxChangesetRecords, maxCrxBytes),
+            CrliteRuntime.FetchCaps(
+                maxFilterBytes,
+                maxJsonBytes,
+                maxX5uBytes,
+                maxChangesetRecords,
+                maxPreloadRecords,
+                maxCrxBytes,
+            ),
             random,
             crlSet,
         )
@@ -176,6 +184,7 @@ private fun requireBuildable(builder: Revokt.Builder) {
     requireCap("maxJsonBytes", builder.maxJsonBytes, RevoktLimits.MAX_JSON_BYTES)
     requireCap("maxX5uBytes", builder.maxX5uBytes, RevoktLimits.MAX_X5U_BYTES)
     requireCap("maxChangesetRecords", builder.maxChangesetRecords.toLong(), RevoktLimits.MAX_CHANGESET_RECORDS.toLong())
+    requireCap("maxPreloadRecords", builder.maxPreloadRecords.toLong(), RevoktLimits.MAX_PRELOAD_RECORDS.toLong())
     requireCap("maxCrxBytes", builder.maxCrxBytes, RevoktLimits.MAX_CRX_BYTES)
     require(builder.maxTrustManagers >= 1) {
         "maxTrustManagers is ${builder.maxTrustManagers}: at least one trust manager must fit (spec §4 `limits { }`)"

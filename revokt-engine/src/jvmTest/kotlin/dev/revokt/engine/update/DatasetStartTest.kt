@@ -16,8 +16,11 @@ import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
@@ -177,6 +180,10 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         object : DatasetSync(client(server().fetcher, sources).forDataset(dataset), layout, snapshot, logger) {
             override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
 
+            // INTERMEDIATES is published with a preload set: an empty one, these records carrying no attachment.
+            override fun preload(stored: StoredGeneration): PreloadSet? =
+                PreloadSet.build(stored.generationId, emptyList(), 0).takeIf { dataset == Dataset.INTERMEDIATES }
+
             override fun attempt(
                 now: Long,
                 loaded: LoadedUpdater,
@@ -224,8 +231,32 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         val name = assertNotNull((layout.pointer() as StoreRead.Found).value.live)
         val stored = (layout.stored(name) as StoreRead.Found).value
         val preloaded = bare(Dataset.INTERMEDIATES, layout)
-        val polled = assertNotNull(preloaded.serve(stored, UpdaterRecord(datasetVerifiedPollAtMillis = ts + 9)))
+
+        // The poll time is this generation's only while the configured source's cursor is its signed <ts> and that
+        // source's lastVerifiedAtMillis is the poll time (B169).
+        fun at(
+            cursor: Long?,
+            verifiedAt: Long? = ts + 9,
+            source: String = sources.sourceId,
+        ) = UpdaterRecord(
+            datasetVerifiedPollAtMillis = ts + 9,
+            sources =
+                mapOf(
+                    source to SourceRecord(lastVerifiedLastModified = cursor, lastVerifiedAtMillis = verifiedAt),
+                ),
+        )
+        val polled = assertNotNull(preloaded.serve(stored, at(ts)))
         assertEquals(ts + 9 to ts, polled.sourceTimestampMillis to polled.signedTimestamp)
+        for (other in listOf(
+            at(null),
+            at(ts - 1),
+            at(ts + 1),
+            at(ts, null),
+            at(ts, ts + 8),
+            at(ts, source = "other"),
+        )) {
+            assertEquals(ts, assertNotNull(preloaded.serve(stored, other)).sourceTimestampMillis, "$other")
+        }
         val lost = assertNotNull(preloaded.serve(stored, null))
         assertEquals(ts, lost.sourceTimestampMillis, "no poll time: the signed <ts>, never fresher")
         assertTrue(lost.staleGateOpen)
@@ -417,6 +448,9 @@ internal class DatasetStartTest : MultiDatasetFixture() {
                     return super.serve(stored, updater, live)
                 }
 
+                override fun preload(stored: StoredGeneration): PreloadSet =
+                    PreloadSet.build(stored.generationId, emptyList(), 0)
+
                 override fun attempt(
                     now: Long,
                     loaded: LoadedUpdater,
@@ -427,5 +461,40 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         assertEquals(false, throwing.unresolved, "a callback's throw is no store read that threw")
         assertEquals("$ts", snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId)
         assertTrue(throwing.servedNoLive)
+    }
+
+    @Test
+    fun `B169 a LAST_VERIFIED_POLL OneCRL generation ages from its poll only while the configured source owns it`() {
+        val empty = DatasetGeneration(null, null, false, null, null, false, false)
+        snapshot.publish(GenerationSnapshot(0, mapOf(Dataset.ONECRL to empty), null))
+        val server = server()
+        oneCrl.serve(server)
+        val layout = StoreLayout(storage, Dataset.ONECRL, null)
+
+        fun onecrl() =
+            RecordsSync(
+                client(server.fetcher, sources).forDataset(Dataset.ONECRL),
+                layout,
+                Freshness.LAST_VERIFIED_POLL,
+            )
+        val t0 = ts + hour
+        RemoteSettingsSync(listOf(onecrl()), verifier, logger).syncOnce(t0).assert(SyncOutcome.INSTALLED)
+
+        fun restart(): DatasetGeneration {
+            snapshot.publish(
+                GenerationSnapshot(snapshot.snapshot.generationEpoch + 1, mapOf(Dataset.ONECRL to empty), null),
+            )
+            onecrl().recover(t0 + day)
+            return assertNotNull(snapshot.snapshot.datasets[Dataset.ONECRL])
+        }
+        assertEquals(t0, restart().sourceTimestampMillis)
+        // Another source's later poll: the dataset-wide time moves, the configured source's entry does not.
+        val record = (layout.updater(t0) as StoreRead.Found).value.record
+        val other = SourceRecord(lastVerifiedLastModified = ts, lastVerifiedAtMillis = t0 + 5 * hour)
+        layout.writeUpdater(
+            record.copy(datasetVerifiedPollAtMillis = t0 + 5 * hour, sources = record.sources + ("mirror" to other)),
+            t0,
+        )
+        assertEquals(ts, restart().sourceTimestampMillis)
     }
 }
