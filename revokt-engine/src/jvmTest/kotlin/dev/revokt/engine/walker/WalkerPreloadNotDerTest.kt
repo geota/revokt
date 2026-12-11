@@ -8,9 +8,11 @@ package dev.revokt.engine.walker
 import dev.revokt.Dataset
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
+import dev.revokt.PathBuilderFallback
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLimits
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.TerminalKind
@@ -30,11 +32,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
- * Walker fixture (au)'s preload-only walk under §5.1 step 6's strict-DER rule (#566): for that rule a walk whose only
- * path is `PRELOAD` is pathless, as it is for the fallback, so a path through a presented certificate that is not strict
- * DER makes the decision `NOT_DER`. The chain is leaf → X → Y → R, X only in the preload, Y presented, R in the
+ * Walker fixture (au)'s preload-only walk under §5.1 step 6's strict-DER rule (#566, B171): after a walk whose only
+ * path is `PRELOAD` and whose fallback found none, an `ANCHOR` path through a certificate that is not strict DER makes
+ * the decision `NOT_DER`, and a search for one that spends its budget `PATH_BUDGET_EXCEEDED`. The chain is leaf → X → Y → R, X only in the preload, Y presented, R in the
  * snapshot. Re-encoding Y's unsigned envelope (its outer `signatureAlgorithm`, which the signature does not cover) makes
  * the strict walk skip it and record only leaf → X; before #566 that `PRELOAD` path was reported, which hid a OneCRL hit
  * on Y or R behind a clean shorter path.
@@ -56,7 +59,11 @@ class WalkerPreloadNotDerTest {
             listOf(leaf.der, presentedY.der),
             listOf(root.der),
             w.ok,
-            ExpectedWalk.found(listOf(leaf, x, y, root)),
+            if (presentedY == y) {
+                ExpectedWalk.found(listOf(leaf, x, y, root))
+            } else {
+                ExpectedWalk.found(listOf(leaf, x)).copy(terminal = TerminalKind.PRELOAD)
+            },
             preload = listOf(x.der),
         )
 
@@ -128,7 +135,7 @@ class WalkerPreloadNotDerTest {
                 listOf(leaf.der, w.withOuterAlgorithm(other, TestDer.seq(TestDer.oid("1.2.840.113549.1.1.11"))).der),
                 listOf(root.der),
                 w.ok,
-                ExpectedWalk.found(listOf(leaf, x)),
+                ExpectedWalk.found(listOf(leaf, x)).copy(terminal = TerminalKind.PRELOAD),
                 preload = listOf(x.der),
             )
         val d = WalkerHarness.decide(f, null)
@@ -153,7 +160,7 @@ class WalkerPreloadNotDerTest {
                 listOf(leaf2.der, copy.der, x2.der),
                 listOf(root.der),
                 w.ok,
-                ExpectedWalk.found(listOf(leaf2, x2, p)),
+                ExpectedWalk.found(listOf(leaf2, x2, p)).copy(terminal = TerminalKind.PRELOAD),
                 preload = listOf(p.der),
             )
         val d = WalkerHarness.decide(f, null)
@@ -180,7 +187,7 @@ class WalkerPreloadNotDerTest {
                 listOf(leaf2.der) + junk.map { it.der } + x2.der,
                 listOf(root.der),
                 w.ok,
-                ExpectedWalk.found(listOf(leaf2, x2, p)),
+                ExpectedWalk.found(listOf(leaf2, x2, p)).copy(terminal = TerminalKind.PRELOAD),
                 preload = listOf(p.der),
             )
         assertEquals(TerminalKind.PRELOAD, assertIs<Walk.Found>(WalkerHarness.walk(f)).path.terminal)
@@ -188,5 +195,92 @@ class WalkerPreloadNotDerTest {
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, d.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, d.path.reason)
         assertEquals(emptyList(), d.issuerKeys)
+    }
+
+    /**
+     * [leaf3] and [presented] under [anchor], [preloaded] only in the preload, decided at the production entry (step 3's
+     * `MAX_PRESENTED` cut applies) and evaluated under `DEFAULT`; [path] is the strict walk's `PRELOAD` path.
+     */
+    @Suppress("LongParameterList") // The fixture's columns.
+    private fun production(
+        label: String,
+        anchor: FixtureCert,
+        preloaded: FixtureCert,
+        leaf3: FixtureCert,
+        presented: List<FixtureCert> = emptyList(),
+        fallback: PathBuilderFallback? = null,
+        path: List<FixtureCert> = listOf(leaf3, preloaded),
+    ): Pair<PathDecision, Verdict> {
+        val f =
+            WalkerFixture(
+                "au",
+                label,
+                (listOf(leaf3) + presented).map { it.der },
+                listOf(anchor.der),
+                w.ok,
+                ExpectedWalk.found(path).copy(terminal = TerminalKind.PRELOAD),
+                preload = listOf(preloaded.der),
+            )
+        val decide = { _: Long -> WalkerHarness.decide(f, fallback, harness = false) }
+        return decide(0) to Run(f.presented, snapshot = snapshot(), decide = decide).evaluate().verdict
+    }
+
+    @Test
+    fun `walker (au) a fallback path through a certificate not strict DER alone makes a PRELOAD walk NOT_DER`() {
+        // Nothing presented but the leaf, and nothing in the index that is not strict DER: the second walk cannot run,
+        // so only the fallback's path, leaf → X → Y' → R, which decide sets aside, can give NOT_DER.
+        val fallback = FakeFallback.finds(leaf, x, reEncoded, root)
+        val (d, v) = production("fallback not strict", root, x, leaf, fallback = fallback)
+        assertEquals(PathStatus.NOT_DER, d.path.status)
+        assertEquals(derViolation(reEncoded.der), d.detail.derClause)
+        assertEquals(false, d.detail.usedFallback)
+        assertEquals(emptyList(), d.detail.reportedPathSha256s)
+        assertEquals(
+            listOf(FallbackReason.FAILED),
+            d.findings.filterIsInstance<Finding.FallbackNotUsed>().map { it.reason },
+        )
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule)
+        // The same fallback returning the strict path is used instead.
+        val (used, _) = production("fallback strict", root, x, leaf, fallback = FakeFallback.finds(leaf, x, y, root))
+        assertEquals(PathStatus.FOUND, used.path.status)
+        assertEquals(true, used.detail.usedFallback)
+    }
+
+    @Test
+    fun `walker (au) an anchor not strict DER above a PRELOAD-only walk makes it NOT_DER at the production entry`() {
+        // Every presented certificate is strict DER; the index's anchor is not, so the second walk runs on its account.
+        val anchor = w.root("R3", "Root 3")
+        val notStrictAnchor = w.withOuterAlgorithm(anchor, TestDer.seq(TestDer.oid("1.2.840.113549.1.1.11")))
+        val x3 = w.cert("X3", w.name("X3"), anchor.subject, signer = anchor.key)
+        val leaf3 = w.cert("L3", w.name("leaf3.example"), x3.subject, w.leafKey(), x3.key)
+        assertNotNull(derViolation(notStrictAnchor.der), "the anchor is not strict DER")
+        val (d, v) = production("anchor not strict", notStrictAnchor, x3, leaf3)
+        assertEquals(PathStatus.NOT_DER, d.path.status)
+        assertEquals(emptyList(), d.detail.reportedPathSha256s)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule)
+    }
+
+    @Test
+    fun `walker (au) a spent second walk after a PRELOAD-only walk fails closed within MAX_PRESENTED`() {
+        // Six cross-signing certificates named like X4 that are not strict DER, each verifying the leaf: the strict walk
+        // skips them uncharged and records leaf → X4 → P4; the second walk's orderings of them spend MAX_EXPLORED.
+        val p4 = w.cert("P4", w.name("P4"), w.name("Gone 4"))
+        val x4 = w.cert("X4", w.name("X4"), p4.subject, signer = p4.key)
+        val leaf4 = w.cert("L4", w.name("leaf4.example"), x4.subject, w.leafKey(), x4.key)
+        val keys = List(6) { w.key() }
+        val ring = keys.mapIndexed { i, k -> w.cert("K$i", x4.subject, x4.subject, key = k) }
+        for (c in ring) {
+            w.verifies(leaf4, c.key)
+            for (k in keys) if (k != c.key) w.verifies(c, k)
+        }
+        val outer = TestDer.seq(TestDer.oid("1.2.840.113549.1.1.11"))
+        val junk = ring.map { w.withOuterAlgorithm(it, outer) }
+        val (d, v) = production("second walk spent", root, p4, leaf4, junk + x4, path = listOf(leaf4, x4, p4))
+        assertTrue(1 + junk.size + 1 <= RevoktLimits.MAX_PRESENTED)
+        assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, d.path.status)
+        assertEquals(PathReason.EXPLORATION_BUDGET, d.path.reason)
+        assertEquals(emptyList(), d.detail.reportedPathSha256s)
+        assertEquals(emptyList(), d.issuerKeys)
+        assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(v).rule)
     }
 }

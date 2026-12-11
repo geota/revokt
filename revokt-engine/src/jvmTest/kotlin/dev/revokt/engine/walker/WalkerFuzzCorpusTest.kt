@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.PathStatus
 import dev.revokt.engine.walker.WalkerFuzzInput.ThrowKind
 import dev.revokt.testing.AlgMismatch
 import dev.revokt.testing.CrossCertToNonAnchor
@@ -48,6 +49,14 @@ class WalkerFuzzCorpusTest {
             val bytes = files.getValue(name).readBytes()
             assertContentEquals(input.encode(), bytes, name)
             assertEquals(input.toString(), WalkerFuzzInput.decode(bytes).toString(), name)
+        }
+    }
+
+    @Test
+    fun `walker fuzz corpus the issue566 inputs are decided NOT_DER`() {
+        // P3 alone would let them pass accepted too (no OneCRL stub on these inputs), so the outcome is pinned here.
+        for (name in listOf("issue566-reencode-above-preload", "issue566-reencode-above-preload-deep")) {
+            assertEquals(PathStatus.NOT_DER, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
         }
     }
 

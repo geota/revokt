@@ -518,7 +518,7 @@ as the re-walk, and the verdict's `source` is `MIXED` when the paths found inclu
 reuses the first walk's memo under its own fresh budgets; a `Budget` on the re-walk **never demotes**
 the first walk's `Found`: the rule is evaluated over the paths found so far (the hit path plus any
 clean path the re-walk completed), whether the re-walk completed is recorded as `rewalkEnd` on the evaluation's `DEBUG` line,
-and `PATH_BUDGET_EXCEEDED` fires only from the first walk; the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
+and `PATH_BUDGET_EXCEEDED` never fires from the re-walk (only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
 rules (`NO_DATA`, `STALE`)** are map lookups over the generation snapshot taken at
 flow step 2, computed **before** the catch boundary and merged into every verdict,
 `ENGINE_ERROR` included.
@@ -739,9 +739,9 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
      fallback-failed branch's rule. On a trust-manager binding any such walk `NotFound` is `NO_ISSUER(PLATFORM_ONLY)`,
      whatever the reason, `walkerReason` keeping the walker's reason.
    - **The fallback finding**: exactly one `Finding.FallbackNotUsed` when the walk ended `NotFound` or
-     `Budget` and no fallback path was evaluated (`usedFallback = false`), on every branch above: `DISABLED` with the
-     fallback disabled; else `SKIPPED` when `presented.size > FALLBACK_MAX_PRESENTED`; else `FAILED`. A fallback
-     path evaluated, a walk `Found`, and every exit before step 5 carry none. It never changes the path status or a
+     `Budget`, or [M2] found only a `PRELOAD` path, and no fallback path was evaluated (`usedFallback = false`), on every
+     branch above: `DISABLED` with the fallback disabled; else `SKIPPED` when `presented.size > FALLBACK_MAX_PRESENTED`;
+     else `FAILED`. A fallback path evaluated, an `ANCHOR` walk `Found`, and every exit before step 5 carry none. It never changes the path status or a
      rule.
 7. Data: the data rules (`NO_DATA` for each required dataset with no generation and not `pending`,
    never with a generation installed from a seed for that dataset; `STALE`) were computed from the generation

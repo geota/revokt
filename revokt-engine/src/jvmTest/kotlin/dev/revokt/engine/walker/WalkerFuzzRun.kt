@@ -143,6 +143,9 @@ internal class WalkerFuzzRun(
         }
     }
 
+    /** The decision's status for this input, for the committed inputs' own assertions (`WalkerFuzzCorpusTest`). */
+    fun status(): PathStatus = evaluate(world, verifier, reference).decision.path.status
+
     private fun fail(message: String): Nothing = throw AssertionError("$message; $at")
 
     private fun ensure(

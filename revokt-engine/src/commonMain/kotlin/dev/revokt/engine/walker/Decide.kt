@@ -499,8 +499,8 @@ private class Decider(
     /**
      * Step 5's `Found`, final when its path ends at an anchor. A walk whose only path is `PRELOAD` runs step 6 first
      * (§5.1 step 5 [M2], §7.4 "The walk"): a usable fallback path is `FOUND([fallback], usedFallback = true)`; failing
-     * that, an `ANCHOR` path through a certificate that is not strict DER (the fallback's, or the second walk's that
-     * does not skip them) makes it `NOT_DER`, and a second walk that spends its budget
+     * that, an `ANCHOR` path through a certificate that is not strict DER (step 4's or the fallback's, each set aside for
+     * one, or the second walk's that does not skip them) makes it `NOT_DER`, and a second walk that spends its budget
      * `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as on a walk `NotFound`; a `PRELOAD` path through such a certificate
      * does not beat the strict one, so an unsigned copy presented beside the chain cannot turn it into a reject; otherwise the
      * `PRELOAD` path is `FOUND`, keyed by its leaf issuer, with terminal `PRELOAD` and no anchor. Each exit carries the
@@ -530,7 +530,8 @@ private class Decider(
         }
         val notUsed = (fallback as? Fallback.NotUsed)?.reason
         // Step 6's strict-DER rule after a PRELOAD-only walk (B171): only an ANCHOR path through a certificate that is
-        // not strict DER counts, the fallback's or the second walk's; a spent second walk fails closed, as in notFound.
+        // not strict DER counts, step 4's or the fallback's or the second walk's; a spent second walk fails closed, as in
+        // notFound.
         val second =
             if (preload) {
                 notDerPath?.let { NotStrict.Path(it) }
