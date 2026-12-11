@@ -2266,6 +2266,28 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
     issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
     outcome after an incident.
+- 2026-12-10 (lead, #532, for the maintainer to confirm, B168): **the CRLSet source syncs after Remote Settings in each
+  sync step, with its own backoff and failure count, and the step merges the two results.** Remote Settings (or, with
+  no Remote Settings source, `sync()`'s seed re-check) runs first, then the CRLSet. Each source keeps its
+  `backoffUntilMillis` and `consecutiveFailures` in its own `updater.json` entry, keyed by its `sourceId`, and a source
+  under its own backoff is `SKIPPED` with `BACKOFF` alone. The step's `SyncResult` follows §7.1's dataset merge in that
+  order (first `FAILED`, else first `SKIPPED`, else `INSTALLED` when either installed, else `UNCHANGED`; `installed`
+  holds both). The next sync is the earlier of the two sources' §5.1 times; the due-time gate adds the CRLSet's
+  `datasetLastSuccessAtMillis`; `signedSourceFailing` stays the Remote Settings source's. A CRLSet with no Remote
+  Settings source polls alone. Chromium's component updater checks every registered component, the CRLSet among them,
+  in one batched update check on one timer (`Configurator::NextCheckDelay`, 5 h in Chrome), each component installing
+  or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
+  CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
+  per-source backoff does not give. *Amended (lead, #557 review, for the maintainer to confirm):* the merged result keeps
+  the selected result's fields (`FAILED`, `SKIPPED` or `INSTALLED`), a null `httpStatus` included, and only an all-`UNCHANGED`
+  step takes the last response's status; a `close()` that cancels the loader (its lifecycle signal, which an inline I/O
+  executor cannot lose as it loses the interrupt) after the first source starts no CRLSet request, and a CRLSet install
+  cancelled before its commit point ends there with nothing more written, a staged CRX kept for the next install or
+  prune (the commit point is the last successful check of the signal, immediately before the publish: an install, like
+  a request or a staging write, admitted before the signal may finish after it);
+  the gate and its unresolved-read hold read only the sources that sync (a channel alone makes CRLite no participant);
+  and the CRLSet's unresolved store re-reads back off on their own count, 15 min doubling to 6 h (§5.1), a fatal one
+  rethrown by the loader.
 - 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
   `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
   source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its

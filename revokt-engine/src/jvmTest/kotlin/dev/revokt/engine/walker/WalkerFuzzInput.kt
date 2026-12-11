@@ -30,7 +30,7 @@ import java.io.ByteArrayOutputStream
  *
  * | bytes | field |
  * |---|---|
- * | 1 | flags: bit 0 [revoked], bits 1–3 the [ThrowKind] ordinal (`NONE` above the last) |
+ * | 1 | flags: bit 0 [revoked], bits 1–3 the [ThrowKind] ordinal (`NONE` above the last), bit 4 a non-empty [listed], bit 5 its second certificate (from 0.4, B149) |
  * | 8 | [seed] |
  * | 1 | [depth], modulo `MAX_GENERATED_DEPTH + 1` |
  * | 1 | [anchors], 1 + the byte modulo `MAX_ANCHORS` |
@@ -51,19 +51,26 @@ internal class WalkerFuzzInput(
     val throwSelector: Int,
     val permuteSeed: Long,
     val mutations: List<Mutation>,
+    /** How many honest certificates above the leaf the L1/L2 stub lists: 0, 1 or 2 (§9.1 `listed`, B149). */
+    val listed: Int = 0,
 ) {
+    init {
+        require(listed in 0..2) { "listed is 0, 1 or 2" }
+    }
+
     /** What the fuzzer's verifier throws on the selected key's links ([ThrowKind.NONE]: it never throws). */
     enum class ThrowKind { NONE, RUNTIME, IO, ASSERTION, STACK_OVERFLOW, INTERRUPTED }
 
     override fun toString(): String =
         "WalkerFuzzInput(seed=$seed, depth=$depth, anchors=$anchors, revoked=$revoked, throw=$throwKind" +
-            "@$throwSelector, permute=$permuteSeed, mutations=$mutations)"
+            "@$throwSelector, permute=$permuteSeed, listed=$listed, mutations=$mutations)"
 
     /** This input's bytes: [decode] of them is equal to it. */
     @Suppress("CyclomaticComplexMethod") // one branch per mutation kind, as in decode
     fun encode(): ByteArray {
         val out = ByteArrayOutputStream()
-        out.write((if (revoked) 1 else 0) or (throwKind.ordinal shl 1))
+        val listedBits = if (listed == 0) 0 else 0x10 or (if (listed == 2) 0x20 else 0)
+        out.write((if (revoked) 1 else 0) or (throwKind.ordinal shl 1) or listedBits)
         long(out, seed)
         out.write(depth)
         out.write(anchors - 1)
@@ -199,6 +206,7 @@ internal class WalkerFuzzInput(
                 throwSelector,
                 permuteSeed,
                 mutations,
+                if (flags and 0x10 == 0) 0 else 1 + ((flags ushr 5) and 1),
             )
         }
 

@@ -149,17 +149,19 @@ internal class InstallCancelled : RuntimeException("cancelled before activate by
 /**
  * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file, no
  * `index.bin`, and for `INTERMEDIATES` the blobs its records name, stored before this is called), in spec §6.5's order
- * with no engine step: the generation file's cap, then its write (not again when stored and re-hashing) → the load-back
- * (the file re-read, re-hashed and through the dataset's Load step 2) → [serve], the handler's Load steps 3 and 4 over
- * it, which builds what the snapshot publishes (an L1/L2 dataset's `PathEvidence`, an `INTERMEDIATES` preload set) →
- * publish (`generationEpoch++`) → flip the pointer → write [updater]. [file] is of [store]'s dataset, which has no
- * channel. [before] is the pointer as read before the caller's first write ([readPointer]); null reads it here.
+ * with no engine step: check that [file] belongs to [store]'s dataset and has no channel → check the generation file's
+ * cap, then write it (not again when stored and re-hashing) → the load-back (the file re-read, re-hashed and through
+ * the dataset's Load step 2) → [serve], the handler's Load steps 3 and 4 over it, which builds what the snapshot
+ * publishes (an L1/L2 dataset's `PathEvidence`, an `INTERMEDIATES` preload set) → check the served generation's id and
+ * file name → publish (`generationEpoch++`) → flip the pointer → write [updater]. [before] is the pointer as read
+ * before the caller's first write ([readPointer]); null reads it here.
  *
  * Nothing is live before every check passes, and nothing is deleted: a failure before the publish leaves [snapshot] and
- * the pointer untouched. Every failure counts a store failure: a store failure, a store read in [serve] that threw (with
- * its own cause), or a load-back or [serve] that refuses the file, is `STORE_FAILED`; any other throwable
- * `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite `activate`, and the
- * next sync re-flips. Only the loader runs it, on its dispatcher.
+ * the pointer untouched. Every failure counts a store failure. A non-fatal store failure (including a store read
+ * in [serve], with its own cause), a file for another dataset or with a channel, a failed load-back, or a [serve]
+ * that refuses the file or returns a different id or file name is `STORE_FAILED`. Fatal errors and other throwables
+ * from [serve] are `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite
+ * `activate`, and the next sync re-flips. Only the loader runs it, on its dispatcher.
  */
 @Suppress("LongParameterList") // The install's inputs, and the handler's Load steps 3 and 4.
 internal fun installRecords(
@@ -352,6 +354,7 @@ private class RecordsInstall(
         }
 
     private fun steps(): InstallResult {
+        require(file.dataset == store.dataset && file.channel == null) { "a records-only generation of ${store.root}" }
         readBefore(before)
         val bytes = GenerationFileJson.write(file, store.generationCap)
         if (bytes == null) {
@@ -366,7 +369,7 @@ private class RecordsInstall(
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.INTERNAL_ERROR
         val generation =
-            serve(stored)
+            serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1

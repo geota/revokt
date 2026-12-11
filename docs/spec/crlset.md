@@ -44,7 +44,19 @@ Java `maxCrxBytes(…)`; §5.1 limits table) as its `maxBodyBytes`; a status
 other than 200, a failed fetch or a body over the cap is `FAILED` with `CRX_FETCH`. §7.1's transport rules apply to
 both requests as to Remote Settings: `User-Agent`, gzip, and `Backoff` and `Retry-After` honoured up to `MAX_BACKOFF`
 (`CrlSetSyncTest` "a Retry-After on the update check is honoured as on Remote Settings"). The source syncs on §5.1's
-schedule beside the others, with its own entry, keyed by `sourceId`, in `updater.json`'s per-source map. With the
+schedule beside the others, with its own entry, keyed by `sourceId`, in `updater.json`'s per-source map (B168): each
+sync step syncs Remote Settings (or, with none, `sync()`'s seed re-check), then the CRLSet, which keeps its own backoff
+(under it alone `SKIPPED` with `BACKOFF`), `consecutiveFailures` and count of unresolved store re-reads (15 min doubled
+to 6 h; a fatal one rethrown after scheduling). The one `SyncResult` takes the first `FAILED`, else `SKIPPED`, else
+`INSTALLED` result's `sourceId`, `dataset`, `httpStatus` and `cause` as it has them, nulls included, else the first
+`UNCHANGED` with the last response's status; `installed` holds both, and the next sync is the earlier time. The
+due-time gate reads only the sources that sync (a CRLite channel alone is none), the CRLSet held due while its store
+step served no `live` generation or after a `resetState()`, until a sync of it succeeds; `signedSourceFailing` stays
+Remote Settings'. A CRLSet without Remote Settings polls alone. `close()`'s signal, which the loader's interrupt cannot
+lose, admits no CRLSet request after it, and a CRLSet install cancelled before its commit point (the last check of the
+signal, just before the publish) writes, publishes and flips nothing more, keeping a CRX it staged for reuse or prune;
+one admitted there finishes, even if the signal comes after
+(`CrliteRuntimeCrlSetTest`, `CrliteRuntimeCrlSetCancelTest`, `RevoktPollTest`). With the
 defaults the fetcher contacts `clients2.google.com` and CRX hosts under `google.com` and `gvt1.com`, today
 `dl.google.com`, `www.google.com` and `edgedl.me.gvt1.com` (the NSC and egress allowlist; Appendix A).
 
