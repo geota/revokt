@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.PathStatus
 import dev.revokt.engine.walker.WalkerFuzzInput.ThrowKind
 import dev.revokt.testing.AlgMismatch
 import dev.revokt.testing.CrossCertToNonAnchor
@@ -50,6 +51,19 @@ class WalkerFuzzCorpusTest {
             val bytes = files.getValue(name).readBytes()
             assertContentEquals(input.encode(), bytes, name)
             assertEquals(input.toString(), WalkerFuzzInput.decode(bytes).toString(), name)
+        }
+    }
+
+    @Test
+    fun `walker fuzz corpus the issue566 inputs are decided NOT_DER`() {
+        // Unlisted, P3 alone would let them pass accepted too, so the outcome is pinned here; listed, P3 fails without #566.
+        val names =
+            listOf(
+                "issue566-reencode-above-preload",
+                "issue566-reencode-above-preload-deep",
+            ).flatMap { listOf(it, "$it-listed") }
+        for (name in names) {
+            assertEquals(PathStatus.NOT_DER, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
         }
     }
 
@@ -218,6 +232,60 @@ class WalkerFuzzCorpusTest {
                     input(26, 3, 8, Preload(0, retired = true), revoked = false, listed = 2),
                 // A recovery certified by an anchor below the leaf, with something listed: P3's B149 exemption.
                 "round5-listed-certified-deeper" to input(8, 3, 8, Recover(2, certifiedBy = 1), listed = 1),
+                // #566: a re-encoded presented issuer above a preloaded one leaves a PRELOAD-only strict walk, decided
+                // NOT_DER (P3's ReEncode exception); found by #564's soak with the issuer listed.
+                "issue566-reencode-above-preload" to
+                    input(
+                        -7_285_923_941_058_041_825,
+                        2,
+                        12,
+                        ReEncode(-1_380_166_357, replace = true),
+                        Preload(1_325_605_292),
+                        revoked = false,
+                        throwSelector = 1_931_059_844,
+                        permuteSeed = 187_497_550_141_397_537,
+                    ),
+                "issue566-reencode-above-preload-deep" to
+                    input(
+                        2_887_559_802_720_790_721,
+                        9,
+                        4,
+                        DepthPad(145_770_814, 14),
+                        SelfSignedNonAnchor(-1_515_787_509),
+                        ReEncode(177_670_418, replace = true),
+                        Preload(-356_539_515),
+                        revoked = false,
+                        throwSelector = 97_050_132,
+                        permuteSeed = -7_448_779_193_034_111_136,
+                    ),
+                // The same two with the issuer listed, as the soak found them: before #566 the re-encoded chain was
+                // accepted while the honest one was Rejected(ONECRL), a P3 failure.
+                "issue566-reencode-above-preload-listed" to
+                    input(
+                        -7_285_923_941_058_041_825,
+                        2,
+                        12,
+                        ReEncode(-1_380_166_357, replace = true),
+                        Preload(1_325_605_292),
+                        revoked = false,
+                        throwSelector = 1_931_059_844,
+                        permuteSeed = 187_497_550_141_397_537,
+                        listed = 2,
+                    ),
+                "issue566-reencode-above-preload-deep-listed" to
+                    input(
+                        2_887_559_802_720_790_721,
+                        9,
+                        4,
+                        DepthPad(145_770_814, 14),
+                        SelfSignedNonAnchor(-1_515_787_509),
+                        ReEncode(177_670_418, replace = true),
+                        Preload(-356_539_515),
+                        revoked = false,
+                        throwSelector = 97_050_132,
+                        permuteSeed = -7_448_779_193_034_111_136,
+                        listed = 1,
+                    ),
             )
     }
 }
