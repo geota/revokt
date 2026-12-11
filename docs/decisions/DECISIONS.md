@@ -2310,4 +2310,5 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     rejection. Chrome checks its CRLSet on every path (`revocation_checker.cc:340-381`, as onecrl.md §4 cites); whether
     its builder seeks another parent after a revoked leaf was not checked.
   - (lead, PR #561 review) `ChainSource.MIXED` is set only when the paths found include one from the walk besides the
-    platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`.
+    platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`. onecrl.md §4's re-walk
+    paragraph, which named `MIXED` for every `PLATFORM` re-walk, now says so too.

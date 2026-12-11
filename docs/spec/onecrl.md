@@ -186,7 +186,8 @@ the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox r
 another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkTest`). A
 first path that is incomplete with no hit runs none, since the trigger is a hit; its `ENGINE_ERROR` stands
 (`RewalkTest`). It does not run for a fallback path or an `Evaluator.evaluate` `verifiedPath`, which are
-evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED`. It walks as step 5
+evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED` only when the paths found
+include one from the walk besides the platform's (`RewalkTest`, fixture (pl5)). It walks as step 5
 does, under fresh `MAX_EXPLORED` and comparison budgets, sharing the first walk's verification memo, but does not stop at a path: it yields every sound path in candidate order, the first walk's
 included and none skipped, tests each with L1 and L2 as it completes, and stops at the first clean `ANCHOR`-terminal
 path, as each reference stops at its first valid one. It yields every `PRELOAD` path it completes, not only the first:
