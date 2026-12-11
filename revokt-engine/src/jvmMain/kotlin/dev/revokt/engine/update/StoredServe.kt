@@ -111,3 +111,32 @@ internal fun serveStored(
     )
     return StoredServe.Served(name, generation.generationId, generation.timestampMillis)
 }
+
+/**
+ * Serves the stored generation file [name] of a dataset whose generation is its records alone (`ONECRL`, onecrl.md §2):
+ * Load's steps 1 and 2 ([stored]), then [serve], the handler's steps 3 and 4 and what the snapshot publishes, then the
+ * publish (`generationEpoch++`). Nothing is written to the store. A file that does not load or serve is [StoredServe.Failed]
+ * and leaves the snapshot as it was; a throw from the store's reads, or from [serve], propagates to the caller.
+ */
+internal fun publishStored(
+    name: String,
+    store: StoreLayout,
+    snapshot: SnapshotRef,
+    serve: (StoredGeneration) -> DatasetGeneration?,
+): StoredServe {
+    val stored =
+        when (val read = store.stored(name)) {
+            is StoreRead.Found -> read.value
+            else -> return StoredServe.Failed("$name does not read ($read)")
+        }
+    val generation = serve(stored) ?: return StoredServe.Failed("$name does not serve")
+    val current = snapshot.snapshot
+    snapshot.publish(
+        GenerationSnapshot(
+            current.generationEpoch + 1,
+            current.datasets + (stored.file.dataset to generation),
+            current.coverageEndMillis,
+        ),
+    )
+    return StoredServe.Served(name, stored.generationId, stored.timestampMillis)
+}

@@ -51,16 +51,22 @@ internal class SeedArchive private constructor(
     /** The entry named exactly [name], or null. */
     fun entry(name: String): ZipEntry? = byName[name]
 
-    /**
-     * Spec §6.5's check before any entry but `seed.json` is read: the first entry is `seed.json`, every fixed entry is
-     * present, and every other name is under `attachments/` (any other, a case variant or a directory entry included, is
-     * extra).
-     */
-    fun requireFixed() {
+    /** Spec §6.5's first check: the first entry is `seed.json`, the one entry read before the fixed entries are checked. */
+    fun requireFirst() {
         val first = entries.first()
         if (first.name != SEED_JSON) fail("the first entry is ${printable(first.name)}, not $SEED_JSON")
-        for (name in FIXED) if (name !in byName) fail("no $name entry")
-        entries.firstOrNull { it.name !in FIXED && !it.name.startsWith(ATTACHMENTS) }?.let {
+    }
+
+    /**
+     * Spec §6.5's check before any entry but `seed.json` is read: every fixed entry of [seedFormat] ([fixed]) is present,
+     * and every other name is under `attachments/` (any other, a case variant, a directory entry or another format's
+     * fixed entry included, is extra).
+     */
+    fun requireFixed(seedFormat: Long) {
+        requireFirst()
+        val fixed = fixed(seedFormat) ?: fail("seedFormat $seedFormat has no fixed entries")
+        for (name in fixed) if (name !in byName) fail("no $name entry")
+        entries.firstOrNull { it.name !in fixed && !it.name.startsWith(ATTACHMENTS) }?.let {
             fail("an extra entry ${printable(it.name)}")
         }
     }
@@ -99,14 +105,30 @@ internal class SeedArchive private constructor(
         const val INDEX: String = "index.bin"
         const val ATTACHMENTS: String = "attachments/"
 
-        /** Spec §6.5's fixed entries. */
+        const val ONECRL_RECORDS: String = "onecrl/records.json"
+        const val ONECRL_SIGNATURE: String = "onecrl/signature"
+        const val ONECRL_X5U: String = "onecrl/x5u.pem"
+
+        /** Spec §6.5's fixed entries of `seedFormat` 1, in the writer's order. */
         val FIXED: Set<String> = linkedSetOf(SEED_JSON, RECORDS, SIGNATURE, X5U, INDEX)
 
+        /** `seedFormat` 2's: format 1's, then the OneCRL part's (onecrl.md §2), in the writer's order. */
+        val FIXED_2: Set<String> = linkedSetOf(*FIXED.toTypedArray(), ONECRL_RECORDS, ONECRL_SIGNATURE, ONECRL_X5U)
+
+        /** The fixed entries of [seedFormat], or null for a format this reader does not know. */
+        fun fixed(seedFormat: Long): Set<String>? =
+            when (seedFormat) {
+                1L -> FIXED
+                2L -> FIXED_2
+                else -> null
+            }
+
         /**
-         * The most entries an archive may hold: the fixed ones and one attachment per record the channel may hold
-         * (`MAX_CHANGESET_RECORDS`, after channel filtering); any more is necessarily an extra entry.
+         * The most entries an archive may hold: `seedFormat` 2's fixed ones and one attachment per record the channel
+         * may hold (`MAX_CHANGESET_RECORDS`, after channel filtering); any more is necessarily an extra entry. A
+         * `seedFormat` 1 archive with more than its own fixed entries fails the entry-name rule instead.
          */
-        val maxEntries: Int get() = FIXED.size + RevoktLimits.MAX_CHANGESET_RECORDS
+        val maxEntries: Int get() = FIXED_2.size + RevoktLimits.MAX_CHANGESET_RECORDS
 
         /**
          * The most bytes an archive may hold (the coordinator's decision on #138, kept on #223): a channel at today's

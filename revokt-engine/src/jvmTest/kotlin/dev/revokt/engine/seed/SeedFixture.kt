@@ -40,16 +40,60 @@ internal open class SeedFixture : CrliteSyncFixture() {
     /** Each payload and key's signature, so every build of one seed is the same archive. */
     private val seedSignatures = HashMap<Pair<List<Byte>, PrivateKey>, String>()
 
-    /** One seed: its records signed at [ts] under [key] with [chain] as `x5u.pem`, and each part's override. */
+    /**
+     * A seed's `ONECRL` part (onecrl.md §2): the `onecrl` records (JSON texts) signed at [ts] under [key] with [chain] as
+     * `onecrl/x5u.pem`, and each entry's override.
+     */
+    protected inner class OneCrlPart(
+        var records: List<String> = listOf(oneCrlRecord("o1")),
+        var ts: Long = this@SeedFixture.ts - hour,
+        var chain: List<ByteArray> = served,
+        var key: PrivateKey = leafKey.private,
+    ) {
+        var payload: ByteArray? = null
+        var signature: String? = null
+
+        fun payload(): ByteArray = payload ?: checkNotNull(ContentSignature.recordsJson(records.map(::json), ts))
+
+        fun signature(): String = signature ?: sign(payload(), key)
+    }
+
+    /** A OneCRL record listing a placeholder issuer and serial, both RFC 4648 base64, modified at [at]. */
+    protected fun oneCrlRecord(
+        id: String,
+        serial: String = "AQ==",
+        at: Long = ts - hour,
+    ): String = """{"id":"$id","issuerName":"MAA=","last_modified":$at,"serialNumber":"$serial"}"""
+
+    /** [payload]'s content signature under [key], once per payload and key in this fixture (ECDSA is randomised). */
+    protected fun sign(
+        payload: ByteArray,
+        key: PrivateKey,
+    ): String =
+        seedSignatures.getOrPut(payload.toList() to key) {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(
+                JcaFixtures.sign(
+                    "SHA384withECDSAinP1363Format",
+                    key,
+                    "Content-Signature:\u0000".encodeToByteArray() + payload,
+                ),
+            )
+        }
+
+    /**
+     * One seed: its records signed at [ts] under [key] with [chain] as `x5u.pem`, and each part's override; with
+     * [oneCrl], a `seedFormat` 2 seed carrying that `ONECRL` part (the header's `seedFormat` 2 unless set).
+     */
     protected inner class Seed(
         var records: List<Rec> = listOf(full, delta),
         var ts: Long = this@SeedFixture.ts,
         var chain: List<ByteArray> = served,
         var key: PrivateKey = leafKey.private,
+        var oneCrl: OneCrlPart? = null,
     ) {
         var header: Map<String, Any> =
             linkedMapOf(
-                "seedFormat" to 1,
+                "seedFormat" to if (oneCrl == null) 1 else 2,
                 "channel" to "COMPAT",
                 "dataset" to "CRLITE",
                 "filterFormat" to "V3",
@@ -76,16 +120,7 @@ internal open class SeedFixture : CrliteSyncFixture() {
          * The signature over [payload] under [key], once per payload and key in this fixture: ECDSA signs with fresh
          * randomness, and a seed built twice must be the same archive, so the same generation file (spec §6.5).
          */
-        fun signature(): String =
-            signature ?: seedSignatures.getOrPut(payload().toList() to key) {
-                Base64.getUrlEncoder().withoutPadding().encodeToString(
-                    JcaFixtures.sign(
-                        "SHA384withECDSAinP1363Format",
-                        key,
-                        "Content-Signature:\u0000".encodeToByteArray() + payload(),
-                    ),
-                )
-            }
+        fun signature(): String = signature ?: sign(payload(), key)
 
         fun filterRecords(): List<FilterRecord> =
             records.map { FilterRecord(it.id, it.channel, it.incremental, it.effectiveTimestamp, it.filename) }
@@ -106,6 +141,12 @@ internal open class SeedFixture : CrliteSyncFixture() {
                 .add(SeedArchive.X5U, pem(chain).encodeToByteArray())
                 .add(SeedArchive.INDEX, index())
                 .apply {
+                    oneCrl?.let {
+                        add(SeedArchive.ONECRL_RECORDS, it.payload())
+                        add(SeedArchive.ONECRL_SIGNATURE, it.signature().encodeToByteArray())
+                        add(SeedArchive.ONECRL_X5U, pem(it.chain).encodeToByteArray())
+                    }
+                }.apply {
                     for (r in records.filter { it.channel == "compat" }) {
                         add(
                             SeedArchive.ATTACHMENTS + r.filename,

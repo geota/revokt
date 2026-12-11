@@ -240,6 +240,75 @@ internal class SeedWriterTest : SeedFixture() {
         refused(build(signed("A".repeat(65 shl 10))), "over 64 KiB")
     }
 
+    /** The `onecrl` collection at [at], verified as a sync verifies it (served on the fixture's CRLite URL). */
+    private fun oneCrlVerified(
+        at: Long = ts - hour,
+        records: List<String> = listOf(oneCrlRecord("o1", at = at), oneCrlRecord("o2", serial = "Ag==", at = at)),
+    ): ChangesetVerification.Verified = verified(Server(ts = at, records = records))
+
+    @Test
+    fun `(oc5) with the onecrl changeset the archive is seedFormat 2, its OneCRL entries after index bin, and both parts load`() {
+        val one = oneCrlVerified()
+        val build =
+            built(buildSeed(verified(), CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, one))
+        assertEquals(2, build.seedFormat)
+        assertEquals(ts - hour, build.oneCrlTimestampMillis)
+        val file = Files.createTempFile("seed", ".zip")
+        try {
+            file.writeBytes(build.bytes)
+            ZipFile(file.toFile()).use { zip ->
+                assertEquals(
+                    listOf("seed.json", "records.json", "signature", "x5u.pem", "index.bin") +
+                        listOf("onecrl/records.json", "onecrl/signature", "onecrl/x5u.pem") +
+                        listOf(full, delta).map { "attachments/${it.filename}" },
+                    zip.entries().toList().map { it.name },
+                )
+                assertEquals(
+                    header(CrliteChannel.COMPAT, FilterFormat.V3, ts, seedFormat = 2).decodeToString(),
+                    zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString(),
+                )
+                assertTrue(""""seedFormat":2""" in zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString())
+                assertContentEquals(
+                    ContentSignature.recordsJson(one.records, one.timestamp),
+                    zip.getInputStream(zip.getEntry("onecrl/records.json")).readBytes(),
+                )
+                assertEquals(
+                    one.entry.signature,
+                    zip.getInputStream(zip.getEntry("onecrl/signature")).readBytes().decodeToString(),
+                )
+                assertContentEquals(one.x5uBody.toByteArray(), zip.getInputStream(zip.getEntry("onecrl/x5u.pem")).readBytes())
+                assertEquals(ZipEntry.DEFLATED, zip.getEntry("onecrl/records.json").method)
+            }
+        } finally {
+            file.deleteIfExists()
+        }
+        installed(loadBytes(build.bytes))
+        assertEquals(2, live().seedFormat)
+    }
+
+    @Test
+    fun `it refuses a OneCRL part whose signature does not verify over what it writes, or is over its cap`() {
+        val v = verified()
+        val one = oneCrlVerified()
+
+        fun signed(signature: String?) =
+            ChangesetVerification.Verified(
+                one.index,
+                SignatureEntry(signature, one.entry.x5u, one.entry.mode),
+                one.records,
+                one.timestamp,
+                one.x5uBody,
+                one.path,
+                null,
+            )
+
+        fun build(oneCrl: ChangesetVerification.Verified) =
+            buildSeed(v, CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, oneCrl)
+        refused(build(signed(v.entry.signature)), "does not verify over the onecrl/records.json written")
+        refused(build(signed(null)), "onecrl/records.json: the verified entry has no signature")
+        refused(build(signed("A".repeat(65 shl 10))), "the signature is over 64 KiB")
+    }
+
     @Test
     fun `the job writes only after the self-load passes, through a temporary file`() {
         val dir = Files.createTempDirectory("seed-job")
