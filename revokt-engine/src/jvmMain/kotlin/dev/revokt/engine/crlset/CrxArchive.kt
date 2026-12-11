@@ -3,6 +3,7 @@
 
 package dev.revokt.engine.crlset
 
+import dev.revokt.RevoktLimits
 import dev.revokt.engine.zip.ZipArchive
 import dev.revokt.engine.zip.ZipEntry
 import dev.revokt.engine.zip.ZipFormatException
@@ -29,7 +30,7 @@ internal class CrxContents(
  */
 internal object CrxArchive {
     /** `MAX_CRX_BYTES` (32 MiB), crlset.md's cap on the CRX and on each entry read from its archive. */
-    const val MAX_CRX_BYTES: Long = 32L shl 20
+    val MAX_CRX_BYTES: Long = RevoktLimits.MAX_CRX_BYTES
 
     /** The archive's central directory cap, the seed's 1 MiB (B148). */
     const val MAX_DIRECTORY_BYTES: Long = 1L shl 20
