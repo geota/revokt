@@ -2253,7 +2253,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   is the one `current` names as `live`; one served in its place restarts its age in memory only. This fixes two cases
   from the PR #553 review: an install whose flip landed and whose `updater.json` write did not, which read the previous
   generation's poll time, and an `UNCHANGED` of a fallback beside a newer `live`, whose poll time was later read for
-  the newer generation. *Amended 2026-12-10 (PR #553 follow-up review):* the poll time is dataset-wide and the cursor
+  the newer generation. *Amended (lead, 2026-12-10, for the maintainer to confirm; PR #553 follow-up review):* the poll time is dataset-wide and the cursor
   per-source, so the cursor alone does not prove ownership across a source change or a cursor written without a fresh
   poll. Every verified poll of a `LAST_VERIFIED_POLL` dataset therefore stamps the writing source's
   `lastVerifiedAtMillis` with the poll time in the same write, and a load also requires the configured source's
