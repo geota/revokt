@@ -8,19 +8,24 @@
 # The build job runs on every schedule and dispatch, as release.yml's build does, and has read permissions only:
 # - it pins the JDK: Temurin's exact tarball, checked against its SHA-256, is the only JDK Gradle sees, because the
 #   archive's deflated bytes are that JDK's zlib's;
-# - it fetches and verifies Mozilla's cert-revocations changeset for each channel, builds and self-loads the archive,
+# - it fetches and verifies Mozilla's cert-revocations changeset for each channel (and, in seedFormat 2, the onecrl
+#   collection: the newest format both this commit and the oldest supported minor read, onecrl.md §2), builds and
+#   self-loads the archive,
 #   packs the jar and smoke-loads it through the public API, with this commit (`smokeLoadSeed<Channel>`) and with the
 #   oldest supported engine minor (`smokeLoadOldestSeed<Channel>`): the release gradle.properties names
 #   (revokt.oldestSupportedVersion), from Maven Central under dependency verification. While it names none and no vX.Y.Z
 #   tag exists, nothing is released and the oldest supported minor is this commit's; a tag it does not match, or a
 #   release that does not resolve or verify, fails the job (CONTRIBUTING §9). Both load the same jar, whose SHA-256 the
 #   publish job requires of the released asset;
-# - it reads the attestation facts out of each jar (seed_predicate.sh);
+# - it reads the attestation facts out of each jar (seed_predicate.sh), and the predicate version from its seedFormat:
+#   seed-v1 for 1, seed-v2 (with the OneCRL <ts>) for 2;
 # - it runs the monotonic freshness check against the last seed release (seed_floor.sh), whose jars it verifies again
-#   by their attestations and by Mozilla's content signature (seed_verify.sh, the engine's seed load; no network).
+#   by their attestations and by Mozilla's content signature (seed_verify.sh, the engine's seed load; no network), for
+#   the CRLite <ts> and, after a seedFormat 2 release, the OneCRL one.
 # The publish job runs on main only, in the seed-publish environment, and only when publishing is on, this is not a
 # dry run, and the seed is newer than the last release. It holds the only write permissions:
-# - it attests the jars: SLSA provenance and the seed-v1 predicate (docs/attestation/seed-v1.md);
+# - it attests the jars: SLSA provenance and the seed predicate of their seedFormat (docs/attestation/seed-v1.md or
+#   seed-v2.md);
 # - it refuses a seed-YYYY.MM.DD tag, release or draft that already exists;
 # - it creates that release as a draft, never "Latest", and attaches the jars and the bundles (the provenance also as
 #   .intoto.jsonl, for Scorecard); everything after the create goes by the release id;
@@ -59,7 +64,9 @@ env:
   JDK_ARCHIVE: OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
   JDK_ARCHIVE_SHA256: bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
   JDK_RUNTIME_VERSION: 21.0.13.1+2-LTS
-  PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/seed-v1.md
+  # The seed predicate of each seedFormat (B152): version 1 attests a seedFormat 1 jar, version 2 a seedFormat 2 one.
+  PREDICATE_TYPE_V1: https://github.com/geota/revokt/blob/main/docs/attestation/seed-v1.md
+  PREDICATE_TYPE_V2: https://github.com/geota/revokt/blob/main/docs/attestation/seed-v2.md
 
 jobs:
   build:
@@ -78,6 +85,7 @@ jobs:
       default-ts: ${{ steps.facts.outputs.default-ts }}
       compat-predicate-sha256: ${{ steps.facts.outputs.compat-predicate-sha256 }}
       default-predicate-sha256: ${{ steps.facts.outputs.default-predicate-sha256 }}
+      predicate-type: ${{ steps.facts.outputs.predicate-type }}
     steps:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
@@ -186,17 +194,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
+          formats=""
           for channel in compat default; do
             jar="revokt-seed-$channel-$VERSION.jar"
             cp -- "data/seed/build/seed/$jar" "$OUT/$jar"
             bash .github/scripts/seed_predicate.sh predicate "$OUT/$jar" "$channel" "$VERSION" >| "$OUT/$jar.seed.json"
+            formats="$formats $(jq -r .seedFormat "$OUT/$jar.seed.json")"
             {
               echo "$channel-sha256=$(sha256sum "$OUT/$jar" | cut -d' ' -f1)"
               echo "$channel-ts=$(jq -r .recordsLastModified "$OUT/$jar.seed.json")"
               echo "$channel-predicate-sha256=$(sha256sum "$OUT/$jar.seed.json" | cut -d' ' -f1)"
             } >> "$GITHUB_OUTPUT"
-            jq -c '{channel, recordsLastModified, records: (.records | length), jdk: .jdk.runtimeVersion}' "$OUT/$jar.seed.json"
+            jq -c '{channel, seedFormat, recordsLastModified, onecrl: .onecrl.recordsLastModified,
+              records: (.records | length), jdk: .jdk.runtimeVersion}' "$OUT/$jar.seed.json"
           done
+          # One job writes one seedFormat; its predicate version attests both jars.
+          case $formats in
+            " 1 1") echo "predicate-type=$PREDICATE_TYPE_V1" >> "$GITHUB_OUTPUT" ;;
+            " 2 2") echo "predicate-type=$PREDICATE_TYPE_V2" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the jars' seedFormats are$formats, not one format"; exit 1 ;;
+          esac
       - name: monotonic freshness against the last seed release
         id: floor
         env:
@@ -233,6 +250,8 @@ jobs:
       DEFAULT_SHA256: ${{ needs.build.outputs.default-sha256 }}
       COMPAT_TS: ${{ needs.build.outputs.compat-ts }}
       DEFAULT_TS: ${{ needs.build.outputs.default-ts }}
+      # The predicate version of the jars' seedFormat, as the build job read it (seed-v1 or seed-v2).
+      PREDICATE_TYPE: ${{ needs.build.outputs.predicate-type }}
     steps:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
@@ -293,14 +312,14 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/seed/revokt-seed-compat-${{ needs.build.outputs.version }}.jar
             ${{ runner.temp }}/seed/revokt-seed-default-${{ needs.build.outputs.version }}.jar
-      - name: seed-v1 (compat)
+      - name: seed predicate (compat)
         id: seed-compat
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/seed/revokt-seed-compat-${{ needs.build.outputs.version }}.jar
           predicate-type: ${{ env.PREDICATE_TYPE }}
           predicate-path: ${{ runner.temp }}/seed/revokt-seed-compat-${{ needs.build.outputs.version }}.jar.seed.json
-      - name: seed-v1 (default)
+      - name: seed predicate (default)
         id: seed-default
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -333,7 +352,8 @@ jobs:
           set -euo pipefail
           notes="$RUNNER_TEMP/notes.md"
           {
-            echo "The \`revokt-seed-<channel>\` jars of $VERSION: Mozilla's cert-revocations data, verified and smoke-loaded"
+            echo "The \`revokt-seed-<channel>\` jars of $VERSION: Mozilla's cert-revocations data (and, in seedFormat 2, its"
+            echo "onecrl collection), attested under $PREDICATE_TYPE, verified and smoke-loaded"
             echo "by this repository's seed job (CONTRIBUTING §9). An app bundles the jar of its channel itself."
             echo
             echo "| Jar | Signed \`<ts>\` | SHA-256 |"

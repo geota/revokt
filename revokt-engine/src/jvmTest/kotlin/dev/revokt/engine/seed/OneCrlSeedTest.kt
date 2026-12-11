@@ -110,7 +110,7 @@ internal class OneCrlSeedTest : SeedFixture() {
     private fun seed2(part: OneCrlPart = OneCrlPart()): Seed = Seed(oneCrl = part)
 
     @Test
-    fun `(oc5) a seedFormat 2 archive seeds both datasets, the OneCRL part as LAST_VERIFIED_POLL from its signed ts`() {
+    fun `data-path (oc5) a seedFormat 2 archive seeds both datasets, OneCRL LAST_VERIFIED_POLL from its signed ts`() {
         val (crlite, one) = loadBoth(seed2())
         installed(crlite)
         val installed = installed(one)

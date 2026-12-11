@@ -26,6 +26,7 @@ VERIFY = HERE / "seed_verify.sh"
 REPO = "geota/revokt"
 SIGNER = f"{REPO}/.github/workflows/release-seed.yml"
 PREDICATE_TYPE = "https://github.com/geota/revokt/blob/main/docs/attestation/seed-v1.md"
+PREDICATE_TYPE_V2 = "https://github.com/geota/revokt/blob/main/docs/attestation/seed-v2.md"
 
 FAKE_GH = r"""#!/usr/bin/env bash
 # A fake gh for test_seed_scripts.py: serves $FAKE_GH_DIR.
@@ -55,7 +56,11 @@ case "$1 ${2:-}" in
     [ ! -e "$d/attest-fails" ] || exit 1
     [ ! -e "$d/unattested/$(basename "$file")" ] || exit 1
     if [[ $args == *" --predicate-type "* ]]; then
-      [[ $args == *" --predicate-type $FAKE_PREDICATE_TYPE --format json "* ]] || exit 3
+      # The jar is attested under the predicate type its .type file names (seed-v1 when there is none).
+      want=$FAKE_PREDICATE_TYPE
+      [ ! -f "$d/verified/$(basename "$file").type" ] || want=$(cat "$d/verified/$(basename "$file").type")
+      [[ $args == *" --format json "* ]] || exit 3
+      [[ $args == *" --predicate-type $want "* ]] || exit 1
       [ ! -e "$d/seed-attest-fails" ] || exit 1
       cat "$d/verified/$(basename "$file").json"
     fi ;;
@@ -65,7 +70,7 @@ esac
 
 FAKE_VERIFY = r"""#!/usr/bin/env bash
 # A fake SEED_VERIFY for test_seed_scripts.py: logs each call to $FAKE_VERIFY_DIR/calls, then fails, prints the
-# file $FAKE_VERIFY_DIR/prints, or prints the jar's records.json <ts>.
+# file $FAKE_VERIFY_DIR/prints, or prints the jar's records.json <ts>, then its onecrl/records.json <ts> if it has one.
 set -euo pipefail
 d=${FAKE_VERIFY_DIR:?}
 [ $# -eq 2 ] || exit 3
@@ -76,6 +81,7 @@ tmp=$(mktemp)
 trap 'rm -f -- "$tmp"' EXIT
 unzip -p "$2" "revokt/seed-$1.zip" >|"$tmp"
 unzip -p "$tmp" records.json | jq -r .last_modified
+if unzip -Z1 "$tmp" | grep -xF onecrl/records.json >/dev/null; then unzip -p "$tmp" onecrl/records.json | jq -r .last_modified; fi
 """
 
 FAKE_GRADLEW = r"""#!/usr/bin/env bash
@@ -95,8 +101,9 @@ done
 
 
 def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash_override=None, extra_records=(),
-             size_override=None):
-    """A seed archive: seed.json, records.json and attachments/<f> for each (record id, filename, bytes)."""
+             size_override=None, onecrl_ts=None, seed_format=None):
+    """A seed archive: seed.json, records.json and attachments/<f> for each (record id, filename, bytes); with
+    [onecrl_ts], seedFormat 2 with the OneCRL part's three entries after index.bin."""
     records = []
     for rid, name, data in attachments:
         digest = hash_override.get(name) if hash_override else None
@@ -108,7 +115,7 @@ def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash
         })
     records.extend(extra_records)
     header = {
-        "seedFormat": 1,
+        "seedFormat": seed_format or (1 if onecrl_ts is None else 2),
         "channel": (header_channel or channel).upper(),
         "dataset": "CRLITE",
         "filterFormat": "V3",
@@ -122,6 +129,11 @@ def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash
         z.writestr("signature", "sig")
         z.writestr("x5u.pem", "pem")
         z.writestr("index.bin", b"\0")
+        if onecrl_ts is not None:
+            z.writestr("onecrl/records.json", json.dumps({"data": [{"id": "o1"}], "last_modified": str(onecrl_ts)},
+                                                         separators=(",", ":")))
+            z.writestr("onecrl/signature", "sig")
+            z.writestr("onecrl/x5u.pem", "pem")
         for _, name, data in attachments:
             z.writestr("attachments/" + name, data)
     return buf.getvalue()
@@ -185,6 +197,40 @@ class PredicateTest(Base):
         self.assertEqual(p["jdk"], {"vendor": "Eclipse Adoptium", "runtimeVersion": "21.0.13.1+2-LTS",
                                     "archive": "jdk.tar.gz", "archiveSha256": "ab" * 32})
         self.assertEqual(p["runner"], {"imageOs": "ubuntu24", "imageVersion": "20261116.1"})
+
+    def test_a_seed_format_2_predicate_carries_the_onecrl_timestamp(self):
+        # (oc5): attested under seed predicate version 2 with onecrl.recordsLastModified.
+        jar, _ = self.jar(onecrl_ts=1792584031204)
+        out = self.predicate(jar)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        p = json.loads(out.stdout)
+        self.assertEqual(p["seedFormat"], 2)
+        self.assertEqual(p["onecrl"], {"recordsLastModified": 1792584031204})
+        self.assertEqual(list(p)[:5], ["channel", "version", "seedFormat", "recordsLastModified", "onecrl"])
+        v1, _ = self.jar()
+        self.assertNotIn("onecrl", json.loads(self.predicate(v1).stdout))
+
+    def test_onecrl_ts_and_format_read_the_onecrl_part(self):
+        jar, _ = self.jar(onecrl_ts=1792584031204)
+        for mode, printed in (("onecrl-ts", "1792584031204\n"), ("format", "2\n"), ("ts", "1792587631204\n")):
+            out = self.run_script(PREDICATE, mode, jar, "compat", "2026.11.30")
+            self.assertEqual((out.returncode, out.stdout), (0, printed), out.stderr)
+        v1, _ = self.jar()
+        self.assertEqual(self.run_script(PREDICATE, "format", v1, "compat", "2026.11.30").stdout, "1\n")
+        out = self.run_script(PREDICATE, "onecrl-ts", v1, "compat", "2026.11.30")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("carries no OneCRL part", out.stderr)
+
+    def test_refuses_a_format_whose_onecrl_part_is_missing_or_extra(self):
+        for kw, says in (({"onecrl_ts": 5, "seed_format": 1}, "seedFormat 1 holds onecrl/records.json"),
+                         ({"seed_format": 2}, "seedFormat 2 holds no onecrl/records.json"),
+                         ({"seed_format": 3}, "seedFormat 3 is neither 1 nor 2")):
+            with self.subTest(kw=kw):
+                jar, _ = self.jar(**kw)
+                for mode in ("ts", "predicate"):
+                    out = self.run_script(PREDICATE, mode, jar, "compat", "2026.11.30") if mode == "ts" else self.predicate(jar)
+                    self.assertEqual(out.returncode, 1, out.stdout)
+                    self.assertIn(says, out.stderr)
 
     def test_ts_prints_the_signed_timestamp(self):
         jar, _ = self.jar()
@@ -269,11 +315,13 @@ class FloorTest(Base):
     def releases(self, entries):
         (self.gh / "releases.json").write_text(json.dumps(entries))
 
-    def new_jars(self, ts):
+    def new_jars(self, ts, onecrl_ts=None):
         for ch in ("compat", "default"):
-            seed_jar(self.new / f"revokt-seed-{ch}-{self.NEW}.jar", ch, seed_zip(ch, ts, default_attachments(ch)))
+            seed_jar(self.new / f"revokt-seed-{ch}-{self.NEW}.jar", ch,
+                     seed_zip(ch, ts, default_attachments(ch), onecrl_ts=onecrl_ts))
 
-    def prev_release(self, ts, attested_ts=None, skip=(), version=None, predicates=None, attested=True):
+    def prev_release(self, ts, attested_ts=None, skip=(), version=None, predicates=None, attested=True,
+                     onecrl_ts=None, attested_type=None):
         version = version or self.PREV
         tag = f"seed-{version}"
         assets = self.gh / "assets" / tag
@@ -283,12 +331,16 @@ class FloorTest(Base):
             if ch in skip:
                 continue
             name = f"revokt-seed-{ch}-{version}.jar"
-            seed_jar(assets / name, ch, seed_zip(ch, ts, default_attachments(ch)))
+            seed_jar(assets / name, ch, seed_zip(ch, ts, default_attachments(ch), onecrl_ts=onecrl_ts))
+            (self.gh / "verified" / f"{name}.type").write_text(
+                attested_type or (PREDICATE_TYPE if onecrl_ts is None else PREDICATE_TYPE_V2))
             if not attested:
                 (self.gh / "unattested").mkdir(exist_ok=True)
                 (self.gh / "unattested" / name).write_text("")
             predicate = {"channel": ch, "version": version,
                          "recordsLastModified": attested_ts if attested_ts is not None else ts}
+            if onecrl_ts is not None:
+                predicate["onecrl"] = {"recordsLastModified": onecrl_ts}
             listed = predicates(ch, version, predicate) if predicates else [predicate]
             (self.gh / "verified" / f"{name}.json").write_text(
                 json.dumps([{"verificationResult": {"statement": {"predicate": q}}} for q in listed]))
@@ -304,7 +356,8 @@ class FloorTest(Base):
             "GH_TOKEN": "unused",
             "GITHUB_REPOSITORY": REPO,
             "GITHUB_OUTPUT": str(self.output),
-            "PREDICATE_TYPE": PREDICATE_TYPE,
+            "PREDICATE_TYPE_V1": PREDICATE_TYPE,
+            "PREDICATE_TYPE_V2": PREDICATE_TYPE_V2,
             "SIGNER_WORKFLOW": SIGNER,
             "SEED_VERIFY": str(self.verify / "seed_verify.sh"),
             "FAKE_VERIFY_DIR": str(self.verify),
@@ -420,6 +473,76 @@ class FloorTest(Base):
         out = self.floor()
         self.assertEqual(out.returncode, 1)
         self.assertIn("has no seed-v1 attestation from", out.stderr)
+
+    # The OneCRL floor (onecrl.md §2, B152): set by a seedFormat 2 release, attested under seed-v2.
+
+    def test_an_older_onecrl_fails_and_an_equal_one_skips(self):
+        self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500), "draft": False}])
+        self.new_jars(2000, onecrl_ts=499)
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("refusing an older OneCRL: the compat OneCRL <ts> 499 is older than", out.stderr)
+        self.assertEqual(self.published(), "")
+        self.new_jars(1000, onecrl_ts=500)
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.published(), "publish=false\n")
+
+    def test_a_newer_onecrl_alone_publishes(self):
+        self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500), "draft": False}])
+        self.new_jars(1000, onecrl_ts=501)
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.published(), "publish=true\n")
+
+    def test_a_seed_format_1_release_sets_no_onecrl_floor(self):
+        self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+        self.new_jars(1000, onecrl_ts=1)
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("which seed-2026.11.23 did not (no OneCRL floor)", out.stdout)
+        self.assertEqual(self.published(), "publish=true\n")
+
+    def test_a_new_seed_without_onecrl_after_a_onecrl_floor_fails(self):
+        self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500), "draft": False}])
+        self.new_jars(2000)
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("refusing a compat seed without OneCRL", out.stderr)
+
+    def test_a_seed_format_2_release_must_be_attested_under_seed_v2(self):
+        self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500, attested_type=PREDICATE_TYPE),
+                        "draft": False}])
+        self.new_jars(2000, onecrl_ts=500)
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("has no seed-v2 attestation from", out.stderr)
+
+    def test_an_attested_onecrl_timestamp_other_than_the_jar_s_fails(self):
+        tag = self.prev_release(1000, onecrl_ts=500,
+                                predicates=lambda ch, v, p: [dict(p, onecrl={"recordsLastModified": 501})])
+        self.releases([{"tag_name": tag, "draft": False}])
+        self.new_jars(2000, onecrl_ts=600)
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("holds OneCRL <ts> 500, its attestation 501", out.stderr)
+        tag = self.prev_release(1000, onecrl_ts=500, predicates=lambda ch, v, p: [dict(p, onecrl=None)])
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("has no single onecrl.recordsLastModified", out.stderr)
+
+    def test_a_onecrl_part_that_verifies_at_another_timestamp_or_not_at_all_fails(self):
+        self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500), "draft": False}])
+        self.new_jars(2000, onecrl_ts=600)
+        for printed, says in (("1000\n501\n", "OneCRL part verifies at <ts> 501, its attestation 500"),
+                              ("1000\n", "printed no single <ts> per part"),
+                              ("1000\n500\n7\n", "printed no single <ts> per part")):
+            with self.subTest(printed=printed):
+                (self.verify / "prints").write_text(printed)
+                out = self.floor()
+                self.assertEqual(out.returncode, 1, out.stdout)
+                self.assertIn(says, out.stderr)
+                self.assertEqual(self.published(), "")
 
     def test_a_previous_release_whose_content_signature_does_not_verify_fails_closed(self):
         self.new_jars(2000)
@@ -574,8 +697,13 @@ class VerifyTest(Base):
         self.assertIn("does not verify as a compat seed", out.stderr)
         self.assertEqual(out.stdout, "")
 
+    def test_a_onecrl_part_s_ts_follows_on_a_second_line(self):
+        out = self.run_verify("compat", self.jar, ts="1792587631204\n1792584031204\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, "1792587631204\n1792584031204\n")
+
     def test_no_single_ts_fails(self):
-        for ts in (None, "", "garbage\n", "1\n2\n", "12345678901234567\n"):
+        for ts in (None, "", "garbage\n", "1\n2\n3\n", "1\n\n", "1\nx\n", "12345678901234567\n"):
             with self.subTest(ts=ts):
                 out = self.run_verify("compat", self.jar, ts=ts)
                 self.assertEqual(out.returncode, 1, out.stdout)

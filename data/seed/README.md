@@ -17,6 +17,11 @@ verifies a whole collection:
 - the server root's attachment base;
 - each placed attachment, by size and SHA-256.
 
+**The seed format.** The job writes the newest `seedFormat` that both this commit and the oldest supported engine minor
+read (seed-archive.md "The published format"): 1 while `revokt.oldestSupportedVersion` names a release below 0.4.0, and
+2 from 0.4.0 on, or while no minor is released. In `seedFormat` 2 it also fetches the whole `onecrl` collection, from the
+same `monitor/changes`, and verifies it the same way, with the OneCRL schema (onecrl.md §2).
+
 `buildSeed` writes the archive. The job then loads it once from memory under the same pins, and only after that writes
 `build/seed/revokt-seed-<channel>.zip`, through a temporary file. `seedJar<Channel>` packs it stored as
 `/revokt/seed-<channel>.zip` in `build/seed/revokt-seed-<channel>-<version>.jar`, and `verifySeedJar<Channel>` checks
@@ -41,7 +46,9 @@ a `Revokt` on the jar alone, through the public builder (plus the engine seam th
 - `records.json`: the canonical signed payload;
 - `signature` and `x5u.pem`, as served;
 - the placed filters, each bound to a signed record by its hash;
-- `index.bin`, which every load rebuilds and compares.
+- `index.bin`, which every load rebuilds and compares;
+- in `seedFormat` 2, `onecrl/records.json`, `onecrl/signature` and `onecrl/x5u.pem`: the `onecrl` collection, as the
+  first three carry `cert-revocations`.
 
 The jar has no POM. The data licence, "No copyright claimed; contains Mozilla Remote Settings data", is the manifest's
 `Revokt-Data-License` and the text of `META-INF/LICENSE-DATA`. The engine floor lives in `seed.json`.
@@ -77,8 +84,11 @@ jar must verify by its attestation, and again by Mozilla's content signature. `s
 does not depend on the seed format, as Firefox re-verifies its local data: `seed.json`'s channel, the x5u chain inside
 the archive to Mozilla's pins, the signature over `records.json`, the canonical payload, and the x5u validity at its
 signed `<ts>`. It needs no network and writes that `<ts>`. The verified `<ts>`, the jar's `records.json` `<ts>` and the
-attested one must be equal. When every channel's `<ts>` equals the last release's, nothing is published. A `seed-*` tag
-with no published seed release fails the run.
+attested one must be equal. A `seedFormat` 2 release sets a OneCRL floor the same way: its `onecrl/` entries verified
+again (the second line `seedTimestamp<Channel>` writes), equal to the attested `onecrl.recordsLastModified`, and a new
+OneCRL `<ts>` older than it, or a new seed without OneCRL, fails the run; a `seedFormat` 1 release sets no OneCRL floor.
+The three-day bound applies to the CRLite `<ts>` only. When every channel's `<ts>`, and OneCRL `<ts>`, equals the last
+release's, nothing is published. A `seed-*` tag with no published seed release fails the run.
 
 To run the re-verification by hand, give the jar's absolute path. The `<ts>` lands in
 `build/seed-timestamp/revokt-seed-compat.ts`, or in `-Prevokt.seedTimestampOut=<file>`:
@@ -88,8 +98,9 @@ To run the re-verification by hand, give the jar's absolute path. The `<ts>` lan
 ```
 
 With publishing on (the `SEED_PUBLISH_ENABLED` repository variable and the `seed-publish` environment), the job then:
-1. attests each jar: SLSA provenance and the seed predicate, [seed-v1](../../docs/attestation/seed-v1.md). The
-   predicate holds the `<ts>`, the placed record ids, each attachment's size and SHA-256, and the JDK build;
+1. attests each jar: SLSA provenance and the seed predicate of its `seedFormat`, [seed-v1](../../docs/attestation/seed-v1.md)
+   for 1 or [seed-v2](../../docs/attestation/seed-v2.md) for 2. The predicate holds the `<ts>` (and in version 2 the
+   OneCRL `<ts>`), the placed record ids, each attachment's size and SHA-256, and the JDK build;
 2. creates the `seed-YYYY.MM.DD` release as a draft, holding both jars and the `.sigstore.json` bundles (the provenance
    also as `.intoto.jsonl`);
 3. reads the assets back and checks them: their SHA-256, and the attestations from the API and from the bundles;
@@ -106,5 +117,5 @@ gh attestation verify revokt-seed-compat-<version>.jar --repo geota/revokt \
   --signer-workflow geota/revokt/.github/workflows/release-seed.yml --source-ref refs/heads/main
 ```
 
-Add `--predicate-type https://github.com/geota/revokt/blob/main/docs/attestation/seed-v1.md` to check the seed
-predicate instead of the provenance.
+Add `--predicate-type https://github.com/geota/revokt/blob/main/docs/attestation/seed-v2.md` (or `seed-v1.md` for a
+`seedFormat` 1 jar) to check the seed predicate instead of the provenance.
