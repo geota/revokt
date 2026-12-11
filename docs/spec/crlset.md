@@ -45,14 +45,17 @@ other than 200, a failed fetch or a body over the cap is `FAILED` with `CRX_FETC
 both requests as to Remote Settings: `User-Agent`, gzip, and `Backoff` and `Retry-After` honoured up to `MAX_BACKOFF`
 (`CrlSetSyncTest` "a Retry-After on the update check is honoured as on Remote Settings"). The source syncs on §5.1's
 schedule beside the others, with its own entry, keyed by `sourceId`, in `updater.json`'s per-source map (B168): each
-sync step, scheduled or explicit, syncs Remote Settings first (or, with none, `sync()`'s seed re-check) and then the
-CRLSet source, which has its own backoff and `consecutiveFailures` in its own entry; under its own backoff it alone is
-`SKIPPED` with `BACKOFF`. The step's one `SyncResult` merges the two in that order as §7.1 merges the datasets of one
-sync: the first `FAILED`, else the first `SKIPPED`, else `INSTALLED` when either installed, else `UNCHANGED`;
-`installed` holds both, and `sourceId`, `dataset`, `httpStatus` and `cause` come from the result the outcome comes from.
-The next sync is the earlier of the two sources' §5.1 times, the due-time gate reads the CRLSet's
-`datasetLastSuccessAtMillis` beside the others', and `signedSourceFailing` stays the Remote Settings source's. A
-CRLSet with no Remote Settings source polls the CRLSet alone (`CrliteRuntimeCrlSetTest`). With the
+sync step syncs Remote Settings (or, with none, `sync()`'s seed re-check), then the CRLSet, which keeps its own backoff
+(under it alone `SKIPPED` with `BACKOFF`), `consecutiveFailures` and count of unresolved store re-reads (15 min doubled
+to 6 h; a fatal one rethrown after scheduling). The one `SyncResult` takes the first `FAILED`, else `SKIPPED`, else
+`INSTALLED` result's `sourceId`, `dataset`, `httpStatus` and `cause` as it has them, nulls included, else the first
+`UNCHANGED` with the last response's status; `installed` holds both, and the next sync is the earlier time. The
+due-time gate reads only the sources that sync (a CRLite channel alone is none), the CRLSet held due while its store
+step served no `live` generation or after a `resetState()`, until a sync of it succeeds; `signedSourceFailing` stays
+Remote Settings'. A CRLSet without Remote Settings polls alone. `close()`'s signal, which the loader's interrupt cannot
+lose, admits no CRLSet request after it, and a CRLSet install cancelled before its publish (the commit point) writes,
+publishes and flips nothing more, keeping a CRX it staged for reuse or prune; one past it finishes
+(`CrliteRuntimeCrlSetTest`, `CrliteRuntimeCrlSetCancelTest`, `RevoktPollTest`). With the
 defaults the fetcher contacts `clients2.google.com` and CRX hosts under `google.com` and `gvt1.com`, today
 `dl.google.com`, `www.google.com` and `edgedl.me.gvt1.com` (the NSC and egress allowlist; Appendix A).
 
