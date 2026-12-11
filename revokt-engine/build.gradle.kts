@@ -20,6 +20,10 @@ plugins {
 
 dependencies { "signature"("${libs.gummy.bears.api28.get()}@signature") }
 
+// Only the shipped jvm code and the benchmarks: the -Prevokt.native jvmOracle compilation uses Java 22's java.lang.foreign
+// and is never published (#555 follow-up review).
+animalsniffer { defaultTargets("jvmMain", "jvmBenchmark") }
+
 kotlin {
     // This module declares @RevoktInternalApi (spec §3.1 item 4), so its own code opts in throughout: the output types'
     // builders, @RevoktInternalApi for revokt-testing's factories (spec testing.md), are called all over it.
