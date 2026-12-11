@@ -2266,6 +2266,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
     issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
     outcome after an incident.
+- 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
+  `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
+  source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its
+  signed `<ts>`, the existing conservative fallback. An `UNCHANGED` writes the poll time only when the served generation
+  is the one `current` names as `live`; one served in its place restarts its age in memory only. This fixes two cases
+  from the PR #553 review: an install whose flip landed and whose `updater.json` write did not, which read the previous
+  generation's poll time, and an `UNCHANGED` of a fallback beside a newer `live`, whose poll time was later read for
+  the newer generation. *Amended (lead, 2026-12-10, for the maintainer to confirm; PR #553 follow-up review):* the poll time is dataset-wide and the cursor
+  per-source, so the cursor alone does not prove ownership across a source change or a cursor written without a fresh
+  poll. Every verified poll of a `LAST_VERIFIED_POLL` dataset therefore stamps the writing source's
+  `lastVerifiedAtMillis` with the poll time in the same write, and a load also requires the configured source's
+  `lastVerifiedAtMillis` to equal `datasetVerifiedPollAtMillis`; any other state ages from the signed `<ts>`. The rule is
+  in the shared dataset sync, so it covers `ONECRL` too. Firefox stores a collection's
+  last-check time in its local database in the same transaction as the records, so the association is implicit there;
+  upki has no poll-time freshness. Declined: a new advisory member holding the polled `<ts>` (option A), a persisted
+  format change for the same effect.
 - 2026-12-10 (lead, #527, for the maintainer to confirm): **an `Evaluator.evaluate` `verifiedPath` whose leaf is
   outside the keyability profile keeps its path for the L1/L2 layer, and the re-walk yields a `PRELOAD` path only to
   a preload certificate through which it yielded nothing (B170).** §5.1 step 3 [M2] (B139) walks such a leaf through

@@ -1396,6 +1396,8 @@ public class Revokt private constructor(
             private set
         internal var maxChangesetRecords: Int = RevoktLimits.MAX_CHANGESET_RECORDS
             private set
+        internal var maxPreloadRecords: Int = RevoktLimits.MAX_PRELOAD_RECORDS
+            private set
         internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
             private set
 
@@ -1483,6 +1485,11 @@ public class Revokt private constructor(
 
         /** The changeset record cap, raisable only: [build] throws below `RevoktLimits.MAX_CHANGESET_RECORDS`. */
         public fun maxChangesetRecords(records: Int): Builder = apply { maxChangesetRecords = records }
+
+        /**
+         * The intermediates record cap (spec §7.4), raisable only: [build] throws below `RevoktLimits.MAX_PRELOAD_RECORDS`.
+         */
+        public fun maxPreloadRecords(records: Int): Builder = apply { maxPreloadRecords = records }
 
         /**
          * The cap on live trust managers (spec §5.1 `MAX_TRUST_MANAGERS`, default 16), overridable in both directions:
@@ -1575,6 +1582,13 @@ public class Revokt private constructor(
             get() = builder.maxChangesetRecords
             set(value) {
                 builder.maxChangesetRecords(value)
+            }
+
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var maxPreloadRecords: Int
+            get() = builder.maxPreloadRecords
+            set(value) {
+                builder.maxPreloadRecords(value)
             }
 
         @get:JvmSynthetic @set:JvmSynthetic

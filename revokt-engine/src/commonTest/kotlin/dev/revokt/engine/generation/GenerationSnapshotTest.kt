@@ -6,6 +6,7 @@ package dev.revokt.engine.generation
 import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.Rule
+import dev.revokt.engine.preload.PreloadSet
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,7 +28,13 @@ class GenerationSnapshotTest {
 
     @Test
     fun `a LAST_VERIFIED_POLL generation carries its signed ts, and no other generation does`() {
-        val polled = seed.copy(freshness = Freshness.LAST_VERIFIED_POLL, seedFormat = null, fromSeed = false)
+        val polled =
+            seed.copy(
+                freshness = Freshness.LAST_VERIFIED_POLL,
+                seedFormat = null,
+                fromSeed = false,
+                preload = PreloadSet.build("seed-2026-11-01", emptyList(), 0),
+            )
         assertFailsWith<IllegalArgumentException> {
             GenerationSnapshot(
                 1,
@@ -47,9 +54,42 @@ class GenerationSnapshotTest {
             GenerationSnapshot(1, mapOf(Dataset.CRLITE to seed.copy(signedTimestampMillis = 1)), null)
         }
         // No generation: no signed <ts>, whatever its freshness.
-        val none = signed.copy(generationId = null)
+        val none = signed.copy(generationId = null, preload = null)
         assertFailsWith<IllegalArgumentException> { GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to none), null) }
         GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to none.copy(signedTimestampMillis = null)), null)
+    }
+
+    @Test
+    fun `a preload set is carried exactly by a live INTERMEDIATES generation, and is that generation's`() {
+        val set = PreloadSet.build("1700000000000", emptyList(), 0)
+        GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to onecrl.copy(preload = set)), null)
+        val missing =
+            assertFailsWith<IllegalArgumentException> {
+                GenerationSnapshot(
+                    1,
+                    mapOf(Dataset.INTERMEDIATES to onecrl),
+                    null,
+                )
+            }
+        assertTrue("preload set" in missing.message!!, missing.message)
+        for (dataset in listOf(Dataset.CRLITE, Dataset.ONECRL)) {
+            val evidence = PathEvidence { _, _ -> emptyList() }.takeIf { dataset == Dataset.ONECRL }
+            assertFailsWith<IllegalArgumentException>("$dataset") {
+                GenerationSnapshot(1, mapOf(dataset to onecrl.copy(preload = set, pathEvidence = evidence)), null)
+            }
+        }
+        // No generation, no set; and a set built for another generation is refused.
+        val pending = onecrl.copy(generationId = null, pending = true)
+        GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to pending), null)
+        assertFailsWith<IllegalArgumentException> {
+            GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to pending.copy(preload = set)), null)
+        }
+        val other = PreloadSet.build("1600000000000", emptyList(), 0)
+        val thrown =
+            assertFailsWith<IllegalArgumentException> {
+                GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to onecrl.copy(preload = other)), null)
+            }
+        assertTrue("another generation" in thrown.message!!, thrown.message)
     }
 
     @Test
@@ -87,7 +127,7 @@ class GenerationSnapshotTest {
                     Dataset.CRLITE to seed,
                     Dataset.ONECRL to onecrl.copy(pathEvidence = oneCrl),
                     Dataset.DENYLIST to onecrl.copy(pathEvidence = denylist),
-                    Dataset.INTERMEDIATES to onecrl,
+                    Dataset.INTERMEDIATES to onecrl.copy(preload = PreloadSet.build("1700000000000", emptyList(), 0)),
                 ),
                 null,
             )
