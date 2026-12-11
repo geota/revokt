@@ -2320,16 +2320,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     read one archive, read once: its size and central directory are what every later read of it re-checks. Every
     archive-wide check finishes in that read, before either part loads: the zip, `seed.json`, the fixed entries of its
     `seedFormat` and their caps, every local header (no body inflated but the fixed entries), and, once the `CRLITE`
-    part verifies and places, the `attachments/` entries exactly its placed records' filenames. A fault there fails both
-    parts, reported once, as `SEED_UNREADABLE` for `CRLITE`; the `ONECRL` loader returns `SEED_UNREADABLE` with no
-    warning of its own. So does an archive fault the `CRLITE` part's attachment read finds later (a body's local data,
-    or the archive replaced since the read), which the `ONECRL` part, loaded after it, checks before it installs. Only a
-    part's own signature, payload, x5u validity or schema fault, or a body that differs from its signed record, is
-    `SEED_UNREADABLE` for that part's dataset alone (onecrl.md §2). (PR #563 review must-fixes 1 and 2.)
+    part verifies and places, the `attachments/` entries exactly its placed records' filenames. Then verify all, then
+    commit: before the first write of either part (an install, an adoption, a heal re-flip, the re-check's attempt
+    record), one more pass over the whole archive checks every attachment body against its signed record, every local
+    header and the archive's identity; a load that writes nothing inflates nothing, so a start beside a current stored
+    generation costs no inflation. `CRLITE` writes first and `ONECRL` after it, and a source or zip fault in `CRLITE`'s
+    install re-read is the archive's too. Any archive fault means neither part writes, reported once, as
+    `SEED_UNREADABLE` for `CRLITE`. Only a part's own signature, payload, x5u validity or schema fault, decided by the
+    read, is `SEED_UNREADABLE` for that part's dataset alone; a store write that fails is the store's (onecrl.md §2).
+    (PR #563 review rounds 1 to 3.)
   - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
-    `resetState()` whose seed no longer carries OneCRL drops it. A `resetState()` whose `ONECRL` read stays unresolved
-    swaps nothing and fails, as one whose `CRLITE` read does.
+    `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` is staged: the `ONECRL` store must read
+    before `CRLITE`'s re-run can activate a generation; `CRLITE` then writes, then `ONECRL`. Before `CRLITE` activates,
+    any dataset's unresolved read, an interrupt or a fatal error swaps nothing and fails the call; once it has
+    activated, the swap completes whatever follows, an interrupt included, so the engine and the snapshot never split.
   - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.
