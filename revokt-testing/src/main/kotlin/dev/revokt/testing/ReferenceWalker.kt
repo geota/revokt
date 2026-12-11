@@ -67,12 +67,19 @@ import javax.security.auth.x500.X500Principal
  * `refPreloadKeys`, the leaf-issuer keys of the sound paths that end at a preload certificate from which no anchor can be
  * reached within the depth bound (a terminal of last resort, spec §7.4 "The walk"), and [walkPreloadByName] the same
  * over name-related links only.
+ *
+ * [listed] (from 0.4, B149) is the fuzzer's L1/L2 stub: a certificate it lists, by DER, is a hit. A sound path is
+ * **clean** when it holds no listed certificate; [walkClean] gives `refClean`, the leaf-issuer keys of the clean paths
+ * of the kind onecrl.md §4 aggregates (to an anchor, or to a preload certificate when [walk] has no key), and
+ * [walkCleanByName] `refCleanByName`, over name-related links only. A clean path is a sound path of the graph without
+ * the listed certificates, so the same distance computation answers it; a listed leaf has none.
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
     preload: List<ByteArray> = emptyList(),
+    private val listed: (ByteArray) -> Boolean = { false },
 ) {
     private val anchors: Map<String, Node> =
         anchors.mapNotNull { node(it)?.takeIf { n -> n.strictDer } }.associateBy { it.bytesHash }
@@ -90,6 +97,23 @@ public class ReferenceWalker(
 
     public fun walkPreloadByName(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = true)
 
+    public fun walkClean(presented: List<ByteArray>): Set<String> = walkClean(presented, byName = false)
+
+    public fun walkCleanByName(presented: List<ByteArray>): Set<String> = walkClean(presented, byName = true)
+
+    /** The clean keys of the aggregated kind: to an anchor when [walk] (by [byName]) has a key, else to a preload one. */
+    private fun walkClean(
+        presented: List<ByteArray>,
+        byName: Boolean,
+    ): Set<String> {
+        if (presented.isEmpty()) return emptySet()
+        val leaf = node(presented[0]) ?: return emptySet()
+        if (leaf.listed) return emptySet()
+        if (walk(presented, byName).isEmpty()) return walkPreload(presented, byName, clean = true)
+        if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
+        return Search(presented, leaf, byName, clean = true).issuers.map { it.spkiHash }.toSet()
+    }
+
     /**
      * The leaf issuers with a path to a preload certificate P, P itself included, within the depth bound, such that no
      * anchor is reachable from P on a path that fits in it: from P's shortest distance from the issuer, P's shortest
@@ -98,11 +122,12 @@ public class ReferenceWalker(
     private fun walkPreload(
         presented: List<ByteArray>,
         byName: Boolean,
+        clean: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty() || preload.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.bytesHash in anchors) return emptySet()
-        val search = Search(presented, leaf, byName)
+        val search = Search(presented, leaf, byName, clean)
         val maxDistance = MAX_DEPTH - 1
         val keys = LinkedHashSet<String>()
         for (issuer in search.verified) {
@@ -146,11 +171,15 @@ public class ReferenceWalker(
         return path
     }
 
-    /** One walk of [presented] from [leaf]: its [graph], the leaf's [issuers] within the depth bound, and [distances]. */
+    /**
+     * One walk of [presented] from [leaf]: its [graph], the leaf's [issuers] within the depth bound, and [distances];
+     * when [clean], over the certificates [listed] does not list.
+     */
     private inner class Search(
         presented: List<ByteArray>,
         leaf: Node,
         byName: Boolean,
+        clean: Boolean = false,
     ) {
         val graph: Graph
         val distances: Map<String, Int>
@@ -166,7 +195,7 @@ public class ReferenceWalker(
                 val n = node(der)?.takeIf { it.strictDer } ?: continue
                 if (n.bytesHash != leaf.bytesHash) others.putIfAbsent(n.bytesHash, anchors[n.bytesHash] ?: n)
             }
-            graph = Graph(others.values.toList(), leaf, byName)
+            graph = Graph(others.values.toList(), leaf, byName, clean)
             val maxDistance = MAX_DEPTH - 1 // [leaf, candidate, …, anchor] holds distance + 2 certificates
             verified = graph.candidates(leaf).filter { graph.verified(leaf, it) }
             distances = graph.distances(verified)
@@ -190,6 +219,7 @@ public class ReferenceWalker(
         private val presented: List<Node>,
         private val leaf: Node,
         private val byName: Boolean,
+        private val clean: Boolean,
     ) {
         private val memo = HashMap<Pair<String, String>, Boolean>()
         private val edges = HashMap<String, List<Node>>()
@@ -201,6 +231,7 @@ public class ReferenceWalker(
                 it.bytesHash != child.bytesHash &&
                     it.isRelatedTo(child, byName) &&
                     !it.repeats(leaf) &&
+                    !(clean && it.listed) &&
                     (it.isCa || it.bytesHash in anchors)
             }
         }
@@ -282,7 +313,7 @@ public class ReferenceWalker(
         }
     }
 
-    private fun node(der: ByteArray): Node? = CertSlice.of(der)?.let { Node(der, it, ::canonical) }
+    private fun node(der: ByteArray): Node? = CertSlice.of(der)?.let { Node(der, it, ::canonical, listed(der)) }
 
     private fun canonical(name: ByteArray): String? =
         try {
@@ -296,6 +327,7 @@ public class ReferenceWalker(
         val der: ByteArray,
         p: CertSlice,
         canonical: (ByteArray) -> String?,
+        val listed: Boolean,
     ) {
         val tbs: ByteArray = p.tbs
         val tbsSigAlg: ByteArray = p.tbsSigAlg
