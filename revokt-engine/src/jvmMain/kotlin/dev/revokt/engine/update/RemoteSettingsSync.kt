@@ -89,8 +89,13 @@ internal class RemoteSettingsSync(
      * `FAILED` dataset's in order, else the first `SKIPPED` dataset's, else `INSTALLED` when any dataset installed and
      * `UNCHANGED` otherwise, with the last response's status; `dataset` names the dataset they come from, null for
      * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
+     * A dataset whose store read is unresolved is re-read first, over [seedRead], the seed read this sync's re-reads
+     * share.
      */
-    fun syncOnce(nowMillis: Long): SyncRun = SyncPass(nowMillis).run()
+    fun syncOnce(
+        nowMillis: Long,
+        seedRead: () -> SeedRead? = { null },
+    ): SyncRun = SyncPass(nowMillis, seedRead).run()
 
     /**
      * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
@@ -128,6 +133,8 @@ internal class RemoteSettingsSync(
 
     private inner class SyncPass(
         private val now: Long,
+        /** The seed read a dataset's re-read shares with the runtime's `CRLITE` re-read this sync (B172), when one runs. */
+        private val seedRead: () -> SeedRead?,
     ) {
         private var storeFailures = 0
         private val warnings = ArrayList<RevoktWarning>()
@@ -185,7 +192,7 @@ internal class RemoteSettingsSync(
             d: DatasetSync,
             ends: MutableMap<DatasetSync, Ended>,
         ): LoadedUpdater? {
-            if (d.unresolved) storeFailures += d.recover(now)
+            if (d.unresolved) storeFailures += d.recover(now, seedRead())
             if (d.unresolved) {
                 logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: the store read is still unresolved")
                 ends[d] = Ended(d, stopped(SyncFailure.STORE_FAILED, d.dataset, null, null), null, threw = true)
@@ -239,6 +246,8 @@ internal class RemoteSettingsSync(
                 storeFailures += updater?.storeFailures ?: continue
                 val next = UpdaterTransitions.after(updater.record, sourceId, SyncFailure.BACKOFF, now)
                 val kept = write(d, patched(next, source))
+                // A SKIPPED/BACKOFF sync is a completed attempt (B10): each other dataset's seed gate opens on it too.
+                if (kept != null && d.dataset != Dataset.CRLITE) d.openSeedGate(kept)
                 if (d == datasets.first()) first = kept
             }
             return SyncRun(stopped(SyncFailure.BACKOFF, null, null, null), storeFailures, first)

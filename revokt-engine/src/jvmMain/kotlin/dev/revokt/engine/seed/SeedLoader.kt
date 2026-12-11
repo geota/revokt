@@ -40,6 +40,7 @@ import dev.revokt.engine.parse.X5uPemRead
 import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.SeedFormatException
 import dev.revokt.engine.seed.parse.SeedHeader
+import dev.revokt.engine.seed.parse.ZipEntry
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.Pointer
@@ -461,6 +462,7 @@ internal class SeedLoader(
                     is SeedRead.Read -> seed
                 }
             if (oneCrl) return oneCrlSteps(read)
+            read.archiveFault?.let { return unreadable(it, null, 0, part = false) }
             val part =
                 when (val crlite = read.crlite) {
                     is SeedRead.Part.Faulted -> return faulted(crlite)
@@ -475,16 +477,7 @@ internal class SeedLoader(
                 part.attachments.zip(part.signedPlaced) { e, r ->
                     e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES)
                 }
-            try {
-                read.archive.read(caps) { entry, bytes -> bodies.write(bySeedEntry.getValue(entry), bytes) }
-            } catch (e: PartFault) {
-                // A body that differs from its signed record is this part's fault alone.
-                throw e
-            } catch (e: SeedFormatException) {
-                // The archive's own structure, or the archive changed since the read: no part not yet loaded loads.
-                read.archiveFault = e.message.orEmpty()
-                throw e
-            }
+            readAttachments(read, caps) { entry, bytes -> bodies.write(bySeedEntry.getValue(entry), bytes) }
             val byId = part.crlite.associateBy { it.id }
             val built =
                 when (val build = buildIndex(part.records, channel) { bodies.read(byId.getValue(it.id)) }) {
@@ -513,16 +506,65 @@ internal class SeedLoader(
          * read fails it as the whole seed's.
          */
         private fun oneCrlSteps(read: SeedRead.Read): SeedLoad {
+            // The whole archive's fault takes precedence over this part's own: it ends both parts as the seed's.
+            read.archiveFault?.let { return unreadable(it, null, 0, part = false) }
             val signed =
                 when (val part = read.oneCrl) {
                     null -> return SeedLoad.NoPart()
                     is SeedRead.Part.Faulted -> return faulted(part)
                     is SeedRead.Part.Verified -> part.value
                 }
-            read.archiveFault?.let { return unreadable(it, null, 0, part = false) }
             val stored = stored { read() }
             decide(stored, signed.timestamp, signed.path)?.let { return it }
             return installedRecords(file(signed, read.seedFormat), stored.updater, noneLoaded(stored))
+        }
+
+        /**
+         * The `CRLITE` part's attachments read from [read]'s archive under [caps], each given to [consume] (checked
+         * against its signed record and written as its blob). A fault of the source or the zip, or the archive changed
+         * since the read, is the archive's: [SeedRead.Read.archiveFault] is set, so no part not yet loaded loads, and it
+         * propagates. A fault [consume] throws (a body that differs from its signed record, this part's; a store write,
+         * the store's) cut the pass short before its identity check, so the archive is passed over once more, whole,
+         * before that fault stands: an archive that changed is the archive's fault instead.
+         */
+        @Suppress("TooGenericExceptionCaught", "ThrowsCount") // A source throwable is the archive's; a throw per end.
+        private fun readAttachments(
+            read: SeedRead.Read,
+            caps: List<Pair<ZipEntry, Long>>,
+            consume: (ZipEntry, ByteArray) -> Unit,
+        ) {
+            try {
+                read.archive.read(caps) { entry, bytes ->
+                    try {
+                        consume(entry, bytes)
+                    } catch (t: Throwable) {
+                        throw ConsumerFault(t)
+                    }
+                }
+            } catch (f: ConsumerFault) {
+                val cause = checkNotNull(f.cause)
+                val store = inStore
+                inStore = false
+                archiveFault(read) { read.archive.readAll(emptyList()) { _, _ -> } }
+                inStore = store
+                throw cause
+            } catch (t: Throwable) {
+                archiveFault(read) { throw t }
+            }
+        }
+
+        /** [block], a read of [read]'s archive: anything it throws is the archive's fault, recorded, then rethrown. */
+        @Suppress("TooGenericExceptionCaught") // Every throwable of the source is the archive's (§6.5).
+        private inline fun archiveFault(
+            read: SeedRead.Read,
+            block: () -> Unit,
+        ) {
+            try {
+                block()
+            } catch (t: Throwable) {
+                read.archiveFault = t.message ?: t.toString()
+                throw t
+            }
         }
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
@@ -1080,6 +1122,11 @@ private fun fail(message: String): Nothing = throw SeedFormatException(message)
 private class PartFault(
     message: String,
 ) : SeedFormatException(message)
+
+/** A throw of an archive read's consumer (not of the source): carried out of the read to tell it from the source's. */
+private class ConsumerFault(
+    cause: Throwable,
+) : RuntimeException(cause)
 
 /** A seed's `records.json` once [verifySignedRecords] verified it: its records, its signed `<ts>` and the x5u path. */
 internal class SignedRecords(
