@@ -89,7 +89,7 @@ internal enum class RewalkEnd { COMPLETE, BUDGET }
  * - An `ANCHOR` path completes when its anchor's link verifies; the search then goes on to the next candidate.
  * - A `PRELOAD` path is the path to a preload certificate whose link verified and through which no path at all was
  *   yielded: as the first walk keeps the one nearest the root (B143), a shorter path is never yielded beside a longer one
- *   through the same preload certificate, so a listed certificate above it cannot be cut off to make a clean path.
+ *   through the same preload certificate, so a listed certificate above it cannot be cut off to make a clean path (B170).
  *
  * Its findings and counters are not reported: the decision keeps the first walk's.
  */

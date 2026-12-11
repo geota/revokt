@@ -459,8 +459,8 @@ class PathLayerTest {
             Run(presented, snapshot = snapshot, decide = decideStepFour(presented, h.path.map { it.der }))
                 .evaluate()
                 .verdict
-        // The hit runs step 5's walk as the re-walk, which finds no path from the leaf alone (onecrl.md §4).
-        assertEquals(ChainSource.MIXED, v.path.source)
+        // The hit runs step 5's walk as the re-walk, which finds no path from the leaf alone: the source stays.
+        assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(setOf(Rule.ONECRL), v.rules, "tested, not unevaluable")
         assertEquals(

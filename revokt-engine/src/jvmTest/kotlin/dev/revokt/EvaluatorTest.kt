@@ -204,11 +204,13 @@ class EvaluatorTest {
         assertEquals(listOf(h.root.bytesHash), rig.detail(anchor).reportedPathSha256s)
         assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(anchor).anchorSnapshotId, "the snapshot step 2 consulted")
         assertEquals(ChainSource.PLATFORM, anchor.path.source)
-        // Not an anchor, outside the profile: gated like any leaf, never queried.
+        // Not an anchor, outside the profile: gated like any leaf, never queried; its path stays reported (B170).
         val claimed = rig.evaluate(request(verified = listOf(h.intermediate)))
         assertEquals(PathStatus.PARSE_FAILED, claimed.path.status)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, claimed.path.reason)
         assertEquals(KeyabilityClause.KEY, rig.detail(claimed).keyabilityClause)
+        assertEquals(listOf(h.intermediate.bytesHash), rig.detail(claimed).reportedPathSha256s)
+        assertEquals(emptyList(), keys(claimed))
         assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(claimed).anchorSnapshotId)
         assertEquals(listOf(h.root.keyHash), engine.queries.map { it.issuerSpkiHash.toByteString() }, "one query")
         // Not an anchor, inside the profile: keyed by its own SPKI, as the issue's one-certificate rule says.

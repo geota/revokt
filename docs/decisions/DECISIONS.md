@@ -2266,3 +2266,23 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
     issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
     outcome after an incident.
+- 2026-12-10 (lead, #527, for the maintainer to confirm): **an `Evaluator.evaluate` `verifiedPath` whose leaf is
+  outside the keyability profile keeps its path for the L1/L2 layer, and the re-walk yields a `PRELOAD` path only to
+  a preload certificate through which it yielded nothing (B170).** §5.1 step 3 [M2] (B139) walks such a leaf through
+  decision steps 4 to 6 so that L1/L2 test its paths, but names no rule for the caller's verified path, which had
+  stopped at step 3 with no path. That path is now handled as step 4's platform path is: status
+  `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its `keyabilityClause`, the path and its anchor reported, no key queried, and
+  no re-walk (onecrl.md §4: a verified path is evaluated alone). Testing more certificates can only add rejections, the
+  fail-closed direction.
+  - The re-walk's nested preload certificates: B143 keeps, in the first walk, the path to the preload certificate
+    nearest the root. The re-walk follows it. For leaf → I → P with I and P preloaded and no anchor, it yields
+    leaf → I → P and not also leaf → I. Yielding the shorter path would offer a clean `PRELOAD` path that stops below a
+    OneCRL-listed P, and when no `ANCHOR` path exists that path would be accepted.
+  - Firefox has no verified-path input. mozilla::pkix builds its own path and tests OneCRL on every issuer candidate
+    while it defers an end-entity error (`pkixbuild.cpp:291-303, 344-357`; `NSSCertDBTrustDomain.cpp:476-513`).
+    webpki also takes no pre-verified chain. It builds from the presented intermediates and checks its distrusted SPKIs
+    on every certificate of a candidate path, after the leaf's own validity (`src/verify_cert.rs:66-75`). Chrome
+    checks its CRLSet on every path, whatever the leaf (`revocation_checker.cc:340-381`). Those are the lines
+    onecrl.md §4 cites; none of the three has revokt's keyability gate, so all three test such a leaf's path.
+  - Declined: stopping a verified unkeyable leaf at step 3, which leaves a listed intermediate on a path the caller
+    verified untested, the gap B139 closed for the walk.

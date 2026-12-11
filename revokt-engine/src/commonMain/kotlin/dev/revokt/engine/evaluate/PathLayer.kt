@@ -219,7 +219,8 @@ internal class Layered(
  * demotes the first walk's `Found`; `PATH_BUDGET_EXCEEDED` never fires from it. The decision then reports the
  * aggregation's path, its terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each
  * other path's in the order found, each distinct key once (none for a leaf outside the keyability profile, which is
- * never queried); `rewalkEnd` says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED`.
+ * never queried); `rewalkEnd` says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a
+ * path besides the platform's (spec §4 `ChainSource`: paths from both).
  */
 internal fun layerPaths(
     decision: PathDecision,
@@ -267,7 +268,8 @@ private fun rewalked(
     val finding =
         old
             .newBuilder()
-            .source(if (old.source == ChainSource.PLATFORM) ChainSource.MIXED else old.source)
+            // MIXED only when the paths found come from both: a re-walk that found the platform's path alone leaves it.
+            .source(if (old.source == ChainSource.PLATFORM && paths.size > 1) ChainSource.MIXED else old.source)
             .issuerSpkiSha256s(keys.map { it.toByteArray() })
             .anchorSha256(hashes.last().takeIf { path.terminal == TerminalKind.ANCHOR }?.toByteArray())
             .build()

@@ -8,6 +8,8 @@ package dev.revokt.engine.evaluate
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
+import dev.revokt.EvaluationRequest
+import dev.revokt.EvaluatorRig
 import dev.revokt.Exemption
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
@@ -188,33 +190,46 @@ class RewalkTest {
         val c = CrossSigned()
         val f = c.fixture()
         val platform = c.h.path.map { it.der }
-        val decideStepFour: (Long) -> PathDecision = { now ->
-            val sym = SymVerifier(f.ok, f.unsupported)
-            decide(
-                f.presented,
-                CandidateIndex(f.snapshot),
-                WalkerHarness.snapshot(f.snapshot),
-                DecideContext(
-                    sym,
-                    sym.unsupportedOids(),
-                    lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES),
-                    null,
-                    now,
-                    platformOnly = true,
-                    stepFour = StepFour("h.test", PlatformPaths { platform }),
-                ),
-            )
-        }
-        val evaluated = Run(f.presented, snapshot = onecrl(c.h.intermediate), decide = decideStepFour).evaluate()
+
+        fun decideStepFour(presented: List<ByteArray> = f.presented): (Long) -> PathDecision =
+            { now ->
+                val sym = SymVerifier(f.ok, f.unsupported)
+                decide(
+                    presented,
+                    CandidateIndex(f.snapshot),
+                    WalkerHarness.snapshot(f.snapshot),
+                    DecideContext(
+                        sym,
+                        sym.unsupportedOids(),
+                        lruMap(RevoktLimits.CROSS_CALL_MEMO_ENTRIES),
+                        null,
+                        now,
+                        platformOnly = true,
+                        stepFour = StepFour("h.test", PlatformPaths { platform }),
+                    ),
+                )
+            }
+        val evaluated = Run(f.presented, snapshot = onecrl(c.h.intermediate), decide = decideStepFour()).evaluate()
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v)
         assertEquals(ChainSource.MIXED, v.path.source)
         assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorSha256!!))
         assertEquals(2, evaluated.detail().pathsFound, "the walk's copy of the platform path counts once")
         // Without a hit the platform chain stands alone.
-        val alone = Run(f.presented, snapshot = onecrl(), decide = decideStepFour).evaluate()
+        val alone = Run(f.presented, snapshot = onecrl(), decide = decideStepFour()).evaluate()
         assertEquals(ChainSource.PLATFORM, alone.verdict.path.source)
         assertNull(alone.detail().rewalkEnd)
+        // Every path hit: still MIXED, since the walk found I_B's path besides the platform's.
+        val both = Run(f.presented, snapshot = onecrl(c.h.intermediate, c.iB), decide = decideStepFour()).evaluate()
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(both.verdict).rule)
+        assertEquals(ChainSource.MIXED, both.verdict.path.source)
+        // A re-walk that finds only the platform's path again leaves the source PLATFORM: no path came from the walk.
+        val presented = listOf(c.h.leaf.der, c.h.intermediate.der)
+        val again = Run(presented, snapshot = onecrl(c.h.intermediate), decide = decideStepFour(presented)).evaluate()
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(again.verdict).rule)
+        assertEquals(ChainSource.PLATFORM, again.verdict.path.source)
+        assertEquals(RewalkEnd.COMPLETE, again.detail().rewalkEnd)
+        assertEquals(1, again.detail().pathsFound)
     }
 
     @Test
@@ -528,6 +543,25 @@ class RewalkTest {
         assertEquals(2, evaluated.detail().pathsFound)
         assertEquals(emptyList(), keys(v), "never queried")
         assertEquals(emptyList(), engine.queries)
+    }
+
+    @Test
+    fun `an unkeyable leaf's verifiedPath is tested by L1 and L2, never queried and never re-walked`() {
+        // B170: as step 4's platform path, the caller's path stays the reported path for the layer.
+        val h = uriOnly()
+        val f = h.fixture("pu1", "verified", listOf(h.leaf, h.intermediate), ExpectedWalk.found(h.path))
+        val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
+        val rig = EvaluatorRig(f, generation = layers(Dataset.DENYLIST to listing(h.intermediate)), engine = engine)
+        val v = rig.evaluate(EvaluationRequest.Builder().verifiedPath(h.path.map { it.der }).build())
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.rules)
+        assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
+        assertEquals(ChainSource.PLATFORM, v.path.source)
+        assertEquals(h.root.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
+        assertEquals(emptyList(), keys(v))
+        assertEquals(emptyList(), engine.queries)
+        assertNull(rig.detail(v).rewalkEnd)
+        assertEquals(KeyabilityClause.EXTENSION, rig.detail(v).keyabilityClause)
     }
 
     @Test

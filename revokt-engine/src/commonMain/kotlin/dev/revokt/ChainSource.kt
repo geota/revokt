@@ -13,7 +13,8 @@ public enum class ChainSource {
 
     /**
      * (M2) Paths from both a `PLATFORM` chain and the re-walk: the platform's chain carried an L1/L2 hit, so decision
-     * step 5's walk ran as the re-walk (onecrl.md §4), and the reported path is either's.
+     * step 5's walk ran as the re-walk (onecrl.md §4) and found a path besides the platform's; the reported path is
+     * either's.
      */
     MIXED,
 }
