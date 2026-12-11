@@ -2359,3 +2359,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Declined: the literal reading, under which a re-encoded envelope, which an on-path attacker can produce without a
     key, turns a OneCRL rejection into an allow wherever a preload path exists; and the whole `NotFound` check, for the
     false reject above.
+- 2026-12-11 (lead, #525, for the maintainer to confirm): **the denylist job's "newest release" of rustls-webpki is
+  the highest version in the crates.io index that is neither yanked nor a pre-release, and a list it cannot read in
+  its exact shape fails the job (B173).** onecrl.md §3 said the job reads "rustls-webpki's newest release on crates.io";
+  the index lists pre-releases beside releases (on 2026-12-11, `0.104.0-alpha.9` after `0.103.17`), and 0.104's
+  alphas have no `DISTRUSTED_SPKIS` (references.md "M2"). Cargo resolves a requirement to the highest such version
+  and never to a pre-release unless asked, and crates.io's `max_stable_version` is the same version, so a project that
+  depends on rustls-webpki runs that release's list. A version with build metadata at the top, or two at the same
+  number, fails the job rather than pick one. The lists are read in their exact shape (one declaration; no block
+  comment; whole 32-byte rows for Chromium; `include_bytes!` of a plain relative path to a file in the `.crate` for
+  webpki; neither empty), so a reshaped source fails the run and is read again by hand, never half read. The release
+  is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
+  each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
+  `LICENSE`). Chromium compiles `kSPKIBlockList` into the binary at its own commit, and webpki compiles
+  `DISTRUSTED_SPKIS` into each release; neither reads a list at run time. Firefox and upki have no SPKI denylist.

@@ -1,4 +1,5 @@
 # sha256  path   (relative to corpus/; regenerated only in a PR that admits entries, docs/dev/corpus.md)
+368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b  denylist/chromium-87c0b533/LICENSE
 54e34310d898f7c857e315c0ad63351252739c4784327091914a75aa5141fbbb  clubcard/synthetic/synthetic.v3.filter
 614e2c94991eb05d964f367dc7f9905e7965474e42ef2700c659a5382c4f3640  clubcard/compat-full/goldens.tsv
 6843cd86cbe8de932c3b080be63bc9aa8ea9a159d6f8e57cbe2e298df4e38e8b  clubcard/compat-delta/goldens.tsv
@@ -11,4 +12,6 @@ ba3de8dfea43f018d61fdb52c87ac5f9b614d3f3d270f8575a83da6c05fb4bbd  clubcard/synth
 c42f112659dc562a76939e68817f5a8482dc1634f05db476d8699b2da5441229  clubcard/synthetic/synthetic.v4.filter
 d267b937129d7c978bfb74c1be0217b09ccca5ca8fea6456d599d2f2244f0922  clubcard/synthetic/goldens.tsv
 e2f6339264ee475283ade544b5c60f6bc97c8cc5716e57a40ed99821ee04c925  clubcard/compat-full/record.json
+e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5  denylist/rustls-webpki-0.103.17.crate
 e7dbf5816a222b13f8ada75221db5df192414bab7fbb606b4d5e0a2bf47717ae  clubcard/compat-delta/20261021-1-compat.filter.delta.v4
+e8f7f45ee96c940f41ec889f22072ca00c96877edf7ad38a331bf7fa23df9333  denylist/chromium-87c0b533/cert_verify_proc_blocklist.inc

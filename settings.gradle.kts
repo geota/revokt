@@ -58,6 +58,10 @@ include(":revokt-bom")
 include(":revokt-seed")
 project(":revokt-seed").projectDir = file("data/seed")
 
+// The denylist job (onecrl.md §3, #525): builds the revokt-denylist jar (a GitHub release asset), never code.
+include(":revokt-denylist")
+project(":revokt-denylist").projectDir = file("data/denylist")
+
 // The Android modules (CONTRIBUTING §6, #378): only under -Prevokt.ci, so `./gradlew check` needs no Android SDK.
 if (providers.gradleProperty("revokt.ci").isPresent) {
     include(":revokt-android")

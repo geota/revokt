@@ -114,7 +114,8 @@ in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each i
   {"name":"rustls-webpki","version":<the crates.io version>,"cksum":<the crates.io index checksum of the .crate>}]`;
 - `spkiSha256`: every entry as 64 lowercase hex, strictly ascending.
 
-The job reads Chromium's `main` and rustls-webpki's newest release on crates.io at its run time, verifies the `.crate`
+The job reads Chromium's `main` and rustls-webpki's newest release on crates.io (neither yanked nor a pre-release,
+B173) at its run time, verifies the `.crate`
 against the index checksum, extracts both lists by the rules above, records the inputs, and releases only when
 `spkiSha256` differs from the previous release's; the GitHub attestation binds the jar, and with it the inputs it names,
 to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v1.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names

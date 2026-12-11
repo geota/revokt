@@ -40,3 +40,19 @@ path = ["corpus/onecrl/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "Mozilla Foundation"
 SPDX-License-Identifier = "MPL-2.0"
+
+# The denylist job's recorded inputs (test-plan.md fixture (dl3), references.md "M2: OneCRL, the denylist and the path
+# layer"), kept byte for byte: Chromium's net/cert/cert_verify_proc_blocklist.inc and LICENSE at
+# 87c0b533add1213dd5b7bbc6f2f3b1132941c1db, and rustls-webpki 0.103.17's .crate (which holds its own LICENSE). Test
+# inputs only, read by no main source set (docs/dev/corpus.md "Denylist corpus").
+[[annotations]]
+path = ["corpus/denylist/chromium-87c0b533/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2015 The Chromium Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["corpus/denylist/rustls-webpki-0.103.17.crate"]
+precedence = "override"
+SPDX-FileCopyrightText = "2015 Brian Smith"
+SPDX-License-Identifier = "ISC"

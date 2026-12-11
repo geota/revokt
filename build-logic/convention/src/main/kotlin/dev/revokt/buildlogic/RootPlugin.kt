@@ -34,6 +34,7 @@ class RootPlugin : Plugin<Project> {
             ignoredProjects.add("revokt-bom")
             // The seed job's build (data/seed): it builds data jars, never code, so it has no API to dump (#145).
             ignoredProjects.add("revokt-seed")
+            ignoredProjects.add("revokt-denylist")
             // The CI-only upki engine (#132), included only under -Prevokt.native: never published, so no API to dump.
             if (Conventions.flag(this@with, "revokt.native")) ignoredProjects.add("revokt-engine-upki")
             @Suppress("OPT_IN_USAGE")
