@@ -18,7 +18,16 @@ internal class SnapshotRef(
     var snapshot: GenerationSnapshot = initial
         private set
 
+    /**
+     * Runs on the publishing thread before each [publish] makes its snapshot visible: the preload publication (spec §7.4
+     * "The preload set"), so every candidate index holds the set of an `INTERMEDIATES` generation before anything reads
+     * that generation here. Null: nothing runs.
+     */
+    @Volatile
+    var beforePublish: ((GenerationSnapshot) -> Unit)? = null
+
     fun publish(next: GenerationSnapshot) {
+        beforePublish?.invoke(next)
         snapshot = next
     }
 

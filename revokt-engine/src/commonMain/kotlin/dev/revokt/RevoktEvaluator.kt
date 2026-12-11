@@ -32,7 +32,8 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
  * - **Before any boundary** (§4, §5.5): [lifecycle] outside `STARTED`, and [anchors] with no index yet (a start over an
  *   empty or throwing default trust store), throw `IllegalStateException`.
  * - **One read each at entry** (§5.1 decision step 1, flow step 2): [anchors], [generation] and [policy], threaded
- *   through the whole evaluation.
+ *   through the whole evaluation; the preload set the index holds is that read's (§7.4), for the walk, decision step
+ *   8's `NOT_ENROLLED` split and `Verdict.dataStates[INTERMEDIATES]`.
  * - **`presented`** is decided over that index ([decide]: steps 2, 3, 5 and 6 with [walk]'s verifier, probe, shared
  *   cross-call memo and PKIX fallback, null under `pkixFallback(false)`), `anchorSnapshotId` being the snapshot's id.
  * - **`verifiedPath`** is trusted without re-verification ([decideVerified]): no walk, `source = PLATFORM`, and the
@@ -73,7 +74,14 @@ internal class RevoktEvaluator(
                 "a request holds a chain or a path (spec §4)"
             }
         val input =
-            EvaluationInput(chain, normalisedHost(request.host), generation(), policy(), source = request.chainSource)
+            EvaluationInput(
+                chain,
+                normalisedHost(request.host),
+                generation(),
+                policy(),
+                source = request.chainSource,
+                preload = indexed.preload,
+            )
         return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis).verdict
     }
 
@@ -101,7 +109,7 @@ internal class RevoktEvaluator(
         platform: PlatformPaths? = null,
     ): Evaluated {
         val hostPrime = normalisedHost(host)
-        val input = EvaluationInput(certificates, hostPrime, snapshot, form)
+        val input = EvaluationInput(certificates, hostPrime, snapshot, form, preload = indexed.preload)
         return run(
             Route.TRUST_MANAGER,
             input,

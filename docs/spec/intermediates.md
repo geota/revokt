@@ -60,8 +60,8 @@ verified collection; `generationId` is `"<ts>"`. Load's step 2 schema-checks `re
 of its signed `size`, one at a time, and its step 4 builds the preload set from them as they are read (below), in place
 of `index.bin` and `GenerationFiles`; no INTERMEDIATES generation reaches `prepare()` (§3.2). An install is: the pointer
 and the generations it names read (store.md), the bodies, the generation file, its load-back, the publication of the
-generation with its preload set, the pointer flip and `updater.json`; the set's republication to the trust managers
-("The preload set") follows. A generation whose preload set fails to build is a failed load, and nothing of it is
+generation with its preload set, every index republished with the set before the generation is served ("The preload
+set"), the pointer flip and `updater.json`. A generation whose preload set fails to build is a failed load, and nothing of it is
 published (`PreloadStoreTest`).
 
 **Freshness** (`LAST_VERIFIED_POLL`; `PreloadFreshnessTest`). `DataState.sourceTimestampMillis` is the local time at
@@ -83,7 +83,12 @@ logged once per generation at `WARN` through `RevoktLogger`. The **preload keys*
 certificates kept. One immutable preload set per generation is shared by every trust manager's `CandidateIndex` and by
 `Evaluator.evaluate`: publishing it republishes each index with its anchors as they are and the new set, under a new
 `AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the next evaluation reads the new index, and no
-anchor is read again; a set that fails to build leaves the published one in place. A `refreshAnchors()` rebuild keeps
+anchor is read again; a set that fails to build leaves the published one in place. The republication precedes the
+generation's publication, so the state, readiness and a handshake that read the generation find every index holding
+its set, and an index read before it holds the previous set, which its evaluation reports. A later publication of the
+same generation (an `UNCHANGED` poll) republishes nothing and carries its metadata, the verified-poll time included,
+to the held set; a publication that serves no `INTERMEDIATES` generation (a reset that left none) unpublishes the
+set, every index republished with none. A `refreshAnchors()` rebuild keeps
 the published set, rebuilds and republications run on the loader one at a time, and a rebuild keeps the current
 snapshot and id only when both its anchors' `sha256` and its `preloadGenerationId` equal the current ones
 (`RefreshAnchorsTest`). `Verdict.dataStates[INTERMEDIATES]` is the state of the set held by the index the decision read at flow step 2

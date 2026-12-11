@@ -17,14 +17,18 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
+import dev.revokt.engine.preload.PreloadIndex
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.isFatal
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -42,7 +46,8 @@ internal class NamedEngine(
 /**
  * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [certificates] presented,
  * leaf first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read
- * once for this handshake; and the chain's [source], which a path the evaluation never reached reports.
+ * once for this handshake; and the chain's [source], which a path the evaluation never reached reports. [preload] is
+ * the preload set the index read at flow step 2 holds (spec §7.4 "The preload set"), null when it holds none.
  *
  * A trust manager's certificates are read from the platform's on demand, by `decide` (spec §5.3), so inside the
  * catch boundary (§5.5).
@@ -53,6 +58,7 @@ internal class EvaluationInput(
     val snapshot: GenerationSnapshot,
     val policy: PolicyForm,
     val source: ChainSource = ChainSource.RECONSTRUCTED,
+    val preload: PreloadIndex? = null,
 ) {
     constructor(
         presented: List<ByteArray>,
@@ -60,7 +66,28 @@ internal class EvaluationInput(
         snapshot: GenerationSnapshot,
         policy: PolicyForm,
         source: ChainSource = ChainSource.RECONSTRUCTED,
-    ) : this(ByteChain(presented), host, snapshot, policy, source)
+        preload: PreloadIndex? = null,
+    ) : this(ByteChain(presented), host, snapshot, policy, source, preload)
+
+    /**
+     * The `INTERMEDIATES` generation as the index holds it, `Verdict.dataStates[INTERMEDIATES]`'s source (spec §7.4 "The
+     * preload set": the state of the set held by the index the decision read), read once, here, at flow step 2, so the
+     * enforced verdict and the shadow see the same: the served generation when it is the held set's; else the held set's
+     * latest published metadata ([PreloadIndex.latest]), while another generation is served; with no set held, the served
+     * entry when it has no generation (pending or none), else no generation, not pending.
+     */
+    val intermediates: DatasetGeneration? =
+        snapshot.datasets[Dataset.INTERMEDIATES].let { served ->
+            if (preload == null) {
+                if (served?.generationId == null) served else NO_GENERATION
+            } else {
+                served?.takeIf { it.generationId == preload.generationId } ?: preload.latest
+            }
+        }
+
+    private companion object {
+        val NO_GENERATION = DatasetGeneration(null, null, false, null, null, false, false)
+    }
 
     /**
      * The presented chain's bytes for the exemptions' `PresentedChain`: each as `decide` read it, else its encoding as
@@ -110,7 +137,7 @@ internal class Evaluated(
             acc.decision = a.decision
             acc.crlite += a.crlite
             acc.layer = a.layer
-            val dataStates = dataStates(a.input.snapshot, policy, a.now)
+            val dataStates = dataStates(a.input.snapshot, policy, a.now, a.input.intermediates)
             decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
         } catch (t: Throwable) {
             absorb(t)
@@ -220,7 +247,7 @@ internal fun evaluate(
     val start = timeSource.markNow()
     val acc = Accumulator(engine.name)
     val now = guarded(acc) { clock() }
-    val dataStates = dataStates(input.snapshot, input.policy, now)
+    val dataStates = dataStates(input.snapshot, input.policy, now, input.intermediates)
     val published = input.snapshot.datasets[Dataset.CRLITE]?.generationId != null
     if (now != null) {
         guarded(acc) {
@@ -279,13 +306,14 @@ private fun decideOutcome(
 ): Verdict {
     val decision = acc.decision
     val path = decision?.path ?: notWalked(input)
-    val pre = fire(acc.facts(path.status, published, dataStates), policy)
+    val preloadKeys = input.preload?.set?.keys
+    val pre = fire(acc.facts(path.status, published, dataStates, preloadKeys), policy)
     if (now != null && decision != null && !acc.boundaryError) {
         guarded(acc) { exempt(pre, input, policy, decision, now, dataStates, acc, chainOf) }
     }
     // An exemption that threw, or a throw the boundary caught while they ran, fires ENGINE_ERROR, which is not
     // exemptable, so one more pass over the table is the whole of it.
-    val facts = acc.facts(path.status, published, dataStates)
+    val facts = acc.facts(path.status, published, dataStates, preloadKeys)
     return verdict(
         Outcomes(fire(facts, policy), acc.exempted),
         path,
@@ -513,6 +541,7 @@ private class Accumulator(
         status: PathStatus,
         published: Boolean,
         dataStates: Map<Dataset, Finding.DataState>,
+        preloadKeys: Set<ByteString>?,
     ): RuleFacts =
         RuleFacts(
             pathStatus = status,
@@ -522,6 +551,8 @@ private class Accumulator(
             boundaryError = boundaryError,
             exemptionError = exemptionErrors.isNotEmpty(),
             pathRules = layer.rules,
+            crliteKeys = crlite.map { it.issuerSpkiSha256?.toByteString() },
+            preloadKeys = preloadKeys,
         )
 
     /**

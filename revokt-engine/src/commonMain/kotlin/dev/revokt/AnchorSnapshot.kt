@@ -81,6 +81,9 @@ public class AnchorSnapshot private constructor(
         /** Replaces the anchors with copies of [ders]. */
         public fun anchors(ders: List<ByteArray>): Builder = apply { anchors = ders.map { it.toByteString() } }
 
+        /** Replaces the anchors with [ders] itself, an immutable snapshot's, so both share one list. */
+        internal fun anchorDers(ders: List<ByteString>): Builder = apply { anchors = ders }
+
         public fun createdMillis(millis: Long): Builder = apply { createdMillis = millis }
 
         public fun preloadGenerationId(id: String?): Builder = apply { preloadGenerationId = id }

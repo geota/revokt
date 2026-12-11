@@ -13,6 +13,7 @@ import dev.revokt.Rule
 import dev.revokt.RuleClass
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.policy.firedRule
+import okio.ByteString
 
 /**
  * Everything a rule's predicate reads (spec §5.1 decision step 8: "rules fire from the path status, the CRLite
@@ -25,6 +26,8 @@ import dev.revokt.engine.policy.firedRule
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
  * - [pathRules], the path-level evidence rules (L1/L2) with a hit on `Verdict.path` once the path aggregation found no
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation.
+ * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
+ *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4).
  */
 internal data class RuleFacts(
     val pathStatus: PathStatus,
@@ -34,6 +37,8 @@ internal data class RuleFacts(
     val boundaryError: Boolean,
     val exemptionError: Boolean,
     val pathRules: Set<Rule> = emptySet(),
+    val crliteKeys: List<ByteString?> = emptyList(),
+    val preloadKeys: Set<ByteString>? = null,
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
     val pathRule: Rule? get() = pathStatus.firedRule()
@@ -43,10 +48,23 @@ internal data class RuleFacts(
      * key is `REVOKED`; otherwise every evaluated key's non-answer or engine error, except on `Budget`
      * (`PATH_BUDGET_EXCEEDED`), where only `REVOKED` fires and the other results are findings only. With no evaluated
      * key nothing fires: no keys is never read as a clean answer, the path status's own rule decides.
+     *
+     * [M2] The `NOT_ENROLLED` split (spec §7.4, decision step 8): while the decision's index holds a preload set, a key's
+     * `NOT_ENROLLED` fires `NOT_ENROLLED` when the key is among [preloadKeys] and `ISSUER_UNKNOWN_TO_MOZILLA` otherwise,
+     * never both for one key; with no set held it fires `NOT_ENROLLED`.
      */
     val crliteRules: Set<Rule>
         get() {
-            val fired = crliteResults.mapNotNullTo(HashSet()) { it.firedRule(crlitePublished) }
+            val fired =
+                crliteResults.withIndex().mapNotNullTo(HashSet()) { (i, result) ->
+                    val rule = result.firedRule(crlitePublished)
+                    val keys = preloadKeys
+                    if (rule == Rule.NOT_ENROLLED && keys != null && crliteKeys.getOrNull(i) !in keys) {
+                        Rule.ISSUER_UNKNOWN_TO_MOZILLA
+                    } else {
+                        rule
+                    }
+                }
             return when {
                 Rule.REVOKED in fired -> setOf(Rule.REVOKED)
                 pathStatus == PathStatus.PATH_BUDGET_EXCEEDED -> emptySet()

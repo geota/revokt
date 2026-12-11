@@ -7,6 +7,7 @@ import dev.revokt.AnchorSnapshot
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.parse.PlatformRead
+import dev.revokt.engine.preload.PreloadIndex
 import okio.Buffer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -33,6 +34,9 @@ import javax.net.ssl.X509TrustManager
  *   anchor's bytes in the platform's order, duplicates and anchors revokt cannot parse kept (the index drops them);
  *   `sha256` over the distinct bytes, sorted as unsigned bytes and concatenated, so neither the platform's order nor a
  *   duplicate changes it.
+ * - **The preload set** (M2, spec §7.4 "The preload set"): [build] gives the index the published set it is passed,
+ *   its `preloadGenerationId` naming it; [withPreload] republishes a snapshot's index with another set under a new id,
+ *   its anchors as they are, read and parsed again never.
  */
 @RevoktInternalApi
 public object AnchorSnapshots {
@@ -43,6 +47,7 @@ public object AnchorSnapshots {
         platformTrust: PlatformTrust,
         delegate: X509TrustManager,
         nowMillis: Long,
+        preload: PreloadIndex? = null,
     ): IndexedSnapshot {
         val certificates: List<X509Certificate>? =
             try {
@@ -57,7 +62,7 @@ public object AnchorSnapshots {
         val encodings = certificates.mapNotNull { PlatformRead.encoded(it) }
         // The index build itself does not throw: an anchor the parser rejects is dropped, and a canonicaliser that
         // throws or returns null gives "no canonical match" (Cert.of).
-        val index = CandidateIndex(encodings, platformTrust::canonicalSubject)
+        val index = CandidateIndex(encodings, platformTrust::canonicalSubject).withPreload(preload?.candidates)
         check(index.store.isNotEmpty()) {
             "none of the delegate's ${certificates.size} trust anchors parses; no anchor snapshot (spec §5.1)"
         }
@@ -68,8 +73,31 @@ public object AnchorSnapshots {
                 .sha256(digest(encodings.map { it.toByteString() }).toByteArray())
                 .anchors(encodings)
                 .createdMillis(nowMillis)
+                .preloadGenerationId(preload?.generationId)
                 .build()
-        return IndexedSnapshot(snapshot, index)
+        return IndexedSnapshot(snapshot, index, preload)
+    }
+
+    /**
+     * [indexed] holding [preload] (spec §7.4 "The preload set"): [indexed] itself when it holds that set already, else
+     * its anchors as they are, under a new `id` whose `preloadGenerationId` names [preload]'s generation (null: no set),
+     * with its `sha256`, `anchors` and `createdMillis`, the time its anchors were read. Neither the delegate nor the
+     * anchors' bytes are read again: the snapshot shares the anchors' bytes, and the index the parsed anchors and
+     * [preload]'s candidates.
+     */
+    public fun withPreload(
+        indexed: IndexedSnapshot,
+        preload: PreloadIndex?,
+    ): IndexedSnapshot {
+        if (indexed.preload === preload) return indexed
+        val snapshot =
+            indexed.snapshot
+                .newBuilder()
+                .id(ids.incrementAndGet())
+                .anchorDers(indexed.snapshot.anchorDers)
+                .preloadGenerationId(preload?.generationId)
+                .build()
+        return IndexedSnapshot(snapshot, indexed.index.withPreload(preload?.candidates), preload)
     }
 
     /**
@@ -90,6 +118,12 @@ public object AnchorSnapshots {
             }
         }
     }
+
+    /**
+     * [snapshot]'s anchor list itself, an identity key: a republication with another preload set shares it
+     * ([withPreload]), and a rebuild over the anchors read again does not.
+     */
+    public fun anchorMaterial(snapshot: AnchorSnapshot): List<Any> = snapshot.anchorDers
 
     /** SHA-256 of the distinct [ders], sorted as unsigned bytes and concatenated. */
     internal fun digest(ders: List<ByteString>): ByteString {
