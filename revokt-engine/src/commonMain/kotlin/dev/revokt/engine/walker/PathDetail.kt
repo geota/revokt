@@ -24,7 +24,10 @@ import okio.ByteString
  *   preload-only path that step 6's fallback did not replace (§7.4 "The walk").
  * - [anchorSnapshotId]: the `AnchorSnapshot` the decision read, 0 when none was consulted.
  * - [usedFallback], [pathsFound] (1 when the decision found a path: step 2, the walk, or the fallback after a walk
- *   `NotFound`; else 0), [candidatesDropped] (presented certificates the parser rejected, or whose read threw) and [walkStats].
+ *   `NotFound`; else 0; after a re-walk the number of distinct paths found, the first walk's and those the re-walk
+ *   completed, compared by their certificates' DER, onecrl.md §4), [candidatesDropped] (presented certificates the
+ *   parser rejected, or whose read threw) and [walkStats] (the first walk's).
+ * - [rewalkEnd] (M2): how step 8's re-walk ended, null when it did not run or threw (then `ENGINE_ERROR`).
  */
 @Suppress("LongParameterList") // One parameter per field of the DEBUG line, each defaulted.
 internal class PathDetail(
@@ -38,6 +41,7 @@ internal class PathDetail(
     val walkStats: WalkStats = WalkStats(0, 0),
     val derClause: DerClause? = null,
     val terminal: TerminalKind = TerminalKind.ANCHOR,
+    val rewalkEnd: RewalkEnd? = null,
 ) {
     /** The reported path's terminal, null when there is no reported path. */
     val terminalKind: TerminalKind? get() = if (reportedPathSha256s.isEmpty()) null else terminal
@@ -55,6 +59,32 @@ internal class PathDetail(
             "reportedPathSha256s" to reportedPathSha256s.map { it.hex() },
             "candidatesDropped" to candidatesDropped,
             "walkStats" to walkStats,
+            "rewalkEnd" to rewalkEnd,
+        )
+
+    /**
+     * This detail after a re-walk that ended [end] (null when it threw: the evaluation's `ENGINE_ERROR` says so): the
+     * reported path [reported] ending at [terminal], [pathsFound] paths.
+     */
+    fun rewalked(
+        end: RewalkEnd?,
+        pathsFound: Int,
+        reported: List<ByteString>,
+        terminal: TerminalKind,
+        candidatesDropped: Int,
+    ): PathDetail =
+        PathDetail(
+            walkerReason,
+            keyabilityClause,
+            anchorSnapshotId,
+            usedFallback,
+            pathsFound,
+            reported,
+            candidatesDropped,
+            walkStats,
+            derClause,
+            terminal,
+            end,
         )
 
     override fun equals(other: Any?): Boolean = other is PathDetail && fields() == other.fields()

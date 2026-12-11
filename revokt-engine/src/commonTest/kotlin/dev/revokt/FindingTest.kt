@@ -59,7 +59,7 @@ class FindingTest {
             NoIssuerReason.entries.map { it.name },
         )
         assertEquals(listOf("SKIPPED", "DISABLED", "FAILED"), FallbackReason.entries.map { it.name })
-        assertEquals(listOf("PLATFORM", "RECONSTRUCTED"), ChainSource.entries.map { it.name })
+        assertEquals(listOf("PLATFORM", "RECONSTRUCTED", "MIXED"), ChainSource.entries.map { it.name })
         assertEquals(listOf("ANCHOR", "PRELOAD"), TerminalKind.entries.map { it.name })
         assertEquals(listOf("BOUNDARY", "ENGINE", "EXEMPTION"), EngineErrorProducer.entries.map { it.name })
         assertEquals(
