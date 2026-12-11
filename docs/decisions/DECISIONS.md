@@ -2314,3 +2314,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - (lead, PR #561 review) `ChainSource.MIXED` is set only when the paths found include one from the walk besides the
     platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`. onecrl.md §4's re-walk
     paragraph, which named `MIXED` for every `PLATFORM` re-walk, now says so too.
+- 2026-12-11 (lead, #524, for the maintainer to confirm): **a seed's two parts load and report on their own, and the
+  seed's OneCRL part is bound to its collection no more than a live fetch is (B172).** PR #563 readings:
+  - A fault of the archive or its header (the zip, `seed.json`, the fixed entries of its `seedFormat`) fails both
+    parts and is reported once, as `SEED_UNREADABLE` for `CRLITE`; the `ONECRL` loader returns `SEED_UNREADABLE` with
+    no warning of its own. A fault of one part's own entries is `SEED_UNREADABLE` for that part's dataset alone
+    (onecrl.md §2).
+  - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
+    loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation").
+  - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
+  - The OneCRL part is verified exactly as a live `onecrl` fetch: one signer name,
+    `onecrl.content-signature.mozilla.org`, serves every security-state collection, and the content signature binds
+    no collection id (§7.1), so a sibling collection's signed changeset in the `onecrl/` entries installs as whatever
+    entries it gives, as on the URL. §10 residual 18 (B126) now says so for the seed. Firefox binds its bundled
+    `onecrl.json` dump by the file it ships, as revokt binds the seed by the attested job. Declined: rejecting a part
+    whose records all give no entry, which B126 and onecrl.md §2 rule out (Firefox skips such records). upki and
+    Chrome: not applicable (no OneCRL).

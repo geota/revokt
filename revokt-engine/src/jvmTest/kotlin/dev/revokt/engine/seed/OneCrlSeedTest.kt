@@ -251,6 +251,20 @@ internal class OneCrlSeedTest : SeedFixture() {
     }
 
     @Test
+    fun `residual 18 - a sibling collection signed by the shared signer in the ONECRL slot installs with 0 entries`() {
+        // The content signature binds no collection id and one signer name serves every security-state collection
+        // (§7.1), so cert-revocations' signed records in onecrl/ verify as they do served on the onecrl URL, and give
+        // no OneCRL entry (B126): the seed is exactly as strong as a live fetch, no weaker (§10 residual 18, B172).
+        val sibling = OneCrlPart(records = listOf(full.json(), delta.json()))
+        val (crlite, one) = loadBoth(seed2(sibling))
+        installed(crlite)
+        assertEquals("${sibling.ts}", installed(one).generationId)
+        val evidence = assertIs<dev.revokt.engine.onecrl.OneCrlSet>(oneCrl()?.pathEvidence)
+        assertEquals(0, evidence.size)
+        assertTrue(recording.messages.any { "2 of 2 records" in it.second }, "the skipped records are logged")
+    }
+
+    @Test
     fun `a OneCRL record that gives no entry is skipped, and the part installs`() {
         val part = OneCrlPart(records = listOf(oneCrlRecord("o1"), oneCrlRecord("o2", serial = "not base64!")))
         val (_, one) = loadBoth(seed2(part))
