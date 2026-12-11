@@ -104,7 +104,7 @@ class DecideTest {
     }
 
     @Test
-    fun `a K5 leaf is PRODUCER_UNKEYABLE with clause NAME and never walked, and an unkeyable issuer is not dropped`() {
+    fun `a K5 leaf is PRODUCER_UNKEYABLE with clause NAME, walked but never queried, and an unkeyable issuer is not dropped`() {
         // §9 Rule model item (the verdict half, crlite == null, is #133's): a TeletexString name fails K5 (a K6 time is now
         // NOT_DER, strict DER coming first).
         with(Honest()) {
@@ -123,14 +123,18 @@ class DecideTest {
                     fixture("k6", "leaf", listOf(leaf6, intermediate), notFound(NoIssuerReason.NO_CANDIDATE)),
                     fallback,
                 )
+            // From M2 (B139) it is walked like any leaf, so step 8's L1/L2 layer tests the path found; no key is kept.
             assertPath(d, "K5 leaf") {
-                status(
-                    PathStatus.PARSE_FAILED,
-                ).parseReason(ParseReason.PRODUCER_UNKEYABLE).keyabilityClause(KeyabilityClause.NAME)
+                status(PathStatus.PARSE_FAILED)
+                    .parseReason(ParseReason.PRODUCER_UNKEYABLE)
+                    .keyabilityClause(KeyabilityClause.NAME)
+                    .pathsFound(1)
+                    .reported(leaf6, intermediate, root)
             }
-            assertEquals(0, calls, "never walked")
-            assertEquals(0, fallback.calls, "no fallback")
+            assertEquals(2, calls, "walked: leaf/I, I/root")
+            assertEquals(0, fallback.calls, "the walk found a path, so no fallback")
             assertNull(d.serial, "never queried")
+            assertEquals(emptyList(), d.scts, "never queried")
             assertEquals(emptyList(), d.findings)
         }
         val w = FixtureWorld()
@@ -222,12 +226,17 @@ class DecideTest {
                     harness = false,
                 )
             assertPath(d, "a leaf of 70 that is not DER") { status(PathStatus.NOT_DER).derClause(DerClause.HEADER) }
-            // A leaf outside the keyability profile is PRODUCER_UNKEYABLE before the cut, too, and one that is not
-            // strict DER is NOT_DER.
+            // A leaf outside the keyability profile meets the cut as any leaf does (M2, B139: fixture (pu3)), its clause
+            // kept, and one that is not strict DER is NOT_DER.
             val leaf5 = w.cert("L5", k5Name("leaf.example"), intermediate.subject, key = w.leafKey())
             val g = fixture("cut", "K5", listOf(leaf5) + junk(68) + intermediate, notFound(NoIssuerReason.NO_CANDIDATE))
-            val d5 = WalkerHarness.decide(g, null, harness = false)
-            assertEquals(PathReason.PRODUCER_UNKEYABLE, d5.path.reason, "K5 leaf of 70")
+            val (d5, calls5) = cutDecision(g, null)
+            assertPath(d5, "K5 leaf of 70") {
+                status(PathStatus.PATH_BUDGET_EXCEEDED)
+                    .reason(PathReason.EXPLORATION_BUDGET)
+                    .keyabilityClause(KeyabilityClause.NAME)
+            }
+            assertEquals(0, calls5, "K5 leaf of 70: no walk")
             val leaf6 =
                 w.withValidity(K6_VALIDITY) {
                     w.cert("L6", w.name("leaf.example"), intermediate.subject, key = w.leafKey())

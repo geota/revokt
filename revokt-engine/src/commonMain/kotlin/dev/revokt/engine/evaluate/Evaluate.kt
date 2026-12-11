@@ -187,11 +187,13 @@ internal class Answered(
  * - **Steps 1 to 6:** [decide], given the clock read. A throw reports the path `NOT_WALKED`. A decision with no
  *   leaf-issuer key whose status fires no rule of its own (`FOUND`, `NOT_WALKED`) is the boundary's error, so no keys
  *   is never read as a clean answer.
+ * - **Step 8's L1/L2 layer:** [layerPaths] over the decision's found paths ([foundPaths], with the certificates this
+ *   evaluation's decision holds), with the snapshot's L1/L2 evidence, and the re-walk when no found path is clean
+ *   (onecrl.md §4), under its own guard so a throw in it leaves step 7 to run, and a throw in step 7 cannot erase its
+ *   hits (a hit needs no other dataset). It runs once a decision exists, and not at all when no L1/L2 dataset has a
+ *   generation. It runs before step 7 because every path the re-walk completes adds its leaf-issuer key, which step 7
+ *   queries; the decision it leaves (its reported path, keys and detail) is the evaluation's from then on.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
- * - **Step 8's L1/L2 layer:** [pathLayer] over the decision's found paths ([foundPaths], with the certificates this
- *   evaluation's decision holds), with the snapshot's L1/L2 evidence, under its own guard so a throw in step 7
- *   leaves it to run (onecrl.md §4: a hit needs no other dataset). It runs once a decision exists, and not at all
- *   when no L1/L2 dataset has a generation.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
  *   verdict ([verdict]). The exemptions' `PresentedChain` is built by [chainOf] (a test seam), and only once an
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
@@ -221,20 +223,30 @@ internal fun evaluate(
     val dataStates = dataStates(input.snapshot, input.policy, now)
     val published = input.snapshot.datasets[Dataset.CRLITE]?.generationId != null
     if (now != null) {
-        guarded(acc) {
-            val decision = decide(now)
-            acc.decision = decision
-            val status = decision.path.status
-            check(decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED)) {
-                "a $status decision with no leaf-issuer key: no keys is never a clean answer"
-            }
-            queryCrlite(decision, input.snapshot, published, engine.engine, acc)
-        }
+        val keyed =
+            guarded(acc) {
+                val decision = decide(now)
+                acc.decision = decision
+                val status = decision.path.status
+                check(
+                    decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED),
+                ) {
+                    "a $status decision with no leaf-issuer key: no keys is never a clean answer"
+                }
+            } != null
         acc.decision?.let { decision ->
             guarded(acc) {
-                acc.layer = layer(decision, input)
+                val layered = layerPaths(decision, input.snapshot.pathEvidence)
+                acc.decision = layered.decision
+                acc.layer = layered.result
                 acc.layer.failure?.let { throw it }
             }
+        }
+        val decision = acc.decision
+        if (keyed &&
+            decision != null
+        ) {
+            guarded(acc) { queryCrlite(decision, input.snapshot, published, engine.engine, acc) }
         }
     }
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
@@ -330,19 +342,6 @@ private fun queryCrlite(
                 .coverageEndMillis(if (published) snapshot.coverageEndMillis else null)
                 .build()
     }
-}
-
-/**
- * Step 8's L1/L2 layer for [decision] (onecrl.md §4): nothing when the snapshot holds no L1/L2 generation; otherwise
- * [pathLayer] over its found paths.
- */
-private fun layer(
-    decision: PathDecision,
-    input: EvaluationInput,
-): PathLayerResult {
-    val evidence = input.snapshot.pathEvidence
-    if (evidence.isEmpty()) return PathLayerResult.NONE
-    return pathLayer(foundPaths(decision), evidence)
 }
 
 /**

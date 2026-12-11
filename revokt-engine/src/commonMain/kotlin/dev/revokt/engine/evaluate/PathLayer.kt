@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.ChainSource
 import dev.revokt.Dataset
 import dev.revokt.Finding
 import dev.revokt.PathStatus
@@ -15,6 +16,7 @@ import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathMatchCertificate
+import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.absorb
 import okio.ByteString
 
@@ -47,60 +49,106 @@ internal class PathLayerResult(
 /**
  * Decision step 8's L1/L2 layer (spec §5.1, §4 "Path aggregation"; onecrl.md §4) over [paths], in the order found,
  * with [evidence], each L1/L2 dataset with a generation (a dataset without one tests nothing, and a hit needs no other
- * dataset).
- *
- * - **Hits.** Every certificate of every path, the terminal included, is tested by each dataset in `Rule.PRECEDENCE`
- *   order of its rule. Each (rule, certificate, record) that hits is one `Finding.PathHit`, at its first occurrence, so
- *   a certificate on several paths gives one finding; `onReportedPath` says whether the certificate lies on the
- *   reported path.
- * - **Aggregation.** The paths aggregated are the `ANCHOR`-terminal ones, or every path when none ends at an anchor (the
- *   `PRELOAD`-terminal ones). A path is clean when it carries no hit. When one aggregated path is clean nothing fires
- *   and the first clean one is reported; when none is, the first aggregated path is reported (each carries a hit) and
- *   each rule with a hit on it fires, so a hit elsewhere fires nothing by itself. Nothing here reads the policy: an
- *   `ALLOW` outcome or an exemption applies afterwards, to the rules fired on the reported path.
- *
- * An unavailable certificate or a nonfatal matcher failure leaves that path unevaluable, not clean. The first
- * such failure goes to the catch boundary (§5.5) without dropping hits on the readable certificates.
+ * dataset); [PathTester] has the rules.
  */
 internal fun pathLayer(
     paths: List<FoundPath>,
     evidence: Map<Dataset, PathEvidence>,
 ): PathLayerResult {
     if (paths.isEmpty() || evidence.isEmpty()) return PathLayerResult.NONE
-    val tested = PATH_LAYER_RULES.mapNotNull { (dataset, rule) -> evidence[dataset]?.let { Triple(dataset, rule, it) } }
-    val found = LinkedHashMap<Triple<Rule, ByteString, String?>, Dataset>()
-    val incomplete = BooleanArray(paths.size)
-    var failure: Throwable? = null
-    val rulesOnPath =
-        paths.mapIndexed { i, path ->
-            testPath(path, tested, found) { problem ->
-                incomplete[i] = true
+    val tester = PathTester(evidence)
+    paths.forEach(tester::add)
+    return tester.result()
+}
+
+/**
+ * The L1/L2 layer over paths added in the order found, each tested as it is added ([add]), so the re-walk can stop at
+ * a clean one (onecrl.md §4).
+ *
+ * - **Hits.** Every certificate of every path, the terminal included, is tested by each dataset in `Rule.PRECEDENCE`
+ *   order of its rule. Each (rule, certificate, record) that hits is one `Finding.PathHit`, at its first occurrence, so
+ *   a certificate on several paths gives one finding; `onReportedPath` says whether the certificate lies on the
+ *   reported path.
+ * - **Aggregation** ([result]). The paths aggregated are the `ANCHOR`-terminal ones, or every path when none ends at an
+ *   anchor (the `PRELOAD`-terminal ones). A path is clean when it carries no hit. When one aggregated path is clean
+ *   nothing fires and the first clean one is reported; when none is, the first aggregated path with a hit is reported
+ *   and each rule with a hit on it fires, so a hit elsewhere fires nothing by itself. Nothing here reads the policy: an
+ *   `ALLOW` outcome or an exemption applies afterwards, to the rules fired on the reported path.
+ *
+ * An unavailable certificate or a nonfatal matcher failure leaves that path unevaluable, not clean. The first such
+ * failure goes to the catch boundary (§5.5) without dropping hits on the readable certificates.
+ */
+internal class PathTester(
+    evidence: Map<Dataset, PathEvidence>,
+) {
+    private val tested =
+        PATH_LAYER_RULES.mapNotNull { (dataset, rule) ->
+            evidence[dataset]?.let { Triple(dataset, rule, it) }
+        }
+    private val found = LinkedHashMap<Triple<Rule, ByteString, String?>, Dataset>()
+    private val paths = ArrayList<FoundPath>()
+    private val incomplete = ArrayList<Boolean>()
+    private val rulesOnPath = ArrayList<Set<Rule>>()
+    private var failure: Throwable? = null
+
+    /** Whether a hit lies on a path's first certificate, the leaf, which is on every path. */
+    var leafHit: Boolean = false
+        private set
+
+    /** The paths added so far, in the order found. */
+    val size: Int get() = paths.size
+
+    /** Tests [path] and adds it; true when it is clean: no hit, and every certificate tested. */
+    fun add(path: FoundPath): Boolean {
+        var failed = false
+        val rules =
+            testPath(path, tested, found, { leafHit = true }) { problem ->
+                failed = true
                 if (failure == null) failure = problem
             }
-        }
-    val anchored = paths.indices.filter { paths[it].terminal == TerminalKind.ANCHOR }
-    val aggregated = anchored.ifEmpty { paths.indices.toList() }
-    val clean = aggregated.firstOrNull { !incomplete[it] && rulesOnPath[it].isEmpty() }
-    val reported = clean ?: aggregated.firstOrNull { rulesOnPath[it].isNotEmpty() } ?: aggregated.first()
-    val onReported = paths[reported].certs.mapNotNullTo(HashSet()) { it?.bytesHash }
-    val hits =
-        found.map { (key, dataset) ->
-            Finding.PathHit
-                .Builder()
-                .rule(key.first)
-                .dataset(dataset)
-                .certSha256(key.second.toByteArray())
-                .onReportedPath(key.second in onReported)
-                .recordId(key.third)
-                .build()
-        }
-    return PathLayerResult(hits, reported, if (clean == null) rulesOnPath[reported] else emptySet(), failure)
+        paths += path
+        incomplete += failed
+        rulesOnPath += rules
+        return !failed && rules.isEmpty()
+    }
+
+    /** The aggregated paths' indices: the `ANCHOR`-terminal ones, or every path when none ends at an anchor. */
+    private fun aggregated(): List<Int> =
+        paths.indices.filter { paths[it].terminal == TerminalKind.ANCHOR }.ifEmpty { paths.indices.toList() }
+
+    /** Whether any path carries a hit. */
+    fun anyHit(): Boolean = rulesOnPath.any { it.isNotEmpty() }
+
+    /** The paths added, in the order found. */
+    fun paths(): List<FoundPath> = paths.toList()
+
+    /** The aggregation over the paths added so far; [PathLayerResult.NONE] when none was. */
+    fun result(): PathLayerResult {
+        if (paths.isEmpty()) return PathLayerResult.NONE
+        val aggregated = aggregated()
+        val clean = aggregated.firstOrNull { !incomplete[it] && rulesOnPath[it].isEmpty() }
+        val reported = clean ?: aggregated.firstOrNull { rulesOnPath[it].isNotEmpty() } ?: aggregated.first()
+        val onReported = paths[reported].certs.mapNotNullTo(HashSet()) { it?.bytesHash }
+        val hits =
+            found.map { (key, dataset) ->
+                Finding.PathHit
+                    .Builder()
+                    .rule(key.first)
+                    .dataset(dataset)
+                    .certSha256(key.second.toByteArray())
+                    .onReportedPath(key.second in onReported)
+                    .recordId(key.third)
+                    .build()
+            }
+        return PathLayerResult(hits, reported, if (clean == null) rulesOnPath[reported] else emptySet(), failure)
+    }
 }
 
 private fun testPath(
     path: FoundPath,
     tested: List<Triple<Dataset, Rule, PathEvidence>>,
     found: MutableMap<Triple<Rule, ByteString, String?>, Dataset>,
+    leafHit: () -> Unit,
     failed: (Throwable) -> Unit,
 ): Set<Rule> {
     val rules = HashSet<Rule>()
@@ -114,6 +162,7 @@ private fun testPath(
             guardMatch(failed) {
                 for (record in matcher.hits(path.certs, index)) {
                     rules += rule
+                    if (index == 0) leafHit()
                     found.getOrPut(Triple(rule, cert.bytesHash, record)) { dataset }
                 }
             }
@@ -133,7 +182,7 @@ private inline fun guardMatch(failed: (Throwable) -> Unit, match: () -> Unit) {
 }
 
 /**
- * The paths [decision] found, for [pathLayer]: today at most one, its reported path (the walk's, a `PLATFORM` chain,
+ * The first path [decision] found, for the layer: its reported path (the walk's, a `PLATFORM` chain,
  * step 2's anchor leaf, a verified path or a fallback path; onecrl.md §4 "Where it runs"), with the certificates this
  * evaluation holds for it ([PathDecision.reportedPath]). A position decide could not parse, or whose certificate is not
  * the one the reported path's DER hash names, is null: the layer reports it unevaluable, never clean, and never
@@ -151,4 +200,86 @@ internal fun foundPaths(decision: PathDecision): List<FoundPath> {
     val held = decision.reportedPath
     val certs = hashes.mapIndexed { i, hash -> held.getOrNull(i)?.takeIf { it.bytesHash == hash } }
     return listOf(FoundPath(certs, terminal))
+}
+
+/** Step 8's L1/L2 layer as it leaves the decision: [decision], after any re-walk, and the layer's [result]. */
+internal class Layered(
+    val decision: PathDecision,
+    val result: PathLayerResult,
+)
+
+/**
+ * Decision step 8's L1/L2 layer for [decision] with [evidence] (onecrl.md §4), and the re-walk when the decision carries
+ * one ([PathDecision.rewalk]: not for a fallback path, a verified path or step 2's anchor leaf, which are evaluated
+ * alone) and no found path is clean while no hit lies on the leaf, which is on every path.
+ *
+ * The re-walk's paths are tested as they complete; a path already found, compared by its certificates' DER leaf to
+ * terminal, is tested and counted once, so the first walk's path, which the re-walk yields again, counts once in
+ * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk never
+ * demotes the first walk's `Found`; `PATH_BUDGET_EXCEEDED` never fires from it. The decision then reports the
+ * aggregation's path, its terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each
+ * other path's in the order found, each distinct key once (none for a leaf outside the keyability profile, which is
+ * never queried); `rewalkEnd` says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED`.
+ */
+internal fun layerPaths(
+    decision: PathDecision,
+    evidence: Map<Dataset, PathEvidence>,
+): Layered {
+    val first = if (evidence.isEmpty()) emptyList() else foundPaths(decision)
+    if (first.isEmpty()) return Layered(decision, PathLayerResult.NONE)
+    val tester = PathTester(evidence)
+    first.forEach(tester::add)
+    val rewalk = decision.rewalk
+    // The first path is the one path so far: a hit on it means no found path is clean.
+    if (rewalk == null || !tester.anyHit() || tester.leafHit) {
+        return Layered(decision, tester.result())
+    }
+    // DER hashes leaf → terminal of each path found → whether it is clean; the first path is not.
+    val found = hashMapOf(decision.detail.reportedPathSha256s to false)
+    val end =
+        rewalk.run { path ->
+            found.getOrPut(path.certs.map { it.bytesHash }) { tester.add(FoundPath(path.certs, path.terminal)) }
+        }
+    val result = tester.result()
+    return Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.dropped), result)
+}
+
+/** [decision] after a re-walk that ended [end], with [paths] found and [reported] the index of the reported one. */
+private fun rewalked(
+    decision: PathDecision,
+    paths: List<FoundPath>,
+    reported: Int,
+    end: RewalkEnd,
+    dropped: Int,
+): PathDecision {
+    // Every path past the first is the re-walk's, of the walker's own certificates, leaf and issuer at least.
+    fun key(i: Int): ByteString? = if (i == 0) decision.issuerKeys.firstOrNull() else paths[i].certs[1]?.spkiHash
+    val keys =
+        if (decision.detail.keyabilityClause != null) {
+            emptyList()
+        } else {
+            (listOf(key(reported)) + paths.indices.map(::key)).filterNotNull().distinct()
+        }
+    val path = paths[reported]
+    val hashes =
+        if (reported == 0) decision.detail.reportedPathSha256s else path.certs.map { requireNotNull(it).bytesHash }
+    val old = decision.path
+    val finding =
+        old
+            .newBuilder()
+            .source(if (old.source == ChainSource.PLATFORM) ChainSource.MIXED else old.source)
+            .issuerSpkiSha256s(keys.map { it.toByteArray() })
+            .anchorSha256(hashes.last().takeIf { path.terminal == TerminalKind.ANCHOR }?.toByteArray())
+            .build()
+    return PathDecision(
+        finding,
+        decision.detail.rewalked(end, paths.size, hashes, path.terminal, dropped),
+        keys,
+        decision.serial,
+        decision.scts,
+        decision.findings,
+        decision.parses,
+        if (reported == 0) decision.reportedPath else path.certs,
+        decision.rewalk,
+    )
 }
