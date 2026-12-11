@@ -274,6 +274,24 @@ internal class OneCrlSeedTest : SeedFixture() {
     }
 
     @Test
+    fun `the seed-load rule reads a served OneCRL generation's signed ts, never its poll-time age`() {
+        installed(loadBoth(seed2(partAt(oneTs - day))).second)
+        // A verified poll restarted the served generation's age; its signed <ts> is still older than the seed's part.
+        val served = assertNotNull(oneCrl())
+        val current = snapshot.snapshot
+        snapshot.publish(
+            dev.revokt.engine.generation.GenerationSnapshot(
+                current.generationEpoch + 1,
+                current.datasets + (Dataset.ONECRL to served.copy(sourceTimestampMillis = now)),
+                current.coverageEndMillis,
+            ),
+        )
+        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+        val (_, one) = loadBoth(seed2())
+        assertEquals("$oneTs", installed(one).generationId, "the served generation is older than the seed: rule (b)")
+    }
+
+    @Test
     fun `an older stored OneCRL generation is replaced by the seed part, the watermark kept at the higher ts`() {
         val older = OneCrlPart(ts = oneTs - day, records = listOf(oneCrlRecord("o1", at = oneTs - day)))
         installed(loadBoth(seed2(older)).second)

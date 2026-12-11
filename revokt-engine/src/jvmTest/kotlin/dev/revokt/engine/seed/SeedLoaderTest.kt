@@ -306,7 +306,10 @@ internal class SeedLoaderTest : SeedFixture() {
 
     @Test
     fun `data-path (f) header and engine rules, seedFormat 3, an engineFloor above it, other dataset or format`() {
-        assertUnreadable(load(Seed().apply { header = header + ("seedFormat" to 3) }), "seedFormat 3")
+        assertUnreadable(
+            load(Seed().apply { header = header + ("seedFormat" to 3) }),
+            "seedFormat 3; this engine reads",
+        )
         // (oc5): seedFormat 2 over seedFormat 1's entry set fails the entry-name rule.
         assertUnreadable(load(Seed().apply { header = header + ("seedFormat" to 2) }), "no onecrl/records.json entry")
         assertUnreadable(load(Seed().apply { header = header + ("seedFormat" to 0) }), "seedFormat 0")
