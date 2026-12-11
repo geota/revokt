@@ -247,10 +247,12 @@ internal class SeedWriterTest : SeedFixture() {
     ): ChangesetVerification.Verified = verified(Server(ts = at, records = records))
 
     @Test
-    fun `(oc5) with the onecrl changeset the archive is seedFormat 2, its OneCRL entries after index bin, and both parts load`() {
+    fun `(oc5) with the onecrl changeset the archive is seedFormat 2, OneCRL entries after index bin, both loading`() {
         val one = oneCrlVerified()
         val build =
-            built(buildSeed(verified(), CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, one))
+            built(
+                buildSeed(verified(), CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, one),
+            )
         assertEquals(2, build.seedFormat)
         assertEquals(ts - hour, build.oneCrlTimestampMillis)
         val file = Files.createTempFile("seed", ".zip")
@@ -267,7 +269,9 @@ internal class SeedWriterTest : SeedFixture() {
                     header(CrliteChannel.COMPAT, FilterFormat.V3, ts, seedFormat = 2).decodeToString(),
                     zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString(),
                 )
-                assertTrue(""""seedFormat":2""" in zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString())
+                assertTrue(
+                    """"seedFormat":2""" in zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString(),
+                )
                 assertContentEquals(
                     ContentSignature.recordsJson(one.records, one.timestamp),
                     zip.getInputStream(zip.getEntry("onecrl/records.json")).readBytes(),
@@ -276,7 +280,10 @@ internal class SeedWriterTest : SeedFixture() {
                     one.entry.signature,
                     zip.getInputStream(zip.getEntry("onecrl/signature")).readBytes().decodeToString(),
                 )
-                assertContentEquals(one.x5uBody.toByteArray(), zip.getInputStream(zip.getEntry("onecrl/x5u.pem")).readBytes())
+                assertContentEquals(
+                    one.x5uBody.toByteArray(),
+                    zip.getInputStream(zip.getEntry("onecrl/x5u.pem")).readBytes(),
+                )
                 assertEquals(ZipEntry.DEFLATED, zip.getEntry("onecrl/records.json").method)
             }
         } finally {

@@ -195,15 +195,7 @@ internal class DatasetChain(
             }
         val updater = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
         for ((i, name) in listOfNotNull(pointer.live, pointer.previous).withIndex()) {
-            if (name in skip) continue
-            val file = (store.readGeneration(name) as? StoreRead.Found)?.value
-            if (notBefore != null && file != null && file.lastModified < notBefore) continue
-            val generation = file?.let { loaded(name, it, updater, live = i == 0) }
-            if (generation == null) {
-                failed(name)
-                logger.safeLog(LogLevel.WARN, "${store.root}: the stored generation $name does not load")
-                continue
-            }
+            val generation = candidate(name, i == 0, updater, skip, notBefore, failed) ?: continue
             val current = snapshot.snapshot
             snapshot.publish(
                 GenerationSnapshot(
@@ -216,6 +208,30 @@ internal class DatasetChain(
             return if (i == 0) Served.LIVE else Served.PREVIOUS
         }
         return Served.NONE
+    }
+
+    /**
+     * The pointed generation [name] ([live] when it is the pointer's `live`) as [chain] would publish it, or null: passed
+     * over when in [skip] or, with [notBefore], when its Load step 1 `<ts>` is older; [failed] when it does not load.
+     */
+    @Suppress("LongParameterList") // chain()'s candidate and what it passes over.
+    private fun candidate(
+        name: String,
+        live: Boolean,
+        updater: UpdaterRecord?,
+        skip: Set<String>,
+        notBefore: Long?,
+        failed: (String) -> Unit,
+    ): DatasetGeneration? {
+        if (name in skip) return null
+        val file = (store.readGeneration(name) as? StoreRead.Found)?.value
+        if (notBefore != null && file != null && file.lastModified < notBefore) return null
+        val generation = file?.let { loaded(name, it, updater, live) }
+        if (generation == null) {
+            failed(name)
+            logger.safeLog(LogLevel.WARN, "${store.root}: the stored generation $name does not load")
+        }
+        return generation
     }
 
     /**

@@ -49,7 +49,9 @@ internal class GenerationFile(
         val seedFreshness =
             freshness == Freshness.SEED_SIGNED_TIME ||
                 (dataset == Dataset.ONECRL && freshness == Freshness.LAST_VERIFIED_POLL)
-        require(freshness != Freshness.SEED_SIGNED_TIME || seedFormat != null) { "a SEED_SIGNED_TIME file has a seedFormat" }
+        require(
+            freshness != Freshness.SEED_SIGNED_TIME || seedFormat != null,
+        ) { "a SEED_SIGNED_TIME file has a seedFormat" }
         require(seedFormat == null || seedFreshness) { "seedFormat is set only for a seed" }
         require(seedFormat == null || seedFormat > 0) { "seedFormat $seedFormat is not positive" }
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }

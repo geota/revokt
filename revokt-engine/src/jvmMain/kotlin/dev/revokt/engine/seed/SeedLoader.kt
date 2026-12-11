@@ -63,9 +63,9 @@ import dev.revokt.engine.update.install
 import dev.revokt.engine.update.installRecords
 import dev.revokt.engine.update.loadFiles
 import dev.revokt.engine.update.place
-import dev.revokt.engine.update.publishStored
 import dev.revokt.engine.update.placeFilters
 import dev.revokt.engine.update.pruneAfter
+import dev.revokt.engine.update.publishStored
 import dev.revokt.engine.update.reflip
 import dev.revokt.engine.update.serveStored
 import dev.revokt.engine.update.servedFile
@@ -405,7 +405,8 @@ internal class SeedLoader(
      * the re-check's prune ([sync]) deletes, after it.
      */
     @OptIn(RevoktInternalApi::class)
-    @Suppress("LongParameterList") // [load]'s inputs.
+    // [load]'s inputs, and one function per step of the load and the seed-load rule, for either part.
+    @Suppress("LongParameterList", "TooManyFunctions")
     private inner class Attempt(
         private val now: Long,
         private val unloadable: Set<String>,
@@ -474,7 +475,18 @@ internal class SeedLoader(
             val fatalInStore = inStore && isFatal(t)
             if (installing || fatalInStore) storeFailures++
             val detail = if (t is SeedFormatException) t.message.orEmpty() else "the load threw: $t"
-            return unreadable(if (oneCrl && partBegun) "the OneCRL part: $detail" else detail, t, storeFailures, partBegun)
+            return unreadable(
+                if (oneCrl &&
+                    partBegun
+                ) {
+                    "the OneCRL part: $detail"
+                } else {
+                    detail
+                },
+                t,
+                storeFailures,
+                partBegun,
+            )
         }
 
         /** [block] as a store step: a throw from it is a store failure ([thrown]). */

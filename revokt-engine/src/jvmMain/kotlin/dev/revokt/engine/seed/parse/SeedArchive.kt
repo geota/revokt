@@ -113,7 +113,7 @@ internal class SeedArchive private constructor(
         val FIXED: Set<String> = linkedSetOf(SEED_JSON, RECORDS, SIGNATURE, X5U, INDEX)
 
         /** `seedFormat` 2's: format 1's, then the OneCRL part's (onecrl.md §2), in the writer's order. */
-        val FIXED_2: Set<String> = linkedSetOf(*FIXED.toTypedArray(), ONECRL_RECORDS, ONECRL_SIGNATURE, ONECRL_X5U)
+        val FIXED_2: Set<String> = FIXED + listOf(ONECRL_RECORDS, ONECRL_SIGNATURE, ONECRL_X5U)
 
         /** The fixed entries of [seedFormat], or null for a format this reader does not know. */
         fun fixed(seedFormat: Long): Set<String>? =

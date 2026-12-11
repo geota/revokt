@@ -163,7 +163,8 @@ internal abstract class DatasetSync(
      * This dataset's start-time store step and the state it leaves ([DatasetChain]): the pointer's `live`, then its
      * `previous`, through [serve]; with the dataset's seed part set on it, under the seed-load rule too.
      */
-    val chain: DatasetChain = DatasetChain(store, snapshot, logger) { stored, updater, live -> serve(stored, updater, live) }
+    val chain: DatasetChain =
+        DatasetChain(store, snapshot, logger) { stored, updater, live -> serve(stored, updater, live) }
 
     /** [DatasetChain.unresolved]: no sync of this dataset runs until its store read resolves (spec §7.1). */
     val unresolved: Boolean get() = chain.unresolved

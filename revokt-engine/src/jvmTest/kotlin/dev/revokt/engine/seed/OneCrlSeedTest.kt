@@ -6,11 +6,10 @@
 package dev.revokt.engine.seed
 
 import dev.revokt.CrliteChannel
-import dev.revokt.Enforcement
-import dev.revokt.RevoktLifecycle
 import dev.revokt.Dataset
+import dev.revokt.Enforcement
 import dev.revokt.Freshness
-import dev.revokt.FetchResponse
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
@@ -20,19 +19,23 @@ import dev.revokt.WarningCode
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.json
+import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.policy.Preset
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.seed.parse.SeedArchive
+import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.update.DatasetChain
 import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -54,12 +57,30 @@ internal class OneCrlSeedTest : SeedFixture() {
 
     private val now = ts + hour
 
+    /** The seed-only `ONECRL` chain over the test store, whose serve refuses the generation files in [refused]. */
+    private fun chain(refused: Set<String> = emptySet()): DatasetChain {
+        val inner = OneCrlDatasetSync.seedOnlyChain(oneCrlStore, snapshot, logger)
+        return DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+            if (stored.name in refused) null else inner.serve(stored, updater, live)
+        }
+    }
+
+    /** [chain] with the OneCRL part of [seed] as its seed. */
+    private fun seeded(
+        seed: Seed,
+        chain: DatasetChain = chain(),
+    ): DatasetChain {
+        val bytes = seed.bytes()
+        chain.seed = oneCrlLoader(SeedSource.of { ByteArrayInputStream(bytes) }, chain = chain)
+        return chain
+    }
+
     private fun oneCrlLoader(
         source: SeedSource,
         fetchingSource: Boolean = true,
-    ): SeedLoader {
-        val chain = OneCrlDatasetSync.seedOnlyChain(oneCrlStore, snapshot, logger)
-        return SeedLoader(
+        chain: DatasetChain = OneCrlDatasetSync.seedOnlyChain(oneCrlStore, snapshot, logger),
+    ): SeedLoader =
+        SeedLoader(
             source,
             oneCrlStore,
             TestEngine(),
@@ -70,7 +91,6 @@ internal class OneCrlSeedTest : SeedFixture() {
             channel = CrliteChannel.COMPAT,
             serve = { stored, updater -> chain.serve(stored, updater, true) },
         )
-    }
 
     /** Both parts of [seed] loaded at [at], CRLite first, from one archive. */
     private fun loadBoth(
@@ -121,6 +141,38 @@ internal class OneCrlSeedTest : SeedFixture() {
         assertEquals("$oneTs", state.generationId)
         assertEquals(oneTs, state.sourceTimestampMillis)
         assertEquals(now - oneTs, state.ageMillis)
+    }
+
+    @Test
+    fun `with no ONECRL generation loaded the part's install sets the watermark to its ts, lowering a higher one`() {
+        // §7.1, as a sync's install: with nothing loaded the floor is the installed <ts>, as Firefox's after a dump import.
+        oneCrlStore.writeUpdater(UpdaterRecord(watermarkMillis = oneTs + day), now)
+        installed(loadBoth(seed2()).second)
+        assertEquals(oneTs, oneCrlUpdater().watermarkMillis)
+    }
+
+    @Test
+    fun `only a seed's generation carries a seedFormat - SEED_SIGNED_TIME, or ONECRL's LAST_VERIFIED_POLL`() {
+        fun file(
+            dataset: Dataset,
+            freshness: Freshness,
+            seedFormat: Int?,
+        ) = GenerationFile(
+            dataset,
+            CrliteChannel.COMPAT.takeIf { dataset == Dataset.CRLITE },
+            freshness,
+            seedFormat,
+            okio.ByteString.of(1, 2),
+            okio.ByteString.of(*ByteArray(32)),
+            emptyList(),
+            oneTs,
+        )
+        file(Dataset.ONECRL, Freshness.LAST_VERIFIED_POLL, 2)
+        file(Dataset.CRLITE, Freshness.SEED_SIGNED_TIME, 1)
+        file(Dataset.ONECRL, Freshness.LAST_VERIFIED_POLL, null)
+        assertFailsWith<IllegalArgumentException> { file(Dataset.INTERMEDIATES, Freshness.LAST_VERIFIED_POLL, 2) }
+        assertFailsWith<IllegalArgumentException> { file(Dataset.CRLITE, Freshness.RECORD_LAST_MODIFIED, 1) }
+        assertFailsWith<IllegalArgumentException> { file(Dataset.CRLITE, Freshness.SEED_SIGNED_TIME, null) }
     }
 
     @Test
@@ -208,8 +260,10 @@ internal class OneCrlSeedTest : SeedFixture() {
 
     @Test
     fun `the seed-load rule applies to the ONECRL part on its own store - a stored newer generation skips it`() {
-        installed(loadBoth(seed2(OneCrlPart(ts = oneTs + day, records = listOf(oneCrlRecord("o1", at = oneTs + day)))))
-            .second)
+        installed(
+            loadBoth(seed2(OneCrlPart(ts = oneTs + day, records = listOf(oneCrlRecord("o1", at = oneTs + day)))))
+                .second,
+        )
         val pointer = oneCrlStore.pointer()
         reset(keepStore = true)
         val (_, one) = loadBoth(seed2())
@@ -230,7 +284,7 @@ internal class OneCrlSeedTest : SeedFixture() {
     }
 
     @Test
-    fun `the adopt scan applies to the ONECRL part - with no trustworthy pointer a newer stored generation is adopted`() {
+    fun `the adopt scan applies to the ONECRL part - with no trustworthy pointer a newer stored one is adopted`() {
         val newer = OneCrlPart(ts = oneTs + day, records = listOf(oneCrlRecord("o1", at = oneTs + day)))
         val name = installed(loadBoth(seed2(newer)).second).name
         storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
@@ -242,6 +296,71 @@ internal class OneCrlSeedTest : SeedFixture() {
         assertEquals(name, (oneCrlStore.pointer() as? StoreRead.Found)?.value?.live)
         assertEquals(oneTs + day, oneCrlUpdater().watermarkMillis)
         assertEquals(1, one.storeFailures, "the malformed pointer")
+    }
+
+    /** A OneCRL part signed at [at], with one record modified then. */
+    private fun partAt(at: Long): OneCrlPart = OneCrlPart(ts = at, records = listOf(oneCrlRecord("o1", at = at)))
+
+    @Test
+    fun `the chain's seed step - an adopted newer generation is served as its live`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+        reset(keepStore = true)
+        val chain = seeded(seed2())
+        assertEquals(1, chain.recover(now), "the malformed pointer, once")
+        assertFalse(chain.unresolved)
+        assertFalse(chain.servedNoLive, "the adopted generation is the pointer's live")
+        assertEquals(name, oneCrl()?.generationFile)
+    }
+
+    @Test
+    fun `the chain's seed step - a live that does not serve falls to a previous not older than the seed, kept`() {
+        val previous = installed(loadBoth(seed2(partAt(oneTs + hour))).second).name
+        val live = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        reset(keepStore = true)
+        val chain = seeded(seed2(), chain(refused = setOf(live)))
+        assertEquals(1, chain.recover(now), "the live that does not load")
+        assertTrue(chain.servedNoLive)
+        assertFalse(chain.unresolved)
+        assertEquals(previous, oneCrl()?.generationFile, "kept, as rule (a) keeps it: the seed does not install")
+    }
+
+    @Test
+    fun `the chain's seed step - a live that does not serve beside an older previous installs the seed`() {
+        installed(loadBoth(seed2(partAt(oneTs - day))).second)
+        val live = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        reset(keepStore = true)
+        val chain = seeded(seed2(), chain(refused = setOf(live)))
+        chain.recover(now)
+        assertEquals("$oneTs", oneCrl()?.generationId, "the previous is older than the seed, which installs")
+        assertTrue(chain.servedNoLive)
+    }
+
+    @Test
+    fun `the chain's seed step - an install that fails before it publishes leaves the read unresolved`() {
+        storage.failWrite = { if (it.startsWith("onecrl/all/generations/")) java.io.IOException("full") else null }
+        val chain = seeded(seed2())
+        assertEquals(1, chain.recover(now))
+        assertTrue(chain.unresolved)
+        assertNull(oneCrl())
+        storage.failWrite = { null }
+        chain.recover(now)
+        assertFalse(chain.unresolved)
+        assertEquals("$oneTs", oneCrl()?.generationId)
+    }
+
+    @Test
+    fun `at the re-check an adopted generation that does not serve fails the part, the pointer untouched`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+        reset(keepStore = true)
+        val bytes = seed2().bytes()
+        val chain = chain(refused = setOf(name))
+        val load = oneCrlLoader(SeedSource.of { ByteArrayInputStream(bytes) }, chain = chain).load(now, sync = true)
+        val failed = assertIs<SeedLoad.Failed>(load, "$load")
+        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertTrue("does not serve" in failed.detail, failed.detail)
+        assertEquals("garbage", storage.inner.read("onecrl/all/current")?.decodeToString())
     }
 
     // The runtime: the ONECRL part at start, at sync()'s re-check, and beside a fetching source.
@@ -337,7 +456,7 @@ internal class OneCrlSeedTest : SeedFixture() {
     }
 
     @Test
-    fun `(oc5) beside a fetching source the first sync that verifies the onecrl changeset, UNCHANGED, restarts the age`() {
+    fun `(oc5) beside a fetching source the first sync verifying the onecrl changeset, UNCHANGED, restarts the age`() {
         val part = OneCrlPart()
         val server = Server()
         server.overrides[monitor] = {
@@ -373,6 +492,4 @@ internal class OneCrlSeedTest : SeedFixture() {
 
     private fun lastModifiedOf(record: String): Long =
         checkNotNull((json(record)["last_modified"] as dev.revokt.engine.json.JsonInteger).toLongOrNull())
-
-    private fun ok(body: String): FetchResponse = dev.revokt.engine.fetch.ok(body)
 }
