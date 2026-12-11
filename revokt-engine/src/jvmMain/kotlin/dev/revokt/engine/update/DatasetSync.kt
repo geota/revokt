@@ -37,6 +37,7 @@ import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.preload.PreloadSet
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.BlobState
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
@@ -172,8 +173,14 @@ internal abstract class DatasetSync(
     /** [DatasetChain.servedNoLive]: the due-time gate keeps every trigger due while it is set (spec §5.1). */
     val servedNoLive: Boolean get() = chain.servedNoLive
 
-    /** The start task's store step for a dataset other than `CRLITE` ([DatasetChain.recover]); its store failures. */
-    fun recover(nowMillis: Long): Int = chain.recover(nowMillis)
+    /**
+     * The start task's store step for a dataset other than `CRLITE` ([DatasetChain.recover]), with [read] the seed read
+     * the logical load shares; its store failures.
+     */
+    fun recover(
+        nowMillis: Long,
+        read: SeedRead? = null,
+    ): Int = chain.recover(nowMillis, read)
 
     /**
      * Runs [block], a store read a Load callback ([serve], [evidence]) makes: one that throws leaves the dataset
@@ -189,6 +196,14 @@ internal abstract class DatasetSync(
 
     /** [DatasetChain.resolved]: `resetState()` deleted the store, so there is nothing left to re-read. */
     fun resolved() = chain.resolved()
+
+    /**
+     * Opens the served seed generation's `STALE` gate (spec §8: "until a sync attempt has completed since the seed was
+     * installed", `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`, both in [written], the record this sync wrote,
+     * whatever its outcome): published again with the gate open and `generationEpoch++`. Nothing for a generation not
+     * from a seed, or whose gate is open.
+     */
+    fun openSeedGate(written: UpdaterRecord) = snapshot.openSeedGate(dataset, written)
 
     /** [DatasetChain.noteSuccess]: a sync wrote `datasetLastSuccessAtMillis` at [nowMillis], so the gate may skip. */
     fun noteSuccess(
@@ -218,7 +233,15 @@ internal abstract class DatasetSync(
         if (evidence == null && dataset in PATH_LAYER_RULES) return null
         val preload = preload(stored)
         if (preload == null && dataset == Dataset.INTERMEDIATES) return null
-        return recordsGeneration(stored, updater, live, client.source.sourceId, evidence, preload)
+        return recordsGeneration(
+            stored,
+            updater,
+            live,
+            client.source.sourceId,
+            evidence,
+            preload,
+            fetchingSource = true,
+        )
     }
 
     /**
@@ -878,7 +901,8 @@ internal class StoreReadThrew(
  * (`datasetVerifiedPollAtMillis` of [updater], only for the pointer's `live`, and only while the source [sourceId]'s
  * `lastVerifiedLastModified` is its signed `<ts>` and that source's `lastVerifiedAtMillis` is the poll time; else the
  * signed `<ts>`, B169; with no fetching source, [sourceId] null, always the signed `<ts>`), with [evidence] and
- * [preload]. A seed's part is published `fromSeed`, with its stored `seedFormat`.
+ * [preload]. A seed's part is published `fromSeed`, with its stored `seedFormat`, and its §8 `STALE` gate open with no
+ * [fetchingSource], else once `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`.
  */
 @Suppress("LongParameterList") // The generation, how it read, and what its handler built over it.
 internal fun recordsGeneration(
@@ -888,6 +912,7 @@ internal fun recordsGeneration(
     sourceId: String?,
     evidence: PathEvidence?,
     preload: PreloadSet?,
+    fetchingSource: Boolean,
 ): DatasetGeneration {
     val file = stored.file
     val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
@@ -910,10 +935,34 @@ internal fun recordsGeneration(
         sourceTimestampMillis = age,
         seedFormat = file.seedFormat,
         pending = false,
-        staleGateOpen = !fromSeed || attempt >= (updater?.seedInstalledAtMillis ?: Long.MAX_VALUE),
+        staleGateOpen = !fromSeed || !fetchingSource || attempt >= (updater?.seedInstalledAtMillis ?: Long.MAX_VALUE),
         generationFile = stored.name,
         signedTimestampMillis = file.lastModified.takeIf { polled },
         pathEvidence = evidence,
         preload = preload,
+    )
+}
+
+/**
+ * Opens the served seed generation of [dataset]'s `STALE` gate (spec §8: "until a sync attempt has completed since the
+ * seed was installed", `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`, both in [written], the `updater.json` a
+ * sync wrote, whatever its outcome): published again with the gate open and `generationEpoch++`. Nothing for a
+ * generation not from a seed, or whose gate is open.
+ */
+internal fun SnapshotRef.openSeedGate(
+    dataset: Dataset,
+    written: UpdaterRecord,
+) {
+    val attempt = written.datasetLastAttemptAtMillis ?: return
+    val current = snapshot
+    val live = current.datasets[dataset] ?: return
+    if (live.generationId == null || !live.fromSeed || live.staleGateOpen) return
+    if (attempt < (written.seedInstalledAtMillis ?: Long.MIN_VALUE)) return
+    publish(
+        GenerationSnapshot(
+            current.generationEpoch + 1,
+            current.datasets + (dataset to live.copy(staleGateOpen = true)),
+            current.coverageEndMillis,
+        ),
     )
 }

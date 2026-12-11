@@ -297,8 +297,34 @@ internal class SeedWriterTest : SeedFixture() {
         } finally {
             file.deleteIfExists()
         }
-        installed(loadBytes(build.bytes))
+        // Both parts load from one read of the written archive: the OneCRL part with its evidence and signed <ts>.
+        val source = Counted { build.bytes }.source
+        val read = loader(source).read()
+        installed(loader(source).load(now, read = read))
         assertEquals(2, live().seedFormat)
+        val oneCrlStore =
+            dev.revokt.engine.update.OneCrlDatasetSync
+                .layout(storage, dev.revokt.RevoktLimits.MAX_JSON_BYTES, dev.revokt.RevoktLimits.MAX_CHANGESET_RECORDS)
+        val chain =
+            dev.revokt.engine.update.OneCrlDatasetSync
+                .seedOnlyChain(oneCrlStore, snapshot, logger)
+        val oneCrlLoader =
+            SeedLoader(
+                source,
+                oneCrlStore,
+                UpdateFixtures.TestEngine(),
+                snapshot,
+                verifier,
+                SeedPolicy(pinned, true),
+                logger,
+                channel = CrliteChannel.COMPAT,
+                serve = { stored, updater -> chain.serve(stored, updater, true) },
+            )
+        assertEquals("${ts - hour}", installed(oneCrlLoader.load(now, read = read)).generationId)
+        val generation = checkNotNull(snapshot.snapshot.datasets[dev.revokt.Dataset.ONECRL])
+        assertEquals(dev.revokt.Freshness.LAST_VERIFIED_POLL, generation.freshness)
+        assertEquals(ts - hour, generation.signedTimestampMillis)
+        assertEquals(2, (generation.pathEvidence as dev.revokt.engine.onecrl.OneCrlSet).size)
     }
 
     @Test

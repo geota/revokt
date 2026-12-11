@@ -22,6 +22,7 @@ import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.RemoteSettingsClient
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.UpdaterRecord
@@ -93,12 +94,18 @@ internal class RemoteSettingsSync(
 
     /**
      * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
-     * at [nowMillis], in sync order; the store failures counted.
+     * at [nowMillis], in sync order, [read] the seed read the logical load shares; the store failures counted.
      */
-    fun recover(nowMillis: Long): Int = otherSyncs.sumOf { it.recover(nowMillis) }
+    fun recover(
+        nowMillis: Long,
+        read: SeedRead? = null,
+    ): Int = otherSyncs.sumOf { it.recover(nowMillis, read) }
 
     /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset. */
-    fun recover(nowMillis: () -> Long): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis())
+    fun recover(
+        nowMillis: () -> Long,
+        read: SeedRead? = null,
+    ): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis(), read)
 
     /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {
@@ -261,7 +268,11 @@ internal class RemoteSettingsSync(
                 val next = patched(record, source)
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
-                (kept ?: record.takeIf { run.written })?.let { e.dataset.noteSuccess(now, it) }
+                (kept ?: record.takeIf { run.written })?.let {
+                    e.dataset.noteSuccess(now, it)
+                    // CRLite's seed gate is the runtime's (it reads the first record below); each other dataset's its own.
+                    if (e.dataset.dataset != Dataset.CRLITE) e.dataset.openSeedGate(it)
+                }
                 if (e.dataset == datasets.first()) first = kept ?: record.takeIf { run.written }
             }
             return first

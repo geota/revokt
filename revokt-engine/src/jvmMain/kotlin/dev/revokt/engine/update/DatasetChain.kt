@@ -10,6 +10,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
@@ -61,16 +62,30 @@ internal class DatasetChain(
     private val countedFailures = HashSet<String>()
 
     /**
-     * The start task's store step: with no [seed], the pointer's `live`, then its `previous`, each through Load's steps 1
-     * and 2 ([StoreLayout.stored], the dataset's own checks being [StoreLayout.places]) and its steps 3 and 4 ([serve]);
-     * the first that loads is published. With one, [seeded]. A malformed pointer and each candidate that does not load
-     * (a callback that throws included, as store.md's "any failure is a failed load") count a store failure once until
-     * the dataset resolves, returned with the seed loads' own. A store read that throws, here or through
-     * [DatasetSync.storeRead] in a callback, leaves the dataset [unresolved] and serves nothing new. A fatal error
-     * propagates.
+     * Whether [recover] runs the seed part ([seed]): false once `start()` found the seed's header absent or unreadable,
+     * after which no re-run of the store step reads the seed again, as `CRLITE`'s does not; `sync()`'s re-check still
+     * does.
+     */
+    var seedEnabled: Boolean = true
+
+    /**
+     * The start task's store step: with no [seed] (or not [seedEnabled]), the pointer's `live`, then its `previous`, each
+     * through Load's steps 1 and 2 ([StoreLayout.stored], the dataset's own checks being [StoreLayout.places]) and its
+     * steps 3 and 4 ([serve]); the first that loads is published on [into]. With one, under the seed-load rule
+     * ([Run.seeded]) over [read], the one read of the seed this logical load shares (a fresh one when null). A malformed
+     * pointer and each candidate that does not load (a callback that throws included, as store.md's "any failure is a
+     * failed load") count a store failure once until the dataset resolves, returned with the seed loads' own. A store
+     * read that throws, here or through [DatasetSync.storeRead] in a callback, leaves the dataset [unresolved] and serves
+     * nothing new. A fatal error propagates. [loader] is the seed loader to run, publishing through [into]:
+     * `resetState()` passes its private reference and a loader over it.
      */
     @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
-    fun recover(nowMillis: Long): Int {
+    fun recover(
+        nowMillis: Long,
+        read: SeedRead? = null,
+        into: SnapshotRef = snapshot,
+        loader: SeedLoader? = seed,
+    ): Int {
         require(dataset != Dataset.CRLITE) { "CRLite's start chain is the runtime's" }
         var failures = 0
 
@@ -81,12 +96,16 @@ internal class DatasetChain(
         unresolved = true
         try {
             servedNoLive = true
-            val seed = seed
+            val run = Run(nowMillis, into, ::failed)
+            val seed = loader?.takeIf { seedEnabled }
+            // A seed that carries no part for this dataset (seedFormat 1), or does not read at all (the CRLITE loader
+            // reports that), runs the plain chain: the part's load would end the same, with no generation list read.
+            val part = seed?.let { read ?: it.read() }?.takeIf { (it as? SeedRead.Read)?.oneCrl != null }
             val ended =
-                if (seed == null) {
-                    Ended(chain(nowMillis, emptySet(), null, ::failed) != Served.LIVE, false)
+                if (seed == null || part == null) {
+                    Ended(run.chain(emptySet(), null, ::failed) != Served.LIVE, false)
                 } else {
-                    seeded(seed, nowMillis, ::failed) { failures += it }
+                    run.seeded(seed, part) { failures += it }
                 }
             servedNoLive = ended.noLive
             if (!ended.unresolved) {
@@ -109,105 +128,113 @@ internal class DatasetChain(
         val unresolved: Boolean,
     )
 
-    /** Which pointed generation [chain] served. */
+    /** Which pointed generation [Run.chain] served. */
     private enum class Served { LIVE, PREVIOUS, NONE }
 
-    /**
-     * The step with the seed part [seed] (store.md "Seed-load rule", crash recovery `live` → `previous` → seed →
-     * nothing), as the runtime's `CRLITE` step runs it: the seed load decides first, on Load's step 1 alone, then only
-     * the generation that wins is loaded ([chain]); one that fails falls down the chain, and the seed load runs again
-     * with it as `unloadable`, so rule (b) applies to it. [count] adds each load's store failures; [failed] counts a
-     * chain candidate that does not load, unless a seed pass counted it first. A seed install that failed before it
-     * published leaves the read unresolved, as `CRLITE`'s does.
-     */
-    private fun seeded(
-        seed: SeedLoader,
-        nowMillis: Long,
-        failed: (String) -> Unit,
-        count: (Int) -> Unit,
-    ): Ended {
-        val unloadable = LinkedHashSet<String>()
-        val faults = HashSet<String>()
-        val chainFailed: (String) -> Unit = { unloadable += it }
-
-        fun done(
-            noLive: Boolean,
-            unresolved: Boolean = false,
+    /** One run of [recover] at [nowMillis], publishing on [into], [failed] counting each candidate once. */
+    private inner class Run(
+        private val nowMillis: Long,
+        private val into: SnapshotRef,
+        private val failed: (String) -> Unit,
+    ) {
+        /**
+         * The step with the seed part [seed] read as [read] (store.md "Seed-load rule", crash recovery `live` →
+         * `previous` → seed → nothing), as the runtime's `CRLITE` step runs it: the seed load decides first, on Load's
+         * step 1 alone, then only the generation that wins is loaded ([chain]); one that fails falls down the chain, and
+         * the seed load runs again with it as `unloadable`, so rule (b) applies to it. [count] adds each load's store
+         * failures; a chain candidate that does not load is counted unless a seed pass counted it first. A seed install
+         * that failed before it published leaves the read unresolved, as `CRLITE`'s does.
+         */
+        fun seeded(
+            seed: SeedLoader,
+            read: SeedRead,
+            count: (Int) -> Unit,
         ): Ended {
-            unloadable.filter { faults.add(it) }.forEach(failed)
-            return Ended(noLive, unresolved)
-        }
-        // The generation the chain fell back to, served: no seed pass adopts it again (#336).
-        var served: String? = null
-        repeat(store.generationNames().size + 2) {
-            val load = seed.load(nowMillis, unloadable, setOfNotNull(served), faults)
-            count(load.storeFailures)
-            onSeedLoad(load)
-            when (load) {
-                is SeedLoad.Installed -> {
-                    return done(noLive = true)
-                }
+            val unloadable = LinkedHashSet<String>()
+            val faults = HashSet<String>()
+            val chainFailed: (String) -> Unit = { unloadable += it }
 
-                is SeedLoad.Failed -> {
-                    return done(noLive = true, unresolved = !load.activated)
-                }
+            fun done(
+                noLive: Boolean,
+                unresolved: Boolean = false,
+            ): Ended {
+                unloadable.filter { faults.add(it) }.forEach(failed)
+                return Ended(noLive, unresolved)
+            }
+            // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
+            val passes by lazy { store.generationNames().size + 2 }
+            // The generation the chain fell back to, served: no seed pass adopts it again (#336).
+            var served: String? = null
+            var pass = 0
+            while (pass++ < passes) {
+                val load = seed.load(nowMillis, unloadable, setOfNotNull(served), faults, read = read)
+                count(load.storeFailures)
+                onSeedLoad(load)
+                when (load) {
+                    is SeedLoad.Installed -> {
+                        return done(noLive = true)
+                    }
 
-                is SeedLoad.Absent, is SeedLoad.NoPart, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
-                    val live = served == null && chain(nowMillis, unloadable, null, chainFailed) == Served.LIVE
-                    return done(noLive = !live)
-                }
+                    is SeedLoad.Failed -> {
+                        return done(noLive = true, unresolved = !load.activated)
+                    }
 
-                is SeedLoad.Skipped -> {
-                    if (served != null) return done(noLive = true)
-                    when (chain(nowMillis, unloadable, load.seedTimestampMillis, chainFailed)) {
-                        Served.LIVE -> return done(noLive = false)
-                        Served.PREVIOUS -> served = snapshot.servedFile(dataset)
-                        Served.NONE -> Unit
+                    is SeedLoad.Absent, is SeedLoad.NoPart, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
+                        val live = served == null && chain(unloadable, null, chainFailed) == Served.LIVE
+                        return done(noLive = !live)
+                    }
+
+                    is SeedLoad.Skipped -> {
+                        if (served != null) return done(noLive = true)
+                        when (chain(unloadable, load.seedTimestampMillis, chainFailed)) {
+                            Served.LIVE -> return done(noLive = false)
+                            Served.PREVIOUS -> served = into.servedFile(dataset)
+                            Served.NONE -> Unit
+                        }
+                    }
+
+                    is SeedLoad.Adopted -> {
+                        val chained = chain(unloadable, null, chainFailed)
+                        if (chained != Served.NONE) return done(noLive = chained != Served.LIVE)
                     }
                 }
+            }
+            logger.safeLog(LogLevel.WARN, "${store.root}: the recovery chain did not settle; the read stays unresolved")
+            return done(noLive = true, unresolved = true)
+        }
 
-                is SeedLoad.Adopted -> {
-                    val chained = chain(nowMillis, unloadable, null, chainFailed)
-                    if (chained != Served.NONE) return done(noLive = chained != Served.LIVE)
+        /**
+         * Serves the first of the pointer's `live` and `previous` that loads, publishing it on [into], passing over any
+         * in [skip] and, with [notBefore] (the seed's `<ts>`), any whose Load step 1 `<ts>` is older, which is left to the
+         * seed; [failed] for each that does not load. A malformed pointer counts once ([POINTER]).
+         */
+        fun chain(
+            skip: Set<String>,
+            notBefore: Long?,
+            failed: (String) -> Unit,
+        ): Served {
+            val pointer =
+                when (val read = store.pointer()) {
+                    is StoreRead.Found -> read.value
+                    StoreRead.Absent -> return Served.NONE
+                    StoreRead.Malformed -> return Served.NONE.also { failed(POINTER) }
                 }
+            val updater = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
+            for ((i, name) in listOfNotNull(pointer.live, pointer.previous).withIndex()) {
+                val generation = candidate(name, i == 0, updater, skip, notBefore, failed) ?: continue
+                val current = into.snapshot
+                into.publish(
+                    GenerationSnapshot(
+                        current.generationEpoch + 1,
+                        current.datasets + (dataset to generation),
+                        current.coverageEndMillis,
+                    ),
+                )
+                logger.safeLog(LogLevel.INFO, "${store.root}: loaded the stored generation ${generation.generationId}")
+                return if (i == 0) Served.LIVE else Served.PREVIOUS
             }
+            return Served.NONE
         }
-        logger.safeLog(LogLevel.WARN, "${store.root}: the recovery chain did not settle; the read stays unresolved")
-        return done(noLive = true, unresolved = true)
-    }
-
-    /**
-     * Serves the first of the pointer's `live` and `previous` that loads, publishing it, passing over any in [skip] and,
-     * with [notBefore] (the seed's `<ts>`), any whose Load step 1 `<ts>` is older, which is left to the seed; [failed]
-     * for each that does not load. A malformed pointer counts once ([POINTER]).
-     */
-    private fun chain(
-        nowMillis: Long,
-        skip: Set<String>,
-        notBefore: Long?,
-        failed: (String) -> Unit,
-    ): Served {
-        val pointer =
-            when (val read = store.pointer()) {
-                is StoreRead.Found -> read.value
-                StoreRead.Absent -> return Served.NONE
-                StoreRead.Malformed -> return Served.NONE.also { failed(POINTER) }
-            }
-        val updater = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
-        for ((i, name) in listOfNotNull(pointer.live, pointer.previous).withIndex()) {
-            val generation = candidate(name, i == 0, updater, skip, notBefore, failed) ?: continue
-            val current = snapshot.snapshot
-            snapshot.publish(
-                GenerationSnapshot(
-                    current.generationEpoch + 1,
-                    current.datasets + (dataset to generation),
-                    current.coverageEndMillis,
-                ),
-            )
-            logger.safeLog(LogLevel.INFO, "${store.root}: loaded the stored generation ${generation.generationId}")
-            return if (i == 0) Served.LIVE else Served.PREVIOUS
-        }
-        return Served.NONE
     }
 
     /**

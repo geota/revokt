@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.runtime
 
+import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
@@ -72,21 +73,24 @@ internal fun GenerationSnapshot.yieldsGeneration(): Boolean = datasets.values.an
 
 /**
  * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: when [reloaded] holds a generation,
- * every dataset is published as it holds it, in one write, `generationEpoch++`; when it holds none, [clear] publishes the empty
- * snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old snapshot still
- * finds data.
+ * every dataset is published as it holds it, in one write, `generationEpoch++`, and each of [owned] (the datasets the
+ * store holds, whose files the reset deleted) that [reloaded] does not hold is dropped; when it holds none, [clear]
+ * publishes the empty snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old
+ * snapshot still finds data.
  */
 @OptIn(RevoktInternalApi::class)
 internal fun SnapshotRef.swapIn(
     reloaded: GenerationSnapshot,
     engine: RevocationEngine,
+    owned: Set<Dataset>,
     clear: () -> Unit,
 ) {
     val current = snapshot
     val yielded = reloaded.datasets.filterValues { it.generationId != null }
     if (yielded.isNotEmpty()) {
-        // Every dataset as the re-run left it: one that yielded nothing has no generation, its files gone.
-        val datasets = current.datasets + reloaded.datasets
+        // Every dataset as the re-run left it: one that yielded nothing has no generation, its files gone; a stored
+        // dataset the re-run did not publish (a seed's ONECRL part gone) is no dataset of the snapshot any more.
+        val datasets = current.datasets - owned + reloaded.datasets
         publish(GenerationSnapshot(current.generationEpoch + 1, datasets, reloaded.coverageEndMillis))
         return
     }

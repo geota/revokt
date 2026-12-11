@@ -97,6 +97,20 @@ internal class SeedArchive private constructor(
         seedFaults { zip.read(wanted, consume) }
     }
 
+    /**
+     * One pass over every entry in offset order ([ZipArchive.readAll]): each local header checked against its
+     * central-directory entry, the bytes of each of [wanted] inflated under its cap and given to [consume], every other
+     * entry's data skipped, never inflated; then the re-open check as [read]'s. The archive-wide structure check of a
+     * seed read (onecrl.md §2): a fault anywhere fails the whole seed.
+     */
+    fun readAll(
+        wanted: List<Pair<ZipEntry, Long>>,
+        consume: (ZipEntry, ByteArray) -> Unit,
+    ) {
+        for ((entry, cap) in wanted) require(byName[entry.name] === entry && cap >= 0) { "not this archive's: $entry" }
+        seedFaults { zip.readAll(wanted, consume) }
+    }
+
     companion object {
         const val SEED_JSON: String = "seed.json"
         const val RECORDS: String = "records.json"
