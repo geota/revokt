@@ -182,7 +182,10 @@ treating a distrusted key as a non-fatal error that moves to the next candidate 
 
 **The re-walk** (`RewalkTest`, fixtures (pl5) to (pl8)). It runs only when no found path is clean and the hit is not on
 the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox rejects a listed leaf after building
-(`pkixbuild.cpp:354-358`). It does not run for a fallback path or an `Evaluator.evaluate` `verifiedPath`, which are
+(`pkixbuild.cpp:354-358`). A CRLSet serial hit on the leaf stops it too, though it depends on the path's parent key:
+another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkTest`). A
+first path that is incomplete with no hit runs none, since the trigger is a hit; its `ENGINE_ERROR` stands
+(`RewalkTest`). It does not run for a fallback path or an `Evaluator.evaluate` `verifiedPath`, which are
 evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED`. It walks as step 5
 does, under fresh `MAX_EXPLORED` and comparison budgets, sharing the first walk's verification memo, but does not stop at a path: it yields every sound path in candidate order, the first walk's
 included and none skipped, tests each with L1 and L2 as it completes, and stops at the first clean `ANCHOR`-terminal

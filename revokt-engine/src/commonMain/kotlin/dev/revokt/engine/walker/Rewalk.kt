@@ -3,7 +3,9 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.Finding
 import dev.revokt.TerminalKind
+import dev.revokt.engine.parse.ParsedCertificate
 
 /**
  * Decision step 5's walk again, for step 8's re-walk (onecrl.md §4 "The re-walk", spec §4 "Path aggregation"), as the
@@ -20,7 +22,7 @@ import dev.revokt.TerminalKind
 @Suppress("LongParameterList") // The first walk's inputs and its memo.
 internal class Rewalk(
     private val candidates: () -> List<Cert>,
-    private val droppedCount: () -> Int,
+    private val presentedReads: () -> PresentedReads,
     private val index: CandidateIndex,
     private val context: DecideContext,
     private val memo: VerificationMemo,
@@ -45,6 +47,20 @@ internal class Rewalk(
             clean(path) && path.terminal == (if (afterPreload) TerminalKind.PRELOAD else TerminalKind.ANCHOR)
         }
 
-    /** The presented certificates dropped so far, the re-walk's own reads included (`candidatesDropped`). */
-    val dropped: Int get() = droppedCount()
+    /**
+     * What the decision has read of the presented chain so far, the re-walk's own reads included: on a `PLATFORM`
+     * chain the re-walk is the first to read the presented issuers, so their parses, `AlgorithmIdMismatch` findings and
+     * drops join the decision only after it.
+     */
+    fun reads(): PresentedReads = presentedReads()
 }
+
+/**
+ * The decision's reads of the presented chain at one moment: [dropped] (`candidatesDropped`), [parses] in presented
+ * order (null where none) and the decision's [findings], each parse's `AlgorithmIdMismatch` once.
+ */
+internal class PresentedReads(
+    val dropped: Int,
+    val parses: List<ParsedCertificate?>,
+    val findings: List<Finding>,
+)

@@ -408,7 +408,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
-                rewalk = Rewalk({ presented(leaf) }, { dropped }, index, context, memo, afterPreload = false)
+                rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, afterPreload = false)
             },
             keys = listOfNotNull(key),
             // Single source: each reported hash is the held certificate's own DER hash, parsed from ders[i].
@@ -416,6 +416,9 @@ private class Decider(
             leaf = leaf,
         )
     }
+
+    /** What this decision has read of the presented chain so far, for the re-walk. */
+    private val reads: () -> PresentedReads = { PresentedReads(dropped, parses.toList(), findings.toList()) }
 
     /**
      * Step 3's cut, over the encodings as presented, before any issuer is parsed or dropped (`MAX_PRESENTED` bounds
@@ -523,7 +526,7 @@ private class Decider(
                 pathsFound = 1
                 terminal = walk.path.terminal
                 reportedPath = walk.path.certs
-                rewalk = Rewalk({ candidates }, { dropped }, index, context, memo, afterPreload = preload)
+                rewalk = Rewalk({ candidates }, reads, index, context, memo, afterPreload = preload)
             },
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),

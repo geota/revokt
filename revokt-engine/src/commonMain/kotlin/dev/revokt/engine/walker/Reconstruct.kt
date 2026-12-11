@@ -236,7 +236,12 @@ private class Reconstruction(
     ): VerifyResult {
         val key = child.bytesHash to candidate.spkiHash
         memo[key]?.let { return it }
-        crossCallMemo[key]?.let { return it }
+        // A cross-call hit is kept in this evaluation's memo too, so the re-walk sees the first walk's answer even after
+        // the shared memo evicts it.
+        crossCallMemo[key]?.let {
+            memo[key] = it
+            return it
+        }
         verifications++
         val classified = verifier.verifyClassified(child.tbsSigAlg, candidate.spki, child.tbs, child.sig)
         classified.error?.let { findings += Finding.VerifierError.of(child.tbsSigOid, it) }

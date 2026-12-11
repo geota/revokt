@@ -20,8 +20,10 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
+import dev.revokt.SignatureVerifier
 import dev.revokt.TerminalKind
 import dev.revokt.Verdict
+import dev.revokt.VerifyResult
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
@@ -29,9 +31,12 @@ import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.K6_VALIDITY
+import dev.revokt.engine.walker.LruMap
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
 import dev.revokt.engine.walker.PlatformPaths
+import dev.revokt.engine.walker.PresentedReads
+import dev.revokt.engine.walker.Rewalk
 import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.StepFour
 import dev.revokt.engine.walker.WalkerCerts
@@ -50,6 +55,7 @@ import dev.revokt.testing.WalkerRowsAs
 import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -62,75 +68,6 @@ import kotlin.test.assertTrue
  */
 @OptIn(RevoktTestingApi::class)
 class RewalkTest {
-    /** A fake dataset that hits each of [listed], by DER hash, with record id "rec". */
-    private fun listing(vararg listed: FixtureCert): PathEvidence {
-        val hashes = listed.map { it.bytesHash }.toSet()
-        return PathEvidence { path, i ->
-            if (requireNotNull(path[i]).bytesHash in
-                hashes
-            ) {
-                listOf("rec")
-            } else {
-                emptyList()
-            }
-        }
-    }
-
-    /** A snapshot with a CRLite generation and one generation per L1/L2 dataset given. */
-    private fun layers(vararg evidence: Pair<Dataset, PathEvidence>): GenerationSnapshot =
-        GenerationSnapshot(
-            EPOCH,
-            mapOf(Dataset.CRLITE to generation()) +
-                evidence.map { (dataset, e) -> dataset to generation().copy(pathEvidence = e) },
-            StubEngine.COVERAGE_END,
-        )
-
-    private fun onecrl(vararg listed: FixtureCert) = layers(Dataset.ONECRL to listing(*listed))
-
-    private fun hits(v: Verdict): List<Finding.PathHit> = v.findings.filterIsInstance<Finding.PathHit>()
-
-    private fun hit(
-        rule: Rule,
-        c: FixtureCert,
-        onReportedPath: Boolean,
-    ): Finding.PathHit =
-        Finding.PathHit
-            .Builder()
-            .rule(rule)
-            .dataset(Dataset.valueOf(rule.name))
-            .certSha256(c.bytesHash.toByteArray())
-            .onReportedPath(onReportedPath)
-            .recordId(if (rule == Rule.ONECRL) "rec" else null)
-            .build()
-
-    private fun hashes(vararg certs: FixtureCert): List<ByteString> = certs.map { it.bytesHash }
-
-    private fun keys(v: Verdict): List<ByteString> = v.path.issuerSpkiSha256s.map { ByteString.of(*it) }
-
-    private fun Evaluated.detail(): PathDetail = requireNotNull(decision) { "no decision" }.detail
-
-    /** [h]'s leaf, whose issuer has a second certificate, under the same key, issued by anchor B. */
-    private class CrossSigned(
-        val h: Honest = Honest(),
-    ) {
-        val b: FixtureCert = h.w.root("B", "Root B")
-        val iB: FixtureCert =
-            h.w.cert("I_B", h.intermediate.subject, b.subject, key = h.intermediate.key, signer = b.key)
-
-        fun fixture(
-            vararg extra: FixtureCert,
-            presented: List<FixtureCert> = listOf(h.leaf, h.intermediate) + extra + iB,
-        ): WalkerFixture = h.w.fixture("pl2", "", presented, listOf(h.root, b), ExpectedWalk.found(h.path))
-    }
-
-    /** [f] decided by the walker-only harness, with no `MAX_PRESENTED` cut and the fallback disabled. */
-    private fun harness(
-        f: WalkerFixture,
-        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-        snapshot: GenerationSnapshot,
-        engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
-    ): Run = Run(f.presented, policy, snapshot, engine) { WalkerHarness.decide(f, null) }
-
     @Test
     fun `walker (pl2) the re-walk finds the clean certificate under anchor B, the hit kept off the reported path`() {
         val c = CrossSigned()
@@ -252,6 +189,12 @@ class RewalkTest {
         val reached = harness(near, snapshot = onecrl(c.h.intermediate)).evaluate()
         assertIs<Verdict.Accepted>(reached.verdict)
         assertEquals(RewalkEnd.COMPLETE, reached.detail().rewalkEnd)
+        // The exact boundary: leaf/I and I/R again (memo hits, still charged), 252 decoys, then I_B is the 256th
+        // exploration and B the 257th, one past MAX_EXPLORED.
+        val past = c.fixture(*c.h.junk(RevoktLimits.MAX_EXPLORED - 3).toTypedArray())
+        val spent = harness(past, snapshot = onecrl(c.h.intermediate)).evaluate()
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(spent.verdict).rule)
+        assertEquals(RewalkEnd.BUDGET, spent.detail().rewalkEnd)
     }
 
     /** (y3)'s world: I under listed anchor A, and I's certificate I_B in the preload under a retired root. */

@@ -27,7 +27,7 @@ import okio.ByteString
  *   `NotFound`; else 0; after a re-walk the number of distinct paths found, the first walk's and those the re-walk
  *   completed, compared by their certificates' DER, onecrl.md §4), [candidatesDropped] (presented certificates the
  *   parser rejected, or whose read threw) and [walkStats] (the first walk's).
- * - [rewalkEnd] (M2): how step 8's re-walk ended, null when it did not run.
+ * - [rewalkEnd] (M2): how step 8's re-walk ended, null when it did not run or threw (then `ENGINE_ERROR`).
  */
 @Suppress("LongParameterList") // One parameter per field of the DEBUG line, each defaulted.
 internal class PathDetail(
@@ -62,9 +62,12 @@ internal class PathDetail(
             "rewalkEnd" to rewalkEnd,
         )
 
-    /** This detail after a re-walk that ended [end]: the reported path [reported] ending at [terminal], [pathsFound] paths. */
+    /**
+     * This detail after a re-walk that ended [end] (null when it threw: the evaluation's `ENGINE_ERROR` says so): the
+     * reported path [reported] ending at [terminal], [pathsFound] paths.
+     */
     fun rewalked(
-        end: RewalkEnd,
+        end: RewalkEnd?,
         pathsFound: Int,
         reported: List<ByteString>,
         terminal: TerminalKind,

@@ -16,6 +16,7 @@ import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathMatchCertificate
+import dev.revokt.engine.walker.PresentedReads
 import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.absorb
 import okio.ByteString
@@ -222,36 +223,54 @@ internal class Layered(
  * never queried); `rewalkEnd` says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a
  * path besides the platform's (spec §4 `ChainSource`: paths from both).
  */
+@Suppress("TooGenericExceptionCaught") // §5.5: a re-walk throw short of a fatal one keeps the evidence completed.
 internal fun layerPaths(
     decision: PathDecision,
     evidence: Map<Dataset, PathEvidence>,
+    publish: (Layered) -> Unit = {},
 ): Layered {
     val first = if (evidence.isEmpty()) emptyList() else foundPaths(decision)
     if (first.isEmpty()) return Layered(decision, PathLayerResult.NONE)
     val tester = PathTester(evidence)
     first.forEach(tester::add)
     val rewalk = decision.rewalk
-    // The first path is the one path so far: a hit on it means no found path is clean.
+    // The first path is the one path so far: a hit on it means no found path is clean. An incomplete first path with
+    // no hit runs none either: the trigger is a hit, and its ENGINE_ERROR stands (B170).
     if (rewalk == null || !tester.anyHit() || tester.leafHit) {
-        return Layered(decision, tester.result())
+        return Layered(decision, tester.result()).also(publish)
     }
+    // The first path's evidence is the evaluation's before the re-walk starts, whatever the re-walk then does.
+    publish(Layered(decision, tester.result()))
     // DER hashes leaf → terminal of each path found → whether it is clean; the first path is not.
     val found = hashMapOf(decision.detail.reportedPathSha256s to false)
+    var failure: Throwable? = null
     val end =
-        rewalk.run { path ->
-            found.getOrPut(path.certs.map { it.bytesHash }) { tester.add(FoundPath(path.certs, path.terminal)) }
+        try {
+            rewalk.run { path ->
+                found.getOrPut(path.certs.map { it.bytesHash }) { tester.add(FoundPath(path.certs, path.terminal)) }
+            }
+        } catch (t: Throwable) {
+            // A fatal error propagates; any other ends the re-walk where it stood, an incomplete check (ENGINE_ERROR)
+            // over the paths completed so far, none of them a clean stop, so the first path's hit still fires.
+            absorb(t)
+            failure = t
+            null
         }
-    val result = tester.result()
-    return Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.dropped), result)
+    val tested = tester.result()
+    val result = PathLayerResult(tested.hits, tested.reported, tested.rules, tested.failure ?: failure)
+    return Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.reads()), result).also(publish)
 }
 
-/** [decision] after a re-walk that ended [end], with [paths] found and [reported] the index of the reported one. */
+/**
+ * [decision] after a re-walk that ended [end] (null when it threw), with [paths] found, [reported] the index of the
+ * reported one, and the presented chain's [reads] as they stand after it.
+ */
 private fun rewalked(
     decision: PathDecision,
     paths: List<FoundPath>,
     reported: Int,
-    end: RewalkEnd,
-    dropped: Int,
+    end: RewalkEnd?,
+    reads: PresentedReads,
 ): PathDecision {
     // Every path past the first is the re-walk's, of the walker's own certificates, leaf and issuer at least.
     fun key(i: Int): ByteString? = if (i == 0) decision.issuerKeys.firstOrNull() else paths[i].certs[1]?.spkiHash
@@ -275,12 +294,12 @@ private fun rewalked(
             .build()
     return PathDecision(
         finding,
-        decision.detail.rewalked(end, paths.size, hashes, path.terminal, dropped),
+        decision.detail.rewalked(end, paths.size, hashes, path.terminal, reads.dropped),
         keys,
         decision.serial,
         decision.scts,
-        decision.findings,
-        decision.parses,
+        reads.findings,
+        reads.parses,
         if (reported == 0) decision.reportedPath else path.certs,
         decision.rewalk,
     )

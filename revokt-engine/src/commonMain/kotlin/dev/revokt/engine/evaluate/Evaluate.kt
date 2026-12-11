@@ -223,27 +223,27 @@ internal fun evaluate(
     val dataStates = dataStates(input.snapshot, input.policy, now)
     val published = input.snapshot.datasets[Dataset.CRLITE]?.generationId != null
     if (now != null) {
-        val keyed =
-            guarded(acc) {
-                val decision = decide(now)
-                acc.decision = decision
-                val status = decision.path.status
-                check(
-                    decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED),
-                ) {
-                    "a $status decision with no leaf-issuer key: no keys is never a clean answer"
-                }
-            } != null
+        guarded(acc) {
+            val decision = decide(now)
+            acc.decision = decision
+            val status = decision.path.status
+            check(decision.issuerKeys.isNotEmpty() || (status != PathStatus.FOUND && status != PathStatus.NOT_WALKED)) {
+                "a $status decision with no leaf-issuer key: no keys is never a clean answer"
+            }
+        }
         acc.decision?.let { decision ->
             guarded(acc) {
-                val layered = layerPaths(decision, input.snapshot.pathEvidence)
-                acc.decision = layered.decision
-                acc.layer = layered.result
+                // Each stage is published as it completes, so a later throw keeps the evidence already confirmed.
+                layerPaths(decision, input.snapshot.pathEvidence) {
+                    acc.decision = it.decision
+                    acc.layer = it.result
+                }
                 acc.layer.failure?.let { throw it }
             }
         }
-        // Step 7 over the decision the layer left: its keys include every path the re-walk completed.
-        acc.decision?.takeIf { keyed }?.let { decision ->
+        // Step 7 over the keys of the decision the layer left, every path the re-walk completed included, even when an
+        // earlier stage recorded the boundary's error: that error stands beside the answers.
+        acc.decision?.let { decision ->
             guarded(acc) { queryCrlite(decision, input.snapshot, published, engine.engine, acc) }
         }
     }
