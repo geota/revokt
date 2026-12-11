@@ -63,6 +63,17 @@ class WalkerFuzzCorpusTest {
         assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
         assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
         assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
+        // Negative controls: the exemption needs both a listing and a certified recovery.
+        assertEquals(
+            WalkerFuzzRun.P3.CHECKED,
+            outcome("round5-listed-rewalk-budget").p3,
+            "listed, no certified recovery",
+        )
+        assertEquals(
+            WalkerFuzzRun.P3.CHECKED,
+            outcome("round4-certified-recover-stuff").p3,
+            "certified, nothing listed",
+        )
     }
 
     internal companion object {

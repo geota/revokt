@@ -64,8 +64,8 @@ import java.io.IOException
  * reference: P1 and P2 cover `PRELOAD` terminals (with B143's first-recorded terminal), and P8 `Preload`. With
  * [WalkerFuzzInput.listed] the evaluation's L1/L2 stub lists one or two honest certificates above the leaf by issuer and
  * serial, as a OneCRL record does, so a copy of one is listed too and an attacker's certificate never is; P9 and the
- * re-walk halves of P1, P3 and P5 check the re-walk (#527), and P8's verdict clauses, which a hit changes, hold only
- * with nothing listed. P9's listed-leaf clause cannot be reached here, since only certificates above the leaf are
+ * re-walk halves of P1, P3 and P5 check the re-walk (#527); in a listed world P8's verdict clause still requires
+ * `REVOKED` exactly when the honest key is revoked, and `ONECRL` exactly when the reference has no clean path. P9's listed-leaf clause cannot be reached here, since only certificates above the leaf are
  * listed and the generator gives every certificate its own serial: `RewalkTest` "(pl4) a hit on the leaf runs no
  * re-walk" and `PathLayerTest` (pl4) cover it. Three preload rules no generated
  * world can reach are the walker fixtures' (`WalkerPreloadTest`): `Preload` only moves honest plain CAs, so the issuer
@@ -498,7 +498,13 @@ internal class WalkerFuzzRun(
         val found = (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback }
         val hit = found != null && found.path.certs.any(::listedCert) && !listedCert(leaf)
         ensure((detail.rewalkEnd != null) == hit) { "P9: re-walk ${detail.rewalkEnd}, expected one: $hit" }
-        val end = detail.rewalkEnd ?: return
+        if (detail.rewalkEnd == null) {
+            // P9: with no re-walk the decision counts its one path, or none.
+            val one = if (d.decision.path.status == PathStatus.FOUND) 1 else 0
+            ensure(detail.pathsFound == one) { "P9: pathsFound ${detail.pathsFound} with no re-walk, want $one" }
+            return
+        }
+        val end = checkNotNull(detail.rewalkEnd)
         val first = checkNotNull(found).path
         val paths = linkedMapOf(first.certs.map { it.bytesHash } to first)
         val afterPreload = first.terminal == TerminalKind.PRELOAD
@@ -534,13 +540,14 @@ internal class WalkerFuzzRun(
             ensure(s.candidatesExplored == RevoktLimits.MAX_EXPLORED) { "P5 (re-walk): BUDGET with the budget unspent" }
         }
         ensure(run.end == end) { "P5 (re-walk): it ended ${run.end} here and $end in the evaluation" }
-        chosen(paths.values.toList(), d.decision)
+        chosen(paths.values.toList(), d.decision, d.verdict)
     }
 
     /** P9 on a re-walked decision: [paths] (distinct, in the order found) are counted, chosen from and keyed. */
     private fun chosen(
         paths: List<WalkPath>,
         decision: PathDecision,
+        verdict: Verdict,
     ) {
         ensure(
             paths.size == decision.detail.pathsFound,
@@ -552,6 +559,14 @@ internal class WalkerFuzzRun(
         }
         val keys = (listOf(reported) + paths).map { it.certs[1].spkiHash }.distinct()
         ensure(decision.issuerKeys == keys) { "P9: keys ${decision.issuerKeys}, the paths give $keys" }
+        // Through to the verdict: Verdict.path carries those keys and the reported path's anchor, or none at PRELOAD.
+        ensure(verdict.path.issuerSpkiSha256s.map { it.toByteString() } == keys) { "P9: Verdict.path keys" }
+        val anchor =
+            reported.certs
+                .last()
+                .bytesHash
+                .takeIf { reported.terminal == TerminalKind.ANCHOR }
+        ensure(verdict.path.anchorSha256?.toByteString() == anchor) { "P9: Verdict.path anchor, want $anchor" }
     }
 
     private fun listedCert(c: Cert): Boolean = (c.issuerRaw.toByteString() to c.serial.toByteString()) in listedIds
@@ -692,7 +707,12 @@ internal class WalkerFuzzRun(
         }
     }
 
-    /** P8's first clause: an honest world is `Found` with the honest key, and rejected exactly when it is revoked. */
+    /**
+     * P8's first clause: an honest world is `Found` with the honest key, and rejected exactly when it is revoked. In a
+     * listed world (B149) `REVOKED` still fires exactly when the honest key is revoked, `ONECRL` exactly when the
+     * reference has no clean path of the aggregated kind (a spent re-walk excepted, which may fire it beside a clean
+     * path it never reached), and the verdict's rule is the first of them in `Rule.PRECEDENCE`.
+     */
     private fun honestAccepted(
         walk: Walk,
         d: Decided,
@@ -705,14 +725,28 @@ internal class WalkerFuzzRun(
             ensure((v is Verdict.Rejected) == input.revoked) { "P8: verdict $v" }
             if (v is Verdict.Rejected) ensure(v.rule == Rule.REVOKED) { "P8: ${v.rule}" }
         } else {
-            // A listed certificate can reject the honest world too (P9 checks when); the CRLite answer still decides.
-            ensure(!input.revoked || v is Verdict.Rejected) { "P8: a revoked honest key accepted: $v" }
-            if (v is Verdict.Rejected) ensure(v.rule == Rule.REVOKED || v.rule == Rule.ONECRL) { "P8: ${v.rule}" }
+            ensure((Rule.REVOKED in v.rules) == input.revoked) { "P8: REVOKED against the CRLite stub: $v" }
+            val onecrl = Rule.ONECRL in v.rules
+            val spent = d.decision.detail.rewalkEnd == RewalkEnd.BUDGET
+            val expected = reference.walkClean(world.presented).isEmpty()
+            ensure(
+                onecrl == expected || (spent && onecrl),
+            ) { "P8: ONECRL $onecrl, the reference's aggregation $expected" }
+            val rejecting =
+                Rule.PRECEDENCE.filter {
+                    (it == Rule.REVOKED && input.revoked) || (it == Rule.ONECRL && onecrl)
+                }
+            ensure((v is Verdict.Rejected) == rejecting.isNotEmpty()) { "P8: verdict $v, rejecting $rejecting" }
+            if (v is Verdict.Rejected) {
+                ensure(
+                    v.rule == rejecting.first(),
+                ) { "P8: rule ${v.rule}, want ${rejecting.first()}" }
+            }
         }
     }
 
     /**
-     * P8 with `Preload` (B149, `listed` empty): without `retired` the honest intermediate is a preload candidate and the
+     * P8 with `Preload` (B149; its verdict clause as [honestAccepted] reads it in a listed world): without `retired` the honest intermediate is a preload candidate and the
      * world decides as the unmutated one; with `retired` the only path ends at the retired copy, `Found` with terminal
      * `PRELOAD` and `PathStatus.FOUND`, keyed by the honest key, so rejected exactly when it is revoked.
      */
