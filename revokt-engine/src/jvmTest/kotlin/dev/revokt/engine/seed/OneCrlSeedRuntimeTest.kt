@@ -130,7 +130,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     // resetState() and the OneCRL part.
 
     @Test
-    fun `resetState() is all or nothing - an unresolved read of either dataset keeps both old generations and the engine's`() {
+    fun `resetState() is all or nothing - an unresolved read of either dataset keeps both old generations`() {
         for (failing in listOf("onecrl/all/current", pointerKey)) {
             storage.failRead = { null }
             storage.inner.names().forEach(storage.inner::delete)

@@ -750,7 +750,7 @@ public class CrliteRuntime internal constructor(
         // Resolved: no fatal error, no interrupt (close()), and every dataset's store step settled, with or without a
         // generation. Anything else swaps nothing: never one dataset's new generation beside another's lost one.
         val settled = recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !Thread.currentThread().isInterrupted }
-        settled ?: return keptLive(reloadFailed(logger, recovery?.cause, fatal))
+        if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
         settle(settled)
         // Every dataset the store holds is as the re-run left it; an empty swap keeps the denylist start() loaded: the
         // instance's for its life, never stored (onecrl.md §3).

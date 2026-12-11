@@ -527,7 +527,7 @@ internal class SeedLoader(
          * the store's) cut the pass short before its identity check, so the archive is passed over once more, whole,
          * before that fault stands: an archive that changed is the archive's fault instead.
          */
-        @Suppress("TooGenericExceptionCaught") // Every throwable of the source is the archive's (§6.5).
+        @Suppress("TooGenericExceptionCaught", "ThrowsCount") // A source throwable is the archive's; a throw per end.
         private fun readAttachments(
             read: SeedRead.Read,
             caps: List<Pair<ZipEntry, Long>>,
