@@ -6,6 +6,7 @@ package dev.revokt.engine.preload
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.walker.PreloadCandidates
+import kotlin.concurrent.Volatile
 
 /**
  * One published preload set as the candidate indexes hold it (spec §7.4 "The preload set"): the `INTERMEDIATES`
