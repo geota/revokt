@@ -857,6 +857,8 @@ public class Revokt private constructor(
         var failure: Throwable? = null
         try {
             try {
+                // The lifecycle signal first: an inline I/O executor can swallow the loader's interrupt (spec §5.1).
+                runtime.cancelSyncs()
                 executor?.let(::stop)
                 // The loader has stopped, so close() is the reference's one writer: a start task it dropped before it
                 // ran left every dataset pending, and a step-0 waiter woken while pending would be allowed even under

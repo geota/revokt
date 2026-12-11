@@ -59,7 +59,8 @@ internal fun crlSetStep(
             } else {
                 PollSchedule.nextAtMillis(run, sync.sourceId, nowMillis, random)
             }
-        CrliteRuntime.SyncStep(result, next, null)
+        // A fatal error of the store re-read is rethrown by the loader once it has scheduled the next sync (spec §5.1).
+        CrliteRuntime.SyncStep(result, next, sync.takeFatal())
     } catch (t: Throwable) {
         restoreInterrupt(t)
         val fatal = isFatal(t)
@@ -81,9 +82,10 @@ internal fun crlSetStep(
 /**
  * One sync step of two sources, [first] (Remote Settings, or the seed re-check) then [second] (the CRLSet), as spec
  * §7.1 merges the datasets of one sync (B168): the outcome, `failure`, `dataset`, `sourceId`, `httpStatus` and `cause`
- * of the first `FAILED` result, else the first `SKIPPED`, each exactly as that result has them, nulls included (a
- * source that stopped before any request has no status, whatever the other answered); else `INSTALLED` when either
- * installed (its `sourceId`) and `UNCHANGED` otherwise (the first's), with the last response's status. `installed` is
+ * of the first `FAILED` result, else the first `SKIPPED`, else the first `INSTALLED`, each exactly as that result has
+ * them, nulls included (a source that stopped before any request has no status, whatever the other answered; an
+ * install's status is its own, not a later 204's); `UNCHANGED` otherwise, the first's, with the last response's status
+ * (crlset.md "The update check", B168). `installed` is
  * both maps, and the warnings both lists. The next sync is the earlier of the two times (a null one, the seed
  * re-check's, polls nothing), and a fatal error either returned is kept.
  */
@@ -98,8 +100,7 @@ internal fun mergeSteps(
             ?: results.firstOrNull { it.outcome == SyncOutcome.SKIPPED }
             ?: results.firstOrNull { it.outcome == SyncOutcome.INSTALLED }
     val outcome = from?.outcome ?: SyncOutcome.UNCHANGED
-    val stopped = from != null && from.failure != null
-    val status = if (stopped) from.httpStatus else results.lastOrNull { it.httpStatus != null }?.httpStatus
+    val status = if (from != null) from.httpStatus else results.lastOrNull { it.httpStatus != null }?.httpStatus
     val result =
         SyncResult
             .Builder()
@@ -126,10 +127,10 @@ internal fun crlSetSyncOf(
     caps: CrliteRuntime.FetchCaps,
     verifier: SignatureVerifier,
     logger: RevoktLogger,
-): (SnapshotRef, StorageBackend) -> CrlSetSync =
-    { ref, backend ->
+): (SnapshotRef, StorageBackend, () -> Boolean) -> CrlSetSync =
+    { ref, backend, cancelled ->
         val client = CrlSetClient(source, http, io, caps.maxCrxBytes, caps.maxJsonBytes)
-        CrlSetSync(client, CrlSetStore(backend, source, verifier, caps.maxCrxBytes), ref, logger)
+        CrlSetSync(client, CrlSetStore(backend, source, verifier, caps.maxCrxBytes), ref, logger, cancelled)
     }
 
 /** [others] and then `CRLSET` when the CRLSet source is configured: the datasets beside `CRLITE` in the snapshot. */
@@ -141,18 +142,19 @@ internal fun crlSetDatasets(
 /**
  * A sync step with the CRLSet source (B168): [primary] (the Remote Settings sync or the seed re-check) alone when there
  * is no [crlSet] source; else, when [hasPrimary], it and then the CRLSet's [step], merged ([mergeSteps]), and the
- * CRLSet's alone otherwise. A fatal error in [primary], or the loader's cancellation (`close()` interrupts it, spec §5.1),
- * skips the CRLSet: no request of it starts, and the first source's result stands.
+ * CRLSet's alone otherwise. A fatal error in [primary], or the loader's cancellation ([cancelled]: `close()`'s lifecycle
+ * signal, spec §5.1), skips the CRLSet: no request of it starts, and the first source's result stands.
  */
 internal inline fun withCrlSet(
     crlSet: CrlSetSync?,
     hasPrimary: Boolean,
+    cancelled: () -> Boolean,
     primary: () -> CrliteRuntime.SyncStep,
     step: (CrlSetSync) -> CrliteRuntime.SyncStep,
 ): CrliteRuntime.SyncStep {
     if (crlSet == null) return primary()
     val first = if (hasPrimary) primary() else return step(crlSet)
-    return if (first.fatal != null || Thread.currentThread().isInterrupted) first else mergeSteps(first, step(crlSet))
+    return if (first.fatal != null || cancelled()) first else mergeSteps(first, step(crlSet))
 }
 
 /** A result for a sync step that ended before a source's sync ran, or after it threw. */

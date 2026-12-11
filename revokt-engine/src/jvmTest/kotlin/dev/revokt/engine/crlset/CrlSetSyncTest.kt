@@ -450,4 +450,27 @@ class CrlSetSyncTest {
         assertEquals(SyncOutcome.UNCHANGED, f.sync(at + 8 * 3_600_000L).result.outcome)
         assertFalse(f.sync.servedNoLive)
     }
+
+    @Test
+    fun `a new unresolved episode counts its re-reads from one again`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        repeat(3) {
+            storage.readFails += "crlset/full/current"
+            f.sync(CrlSetFixture.NOW + it)
+        }
+        assertEquals(3, f.sync.unresolvedReReads)
+        f.check = { response(204) }
+        f.serve(CrlSetFixture.crx(100))
+        f.check = { response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL) }
+        assertEquals(SyncOutcome.INSTALLED, f.sync(CrlSetFixture.NOW + 10).result.outcome)
+        assertEquals(0, f.sync.unresolvedReReads)
+        // A new episode: the store step throws again, then the first re-read stays unresolved.
+        storage.readFails += "crlset/full/current"
+        f.sync.recover()
+        assertTrue(f.sync.unresolved)
+        storage.readFails += "crlset/full/current"
+        f.sync(CrlSetFixture.NOW + 11)
+        assertEquals(1, f.sync.unresolvedReReads)
+    }
 }

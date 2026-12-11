@@ -109,7 +109,7 @@ public class CrliteRuntime internal constructor(
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
     datasets: (RemoteSettingsClient, StorageBackend, SnapshotRef) -> List<DatasetSync> = { _, _, _ -> emptyList() },
-    crlSet: ((SnapshotRef, StorageBackend) -> CrlSetSync)? = null,
+    crlSet: ((SnapshotRef, StorageBackend, () -> Boolean) -> CrlSetSync)? = null,
 ) {
     /**
      * Where the (policy, policyEpoch) pair is published (spec §4 `policy`, §5.1 flow step 2): by default the built
@@ -158,7 +158,22 @@ public class CrliteRuntime internal constructor(
         RemoteSettingsSync.of(client, store, engine, snapshot, verifier, logger) { datasets(it, active, snapshot) }
 
     /** The opt-in Chrome CRLSet source (crlset.md), synced after Remote Settings in each sync step (B168). */
-    private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active)
+    private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active, ::syncsCancelled)
+
+    /** Set by `close()` before it stops the loader ([cancelSyncs]); the interrupt alone can be lost (an inline executor). */
+    @Volatile
+    private var cancelledByClose = false
+
+    /** Whether `close()` has cancelled the loader's syncs: its signal, or the loader's interrupt. */
+    private fun syncsCancelled(): Boolean = cancelledByClose || Thread.currentThread().isInterrupted
+
+    /**
+     * `close()`'s cancellation of the loader's syncs (spec §5.1), called before it interrupts the loader: no further
+     * source of a sync step starts, and a CRLSet install before its commit point stops.
+     */
+    public fun cancelSyncs() {
+        cancelledByClose = true
+    }
 
     /** Whether CRLite takes part in a sync step (Remote Settings syncs it, or `sync()` re-checks its seed): the gate's. */
     private val crliteSyncs: Boolean = updater != null || loader != null
@@ -537,13 +552,13 @@ public class CrliteRuntime internal constructor(
     /**
      * The due-time gate (spec §5.1) for an automatic sync trigger at [nowMillis], the sync's own clock read: null when
      * the trigger is due, else when the schedule syncs next ([SyncGate.skipUntilMillis]). Due while the start task's
-     * store read is unresolved; when the gate would skip, [holds] decides (the binding answers false when an explicit
+     * store read of CRLite is unresolved and CRLite takes part in a sync step; when the gate would skip, [holds] decides (the binding answers false when an explicit
      * `sync()` has joined the trigger, which lifts the gate). A fatal error propagates.
      */
     public fun skipUntilMillis(
         nowMillis: Long,
         holds: () -> Boolean = { true },
-    ): Long? = if (storeReadUnresolved) null else gate.skipUntilMillis(nowMillis, holds)
+    ): Long? = if (storeReadUnresolved && crliteSyncs) null else gate.skipUntilMillis(nowMillis, holds)
 
     /**
      * One sync of the fetching source at [nowMillis], the loader's one clock read for it (spec §5.1, §7.1, #147), and
@@ -579,7 +594,7 @@ public class CrliteRuntime internal constructor(
      */
     public fun syncStep(nowMillis: Long): SyncStep =
         // The Remote Settings step or the seed re-check, then the CRLSet source's, merged in that order (B168).
-        withCrlSet(crlSetSync, updater != null || loader != null, { runSyncStep(nowMillis) }) {
+        withCrlSet(crlSetSync, updater != null || loader != null, ::syncsCancelled, { runSyncStep(nowMillis) }) {
             crlSetStep(it, nowMillis, random, logger, counters)
         }.also { lastSync = it.result }
 
@@ -689,7 +704,8 @@ public class CrliteRuntime internal constructor(
     /** What the start task's store step left ([recover]), for the syncs and the due-time gate that follow it. */
     private fun settle(recovery: Recovery) {
         storeReadUnresolved = recovery.unresolved
-        // With no CRLite store there is no CRLite step to keep the gate open for (a CRLSet-only configuration).
+        // With no CRLite sync participant (no Remote Settings source and no seed) there is no CRLite step to keep the gate
+        // open for, whatever store a channel opens (a CRLSet-only configuration).
         gate.servedNoLive = crliteSyncs && !recovery.servedLive
         if (!recovery.unresolved) unresolvedReReads = 0
     }

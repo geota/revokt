@@ -69,13 +69,18 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
             if (request.url == CrlSetFixture.CRX_URL) response(200, crx) else check()
         }
 
-    private fun crlSet(): (dev.revokt.engine.update.SnapshotRef, dev.revokt.engine.store.StorageBackend) -> CrlSetSync =
-        { ref, backend ->
+    private fun crlSet(): (
+        dev.revokt.engine.update.SnapshotRef,
+        dev.revokt.engine.store.StorageBackend,
+        () -> Boolean,
+    ) -> CrlSetSync =
+        { ref, backend, cancelled ->
             CrlSetSync(
                 CrlSetClient(crlSetSource, crlFetcher, Dispatchers.Default),
                 CrlSetStore(backend, crlSetSource, JcaSignatureVerifier(), CrxArchive.MAX_CRX_BYTES),
                 ref,
                 logger,
+                cancelled,
             )
         }
 
@@ -245,6 +250,10 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
         val runtime = runtime(Counted { Seed().bytes() }.source, server)
         val now = ts + 3 * hour
         runtime.startTaskWithSync(loadSeed = true) { now }
+        // The first sync's requests: every Remote Settings one, then every CRLSet one, none interleaved.
+        val first = order.toList()
+        assertTrue(first.count { it == "rs" } > 1 && first.count { it == "crlset" } == 2, "$first")
+        assertEquals(first.filter { it == "rs" } + first.filter { it == "crlset" }, first)
         // Remote Settings under a persisted backoff while the CRLSet installs.
         val far = now + 20 * hour
         store.writeUpdater(
@@ -254,7 +263,9 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
             now,
         )
         crx = CrlSetFixture.crx(101)
+        order.clear()
         val rsHeld = runtime.syncStep(now + 7 * hour)
+        assertEquals(listOf("crlset", "crlset"), order.toList(), "Remote Settings under backoff made no request")
         assertEquals(SyncFailure.BACKOFF, rsHeld.result.failure, "${rsHeld.result}")
         assertEquals(source.sourceId, rsHeld.result.sourceId)
         assertEquals(mapOf(Dataset.CRLSET to "101"), rsHeld.result.installed)
@@ -273,7 +284,9 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
             now,
         )
         server.ts += hour
+        order.clear()
         val crlHeld = runtime.syncStep(now + 8 * hour)
+        assertTrue(order.isNotEmpty() && order.all { it == "rs" }, "the CRLSet under backoff made no request: $order")
         assertEquals(SyncFailure.BACKOFF, crlHeld.result.failure, "${crlHeld.result}")
         assertEquals("chrome-crlset", crlHeld.result.sourceId)
         assertEquals(setOf(Dataset.CRLITE), crlHeld.result.installed.keys)
@@ -284,8 +297,8 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
             },
             now,
         )
-        server.overrides[monitor] = { response(500) }
-        check = { response(500) }
+        server.overrides[monitor] = { response(500, ByteArray(0), "Retry-After" to "120") }
+        check = { response(500, ByteArray(0), "Retry-After" to "600") }
         order.clear()
         val both = runtime.syncStep(now + 9 * hour)
         assertEquals(SyncFailure.CHANGESET_FETCH, both.result.failure, "${both.result}")
@@ -295,8 +308,9 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
         assertEquals(1, crlSetUpdater().sources.getValue("chrome-crlset").consecutiveFailures)
         val rsBackoff = updater(now + 9 * hour).sources.getValue(source.sourceId).backoffUntilMillis
         val crlBackoff = crlSetUpdater().sources.getValue("chrome-crlset").backoffUntilMillis
-        assertEquals(now + 9 * hour + 15 * minute, rsBackoff)
-        assertEquals(now + 9 * hour + 15 * minute, crlBackoff)
+        assertEquals(now + 9 * hour + 2 * minute, rsBackoff, "Remote Settings' own Retry-After")
+        assertEquals(now + 9 * hour + 10 * minute, crlBackoff, "the CRLSet's own Retry-After")
+        assertEquals(now + 9 * hour + 2 * minute, both.nextAtMillis, "the earlier of the two")
         // Remote Settings' requests all come before the CRLSet's.
         assertEquals(listOf("rs", "crlset"), order.toList().distinct())
         assertEquals("rs", order.first())
@@ -336,7 +350,8 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
         val seedRead =
             java.util.concurrent.atomic
                 .AtomicInteger()
-        onCrlRequest = { seedRead.set(counted.opens) }
+        onCrlRequest = { seedRead.compareAndSet(-1, counted.opens) }
+        seedRead.set(-1)
         runtime.syncStep(now + 7 * hour)
         assertTrue(counted.opens > opens, "the seed re-check re-opened the seed")
         assertEquals(counted.opens, seedRead.get(), "every open came before the CRLSet's first request")
@@ -400,6 +415,7 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
             storage.failRead = { null }
             assertTrue(crlSetStore().pointer() !is StoreRead.Found, "the pointer never flipped")
             assertTrue(crlSetStore().generationNames().isEmpty(), "no generation file written")
+            assertTrue(crlSetStore().updater(ts) !is StoreRead.Found, "no updater.json written")
         } finally {
             Thread.interrupted()
             storage.failRead = { null }
@@ -504,14 +520,189 @@ internal class CrliteRuntimeCrlSetTest : SeedFixture() {
                 dev.revokt.RevoktLimits.MAX_CHANGESET_RECORDS,
                 maxCrxBytes = raised,
             )
+        val ref =
+            dev.revokt.engine.update
+                .SnapshotRef(emptySnapshot(false, false, 0, listOf(Dataset.CRLSET)))
         val sync =
-            crlSetSyncOf(crlSetSource, crlFetcher, Dispatchers.Default, caps, JcaSignatureVerifier(), logger)(
-                dev.revokt.engine.update
-                    .SnapshotRef(emptySnapshot(false, false, 0, listOf(Dataset.CRLSET))),
-                storage,
-            )
+            crlSetSyncOf(
+                crlSetSource,
+                crlFetcher,
+                Dispatchers.Default,
+                caps,
+                JcaSignatureVerifier(),
+                logger,
+            )(ref, storage) {
+                false
+            }
         assertEquals(raised, sync.store.maxCrxBytes)
+        // A signed CRX over the default 32 MiB (an unread LICENSE pads it): installed and loaded back under the raised
+        // cap, refused by a store at the default one.
+        val padded =
+            TestCrx(
+                dev.revokt.engine.crlset.TestCrlSet
+                    .archive(
+                        dev.revokt.engine.crlset
+                            .TestCrlSet()
+                            .set("Sequence", "100")
+                            .bytes(),
+                    ).apply { add("LICENSE-big", ByteArray((33 shl 20)), dev.revokt.engine.seed.parse.TestZip.STORED) }
+                    .bytes(),
+            ).bytes()
+        crx = padded
         assertEquals(SyncOutcome.INSTALLED, sync.syncOnce(ts).result.outcome)
         assertEquals(raised, crlFetcher.requests.single { it.url == CrlSetFixture.CRX_URL }.maxBodyBytes)
+        val name = CrlSetFixture.sha256Hex(padded)
+        assertTrue(sync.store.load(name) is StoreRead.Found, "loads under the raised cap")
+        assertEquals(StoreRead.Malformed, crlSetStore().load(name), "refused at the default cap")
+    }
+
+    // The #557 follow-up review's cases.
+
+    @Test
+    fun `an install's own status stands beside the other source's 204`() {
+        val server = Server(ts = ts + 2 * hour)
+        val runtime = runtime(Counted { Seed().bytes() }.source, server)
+        val now = ts + 3 * hour
+        runtime.startTaskWithSync(loadSeed = true) { now }
+        server.ts += hour
+        check = { response(204) }
+        val step = runtime.syncStep(now + 7 * hour)
+        assertEquals(SyncOutcome.INSTALLED, step.result.outcome, "${step.result}")
+        assertEquals(source.sourceId, step.result.sourceId)
+        assertEquals(200, step.result.httpStatus, "Remote Settings' install, not the CRLSet's 204")
+        // All UNCHANGED: the last response's status, the CRLSet's 204.
+        val unchanged = runtime.syncStep(now + 14 * hour)
+        assertEquals(SyncOutcome.UNCHANGED, unchanged.result.outcome, "${unchanged.result}")
+        assertEquals(204, unchanged.result.httpStatus)
+    }
+
+    @Test
+    fun `a cancel after the generation write writes no updater json, commits nothing, keeps the staged CRX`() {
+        val runtime = runtime(seed = null, server = null)
+        storage.failWrite = { k ->
+            if (k.startsWith("crlset/full/generations/")) Thread.currentThread().interrupt()
+            null
+        }
+        try {
+            val result = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { ts + hour }.firstSync)
+            assertTrue(Thread.currentThread().isInterrupted, "the loader's interrupt stays set")
+            assertEquals(SyncFailure.INTERNAL_ERROR, result.failure, "$result")
+            assertTrue(result.cause is dev.revokt.engine.update.InstallCancelled, "${result.cause}")
+        } finally {
+            Thread.interrupted()
+            storage.failWrite = { null }
+        }
+        assertNull(
+            runtime.snapshot.snapshot.datasets[Dataset.CRLSET]
+                ?.generationId,
+        )
+        assertTrue(crlSetStore().pointer() !is StoreRead.Found)
+        assertTrue(crlSetStore().updater(ts) !is StoreRead.Found)
+        assertEquals(
+            setOf(CrlSetFixture.sha256Hex(crx)),
+            crlSetStore().generationNames(),
+            "staged, named by no pointer",
+        )
+    }
+
+    @Test
+    fun `a cancel after the commit point lets the install finish`() {
+        val runtime = runtime(seed = null, server = null)
+        storage.failWrite = { k ->
+            if (k == "crlset/full/current") Thread.currentThread().interrupt()
+            null
+        }
+        try {
+            val result = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { ts + hour }.firstSync)
+            assertEquals(SyncOutcome.INSTALLED, result.outcome, "$result")
+        } finally {
+            Thread.interrupted()
+            storage.failWrite = { null }
+        }
+        assertEquals(CrlSetFixture.sha256Hex(crx), (crlSetStore().pointer() as StoreRead.Found).value.live)
+        assertEquals(100L, crlSetUpdater().watermarkMillis)
+    }
+
+    @Test
+    fun `a flip the interrupted storage refuses after the commit point is a store failure, not a cancel`() {
+        val runtime = runtime(seed = null, server = null)
+        storage.failWrite = { k ->
+            if (k == "crlset/full/current") {
+                Thread.currentThread().interrupt()
+                java.io.InterruptedIOException("interrupted")
+            } else {
+                null
+            }
+        }
+        try {
+            val result = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { ts + hour }.firstSync)
+            assertEquals(SyncFailure.STORE_FAILED, result.failure, "$result")
+        } finally {
+            Thread.interrupted()
+            storage.failWrite = { null }
+        }
+        // Published at the commit point; the next sync re-flips the pointer to it.
+        assertEquals(
+            "100",
+            runtime.snapshot.snapshot.datasets[Dataset.CRLSET]
+                ?.generationId,
+        )
+        assertTrue(crlSetStore().pointer() !is StoreRead.Found)
+    }
+
+    @Test
+    fun `close's signal stops the step even when the loader's interrupt was lost`() {
+        val server = Server(ts = ts + 2 * hour)
+        val runtime = runtime(Counted { Seed().bytes() }.source, server)
+        // An inline executor's fetch swallowed the interrupt: only the lifecycle signal says close() ran.
+        server.prefixed[base] = {
+            runtime.cancelSyncs()
+            response(503)
+        }
+        runtime.startTaskWithSync(loadSeed = true) { ts + 3 * hour }
+        assertFalse(Thread.currentThread().isInterrupted)
+        assertTrue(crlFetcher.requests.isEmpty(), "no CRLSet request after the cancelled first source")
+    }
+
+    @Test
+    fun `an inactive CRLite store whose read throws does not hold the gate of a CRLSet-only runtime`() {
+        storage.failRead = { if (it == "crlite/compat/current") java.io.IOException("unreadable") else null }
+        val runtime = runtime(seed = null, server = null, channel = CrliteChannel.COMPAT)
+        val now = ts + hour
+        val first = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { now }.firstSync)
+        assertEquals(SyncOutcome.INSTALLED, first.outcome, "$first")
+        assertNotNull(runtime.skipUntilMillis(now + hour), "a recent CRLSet success skips")
+        storage.failRead = { null }
+    }
+
+    @Test
+    fun `a fatal error of the CRLSet re-read is returned for the loader to rethrow, with the re-read backoff`() {
+        storage.failRead = { if (it == "crlset/full/current") java.io.IOException("unreadable") else null }
+        val runtime = runtime(seed = null, server = null)
+        val now = ts + hour
+        runtime.startTaskWithSync(loadSeed = false) { now }
+        val oom = OutOfMemoryError("injected")
+        storage.failRead = { if (it == "crlset/full/current") oom else null }
+        val step = runtime.syncStep(now + hour)
+        assertEquals(SyncFailure.INTERNAL_ERROR, step.result.failure)
+        assertEquals(oom, step.fatal)
+        assertEquals(now + hour + 30 * minute, step.nextAtMillis, "the second consecutive unresolved re-read")
+        storage.failRead = { null }
+    }
+
+    @Test
+    fun `the gate measures from the earliest success of the sources that sync`() {
+        val server = Server(ts = ts + 2 * hour)
+        val runtime = runtime(Counted { Seed().bytes() }.source, server)
+        val now = ts + 3 * hour
+        runtime.startTaskWithSync(loadSeed = true) { now }
+        assertNotNull(runtime.skipUntilMillis(now + hour), "both succeeded an hour ago")
+        // The CRLSet's last success seven hours before: the earliest is due.
+        crlSetStore().writeUpdater(crlSetUpdater().copy(datasetLastSuccessAtMillis = now - 7 * hour), now)
+        assertNull(runtime.skipUntilMillis(now + hour), "the CRLSet's older success makes the trigger due")
+        // Remote Settings' older instead: due too.
+        crlSetStore().writeUpdater(crlSetUpdater().copy(datasetLastSuccessAtMillis = now), now)
+        store.writeUpdater(updater(now).copy(datasetLastSuccessAtMillis = now - 7 * hour), now)
+        assertNull(runtime.skipUntilMillis(now + hour))
     }
 }

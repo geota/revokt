@@ -2279,9 +2279,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
   CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
   per-source backoff does not give. *Amended (lead, #557 review, for the maintainer to confirm):* the merged result keeps
-  the selected result's fields, a null `httpStatus` included; a `close()` that cancels the loader after the first source
-  starts no CRLSet request; the gate reads only the sources that sync (a channel alone makes CRLite no participant); and
-  the CRLSet's unresolved store re-reads back off on their own count, 15 min doubling to 6 h (§5.1).
+  the selected result's fields (`FAILED`, `SKIPPED` or `INSTALLED`), a null `httpStatus` included, and only an all-`UNCHANGED`
+  step takes the last response's status; a `close()` that cancels the loader (its lifecycle signal, which an inline I/O
+  executor cannot lose as it loses the interrupt) after the first source starts no CRLSet request, and a CRLSet install
+  cancelled before its publish ends there with nothing more written, a staged CRX kept for the next install or prune;
+  the gate and its unresolved-read hold read only the sources that sync (a channel alone makes CRLite no participant);
+  and the CRLSet's unresolved store re-reads back off on their own count, 15 min doubling to 6 h (§5.1), a fatal one
+  rethrown by the loader.
 - 2026-12-10 (maintainer, #529, B169): **a persisted verified poll belongs to the generation it verified, with no new
   `updater.json` member.** A load uses `datasetVerifiedPollAtMillis` as the age of the pointer's `live` only while the
   source's `lastVerifiedLastModified` equals that generation's signed `<ts>`; otherwise the generation ages from its

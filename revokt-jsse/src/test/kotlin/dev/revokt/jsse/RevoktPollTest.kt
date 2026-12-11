@@ -225,6 +225,46 @@ class RevoktPollTest {
     }
 
     @Test
+    fun `close with an inline io executor, which swallows the loader's interrupt, starts no CRLSet request`() {
+        val entered = CountDownLatch(1)
+        val crlSet = AtomicInteger()
+        val blocking =
+            HttpFetcher { request ->
+                if (request.url.startsWith("https://clients2.google.com/")) {
+                    crlSet.incrementAndGet()
+                    status(204)
+                } else {
+                    entered.countDown()
+                    // On the loader itself: close()'s interrupt ends the wait, and FutureTask keeps the exception.
+                    CountDownLatch(1).await()
+                    status(503)
+                }
+            }
+        val inline =
+            bare()
+                .awaitDataMillis(0)
+                .crlSet(dev.revokt.ChromeCrlSet.FULL)
+                .also { b ->
+                    b.pollTimer = timer
+                    b.clock = clock
+                    b.logger = RevoktLogger { level, message, _ -> logs += level to message }
+                }.remoteSettings(remoteSettings())
+                .enforcement(Enforcement.OBSERVE)
+                .ioExecutor { it.run() }
+                .http(blocking)
+                .revocationEngine(engine)
+                .build()
+                .also { opened += it }
+        timer.rejectWhenShutdown = false
+        inline.start()
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val loader = loaderThreads(inline).single()
+        inline.close()
+        assertTrue(!loader.isAlive, "the loader thread has exited when close() returns")
+        assertEquals(0, crlSet.get(), "the lifecycle signal stops the step although the interrupt was lost")
+    }
+
+    @Test
     fun `a raised maxCrxBytes reaches the CRX fetch`() {
         val crx = "https://dl.google.com/crl-set.crx3"
         val caps = ConcurrentLinkedQueue<Long>()
