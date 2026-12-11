@@ -63,6 +63,8 @@ internal fun crlSetStep(
         CrliteRuntime.SyncStep(result, next, sync.takeFatal())
     } catch (t: Throwable) {
         restoreInterrupt(t)
+        // A fatal re-read error this attempt recorded is this step's, never a later one's.
+        val recorded = sync.takeFatal()
         val fatal = isFatal(t)
         logger.safeLog(LogLevel.ERROR, "${sync.sourceId}: the CRLSet sync threw", t)
         val result =
@@ -75,7 +77,7 @@ internal fun crlSetStep(
                 .failure(SyncFailure.INTERNAL_ERROR)
                 .cause(t)
                 .build()
-        CrliteRuntime.SyncStep(result, PollSchedule.retryAtMillis(nowMillis), t.takeIf { fatal })
+        CrliteRuntime.SyncStep(result, PollSchedule.retryAtMillis(nowMillis), t.takeIf { fatal } ?: recorded)
     }
 }
 
@@ -129,7 +131,7 @@ internal fun crlSetSyncOf(
     logger: RevoktLogger,
 ): (SnapshotRef, StorageBackend, () -> Boolean) -> CrlSetSync =
     { ref, backend, cancelled ->
-        val client = CrlSetClient(source, http, io, caps.maxCrxBytes, caps.maxJsonBytes)
+        val client = CrlSetClient(source, http, io, caps.maxCrxBytes, caps.maxJsonBytes, closed = cancelled)
         CrlSetSync(client, CrlSetStore(backend, source, verifier, caps.maxCrxBytes), ref, logger, cancelled)
     }
 

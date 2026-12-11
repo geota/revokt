@@ -158,7 +158,7 @@ public class CrliteRuntime internal constructor(
         RemoteSettingsSync.of(client, store, engine, snapshot, verifier, logger) { datasets(it, active, snapshot) }
 
     /** The opt-in Chrome CRLSet source (crlset.md), synced after Remote Settings in each sync step (B168). */
-    private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active, ::syncsCancelled)
+    private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active) { cancelledByClose }
 
     /** Set by `close()` before it stops the loader ([cancelSyncs]); the interrupt alone can be lost (an inline executor). */
     @Volatile

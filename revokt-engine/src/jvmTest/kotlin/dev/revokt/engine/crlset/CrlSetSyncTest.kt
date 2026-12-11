@@ -460,9 +460,7 @@ class CrlSetSyncTest {
             f.sync(CrlSetFixture.NOW + it)
         }
         assertEquals(3, f.sync.unresolvedReReads)
-        f.check = { response(204) }
         f.serve(CrlSetFixture.crx(100))
-        f.check = { response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL) }
         assertEquals(SyncOutcome.INSTALLED, f.sync(CrlSetFixture.NOW + 10).result.outcome)
         assertEquals(0, f.sync.unresolvedReReads)
         // A new episode: the store step throws again, then the first re-read stays unresolved.
@@ -472,5 +470,24 @@ class CrlSetSyncTest {
         storage.readFails += "crlset/full/current"
         f.sync(CrlSetFixture.NOW + 11)
         assertEquals(1, f.sync.unresolvedReReads)
+    }
+
+    @Test
+    fun `no request starts once close's signal is set, between the sync's check and the fetcher`() {
+        // The signal flips at the n-th read: the client's admission check on the loader (2), or on the I/O thread just
+        // before the fetcher is entered (3); the sync's own source-boundary check is the first read.
+        for (admissionRead in listOf(2, 3)) {
+            val f = CrlSetFixture()
+            val reads =
+                java.util.concurrent.atomic
+                    .AtomicInteger()
+            f.closed = { reads.incrementAndGet() >= admissionRead }
+            f.serve(CrlSetFixture.crx(100))
+            val run = f.sync()
+            assertTrue(f.fetcher.requests.isEmpty(), "read $admissionRead: no request reached the fetcher")
+            assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+            assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled, "${run.result.cause}")
+            assertNull(f.updater(), "nothing written")
+        }
     }
 }

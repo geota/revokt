@@ -47,11 +47,14 @@ internal class CrlSetSync(
     private val snapshot: SnapshotRef,
     private val logger: RevoktLogger,
     /**
-     * Whether `close()` has cancelled the loader (spec §5.1): the runtime's lifecycle signal, which an inline I/O
-     * executor cannot lose as it can lose the loader's interrupt; by default the interrupt alone.
+     * `close()`'s lifecycle signal (spec §5.1), which an inline I/O executor cannot lose as it can lose the loader's
+     * interrupt; the same signal is the [client]'s request admission boundary.
      */
-    private val cancelled: () -> Boolean = { Thread.currentThread().isInterrupted },
+    private val closed: () -> Boolean = { false },
 ) {
+    /** Whether `close()` has cancelled the loader: its signal, or the loader's interrupt (read on the loader only). */
+    private fun cancelled(): Boolean = closed() || Thread.currentThread().isInterrupted
+
     val sourceId: String get() = client.source.sourceId
 
     /**
@@ -173,7 +176,7 @@ internal class CrlSetSync(
      * `INTERNAL_ERROR`.
      */
     fun syncOnce(nowMillis: Long): SyncRun =
-        Attempt(nowMillis).run().also {
+        Attempt(nowMillis.also { fatal = null }).run().also {
             // Only this attempt's own success, written to updater.json, lets the due-time gate skip again (spec §5.1):
             // never a timestamp that merely equals now.
             val failure = it.result.failure
@@ -393,7 +396,7 @@ internal class CrlSetSync(
             storing = true
             val prunable = before.prunable()
             if (cancelled()) return cancel()
-            val name = store.putGeneration(bytes)
+            val name = store.putGeneration(bytes) { !cancelled() } ?: return cancel()
             val loaded = (store.load(name) as? StoreRead.Found)?.value?.takeIf { it.sequence == sequence }
             if (loaded == null) {
                 storeFailures++
@@ -420,7 +423,8 @@ internal class CrlSetSync(
             val candidates = (listOfNotNull(served()?.name) + before.named).distinct().filter { it != generation.name }
             val previous = candidates.firstOrNull { before.load(it) != null }
             if (cancelled()) return cancel()
-            // The commit point: from the publish on, the install finishes under close() (spec §5.1 in-flight install).
+            // The commit point is this check's success: from it on, the publish, the flip and updater.json follow and the
+            // install finishes under close() (spec §5.1 in-flight install); before it, the install is cancellable.
             committed = true
             if (published) publish(generation)
             store.point(Pointer(generation.name, previous))
