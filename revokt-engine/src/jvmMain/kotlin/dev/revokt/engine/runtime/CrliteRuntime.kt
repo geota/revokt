@@ -585,13 +585,15 @@ public class CrliteRuntime internal constructor(
             updater ?: return loader?.let { seedSync(it, nowMillis) }
                 ?: SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
         var result: SyncResult? = null
+        // One seed read for every re-read this sync runs, CRLite's and each other dataset's (B172), read only if one runs.
+        val read = lazy { loader?.takeIf { !seedHeaderFailed }?.read() }
         return try {
             if (storeReadUnresolved) {
-                reRead(nowMillis)?.let {
+                reRead(nowMillis, read.value)?.let {
                     return SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), it, null)
                 }
             }
-            val run = sync.syncOnce(nowMillis)
+            val run = sync.syncOnce(nowMillis) { read.value }
             result = run.result
             run.updater?.let { updaterRecord = it }
             gate.noteSuccess(nowMillis, run.updater)
@@ -716,8 +718,10 @@ public class CrliteRuntime internal constructor(
      *    is never `NO_DATA` while they exist; the engine swaps at `activate`, as any install's does.
      * 3. What the re-run left is published ([swapIn]): a generation with `generationEpoch++`; when it resolved with none
      *    (no seed, or one that does not open or load), the empty snapshot, `generationEpoch++`, and only then the engine
-     *    cleared. A re-run that yielded nothing and did not resolve (a store fault, `close()`'s interrupt, a fatal error)
-     *    swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]).
+     *    cleared. A re-run of any dataset that did not resolve (a store fault, `close()`'s interrupt, a fatal error)
+     *    swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]). The
+     *    `ONECRL` part re-runs first, since it touches no engine, so its unresolved read stops the reset before
+     *    `CRLITE`'s re-run can activate a generation.
      *
      * Anchor snapshots are the binding's and are untouched. A fatal error fails the call and is returned on
      * [ResetEnd.fatal], for the binding to rethrow after it completes the call.
@@ -734,20 +738,20 @@ public class CrliteRuntime internal constructor(
         var oneCrlUnresolved = false
         // One read of the seed for both parts' re-runs (onecrl.md §2).
         val read = loader?.takeIf { !seedHeaderFailed }?.let { it.read() }
-        // Only a fatal error escapes recover().
+        // Only a fatal error escapes recover(). The ONECRL part first: it touches no engine, so a read of it that stays
+        // unresolved ends the reset before CRLite's re-run can activate anything (the reset is all or nothing).
         val fatal =
             guarded("resetState()'s store step threw") {
-                recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read)
                 val (failures, unresolved) = oneCrlSeed.reseed(nowMillis, reloaded, read)
                 counters.storeFailures(failures)
                 oneCrlUnresolved = unresolved
+                if (!unresolved) recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read)
             }
-        // Resolved: no fatal error, no interrupt (close()), and the store step settled, with or without a generation.
-        val resolved = recovery?.unresolved == false && !Thread.currentThread().isInterrupted
-        // A ONECRL read that stays unresolved swaps nothing either: never an empty OneCRL in place of the served one.
-        val kept = (!resolved && !reloaded.snapshot.yieldsGeneration()) || oneCrlUnresolved
-        if (kept) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
-        recovery?.let(::settle)
+        // Resolved: no fatal error, no interrupt (close()), and every dataset's store step settled, with or without a
+        // generation. Anything else swaps nothing: never one dataset's new generation beside another's lost one.
+        val settled = recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !Thread.currentThread().isInterrupted }
+        settled ?: return keptLive(reloadFailed(logger, recovery?.cause, fatal))
+        settle(settled)
         // Every dataset the store holds is as the re-run left it; an empty swap keeps the denylist start() loaded: the
         // instance's for its life, never stored (onecrl.md §3).
         val owned = setOf(Dataset.CRLITE) + others + listOfNotNull(Dataset.ONECRL.takeIf { oneCrlSeed.owns })

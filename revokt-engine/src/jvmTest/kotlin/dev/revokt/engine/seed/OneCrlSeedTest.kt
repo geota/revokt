@@ -182,6 +182,60 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         assertEquals(emptySet(), oneCrlStore.generationNames())
     }
 
+    /** A source over [bytes] whose opens after the first [opens] give [later] (a fault of the source itself). */
+    private fun failing(
+        bytes: ByteArray,
+        opens: Int,
+        later: () -> java.io.InputStream,
+    ): SeedSource {
+        var count = 0
+        return SeedSource.of { if (count++ < opens) ByteArrayInputStream(bytes) else later() }
+    }
+
+    @Test
+    fun `a source fault in the CRLite part's attachment read ends both parts, ahead of the OneCRL part's own fault`() {
+        // The read takes three opens (the central directory, seed.json, the whole pass); the fourth is the attachments.
+        val bytes = seed2().bytes()
+        val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
+        val badBytes = seed2(bad).bytes()
+        val faults: List<Pair<String, (ByteArray) -> SeedSource>> =
+            listOf(
+                "an I/O error" to { b ->
+                    failing(b, 3) {
+                        object : java.io.InputStream() {
+                            override fun read(): Int = throw java.io.IOException("the disk went away")
+                        }
+                    }
+                },
+                "a premature end" to { b -> failing(b, 3) { ByteArrayInputStream(b.copyOf(b.size / 2)) } },
+            )
+        for ((what, source) in faults) {
+            for ((archive, oneCrlOwnFault) in listOf(bytes to false, badBytes to true)) {
+                reset()
+                storage.inner.names().forEach(storage.inner::delete)
+                val (crlite, one) = loadBoth(source(archive))
+                assertIs<SeedLoad.Unreadable>(crlite, "$what: $crlite")
+                assertNull(live().generationId, what)
+                val oneCrl = assertIs<SeedLoad.Unreadable>(one, "$what: $one")
+                assertEquals(
+                    emptyList(),
+                    oneCrl.warnings,
+                    "$what (own fault $oneCrlOwnFault): the archive's fault wins",
+                )
+                assertNull(oneCrl(), what)
+            }
+        }
+    }
+
+    @Test
+    fun `a store write that fails in the CRLite part's attachment read is the store's, not the archive's`() {
+        storage.failWrite = { if ("/blobs/" in it && it.startsWith("crlite/")) java.io.IOException("full") else null }
+        val (crlite, one) = loadBoth(seed2())
+        val failed = assertIs<SeedLoad.Failed>(crlite, "$crlite")
+        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals("$oneTs", installed(one).generationId, "the archive verified whole: the OneCRL part loads")
+    }
+
     @Test
     fun `both parts read one archive - a seed replaced mid-load never loads a part from the replacement`() {
         val first = seed2().bytes()
@@ -217,7 +271,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a OneCRL part's own faults leave the CRLite part loading - the x5u at its own ts, its schema and its caps`() {
+    fun `a OneCRL part's own faults leave the CRLite part loading - the x5u at its own ts, and its payload`() {
         // A leaf valid in November 2026 only: the CRLite part's <ts> is in it, the OneCRL part's own is not.
         val notYet = leaf(validity = window("20261101000000Z", "20261201000000Z"))
         val tooLate = OneCrlPart(chain = chain(leaf = notYet))

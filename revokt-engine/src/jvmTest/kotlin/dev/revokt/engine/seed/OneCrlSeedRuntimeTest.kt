@@ -70,6 +70,39 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a sync under a persisted backoff is a completed attempt - the OneCRL seed's gate opens, and STALE fires`() {
+        // B10: SKIPPED with BACKOFF is an attempt, for every dataset the sync writes.
+        store.writeUpdater(
+            UpdaterRecord(
+                sources =
+                    mapOf(
+                        source.sourceId to
+                            dev.revokt.engine.store
+                                .SourceRecord(backoffUntilMillis = ts + day),
+                    ),
+            ),
+            ts,
+        )
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+        val runtime = runtime(seed2(), server)
+        var atStoreStep: DatasetGeneration? = null
+        val end =
+            runtime.startTaskWithSync(
+                runtime.startSeed(false, now),
+                { atStoreStep = runtime.dataset(Dataset.ONECRL) },
+            ) {
+                now
+            }
+        assertFalse(assertNotNull(atStoreStep).staleGateOpen, "shut until a sync attempt completes")
+        assertEquals(SyncFailure.BACKOFF, end.firstSync?.failure, "${end.firstSync}")
+        assertTrue(server.fetcher.requests.isEmpty(), "under the backoff nothing is fetched")
+        assertEquals(now, oneCrlUpdater().datasetLastAttemptAtMillis)
+        assertTrue(assertNotNull(runtime.dataset(Dataset.ONECRL)).staleGateOpen)
+        assertEquals(setOf(dev.revokt.Rule.STALE), runtime.oneCrlRules())
+    }
+
+    @Test
     fun `beside a fetching source the OneCRL seed's gate opens once a sync attempt completes, a failed one too`() {
         val server = Server()
         serveOneCrl(server, OneCrlPart())
@@ -97,16 +130,27 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     // resetState() and the OneCRL part.
 
     @Test
-    fun `resetState() with a OneCRL store read that throws swaps nothing and fails, the served OneCRL kept`() {
-        val server = Server()
-        serveOneCrl(server, OneCrlPart())
-        val runtime = runtime(seed2(), server)
-        start(runtime)
-        val served = assertNotNull(runtime.dataset(Dataset.ONECRL)?.generationId)
-        storage.failRead = { if (it == "onecrl/all/current") java.io.IOException("disk") else null }
-        val end = runtime.reset { now + hour }
-        assertNotNull(end.failure, "a reset whose OneCRL read stays unresolved does not succeed")
-        assertEquals(served, runtime.dataset(Dataset.ONECRL)?.generationId, "never an empty OneCRL in its place")
+    fun `resetState() is all or nothing - an unresolved read of either dataset keeps both old generations and the engine's`() {
+        for (failing in listOf("onecrl/all/current", pointerKey)) {
+            storage.failRead = { null }
+            storage.inner.names().forEach(storage.inner::delete)
+            reset()
+            var current = seed2().bytes()
+            val runtime = runtime(SeedSource.of { ByteArrayInputStream(current) })
+            start(runtime)
+            val engine = runtime.engine as TestEngine
+            val oldCrlite = assertNotNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+            val oldOneCrl = assertNotNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+            assertEquals(oldCrlite, engine.live)
+            // A newer seed, both parts distinguishable from the served ones.
+            current = Seed(ts = ts + hour, oneCrl = partAt(oneTs + hour)).bytes()
+            storage.failRead = { if (it == failing) java.io.IOException("disk") else null }
+            val end = runtime.reset { now + hour }
+            assertNotNull(end.failure, "$failing: an unresolved reset does not succeed")
+            assertEquals(oldCrlite, runtime.dataset(Dataset.CRLITE)?.generationId, failing)
+            assertEquals(oldOneCrl, runtime.dataset(Dataset.ONECRL)?.generationId, failing)
+            assertEquals(oldCrlite, engine.live, "$failing: the engine keeps its generation")
+        }
     }
 
     @Test
@@ -139,13 +183,17 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `an unreadable CRLite store does not stop the OneCRL part's re-check`() {
+    fun `an unresolved CRLite store read does not stop the OneCRL part's re-check`() {
         var current = seed2().bytes()
         val runtime = runtime(SeedSource.of { ByteArrayInputStream(current) })
-        start(runtime)
-        current = seed2(partAt(oneTs + hour)).bytes()
+        // CRLite's store read throws from the start: its read stays unresolved, and sync() re-reads it first.
         storage.failRead = { if (it == pointerKey) java.io.IOException("disk") else null }
+        start(runtime)
+        assertTrue(runtime.storeReadUnresolved)
+        assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId)
+        current = seed2(partAt(oneTs + hour)).bytes()
         val recheck = runtime.syncStep(now + hour).result
+        assertTrue(runtime.storeReadUnresolved, "the re-read stays unresolved")
         assertEquals(SyncOutcome.FAILED, recheck.outcome, "$recheck")
         assertEquals(Dataset.CRLITE, recheck.dataset)
         assertEquals(SyncFailure.STORE_FAILED, recheck.failure)
@@ -192,9 +240,9 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
 
     @Test
     fun `a OneCRL store read that throws fails the part as STORE_FAILED with nothing written`() {
-        installed(loadBoth(seed2(partAt(oneTs - day))).second)
+        val pointed = installed(loadBoth(seed2(partAt(oneTs - day))).second).name
         reset(keepStore = true)
-        for (key in listOf("onecrl/all/updater.json", "onecrl/all/current")) {
+        for (key in listOf("onecrl/all/updater.json", "onecrl/all/current", oneCrlStore.generationKey(pointed))) {
             val before = contents()
             storage.failRead = { if (it == key) java.io.IOException("disk") else null }
             val (_, one) = loadBoth(seed2())

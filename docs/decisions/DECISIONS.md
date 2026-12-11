@@ -2330,7 +2330,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
     `resetState()` whose seed no longer carries OneCRL drops it. A `resetState()` whose `ONECRL` read stays unresolved
     swaps nothing and fails, as one whose `CRLITE` read does.
-  - The seed `STALE` gate is per dataset (§8): a seed's `ONECRL` generation's opens at once with no fetching source,
+  - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.
   - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
