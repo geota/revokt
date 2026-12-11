@@ -2246,3 +2246,23 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and `CRLSET` stay not exemptable. Declined: accepting only anchor-dependent exemptions for `ONECRL`, which would
   restrict the general `Exemption` API for one rule. Firefox has no OneCRL exemption, and Chrome and webpki apply their
   denylists whatever the anchor (onecrl.md §4); revokt's explicit exemption is its own.
+- 2026-12-10 (maintainer, #518): **an omitted listed intermediate on the Android plain delegate is a documented
+  residual, with no new mechanism (B167).** `verifiedChain` returns null and L1/L2 test only found paths; the preload
+  collection as recorded on 2026-10-23 holds none of the OneCRL-listed eMudhra intermediates (B124). Android's
+  platform trust may accept a chain through eMudhra's "EM DV TLS CA - G3B", cross-signed by the AOSP
+  root "AAA Certificate Services", on Conscrypt predating the 2026-11-03 blocklist import (`c549700e`;
+  `TrustManagerImpl.java:729-731, 777-779` at `dbd45d1b`). With the intermediate omitted, if the fallback does not
+  complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path, the `NO_ISSUER` rule allows
+  in `DEFAULT` and rejects in `STRICT` for a keyable leaf; updated Conscrypt rejects G3B itself. §10 residual 19
+  records it, and §8's enterprise `NO_ISSUER` exemption is unchanged.
+  - This qualifies B139's "one way" rationale without changing its budget rule.
+  - Firefox builds its own path; if no intermediate is found it returns `ERROR_UNKNOWN_ISSUER`, otherwise
+    `GetCertTrust` rejects the listed intermediate on OneCRL. webpki has only the presented intermediates and returns
+    `UnknownIssuer` for the missing-issuer case.
+  - Chrome completes its own path and applies CRLSet and `kSPKIBlockList` on every path
+    (`cert_verify_proc_builtin.cc:685-697` at `87c0b533`); its source of the missing intermediate was not checked.
+  - Declined: giving the walker the bundled denylist's certificates as last-resort candidates after the preload,
+    which would need a format carrying certificates and break onecrl.md §3's guarantee that the denylist takes no
+    part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
+    issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
+    outcome after an incident.
