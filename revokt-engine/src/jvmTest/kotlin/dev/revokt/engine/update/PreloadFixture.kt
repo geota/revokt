@@ -8,6 +8,7 @@ package dev.revokt.engine.update
 import dev.revokt.Dataset
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
+import dev.revokt.MozillaRemoteSettings
 import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
@@ -151,11 +152,12 @@ internal open class PreloadFixture : MultiDatasetFixture() {
         now: Long = server.ts + hour,
         limits: FetchLimits = FetchLimits(),
         store: StoreLayout = intermediates,
+        remote: MozillaRemoteSettings = sources,
     ): SyncRun =
         RemoteSettingsSync(
             listOf(
                 IntermediatesDatasetSync(
-                    client(server.fetcher, sources, limits).forDataset(Dataset.INTERMEDIATES),
+                    client(server.fetcher, remote, limits).forDataset(Dataset.INTERMEDIATES),
                     store,
                     snapshot,
                     logger,

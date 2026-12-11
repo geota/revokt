@@ -310,8 +310,9 @@ internal abstract class DatasetSync(
      * it did not; [live] when [stored] is the pointer's `live`, which the dataset's last verified poll verified. By
      * default the generation is its records: published under its id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL`
      * file the time of its last verified poll as its age (`datasetVerifiedPollAtMillis`, only for the `live`; else, and
-     * when it is absent or the source's `lastVerifiedLastModified` is not its signed `<ts>`, the signed `<ts>`, so a lost
-     * poll time, a poll of another generation or a fallback never makes data look fresher, B169), with the
+     * when it is absent, the configured source's `lastVerifiedLastModified` is not its signed `<ts>` or that source's
+     * `lastVerifiedAtMillis` is not the poll time, the signed `<ts>`, so a lost poll time, a poll of another generation or
+     * source, or a fallback never makes data look fresher, B169), with the
      * [evidence] an L1/L2 dataset carries and the [preload] set an `INTERMEDIATES` one is. A store read here goes through
      * [storeRead].
      */
@@ -328,10 +329,15 @@ internal abstract class DatasetSync(
         val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
         val fromSeed = file.seedFormat != null
         val attempt = updater?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE
-        // The verified poll is this generation's only when it is the pointer's live and the source's cursor is its own
-        // signed <ts> (B169): an install whose updater.json write was lost, or any other candidate, ages from its <ts>.
-        val cursor = updater?.sources?.get(client.source.sourceId)?.lastVerifiedLastModified
-        val polledAt = updater?.datasetVerifiedPollAtMillis?.takeIf { live && cursor == file.lastModified }
+        // The verified poll is this generation's only when it is the pointer's live, the configured source's cursor is
+        // its signed <ts>, and that source's lastVerifiedAtMillis is the poll time, which every verified poll stamps in
+        // the same write (B169): a lost updater.json write, another source's poll, a cursor written without a fresh poll
+        // or any other candidate ages from the signed <ts>.
+        val entry = updater?.sources?.get(client.source.sourceId)
+        val polledAt =
+            updater?.datasetVerifiedPollAtMillis?.takeIf {
+                live && entry?.lastVerifiedLastModified == file.lastModified && entry.lastVerifiedAtMillis == it
+            }
         val age = if (polled) polledAt ?: file.lastModified else file.lastModified
         return DatasetGeneration(
             generationId = stored.generationId,
@@ -590,8 +596,10 @@ internal abstract class DatasetSync(
             val decision = SyncRules.decide(ts, record.watermarkMillis, live)
             // The live generation's install activated but its flip did not land: retry it, never stop (#190).
             // Never back: a pointer whose live is newer than the served generation and reads is left alone (#335 review).
-            val reflip = decision == SyncDecision.UNCHANGED && !reads.pointed() && !reads.newerLive(ts)
-            if (!reflip) decided(decision, ts)?.let { return Decision.End(it) }
+            // The pointer is read once here, for the re-flip and for whether the UNCHANGED persists its poll (B169).
+            val pointed = decision == SyncDecision.UNCHANGED && reads.pointed()
+            val reflip = decision == SyncDecision.UNCHANGED && !pointed && !reads.newerLive(ts)
+            if (!reflip) decided(decision, ts, pointed)?.let { return Decision.End(it) }
             if (reflip) {
                 reflipped(ts)?.let { repaired ->
                     // The re-flip verified the served generation's changeset: a LAST_VERIFIED_POLL age restarts.
@@ -677,10 +685,14 @@ internal abstract class DatasetSync(
             }
         }
 
-        /** The sync for a changeset at [ts] that [decision] does not install, or null. */
+        /**
+         * The sync for a changeset at [ts] that [decision] does not install, or null; [pointed] when the pointer names
+         * the served generation as `live`, read once by [decide] for an `UNCHANGED`.
+         */
         private fun decided(
             decision: SyncDecision,
             ts: Long,
+            pointed: Boolean,
         ): SyncResult? =
             when (decision) {
                 SyncDecision.INSTALL -> {
@@ -691,8 +703,7 @@ internal abstract class DatasetSync(
                     verifiedPoll()
                     // Persisted only for the generation the pointer names (B169): a fallback served beside a newer live
                     // ages from this poll in memory, and its poll never reaches updater.json to be read for the newer one.
-                    val persisted = reads.pointed()
-                    end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind), verifiedPoll = persisted))
+                    end(Ended(null, "$ts is live", verifiedAt = ts.takeIf(reads::behind), verifiedPoll = pointed))
                 }
 
                 SyncDecision.ROLLBACK_REFUSED -> {

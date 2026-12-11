@@ -13,6 +13,7 @@ import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.verify.X5uChainFixture.Companion.millis
 import okio.ByteString.Companion.decodeHex
 import kotlin.test.Test
@@ -51,6 +52,8 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         assertEquals(t1, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
         assertEquals(ts, generation(Dataset.INTERMEDIATES).signedTimestampMillis)
         assertEquals(t1, preloadUpdater(t1).datasetVerifiedPollAtMillis)
+        // The verified poll stamps its source's lastVerifiedAtMillis in the same write (B169).
+        assertEquals(t1, preloadUpdater(t1).sources.getValue(source.sourceId).lastVerifiedAtMillis)
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
         assertEquals(
             listOf("${preload.url}&_since=$ts"),
@@ -167,5 +170,67 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         restart(t2 + hour)
         assertEquals("$b", generation(Dataset.INTERMEDIATES).generationId)
         assertEquals(b + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
+    }
+
+    @Test
+    fun `B169 a stale pointer to a generation of one source never takes the poll another source wrote`() {
+        installed(ts + hour)
+        val a = checkNotNull(preloadLive())
+        // Another source installs B: the dataset-wide poll time becomes its, and its own entry holds its cursor.
+        val b = ts + day
+        next(b)
+        val mirror = sources.newBuilder().sourceId("mirror").build()
+        preloadSync(preloadServer(), now = b + hour, remote = mirror).assert(SyncOutcome.INSTALLED)
+        assertEquals(b + hour, preloadUpdater(b + hour).datasetVerifiedPollAtMillis)
+        // A pointer restored from an older backup names A again, and the first source is configured again.
+        intermediates.point(Pointer(a, null))
+        restart(b + 2 * hour)
+        val served = generation(Dataset.INTERMEDIATES)
+        assertEquals("$ts", served.generationId)
+        assertEquals(ts, served.sourceTimestampMillis, "the first source's cursor is A's, but the poll is the mirror's")
+    }
+
+    @Test
+    fun `B169 an unpointed UNCHANGED that repairs a behind cursor leaves no poll to read for that generation`() {
+        installed(ts + hour)
+        val a = checkNotNull(preloadLive())
+        val b = ts + day
+        next(b)
+        preloadSync(preloadServer(), now = b + hour).assert(SyncOutcome.INSTALLED)
+        // An updater.json behind A (restored from an older copy), and a start that served A beside the newer B.
+        val record = preloadUpdater(b + hour)
+        val behind = record.sources.getValue(source.sourceId).copy(lastVerifiedLastModified = ts - 1)
+        intermediates.writeUpdater(record.copy(sources = record.sources + (source.sourceId to behind)), b + hour)
+        val key = intermediates.blobKey(pres.last().hash.decodeHex())
+        val saved = checkNotNull(storage.inner.read(key))
+        storage.inner.delete(key)
+        restart(b + 2 * hour)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        preload.ts = ts
+        pres = pres.filter { it.lastModified == ts }
+        val t3 = b + 3 * hour
+        preloadSync(preloadServer(), now = t3).assert(SyncOutcome.UNCHANGED)
+        // The cursor is repaired to A's <ts>, and the poll time stays B's: the two no longer describe one poll.
+        val after = preloadUpdater(t3)
+        assertEquals(ts, after.sources.getValue(source.sourceId).lastVerifiedLastModified)
+        assertEquals(b + hour, after.datasetVerifiedPollAtMillis)
+        storage.inner.write(key, saved)
+        intermediates.point(Pointer(a, null))
+        restart(t3 + hour)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        assertEquals(ts, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
+    }
+
+    @Test
+    fun `CRLite keeps its signed time after a verified UNCHANGED, and no poll time is written for it`() {
+        val server = Server()
+        sync(server).assert(SyncOutcome.INSTALLED)
+        // The server ignores If-None-Match: the changeset since <ts> is served and verifies, UNCHANGED.
+        server.overrides[server.sinceUrl(ts)] = { server.sinceResponse(ts) }
+        sync(server, now = ts + day).assert(SyncOutcome.UNCHANGED)
+        assertEquals(ts, live().sourceTimestampMillis)
+        assertNull(live().signedTimestampMillis)
+        assertNull(updater(ts + day).datasetVerifiedPollAtMillis)
+        assertEquals(ts + hour, sourceRecord(ts + day).lastVerifiedAtMillis)
     }
 }

@@ -266,6 +266,18 @@ internal class PreloadInstallTest : PreloadFixture() {
     }
 
     @Test
+    fun `a fatal error from a store read in the load-back is INTERNAL_ERROR with that error as its cause`() {
+        storage.failRead = {
+            val loadBack = storage.inner.names().any { n -> n.startsWith("intermediates/all/generations/") }
+            if (loadBack && it.startsWith("intermediates/all/blobs/")) OutOfMemoryError("test") else null
+        }
+        val run = preloadSync(preloadServer())
+        run.assert(SyncFailure.INTERNAL_ERROR)
+        assertIs<OutOfMemoryError>(run.result.cause)
+        assertNull(generation(Dataset.INTERMEDIATES).generationId)
+    }
+
+    @Test
     fun `the attachment base's Backoff counts when the bundle supplies every attachment`() {
         bundle = bundleOf()
         val server = preloadServer()
