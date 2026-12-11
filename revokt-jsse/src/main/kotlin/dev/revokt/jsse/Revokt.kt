@@ -5,6 +5,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
@@ -856,6 +857,8 @@ public class Revokt private constructor(
         var failure: Throwable? = null
         try {
             try {
+                // The lifecycle signal first: an inline I/O executor can swallow the loader's interrupt (spec §5.1).
+                runtime.cancelSyncs()
                 executor?.let(::stop)
                 // The loader has stopped, so close() is the reference's one writer: a start task it dropped before it
                 // ran left every dataset pending, and a step-0 waiter woken while pending would be allowed even under
@@ -1269,6 +1272,10 @@ public class Revokt private constructor(
         internal var seed: SeedSource? = null
             private set
 
+        /** The opt-in Chrome CRLSet source (crlset.md); null, the default, fetches no CRLSet. */
+        internal var crlSet: ChromeCrlSet? = null
+            private set
+
         private var verifier: SignatureVerifier? = null
 
         /** Verifies certificate signatures; default `JcaSignatureVerifier()`, created at the first read or at [build]. */
@@ -1398,6 +1405,8 @@ public class Revokt private constructor(
             private set
         internal var maxPreloadRecords: Int = RevoktLimits.MAX_PRELOAD_RECORDS
             private set
+        internal var maxCrxBytes: Long = RevoktLimits.MAX_CRX_BYTES
+            private set
         internal var maxTrustManagers: Int = MAX_TRUST_MANAGERS
             private set
 
@@ -1414,6 +1423,12 @@ public class Revokt private constructor(
 
         /** The seed (spec §6.5), the local data source; replaces an earlier one. `SeedSource.none()` opts out. */
         public fun seed(source: SeedSource): Builder = apply { seed = source }
+
+        /**
+         * The Chrome CRLSet source (crlset.md), opt-in: `ChromeCrlSet.FULL` for backends, `ANDROID_LOW_MEMORY` for
+         * Android apps; replaces an earlier one. Its `updateUrl` is checked at [build].
+         */
+        public fun crlSet(source: ChromeCrlSet): Builder = apply { crlSet = source }
 
         public fun signatureVerifier(verifier: SignatureVerifier): Builder = apply { signatureVerifier = verifier }
 
@@ -1491,6 +1506,9 @@ public class Revokt private constructor(
          */
         public fun maxPreloadRecords(records: Int): Builder = apply { maxPreloadRecords = records }
 
+        /** The CRLSet CRX cap, raisable only: [build] throws below `RevoktLimits.MAX_CRX_BYTES` (crlset.md). */
+        public fun maxCrxBytes(bytes: Long): Builder = apply { maxCrxBytes = bytes }
+
         /**
          * The cap on live trust managers (spec §5.1 `MAX_TRUST_MANAGERS`, default 16), overridable in both directions:
          * [build] throws below 1. It counts delegates, the default one's [Revokt.trustManager] included once read: at
@@ -1505,7 +1523,7 @@ public class Revokt private constructor(
          */
         public fun pkixFallback(enabled: Boolean): Builder = apply { pkixFallback = enabled }
 
-        /** Configures the sources (Kotlin DSL; Java: [remoteSettings] and [seed]). */
+        /** Configures the sources (Kotlin DSL; Java: [remoteSettings], [seed] and [crlSet]). */
         @JvmSynthetic
         public fun sources(block: Sources.() -> Unit): Builder = apply { Sources(this).block() }
 
@@ -1520,8 +1538,9 @@ public class Revokt private constructor(
          * Runs the spec §4 R checks, then builds the `Revokt`. Throws [IllegalArgumentException], naming the rule, when:
          * - a CRLite source (a seed counts, the default `SeedSource.bundled()` included) is configured with no channel
          *   (`CHANNEL_UNSET`);
-         * - the Remote Settings `baseUrl`, or a pinned `attachmentBaseUrl`, is not an `https` URL with a host, no
-         *   userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch path accepts;
+         * - the Remote Settings `baseUrl`, a pinned `attachmentBaseUrl` or the CRLSet's `updateUrl` is not an `https` URL
+         *   with a host, no userinfo, no query or fragment, and a port from 1 to 65535 or none: what the default fetch
+         *   path accepts;
          * - a download or record cap is below its `RevoktLimits` constant, or `maxTrustManagers` is below 1;
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
@@ -1546,6 +1565,11 @@ public class Revokt private constructor(
         @JvmSynthetic
         public fun seed(source: SeedSource) {
             builder.seed(source)
+        }
+
+        @JvmSynthetic
+        public fun crlSet(source: ChromeCrlSet) {
+            builder.crlSet(source)
         }
     }
 
@@ -1589,6 +1613,13 @@ public class Revokt private constructor(
             get() = builder.maxPreloadRecords
             set(value) {
                 builder.maxPreloadRecords(value)
+            }
+
+        @get:JvmSynthetic @set:JvmSynthetic
+        public var maxCrxBytes: Long
+            get() = builder.maxCrxBytes
+            set(value) {
+                builder.maxCrxBytes(value)
             }
 
         @get:JvmSynthetic @set:JvmSynthetic

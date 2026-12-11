@@ -198,6 +198,95 @@ class RevoktPollTest {
     }
 
     @Test
+    fun `close while Remote Settings is in flight starts no CRLSet request`() {
+        val entered = CountDownLatch(1)
+        val crlSet = AtomicInteger()
+        val blocking =
+            HttpFetcher { request ->
+                if (request.url.startsWith("https://clients2.google.com/")) {
+                    crlSet.incrementAndGet()
+                    status(204)
+                } else {
+                    entered.countDown()
+                    // Never answers: only the loader's interrupt (close) ends the sync's wait for it.
+                    CountDownLatch(1).await()
+                    status(503)
+                }
+            }
+        val revokt = bare().awaitDataMillis(0).crlSet(dev.revokt.ChromeCrlSet.FULL).open(blocking)
+        timer.rejectWhenShutdown = false
+        revokt.start()
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val loader = loaderThreads(revokt).single()
+        revokt.close()
+        assertTrue(!loader.isAlive, "the loader thread has exited when close() returns")
+        assertEquals(0, crlSet.get(), "the CRLSet source never started after the cancelled first source")
+        assertEquals(0, timer.count.get())
+    }
+
+    @Test
+    fun `close with an inline io executor, which swallows the loader's interrupt, starts no CRLSet request`() {
+        val entered = CountDownLatch(1)
+        val crlSet = AtomicInteger()
+        val blocking =
+            HttpFetcher { request ->
+                if (request.url.startsWith("https://clients2.google.com/")) {
+                    crlSet.incrementAndGet()
+                    status(204)
+                } else {
+                    entered.countDown()
+                    // On the loader itself: close()'s interrupt ends the wait, and FutureTask keeps the exception.
+                    CountDownLatch(1).await()
+                    status(503)
+                }
+            }
+        val inline =
+            bare()
+                .awaitDataMillis(0)
+                .crlSet(dev.revokt.ChromeCrlSet.FULL)
+                .also { b ->
+                    b.pollTimer = timer
+                    b.clock = clock
+                    b.logger = RevoktLogger { level, message, _ -> logs += level to message }
+                }.remoteSettings(remoteSettings())
+                .enforcement(Enforcement.OBSERVE)
+                .ioExecutor { it.run() }
+                .http(blocking)
+                .revocationEngine(engine)
+                .build()
+                .also { opened += it }
+        timer.rejectWhenShutdown = false
+        inline.start()
+        assertTrue(entered.await(10, TimeUnit.SECONDS))
+        val loader = loaderThreads(inline).single()
+        inline.close()
+        assertTrue(!loader.isAlive, "the loader thread has exited when close() returns")
+        assertEquals(0, crlSet.get(), "the lifecycle signal stops the step although the interrupt was lost")
+    }
+
+    @Test
+    fun `a raised maxCrxBytes reaches the CRX fetch`() {
+        val crx = "https://dl.google.com/crl-set.crx3"
+        val caps = ConcurrentLinkedQueue<Long>()
+        val fetcher =
+            HttpFetcher { request ->
+                when {
+                    request.url.startsWith("https://clients2.google.com/") -> status(302, "Location" to crx)
+                    request.url == crx -> status(404).also { caps += request.maxBodyBytes }
+                    else -> status(503)
+                }
+            }
+        val raised = 64L shl 20
+        val revokt =
+            bare()
+                .crlSet(dev.revokt.ChromeCrlSet.FULL)
+                .maxCrxBytes(raised)
+                .open(fetcher)
+        revokt.start()
+        assertEquals(listOf(raised), caps.toList())
+    }
+
+    @Test
     fun `a sync scheduled before close never runs`() {
         val feed = Feed(status(503))
         val revokt = bare().open(feed)

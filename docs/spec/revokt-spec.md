@@ -889,8 +889,9 @@ refused below the watermark", "while the store read stays unresolved nothing is 
 
 **The due-time gate** (`SyncGateTest`). An automatic trigger (the schedule, the start task's first sync, the §3
 worker, the §5.2 observer) is skipped when `now − s` is in `[0, POLL_INTERVAL − 1 h)`: `s` is the earliest
-`datasetLastSuccessAtMillis` (§6.5) of the datasets synced, `now` the sync's clock read, and 1 h the worker's flex. It
-is due when `s` is absent, unreadable, after `now` or before `seedInstalledAtMillis`, while the start task's store read is unresolved (its re-reads are
+`datasetLastSuccessAtMillis` (§6.5) of the datasets synced, those of the sources that take part in a sync step
+(crlset.md), `now` the sync's clock read, and 1 h the worker's flex. It
+is due when `s` is absent, unreadable, after `now` or before `seedInstalledAtMillis`, while the start task's store read of such a dataset is unresolved (its re-reads are
 never gated), and while the store step served no `live` generation for a dataset. The gate is read before the backoff
 check. A skip fetches, writes and returns nothing (`lastSync` unchanged); the schedule waits until `s + POLL_INTERVAL`
 plus the jitter, and the start task clears `pending`. The worker and the observer call the internal
@@ -910,7 +911,7 @@ nothing, and a timer the loader's shutdown refuses drops the task: `RevoktPollTe
 runs") → cancel the
 loader and await an in-flight install (a sync waiting on a fetch ends `FAILED` at the interrupt and installs nothing; a
 cancelled install never flips the pointer, closes an un-activated `PreparedGeneration` and deletes its own directory
-before returning), then the loader thread's exit, so no loader thread outlives `close()` (`RevoktPollTest` "close
+before returning; a CRLSet install's own rule is crlset.md's, its staged CRX kept), then the loader thread's exit, so no loader thread outlives `close()` (`RevoktPollTest` "close
 cancels a sync in flight, and nothing runs after it returns") → clear `pending`, so a step-0 waiter woken
 next under `ENFORCE` with no data meets `NO_DATA` (`ReadinessTest` "close before the start task ran wakes a
 step-0 waiter under ENFORCE to NO_DATA") → complete the internal `dataReady` future and the public `readyFuture()` (the
