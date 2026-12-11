@@ -30,6 +30,7 @@ import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.verify.crx.TestCrx
 import dev.revokt.verify.JcaSignatureVerifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -209,5 +210,50 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         val second = runtime.syncStep(now + 2 * hour)
         assertEquals(SyncOutcome.INSTALLED, second.result.outcome, "${second.result}")
         assertNull(second.fatal, "the earlier step's fatal error is not this one's")
+    }
+
+    @Test
+    fun `a request dispatched before close's signal and run after it never enters the fetcher`() {
+        val closed =
+            java.util.concurrent.atomic
+                .AtomicBoolean()
+        // A controlled dispatcher: each task is queued, the signal is set, and only then does the task run, on its
+        // own thread, so every loader-side check has passed and only the check inside the dispatched work can refuse.
+        val dispatched =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val io =
+            java.util.concurrent.Executor { task ->
+                dispatched.incrementAndGet()
+                Thread {
+                    closed.set(true)
+                    task.run()
+                }.start()
+            }
+        val caps =
+            CrliteRuntime.FetchCaps(
+                dev.revokt.RevoktLimits.MAX_FILTER_BYTES,
+                dev.revokt.RevoktLimits.MAX_JSON_BYTES,
+                dev.revokt.RevoktLimits.MAX_X5U_BYTES,
+                dev.revokt.RevoktLimits.MAX_CHANGESET_RECORDS,
+            )
+        val ref =
+            dev.revokt.engine.update
+                .SnapshotRef(emptySnapshot(false, false, 0, listOf(Dataset.CRLSET)))
+        val sync =
+            crlSetSyncOf(
+                crlSetSource,
+                crlFetcher,
+                io.asCoroutineDispatcher(),
+                caps,
+                JcaSignatureVerifier(),
+                logger,
+            )(ref, storage) { closed.get() }
+        val run = sync.syncOnce(ts)
+        assertEquals(1, dispatched.get(), "the update check was dispatched")
+        assertTrue(crlFetcher.requests.isEmpty(), "the dispatched work never entered the fetcher")
+        assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+        assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled, "${run.result.cause}")
+        assertTrue(crlSetStore().updater(ts) !is StoreRead.Found, "nothing written")
     }
 }

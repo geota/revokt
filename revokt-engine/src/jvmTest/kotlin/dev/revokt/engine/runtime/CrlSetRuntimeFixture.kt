@@ -74,7 +74,7 @@ internal open class CrlSetRuntimeFixture : SeedFixture() {
     ) -> CrlSetSync =
         { ref, backend, cancelled ->
             CrlSetSync(
-                CrlSetClient(crlSetSource, crlFetcher, Dispatchers.Default),
+                CrlSetClient(crlSetSource, crlFetcher, Dispatchers.Default, closed = cancelled),
                 CrlSetStore(backend, crlSetSource, JcaSignatureVerifier(), CrxArchive.MAX_CRX_BYTES),
                 ref,
                 logger,

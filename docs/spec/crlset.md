@@ -53,8 +53,9 @@ to 6 h; a fatal one rethrown after scheduling). The one `SyncResult` takes the f
 due-time gate reads only the sources that sync (a CRLite channel alone is none), the CRLSet held due while its store
 step served no `live` generation or after a `resetState()`, until a sync of it succeeds; `signedSourceFailing` stays
 Remote Settings'. A CRLSet without Remote Settings polls alone. `close()`'s signal, which the loader's interrupt cannot
-lose, admits no CRLSet request after it, and a CRLSet install cancelled before its publish (the commit point) writes,
-publishes and flips nothing more, keeping a CRX it staged for reuse or prune; one past it finishes
+lose, admits no CRLSet request after it, and a CRLSet install cancelled before its commit point (the last check of the
+signal, just before the publish) writes, publishes and flips nothing more, keeping a CRX it staged for reuse or prune;
+one admitted there finishes, even if the signal comes after
 (`CrliteRuntimeCrlSetTest`, `CrliteRuntimeCrlSetCancelTest`, `RevoktPollTest`). With the
 defaults the fetcher contacts `clients2.google.com` and CRX hosts under `google.com` and `gvt1.com`, today
 `dl.google.com`, `www.google.com` and `edgedl.me.gvt1.com` (the NSC and egress allowlist; Appendix A).

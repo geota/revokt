@@ -2282,7 +2282,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   the selected result's fields (`FAILED`, `SKIPPED` or `INSTALLED`), a null `httpStatus` included, and only an all-`UNCHANGED`
   step takes the last response's status; a `close()` that cancels the loader (its lifecycle signal, which an inline I/O
   executor cannot lose as it loses the interrupt) after the first source starts no CRLSet request, and a CRLSet install
-  cancelled before its publish ends there with nothing more written, a staged CRX kept for the next install or prune;
+  cancelled before its commit point ends there with nothing more written, a staged CRX kept for the next install or
+  prune (the commit point is the last successful check of the signal, immediately before the publish: an install, like
+  a request or a staging write, admitted before the signal may finish after it);
   the gate and its unresolved-read hold read only the sources that sync (a channel alone makes CRLite no participant);
   and the CRLSet's unresolved store re-reads back off on their own count, 15 min doubling to 6 h (§5.1), a fatal one
   rethrown by the loader.

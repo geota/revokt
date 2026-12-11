@@ -449,8 +449,8 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
                 false
             }
         assertEquals(raised, sync.store.maxCrxBytes)
-        // A signed CRX over the default 32 MiB (an unread LICENSE pads it): installed and loaded back under the raised
-        // cap, refused by a store at the default one.
+        // A signed CRX over the default 32 MiB: installed and loaded back under the raised cap, refused by a store at the
+        // default one.
         // The crl-set entry itself is over 32 MiB (136,000 serials of 255 bytes), so the archive reader inflates an
         // entry past the default cap: the raised cap must reach that read, not only the file's size check.
         val big =

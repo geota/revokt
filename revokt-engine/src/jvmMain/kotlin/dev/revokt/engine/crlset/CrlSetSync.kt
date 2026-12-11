@@ -239,7 +239,10 @@ internal class CrlSetSync(
         /** The result once the install flipped and wrote `updater.json`: nothing after may undo it. */
         private var done: SyncResult? = null
 
-        /** Set at the publish: past it a cancellation no longer stops the install ([cancel]). */
+        /**
+         * Set when the last cancellation check before the publish succeeds (the commit point): past it a cancellation no
+         * longer stops the install ([cancel]).
+         */
         private var committed = false
 
         @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
