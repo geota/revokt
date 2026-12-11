@@ -68,8 +68,8 @@ internal fun reloadFailed(
     return ResetEnd(fatal ?: failure, fatal)
 }
 
-/** Whether this snapshot holds a generation for any dataset: what `resetState()`'s re-run yielded. */
-internal fun GenerationSnapshot.yieldsGeneration(): Boolean = datasets.values.any { it.generationId != null }
+/** Whether `resetState()`'s re-run, published on this private reference, activated a `CRLITE` generation. */
+internal fun SnapshotRef.servesCrlite(): Boolean = snapshot.datasets[Dataset.CRLITE]?.generationId != null
 
 /**
  * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: when [reloaded] holds a generation,

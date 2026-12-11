@@ -192,7 +192,9 @@ internal class RemoteSettingsSync(
             d: DatasetSync,
             ends: MutableMap<DatasetSync, Ended>,
         ): LoadedUpdater? {
-            if (d.unresolved) storeFailures += d.recover(now, seedRead())
+            // Only a dataset with a seed part reads the seed: an intermediates retry opens no archive.
+            val seeded = d.chain.seed != null && d.chain.seedEnabled
+            if (d.unresolved) storeFailures += d.recover(now, if (seeded) seedRead() else null)
             if (d.unresolved) {
                 logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: the store read is still unresolved")
                 ends[d] = Ended(d, stopped(SyncFailure.STORE_FAILED, d.dataset, null, null), null, threw = true)

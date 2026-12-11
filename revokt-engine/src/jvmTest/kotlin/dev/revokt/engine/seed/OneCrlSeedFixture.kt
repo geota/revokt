@@ -150,8 +150,10 @@ internal open class OneCrlSeedFixture : SeedFixture() {
     protected fun runtime(
         seed: SeedSource,
         fetchingSource: Server? = null,
+        intermediates: Boolean = false,
     ): CrliteRuntime {
-        val client = fetchingSource?.let { client(it.fetcher, sources) }
+        val withPreload = sources.newBuilder().collection(Dataset.INTERMEDIATES, "intermediates").build()
+        val client = fetchingSource?.let { client(it.fetcher, if (intermediates) withPreload else sources) }
         return CrliteRuntime(
             seed = seed,
             channel = CrliteChannel.COMPAT,
@@ -165,13 +167,42 @@ internal open class OneCrlSeedFixture : SeedFixture() {
             logger = logger,
             client = client,
             random = Random(1),
-            datasets = { c, backend, ref -> listOf(OneCrlDatasetSync.of(c, backend, ref, logger)) },
+            datasets = { c, backend, ref ->
+                listOfNotNull(
+                    OneCrlDatasetSync.of(c, backend, ref, logger),
+                    dev.revokt.engine.update.IntermediatesDatasetSync
+                        .of(c, backend, ref, logger)
+                        .takeIf { intermediates },
+                )
+            },
         )
     }
 
     protected val sources = source.newBuilder().collection(Dataset.ONECRL, "onecrl").build()
 
     protected fun CrliteRuntime.dataset(dataset: Dataset): DatasetGeneration? = snapshot.snapshot.datasets[dataset]
+
+    /**
+     * A source over [bytes] that counts its opens ([opens]) and, while [fault] is set, gives at the open it names a
+     * stream that [fault] makes (a source failing mid-load).
+     */
+    protected inner class Scripted(
+        var bytes: ByteArray,
+    ) {
+        var opens = 0
+        var fault: Pair<Int, (ByteArray) -> java.io.InputStream>? = null
+        val source: SeedSource =
+            SeedSource.of {
+                val n = opens++
+                fault?.takeIf { it.first == n }?.second?.invoke(bytes) ?: ByteArrayInputStream(bytes)
+            }
+    }
+
+    /** A stream that throws at its first read: the disk went away. */
+    protected fun broken(): java.io.InputStream =
+        object : java.io.InputStream() {
+            override fun read(): Int = throw java.io.IOException("the disk went away")
+        }
 
     protected fun start(runtime: CrliteRuntime) {
         runtime.startTask(runtime.startSeed(false, now)) { now }
