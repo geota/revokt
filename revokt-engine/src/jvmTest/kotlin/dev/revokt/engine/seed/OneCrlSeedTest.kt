@@ -168,6 +168,26 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `beside a current CRLite generation a bad attachment body still stops the OneCRL part writing`() {
+        // CRLite is skipped and writes nothing; the OneCRL part's write is the first, so its commit gate checks every
+        // body against the CRLite part's signed records, finds the bad one, and reports the seed's fault once.
+        installedAt(ts + hour)
+        reset(keepStore = true)
+        val bad =
+            seed2().apply {
+                bodies =
+                    mapOf(delta.filename to delta.body.copyOf().also { it[0] = (it[0] + 1).toByte() })
+            }
+        bad.index = Seed().index()
+        val (crlite, one) = loadBoth(bad)
+        assertIs<SeedLoad.Skipped>(crlite, "$crlite")
+        val unreadable = assertIs<SeedLoad.Unreadable>(one, "$one")
+        assertTrue("does not match its signed size and hash" in unreadable.detail, unreadable.detail)
+        assertEquals(Dataset.CRLITE, unreadable.warnings.single().dataset, "reported once, as the seed's")
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+    }
+
+    @Test
     fun `a bad local header in an attachment no part inflates still fails both parts`() {
         // A newer stored CRLite generation: the CRLite part is skipped and never reads its attachments, so only the
         // read's whole pass over every local header finds the fault.

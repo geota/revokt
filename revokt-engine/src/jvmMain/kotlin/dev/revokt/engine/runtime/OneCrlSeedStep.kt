@@ -22,6 +22,8 @@ import dev.revokt.engine.update.DatasetChain
 import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.RemoteSettingsSync
 import dev.revokt.engine.update.SnapshotRef
+import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.restoreInterrupt
 
 /**
  * The seed's `ONECRL` part in a [CrliteRuntime] (onecrl.md §2 "The seed"): its own [SeedLoader], under the seed-load rule
@@ -136,18 +138,38 @@ internal class OneCrlSeedStep(
     }
 
     /**
+     * Whether the `ONECRL` store reads (its pointer and `updater.json`) at [nowMillis]: `resetState()` checks it before
+     * `CRLITE`'s re-run can activate anything, so a read that would stay unresolved ends the reset first. True with no
+     * `ONECRL` chain. A fatal error propagates.
+     */
+    @Suppress("TooGenericExceptionCaught") // Any throw of a store read is the read's: it would stay unresolved.
+    fun readable(nowMillis: () -> Long): Boolean {
+        val store = chain?.store ?: return true
+        return try {
+            store.pointer()
+            store.updater(nowMillis())
+            true
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            if (isFatal(t)) throw t
+            false
+        }
+    }
+
+    /**
      * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
-     * unresolved, for the next sync to re-read) with a seed loader over [ref]. Its store failures, and whether the read
-     * stays unresolved, in which case the reset must swap nothing ([CrliteRuntime.reset]).
+     * unresolved, for the next sync to re-read) with a seed loader over [ref]. Its store failures go to [count]; returns
+     * whether the read stays unresolved ([CrliteRuntime.reset]).
      */
     fun reseed(
         nowMillis: () -> Long,
         ref: SnapshotRef,
         read: SeedRead?,
-    ): Pair<Int, Boolean> {
-        val chain = chain ?: return 0 to false
-        val failures = chain.recover(nowMillis(), read, ref, loader(chain, ref))
-        return failures to chain.unresolved
+        count: (Int) -> Unit,
+    ): Boolean {
+        val chain = chain ?: return false
+        count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
+        return chain.unresolved
     }
 }

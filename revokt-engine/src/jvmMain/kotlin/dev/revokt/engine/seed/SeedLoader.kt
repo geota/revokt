@@ -462,7 +462,7 @@ internal class SeedLoader(
                     is SeedRead.Read -> seed
                 }
             if (oneCrl) return oneCrlSteps(read)
-            read.archiveFault?.let { return unreadable(it, null, 0, part = false) }
+            read.archiveFault?.let { return archiveFaulted(read, it) }
             val part =
                 when (val crlite = read.crlite) {
                     is SeedRead.Part.Faulted -> return faulted(crlite)
@@ -471,6 +471,7 @@ internal class SeedLoader(
             val signed = part.signed
             val stored = stored { read() }
             decide(stored, signed.timestamp, signed.path)?.let { return it }
+            committing()?.let { return it }
             val bodies = Bodies()
             val bySeedEntry = part.attachments.zip(part.signedPlaced).toMap()
             val caps =
@@ -507,7 +508,7 @@ internal class SeedLoader(
          */
         private fun oneCrlSteps(read: SeedRead.Read): SeedLoad {
             // The whole archive's fault takes precedence over this part's own: it ends both parts as the seed's.
-            read.archiveFault?.let { return unreadable(it, null, 0, part = false) }
+            read.archiveFault?.let { return archiveFaulted(read, it) }
             val signed =
                 when (val part = read.oneCrl) {
                     null -> return SeedLoad.NoPart()
@@ -516,16 +517,16 @@ internal class SeedLoader(
                 }
             val stored = stored { read() }
             decide(stored, signed.timestamp, signed.path)?.let { return it }
+            committing()?.let { return it }
             return installedRecords(file(signed, read.seedFormat), stored.updater, noneLoaded(stored))
         }
 
         /**
          * The `CRLITE` part's attachments read from [read]'s archive under [caps], each given to [consume] (checked
-         * against its signed record and written as its blob). A fault of the source or the zip, or the archive changed
-         * since the read, is the archive's: [SeedRead.Read.archiveFault] is set, so no part not yet loaded loads, and it
-         * propagates. A fault [consume] throws (a body that differs from its signed record, this part's; a store write,
-         * the store's) cut the pass short before its identity check, so the archive is passed over once more, whole,
-         * before that fault stands: an archive that changed is the archive's fault instead.
+         * against its signed record and written as its blob), after [committing] passed the archive whole. A fault of the
+         * source or the zip, or a body that differs from its signed record (the bodies were checked, so the archive
+         * changed since), is the archive's: [SeedRead.Read.archiveFault] is set, so the `ONECRL` part, loaded after, does
+         * not write either, and the fault propagates. A store write that fails is the store's alone.
          */
         @Suppress("TooGenericExceptionCaught", "ThrowsCount") // A source throwable is the archive's; a throw per end.
         private fun readAttachments(
@@ -533,39 +534,46 @@ internal class SeedLoader(
             caps: List<Pair<ZipEntry, Long>>,
             consume: (ZipEntry, ByteArray) -> Unit,
         ) {
-            try {
-                read.archive.read(caps) { entry, bytes ->
-                    try {
-                        consume(entry, bytes)
-                    } catch (t: Throwable) {
-                        throw ConsumerFault(t)
+            val fault =
+                try {
+                    read.archive.read(caps) { entry, bytes ->
+                        try {
+                            consume(entry, bytes)
+                        } catch (t: Throwable) {
+                            throw ConsumerFault(t)
+                        }
                     }
+                    return
+                } catch (f: ConsumerFault) {
+                    val cause = checkNotNull(f.cause)
+                    if (cause !is PartFault) throw cause
+                    cause
+                } catch (t: Throwable) {
+                    t
                 }
-            } catch (f: ConsumerFault) {
-                val cause = checkNotNull(f.cause)
-                val store = inStore
-                inStore = false
-                archiveFault(read) { read.archive.readAll(emptyList()) { _, _ -> } }
-                inStore = store
-                throw cause
-            } catch (t: Throwable) {
-                archiveFault(read) { throw t }
-            }
+            read.archiveFault = fault.message ?: fault.toString()
+            read.claimReport()
+            throw fault
         }
 
-        /** [block], a read of [read]'s archive: anything it throws is the archive's fault, recorded, then rethrown. */
-        @Suppress("TooGenericExceptionCaught") // Every throwable of the source is the archive's (§6.5).
-        private inline fun archiveFault(
-            read: SeedRead.Read,
-            block: () -> Unit,
-        ) {
-            try {
-                block()
-            } catch (t: Throwable) {
-                read.archiveFault = t.message ?: t.toString()
-                throw t
-            }
+        /**
+         * The commit gate (verify all, then commit; onecrl.md §2): before this part's first write, the read's
+         * [SeedRead.Read.commitGate] passes the archive whole, every attachment body checked against its signed record.
+         * Null when it passed; otherwise the load ends as the whole seed's fault, and nothing is written.
+         */
+        private fun committing(): SeedLoad? {
+            val read = seed as? SeedRead.Read ?: return null
+            return read.commitGate()?.let { archiveFaulted(read, it) }
         }
+
+        /**
+         * The archive's fault [detail], found after the read's own checks: `SEED_UNREADABLE` for both parts, reported once,
+         * as the seed's (`CRLITE`), by whichever part meets it first.
+         */
+        private fun archiveFaulted(
+            read: SeedRead.Read,
+            detail: String,
+        ): SeedLoad = unreadable(detail, null, storeFailures, part = read.claimReport(), dataset = Dataset.CRLITE)
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
@@ -666,30 +674,43 @@ internal class SeedLoader(
             val floor = maxOf(ts + 1, engineLive ?: Long.MIN_VALUE)
             val candidates = stored { scan(floor) }
             val adopted = candidates.firstOrNull { (name, file) -> stored { adoptable(name, file, seed) } }
-            if (adopted != null) {
-                val (name, file) = adopted
-                if (sync) return servedAdoption(stored, name, file)
-                stored {
-                    // The record read (an absent or malformed one replaced), its watermark raised to the adopted <ts>,
-                    // before the flip: a failed flip then leaves an honest failure, and the next load adopts again.
-                    val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
-                    store.writeUpdater(attempted(stored.updater.copy(watermarkMillis = watermark)), now)
-                    store.point(Pointer(name, null))
-                }
-                logger.safeLog(LogLevel.INFO, "${store.root}: adopted $name, newer than the seed's $ts")
-                return SeedLoad.Adopted(name, file.lastModified, storeFailures)
-            }
+            if (adopted != null) return adopt(stored, adopted.first, adopted.second, ts)
             // A served generation newer than the seed is kept; so is the previous the chain fell back to ([excluded])
             // when not older, as rule (a) keeps it (#336). An equal one otherwise is the seed's own, whose flip failed:
             // the seed installs again and heals the pointer.
             val kept = engineLive?.takeIf { it > ts || (passedOver.isNotEmpty() && it >= ts) } ?: return null
             if (sync) {
+                committing()?.let { return it }
                 healed(stored, ts, kept)?.let { return it }
                 // An equal served generation that fails Load's steps 1 to 3: the seed installs over it, as the sync's
                 // heal-install does (§6.5).
                 if (kept == ts && excluded.isEmpty()) return null
             }
             return skipped(stored, ts, kept)
+        }
+
+        /**
+         * Rule (b)'s adoption of the stored generation [name] ([file]), newer than the seed at [ts], once the commit gate
+         * passed: at the re-check, served first ([servedAdoption]); at `start()`, `updater.json` written from the record
+         * read with its watermark raised to the adopted `<ts>`, then the pointer flipped to it alone.
+         */
+        private fun adopt(
+            stored: Stored,
+            name: String,
+            file: GenerationFile,
+            ts: Long,
+        ): SeedLoad {
+            committing()?.let { return it }
+            if (sync) return servedAdoption(stored, name, file)
+            stored {
+                // The record read (an absent or malformed one replaced), its watermark raised to the adopted <ts>,
+                // before the flip: a failed flip then leaves an honest failure, and the next load adopts again.
+                val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
+                store.writeUpdater(attempted(stored.updater.copy(watermarkMillis = watermark)), now)
+                store.point(Pointer(name, null))
+            }
+            logger.safeLog(LogLevel.INFO, "${store.root}: adopted $name, newer than the seed's $ts")
+            return SeedLoad.Adopted(name, file.lastModified, storeFailures)
         }
 
         /**
@@ -812,7 +833,8 @@ internal class SeedLoader(
             stored: Stored,
             ts: Long,
             kept: Long,
-        ): SeedLoad.Skipped {
+        ): SeedLoad {
+            if (sync) committing()?.let { return it }
             val written = if (sync) attempted(stored.updater).also { stored { store.writeUpdater(it, now) } } else null
             return SeedLoad.Skipped(ts, kept, storeFailures, written)
         }
@@ -1076,6 +1098,7 @@ internal class SeedLoader(
         cause: Throwable?,
         storeFailures: Int,
         part: Boolean = true,
+        dataset: Dataset = this.dataset,
     ): SeedLoad.Unreadable {
         val reported = !oneCrl || part
         if (reported) logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
@@ -1083,13 +1106,14 @@ internal class SeedLoader(
             detail,
             cause,
             storeFailures,
-            if (reported) listOf(warning(WarningCode.SEED_UNREADABLE, detail)) else emptyList(),
+            if (reported) listOf(warning(WarningCode.SEED_UNREADABLE, detail, dataset)) else emptyList(),
         )
     }
 
     private fun warning(
         code: WarningCode,
         message: String,
+        dataset: Dataset = this.dataset,
     ): RevoktWarning =
         RevoktWarning
             .Builder()

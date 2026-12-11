@@ -30,8 +30,10 @@ import dev.revokt.engine.update.Placement
 import dev.revokt.engine.update.placeFilters
 import dev.revokt.engine.update.toFilterRecord
 import dev.revokt.engine.verify.X5uPath
+import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import okio.ByteString
+import okio.ByteString.Companion.toByteString
 
 /**
  * One read of a seed archive, shared by both parts' loads of one logical seed load (onecrl.md §2 "The seed",
@@ -67,12 +69,68 @@ internal sealed interface SeedRead {
         val oneCrl: Part<VerifiedPart>?,
     ) : SeedRead {
         /**
-         * A fault of the archive that a later read of it found (an attachment's local data, or the archive changed since
-         * this read), which fails every part not loaded yet: the parts load `CRLITE` first, and the `ONECRL` part checks
-         * it before it installs.
+         * A fault of the archive found after this read's checks: by [commitGate], or by the `CRLITE` part's install
+         * reading its attachments again. Neither part writes once it is set.
          */
         @Volatile
         var archiveFault: String? = null
+
+        /** Whether the archive's fault has been reported (once, as the seed's, `CRLITE`'s), so no other part repeats it. */
+        private var reported = false
+
+        /** Claims the one report of [archiveFault]: true for the first caller only. */
+        @Synchronized
+        fun claimReport(): Boolean = !reported.also { reported = true }
+
+        /** Whether [commitGate] has passed the archive whole; it runs at most once. */
+        private var gated = false
+
+        /**
+         * The check that precedes every write of either part (verify all, then commit): one more pass over the whole
+         * archive, which inflates every attachment of the `CRLITE` part's placed records under its cap and checks it
+         * against its signed size and SHA-256, every local header again, and the archive's identity at its end. Nothing
+         * is kept: the bodies are checked and dropped. It runs once, before the first write, so a load that writes
+         * nothing (a seed skipped beside a current stored generation, the common start) inflates nothing. Returns
+         * [archiveFault], null when the archive passed. With the `CRLITE` part faulted, no signed record binds the
+         * bodies, and the pass checks the structure and identity alone.
+         */
+        @Synchronized
+        @Suppress("TooGenericExceptionCaught") // §6.5: any throwable of the source is the archive's fault.
+        fun commitGate(): String? {
+            if (gated) return archiveFault
+            gated = true
+            archiveFault?.let { return it }
+            try {
+                val part = (crlite as? Part.Verified)?.value
+                val wanted =
+                    part
+                        ?.attachments
+                        ?.zip(part.signedPlaced) { e, r ->
+                            e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES)
+                        }.orEmpty()
+                val bySeedEntry =
+                    part
+                        ?.attachments
+                        ?.zip(part.signedPlaced)
+                        ?.toMap()
+                        .orEmpty()
+                archive.readAll(wanted) { entry, bytes ->
+                    val r = bySeedEntry.getValue(entry)
+                    if (bytes.size.toLong() != r.attachment.size ||
+                        bytes.toByteString().sha256() != r.attachment.sha256
+                    ) {
+                        throw SeedFormatException(
+                            "attachments/${r.attachment.filename} does not match its signed size and hash",
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                archiveFault = t.message ?: t.toString()
+                if (isFatal(t)) throw t
+            }
+            return archiveFault
+        }
 
         override fun toString(): String = "Read(seedFormat $seedFormat, crlite $crlite, oneCrl $oneCrl)"
     }
