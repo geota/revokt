@@ -60,6 +60,13 @@ public object RevoktLimits {
     @JvmField public val MAX_X5U_BYTES: Long = 64L shl 10
 
     /**
+     * A CRLSet CRX's cap, a stored one included, and each archive entry's while inflating (crlset.md, §5.1 limits): a
+     * fetched body over it is `FAILED` with `CRX_FETCH`, an entry `CRLSET_MALFORMED`, a stored file a failed load. The
+     * full cohort's CRX was 9,632,848 bytes on 2026-12-06.
+     */
+    @JvmField public val MAX_CRX_BYTES: Long = 32L shl 20
+
+    /**
      * Records a changeset may keep after channel filtering; more is rejected before any body fetch. 1,024: at about four
      * deltas a day, some 256 days, so the cap does not freeze a shipped client; the per-file caps still bound the bodies.
      */

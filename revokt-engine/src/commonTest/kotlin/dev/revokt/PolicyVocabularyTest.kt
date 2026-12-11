@@ -74,6 +74,7 @@ class PolicyVocabularyTest {
                         "RECORD_LAST_MODIFIED",
                         "SEED_SIGNED_TIME",
                         "LAST_VERIFIED_POLL",
+                        "NOT_AFTER",
                         "ARTIFACT_DATE",
                     ),
                 "EngineErrorProducer" to listOf("BOUNDARY", "ENGINE", "EXEMPTION"),

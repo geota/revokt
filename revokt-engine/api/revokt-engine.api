@@ -18,6 +18,30 @@ public final class dev/revokt/ChainSource : java/lang/Enum {
 	public static fun values ()[Ldev/revokt/ChainSource;
 }
 
+public final class dev/revokt/ChromeCrlSet {
+	public static final field ANDROID_LOW_MEMORY Ldev/revokt/ChromeCrlSet;
+	public static final field Companion Ldev/revokt/ChromeCrlSet$Companion;
+	public static final field FULL Ldev/revokt/ChromeCrlSet;
+	public synthetic fun <init> (Ldev/revokt/ChromeCrlSet$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun newBuilder ()Ldev/revokt/ChromeCrlSet$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/ChromeCrlSet$Builder {
+	public final fun allowedDomains (Ljava/util/Set;)Ldev/revokt/ChromeCrlSet$Builder;
+	public final fun build ()Ldev/revokt/ChromeCrlSet;
+	public final fun crlSetKeySha256 ([B)Ldev/revokt/ChromeCrlSet$Builder;
+	public final fun publisherKeySha256 ([B)Ldev/revokt/ChromeCrlSet$Builder;
+	public final fun sourceId (Ljava/lang/String;)Ldev/revokt/ChromeCrlSet$Builder;
+	public final fun updateUrl (Ljava/lang/String;)Ldev/revokt/ChromeCrlSet$Builder;
+	public final fun userAgent (Ljava/lang/String;)Ldev/revokt/ChromeCrlSet$Builder;
+}
+
+public final class dev/revokt/ChromeCrlSet$Companion {
+}
+
 public final class dev/revokt/CrliteChannel : java/lang/Enum {
 	public static final field COMPAT Ldev/revokt/CrliteChannel;
 	public static final field DEFAULT Ldev/revokt/CrliteChannel;
@@ -306,6 +330,7 @@ public final class dev/revokt/Finding$VerifierError : dev/revokt/Finding {
 public final class dev/revokt/Freshness : java/lang/Enum {
 	public static final field ARTIFACT_DATE Ldev/revokt/Freshness;
 	public static final field LAST_VERIFIED_POLL Ldev/revokt/Freshness;
+	public static final field NOT_AFTER Ldev/revokt/Freshness;
 	public static final field RECORD_LAST_MODIFIED Ldev/revokt/Freshness;
 	public static final field SEED_SIGNED_TIME Ldev/revokt/Freshness;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -519,6 +544,7 @@ public final class dev/revokt/RevoktLifecycle : java/lang/Enum {
 public final class dev/revokt/RevoktLimits {
 	public static final field INSTANCE Ldev/revokt/RevoktLimits;
 	public static final field MAX_CHANGESET_RECORDS I
+	public static final field MAX_CRX_BYTES J
 	public static final field MAX_FILTER_BYTES J
 	public static final field MAX_JSON_BYTES J
 	public static final field MAX_PRELOAD_RECORDS I
@@ -757,6 +783,9 @@ public final class dev/revokt/SyncFailure : java/lang/Enum {
 	public static final field CHANGESET_FETCH Ldev/revokt/SyncFailure;
 	public static final field CHANGESET_MALFORMED Ldev/revokt/SyncFailure;
 	public static final field CLOCK_SKEW Ldev/revokt/SyncFailure;
+	public static final field CRLSET_MALFORMED Ldev/revokt/SyncFailure;
+	public static final field CRX_FETCH Ldev/revokt/SyncFailure;
+	public static final field CRX_INVALID Ldev/revokt/SyncFailure;
 	public static final field ENGINE_FAILED Ldev/revokt/SyncFailure;
 	public static final field FILTER_UNREADABLE Ldev/revokt/SyncFailure;
 	public static final field FORMAT_UNSUPPORTED Ldev/revokt/SyncFailure;
@@ -769,6 +798,7 @@ public final class dev/revokt/SyncFailure : java/lang/Enum {
 	public static final field SIGNATURE_INVALID Ldev/revokt/SyncFailure;
 	public static final field STORE_FAILED Ldev/revokt/SyncFailure;
 	public static final field TOO_MANY_RECORDS Ldev/revokt/SyncFailure;
+	public static final field UPDATE_CHECK Ldev/revokt/SyncFailure;
 	public static final field X5U_CHAIN Ldev/revokt/SyncFailure;
 	public static final field X5U_FETCH Ldev/revokt/SyncFailure;
 	public static final field X5U_URL Ldev/revokt/SyncFailure;
