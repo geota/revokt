@@ -26,6 +26,7 @@ class PathDetailTest {
             reportedPathSha256s = listOf(hash),
             candidatesDropped = 1,
             walkStats = WalkStats(1, 2),
+            rewalkEnd = RewalkEnd.BUDGET,
         )
 
     @Test
@@ -44,6 +45,7 @@ class PathDetailTest {
                 PathDetail(candidatesDropped = 1),
                 PathDetail(walkStats = WalkStats(1, 0)),
                 PathDetail(walkStats = WalkStats(0, 1)),
+                PathDetail(rewalkEnd = RewalkEnd.COMPLETE),
             )
         for (c in changed) assertNotEquals(PathDetail(), c, "$c")
         assertNotEquals<Any>(PathDetail(), "detail")
@@ -56,7 +58,7 @@ class PathDetailTest {
                 "anchorSnapshotId=7, usedFallback=true, pathsFound=1, reportedPathSha256s=[${"03".repeat(
                     32,
                 )}], candidatesDropped=1, " +
-                "walkStats=WalkStats(verifications=1, candidatesExplored=2)",
+                "walkStats=WalkStats(verifications=1, candidatesExplored=2), rewalkEnd=BUDGET",
             full().toString(),
         )
     }

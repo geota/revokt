@@ -64,7 +64,7 @@ class PolicyVocabularyTest {
                         "PLATFORM_ONLY",
                     ),
                 "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST"),
-                "ChainSource" to listOf("PLATFORM", "RECONSTRUCTED"),
+                "ChainSource" to listOf("PLATFORM", "RECONSTRUCTED", "MIXED"),
                 "ParseReason" to listOf("STRUCTURE", "OVERSIZE", "PRODUCER_UNKEYABLE"),
                 "KeyabilityClause" to
                     listOf("HEADER", "TBS_SHAPE", "INTEGER", "OID", "NAME", "TIME", "KEY", "EXTENSION"),
