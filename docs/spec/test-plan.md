@@ -297,8 +297,12 @@ tests; **live checks** are informational.
   OneCRL changeset with one valid record beside records carrying neither form, one member of a form, an undecodable or
   unpadded base64 value, or a 31-byte `pubKeyHash` → installs with the one valid entry, the others skipped and their
   count logged once at `WARN`; a record whose issuer-and-serial form does not decode beside a valid subject-and-key form
-  → skipped, with no fall back; a record that is not an object or has no string `id` → `FAILED` with `SCHEMA_REJECTED`,
-  the CRLite install of the same sync kept, the sync's `outcome` `FAILED` and `consecutiveFailures` advanced; a
+  → skipped, with no fall back; a change that is not an object → `FAILED` with `CHANGESET_MALFORMED`, a record with no
+  string `id` that is not a tombstone → `FAILED` with `SIGNATURE_INVALID` (no canonical payload), and a whole
+  collection holding a tombstone with no string `id` → `FAILED` with `SCHEMA_REJECTED` (the tombstone is left out of
+  the signed payload, so the collection verifies and reaches the schema), the live OneCRL generation, watermark and
+  cursor unchanged; each for `ONECRL` alone, the CRLite install of the same sync kept, the sync's `outcome` `FAILED`
+  and `consecutiveFailures` advanced; a
   `cert-revocations` changeset served for `onecrl` → installs with no entries (§10 residual 18); **(oc3)** 2,000 valid
   records (over `MAX_CHANGESET_RECORDS`) → installs; a record with `enabled: false` → enforced; a record with both
   forms → an issuer-and-serial entry only, a certificate matching only its subject and key not hit; **(oc4)** a OneCRL changeset older than the
@@ -313,8 +317,9 @@ tests; **live checks** are informational.
   `<ts>` is newer than the run's → the job fails, and a previous `seedFormat` 1 release sets no OneCRL floor; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
   the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part
   loaded; **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
-  its 1,918 records hits the certificate built to match it, and none hits after one byte of the issuer, serial, subject
-  or SPKI is changed; **(dl1)** `/revokt/denylist.json` on the classpath → `dataStates[DENYLIST]` with `generationId`
+  its 1,909 issuer-and-serial records hits the certificate built to match it, each of its 9 subject-and-key records hits
+  its subject with the SPKI hash it lists (no SPKI can be built from a SHA-256), and after one byte of the issuer,
+  serial, subject or SPKI hash is changed none hits but a record that lists the changed bytes; **(dl1)** `/revokt/denylist.json` on the classpath → `dataStates[DENYLIST]` with `generationId`
   its `date`, `freshness = ARTIFACT_DATE`, `pending = false` when `start()` returns; absent → no generation and no
   warning; **(dl2)** a `denylistFormat` of 2, a `date` of `2026.02.30`, an upper-case entry, two equal entries, or a
   file over `MAX_JSON_BYTES` → `SEED_UNREADABLE` with `dataset = DENYLIST`, sticky, no generation, `start()` returning;

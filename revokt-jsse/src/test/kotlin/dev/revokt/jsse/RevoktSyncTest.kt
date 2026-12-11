@@ -510,11 +510,12 @@ class RevoktSyncTest {
         val clockError = IllegalStateException("clock")
         val loaderClock =
             object : Clock {
-                @Volatile var armed = true
+                @Volatile var loaderReads = 0
 
                 override fun now(): Instant {
-                    if (armed && Thread.currentThread().name.startsWith("revokt-loader")) {
-                        armed = false
+                    // The loader's first read is the store step's for ONECRL (onecrl.md §2, §6.5 crash recovery), its
+                    // second the first sync's.
+                    if (Thread.currentThread().name.startsWith("revokt-loader") && ++loaderReads == 2) {
                         entered.countDown()
                         release.await()
                         throw clockError

@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.CrliteChannel
+import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
@@ -194,12 +195,16 @@ class SyncGateTest {
         failure: SyncFailure? = null,
     ) = assertEquals(outcome to failure, this?.outcome to this?.failure, "$this")
 
-    /** A first instance whose start task installs the seed and syncs, `UNCHANGED`: the success, now, then closed. */
+    /**
+     * A first instance whose start task installs the seed and syncs, CRLite `UNCHANGED` and OneCRL, which a
+     * `seedFormat` 1 seed does not carry, `INSTALLED` (onecrl.md §2): the success, now, then closed.
+     */
     private fun succeeded(): Long {
         val revokt = open()
         revokt.start()
-        revokt.state.value.lastSync
-            .assert(SyncOutcome.UNCHANGED)
+        val first = revokt.state.value.lastSync
+        first.assert(SyncOutcome.INSTALLED)
+        assertEquals(setOf(Dataset.ONECRL), first?.installed?.keys, "$first")
         revokt.close()
         timer.clear()
         return clock.millis

@@ -27,6 +27,9 @@ class MozillaRemoteSettingsTest {
         assertEquals("https://firefox.settings.services.mozilla.com/v1", d.baseUrl)
         assertEquals("security-state", d.bucket)
         assertEquals("cert-revocations", d.collection(Dataset.CRLITE))
+        // onecrl.md §2: the onecrl collection is a default one, synced beside CRLite; no other dataset has one.
+        assertEquals("onecrl", d.collection(Dataset.ONECRL))
+        assertEquals(null, d.collection(Dataset.INTERMEDIATES))
         // The attachment base is read from the server (spec §7.1), under Mozilla's CDN domain.
         assertEquals(null, d.attachmentBaseUrl)
         assertEquals(setOf(mozillaCdn), d.allowedDomains)
@@ -316,6 +319,7 @@ class MozillaRemoteSettingsTest {
             "baseUrl=https://firefox.settings.services.mozilla.com/v1",
             "bucket=security-state",
             "CRLITE=cert-revocations",
+            "ONECRL=onecrl",
             "attachmentBaseUrl=null",
             "allowedDomains=[$mozillaCdn]",
             "x5uHostRewrites={}",
