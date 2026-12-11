@@ -235,12 +235,14 @@ private sealed interface Fallback {
  * that are not strict DER finds a path, and if so the first failing clause on it; null when it finds none, or when no
  * candidate is not strict DER (the second walk would repeat the first). A second walk that spends its budget is
  * [NotStrict.Budget]: whether only such a path exists is unknown, so the decision fails closed, as on the first walk's
- * budget. Its findings and counters are not reported.
+ * budget. Its findings and counters are not reported. With [anchorOnly] (after a `PRELOAD`-only walk, whose strict
+ * `PRELOAD` path a `PRELOAD` path through such a certificate does not beat) only an `ANCHOR` path counts.
  */
 private fun notStrictWalk(
     candidates: List<Cert>,
     index: CandidateIndex,
     context: DecideContext,
+    anchorOnly: Boolean = false,
 ): NotStrict? {
     if (candidates.all { it.strictDer } && !index.hasNotStrictDer) return null
     val walk =
@@ -258,7 +260,8 @@ private fun notStrictWalk(
         // changes its answer between the walks can still produce one, and then nothing is NOT_DER.
         is Walk.Found -> {
             walk.path.certs
-                .firstNotNullOfOrNull { it.derClause }
+                .takeIf { !anchorOnly || walk.path.terminal == TerminalKind.ANCHOR }
+                ?.firstNotNullOfOrNull { it.derClause }
                 ?.let { NotStrict.Path(it) }
         }
 
@@ -496,9 +499,14 @@ private class Decider(
     /**
      * Step 5's `Found`, final when its path ends at an anchor. A walk whose only path is `PRELOAD` runs step 6 first
      * (§5.1 step 5 [M2], §7.4 "The walk"): a usable fallback path is `FOUND([fallback], usedFallback = true)`; failing
-     * that the `PRELOAD` path is `FOUND`, keyed by its leaf issuer, with terminal `PRELOAD` and no anchor, beside the one
-     * `FallbackNotUsed` of step 6's reason. It is a found path for L3, so no `NO_ISSUER`, `FALLBACK_LIMIT` or `NOT_DER`
-     * exit applies.
+     * that, an `ANCHOR` path through a certificate that is not strict DER (the fallback's, or the second walk's that
+     * does not skip them) makes it `NOT_DER`, and a second walk that spends its budget
+     * `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as on a walk `NotFound`; a `PRELOAD` path through such a certificate
+     * does not beat the strict one, so an unsigned copy presented beside the chain cannot turn it into a reject; otherwise the
+     * `PRELOAD` path is `FOUND`, keyed by its leaf issuer, with terminal `PRELOAD` and no anchor. Each exit carries the
+     * one `FallbackNotUsed` of step 6's reason. A `PRELOAD` path is a found path for L3, so no `NO_ISSUER` or
+     * `FALLBACK_LIMIT` exit applies. Without the strict-DER rule, re-encoding a presented certificate's unsigned envelope
+     * would hide the `ANCHOR` path through it behind a shorter `PRELOAD` one, and with it any L1/L2 hit on it.
      */
     private fun found(
         walk: Walk.Found,
@@ -520,6 +528,33 @@ private class Decider(
                 notUsed = null,
             )
         }
+        val notUsed = (fallback as? Fallback.NotUsed)?.reason
+        // Step 6's strict-DER rule after a PRELOAD-only walk (B171): only an ANCHOR path through a certificate that is
+        // not strict DER counts, the fallback's or the second walk's; a spent second walk fails closed, as in notFound.
+        val second =
+            if (preload) {
+                notDerPath?.let { NotStrict.Path(it) }
+                    ?: notStrictWalk(candidates, index, context, anchorOnly = true)
+            } else {
+                null
+            }
+        val exit =
+            when (second) {
+                is NotStrict.Path -> {
+                    base(PathStatus.NOT_DER).apply { derClause = second.clause }
+                }
+
+                NotStrict.Budget -> {
+                    base(
+                        PathStatus.PATH_BUDGET_EXCEEDED,
+                    ).apply { reason = PathReason.EXPLORATION_BUDGET }
+                }
+
+                null -> {
+                    null
+                }
+            }
+        if (exit != null) return walked(walk, exit, emptyList(), emptyList(), leaf, notUsed)
         return walked(
             walk,
             base(PathStatus.FOUND).apply {
@@ -531,7 +566,7 @@ private class Decider(
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),
             leaf = leaf,
-            notUsed = (fallback as? Fallback.NotUsed)?.reason,
+            notUsed = notUsed,
         )
     }
 

@@ -330,7 +330,7 @@ internal class WalkerFuzzRun(
             return
         }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
-        if (walk is Walk.Found) {
+        if (walk is Walk.Found && !notStrictExit(walk, decision)) {
             // A PRELOAD walk runs the fallback first; the reference's, anchors only, has no path where the walk had none.
             ensure(status == PathStatus.FOUND && !decision.detail.usedFallback) { "P1: Found walk decided $status" }
             ensure(decision.detail.reportedPathSha256s == walk.path.certs.map { it.bytesHash }) { "P1: reported path" }
@@ -356,6 +356,29 @@ internal class WalkerFuzzRun(
         // P7: no ENGINE_ERROR, which DEFAULT would allow.
         ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
         ensure(d.verdict.findings.none { it is Finding.EngineError }) { "P7: an EngineError finding: ${d.verdict}" }
+    }
+
+    /**
+     * §5.1 step 6 (#566, B171): whether [decision] is a `PRELOAD`-only walk's strict-DER exit, `NOT_DER` or a spent second
+     * walk's `PATH_BUDGET_EXCEEDED`; if so, a presented certificate is not strict DER and the decision keeps no path or key.
+     */
+    private fun notStrictExit(
+        walk: Walk.Found,
+        decision: PathDecision,
+    ): Boolean {
+        val status = decision.path.status
+        val exit =
+            walk.path.terminal == TerminalKind.PRELOAD &&
+                (status == PathStatus.NOT_DER || status == PathStatus.PATH_BUDGET_EXCEEDED)
+        if (exit) {
+            ensure(
+                certs(world.presented).any { !it.strictDer },
+            ) { "P1: a PRELOAD walk decided $status with all strict" }
+            ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
+                "P1: a PRELOAD walk decided $status keeps a path or a key"
+            }
+        }
+        return exit
     }
 
     /** The production `decide` agrees with the harness within step 3's cut, and cuts above it with no walk. */

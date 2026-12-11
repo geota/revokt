@@ -707,7 +707,10 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    as at §5.5's catch boundary. The decision outcomes are:
    - walk `NotFound`, or [M2] a walk whose only path is `PRELOAD`, and the fallback finds a path → `Found([fallback], usedFallback = true)`.
    - no strict-DER path, but one through a certificate that is not, step 4's or step 6's path included, and [M2] a
-     `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`).
+     `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`). [M2] A walk whose
+     only path is `PRELOAD` and whose fallback found none is `NOT_DER` when an `ANCHOR` path through a certificate that is
+     not strict DER exists, and `PATH_BUDGET_EXCEEDED` when the search for one spends its budget; a `PRELOAD` path through
+     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)).
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
      step 1 (or step 1 did not run: the walker-only harness and `Evaluator.evaluate`) → `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` (the walk itself completed) and `FallbackNotUsed(SKIPPED)`.
    - walk `NotFound` and the fallback failed (`FallbackNotUsed(FAILED)`): on a trust-manager binding (and `Revokt.evaluate`, which always runs step 1), **any** such walk

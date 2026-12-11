@@ -103,7 +103,8 @@ use is `Found([fallback], usedFallback = true)`, and failing that the `PRELOAD` 
 `terminalKind = PRELOAD` and `anchorSha256 = null` (§5.1 invariant), beside step 6's `FallbackNotUsed`. A `PRELOAD`
 path is a found path for L3, so `NO_ISSUER` does not fire for it. A walk with no path at all, where a path through a
 presented certificate that is not strict DER exists, is `NOT_DER` (§5.1 step 6) when that path ends at a preload
-certificate as when it ends at an anchor (walker fixture (au)).
+certificate as when it ends at an anchor; a walk with only a `PRELOAD` path the fallback did not replace is `NOT_DER`
+when such a path ends at an anchor (walker fixture (au)).
 
 **The `NOT_ENROLLED` split** (decision step 8; `EnrolmentSplitTest`). When the engine answers `NOT_ENROLLED` for an
 evaluated key and the decision's index holds a preload set, the key is looked up among the preload keys: a key among

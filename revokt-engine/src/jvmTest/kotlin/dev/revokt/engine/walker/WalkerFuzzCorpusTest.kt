@@ -143,6 +143,32 @@ class WalkerFuzzCorpusTest {
                 "round5-preload-retired" to input(26, 3, 8, Preload(0, retired = true), revoked = false),
                 "round5-preload-nested" to input(27, 4, 8, Preload(0), Preload(1, retired = true)),
                 "round5-preload-recover" to input(28, 3, 8, Preload(1, retired = true), Recover(1), Stuff(4, true, 0)),
+                // #566: a re-encoded presented issuer above a preloaded one leaves a PRELOAD-only strict walk, decided
+                // NOT_DER (P3's ReEncode exception); found by #564's soak with the issuer listed.
+                "issue566-reencode-above-preload" to
+                    input(
+                        -7_285_923_941_058_041_825,
+                        2,
+                        12,
+                        ReEncode(-1_380_166_357, replace = true),
+                        Preload(1_325_605_292),
+                        revoked = false,
+                        throwSelector = 1_931_059_844,
+                        permuteSeed = 187_497_550_141_397_537,
+                    ),
+                "issue566-reencode-above-preload-deep" to
+                    input(
+                        2_887_559_802_720_790_721,
+                        9,
+                        4,
+                        DepthPad(145_770_814, 14),
+                        SelfSignedNonAnchor(-1_515_787_509),
+                        ReEncode(177_670_418, replace = true),
+                        Preload(-356_539_515),
+                        revoked = false,
+                        throwSelector = 97_050_132,
+                        permuteSeed = -7_448_779_193_034_111_136,
+                    ),
             )
     }
 }
