@@ -541,7 +541,8 @@ tests; **live checks** are informational.
   CA, one whose `pathLenConstraint` the path below exceeds, and one whose nameConstraints refuse the leaf → refused
   before their link, as any candidate (`ALL_CANDIDATES_INVALID`, or the path stopping below the refused one); a
   presented issuer that is not strict DER whose only path ends at a preload certificate → walk `NotFound(NO_CANDIDATE)`,
-  decided `NOT_DER` (B144).
+  decided `NOT_DER` (B144); leaf → X (preload) → Y → R with Y re-encoded → walk `Found` (leaf→X), `PRELOAD`, decided
+  `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
