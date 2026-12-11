@@ -356,6 +356,26 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a start beside current stored generations skips the seed and never inflates an attachment`() {
+        // A start opens the seed twice for start()'s header check and three times for the read (the central directory,
+        // seed.json, the fixed entries' pass). Installing into an empty store adds the commit gate's pass and CRLite's
+        // attachment read; beside the seed's own stored generations the seed is skipped and nothing is written, so neither
+        // runs and no attachment is inflated.
+        val scripted = Scripted(seed2().bytes())
+        start(runtime(scripted.source))
+        assertEquals(7, scripted.opens, "an install: the header, the read, the commit gate and the attachments")
+        val before = contents()
+        reset(keepStore = true)
+        scripted.opens = 0
+        val again = runtime(scripted.source)
+        start(again)
+        assertEquals(5, scripted.opens, "skipped: the header and the read alone, no commit gate, no attachment read")
+        assertNotNull(again.dataset(Dataset.CRLITE)?.generationId)
+        assertNotNull(again.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(before, contents(), "nothing written")
+    }
+
+    @Test
     fun `an interrupt after CRLite's reset install activated completes the swap, never splits it`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
