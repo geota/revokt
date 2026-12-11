@@ -112,8 +112,9 @@ public class MozillaRemoteSettings private constructor(
     }
 
     /**
-     * The collection [dataset] is fetched from, or null when none: by default `cert-revocations` for [Dataset.CRLITE]
-     * and `onecrl` for [Dataset.ONECRL] (onecrl.md §2), which a fetching source syncs beside CRLite in every sync.
+     * The collection [dataset] is fetched from, or null when none: by default `cert-revocations` for [Dataset.CRLITE],
+     * `onecrl` for [Dataset.ONECRL] (onecrl.md §2) and `intermediates` for [Dataset.INTERMEDIATES] (spec §7.4), which a
+     * fetching source syncs beside CRLite in every sync.
      */
     @RevoktInternalApi
     public fun collection(dataset: Dataset): String? = collections[dataset]
@@ -176,7 +177,11 @@ public class MozillaRemoteSettings private constructor(
         internal var bucket: String = DEFAULT_BUCKET
             private set
         internal val collections: LinkedHashMap<Dataset, String> =
-            linkedMapOf(Dataset.CRLITE to CRLITE_COLLECTION, Dataset.ONECRL to ONECRL_COLLECTION)
+            linkedMapOf(
+                Dataset.CRLITE to CRLITE_COLLECTION,
+                Dataset.ONECRL to ONECRL_COLLECTION,
+                Dataset.INTERMEDIATES to INTERMEDIATES_COLLECTION,
+            )
         internal var attachmentBaseUrl: String? = null
             private set
         internal var allowedDomains: Set<String> = setOf(MOZILLA_CDN_DOMAIN)
@@ -231,6 +236,7 @@ public class MozillaRemoteSettings private constructor(
         private const val DEFAULT_BUCKET = "security-state"
         private const val CRLITE_COLLECTION = "cert-revocations"
         private const val ONECRL_COLLECTION = "onecrl"
+        private const val INTERMEDIATES_COLLECTION = "intermediates"
 
         // The domain of Mozilla's CDN, which serves the x5u chains and the attachments (spec §7.1).
         private const val MOZILLA_CDN_DOMAIN = "cdn.mozilla.net"

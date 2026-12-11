@@ -139,8 +139,13 @@ internal class OneCrlDatasetSync(
             maxJsonBytes: Long,
             maxChangesetRecords: Int,
         ): StoreLayout =
-            StoreLayout(storage, Dataset.ONECRL, null, maxJsonBytes, maxChangesetRecords) {
-                OneCrlRecords.read(it.records) is OneCrlRecords.Read.Entries
-            }
+            StoreLayout(
+                storage,
+                Dataset.ONECRL,
+                null,
+                maxJsonBytes,
+                maxChangesetRecords,
+                places = { OneCrlRecords.read(it.records) is OneCrlRecords.Read.Entries },
+            )
     }
 }

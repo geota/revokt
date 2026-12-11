@@ -76,7 +76,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
         file: GenerationFile = file(),
         store: StoreLayout = layout,
         serve: (StoredGeneration) -> DatasetGeneration? = { sync.serve(it, updater) },
-    ): InstallResult = installRecords(file, store, snapshot, publication, updater, logger, serve)
+    ): InstallResult = installRecords(file, store, snapshot, publication, updater, logger, serve = serve)
 
     @Test
     fun `an install writes the file alone, publishes it with evidence, flips the pointer, writes updater json`() {

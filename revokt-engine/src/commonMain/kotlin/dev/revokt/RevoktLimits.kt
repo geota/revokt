@@ -7,8 +7,8 @@ import kotlin.jvm.JvmField
 
 /**
  * The documented limits of spec §5.1 ("Limits" table), named exactly as the table names them; every duration is in
- * milliseconds (the spec's convention: time fields are stored as millis). Public are only the four download and
- * record caps the builder raises (spec §4 `limits { }`): `@JvmField val`, never `const val`, so a value is read at
+ * milliseconds (the spec's convention: time fields are stored as millis). Public are only the download and record caps
+ * the builder raises (spec §4 `limits { }`): `@JvmField val`, never `const val`, so a value is read at
  * runtime rather than inlined into consumers. The walker budgets and the other limits are internal (#221), and a
  * limit joins this object when the feature that reads it is built. A change to any value is a `spec` PR.
  */
@@ -71,6 +71,13 @@ public object RevoktLimits {
      * deltas a day, some 256 days, so the cap does not freeze a shipped client; the per-file caps still bound the bodies.
      */
     @JvmField public val MAX_CHANGESET_RECORDS: Int = 1_024
+
+    /**
+     * Records an `INTERMEDIATES` changeset may hold, in place of [MAX_CHANGESET_RECORDS] (spec §7.4 "Records"); more is
+     * `TOO_MANY_RECORDS` before any body fetch. It also caps the bundle's central directory at `2 ×` the cap `+ 1`
+     * entries. Mozilla's collection held 1,903 records on 2026-12-06.
+     */
+    @JvmField public val MAX_PRELOAD_RECORDS: Int = 8_192
 
     /** The listener ring's capacity: events no listener has read yet (spec §5.1 "Listeners"). */
     internal val EVENT_RING_CAPACITY: Int = 64
