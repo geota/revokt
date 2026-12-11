@@ -50,7 +50,7 @@ import okio.ByteString.Companion.toByteString
 import java.io.IOException
 
 /**
- * One walker-fuzzer input checked against spec §9.1's P1–P8 (`WalkerFuzzTest`). The world is
+ * One walker-fuzzer input checked against spec §9.1's P1–P9 (`WalkerFuzzTest`). The world is
  * `ChainGenerator.generate` of the input; both walkers use the platform canonicaliser, and each walk starts with the
  * cross-call memo cleared. The decision runs through `decideWalkerHarness` (no step-3 `MAX_PRESENTED` cut, so a spent
  * walk reaches steps 6 to 8) inside `evaluate`, under `DEFAULT`, with a CRLite stub that maps the honest key to
@@ -64,7 +64,10 @@ import java.io.IOException
  * reference: P1 and P2 cover `PRELOAD` terminals (with B143's first-recorded terminal), and P8 `Preload`. With
  * [WalkerFuzzInput.listed] the evaluation's L1/L2 stub lists one or two honest certificates above the leaf by issuer and
  * serial, as a OneCRL record does, so a copy of one is listed too and an attacker's certificate never is; P9 and the
- * re-walk halves of P1, P3 and P5 check the re-walk (#527), and P8 holds only with nothing listed. Three preload rules no generated
+ * re-walk halves of P1, P3 and P5 check the re-walk (#527), and P8's verdict clauses, which a hit changes, hold only
+ * with nothing listed. P9's listed-leaf clause cannot be reached here, since only certificates above the leaf are
+ * listed and the generator gives every certificate its own serial: `RewalkTest` "(pl4) a hit on the leaf runs no
+ * re-walk" and `PathLayerTest` (pl4) cover it. Three preload rules no generated
  * world can reach are the walker fixtures' (`WalkerPreloadTest`): `Preload` only moves honest plain CAs, so the issuer
  * rules and nameConstraints on a preload candidate are (au)'s; it always takes the certificate off the presented chain,
  * so a presented copy ending a `PRELOAD` path is (au)'s; and no property tells a `Found` walk from one whose budget ran
@@ -171,7 +174,18 @@ internal class WalkerFuzzRun(
     private val certified = world.mutations.filterIsInstance<Recover>().filter { it.certifiedBy != null }
     private val leafCertified = certified.any { it.child.mod(world.depth + 1) == 0 }
 
-    fun check() {
+    /** What [check] saw of the re-walk and of P3, for the committed inputs' own assertions (`WalkerFuzzCorpusTest`). */
+    class Outcome(
+        val rewalkEnd: RewalkEnd?,
+        val pathsFound: Int,
+        val onecrl: Boolean,
+        val p3: P3,
+    )
+
+    /** How P3 applied: not at all, lifted (and why), the certified bridge's clause, or both clauses checked. */
+    enum class P3 { NONE, LEAF_CERTIFIED, LISTED_CERTIFIED, BRIDGED, CHECKED }
+
+    fun check(): Outcome {
         val presented = world.presented
         val refKeys = reference.walk(presented)
         val byName = reference.walkByName(presented)
@@ -185,13 +199,14 @@ internal class WalkerFuzzRun(
         p9(walk, evaluated, refKeys + reference.walkPreload(presented), byName)
         production(evaluated.decision)
         p4(walk)
+        var p3 = P3.NONE
         if (input.throwKind == ThrowKind.NONE) {
             p6(walk)
-            if (listedIds.isEmpty()) {
-                if (world.mutations.none { it is Preload }) p8(walk, evaluated) else preloaded(walk, evaluated)
-            }
-            p3(walk, evaluated)
+            if (world.mutations.none { it is Preload }) p8(walk, evaluated) else preloaded(walk, evaluated)
+            p3 = p3(walk, evaluated)
         }
+        val detail = evaluated.decision.detail
+        return Outcome(detail.rewalkEnd, detail.pathsFound, Rule.ONECRL in evaluated.verdict.rules, p3)
     }
 
     private fun fail(message: String): Nothing = throw AssertionError("$message; $at")
@@ -459,10 +474,17 @@ internal class WalkerFuzzRun(
     }
 
     /**
-     * The re-walk halves of P1 and P5 (B149). A re-walk that spent a budget never gives `PATH_BUDGET_EXCEEDED`. When one
-     * ran, the decision's re-walk runs again here over the same memo, with this stub's clean test, so it stops where the
-     * evaluation's did: every path it completes is sound (P1), its own counters obey P5 under its fresh budgets, it ends
-     * as the evaluation's did, and the distinct paths, the first walk's included, are the decision's `pathsFound` (P9).
+     * The re-walk halves of P1 and P5, and P9's trigger, count and choice (B149).
+     *
+     * - **Trigger:** with something listed, a decision whose path the walk found (no fallback path) re-walks exactly when
+     *   that path carries a listed certificate and the leaf is not listed (onecrl.md §4); with nothing listed, never.
+     * - **Replay:** the evaluation's re-walk is replayed from the state it started in: a first walk of its own over a
+     *   fresh memo, then [enumerate] over that memo with this stub's clean test and the stop rule written out here (the
+     *   first clean `ANCHOR` path, or the first clean `PRELOAD` one after a `PRELOAD` first walk). Every path it completes
+     *   starts at the presented leaf and is sound (P1); its own counters obey P5 under its fresh budgets; it ends as the
+     *   evaluation's did, a spent one never giving `PATH_BUDGET_EXCEEDED`.
+     * - **Choice:** the distinct paths, the first walk's first, are the decision's `pathsFound`; the reported path is the
+     *   one onecrl.md §4's aggregation picks among them, and the keys are its key, then every path's, each once.
      */
     private fun rewalk(
         walk: Walk,
@@ -472,36 +494,67 @@ internal class WalkerFuzzRun(
         if (detail.rewalkEnd == RewalkEnd.BUDGET) {
             ensure(d.decision.path.status != PathStatus.PATH_BUDGET_EXCEEDED) { "P5: a spent re-walk demoted the walk" }
         }
+        val leaf = certs(world.presented)[0]
+        val found = (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback }
+        val hit = found != null && found.path.certs.any(::listedCert) && !listedCert(leaf)
+        ensure((detail.rewalkEnd != null) == hit) { "P9: re-walk ${detail.rewalkEnd}, expected one: $hit" }
         val end = detail.rewalkEnd ?: return
-        val rw = d.decision.rewalk ?: fail("a re-walk ended $end on a decision that carries none")
-        ensure(walk is Walk.Found) { "P1: a re-walk after a $walk" }
-        val found = linkedSetOf((walk as Walk.Found).path.certs.map { it.bytesHash })
+        val first = checkNotNull(found).path
+        val paths = linkedMapOf(first.certs.map { it.bytesHash } to first)
+        val afterPreload = first.terminal == TerminalKind.PRELOAD
         val run =
             interruptChecked("the re-walk") {
-                rw.run { path ->
-                    ensure(
-                        path.certs.drop(1).all { it.strictDer },
-                    ) { "P1 (re-walk): a path certificate is not strict DER" }
-                    WalkSoundness.assertSound(path, path.certs[0], index, ::verifies, "P1 (re-walk): $at")
-                    found += path.certs.map { it.bytesHash }
-                    path.certs.none { (it.issuerRaw.toByteString() to it.serial.toByteString()) in listedIds }
+                val local: VerificationMemo = HashMap()
+                val crossCall = memo()
+                val certs = certs(world.presented)
+                reconstruct(certs, index, verifier, verifier.unsupportedOids(), crossCall, memo = local)
+                enumerate(
+                    certs,
+                    index,
+                    verifier,
+                    verifier.unsupportedOids(),
+                    crossCall,
+                    RequiredEku.SERVER_AUTH,
+                    local,
+                ) { path ->
+                    ensure(path.certs[0].bytesHash == leaf.bytesHash) { "P1 (re-walk): a path from another leaf" }
+                    ensure(path.certs.drop(1).all { it.strictDer }) { "P1 (re-walk): a certificate not strict DER" }
+                    WalkSoundness.assertSound(path, leaf, index, ::verifies, "P1 (re-walk): $at")
+                    paths.putIfAbsent(path.certs.map { it.bytesHash }, path)
+                    val stopsAt = if (afterPreload) TerminalKind.PRELOAD else TerminalKind.ANCHOR
+                    path.certs.none(::listedCert) && path.terminal == stopsAt
                 }
             }
         val s = run.stats
-        ensure(
-            s.verifications <= s.candidatesExplored,
-        ) { "P5 (re-walk): ${s.verifications} verifications > explorations" }
+        ensure(s.verifications <= s.candidatesExplored) { "P5 (re-walk): $s" }
         ensure(
             s.candidatesExplored <= RevoktLimits.MAX_EXPLORED,
         ) { "P5 (re-walk): ${s.candidatesExplored} explorations" }
         if (run.end == RewalkEnd.BUDGET) {
-            ensure(
-                s.candidatesExplored == RevoktLimits.MAX_EXPLORED,
-            ) { "P5 (re-walk): BUDGET with the budget unspent: $s" }
+            ensure(s.candidatesExplored == RevoktLimits.MAX_EXPLORED) { "P5 (re-walk): BUDGET with the budget unspent" }
         }
         ensure(run.end == end) { "P5 (re-walk): it ended ${run.end} here and $end in the evaluation" }
-        ensure(found.size == detail.pathsFound) { "P9: pathsFound ${detail.pathsFound}, distinct paths ${found.size}" }
+        chosen(paths.values.toList(), d.decision)
     }
+
+    /** P9 on a re-walked decision: [paths] (distinct, in the order found) are counted, chosen from and keyed. */
+    private fun chosen(
+        paths: List<WalkPath>,
+        decision: PathDecision,
+    ) {
+        ensure(
+            paths.size == decision.detail.pathsFound,
+        ) { "P9: pathsFound ${decision.detail.pathsFound}, ${paths.size}" }
+        val anchored = paths.filter { it.terminal == TerminalKind.ANCHOR }.ifEmpty { paths }
+        val reported = anchored.firstOrNull { p -> p.certs.none(::listedCert) } ?: anchored.first()
+        ensure(decision.detail.reportedPathSha256s == reported.certs.map { it.bytesHash }) {
+            "P9: reported ${decision.detail.reportedPathSha256s.map { it.hex().take(8) }}, aggregation picks $reported"
+        }
+        val keys = (listOf(reported) + paths).map { it.certs[1].spkiHash }.distinct()
+        ensure(decision.issuerKeys == keys) { "P9: keys ${decision.issuerKeys}, the paths give $keys" }
+    }
+
+    private fun listedCert(c: Cert): Boolean = (c.issuerRaw.toByteString() to c.serial.toByteString()) in listedIds
 
     /**
      * P9 (B149; `listed` non-empty, under `DEFAULT`, no limit hit by the first walk): a listed leaf runs no re-walk and
@@ -647,8 +700,15 @@ internal class WalkerFuzzRun(
         val path = d.decision.path
         ensure(walk is Walk.Found && walk.leafKey.hex() == world.honestKey) { "P8: honest world $walk" }
         ensure(path.status == PathStatus.FOUND) { "P8: honest world decided ${path.status}" }
-        ensure((d.verdict is Verdict.Rejected) == input.revoked) { "P8: verdict ${d.verdict}" }
-        if (d.verdict is Verdict.Rejected) ensure(d.verdict.rule == Rule.REVOKED) { "P8: ${d.verdict.rule}" }
+        val v = d.verdict
+        if (listedIds.isEmpty()) {
+            ensure((v is Verdict.Rejected) == input.revoked) { "P8: verdict $v" }
+            if (v is Verdict.Rejected) ensure(v.rule == Rule.REVOKED) { "P8: ${v.rule}" }
+        } else {
+            // A listed certificate can reject the honest world too (P9 checks when); the CRLite answer still decides.
+            ensure(!input.revoked || v is Verdict.Rejected) { "P8: a revoked honest key accepted: $v" }
+            if (v is Verdict.Rejected) ensure(v.rule == Rule.REVOKED || v.rule == Rule.ONECRL) { "P8: ${v.rule}" }
+        }
     }
 
     /**
@@ -716,11 +776,12 @@ internal class WalkerFuzzRun(
     private fun p3(
         walk: Walk,
         d: Decided,
-    ) {
-        if (world.mutations.none { it is AttackerMutation } || leafCertified) return
+    ): P3 {
+        if (world.mutations.none { it is AttackerMutation }) return P3.NONE
+        if (leafCertified) return P3.LEAF_CERTIFIED
         // B149: with something listed, an anchor-certified CA for any child can build a clean path around a listed
         // certificate (§10 residual 15), so both clauses are lifted.
-        if (listedIds.isNotEmpty() && certified.isNotEmpty()) return
+        if (listedIds.isNotEmpty() && certified.isNotEmpty()) return P3.LISTED_CERTIFIED
         val honest = honestWorld
         ensure(honest.honestKey == world.honestKey) { "P3: the honest world has another honest key" }
         ensure(honest.anchors.map { it.toList() } == world.anchors.map { it.toList() }) { "P3: other anchors" }
@@ -736,10 +797,11 @@ internal class WalkerFuzzRun(
             ensure((bv is Verdict.Rejected) == input.revoked && (bv !is Verdict.Rejected || bv.rule == Rule.REVOKED)) {
                 "P3: the certified bridge decided $bv"
             }
-            return
+            return P3.BRIDGED
         }
         val honestRef = ReferenceWalker(honest.anchors, honestSym, preload = honest.preload, listed = ::isListed)
         neverImproved(walk, evaluate(honest, honestSym, honestRef), d)
+        return P3.CHECKED
     }
 
     /** P3's two clauses on the honest world's decision [h] and the mutated world's [d]. */

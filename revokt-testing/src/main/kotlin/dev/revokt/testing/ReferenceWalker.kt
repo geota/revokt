@@ -68,19 +68,35 @@ import javax.security.auth.x500.X500Principal
  * reached within the depth bound (a terminal of last resort, spec §7.4 "The walk"), and [walkPreloadByName] the same
  * over name-related links only.
  *
- * [listed] (from 0.4, B149) is the fuzzer's L1/L2 stub: a certificate it lists, by DER, is a hit. A sound path is
- * **clean** when it holds no listed certificate; [walkClean] gives `refClean`, the leaf-issuer keys of the clean paths
- * of the kind onecrl.md §4 aggregates (to an anchor, or to a preload certificate when [walk] has no key), and
- * [walkCleanByName] `refCleanByName`, over name-related links only. A clean path is a sound path of the graph without
- * the listed certificates, so the same distance computation answers it; a listed leaf has none.
+ * The second constructor's `listed` (from 0.4, B149) is the fuzzer's L1/L2 stub: a certificate it lists, by DER, is a
+ * hit. A sound path is **clean** when it holds no listed certificate; [walkClean] gives `refClean`, the leaf-issuer keys
+ * of the clean paths of the kind onecrl.md §4 aggregates (to an anchor, or to a preload certificate when [walk] has no
+ * key), and [walkCleanByName] `refCleanByName`, over name-related links only. A clean path to an anchor is a sound path
+ * of the graph without the listed certificates, so the same distance computation answers it. A path to a preload
+ * certificate counts only where it ends, judged on the whole graph, listed certificates included: no anchor and no
+ * other preload certificate is reachable from its terminal within the depth bound, as the re-walk yields only the path
+ * to the preload certificate nearest the root (B143, B170). So for leaf → I → P with I and P preloaded and P listed,
+ * leaf → I is no clean path. A listed leaf has none.
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
     private val canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
     preload: List<ByteArray> = emptyList(),
-    private val listed: (ByteArray) -> Boolean = { false },
 ) {
+    private var listed: (ByteArray) -> Boolean = { false }
+
+    /** A reference whose L1/L2 stub lists the certificates [listed] answers true for (B149). */
+    public constructor(
+        anchors: List<ByteArray>,
+        verifier: SignatureVerifier,
+        preload: List<ByteArray>,
+        listed: (ByteArray) -> Boolean,
+        canonicalSubject: (ByteArray) -> String? = ::platformCanonicalSubject,
+    ) : this(anchors, verifier, canonicalSubject, preload) {
+        this.listed = listed
+    }
+
     private val anchors: Map<String, Node> =
         anchors.mapNotNull { node(it)?.takeIf { n -> n.strictDer } }.associateBy { it.bytesHash }
 
@@ -109,9 +125,48 @@ public class ReferenceWalker(
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.listed) return emptySet()
-        if (walk(presented, byName).isEmpty()) return walkPreload(presented, byName, clean = true)
+        if (walk(presented, byName).isEmpty()) return cleanPreload(presented, leaf, byName)
         if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
         return Search(presented, leaf, byName, clean = true).issuers.map { it.spkiHash }.toSet()
+    }
+
+    /**
+     * The leaf issuers with a clean path to a preload certificate where a path ends ([ends], on the whole graph): the
+     * clean graph gives the paths, the whole graph says which terminals the re-walk completes.
+     */
+    private fun cleanPreload(
+        presented: List<ByteArray>,
+        leaf: Node,
+        byName: Boolean,
+    ): Set<String> {
+        if (preload.isEmpty()) return emptySet()
+        val whole = Search(presented, leaf, byName)
+        val clean = Search(presented, leaf, byName, clean = true)
+        val maxDistance = MAX_DEPTH - 1
+        val keys = LinkedHashSet<String>()
+        for (issuer in clean.verified) {
+            val hops = clean.graph.hops(issuer, maxDistance)
+            if (hops.any { (hash, h) -> hash in preload && ends(whole, hash, h, maxDistance) }) keys += issuer.spkiHash
+        }
+        return keys
+    }
+
+    /**
+     * Whether a path that reaches the preload certificate [hash] [h] links above the leaf's issuer ends there in
+     * [whole]'s graph: no anchor and no other preload certificate is reachable from it within the [max] links left.
+     */
+    private fun ends(
+        whole: Search,
+        hash: String,
+        h: Int,
+        max: Int,
+    ): Boolean {
+        val toAnchor = whole.distances[hash]
+        if (toAnchor != null && h + toAnchor <= max) return false
+        return whole.graph
+            .hops(preload.getValue(hash), max - h)
+            .keys
+            .none { it != hash && it in preload }
     }
 
     /**
@@ -122,12 +177,11 @@ public class ReferenceWalker(
     private fun walkPreload(
         presented: List<ByteArray>,
         byName: Boolean,
-        clean: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty() || preload.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.bytesHash in anchors) return emptySet()
-        val search = Search(presented, leaf, byName, clean)
+        val search = Search(presented, leaf, byName)
         val maxDistance = MAX_DEPTH - 1
         val keys = LinkedHashSet<String>()
         for (issuer in search.verified) {
@@ -313,7 +367,9 @@ public class ReferenceWalker(
         }
     }
 
-    private fun node(der: ByteArray): Node? = CertSlice.of(der)?.let { Node(der, it, ::canonical, listed(der)) }
+    // The stub is read when a node's listing is first asked, never at construction: the anchors and the preload are
+    // read in the primary constructor, before the second one sets [listed].
+    private fun node(der: ByteArray): Node? = CertSlice.of(der)?.let { Node(der, it, ::canonical) { listed(der) } }
 
     private fun canonical(name: ByteArray): String? =
         try {
@@ -327,8 +383,9 @@ public class ReferenceWalker(
         val der: ByteArray,
         p: CertSlice,
         canonical: (ByteArray) -> String?,
-        val listed: Boolean,
+        isListed: () -> Boolean,
     ) {
+        val listed: Boolean by lazy(isListed)
         val tbs: ByteArray = p.tbs
         val tbsSigAlg: ByteArray = p.tbsSigAlg
         val signature: ByteArray = p.signature

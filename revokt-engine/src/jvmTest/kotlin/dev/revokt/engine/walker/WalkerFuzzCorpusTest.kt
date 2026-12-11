@@ -24,6 +24,8 @@ import dev.revokt.testing.UnsupportedOwnSig
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The committed `WalkerFuzzTestInputs/` (spec §9.1, #144): each file is the encoding of the input [CORPUS] names, so a
@@ -49,6 +51,18 @@ class WalkerFuzzCorpusTest {
             assertContentEquals(input.encode(), bytes, name)
             assertEquals(input.toString(), WalkerFuzzInput.decode(bytes).toString(), name)
         }
+    }
+
+    @Test
+    fun `walker fuzz corpus the round-5 listed inputs reach what they are named for`() {
+        fun outcome(name: String): WalkerFuzzRun.Outcome = WalkerFuzzRun(CORPUS.getValue(name)).check()
+        val clean = outcome("round5-listed-clean-alternative")
+        assertEquals(RewalkEnd.COMPLETE, clean.rewalkEnd, "the re-walk ran")
+        assertFalse(clean.onecrl, "and found the clean alternative")
+        assertTrue(clean.pathsFound >= 2)
+        assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
+        assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
+        assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
     }
 
     internal companion object {
@@ -191,6 +205,8 @@ class WalkerFuzzCorpusTest {
                     ),
                 "round5-listed-preload-retired" to
                     input(26, 3, 8, Preload(0, retired = true), revoked = false, listed = 2),
+                // A recovery certified by an anchor below the leaf, with something listed: P3's B149 exemption.
+                "round5-listed-certified-deeper" to input(8, 3, 8, Recover(2, certifiedBy = 1), listed = 1),
             )
     }
 }
