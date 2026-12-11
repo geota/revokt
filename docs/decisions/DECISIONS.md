@@ -2303,8 +2303,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Declined: stopping a verified unkeyable leaf at step 3, which leaves a listed intermediate on a path the caller
     verified untested, the gap B139 closed for the walk.
   - (lead, PR #561 review) The re-walk's trigger is a hit: a first path whose check did not finish (an unavailable
-    certificate or a matcher throw) with no hit runs no re-walk, and its `ENGINE_ERROR` stands. A re-walk would test
-    more, but the incomplete check already fails the evaluation, so it could only change which path is reported.
+    certificate or a matcher throw) with no hit runs no re-walk, and its `ENGINE_ERROR` stands, with the outcome the
+    policy gives it (`DEFAULT` allows it). This is not free: a re-walk would test more paths, and their hits and L3
+    keys could change the verdict. The reading keeps onecrl.md §4's trigger, a hit, and reports the unevaluable check
+    rather than walking around it; the maintainer may prefer to re-walk there.
   - (lead, PR #561 review) B130's leaf rule holds for a CRLSet serial hit too, though that hit depends on the path's
     parent key: a re-walk could only find a path whose different parent un-blocks the serial, which would weaken a
     rejection. Chrome checks its CRLSet on every path (`revocation_checker.cc:340-381`, as onecrl.md §4 cites); whether

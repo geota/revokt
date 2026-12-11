@@ -258,23 +258,33 @@ class RewalkRobustnessTest {
 
     @Test
     fun `a CRLSet hit on the leaf runs no re-walk, though it depends on the path's parent`() {
-        // B170 (b): a hit of the leaf's serial under the first path's parent key; I_B's path, under another parent, is
-        // never sought, since a path that un-blocks the serial would only weaken the rejection.
-        val c = CrossSigned()
+        // B170 (b): a hit of the leaf's serial under the first path's parent key; I_B, under its own key and anchor B,
+        // would un-block the serial, but its path is never sought, since that could only weaken the rejection.
+        val h = Honest()
+        val b = h.w.root("B", "Root B")
+        val iB = h.w.cert("I_B", h.intermediate.subject, b.subject, signer = b.key)
+        h.w.verifies(h.leaf, iB.key)
+        val f =
+            h.w.fixture(
+                "crlset",
+                "",
+                listOf(h.leaf, h.intermediate, iB),
+                listOf(h.root, b),
+                ExpectedWalk.found(h.path),
+            )
+        val tested = HashSet<ByteString>()
         val parentKeyed =
             PathEvidence { path, i ->
-                if (i == 0 &&
-                    path[1]?.spkiHash == c.h.intermediate.keyHash
-                ) {
-                    listOf("serial")
-                } else {
-                    emptyList()
-                }
+                tested += requireNotNull(path[i]).bytesHash
+                if (i == 0 && path[1]?.spkiHash == h.intermediate.keyHash) listOf("serial") else emptyList()
             }
-        val evaluated = Run.of(c.fixture(), snapshot = layers(Dataset.CRLSET to parentKeyed)).evaluate()
+        val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
+        val evaluated = Run.of(f, snapshot = layers(Dataset.CRLSET to parentKeyed), engine = engine).evaluate()
         assertEquals(Rule.CRLSET, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
         assertNull(evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
+        assertEquals(hashes(h.leaf, h.intermediate, h.root).toSet(), tested, "only the first path is tested")
+        assertEquals(listOf(h.intermediate.keyHash), engine.queries.map { ByteString.of(*it.issuerSpkiHash) })
     }
 
     @Test

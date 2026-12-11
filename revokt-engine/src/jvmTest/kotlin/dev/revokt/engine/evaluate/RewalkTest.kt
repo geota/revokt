@@ -189,7 +189,7 @@ class RewalkTest {
         val reached = harness(near, snapshot = onecrl(c.h.intermediate)).evaluate()
         assertIs<Verdict.Accepted>(reached.verdict)
         assertEquals(RewalkEnd.COMPLETE, reached.detail().rewalkEnd)
-        // The exact boundary: leaf/I and I/R again (memo hits, still charged), 252 decoys, then I_B is the 256th
+        // The exact boundary: leaf/I and I/R again (memo hits, still charged), 253 decoys, then I_B is the 256th
         // exploration and B the 257th, one past MAX_EXPLORED.
         val past = c.fixture(*c.h.junk(RevoktLimits.MAX_EXPLORED - 3).toTypedArray())
         val spent = harness(past, snapshot = onecrl(c.h.intermediate)).evaluate()
