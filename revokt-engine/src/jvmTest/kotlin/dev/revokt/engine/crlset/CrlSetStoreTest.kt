@@ -6,6 +6,7 @@ package dev.revokt.engine.crlset
 import dev.revokt.ChromeCrlSet
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.engine.store.InMemoryStorage
 import dev.revokt.engine.store.Pointer
@@ -168,5 +169,266 @@ class CrlSetStoreTest {
         assertEquals(emptyMap(), heal.result.installed)
         assertContentEquals(crx, f.storage.read("crlset/full/generations/$name"))
         assertEquals(name, (f.store.pointer() as StoreRead.Found).value.live)
+    }
+
+    // The #555 review's cases: what an install reads before it writes, repairs that never move back, deletion guards.
+
+    private fun key(name: String) = "crlset/full/generations/$name"
+
+    private fun pointer(f: CrlSetFixture): Pointer = (f.store.pointer() as StoreRead.Found).value
+
+    /** Installs each Sequence in turn through [f]'s sync; the names of their CRX files. */
+    private fun installAll(
+        f: CrlSetFixture,
+        vararg sequences: Long,
+    ): List<String> =
+        sequences.map { seq ->
+            val crx = CrlSetFixture.crx(seq)
+            f.serve(crx)
+            assertEquals(SyncOutcome.INSTALLED, f.sync(now + seq).result.outcome, "install $seq")
+            CrlSetFixture.sha256Hex(crx)
+        }
+
+    /** Stores the CRX of [sequence] under its own name, named by no pointer (an interrupted install's file). */
+    private fun unnamed(
+        f: CrlSetFixture,
+        sequence: Long,
+    ): String = f.store.putGeneration(CrlSetFixture.crx(sequence))
+
+    @Test
+    fun `an install that repairs a damaged pointed generation deletes nothing`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100, n101) = installAll(f, 100, 101)
+        val older = unnamed(f, 99)
+        val good = storage.read(key(n101))!!
+        storage.write(key(n101), ByteArray(5))
+        // The restart serves 100; the sync's CRX of 101 rewrites the damaged file and installs over it.
+        val restarted = CrlSetFixture(storage)
+        assertEquals(1, restarted.sync.recover())
+        assertEquals("100", restarted.live()!!.generationId)
+        restarted.serve(good)
+        val run = restarted.sync(now + 1_000)
+        assertEquals(SyncOutcome.INSTALLED, run.result.outcome, "${run.result}")
+        assertEquals("101", restarted.live()!!.generationId)
+        assertEquals(Pointer(n101, n100), pointer(restarted))
+        // The pointer named a generation that did not load before the install: nothing is deleted.
+        assertEquals(setOf(n100, n101, older), restarted.store.generationNames())
+    }
+
+    @Test
+    fun `an equal-Sequence sync beside a newer loadable pointer does not move it back`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100, n101) = installAll(f, 100, 101)
+        val good = storage.read(key(n101))!!
+        storage.write(key(n101), ByteArray(5))
+        val restarted = CrlSetFixture(storage)
+        restarted.sync.recover()
+        assertEquals("100", restarted.live()!!.generationId)
+        // 101 loads again, so the pointer names a newer generation than the one served.
+        storage.write(key(n101), good)
+        restarted.serve(CrlSetFixture.crx(100))
+        assertEquals(SyncOutcome.UNCHANGED, restarted.sync(now + 1_000).result.outcome)
+        assertEquals(Pointer(n101, n100), pointer(restarted))
+        // A 204 does not move it either.
+        restarted.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        assertEquals(SyncOutcome.UNCHANGED, restarted.sync(now + 8 * 3_600_000L).result.outcome)
+        assertEquals(Pointer(n101, n100), pointer(restarted))
+    }
+
+    @Test
+    fun `a 204 after a failed pointer write re-flips from the re-verified served file`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100) = installAll(f, 100)
+        val crx101 = CrlSetFixture.crx(101)
+        val n101 = CrlSetFixture.sha256Hex(crx101)
+        f.serve(crx101)
+        storage.writeFails += "crlset/full/current"
+        val failed = f.sync(now + 1_000).result
+        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals("101", f.live()!!.generationId, "published before the flip")
+        assertEquals(Pointer(n100, null), pointer(f))
+        assertEquals(100L, f.updater()!!.watermarkMillis)
+        // The retry's check names 101 and gets a 204: the served file re-verifies, the pointer and updater.json follow.
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        val repaired = f.sync(now + 8 * 3_600_000L).result
+        assertEquals(SyncOutcome.UNCHANGED, repaired.outcome, "$repaired")
+        assertEquals(Pointer(n101, n100), pointer(f))
+        assertEquals(101L, f.updater()!!.watermarkMillis)
+        val restarted = CrlSetFixture(storage)
+        restarted.sync.recover()
+        assertEquals("101", restarted.live()!!.generationId)
+    }
+
+    @Test
+    fun `a 204 after a failed updater write repairs the cursor and watermark from the re-verified file`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        installAll(f, 100)
+        val crx101 = CrlSetFixture.crx(101)
+        f.serve(crx101)
+        storage.writeFails += "crlset/full/updater.json"
+        assertEquals(SyncFailure.STORE_FAILED, f.sync(now + 1_000).result.failure)
+        assertEquals(CrlSetFixture.sha256Hex(crx101), pointer(f).live)
+        assertEquals(100L, f.updater()!!.watermarkMillis, "the failure record keeps the old watermark")
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        assertEquals(SyncOutcome.UNCHANGED, f.sync(now + 8 * 3_600_000L).result.outcome)
+        assertEquals(101L, f.updater()!!.watermarkMillis)
+        assertEquals(
+            101L,
+            f
+                .updater()!!
+                .sources
+                .getValue("chrome-crlset")
+                .lastVerifiedLastModified,
+        )
+        val restarted = CrlSetFixture(storage)
+        restarted.sync.recover()
+        assertEquals("101", restarted.live()!!.generationId)
+    }
+
+    @Test
+    fun `an unsigned 204 never advances the watermark when the served file does not re-verify`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n101) = installAll(f, 101)
+        f.store.writeUpdater(f.updater()!!.copy(watermarkMillis = 100), now)
+        storage.write(key(n101), ByteArray(5))
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        val run = f.sync(now + 8 * 3_600_000L)
+        assertEquals(SyncFailure.STORE_FAILED, run.result.failure, "${run.result}")
+        assertEquals(100L, f.updater()!!.watermarkMillis)
+    }
+
+    @Test
+    fun `a failed updater repair at the live Sequence is STORE_FAILED and keeps the old watermark`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        installAll(f, 101)
+        f.store.writeUpdater(f.updater()!!.copy(watermarkMillis = 100), now)
+        f.serve(CrlSetFixture.crx(101))
+        storage.writeFails += "crlset/full/updater.json"
+        val run = f.sync(now + 8 * 3_600_000L)
+        assertEquals(SyncFailure.STORE_FAILED, run.result.failure, "${run.result}")
+        assertEquals(100L, f.updater()!!.watermarkMillis)
+        // Without the fault the same sync repairs it.
+        assertEquals(SyncOutcome.UNCHANGED, f.sync(now + 16 * 3_600_000L).result.outcome)
+        assertEquals(101L, f.updater()!!.watermarkMillis)
+    }
+
+    @Test
+    fun `prune deletes nothing beside a pointer that did not read before the install`() {
+        for (damage in listOf<
+            (
+                FaultyStorage,
+            ) -> Unit,
+        >(
+            { it.inner.delete("crlset/full/current") },
+            { it.write("crlset/full/current", "{".encodeToByteArray()) },
+        )) {
+            val storage = FaultyStorage()
+            val f = CrlSetFixture(storage)
+            installAll(f, 100)
+            val older = unnamed(f, 98)
+            damage(storage)
+            f.serve(CrlSetFixture.crx(101))
+            assertEquals(SyncOutcome.INSTALLED, f.sync(now + 1_000).result.outcome)
+            assertTrue(older in f.store.generationNames())
+        }
+    }
+
+    @Test
+    fun `prune deletes nothing when the flipped pointer does not read back, or a read throws`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        installAll(f, 100)
+        val older = unnamed(f, 98)
+        // A pointer write the storage acknowledged and lost: prune reads the old pointer and refuses.
+        storage.dropWrites += "crlset/full/current"
+        f.serve(CrlSetFixture.crx(101))
+        val dropped = f.sync(now + 1_000)
+        assertEquals(SyncOutcome.INSTALLED, dropped.result.outcome)
+        assertTrue(older in f.store.generationNames())
+        // A listing that throws: every read precedes the first delete.
+        storage.namesFail = true
+        f.serve(CrlSetFixture.crx(102))
+        assertEquals(SyncOutcome.INSTALLED, f.sync(now + 2_000).result.outcome)
+        storage.namesFail = false
+        assertTrue(older in f.store.generationNames())
+    }
+
+    @Test
+    fun `prune keeps a newer generation that loads and deletes an older unnamed one`() {
+        val f = CrlSetFixture()
+        installAll(f, 100)
+        val older = unnamed(f, 98)
+        val newer = unnamed(f, 105)
+        val (n101) = installAll(f, 101)
+        val names = f.store.generationNames()
+        assertTrue(newer in names, "an interrupted newer install survives")
+        assertTrue(older !in names)
+        assertTrue(n101 in names)
+    }
+
+    @Test
+    fun `a validly signed CRX under another content address is a failed load`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100) = installAll(f, 100)
+        // The CRX of 101, signed and valid, stored under a name that is not its SHA-256.
+        val wrongName = CrlSetFixture.sha256Hex("not the CRX".encodeToByteArray())
+        storage.write(key(wrongName), CrlSetFixture.crx(101))
+        f.store.point(Pointer(wrongName, n100))
+        assertEquals(StoreRead.Malformed, f.store.load(wrongName))
+        val restarted = CrlSetFixture(storage)
+        assertEquals(1, restarted.sync.recover())
+        assertEquals("100", restarted.live()!!.generationId)
+        // A file at its own content address whose proof does not verify is refused too.
+        val unsigned =
+            dev.revokt.engine.verify.crx.TestCrx(
+                TestCrlSet.archive(TestCrlSet().set("Sequence", "102").bytes()).bytes(),
+            )
+        unsigned.proofs[0].flip = true
+        val bad = unsigned.bytes()
+        val badName = CrlSetFixture.sha256Hex(bad)
+        storage.write(key(badName), bad)
+        f.store.point(Pointer(badName, n100))
+        val again = CrlSetFixture(storage)
+        assertEquals(1, again.sync.recover())
+        assertEquals("100", again.live()!!.generationId)
+    }
+
+    @Test
+    fun `an expired CRLSet keeps its blocks and its NotAfter through recovery`() {
+        val f = CrlSetFixture()
+        val blocked = TestCrlSet.hash(7)
+        val notAfter = now / 1_000 - 86_400
+        f.serve(CrlSetFixture.crx(100, notAfterSeconds = notAfter, blocked = listOf(blocked)))
+        f.sync()
+        val restarted = CrlSetFixture(f.storage)
+        restarted.sync.recover()
+        val live = restarted.live()!!
+        assertTrue(okio.ByteString.of(*blocked) in live.file.blockedSpkis)
+        assertEquals(notAfter, live.file.notAfterSeconds)
+        assertEquals(
+            notAfter * 1_000,
+            restarted.snapshot.snapshot.datasets
+                .getValue(Dataset.CRLSET)
+                .sourceTimestampMillis,
+        )
     }
 }

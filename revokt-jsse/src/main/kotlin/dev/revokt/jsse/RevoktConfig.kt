@@ -23,6 +23,7 @@ import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.hasDenylistSource
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.net.URISyntaxException
@@ -140,8 +141,13 @@ internal class RevoktConfig(
     /** This build's place in the process's sequence, from 1: the loader thread's name (spec §5.1). */
     val sequence: Long = BUILDS.incrementAndGet()
 
-    /** Whether [dataset] has a local data source: a seed, for `CRLITE`. */
-    fun hasLocalSource(dataset: Dataset): Boolean = dataset == Dataset.CRLITE && seed != null
+    /** Whether [dataset] has a local data source: the CRLite seed or the bundled denylist. */
+    fun hasLocalSource(dataset: Dataset): Boolean =
+        when (dataset) {
+            Dataset.CRLITE -> seed != null
+            Dataset.DENYLIST -> runtime.hasDenylistSource()
+            else -> false
+        }
 
     /** Whether [dataset] has a fetching source: a Remote Settings collection for it, or the CRLSet source for `CRLSET`. */
     fun hasFetchingSource(dataset: Dataset): Boolean =

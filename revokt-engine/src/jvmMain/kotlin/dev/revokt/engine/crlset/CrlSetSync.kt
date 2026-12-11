@@ -65,8 +65,8 @@ internal class CrlSetSync(
     /**
      * store.md's crash recovery for this cohort: the pointer's `live`, then its `previous`, each through Load; the first
      * that loads is published. A malformed pointer and each candidate that does not load count a store failure once
-     * until the store resolves, returned. A store read that throws leaves the source [unresolved] and serves nothing; a
-     * fatal error propagates. There is no CRLSet seed.
+     * until the store resolves, returned. A store read that throws leaves the source [unresolved], serves nothing and
+     * counts one store failure until the store resolves; a fatal error propagates. There is no CRLSet seed.
      */
     @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
     fun recover(): Int {
@@ -103,6 +103,7 @@ internal class CrlSetSync(
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) throw t
+            failed(THREW)
             logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
         }
         return failures
@@ -176,7 +177,16 @@ internal class CrlSetSync(
 
         @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
         fun run(): SyncRun {
-            if (unresolved) storeFailures += recover()
+            if (unresolved) {
+                try {
+                    storeFailures += recover()
+                } catch (t: Throwable) {
+                    // Only a fatal error escapes recover(); the source stays unresolved, and nothing is fetched or written.
+                    restoreInterrupt(t)
+                    logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: INTERNAL_ERROR: the store re-read threw", t)
+                    return SyncRun(result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = t), storeFailures)
+                }
+            }
             if (unresolved) {
                 logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: the store read is still unresolved")
                 return SyncRun(result(SyncOutcome.FAILED, SyncFailure.STORE_FAILED), storeFailures)
@@ -206,16 +216,14 @@ internal class CrlSetSync(
 
         private fun steps(): SyncResult {
             val backoffUntil = UpdaterTransitions.nextAttemptAtMillis(record, sourceId, now)
-            if (backoffUntil != null &&
-                backoffUntil > now
-            ) {
+            if (backoffUntil != null && backoffUntil > now) {
                 return end(SyncFailure.BACKOFF, "under backoff until $backoffUntil")
             }
             storing = false
             val live = served()
+            // A 204 answers only a check that named a live version (the client fails one that did not).
             val location =
-                ok(client.updateCheck(live?.version)) { return it }
-                    ?: return end(null, "no update beside ${live?.sequence}")
+                ok(client.updateCheck(live?.version)) { return it } ?: return repair(checkNotNull(live), null)
             val bytes = ok(client.fetchCrx(location)) { return it }.toByteArray()
             if (bytes.size > RevoktLimits.MAX_CRX_BYTES / 2) {
                 warnings += warning("the CRX is ${bytes.size} bytes, above half of ${RevoktLimits.MAX_CRX_BYTES}")
@@ -228,89 +236,151 @@ internal class CrlSetSync(
             val sequence = read.file.sequence
             return when (SyncRules.decide(sequence, record.watermarkMillis, live?.sequence)) {
                 SyncDecision.ROLLBACK_REFUSED -> end(SyncFailure.ROLLBACK_REFUSED, "Sequence $sequence rolls back")
-                SyncDecision.INSTALL -> install(bytes, sequence, noneLoaded = live == null, repair = false)
-                SyncDecision.UNCHANGED -> unchanged(checkNotNull(live), bytes)
+                SyncDecision.INSTALL -> install(bytes, sequence, noneLoaded = live == null, repair = false, Before())
+                SyncDecision.UNCHANGED -> repair(checkNotNull(live), bytes)
             }
         }
 
         /**
-         * A verified CRLSet at the live `Sequence`: `UNCHANGED` whatever its bytes, the stored file kept, and
-         * `updater.json` written as the install's when behind it. A pointer that does not name the served file as `live`
-         * gets store.md's re-flip, else the heal-install of the CRX as fetched: both `UNCHANGED`, never pruned after.
+         * The live `Sequence` again: a verified CRX at it ([fetched], kept unwritten whatever its bytes) or a `204`
+         * (null). `UNCHANGED` with the attempt fields alone when the pointer names the served file and `updater.json`
+         * is not behind it; otherwise store.md's repairs, each from signed data, never from the unsigned `204` alone:
+         * - the pointer names the served file but `updater.json` is behind: rewritten as the install's, once [fetched]
+         *   verified or the served file loads (re-verified) again; a write that fails is `STORE_FAILED`;
+         * - the pointer names a newer generation that loads: left as it is, never moved back;
+         * - otherwise the re-flip to the served file once it loads, else the heal-install of [fetched], both `UNCHANGED`
+         *   and never pruned after; with neither, `STORE_FAILED`.
          */
-        private fun unchanged(
+        private fun repair(
             live: CrlSetGeneration,
-            bytes: ByteArray,
+            fetched: ByteArray?,
         ): SyncResult {
             storing = true
-            val pointer = (store.pointer() as? StoreRead.Found)?.value
+            val before = Before()
+            val pointer = (before.pointer as? StoreRead.Found)?.value
             if (pointer?.live == live.name) {
                 val behind =
                     (record.watermarkMillis ?: Long.MIN_VALUE) < live.sequence ||
                         (record.sources[sourceId]?.lastVerifiedLastModified ?: Long.MIN_VALUE) < live.sequence
-                return end(null, "Sequence ${live.sequence} is live", verifiedAt = live.sequence.takeIf { behind })
+                if (!behind) return end(null, "Sequence ${live.sequence} is live")
+                if (fetched == null && before.load(live.name) == null) {
+                    return end(SyncFailure.STORE_FAILED, "${live.name} does not load to repair updater.json from")
+                }
+                return end(null, "Sequence ${live.sequence} is live", verifiedAt = live.sequence)
             }
-            val reflip = (store.load(live.name) as? StoreRead.Found)?.value
-            return if (reflip != null) {
-                flip(reflip, live.sequence, noneLoaded = false, repair = true, published = false)
-            } else {
-                install(bytes, live.sequence, noneLoaded = false, repair = true)
+            val pointed = pointer?.live?.let(before::load)
+            if (pointed != null && pointed.sequence > live.sequence) {
+                return end(
+                    null,
+                    "the pointer names Sequence ${pointed.sequence}, newer than the served ${live.sequence}",
+                )
+            }
+            val local = before.load(live.name)
+            return when {
+                local != null -> {
+                    flip(
+                        local,
+                        noneLoaded = false,
+                        repair = true,
+                        published = false,
+                        before,
+                        prunable = false,
+                    )
+                }
+
+                fetched != null -> {
+                    install(fetched, live.sequence, noneLoaded = false, repair = true, before)
+                }
+
+                else -> {
+                    end(
+                        SyncFailure.STORE_FAILED,
+                        "${live.name} does not load and a 204 carries no CRX to heal it with",
+                    )
+                }
             }
         }
 
-        /** store.md's install of the verified CRX [bytes] at [sequence]: the file, its load-back, then [flip]. */
+        /**
+         * store.md's install of the verified CRX [bytes] at [sequence]: whether it may prune after, read from the pointer
+         * and its generations as they were [before] the first write; the file, its load-back, then [flip].
+         */
         private fun install(
             bytes: ByteArray,
             sequence: Long,
             noneLoaded: Boolean,
             repair: Boolean,
+            before: Before,
         ): SyncResult {
             storing = true
+            val prunable = before.prunable()
             val name = store.putGeneration(bytes)
             val loaded = (store.load(name) as? StoreRead.Found)?.value?.takeIf { it.sequence == sequence }
             if (loaded == null) {
                 storeFailures++
                 return end(SyncFailure.STORE_FAILED, "$name does not load back")
             }
-            return flip(loaded, sequence, noneLoaded, repair, published = true)
+            return flip(loaded, noneLoaded, repair, published = true, before, prunable)
         }
 
         /**
          * Publishes [generation] when [published] (an install; a re-flip's generation is already served), flips the
-         * pointer to it with the first other candidate that loads as `previous` (the generation served before, the old
-         * `live`, the old `previous`), writes `updater.json` as the install of [sequence], then prunes after an install
-         * over a pointer that read with every generation it named loading. A [repair] stays `UNCHANGED`.
+         * pointer to it with the first other candidate that loads as `previous` (the generation served before, then the
+         * old `live` and `previous` as they read [before]), writes `updater.json` as the install of its `Sequence`, then
+         * prunes when [prunable] and not a [repair], which stays `UNCHANGED`.
          */
+        @Suppress("LongParameterList") // The flip's generation, its kind, and what it read before.
         private fun flip(
             generation: CrlSetGeneration,
-            sequence: Long,
             noneLoaded: Boolean,
             repair: Boolean,
             published: Boolean,
+            before: Before,
+            prunable: Boolean,
         ): SyncResult {
-            val servedBefore = served()?.name
-            val pointerBefore = store.pointer()
-            if (pointerBefore is StoreRead.Malformed) storeFailures++
-            val pointed = (pointerBefore as? StoreRead.Found)?.value.let { listOfNotNull(it?.live, it?.previous) }
-            val loads = pointed.associateWith { (store.load(it) as? StoreRead.Found) != null }
-            storeFailures += loads.count { !it.value }
-            val previous =
-                (listOfNotNull(servedBefore) + pointed).distinct().filter { it != generation.name }.firstOrNull { n ->
-                    // A pointed candidate was loaded and counted above; the served one is loaded and counted here.
-                    loads[n] ?: (store.load(n) is StoreRead.Found).also { if (!it) storeFailures++ }
-                }
+            val candidates = (listOfNotNull(served()?.name) + before.named).distinct().filter { it != generation.name }
+            val previous = candidates.firstOrNull { before.load(it) != null }
             if (published) publish(generation)
             store.point(Pointer(generation.name, previous))
             val updated =
-                UpdaterTransitions.after(record, sourceId, null, now, sequence, backoff, noneLoaded = noneLoaded)
+                UpdaterTransitions.after(
+                    record,
+                    sourceId,
+                    null,
+                    now,
+                    generation.sequence,
+                    backoff,
+                    noneLoaded = noneLoaded,
+                )
             store.writeUpdater(updated, now)
             written = updated
             val outcome = if (repair) SyncOutcome.UNCHANGED else SyncOutcome.INSTALLED
             val installed = if (repair) emptyMap() else mapOf(Dataset.CRLSET to generation.generationId)
             val result = result(outcome, null, installed = installed).also { done = it }
-            val prunable = pointerBefore is StoreRead.Found && loads.values.all { it }
             if (prunable && !repair) prune(generation)
             return result
+        }
+
+        /**
+         * The pointer as it read before this sync wrote anything, and each generation it names (or another candidate)
+         * through Load, read once each and on demand: a malformed pointer and each that does not load count a store
+         * failure once.
+         */
+        private inner class Before {
+            val pointer: StoreRead<Pointer> = store.pointer().also { if (it is StoreRead.Malformed) storeFailures++ }
+            val named: List<String> =
+                (pointer as? StoreRead.Found)?.value?.let { listOfNotNull(it.live, it.previous) }.orEmpty()
+            private val loads = HashMap<String, CrlSetGeneration?>()
+
+            fun load(name: String): CrlSetGeneration? {
+                if (name !in loads) {
+                    loads[name] = (store.load(name) as? StoreRead.Found)?.value.also { if (it == null) storeFailures++ }
+                }
+                return loads[name]
+            }
+
+            /** Whether the pointer read with every generation it names loading: only then may an install prune. */
+            fun prunable(): Boolean = pointer is StoreRead.Found && named.all { load(it) != null }
         }
 
         /**
@@ -383,7 +453,8 @@ internal class CrlSetSync(
         /**
          * Ends a sync that installed nothing: `UNCHANGED` when [failure] is null, else its outcome. `updater.json` is
          * written with the attempt fields, the failure count and the backoff ([UpdaterTransitions.after]), and as the
-         * install of [verifiedAt] when given (an `UNCHANGED` whose record was behind the live `Sequence`).
+         * install of [verifiedAt] when given (an `UNCHANGED` whose record was behind the live `Sequence`), a repair whose
+         * write failing is `STORE_FAILED`.
          */
         @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
         private fun end(
@@ -408,6 +479,8 @@ internal class CrlSetSync(
                 restoreInterrupt(t)
                 storeFailures++
                 logger.safeLog(LogLevel.WARN, "writing ${store.root}/updater.json failed", t)
+                // A repair that did not land is FAILED (store.md), its cursor and watermark left as they were.
+                if (verifiedAt != null) return end(SyncFailure.STORE_FAILED, "the updater.json repair failed", t)
             }
             val outcome = failure?.outcome ?: SyncOutcome.UNCHANGED
             if (outcome == SyncOutcome.FAILED) logger.safeLog(LogLevel.WARN, "$sourceId: $failure: $detail", cause)
@@ -447,5 +520,8 @@ internal class CrlSetSync(
 
         /** The failure key of a malformed pointer, beside the generation names [recover] counts. */
         const val POINTER = "current"
+
+        /** The failure key of a store read of the recovery chain that threw: one fault until the store resolves. */
+        const val THREW = "threw"
     }
 }

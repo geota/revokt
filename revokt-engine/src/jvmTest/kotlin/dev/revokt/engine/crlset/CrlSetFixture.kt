@@ -110,3 +110,37 @@ internal class CrlSetFixture(
                 .hex()
     }
 }
+
+/**
+ * A store that fails on demand (the #555 review's fault cases): [readFails] and [writeFails] pick the keys whose next
+ * read or write throws what [fault] gives, each once; [dropWrites] picks keys whose next write is acknowledged and not
+ * kept; [namesFail] makes `names()` throw.
+ */
+internal class FaultyStorage(
+    val inner: StorageBackend = InMemoryStorage(),
+) : StorageBackend by inner {
+    val readFails: MutableSet<String> = mutableSetOf()
+    val writeFails: MutableSet<String> = mutableSetOf()
+    val dropWrites: MutableSet<String> = mutableSetOf()
+    var namesFail: Boolean = false
+    var fault: () -> Throwable = { IllegalStateException("injected store fault") }
+
+    override fun read(name: String): ByteArray? {
+        if (readFails.remove(name)) throw fault()
+        return inner.read(name)
+    }
+
+    override fun write(
+        name: String,
+        bytes: ByteArray,
+    ) {
+        if (writeFails.remove(name)) throw fault()
+        if (dropWrites.remove(name)) return
+        inner.write(name, bytes)
+    }
+
+    override fun names(): Set<String> {
+        if (namesFail) throw fault()
+        return inner.names()
+    }
+}

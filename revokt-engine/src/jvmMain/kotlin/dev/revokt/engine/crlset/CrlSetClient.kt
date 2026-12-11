@@ -17,7 +17,6 @@ import dev.revokt.engine.fetch.fetchWithin
 import kotlinx.coroutines.CoroutineDispatcher
 import okio.ByteString
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 /**
  * The two requests of one CRLSet sync (crlset.md "The update check") through [fetcher] on [io]: the update check, read
@@ -48,7 +47,7 @@ internal class CrlSetClient(
             source.cohort.tag
                 ?.let { "&tag=$it" }
                 .orEmpty()
-        return source.updateUrl + "?response=redirect&x=" + URLEncoder.encode(x, StandardCharsets.UTF_8) + tag
+        return source.updateUrl + "?response=redirect&x=" + URLEncoder.encode(x, "UTF-8") + tag
     }
 
     /**
