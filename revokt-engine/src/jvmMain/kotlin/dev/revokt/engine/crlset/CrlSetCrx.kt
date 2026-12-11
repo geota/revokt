@@ -4,16 +4,19 @@
 package dev.revokt.engine.crlset
 
 import dev.revokt.SignatureVerifier
+import dev.revokt.SyncFailure
 import dev.revokt.engine.verify.crx.Crx3
 import dev.revokt.engine.verify.crx.Crx3Result
 
-/** Why a CRX gave no CRLSet: the two crlset.md sync failures a CRX's bytes can cause. */
-internal enum class CrlSetFailure {
+/** Why a CRX gave no CRLSet: the two crlset.md sync failures a CRX's bytes can cause, each as its [syncFailure]. */
+internal enum class CrlSetFailure(
+    val syncFailure: SyncFailure,
+) {
     /** A clause of "CRX3 verification". */
-    CRX_INVALID,
+    CRX_INVALID(SyncFailure.CRX_INVALID),
 
     /** A clause of "The archive", the manifest or "The `crl-set` file". */
-    CRLSET_MALFORMED,
+    CRLSET_MALFORMED(SyncFailure.CRLSET_MALFORMED),
 }
 
 /** What [CrlSetCrx.read] found: the [Read] CRLSet, or why there is none ([Failed]). */

@@ -63,7 +63,7 @@ class FindingTest {
         assertEquals(listOf("ANCHOR", "PRELOAD"), TerminalKind.entries.map { it.name })
         assertEquals(listOf("BOUNDARY", "ENGINE", "EXEMPTION"), EngineErrorProducer.entries.map { it.name })
         assertEquals(
-            listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME", "LAST_VERIFIED_POLL", "ARTIFACT_DATE"),
+            listOf("RECORD_LAST_MODIFIED", "SEED_SIGNED_TIME", "LAST_VERIFIED_POLL", "NOT_AFTER", "ARTIFACT_DATE"),
             Freshness.entries.map { it.name },
         )
     }
