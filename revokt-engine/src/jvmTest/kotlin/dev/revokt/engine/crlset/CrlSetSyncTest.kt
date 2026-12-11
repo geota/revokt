@@ -398,4 +398,28 @@ class CrlSetSyncTest {
             )
         }
     }
+
+    @Test
+    fun `failures the re-read counted before a fatal error are reported once`() {
+        val storage = FaultyStorage()
+        val seeded = CrlSetFixture(storage)
+        seeded.serve(CrlSetFixture.crx(100))
+        seeded.sync()
+        seeded.serve(CrlSetFixture.crx(101))
+        seeded.sync(CrlSetFixture.NOW + 1)
+        val pointer = (seeded.store.pointer() as StoreRead.Found).value
+        // live is malformed (one failure), then reading previous throws a fatal error.
+        storage.inner.write("crlset/full/generations/${pointer.live}", ByteArray(5))
+        storage.fault = { OutOfMemoryError("injected") }
+        storage.readFails += "crlset/full/generations/${pointer.previous}"
+        val f = CrlSetFixture(storage)
+        val fatal = f.sync(CrlSetFixture.NOW + 2)
+        assertEquals(SyncFailure.INTERNAL_ERROR, fatal.result.failure)
+        assertEquals(1, fatal.storeFailures, "the malformed live, counted before the fatal read; the fatal read is not")
+        // The next re-read resolves on previous and counts the malformed live no second time.
+        f.check = { response(204) }
+        val next = f.sync(CrlSetFixture.NOW + 3)
+        assertEquals(0, next.storeFailures, "${next.result}")
+        assertEquals("100", f.live()!!.generationId)
+    }
 }

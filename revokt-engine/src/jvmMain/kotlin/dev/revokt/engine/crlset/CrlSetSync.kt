@@ -63,19 +63,36 @@ internal class CrlSetSync(
     private val countedFailures = HashSet<String>()
 
     /**
+     * Failures a run of [recover] counted before a fatal error ended it: not yet reported, so the caller that catches
+     * the error ([takeCarried]) or the next run reports them, each once.
+     */
+    private var carried = 0
+
+    /** The candidates the last run of [recover] found not loading: a sync that re-read them counts them no second time. */
+    private var lastFailed: Set<String> = emptySet()
+
+    /** The failures a fatal error carried out of [recover], reported once by the caller that caught it. */
+    fun takeCarried(): Int = carried.also { carried = 0 }
+
+    /**
      * store.md's crash recovery for this cohort: the pointer's `live`, then its `previous`, each through Load; the first
      * that loads is published. A malformed pointer and each candidate that does not load count a store failure once
      * until the store resolves, returned. A store read that throws leaves the source [unresolved], serves nothing and
-     * counts one store failure until the store resolves; a fatal error propagates. There is no CRLSet seed.
+     * counts one store failure until the store resolves; a fatal error propagates, the failures counted before it
+     * carried ([takeCarried]). There is no CRLSet seed.
      */
     @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
     fun recover(): Int {
-        var failures = 0
+        var failures = takeCarried()
+
+        val failedNow = HashSet<String>()
 
         fun failed(name: String) {
+            failedNow += name
             if (countedFailures.add(name)) failures++
         }
         unresolved = true
+        lastFailed = failedNow
         try {
             servedNoLive = true
             val pointer =
@@ -102,7 +119,12 @@ internal class CrlSetSync(
             unresolved = false
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            if (isFatal(t)) throw t
+            if (isFatal(t)) {
+                // Counted candidates are kept for whoever catches the error; the fatal read itself counts no store
+                // failure, as at every other loader boundary (a fatal throwable is INTERNAL_ERROR, not the store's).
+                carried += failures
+                throw t
+            }
             failed(THREW)
             logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
         }
@@ -159,6 +181,9 @@ internal class CrlSetSync(
         private val now: Long,
     ) {
         private var storeFailures = 0
+
+        /** The generations this sync's re-read already counted as not loading ([Before] counts them no second time). */
+        private var counted: Set<String> = emptySet()
         private var storing = true
         private var record = UpdaterRecord()
         private var backoff: Long? = null
@@ -176,9 +201,11 @@ internal class CrlSetSync(
             if (unresolved) {
                 try {
                     storeFailures += recover()
+                    counted = lastFailed
                 } catch (t: Throwable) {
                     // Only a fatal error escapes recover(); the source stays unresolved, and nothing is fetched or written.
                     restoreInterrupt(t)
+                    storeFailures += takeCarried()
                     logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: INTERNAL_ERROR: the store re-read threw", t)
                     return SyncRun(result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = t), storeFailures)
                 }
@@ -246,6 +273,11 @@ internal class CrlSetSync(
          * - the pointer names a newer generation that loads: left as it is, never moved back;
          * - otherwise the re-flip to the served file once it loads, else the heal-install of [fetched], both `UNCHANGED`
          *   and never pruned after; with neither, `STORE_FAILED`.
+         *
+         * A `204` beside a pointer and `updater.json` that agree with the served generation loads nothing: it is no
+         * disk-integrity check, and a damaged file is found at the next start's Load. When the repair needs a served
+         * file that no longer loads, each `204` stays `STORE_FAILED` under backoff until a `302` brings a CRX, since the
+         * check names the served version as crlset.md specifies (a full-download fallback is not specified).
          */
         private fun repair(
             live: CrlSetGeneration,
@@ -363,14 +395,18 @@ internal class CrlSetSync(
          * failure once.
          */
         private inner class Before {
-            val pointer: StoreRead<Pointer> = store.pointer().also { if (it is StoreRead.Malformed) storeFailures++ }
+            val pointer: StoreRead<Pointer> =
+                store.pointer().also { if (it is StoreRead.Malformed && POINTER !in counted) storeFailures++ }
             val named: List<String> =
                 (pointer as? StoreRead.Found)?.value?.let { listOfNotNull(it.live, it.previous) }.orEmpty()
             private val loads = HashMap<String, CrlSetGeneration?>()
 
             fun load(name: String): CrlSetGeneration? {
                 if (name !in loads) {
-                    loads[name] = (store.load(name) as? StoreRead.Found)?.value.also { if (it == null) storeFailures++ }
+                    loads[name] =
+                        (store.load(name) as? StoreRead.Found)?.value.also {
+                            if (it == null && name !in counted) storeFailures++
+                        }
                 }
                 return loads[name]
             }

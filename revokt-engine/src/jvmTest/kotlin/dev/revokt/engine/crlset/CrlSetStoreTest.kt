@@ -431,4 +431,146 @@ class CrlSetStoreTest {
                 .sourceTimestampMillis,
         )
     }
+
+    // The #555 follow-up review's cases.
+
+    @Test
+    fun `prune deletes nothing when a generation the flipped pointer names is missing or malformed`() {
+        for (damage in listOf<
+            (
+                FaultyStorage,
+                String,
+            ) -> Unit,
+        >({ st, n -> st.inner.delete(key(n)) }, { st, n -> st.inner.write(key(n), ByteArray(5)) })) {
+            val storage = FaultyStorage()
+            val f = CrlSetFixture(storage)
+            val (n100) = installAll(f, 100)
+            val older = unnamed(f, 98)
+            // The flip names 100 as previous; it goes bad between the flip and prune's read-back.
+            storage.afterWrite = { k -> if (k == "crlset/full/current") damage(storage, n100) }
+            val crx = CrlSetFixture.crx(101)
+            f.serve(crx)
+            val run = f.sync(now + 1_000)
+            storage.afterWrite = {}
+            assertEquals(SyncOutcome.INSTALLED, run.result.outcome)
+            assertEquals(1, run.storeFailures, "the refused prune")
+            val kept =
+                setOf(CrlSetFixture.sha256Hex(crx), older) +
+                    setOfNotNull(n100.takeIf { storage.inner.read(key(it)) != null })
+            assertEquals(kept, f.store.generationNames())
+        }
+    }
+
+    @Test
+    fun `a generation read that throws during prune's traversal deletes nothing`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        installAll(f, 100)
+        val unnamedOnes = listOf(unnamed(f, 96), unnamed(f, 97), unnamed(f, 98))
+        val crx = CrlSetFixture.crx(101)
+        f.serve(crx)
+        // The last unnamed generation prune reads throws: every read comes before the first delete.
+        var reads = 0
+        storage.onRead = { k ->
+            if (unnamedOnes.any { k == key(it) } &&
+                ++reads == unnamedOnes.size
+            ) {
+                error("traversal")
+            }
+        }
+        val run = f.sync(now + 1_000)
+        storage.onRead = {}
+        assertEquals(SyncOutcome.INSTALLED, run.result.outcome)
+        assertEquals(1, run.storeFailures, "the failed prune")
+        assertTrue(f.store.generationNames().containsAll(unnamedOnes), "${f.store.generationNames()}")
+    }
+
+    @Test
+    fun `an install beside a missing previously pointed generation deletes nothing`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100, n101) = installAll(f, 100, 101)
+        val older = unnamed(f, 98)
+        storage.inner.delete(key(n100))
+        val crx = CrlSetFixture.crx(102)
+        f.serve(crx)
+        val run = f.sync(now + 1_000)
+        assertEquals(SyncOutcome.INSTALLED, run.result.outcome)
+        assertEquals(1, run.storeFailures, "the missing pointed generation, counted once")
+        assertEquals(setOf(n101, older, CrlSetFixture.sha256Hex(crx)), f.store.generationNames())
+    }
+
+    @Test
+    fun `an unsigned 204 cannot finish a failed re-flip beside an unverifiable file, and a 302 still installs`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        val (n100) = installAll(f, 100)
+        val crx101 = CrlSetFixture.crx(101)
+        f.serve(crx101)
+        storage.writeFails += "crlset/full/current"
+        assertEquals(SyncFailure.STORE_FAILED, f.sync(now + 1_000).result.failure)
+        storage.inner.write(key(CrlSetFixture.sha256Hex(crx101)), ByteArray(5))
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        val refused = f.sync(now + 8 * 3_600_000L)
+        assertEquals(SyncFailure.STORE_FAILED, refused.result.failure, "${refused.result}")
+        assertEquals(Pointer(n100, null), pointer(f))
+        assertEquals(100L, f.updater()!!.watermarkMillis)
+        // A 302 with a newer verified CRLSet installs normally.
+        val crx102 = CrlSetFixture.crx(102)
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL)
+        }
+        f.serve(crx102)
+        val installed = f.sync(now + 16 * 3_600_000L)
+        assertEquals(SyncOutcome.INSTALLED, installed.result.outcome, "${installed.result}")
+        assertEquals(Pointer(CrlSetFixture.sha256Hex(crx102), n100), pointer(f))
+        assertEquals(102L, f.updater()!!.watermarkMillis)
+    }
+
+    @Test
+    fun `a 204 after a completed repair refreshes nothing and republishes nothing`() {
+        val storage = FaultyStorage()
+        val f = CrlSetFixture(storage)
+        installAll(f, 100)
+        f.serve(CrlSetFixture.crx(101))
+        storage.writeFails += "crlset/full/current"
+        f.sync(now + 1_000)
+        f.check = {
+            dev.revokt.engine.fetch
+                .response(204)
+        }
+        val repairedAt = now + 8 * 3_600_000L
+        assertEquals(SyncOutcome.UNCHANGED, f.sync(repairedAt).result.outcome)
+        val verified =
+            f
+                .updater()!!
+                .sources
+                .getValue("chrome-crlset")
+                .lastVerifiedAtMillis
+        assertEquals(repairedAt, verified)
+        val epoch = f.snapshot.snapshot.generationEpoch
+        val later = now + 16 * 3_600_000L
+        assertEquals(SyncOutcome.UNCHANGED, f.sync(later).result.outcome)
+        assertEquals(
+            verified,
+            f
+                .updater()!!
+                .sources
+                .getValue("chrome-crlset")
+                .lastVerifiedAtMillis,
+        )
+        assertEquals(
+            later,
+            f
+                .updater()!!
+                .sources
+                .getValue("chrome-crlset")
+                .lastAttemptAtMillis,
+        )
+        assertEquals(epoch, f.snapshot.snapshot.generationEpoch)
+    }
 }

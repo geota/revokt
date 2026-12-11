@@ -123,10 +123,17 @@ internal class FaultyStorage(
     val writeFails: MutableSet<String> = mutableSetOf()
     val dropWrites: MutableSet<String> = mutableSetOf()
     var namesFail: Boolean = false
+
+    /** Runs before every read, with its key: a test's hook to throw or change the store mid-sync. */
+    var onRead: (String) -> Unit = {}
+
+    /** Runs after every write that was kept, with its key. */
+    var afterWrite: (String) -> Unit = {}
     var fault: () -> Throwable = { IllegalStateException("injected store fault") }
 
     override fun read(name: String): ByteArray? {
         if (readFails.remove(name)) throw fault()
+        onRead(name)
         return inner.read(name)
     }
 
@@ -137,6 +144,7 @@ internal class FaultyStorage(
         if (writeFails.remove(name)) throw fault()
         if (dropWrites.remove(name)) return
         inner.write(name, bytes)
+        afterWrite(name)
     }
 
     override fun names(): Set<String> {
