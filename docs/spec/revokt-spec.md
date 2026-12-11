@@ -518,7 +518,7 @@ as the re-walk, and the verdict's `source` is `MIXED` when the paths found inclu
 reuses the first walk's memo under its own fresh budgets; a `Budget` on the re-walk **never demotes**
 the first walk's `Found`: the rule is evaluated over the paths found so far (the hit path plus any
 clean path the re-walk completed), whether the re-walk completed is recorded as `rewalkEnd` on the evaluation's `DEBUG` line,
-and `PATH_BUDGET_EXCEEDED` fires only from the first walk; the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
+and `PATH_BUDGET_EXCEEDED` never fires from the re-walk (only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
 rules (`NO_DATA`, `STALE`)** are map lookups over the generation snapshot taken at
 flow step 2, computed **before** the catch boundary and merged into every verdict,
 `ENGINE_ERROR` included.
@@ -707,7 +707,10 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    as at §5.5's catch boundary. The decision outcomes are:
    - walk `NotFound`, or [M2] a walk whose only path is `PRELOAD`, and the fallback finds a path → `Found([fallback], usedFallback = true)`.
    - no strict-DER path, but one through a certificate that is not, step 4's or step 6's path included, and [M2] a
-     `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`).
+     `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`). [M2] A walk whose
+     only path is `PRELOAD` and whose fallback found none is `NOT_DER` when an `ANCHOR` path through a certificate that is
+     not strict DER exists, and `PATH_BUDGET_EXCEEDED` when the search for one spends its budget; a `PRELOAD` path through
+     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)).
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
      step 1 (or step 1 did not run: the walker-only harness and `Evaluator.evaluate`) → `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` (the walk itself completed) and `FallbackNotUsed(SKIPPED)`.
    - walk `NotFound` and the fallback failed (`FallbackNotUsed(FAILED)`): on a trust-manager binding (and `Revokt.evaluate`, which always runs step 1), **any** such walk
@@ -736,9 +739,9 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
      fallback-failed branch's rule. On a trust-manager binding any such walk `NotFound` is `NO_ISSUER(PLATFORM_ONLY)`,
      whatever the reason, `walkerReason` keeping the walker's reason.
    - **The fallback finding**: exactly one `Finding.FallbackNotUsed` when the walk ended `NotFound` or
-     `Budget` and no fallback path was evaluated (`usedFallback = false`), on every branch above: `DISABLED` with the
-     fallback disabled; else `SKIPPED` when `presented.size > FALLBACK_MAX_PRESENTED`; else `FAILED`. A fallback
-     path evaluated, a walk `Found`, and every exit before step 5 carry none. It never changes the path status or a
+     `Budget`, or [M2] found only a `PRELOAD` path, and no fallback path was evaluated (`usedFallback = false`), on every
+     branch above: `DISABLED` with the fallback disabled; else `SKIPPED` when `presented.size > FALLBACK_MAX_PRESENTED`;
+     else `FAILED`. A fallback path evaluated, an `ANCHOR` walk `Found`, and every exit before step 5 carry none. It never changes the path status or a
      rule.
 7. Data: the data rules (`NO_DATA` for each required dataset with no generation and not `pending`,
    never with a generation installed from a seed for that dataset; `STALE`) were computed from the generation

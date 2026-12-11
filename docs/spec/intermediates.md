@@ -103,12 +103,14 @@ ends with no anchor, the path from the leaf to it is recorded as a `PRELOAD` pat
 before the search it was continued from, so of nested preload certificates the path to the one nearest the root is
 kept. The walk ends at the first `ANCHOR` path, which is `Found` with that path alone, or
 at an exhausted budget, which is `Budget`; either drops a recorded `PRELOAD` path. A walk that reaches no anchor is
-`NotFound` when it recorded no `PRELOAD` path, and otherwise goes to decision step 6 first: a fallback path decide can
-use is `Found([fallback], usedFallback = true)`, and failing that the `PRELOAD` path is `Found` with
-`terminalKind = PRELOAD` and `anchorSha256 = null` (§5.1 invariant), beside step 6's `FallbackNotUsed`. A `PRELOAD`
-path is a found path for L3, so `NO_ISSUER` does not fire for it. A walk with no path at all, where a path through a
-presented certificate that is not strict DER exists, is `NOT_DER` (§5.1 step 6) when that path ends at a preload
-certificate as when it ends at an anchor (walker fixture (au)).
+`NotFound` when it recorded no `PRELOAD` path, and otherwise goes to decision step 6 first, beside step 6's
+`FallbackNotUsed` unless a fallback path is used: a fallback path decide can use is `Found([fallback], usedFallback =
+true)`; failing that, an `ANCHOR` path through a certificate that is not strict DER (step 6's search for one, which
+does not skip them, is decide's, not step 8's re-walk) makes it `NOT_DER`, and that search spending its budget
+`PATH_BUDGET_EXCEEDED`; otherwise the `PRELOAD` path is `Found` with `terminalKind = PRELOAD` and `anchorSha256 = null`
+(§5.1 invariant). A `PRELOAD` path is a found path for L3, so `NO_ISSUER` does not fire for it. A walk with no path at
+all, where a path through a presented certificate that is not strict DER exists, is `NOT_DER` (§5.1 step 6) when that
+path ends at a preload certificate as when it ends at an anchor (walker fixture (au)).
 
 **The `NOT_ENROLLED` split** (decision step 8; `EnrolmentSplitTest`). When the engine answers `NOT_ENROLLED` for an
 evaluated key and the decision's index holds a preload set, the key is looked up among the preload keys: a key among
