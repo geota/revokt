@@ -168,6 +168,21 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a bad local header in an attachment no part inflates still fails both parts`() {
+        // A newer stored CRLite generation: the CRLite part is skipped and never reads its attachments, so only the
+        // read's whole pass over every local header finds the fault.
+        installedAt(ts + hour)
+        reset(keepStore = true)
+        val bad = seed2().apply { configure = { entry(SeedArchive.ATTACHMENTS + full.filename).localFlags = 2 } }
+        val (crlite, one) = loadBoth(bad)
+        val unreadable = assertIs<SeedLoad.Unreadable>(crlite, "$crlite")
+        assertTrue("local header" in unreadable.detail, unreadable.detail)
+        assertIs<SeedLoad.Unreadable>(one, "$one")
+        assertNull(oneCrl())
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+    }
+
+    @Test
     fun `both parts read one archive - a seed replaced mid-load never loads a part from the replacement`() {
         val first = seed2().bytes()
         val replacement = seed2(partAt(oneTs + day)).bytes()
