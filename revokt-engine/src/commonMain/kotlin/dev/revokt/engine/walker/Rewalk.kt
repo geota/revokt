@@ -40,10 +40,9 @@ internal class Rewalk(
             context.requiredEku,
             memo,
         ) { path ->
-            val stopsHere =
-                path.terminal == TerminalKind.ANCHOR || (afterPreload && path.terminal == TerminalKind.PRELOAD)
-            // Every path is tested, the ones it does not stop at included: their hits are findings.
-            clean(path) && stopsHere
+            // Every path is tested, the ones it does not stop at included: their hits are findings. After a PRELOAD
+            // first walk no ANCHOR path exists, so the kind it stops at is PRELOAD.
+            clean(path) && path.terminal == (if (afterPreload) TerminalKind.PRELOAD else TerminalKind.ANCHOR)
         }
 
     /** The presented certificates dropped so far, the re-walk's own reads included (`candidatesDropped`). */

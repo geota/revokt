@@ -22,6 +22,7 @@ import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
 import dev.revokt.testing.FixtureWorld
 import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
+import dev.revokt.testing.WalkerRowsAs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -104,7 +105,7 @@ class DecideTest {
     }
 
     @Test
-    fun `a K5 leaf is PRODUCER_UNKEYABLE with clause NAME, walked but never queried, and an unkeyable issuer is not dropped`() {
+    fun `a K5 leaf is PRODUCER_UNKEYABLE with clause NAME, walked, never queried, and a K7 issuer is kept`() {
         // §9 Rule model item (the verdict half, crlite == null, is #133's): a TeletexString name fails K5 (a K6 time is now
         // NOT_DER, strict DER coming first).
         with(Honest()) {
@@ -392,5 +393,43 @@ class DecideTest {
             assertEquals(PathReason.EXPLORATION_BUDGET, spent.path.reason)
             assertEquals(WalkStats(0, 0), spent.detail.walkStats, "the first walk skipped every candidate")
         }
+    }
+
+    @Test
+    fun `an unkeyable leaf whose only link is an unsupported algorithm is PARSE_FAILED, no outcome depending on it`() {
+        // A keyable leaf here is NO_ISSUER(UNSUPPORTED_ALGORITHM) with outcomeDepended = true; an unkeyable one is
+        // PARSE_FAILED(PRODUCER_UNKEYABLE) (B139), which the unsupported OID did not decide.
+        val w = FixtureWorld()
+        val root = w.root("R", "Root")
+        val i = w.cert("I", w.name("Intermediate"), root.subject, signer = root.key)
+        // K8: a subjectAltName holding only a URI.
+        val uri = WalkerRowsAs.san(TestDer.tlv(0x86, TestDer.ascii("https://leaf.example/")))
+        val leaf =
+            w.cert(
+                "L",
+                w.name("leaf.example"),
+                i.subject,
+                w.leafKey(),
+                i.key,
+                SymOids.UNSUPPORTED_SIGNATURE,
+                listOf(uri),
+            )
+        assertEquals(KeyabilityClause.EXTENSION, WalkerCerts.cert(leaf.der).keyabilityClause)
+        val f =
+            w.fixture(
+                "pu2",
+                "unsupported",
+                listOf(leaf, i),
+                listOf(root),
+                notFound(NoIssuerReason.ALL_CANDIDATES_INVALID),
+            )
+        val d = WalkerHarness.decide(f, null)
+        assertPath(d, "unkeyable, unsupported") {
+            status(PathStatus.PARSE_FAILED)
+                .parseReason(ParseReason.PRODUCER_UNKEYABLE)
+                .keyabilityClause(KeyabilityClause.EXTENSION)
+                .walkerReason(NoIssuerReason.ALL_CANDIDATES_INVALID)
+        }
+        assertEquals(listOf(unsupported(depended = false), notUsed(FallbackReason.DISABLED)), d.findings)
     }
 }

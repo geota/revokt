@@ -244,14 +244,14 @@ class RewalkTest {
         val h: Honest = Honest(),
         iBKey: Boolean = true,
     ) {
-        val retired: FixtureCert = h.w.root("RR", "Retired Root")
+        val retiredRoot: FixtureCert = h.w.root("RR", "Retired Root")
         val iB: FixtureCert =
             h.w.cert(
                 "I_B",
                 h.intermediate.subject,
-                retired.subject,
+                retiredRoot.subject,
                 key = if (iBKey) h.intermediate.key else h.w.key(),
-                signer = retired.key,
+                signer = retiredRoot.key,
             )
 
         init {

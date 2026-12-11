@@ -279,19 +279,16 @@ private fun notStrictWalk(
 private fun unparsedDraft(
     failed: CertificateParse.Failed,
     bytes: ByteArray,
-): Draft = unparsedClause(failed, bytes)?.let(::notDerDraft) ?: parseFailedDraft(failed.reason, null)
+): Draft = unparsedClause(failed, bytes)?.let(::notDerDraft) ?: parseFailedDraft(failed.reason)
 
 /** Step 3's `NOT_DER` exit, with [clause]. */
 private fun notDerDraft(clause: DerClause): Draft = Draft(PathStatus.NOT_DER).apply { derClause = clause }
 
-/** Step 3's `PARSE_FAILED` exit, with [reason] and, for `PRODUCER_UNKEYABLE`, its [keyability] clause. */
-private fun parseFailedDraft(
-    reason: ParseReason,
-    keyability: KeyabilityClause?,
-): Draft =
+/** Step 3's `PARSE_FAILED` exit for a leaf the parser rejects, with [reason]: `STRUCTURE` or `OVERSIZE`. */
+private fun parseFailedDraft(reason: ParseReason): Draft =
     Draft(PathStatus.PARSE_FAILED).apply {
-        this.reason = parseReason(reason)
-        keyabilityClause = keyability
+        this.reason =
+            parseReason(reason)
     }
 
 /** What step 6 found beyond the strict-DER walk and fallback: a path only through a certificate that is not, or a spent budget. */

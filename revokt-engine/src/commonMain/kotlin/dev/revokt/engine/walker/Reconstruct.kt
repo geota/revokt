@@ -60,6 +60,7 @@ import okio.ByteString
  *
  * [presented] must not be empty (decision step 3 parsed the leaf); it is read, never changed.
  */
+@Suppress("LongParameterList") // The walk's inputs, then the decision's options and the memo the re-walk shares.
 internal fun reconstruct(
     presented: List<Cert>,
     index: CandidateIndex,
@@ -103,7 +104,6 @@ internal fun enumerate(
     memo: VerificationMemo,
     visit: (WalkPath) -> Boolean,
 ): RewalkEnd {
-    require(presented.isNotEmpty()) { "the re-walk needs the leaf: the presented chain is empty" }
     val walk = Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, true, memo, visit)
     return if (walk.enumerate()) RewalkEnd.COMPLETE else RewalkEnd.BUDGET
 }
@@ -127,7 +127,7 @@ private class WalkBudget {
         }
 }
 
-/** A node's search result: [Path] is the first sound path through it. */
+/** A node's search result: [Path] is the first sound path through it, or the path the re-walk's visitor stopped at. */
 private sealed interface Step {
     class Path(
         val certs: List<Cert>,
@@ -138,9 +138,6 @@ private sealed interface Step {
 
     /** The budget is spent: the whole walk ends. */
     data object Spent : Step
-
-    /** The re-walk's visitor ended the walk at a path. */
-    data object Stopped : Step
 }
 
 /** One walk's state: the leaf-level flags, the budget, the memo and what was recorded. */
@@ -201,27 +198,23 @@ private class Reconstruction(
             Step.Spent -> {
                 Walk.Budget(unsupported, findings, stats)
             }
-
-            Step.Stopped -> {
-                error("only the re-walk stops at a path")
-            }
         }
     }
 
-    /** The re-walk ([enumerate]): false when it spent a budget, true when it ran out of candidates or was stopped. */
+    /** The re-walk ([enumerate]): false when it spent a budget, true when it ran out of candidates or was stopped (a `Path`). */
     fun enumerate(): Boolean {
         val leaf = presented[0]
         return walk(listOf(leaf), setOf(leaf.bytesHash)) != Step.Spent
     }
 
-    /** Gives [certs] to the re-walk's visitor: [Step.Stopped] when it ends the walk, else [Step.DeadEnd] to go on. */
+    /** Gives [certs] to the re-walk's visitor: [Step.Path] when it ends the walk there, else [Step.DeadEnd] to go on. */
     private fun yieldPath(
         visit: (WalkPath) -> Boolean,
         certs: List<Cert>,
         terminal: TerminalKind,
     ): Step {
         yielded++
-        return if (visit(WalkPath(certs, terminal))) Step.Stopped else Step.DeadEnd
+        return if (visit(WalkPath(certs, terminal))) Step.Path(certs) else Step.DeadEnd
     }
 
     private fun reason(): NoIssuerReason =
@@ -342,11 +335,21 @@ private class Reconstruction(
         if (verifyOnce(child, candidate) != VerifyResult.VERIFIED) return Step.DeadEnd
         if (isLeaf) verifiedAtLeaf = true
         val through = path + candidate
-        if (anchor) return visit?.let { yieldPath(it, through, TerminalKind.ANCHOR) } ?: Step.Path(through)
-        // A preload candidate is no terminal while an anchor may be reached through it: the walk continues from it, and
-        // when that search ends with no anchor the path to it is recorded, the first recorded only (B143), so of nested
-        // preload certificates the one nearest the root ends it. The re-walk yields it when nothing was yielded
-        // through it.
+        if (anchor) return if (visit == null) Step.Path(through) else yieldPath(visit, through, TerminalKind.ANCHOR)
+        return through(candidate, through, seen)
+    }
+
+    /**
+     * The search through [candidate], an issuer whose link verified and that is no anchor, at the end of [through].
+     * A preload candidate is no terminal while an anchor may be reached through it: the walk continues from it, and when
+     * that search ends with no anchor the path to it is recorded, the first recorded only (B143), so of nested preload
+     * certificates the one nearest the root ends it. The re-walk yields it when nothing was yielded through it.
+     */
+    private fun through(
+        candidate: Cert,
+        through: List<Cert>,
+        seen: Set<ByteString>,
+    ): Step {
         val before = yielded
         val step = walk(through, seen + candidate.bytesHash)
         if (step != Step.DeadEnd || !index.isPreloadBytes(candidate)) return step

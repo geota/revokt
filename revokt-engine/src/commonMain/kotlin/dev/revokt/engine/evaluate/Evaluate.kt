@@ -242,10 +242,8 @@ internal fun evaluate(
                 acc.layer.failure?.let { throw it }
             }
         }
-        val decision = acc.decision
-        if (keyed &&
-            decision != null
-        ) {
+        // Step 7 over the decision the layer left: its keys include every path the re-walk completed.
+        acc.decision?.takeIf { keyed }?.let { decision ->
             guarded(acc) { queryCrlite(decision, input.snapshot, published, engine.engine, acc) }
         }
     }
