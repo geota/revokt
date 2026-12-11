@@ -97,3 +97,45 @@ internal fun SnapshotRef.swapIn(
     clear()
     engine.clear()
 }
+
+/**
+ * `resetState()`'s private generation reference ([CrliteRuntime.reset]), which the re-run publishes to. The first
+ * publish that carries a `CRLITE` generation, `CRLITE`'s install's right after its `activate`, with every other part
+ * already written into this reference (onecrl.md §2), is the reset's commit: [swap]ped into the published reference at
+ * once ([committed]), so no handshake reads the new engine under the old snapshot, whatever follows.
+ */
+internal class ResetRef(
+    initial: GenerationSnapshot,
+    private val swap: (GenerationSnapshot) -> Unit,
+) : SnapshotRef(initial) {
+    /** The snapshot the commit swapped in; null before it. */
+    var committed: GenerationSnapshot? = null
+        private set
+
+    override fun publish(next: GenerationSnapshot) {
+        super.publish(next)
+        if (committed != null || next.datasets[Dataset.CRLITE]?.generationId == null) return
+        committed = next
+        swap(next)
+    }
+
+    /**
+     * What the reset settles ([CrliteRuntime.reset]): after the commit, the re-run's [recovery], or, when a fatal error in
+     * later bookkeeping left none, the store read unresolved; before it, [recovery] only when it resolved, with the
+     * `ONECRL` part's read resolved too (not [oneCrlUnresolved]) and no interrupt (`close()`), else null: nothing swaps.
+     */
+    fun settled(
+        recovery: Recovery?,
+        oneCrlUnresolved: Boolean,
+    ): Recovery? =
+        if (committed != null) {
+            recovery ?: Recovery(unresolved = true, storeFailures = 0, servedLive = true)
+        } else {
+            recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !Thread.currentThread().isInterrupted }
+        }
+
+    /** Swaps in what the re-run published: with no commit, all of it; after one, a later step's own publish, if any. */
+    fun swapRest() {
+        if (snapshot !== committed) swap(snapshot)
+    }
+}

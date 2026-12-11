@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(dev.revokt.RevoktInternalApi::class)
+
+package dev.revokt.engine.seed
+
+import dev.revokt.Dataset
+import dev.revokt.Enforcement
+import dev.revokt.RevoktLifecycle
+import dev.revokt.WarningCode
+import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.update.UpdateFixtures.TestEngine
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * onecrl.md §2's write everything, then activate once (B172): the commit gate passes the archive whole before either
+ * part writes, staging `CRLITE`'s verified attachments as unreferenced blobs that its install reads (the archive is never
+ * read again), and the `ONECRL` part writes between `CRLITE`'s `prepare` and its `activate`, so that activation and one
+ * publish carry both datasets, at `start()` and at `resetState()`.
+ */
+internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
+    /** A runtime over [scripted] started at [now], with its opens reset to 0. */
+    private fun started(scripted: Scripted): CrliteRuntime {
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        scripted.opens = 0
+        return runtime
+    }
+
+    /** The newer seed a reset re-runs: both parts an hour on. */
+    private fun newer(): ByteArray = Seed(ts = ts + hour, oneCrl = partAt(oneTs + hour)).bytes()
+
+    /** The offset of the second `attachments/` local header in [bytes]: a cut there delivers one attachment whole. */
+    private fun secondAttachment(bytes: ByteArray): Int {
+        val name = "attachments/".toByteArray()
+        val headers =
+            (0 until bytes.size - 30 - name.size).filter { i ->
+                bytes[i] == 0x50.toByte() &&
+                    bytes[i + 1] == 0x4b.toByte() &&
+                    bytes[i + 2] == 3.toByte() &&
+                    bytes[i + 3] == 4.toByte() &&
+                    name.indices.all { bytes[i + 30 + it] == name[it] }
+            }
+        assertTrue(headers.size >= 2, "the seed carries two attachments")
+        return headers[1]
+    }
+
+    /** [bytes] up to the second attachment, then a fault: one attachment delivered before the source fails. */
+    private fun cutAfterFirst(bytes: ByteArray): InputStream {
+        val cut = secondAttachment(bytes)
+        return object : InputStream() {
+            var pos = 0
+
+            override fun read(): Int {
+                if (pos >= cut) throw IOException("the disk went away after one attachment")
+                return bytes[pos++].toInt() and 0xff
+            }
+        }
+    }
+
+    /** [bytes] whole, then a close that throws. */
+    private fun closeThrows(bytes: ByteArray): InputStream =
+        object : ByteArrayInputStream(bytes) {
+            override fun close(): Unit = throw IOException("the close failed")
+        }
+
+    private fun CrliteRuntime.seedUnreadable(): List<Dataset?> =
+        state(RevoktLifecycle.STARTED, Enforcement.ENFORCE, emptyList(), null, now)
+            .warnings
+            .filter { it.code == WarningCode.SEED_UNREADABLE }
+            .map { it.dataset }
+
+    @Test
+    fun `a start whose archive fails after delivering one attachment writes neither part, one blob unreferenced`() {
+        // A start opens the seed twice for start()'s header check, three times for the read, and once for the gate.
+        val bytes = seed2().bytes()
+        val scripted = Scripted(bytes)
+        scripted.fault = 5 to { cutAfterFirst(it) }
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        assertEquals(6, scripted.opens, "the gate's pass was reached, and no other pass followed")
+        assertEquals(1, store.blobNames().size, "the one attachment delivered is staged, unreferenced")
+        assertEquals(emptySet(), store.generationNames(), "no CRLite generation file")
+        assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL generation file")
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(listOf(Dataset.CRLITE), runtime.seedUnreadable(), "reported once, as the seed's")
+    }
+
+    @Test
+    fun `resetState() over an archive that fails after one attachment writes neither part, one blob unreferenced`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        scripted.bytes = newer()
+        // The reset's read takes 3 opens, the commit gate the 4th.
+        scripted.fault = 3 to { cutAfterFirst(it) }
+        runtime.reset { now + hour }
+        assertEquals(4, scripted.opens, "the gate's pass was reached, and no other pass followed")
+        assertEquals(1, store.blobNames().size, "the one attachment delivered is staged, unreferenced")
+        assertEquals(emptySet(), store.generationNames())
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+        // A seed that does not load is a re-run that resolved with no generation: the empty snapshot, then the engine
+        // cleared (spec §4 resetState()), never a part of the faulted archive.
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertNull(engine.live)
+    }
+
+    @Test
+    fun `a close that throws after the gate read the archive whole is the archive's fault - neither part writes`() {
+        val scripted = Scripted(seed2().bytes())
+        scripted.fault = 5 to { closeThrows(it) }
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        assertEquals(6, scripted.opens)
+        assertEquals(emptySet(), store.generationNames())
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(listOf(Dataset.CRLITE), runtime.seedUnreadable())
+    }
+
+    @Test
+    fun `a blob write that fails is the store's - the archive passed whole, so OneCRL installs`() {
+        val scripted = Scripted(seed2().bytes())
+        storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) IOException("full") else null }
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        assertEquals(6, scripted.opens, "the install read no archive")
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(emptyList(), runtime.seedUnreadable(), "no archive fault")
+    }
+
+    @Test
+    fun `a blob write that fails beside a close that throws - the source's fault wins and neither part writes`() {
+        val scripted = Scripted(seed2().bytes())
+        scripted.fault = 5 to { closeThrows(it) }
+        storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) IOException("full") else null }
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        assertEquals(6, scripted.opens, "the pass went on to its close after the store failed")
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+        assertEquals(listOf(Dataset.CRLITE), runtime.seedUnreadable())
+    }
+
+    @Test
+    fun `a start beside current stored generations skips the seed and never inflates an attachment`() {
+        // An install into an empty store: the header (2), the read (3) and the commit gate's pass (1), which stages
+        // the attachments its install reads. Beside the seed's own stored generations nothing is written, so no gate.
+        val scripted = Scripted(seed2().bytes())
+        start(runtime(scripted.source))
+        assertEquals(6, scripted.opens, "an install: the header, the read and the commit gate")
+        val before = contents()
+        reset(keepStore = true)
+        scripted.opens = 0
+        val again = runtime(scripted.source)
+        start(again)
+        assertEquals(5, scripted.opens, "skipped: the header and the read alone, no commit gate")
+        assertNotNull(again.dataset(Dataset.CRLITE)?.generationId)
+        assertNotNull(again.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(before, contents(), "nothing written")
+    }
+
+    @Test
+    fun `a handshake during a blocked OneCRL write sees the old engine under the old snapshot, at start and reset`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = runtime(scripted.source)
+        val engine = runtime.engine as TestEngine
+        val seen = ArrayList<Pair<String?, String?>>()
+        val atFlip = ArrayList<String?>()
+        // The OneCRL generation write, paused: what a handshake reads then. CRLite's pointer flip follows its publish:
+        // what was published with the activation.
+        storage.failWrite = {
+            if (it.startsWith("onecrl/all/generations/")) {
+                seen += engine.live to runtime.dataset(Dataset.CRLITE)?.generationId
+                assertEquals(1, store.generationNames().size, "CRLite's generation file is written before")
+            }
+            if (it == pointerKey) atFlip += runtime.dataset(Dataset.ONECRL)?.generationId
+            null
+        }
+        start(runtime)
+        assertEquals(listOf<Pair<String?, String?>>(null to null), seen, "no engine generation, none published")
+        assertEquals(listOf<String?>("$oneTs"), atFlip, "CRLite's activation published OneCRL with it")
+        val first = runtime.dataset(Dataset.CRLITE)?.generationId
+        assertEquals(first, engine.live)
+        assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId, "one publish carried both")
+        seen.clear()
+        atFlip.clear()
+        scripted.bytes = newer()
+        runtime.reset { now + hour }
+        assertEquals(listOf(first to first), seen, "the old engine under the old snapshot")
+        assertEquals(listOf<String?>("${oneTs + hour}"), atFlip, "the reset's activation published OneCRL with it")
+        assertEquals("${ts + hour}/${delta.id}", engine.live)
+        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId)
+    }
+
+    @Test
+    fun `an interrupt before CRLite's reset activation swaps nothing - both old generations stay`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        // close()'s interrupt lands during the OneCRL write, after CRLite's prepare and before its activate.
+        storage.failWrite = {
+            if (it.startsWith("onecrl/all/generations/")) Thread.currentThread().interrupt()
+            null
+        }
+        try {
+            runtime.reset { now + hour }
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            Thread.interrupted()
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a OneCRL read unresolved after CRLite's prepare stops the activation - both old generations stay`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        // The reset's probe reads the OneCRL pointer; the part's own read, between CRLite's prepare and activate, throws.
+        var reads = 0
+        storage.failRead = { if (it == "onecrl/all/current" && reads++ > 0) IOException("disk") else null }
+        try {
+            runtime.reset { now + hour }
+            assertTrue(reads > 1, "the part's read ran")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failRead = { null }
+        }
+    }
+
+    @Test
+    fun `an interrupt after CRLite's reset install activated completes the swap, never splits it`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        scripted.bytes = newer()
+        // The pointer write after activate is interrupted.
+        storage.failWrite = { if (it == pointerKey) InterruptedException("interrupted") else null }
+        try {
+            runtime.reset { now + hour }
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
+            val published = runtime.dataset(Dataset.CRLITE)?.generationId
+            assertEquals("${ts + hour}/${delta.id}", engine.live, "the engine holds the new generation")
+            assertEquals(engine.live, published, "the snapshot publishes the generation the engine holds")
+            assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId, "with OneCRL's")
+        } finally {
+            Thread.interrupted()
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a sync's re-reads share one seed read, and an intermediates-only retry reads no seed`() {
+        // CRLite and OneCRL both unresolved at start: the sync re-reads both from one read (3 opens) and one commit
+        // gate (1), whose staged blobs CRLite's install reads.
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+        val scripted = Scripted(seed2().bytes())
+        storage.failRead = { if (it == pointerKey || it == "onecrl/all/current") IOException("disk") else null }
+        val both = runtime(scripted.source, server)
+        start(both)
+        storage.failRead = { null }
+        scripted.opens = 0
+        both.syncStep(now + hour)
+        assertEquals(4, scripted.opens, "one shared read")
+        // Only intermediates unresolved: the retry opens no archive.
+        storage.inner.names().forEach(storage.inner::delete)
+        val preloadOnly = Scripted(seed2().bytes())
+        storage.failRead = { if (it == "intermediates/all/current") IOException("disk") else null }
+        val runtime = runtime(preloadOnly.source, server, intermediates = true)
+        start(runtime)
+        storage.failRead = { null }
+        preloadOnly.opens = 0
+        runtime.syncStep(now + hour)
+        assertEquals(0, preloadOnly.opens, "an intermediates retry reads no seed")
+    }
+}

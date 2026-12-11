@@ -23,6 +23,8 @@ import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.SeedFormatException
 import dev.revokt.engine.seed.parse.SeedHeader
 import dev.revokt.engine.seed.parse.ZipEntry
+import dev.revokt.engine.store.BlobWrite
+import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.update.FilterRecord
 import dev.revokt.engine.update.IndexBuild
 import dev.revokt.engine.update.PlacedFilter
@@ -33,7 +35,7 @@ import dev.revokt.engine.verify.X5uPath
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import okio.ByteString
-import okio.ByteString.Companion.toByteString
+import java.security.MessageDigest
 
 /**
  * One read of a seed archive, shared by both parts' loads of one logical seed load (onecrl.md §2 "The seed",
@@ -67,13 +69,24 @@ internal sealed interface SeedRead {
         val filterFormat: FilterFormat,
         val crlite: Part<CrlitePart>,
         val oneCrl: Part<VerifiedPart>?,
+        /** The `CRLITE` store the commit gate stages each verified attachment into as its blob; null stages nothing. */
+        private val blobs: StoreLayout? = null,
     ) : SeedRead {
-        /**
-         * A fault of the archive found after this read's checks: by [commitGate], or by the `CRLITE` part's install
-         * reading its attachments again. Neither part writes once it is set.
-         */
+        /** A fault of the archive found by [commitGate]: neither part writes once it is set. */
         @Volatile
         var archiveFault: String? = null
+            private set
+
+        /**
+         * A fault of the blob store while [commitGate] staged the `CRLITE` part's attachments: the `CRLITE` install's
+         * store failure. The archive was still checked whole, so it does not stop the `ONECRL` part.
+         */
+        @Volatile
+        var stagingFault: Throwable? = null
+            private set
+
+        /** The SHA-256s of staged blobs that replaced a stored blob that did not re-hash: store faults to count once. */
+        val rewritten: MutableSet<ByteString> = LinkedHashSet()
 
         /** Whether the archive's fault has been reported (once, as the seed's, `CRLITE`'s), so no other part repeats it. */
         private var reported = false
@@ -82,47 +95,63 @@ internal sealed interface SeedRead {
         @Synchronized
         fun claimReport(): Boolean = !reported.also { reported = true }
 
-        /** Whether [commitGate] has passed the archive whole; it runs at most once. */
+        /** Whether [commitGate] has run; it runs at most once. */
         private var gated = false
 
+        /** Whether [commitGate] staged the `CRLITE` part's attachments as blobs: only for that part's install. */
+        var staged = false
+            private set
+
         /**
-         * The check that precedes every write of either part (verify all, then commit): one more pass over the whole
-         * archive, which inflates every attachment of the `CRLITE` part's placed records under its cap and checks it
-         * against its signed size and SHA-256, every local header again, and the archive's identity at its end. Nothing
-         * is kept: the bodies are checked and dropped. It runs once, before the first write, so a load that writes
-         * nothing (a seed skipped beside a current stored generation, the common start) inflates nothing. Returns
-         * [archiveFault], null when the archive passed. With the `CRLITE` part faulted, no signed record binds the
-         * bodies, and the pass checks the structure and identity alone.
+         * The rest of the logical load, run by the `CRLITE` install between its `prepare` and its `activate` (write
+         * everything, then activate once; onecrl.md §2): the other parts' writes, so the activation and its publish carry
+         * every dataset. False stops the activation. Set by the runtime before the load; none by default.
+         */
+        @Volatile
+        var beforeActivate: () -> Boolean = { true }
+
+        /**
+         * The check that precedes every write of either part (verify all, then commit; onecrl.md §2): one pass over the
+         * whole archive that inflates every attachment of the `CRLITE` part's placed records under its cap, checks it
+         * against its signed size and SHA-256, and stages it into [blobs] as its content-addressed blob, unreferenced
+         * (not live) until a generation file names it and its pointer flips, when [stage] (the first writer is that part's
+         * install); every local header again; and the archive's identity at its end and its close. The `CRLITE` install
+         * reads the staged blobs, never the archive; when an earlier write of the load ran the pass without staging, the
+         * install's call runs it once more, staging. A blob write that fails stops further writes but not the pass, so the
+         * pass always reaches its end and its close, and a fault of the source there still wins ([archiveFault]); the
+         * store's fault is [stagingFault]. It runs before the first write (at most twice, as above), so a load that writes
+         * nothing inflates no attachment (the fixed entries were inflated by the read). Returns [archiveFault], null when the archive passed. With the `CRLITE` part
+         * faulted, no signed record binds the bodies: the pass checks the structure and identity alone.
          */
         @Synchronized
         @Suppress("TooGenericExceptionCaught") // §6.5: any throwable of the source is the archive's fault.
-        fun commitGate(): String? {
-            if (gated) return archiveFault
+        fun commitGate(stage: Boolean = false): String? {
+            // A pass that staged nothing (an adopt went first, and the engine then refused its generation) is passed
+            // once more for the install that follows in the same load: staging, still before that install's first write.
+            val restage = gated && stage && !staged && archiveFault == null && blobs != null
+            if (gated && !restage) return archiveFault
             gated = true
-            archiveFault?.let { return it }
+            staged = stage && blobs != null
             try {
                 val part = (crlite as? Part.Verified)?.value
-                val wanted =
-                    part
-                        ?.attachments
-                        ?.zip(part.signedPlaced) { e, r ->
-                            e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES)
-                        }.orEmpty()
-                val bySeedEntry =
+                val records =
                     part
                         ?.attachments
                         ?.zip(part.signedPlaced)
                         ?.toMap()
                         .orEmpty()
+                val wanted = records.map { (e, r) -> e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES) }
                 archive.readAll(wanted) { entry, bytes ->
-                    val r = bySeedEntry.getValue(entry)
+                    val r = records.getValue(entry)
+                    val sha256 = MessageDigest.getInstance("SHA-256").digest(bytes)
                     if (bytes.size.toLong() != r.attachment.size ||
-                        bytes.toByteString().sha256() != r.attachment.sha256
+                        !r.attachment.sha256.rangeEquals(0, sha256, 0, sha256.size)
                     ) {
                         throw SeedFormatException(
                             "attachments/${r.attachment.filename} does not match its signed size and hash",
                         )
                     }
+                    stage(bytes, r.attachment.sha256)
                 }
             } catch (t: Throwable) {
                 restoreInterrupt(t)
@@ -130,6 +159,23 @@ internal sealed interface SeedRead {
                 if (isFatal(t)) throw t
             }
             return archiveFault
+        }
+
+        /** [bytes] (SHA-256 [sha256]) staged as its blob, unless a staging write failed already. */
+        @Suppress("TooGenericExceptionCaught") // A failed write is the store's: the pass goes on to its end.
+        private fun stage(
+            bytes: ByteArray,
+            sha256: ByteString,
+        ) {
+            val store = blobs?.takeIf { staged } ?: return
+            if (stagingFault != null) return
+            try {
+                if (store.putBlob(bytes) == BlobWrite.REWRITTEN) rewritten += sha256
+            } catch (t: Throwable) {
+                if (isFatal(t)) throw t
+                restoreInterrupt(t)
+                stagingFault = t
+            }
         }
 
         override fun toString(): String = "Read(seedFormat $seedFormat, crlite $crlite, oneCrl $oneCrl)"
@@ -191,6 +237,8 @@ internal class SeedReader(
     private val pins: Set<ByteString>,
     private val channel: CrliteChannel,
     private val maxChangesetRecords: Int,
+    /** The `CRLITE` store the read's commit gate stages verified attachments into ([SeedRead.Read.commitGate]). */
+    private val blobs: StoreLayout? = null,
 ) {
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
@@ -279,7 +327,7 @@ internal class SeedReader(
         val crlite = part { crlite(archive, fixed) }
         val oneCrl =
             if (opened.seedFormat == 2) part { oneCrl(fixed) } else null
-        return SeedRead.Read(archive, opened.seedFormat, opened.filterFormat, crlite, oneCrl)
+        return SeedRead.Read(archive, opened.seedFormat, opened.filterFormat, crlite, oneCrl, blobs)
     }
 
     /**

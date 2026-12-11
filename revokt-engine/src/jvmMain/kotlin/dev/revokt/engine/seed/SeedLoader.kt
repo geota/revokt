@@ -244,6 +244,7 @@ internal class SeedLoader(
     private val logger: RevoktLogger,
     channel: CrliteChannel? = null,
     private val serve: ((StoredGeneration, UpdaterRecord?) -> DatasetGeneration?)? = null,
+    crliteStore: StoreLayout? = null,
 ) {
     private val dataset: Dataset = store.dataset
 
@@ -266,7 +267,15 @@ internal class SeedLoader(
 
     /** The read of this seed that both parts' loads share ([SeedReader]): one per logical seed load (onecrl.md §2). */
     private val reader: SeedReader =
-        SeedReader(source, engine.formats, verifier, policy.pinnedRootSpkis, this.channel, store.maxChangesetRecords)
+        SeedReader(
+            source,
+            engine.formats,
+            verifier,
+            policy.pinnedRootSpkis,
+            this.channel,
+            store.maxChangesetRecords,
+            blobs = crliteStore ?: store.takeIf { dataset == Dataset.CRLITE },
+        )
 
     /**
      * One read of the seed ([SeedReader.read]), for one logical seed load: the archive opened and checked whole, each
@@ -471,14 +480,9 @@ internal class SeedLoader(
             val signed = part.signed
             val stored = stored { read() }
             decide(stored, signed.timestamp, signed.path)?.let { return it }
-            committing()?.let { return it }
+            committing(stage = true)?.let { return it }
+            staged(read)
             val bodies = Bodies()
-            val bySeedEntry = part.attachments.zip(part.signedPlaced).toMap()
-            val caps =
-                part.attachments.zip(part.signedPlaced) { e, r ->
-                    e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES)
-                }
-            readAttachments(read, caps) { entry, bytes -> bodies.write(bySeedEntry.getValue(entry), bytes) }
             val byId = part.crlite.associateBy { it.id }
             val built =
                 when (val build = buildIndex(part.records, channel) { bodies.read(byId.getValue(it.id)) }) {
@@ -522,48 +526,25 @@ internal class SeedLoader(
         }
 
         /**
-         * The `CRLITE` part's attachments read from [read]'s archive under [caps], each given to [consume] (checked
-         * against its signed record and written as its blob), after [committing] passed the archive whole. A fault of the
-         * source or the zip, or a body that differs from its signed record (the bodies were checked, so the archive
-         * changed since), is the archive's: [SeedRead.Read.archiveFault] is set, so the `ONECRL` part, loaded after, does
-         * not write either, and the fault propagates. A store write that fails is the store's alone.
+         * The commit gate staged every attachment of [read]'s `CRLITE` part as its blob, verified; the install reads those,
+         * never the archive. A staging write that failed is this install's store failure; a re-written blob of a
+         * generation this load counted as rejected is that fault, counted once (#235).
          */
-        @Suppress("TooGenericExceptionCaught", "ThrowsCount") // A source throwable is the archive's; a throw per end.
-        private fun readAttachments(
-            read: SeedRead.Read,
-            caps: List<Pair<ZipEntry, Long>>,
-            consume: (ZipEntry, ByteArray) -> Unit,
-        ) {
-            val fault =
-                try {
-                    read.archive.read(caps) { entry, bytes ->
-                        try {
-                            consume(entry, bytes)
-                        } catch (t: Throwable) {
-                            throw ConsumerFault(t)
-                        }
-                    }
-                    return
-                } catch (f: ConsumerFault) {
-                    val cause = checkNotNull(f.cause)
-                    if (cause !is PartFault) throw cause
-                    cause
-                } catch (t: Throwable) {
-                    t
-                }
-            read.archiveFault = fault.message ?: fault.toString()
-            read.claimReport()
-            throw fault
+        private fun staged(read: SeedRead.Read) {
+            read.stagingFault?.let { stored { throw it } }
+            if (!read.staged) stored { error("the commit gate staged no blob for this install") }
+            if (!rejected) read.rewritten.forEach { fault(it.hex()) }
         }
 
         /**
          * The commit gate (verify all, then commit; onecrl.md §2): before this part's first write, the read's
-         * [SeedRead.Read.commitGate] passes the archive whole, every attachment body checked against its signed record.
-         * Null when it passed; otherwise the load ends as the whole seed's fault, and nothing is written.
+         * [SeedRead.Read.commitGate] passes the archive whole, every attachment body checked against its signed record,
+         * staging the `CRLITE` part's bodies when [stage] (its install). Null when it passed; otherwise the load ends as
+         * the whole seed's fault, and nothing is written.
          */
-        private fun committing(): SeedLoad? {
+        private fun committing(stage: Boolean = false): SeedLoad? {
             val read = seed as? SeedRead.Read ?: return null
-            return read.commitGate()?.let { archiveFaulted(read, it) }
+            return read.commitGate(stage)?.let { archiveFaulted(read, it) }
         }
 
         /**
@@ -909,21 +890,6 @@ internal class SeedLoader(
         private inner class Bodies {
             private val encodings = HashMap<String, Encoding?>()
 
-            /** [bytes], [r]'s attachment as inflated: checked against its signed size and hash, then written. */
-            fun write(
-                r: CrliteRecord,
-                bytes: ByteArray,
-            ) {
-                val sha256 = r.attachment.sha256
-                if (bytes.size.toLong() != r.attachment.size || bytes.toByteString().sha256() != sha256) {
-                    throw PartFault("attachments/${r.attachment.filename} does not match its signed size and hash")
-                }
-                stored {
-                    // A blob of a generation this load counted as rejected is that fault, counted once (#235).
-                    if (store.putBlob(bytes) == BlobWrite.REWRITTEN && !rejected) fault(sha256.hex())
-                }
-            }
-
             /** [r]'s body as written, re-hashed, for [buildIndex]; its encoding is noted. */
             fun read(r: CrliteRecord): ByteArray {
                 val bytes =
@@ -1014,7 +980,8 @@ internal class SeedLoader(
                     counted = counted + unloadable,
                 )
             installing = true
-            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled)
+            val others = (seed as? SeedRead.Read)?.beforeActivate ?: { true }
+            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled, others)
             return ended(result, ts, updated)
         }
 
@@ -1141,16 +1108,6 @@ internal class SeedLoader(
 }
 
 private fun fail(message: String): Nothing = throw SeedFormatException(message)
-
-/** A fault of one part's own data found at its load (a body that differs from its signed record): that part's alone. */
-private class PartFault(
-    message: String,
-) : SeedFormatException(message)
-
-/** A throw of an archive read's consumer (not of the source): carried out of the read to tell it from the source's. */
-private class ConsumerFault(
-    cause: Throwable,
-) : RuntimeException(cause)
 
 /** A seed's `records.json` once [verifySignedRecords] verified it: its records, its signed `<ts>` and the x5u path. */
 internal class SignedRecords(
