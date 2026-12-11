@@ -1561,7 +1561,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      can serve Mozilla's signed `cert-revocations` or `intermediates` changeset on the `onecrl` URL installs a OneCRL
      with no entries, or with the older intermediates records' subject-and-key entries, at that changeset's `<ts>`.
      Reaching the URL needs the TLS connection to the Remote Settings host, as for every §7.1 fetch. Firefox shares
-     this residual.
+     this residual. A seed's `ONECRL` part is verified as a live fetch is, so such a changeset in its `onecrl/` entries
+     installs the same way (`OneCrlSeedTest`); there the archive stands in for the URL, and the attested job for the
+     TLS connection ([onecrl.md](onecrl.md) §2).
   19. [M2] **An omitted listed intermediate on the Android plain delegate.** Where `verifiedChain` returns null,
      the platform may accept a chain whose missing OneCRL-listed intermediate is not in the preload (residual 6). If
      the fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path,
