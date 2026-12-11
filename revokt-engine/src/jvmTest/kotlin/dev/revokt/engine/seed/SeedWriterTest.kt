@@ -361,6 +361,12 @@ internal class SeedWriterTest : SeedFixture() {
         val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
         val unsigned = assertIs<SeedJobResult.Failed>(job(withOneCrl(bad), seedFormat = 2).build(now))
         assertEquals(SyncFailure.SIGNATURE_INVALID, unsigned.failure)
+        // (oc2)'s whole-collection case: a tombstone with no string id is left out of the payload, so the collection
+        // verifies as served, and the OneCRL schema refuses it.
+        val tombstone =
+            OneCrlPart(records = listOf(oneCrlRecord("o1"), """{"deleted":true,"id":7,"last_modified":1}"""))
+        val rejected = assertIs<SeedJobResult.Failed>(job(withOneCrl(tombstone), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.SCHEMA_REJECTED, rejected.failure)
     }
 
     @Test

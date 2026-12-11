@@ -151,7 +151,14 @@ class SeedTimestampTest {
                         .groups[1]!!
                         .range.last + 1 + 8
                 val flipped = archive.copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
-                assertIs<SeedSignature.Refused>(verified(jarOf(dir.resolve("flipped-${name.replace('/', '-')}.jar"), RESOURCE to flipped)))
+                assertIs<SeedSignature.Refused>(
+                    verified(
+                        jarOf(
+                            dir.resolve("flipped-${name.replace('/', '-')}.jar"),
+                            RESOURCE to flipped,
+                        ),
+                    ),
+                )
             }
         }
 
@@ -169,20 +176,20 @@ class SeedTimestampTest {
         bytes: ByteArray,
         keep: (String) -> Boolean,
     ): ByteArray {
+        val kept =
+            ZipInputStream(bytes.inputStream()).use { z ->
+                generateSequence { z.nextEntry }.map { it.name to z.readBytes() }.filter { keep(it.first) }.toList()
+            }
         val out = java.io.ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            ZipInputStream(bytes.inputStream()).use { z ->
-                for (entry in generateSequence { z.nextEntry }) {
-                    val data = z.readBytes()
-                    if (!keep(entry.name)) continue
-                    val e = ZipEntry(entry.name)
-                    e.method = ZipEntry.STORED
-                    e.size = data.size.toLong()
-                    e.crc = CRC32().apply { update(data) }.value
-                    zip.putNextEntry(e)
-                    zip.write(data)
-                    zip.closeEntry()
-                }
+            for ((name, data) in kept) {
+                val e = ZipEntry(name)
+                e.method = ZipEntry.STORED
+                e.size = data.size.toLong()
+                e.crc = CRC32().apply { update(data) }.value
+                zip.putNextEntry(e)
+                zip.write(data)
+                zip.closeEntry()
             }
         }
         return out.toByteArray()
