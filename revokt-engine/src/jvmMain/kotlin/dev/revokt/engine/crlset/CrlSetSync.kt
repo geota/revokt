@@ -23,6 +23,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.LoadedUpdater
 import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.SyncDecision
@@ -45,7 +46,15 @@ internal class CrlSetSync(
     val store: CrlSetStore,
     private val snapshot: SnapshotRef,
     private val logger: RevoktLogger,
+    /**
+     * `close()`'s lifecycle signal (spec §5.1), which an inline I/O executor cannot lose as it can lose the loader's
+     * interrupt; the same signal is the [client]'s request admission boundary.
+     */
+    private val closed: () -> Boolean = { false },
 ) {
+    /** Whether `close()` has cancelled the loader: its signal, or the loader's interrupt (read on the loader only). */
+    private fun cancelled(): Boolean = closed() || Thread.currentThread().isInterrupted
+
     val sourceId: String get() = client.source.sourceId
 
     /**
@@ -68,8 +77,25 @@ internal class CrlSetSync(
      */
     private var carried = 0
 
+    /**
+     * The consecutive syncs whose re-read left the store unresolved, for the backoff before the next
+     * ([dev.revokt.engine.update.PollSchedule.unresolvedRetryAtMillis], spec §5.1); 0 once it resolves. Held in memory
+     * only.
+     */
+    var unresolvedReReads: Int = 0
+        private set
+
     /** The candidates the last run of [recover] found not loading: a sync that re-read them counts them no second time. */
     private var lastFailed: Set<String> = emptySet()
+
+    /**
+     * A fatal error a sync's store re-read threw, which the sync ended `FAILED` with `INTERNAL_ERROR` on: the runtime
+     * rethrows it once it has scheduled the next sync (spec §5.1, as for Remote Settings' re-read). Taken once.
+     */
+    private var fatal: Throwable? = null
+
+    /** [fatal], cleared. */
+    fun takeFatal(): Throwable? = fatal.also { fatal = null }
 
     /** The failures a fatal error carried out of [recover], reported once by the caller that caught it. */
     fun takeCarried(): Int = carried.also { carried = 0 }
@@ -134,7 +160,9 @@ internal class CrlSetSync(
     /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
+        unresolvedReReads = 0
         countedFailures.clear()
+        servedNoLive = true
     }
 
     /**
@@ -147,7 +175,22 @@ internal class CrlSetSync(
      * code is a feed failure that advances nothing. Every throwable is caught: `STORE_FAILED` in a store access, else
      * `INTERNAL_ERROR`.
      */
-    fun syncOnce(nowMillis: Long): SyncRun = Attempt(nowMillis).run()
+    fun syncOnce(nowMillis: Long): SyncRun =
+        Attempt(nowMillis.also { fatal = null }).run().also {
+            // Only this attempt's own success, written to updater.json, lets the due-time gate skip again (spec §5.1):
+            // never a timestamp that merely equals now.
+            val failure = it.result.failure
+            val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
+            if (succeeded && it.updater != null) servedNoLive = false
+        }
+
+    /**
+     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetState()` that failed or deleted the
+     * store, whose healing sync the gate must not skip.
+     */
+    fun holdDue() {
+        servedNoLive = true
+    }
 
     /** Publishes [generation] as the `CRLSET` dataset's live generation, `generationEpoch++`. */
     private fun publish(generation: CrlSetGeneration): Long {
@@ -196,6 +239,12 @@ internal class CrlSetSync(
         /** The result once the install flipped and wrote `updater.json`: nothing after may undo it. */
         private var done: SyncResult? = null
 
+        /**
+         * Set when the last cancellation check before the publish succeeds (the commit point): past it a cancellation no
+         * longer stops the install ([cancel]).
+         */
+        private var committed = false
+
         @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError too.
         fun run(): SyncRun {
             if (unresolved) {
@@ -205,15 +254,19 @@ internal class CrlSetSync(
                 } catch (t: Throwable) {
                     // Only a fatal error escapes recover(); the source stays unresolved, and nothing is fetched or written.
                     restoreInterrupt(t)
+                    if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
                     storeFailures += takeCarried()
+                    fatal = t
                     logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: INTERNAL_ERROR: the store re-read threw", t)
                     return SyncRun(result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = t), storeFailures)
                 }
             }
             if (unresolved) {
+                if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
                 logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: the store read is still unresolved")
                 return SyncRun(result(SyncOutcome.FAILED, SyncFailure.STORE_FAILED), storeFailures)
             }
+            unresolvedReReads = 0
             val loaded =
                 try {
                     LoadedUpdater.of(store.updater(now))
@@ -244,9 +297,12 @@ internal class CrlSetSync(
             }
             storing = false
             val live = served()
+            // No request is submitted once close() has cancelled the loader.
+            if (cancelled()) return cancel()
             // A 204 answers only a check that named a live version (the client fails one that did not).
             val location =
                 ok(client.updateCheck(live?.version)) { return it } ?: return repair(checkNotNull(live), null)
+            if (cancelled()) return cancel()
             val bytes = ok(client.fetchCrx(location)) { return it }.toByteArray()
             if (bytes.size > RevoktLimits.MAX_CRX_BYTES / 2) {
                 warnings += warning("the CRX is ${bytes.size} bytes, above half of ${RevoktLimits.MAX_CRX_BYTES}")
@@ -342,7 +398,8 @@ internal class CrlSetSync(
         ): SyncResult {
             storing = true
             val prunable = before.prunable()
-            val name = store.putGeneration(bytes)
+            if (cancelled()) return cancel()
+            val name = store.putGeneration(bytes) { !cancelled() } ?: return cancel()
             val loaded = (store.load(name) as? StoreRead.Found)?.value?.takeIf { it.sequence == sequence }
             if (loaded == null) {
                 storeFailures++
@@ -368,6 +425,10 @@ internal class CrlSetSync(
         ): SyncResult {
             val candidates = (listOfNotNull(served()?.name) + before.named).distinct().filter { it != generation.name }
             val previous = candidates.firstOrNull { before.load(it) != null }
+            if (cancelled()) return cancel()
+            // The commit point is this check's success: from it on, the publish, the flip and updater.json follow and the
+            // install finishes under close() (spec §5.1 in-flight install); before it, the install is cancellable.
+            committed = true
             if (published) publish(generation)
             store.point(Pointer(generation.name, previous))
             val updated =
@@ -388,6 +449,19 @@ internal class CrlSetSync(
             if (prunable && !repair) prune(generation)
             return result
         }
+
+        /**
+         * The one terminal path of a sync `close()` cancelled before its commit point (spec §5.1): `FAILED` with
+         * `INTERNAL_ERROR` and [InstallCancelled], whichever step saw it (before a request, before the generation file
+         * is written, before the publish and flip, or a verification or load-back that threw at the interrupt). Nothing
+         * is published or flipped and nothing more is written, `updater.json` included, since the loader is stopping and
+         * its storage may refuse an interrupted write. A CRX already written stays, named by no pointer: store.md's
+         * failed install deletes nothing, since a content-addressed file may be another generation's, and the next
+         * install reuses it or prune deletes it (§5.1's "deletes its own directory" predates the content-addressed
+         * layout).
+         */
+        private fun cancel(): SyncResult =
+            result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = InstallCancelled())
 
         /**
          * The pointer as it read before this sync wrote anything, and each generation it names (or another candidate)
@@ -477,6 +551,7 @@ internal class CrlSetSync(
                 logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: threw after the install", t)
                 return it
             }
+            if (!committed && cancelled()) return cancel()
             val storeFailure = storing && !isFatal(t)
             if (storeFailure) storeFailures++
             return end(if (storeFailure) SyncFailure.STORE_FAILED else SyncFailure.INTERNAL_ERROR, "the sync threw", t)
@@ -495,6 +570,7 @@ internal class CrlSetSync(
             cause: Throwable? = null,
             verifiedAt: Long? = null,
         ): SyncResult {
+            if (!committed && cancelled()) return cancel()
             val next =
                 UpdaterTransitions.after(
                     record,

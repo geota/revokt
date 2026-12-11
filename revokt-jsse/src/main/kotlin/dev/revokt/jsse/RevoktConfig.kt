@@ -5,6 +5,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
@@ -43,6 +44,7 @@ internal class RevoktConfig(
 
     val channel: CrliteChannel? = builder.channel
     val remoteSettings: MozillaRemoteSettings? = builder.remoteSettings
+    val crlSet: ChromeCrlSet? = builder.crlSet
 
     /**
      * The seed after resolution (spec §4): `bundled()` becomes the channel's resource, or null when the class path has
@@ -75,6 +77,7 @@ internal class RevoktConfig(
     val maxX5uBytes = builder.maxX5uBytes
     val maxChangesetRecords = builder.maxChangesetRecords
     val maxPreloadRecords = builder.maxPreloadRecords
+    val maxCrxBytes = builder.maxCrxBytes
     val maxTrustManagers = builder.maxTrustManagers
     val pkixFallback = builder.pkixFallback
 
@@ -127,8 +130,16 @@ internal class RevoktConfig(
             logger,
             http,
             ioDispatcher,
-            CrliteRuntime.FetchCaps(maxFilterBytes, maxJsonBytes, maxX5uBytes, maxChangesetRecords, maxPreloadRecords),
+            CrliteRuntime.FetchCaps(
+                maxFilterBytes,
+                maxJsonBytes,
+                maxX5uBytes,
+                maxChangesetRecords,
+                maxPreloadRecords,
+                maxCrxBytes,
+            ),
             random,
+            crlSet,
         )
 
     init {
@@ -146,8 +157,9 @@ internal class RevoktConfig(
             else -> false
         }
 
-    /** Whether [dataset] has a fetching source: a Remote Settings source with a collection for it. */
-    fun hasFetchingSource(dataset: Dataset): Boolean = remoteSettings?.collection(dataset) != null
+    /** Whether [dataset] has a fetching source: a Remote Settings collection for it, or the CRLSet source for `CRLSET`. */
+    fun hasFetchingSource(dataset: Dataset): Boolean =
+        remoteSettings?.collection(dataset) != null || (dataset == Dataset.CRLSET && crlSet != null)
 
     /** Whether a CRLite source is configured, a seed included. */
     val hasCrliteSource: Boolean get() = hasLocalSource(Dataset.CRLITE) || hasFetchingSource(Dataset.CRLITE)
@@ -167,11 +179,13 @@ private fun requireBuildable(builder: Revokt.Builder) {
         requireSourceUrl("remoteSettings.baseUrl", source.baseUrl)
         source.attachmentBaseUrl?.let { requireSourceUrl("remoteSettings.attachmentBaseUrl", it) }
     }
+    builder.crlSet?.let { requireSourceUrl("crlSet.updateUrl", it.updateUrl) }
     requireCap("maxFilterBytes", builder.maxFilterBytes, RevoktLimits.MAX_FILTER_BYTES)
     requireCap("maxJsonBytes", builder.maxJsonBytes, RevoktLimits.MAX_JSON_BYTES)
     requireCap("maxX5uBytes", builder.maxX5uBytes, RevoktLimits.MAX_X5U_BYTES)
     requireCap("maxChangesetRecords", builder.maxChangesetRecords.toLong(), RevoktLimits.MAX_CHANGESET_RECORDS.toLong())
     requireCap("maxPreloadRecords", builder.maxPreloadRecords.toLong(), RevoktLimits.MAX_PRELOAD_RECORDS.toLong())
+    requireCap("maxCrxBytes", builder.maxCrxBytes, RevoktLimits.MAX_CRX_BYTES)
     require(builder.maxTrustManagers >= 1) {
         "maxTrustManagers is ${builder.maxTrustManagers}: at least one trust manager must fit (spec §4 `limits { }`)"
     }

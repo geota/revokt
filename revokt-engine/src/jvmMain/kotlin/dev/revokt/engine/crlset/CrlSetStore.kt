@@ -69,14 +69,21 @@ internal class CrlSetStore(
 
     /**
      * Stores the verified CRX [bytes] under the SHA-256 of its bytes, which it returns, unless that key already holds a
-     * file that re-hashes to it. [bytes] must fit [maxCrxBytes]: the fetch capped it.
+     * file that re-hashes to it. [bytes] must fit [maxCrxBytes]: the fetch capped it. [admit] is read after the
+     * preparatory read, immediately before the write: false writes nothing and returns null (a cancelled install).
      */
-    fun putGeneration(bytes: ByteArray): String {
+    fun putGeneration(
+        bytes: ByteArray,
+        admit: () -> Boolean = { true },
+    ): String? {
         require(bytes.size <= maxCrxBytes) { "a CRX of ${bytes.size} bytes is over $maxCrxBytes" }
         val name = sha256Hex(bytes)
         val key = generationKey(name)
         val stored = storage.read(key)
-        if (stored == null || sha256Hex(stored) != name) storage.write(key, bytes)
+        if (stored == null || sha256Hex(stored) != name) {
+            if (!admit()) return null
+            storage.write(key, bytes)
+        }
         return name
     }
 
