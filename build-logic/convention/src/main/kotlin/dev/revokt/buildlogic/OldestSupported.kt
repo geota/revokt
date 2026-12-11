@@ -76,6 +76,25 @@ internal object OldestSupported {
         }
     }
 
+    /**
+     * The `seedFormat` the weekly job writes (seed-archive.md "The published format", B146): the newest one both this
+     * commit and the oldest supported minor read. `seedFormat` 2 is read from 0.4, so 1 while [oldest] (the property)
+     * names a release below 0.4.0, and 2 from 0.4.0 on, or while no minor is released ([oldest] blank: the oldest
+     * supported minor is this commit). Null when [oldest] is not an `X.Y.Z` version.
+     */
+    fun seedFormat(oldest: String): Int? {
+        val named = oldest.trim()
+        if (named.isEmpty()) return SEED_FORMAT_NEWEST
+        val parts = parse(named) ?: return null
+        return if (compare(parts, FORMAT_2_SINCE) < 0) 1 else SEED_FORMAT_NEWEST
+    }
+
+    /** The newest `seedFormat` this commit reads and writes: 2, read from 0.4.0 ([FORMAT_2_SINCE]). */
+    const val SEED_FORMAT_NEWEST = 2
+
+    /** The first release whose loader reads `seedFormat` 2 (onecrl.md §2). */
+    private val FORMAT_2_SINCE = listOf(0, 4, 0)
+
     private fun compare(
         a: List<Int>,
         b: List<Int>,

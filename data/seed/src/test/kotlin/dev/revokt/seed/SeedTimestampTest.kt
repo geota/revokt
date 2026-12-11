@@ -41,15 +41,20 @@ class SeedTimestampTest {
             .build()
     private val verifier = JcaSignatureVerifier()
 
-    /** records.json's `last_modified`, read with `java.util.zip`, not the loader. */
-    private val signedTs: Long =
+    /** [entry]'s `last_modified`, read with `java.util.zip`, not the loader. */
+    private fun lastModified(entry: String): Long =
         ZipFile(jar.toFile()).use { zip ->
             val archive = zip.getInputStream(zip.getEntry(RESOURCE)).readBytes()
             ZipInputStream(archive.inputStream()).use { z ->
-                generateSequence { z.nextEntry }.first { it.name == "records.json" }
+                generateSequence { z.nextEntry }.first { it.name == entry }
                 Regex(""""last_modified":"(\d+)"""").find(z.readBytes().decodeToString())!!.groupValues[1].toLong()
             }
         }
+
+    private val signedTs: Long = lastModified("records.json")
+
+    /** The check path writes `seedFormat` 2 while no minor is released: its jar carries the OneCRL part. */
+    private val oneCrlTs: Long = lastModified("onecrl/records.json")
 
     private fun withDir(block: (Path) -> Unit) {
         val dir = Files.createTempDirectory("seed-timestamp")
@@ -96,16 +101,19 @@ class SeedTimestampTest {
     private val archive: ByteArray = ZipFile(jar.toFile()).use { it.getInputStream(it.getEntry(RESOURCE)).readBytes() }
 
     @Test
-    fun `the check path's jar verifies at its signed ts`() {
-        assertEquals(signedTs, assertIs<SeedSignature.Verified>(verified()).timestampMillis)
+    fun `the check path's jar verifies at its signed ts, and its OneCRL part at its own`() {
+        val verified = assertIs<SeedSignature.Verified>(verified())
+        assertEquals(signedTs, verified.timestampMillis)
+        assertEquals(oneCrlTs, verified.oneCrlTimestampMillis)
+        assertTrue(oneCrlTs != signedTs, "the fixture's two parts are signed at different times")
     }
 
     @Test
-    fun `the ts is written as one line, over an earlier output`() =
+    fun `the ts is written as one line, then the OneCRL part's, over an earlier output`() =
         withDir { dir ->
             val out = dir.resolve("revokt-seed-compat.ts").apply { writeText("1\n") }
             assertEquals(0, writeTimestamp(jar, CrliteChannel.COMPAT, pinned, verifier, out))
-            assertEquals("$signedTs\n", out.readText())
+            assertEquals("$signedTs\n$oneCrlTs\n", out.readText())
             assertEquals(listOf(out), Files.list(dir).use { it.toList() }, "no temporary file is left")
         }
 
@@ -131,15 +139,54 @@ class SeedTimestampTest {
         }
 
     @Test
-    fun `a flipped byte in records json, the signature or the x5u chain is refused`() =
+    fun `a flipped byte in either part's records json, signature or x5u chain is refused`() =
         withDir { dir ->
-            for (name in listOf("records.json", "signature", "x5u.pem")) {
+            val names = listOf("records.json", "signature", "x5u.pem")
+            for (name in names + names.map { "onecrl/$it" }) {
                 // The local header's name, then its data: a flipped byte there fails the inflate, the CRC or the check.
-                val at = String(archive, Charsets.ISO_8859_1).indexOf(name) + name.length + 8
+                val header = String(archive, Charsets.ISO_8859_1)
+                val at =
+                    Regex("\u0000(${Regex.escape(name)})")
+                        .find(header)!!
+                        .groups[1]!!
+                        .range.last + 1 + 8
                 val flipped = archive.copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
-                assertIs<SeedSignature.Refused>(verified(jarOf(dir.resolve("flipped-$name.jar"), RESOURCE to flipped)))
+                assertIs<SeedSignature.Refused>(verified(jarOf(dir.resolve("flipped-${name.replace('/', '-')}.jar"), RESOURCE to flipped)))
             }
         }
+
+    @Test
+    fun `a OneCRL part missing its signature or its x5u chain is refused`() =
+        withDir { dir ->
+            for (missing in listOf("onecrl/signature", "onecrl/x5u.pem")) {
+                val without = rezip(archive) { it != missing }
+                refused(verified(jarOf(dir.resolve("without.jar"), RESOURCE to without)), "holds no $missing")
+            }
+        }
+
+    /** [bytes]'s entries that [keep] keeps, rewritten stored, in their order. */
+    private fun rezip(
+        bytes: ByteArray,
+        keep: (String) -> Boolean,
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            ZipInputStream(bytes.inputStream()).use { z ->
+                for (entry in generateSequence { z.nextEntry }) {
+                    val data = z.readBytes()
+                    if (!keep(entry.name)) continue
+                    val e = ZipEntry(entry.name)
+                    e.method = ZipEntry.STORED
+                    e.size = data.size.toLong()
+                    e.crc = CRC32().apply { update(data) }.value
+                    zip.putNextEntry(e)
+                    zip.write(data)
+                    zip.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
+    }
 
     @Test
     fun `a file that is not a jar, or no file, is refused`() =

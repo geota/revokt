@@ -477,22 +477,7 @@ internal class OneCrlSeedTest : SeedFixture() {
     fun `(oc5) beside a fetching source the first sync verifying the onecrl changeset, UNCHANGED, restarts the age`() {
         val part = OneCrlPart()
         val server = Server()
-        server.overrides[monitor] = {
-            ok(
-                """{"changes":[{"id":"a","bucket":"security-state","collection":"cert-revocations",""" +
-                    """"last_modified":$ts},{"id":"b","bucket":"security-state","collection":"onecrl",""" +
-                    """"last_modified":$oneTs}],"timestamp":$ts}""",
-            )
-        }
-        val oneCrlUrl = "$base/buckets/security-state/collections/onecrl/changeset?_expected=$oneTs"
-        server.prefixed[oneCrlUrl] = { request ->
-            val since = request.url.substringAfter("&_since=", "").toLongOrNull()
-            val changes = if (since == null) part.records else part.records.filter { lastModifiedOf(it) > since }
-            ok(
-                """{"changes":[${changes.joinToString(",")}],"timestamp":$oneTs,"metadata":{"signatures":""" +
-                    """[{"x5u":"$x5u","signature":"${part.signature()}","mode":"p384ecdsa"}]}}""",
-            )
-        }
+        serveOneCrl(server, part)
         val runtime = runtime(seed2(part), server)
         // The start task seeds both datasets, then runs the first sync (a seed install served no stored live, so the
         // due-time gate keeps it due), which verifies the onecrl changeset at the seed part's own <ts>.
@@ -507,7 +492,4 @@ internal class OneCrlSeedTest : SeedFixture() {
         assertEquals(SyncOutcome.UNCHANGED, runtime.syncStep(at).result.outcome)
         assertEquals(at, assertNotNull(runtime.dataset(Dataset.ONECRL)).sourceTimestampMillis)
     }
-
-    private fun lastModifiedOf(record: String): Long =
-        checkNotNull((json(record)["last_modified"] as dev.revokt.engine.json.JsonInteger).toLongOrNull())
 }

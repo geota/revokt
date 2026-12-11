@@ -158,6 +158,42 @@ internal open class SeedFixture : CrliteSyncFixture() {
         fun bytes(): ByteArray = zip().bytes()
     }
 
+    /**
+     * [server] serving [part] as the `onecrl` collection at its `<ts>` (signed by [part]'s key, a `_since` answered with
+     * the records modified after it), and `monitor/changes` listing `cert-revocations` at the server's `<ts>` and
+     * `onecrl` at [part]'s, unless [listed] is false.
+     */
+    protected fun serveOneCrl(
+        server: Server,
+        part: OneCrlPart,
+        listed: Boolean = true,
+    ) {
+        val oneCrl = """,{"id":"b","bucket":"security-state","collection":"onecrl","last_modified":${part.ts}}"""
+        server.overrides[monitor] = {
+            dev.revokt.engine.fetch.ok(
+                """{"changes":[{"id":"a","bucket":"security-state","collection":"cert-revocations",""" +
+                    """"last_modified":${server.ts}}${if (listed) oneCrl else ""}],"timestamp":${server.ts}}""",
+            )
+        }
+        val url = "$base/buckets/security-state/collections/onecrl/changeset?_expected=${part.ts}"
+        server.prefixed[url] = { request ->
+            val since = request.url.substringAfter("&_since=", "").toLongOrNull()
+            val changes =
+                if (since == null) {
+                    part.records
+                } else {
+                    part.records.filter {
+                        checkNotNull(Regex(""""last_modified":(\d+)""").find(it)).groupValues[1].toLong() >
+                            since
+                    }
+                }
+            dev.revokt.engine.fetch.ok(
+                """{"changes":[${changes.joinToString(",")}],"timestamp":${part.ts},"metadata":{"signatures":""" +
+                    """[{"x5u":"$x5u","signature":"${part.signature()}","mode":"p384ecdsa"}]}}""",
+            )
+        }
+    }
+
     /** A source over [bytes] that counts its opens. */
     protected class Counted(
         private val bytes: () -> ByteArray?,

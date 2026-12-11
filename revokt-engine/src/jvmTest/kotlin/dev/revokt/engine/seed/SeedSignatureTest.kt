@@ -79,6 +79,23 @@ internal class SeedSignatureTest : SeedFixture() {
     }
 
     @Test
+    fun `(oc5) a seed's OneCRL part verifies at its own ts, and one that does not fails the floor check`() {
+        val part = OneCrlPart()
+        val verified = assertIs<SeedSignature.Verified>(check(Seed(oneCrl = part)))
+        assertEquals(ts, verified.timestampMillis)
+        assertEquals(part.ts, verified.oneCrlTimestampMillis)
+        assertEquals(null, assertIs<SeedSignature.Verified>(check(Seed())).oneCrlTimestampMillis, "seedFormat 1: none")
+        val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
+        refused(check(Seed(oneCrl = bad)), "the signature over records.json does not verify")
+        val notYet = leaf(validity = window("20261101000000Z", "20261201000000Z"))
+        refused(check(Seed(oneCrl = OneCrlPart(chain = chain(leaf = notYet)))), "outside its validity at ${part.ts}")
+        for (missing in listOf(SeedArchive.ONECRL_SIGNATURE, SeedArchive.ONECRL_X5U)) {
+            val without = Seed(oneCrl = OneCrlPart()).apply { configure = { entries.removeAll { it.name == missing } } }
+            refused(check(without), "holds no $missing")
+        }
+    }
+
+    @Test
     fun `an expired signer leaf verifies, one not yet valid at the signed ts does not`() {
         val expired = leaf(validity = window("20260101000000Z", "20261101000000Z"))
         assertEquals(ts, verified(check(Seed(chain = chain(leaf = expired)))))

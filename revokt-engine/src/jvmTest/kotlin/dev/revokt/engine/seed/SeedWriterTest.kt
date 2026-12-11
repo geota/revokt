@@ -80,8 +80,16 @@ internal class SeedWriterTest : SeedFixture() {
 
     private fun loadBytes(bytes: ByteArray): SeedLoad = loader(Counted { bytes }.source).load(now)
 
-    private fun job(server: Server = Server()): SeedJob =
-        SeedJob(source, server.fetcher, verifier, CrliteChannel.COMPAT)
+    private fun job(
+        server: Server = Server(),
+        seedFormat: Int = 1,
+    ): SeedJob = SeedJob(source, server.fetcher, verifier, CrliteChannel.COMPAT, seedFormat = seedFormat)
+
+    /** A server serving `cert-revocations` and, listed in the same `monitor/changes`, [part] as `onecrl`. */
+    private fun withOneCrl(
+        part: OneCrlPart = OneCrlPart(),
+        listed: Boolean = true,
+    ): Server = Server().also { serveOneCrl(it, part, listed) }
 
     @Test
     fun `the archive round-trips through the loader, its index byte-equal and seed json the first stored entry`() {
@@ -314,6 +322,61 @@ internal class SeedWriterTest : SeedFixture() {
         refused(build(signed(v.entry.signature)), "does not verify over the onecrl/records.json written")
         refused(build(signed(null)), "onecrl/records.json: the verified entry has no signature")
         refused(build(signed("A".repeat(65 shl 10))), "the signature is over 64 KiB")
+    }
+
+    @Test
+    fun `(oc5) in seedFormat 2 the job carries the onecrl collection of the same run, both parts self-loaded`() {
+        val part = OneCrlPart()
+        val server = withOneCrl(part)
+        val built = assertIs<SeedJobResult.Built>(job(server, seedFormat = 2).build(now)).build
+        assertEquals(2, built.seedFormat)
+        assertEquals(part.ts, built.oneCrlTimestampMillis)
+        val monitors = server.fetcher.requests.count { it.url == monitor }
+        assertEquals(1, monitors, "one monitor/changes for both collections")
+        assertTrue(server.fetcher.requests.any { "/collections/onecrl/changeset?_expected=${part.ts}" in it.url })
+        assertTrue(server.fetcher.requests.none { "_since" in it.url }, "the whole collection, no _since")
+        val archive = checkNotNull(SeedArchive.open { Buffer().write(built.bytes) })
+        var records: ByteArray? = null
+        archive.read(listOf(checkNotNull(archive.entry(SeedArchive.ONECRL_RECORDS)) to (1L shl 20))) { _, b ->
+            records =
+                b
+        }
+        assertContentEquals(part.payload(), records)
+        installed(loadBytes(built.bytes))
+    }
+
+    @Test
+    fun `in seedFormat 1 the job fetches no onecrl and writes no OneCRL part`() {
+        val server = withOneCrl()
+        val built = assertIs<SeedJobResult.Built>(job(server, seedFormat = 1).build(now)).build
+        assertEquals(1, built.seedFormat)
+        assertNull(built.oneCrlTimestampMillis)
+        assertTrue(server.fetcher.requests.none { "/collections/onecrl/" in it.url })
+    }
+
+    @Test
+    fun `a onecrl collection that is unlisted, or does not verify, ends a seedFormat 2 job with its code`() {
+        val unlisted = assertIs<SeedJobResult.Failed>(job(withOneCrl(listed = false), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.CHANGESET_MALFORMED, unlisted.failure)
+        val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
+        val unsigned = assertIs<SeedJobResult.Failed>(job(withOneCrl(bad), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.SIGNATURE_INVALID, unsigned.failure)
+    }
+
+    @Test
+    fun `the three-day bound applies to the CRLite ts only, never to the OneCRL part's`() {
+        // OneCRL changes only when a CA is listed: a month-old collection is current, and the job writes it.
+        val month = 30 * day
+        val old = OneCrlPart(ts = ts - month, records = listOf(oneCrlRecord("o1", at = ts - month)))
+        val dir = Files.createTempDirectory("seed-job")
+        try {
+            val out = dir.resolve("revokt-seed-compat.zip")
+            val written =
+                assertIs<SeedJobResult.Built>(job(withOneCrl(old), seedFormat = 2).write(now, "2026.10.21", out))
+            assertEquals(ts - month, written.build.oneCrlTimestampMillis)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test

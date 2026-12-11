@@ -67,6 +67,18 @@ class OldestSupportedTest {
     }
 
     @Test
+    fun `the seed format is 1 below 0_4_0, 2 from it on and while nothing is released`() {
+        assertEquals(2, OldestSupported.seedFormat(""))
+        assertEquals(2, OldestSupported.seedFormat("  "))
+        assertEquals(1, OldestSupported.seedFormat("0.2.0"))
+        assertEquals(1, OldestSupported.seedFormat("0.3.9"))
+        assertEquals(2, OldestSupported.seedFormat("0.4.0"))
+        assertEquals(2, OldestSupported.seedFormat("0.10.0"))
+        assertEquals(2, OldestSupported.seedFormat("1.0.0"))
+        assertEquals(null, OldestSupported.seedFormat("v0.4.0"))
+    }
+
+    @Test
     fun `versions are plain X_Y_Z`() {
         assertEquals(listOf(0, 2, 0), OldestSupported.parse("0.2.0"))
         assertEquals(listOf(1, 10, 3), OldestSupported.parse("1.10.3"))
