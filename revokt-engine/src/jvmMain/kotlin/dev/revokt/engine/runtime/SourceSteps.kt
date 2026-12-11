@@ -30,9 +30,11 @@ import kotlin.random.Random
 
 /**
  * The CRLSet source's part of a sync step (crlset.md, B168): its [CrlSetSync.syncOnce] at [nowMillis], its result
- * logged and its store failures counted on [counters], and its next sync from its own `updater.json` ([PollSchedule]).
- * A throw is logged and is `FAILED` with `INTERNAL_ERROR`, retried in 15 min; a fatal one is returned on
- * [CrliteRuntime.SyncStep.fatal].
+ * logged and its store failures counted on [counters], and its next sync from its own `updater.json` ([PollSchedule]);
+ * while its store read stays unresolved, the failure backoff of its own consecutive re-reads (§5.1: 15 min doubled up
+ * to 6 h). A throw is logged and retried in 15 min: the sync's own result when it ended before the throw (logging or
+ * scheduling, as spec §4 keeps a completed sync's result), else `FAILED` with `INTERNAL_ERROR`; a fatal one is returned
+ * on [CrliteRuntime.SyncStep.fatal].
  */
 @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
 internal fun crlSetStep(
@@ -41,22 +43,29 @@ internal fun crlSetStep(
     random: Random,
     logger: RevoktLogger,
     counters: StatusCounters,
-): CrliteRuntime.SyncStep =
-    try {
+): CrliteRuntime.SyncStep {
+    var ended: SyncResult? = null
+    return try {
         val run = sync.syncOnce(nowMillis)
-        val result = run.result
+        val result = run.result.also { ended = it }
+        counters.storeFailures(run.storeFailures)
         if (result.outcome == SyncOutcome.INSTALLED) {
             logger.safeLog(LogLevel.INFO, "${result.sourceId}: installed ${result.installed.values.joinToString()}")
         }
         for (w in result.warnings) logger.safeLog(LogLevel.WARN, "${w.code}: ${w.message}")
-        counters.storeFailures(run.storeFailures)
-        CrliteRuntime.SyncStep(result, PollSchedule.nextAtMillis(run, sync.sourceId, nowMillis, random), null)
+        val next =
+            if (sync.unresolved) {
+                PollSchedule.unresolvedRetryAtMillis(nowMillis, sync.unresolvedReReads)
+            } else {
+                PollSchedule.nextAtMillis(run, sync.sourceId, nowMillis, random)
+            }
+        CrliteRuntime.SyncStep(result, next, null)
     } catch (t: Throwable) {
         restoreInterrupt(t)
         val fatal = isFatal(t)
         logger.safeLog(LogLevel.ERROR, "${sync.sourceId}: the CRLSet sync threw", t)
         val result =
-            SyncResult
+            ended ?: SyncResult
                 .Builder()
                 .outcome(SyncOutcome.FAILED)
                 .atMillis(nowMillis)
@@ -67,14 +76,16 @@ internal fun crlSetStep(
                 .build()
         CrliteRuntime.SyncStep(result, PollSchedule.retryAtMillis(nowMillis), t.takeIf { fatal })
     }
+}
 
 /**
  * One sync step of two sources, [first] (Remote Settings, or the seed re-check) then [second] (the CRLSet), as spec
  * §7.1 merges the datasets of one sync (B168): the outcome, `failure`, `dataset`, `sourceId`, `httpStatus` and `cause`
- * of the first `FAILED` result, else the first `SKIPPED`, else `INSTALLED` when either installed (from the first that
- * did) and `UNCHANGED` otherwise (the first's, with the last response's status); `installed` is both maps, and the
- * warnings both lists. The next sync is the earlier of the two times (a null one, the seed re-check's, polls nothing),
- * and a fatal error either returned is kept.
+ * of the first `FAILED` result, else the first `SKIPPED`, each exactly as that result has them, nulls included (a
+ * source that stopped before any request has no status, whatever the other answered); else `INSTALLED` when either
+ * installed (its `sourceId`) and `UNCHANGED` otherwise (the first's), with the last response's status. `installed` is
+ * both maps, and the warnings both lists. The next sync is the earlier of the two times (a null one, the seed
+ * re-check's, polls nothing), and a fatal error either returned is kept.
  */
 internal fun mergeSteps(
     first: CrliteRuntime.SyncStep,
@@ -87,7 +98,8 @@ internal fun mergeSteps(
             ?: results.firstOrNull { it.outcome == SyncOutcome.SKIPPED }
             ?: results.firstOrNull { it.outcome == SyncOutcome.INSTALLED }
     val outcome = from?.outcome ?: SyncOutcome.UNCHANGED
-    val status = from?.httpStatus ?: results.lastOrNull { it.httpStatus != null }?.httpStatus
+    val stopped = from != null && from.failure != null
+    val status = if (stopped) from.httpStatus else results.lastOrNull { it.httpStatus != null }?.httpStatus
     val result =
         SyncResult
             .Builder()
@@ -97,7 +109,7 @@ internal fun mergeSteps(
             .sourceId((from ?: first.result).sourceId)
             .dataset(from?.dataset)
             .failure(from?.failure)
-            .httpStatus(if (from?.failure == SyncFailure.BACKOFF) null else status)
+            .httpStatus(status)
             .cause(from?.cause)
             .warnings(results.flatMap { it.warnings })
             .build()
@@ -129,7 +141,8 @@ internal fun crlSetDatasets(
 /**
  * A sync step with the CRLSet source (B168): [primary] (the Remote Settings sync or the seed re-check) alone when there
  * is no [crlSet] source; else, when [hasPrimary], it and then the CRLSet's [step], merged ([mergeSteps]), and the
- * CRLSet's alone otherwise. A fatal error in [primary] skips the CRLSet.
+ * CRLSet's alone otherwise. A fatal error in [primary], or the loader's cancellation (`close()` interrupts it, spec §5.1),
+ * skips the CRLSet: no request of it starts, and the first source's result stands.
  */
 internal inline fun withCrlSet(
     crlSet: CrlSetSync?,
@@ -139,7 +152,7 @@ internal inline fun withCrlSet(
 ): CrliteRuntime.SyncStep {
     if (crlSet == null) return primary()
     val first = if (hasPrimary) primary() else return step(crlSet)
-    return if (first.fatal != null) first else mergeSteps(first, step(crlSet))
+    return if (first.fatal != null || Thread.currentThread().isInterrupted) first else mergeSteps(first, step(crlSet))
 }
 
 /** A result for a sync step that ended before a source's sync ran, or after it threw. */

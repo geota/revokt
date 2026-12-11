@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -421,5 +422,32 @@ class CrlSetSyncTest {
         val next = f.sync(CrlSetFixture.NOW + 3)
         assertEquals(0, next.storeFailures, "${next.result}")
         assertEquals("100", f.live()!!.generationId)
+    }
+
+    @Test
+    fun `only a successful attempt clears the recovery hold, never a success stamp that equals now`() {
+        val storage = FaultyStorage()
+        val seeded = CrlSetFixture(storage)
+        seeded.serve(CrlSetFixture.crx(100))
+        seeded.sync()
+        seeded.serve(CrlSetFixture.crx(101))
+        seeded.sync(CrlSetFixture.NOW + 1)
+        val live = (seeded.store.pointer() as StoreRead.Found).value.live
+        storage.inner.write("crlset/full/generations/$live", ByteArray(5))
+        val at = CrlSetFixture.NOW + 8 * 3_600_000L
+        // The stored success is stamped exactly now, as with a fixed clock.
+        seeded.store.writeUpdater(seeded.updater()!!.copy(datasetLastSuccessAtMillis = at), at)
+        val f = CrlSetFixture(storage)
+        f.sync.recover()
+        assertTrue(f.sync.servedNoLive, "recovery fell to previous")
+        f.check = { response(500) }
+        assertEquals(SyncFailure.UPDATE_CHECK, f.sync(at).result.failure)
+        assertEquals(at, f.updater()!!.datasetLastSuccessAtMillis)
+        assertTrue(f.sync.servedNoLive, "a failed attempt keeps the hold whatever the stamp")
+        // A successful one clears it.
+        f.serve(CrlSetFixture.crx(100))
+        f.check = { response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL) }
+        assertEquals(SyncOutcome.UNCHANGED, f.sync(at + 8 * 3_600_000L).result.outcome)
+        assertFalse(f.sync.servedNoLive)
     }
 }

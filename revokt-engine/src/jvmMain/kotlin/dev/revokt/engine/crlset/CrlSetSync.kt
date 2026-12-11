@@ -23,6 +23,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.LoadedUpdater
 import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.SyncDecision
@@ -67,6 +68,13 @@ internal class CrlSetSync(
      * the error ([takeCarried]) or the next run reports them, each once.
      */
     private var carried = 0
+
+    /**
+     * The consecutive syncs whose re-read left the store unresolved, for the backoff before the next ([PollSchedule]'s
+     * `unresolvedRetryAtMillis`, spec §5.1); 0 once it resolves. Held in memory only.
+     */
+    var unresolvedReReads: Int = 0
+        private set
 
     /** The candidates the last run of [recover] found not loading: a sync that re-read them counts them no second time. */
     private var lastFailed: Set<String> = emptySet()
@@ -134,7 +142,9 @@ internal class CrlSetSync(
     /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
+        unresolvedReReads = 0
         countedFailures.clear()
+        servedNoLive = true
     }
 
     /**
@@ -149,9 +159,20 @@ internal class CrlSetSync(
      */
     fun syncOnce(nowMillis: Long): SyncRun =
         Attempt(nowMillis).run().also {
-            // A sync that wrote datasetLastSuccessAtMillis lets the due-time gate skip again (spec §5.1).
-            if (it.updater?.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
+            // Only this attempt's own success, written to updater.json, lets the due-time gate skip again (spec §5.1):
+            // never a timestamp that merely equals now.
+            val failure = it.result.failure
+            val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
+            if (succeeded && it.updater != null) servedNoLive = false
         }
+
+    /**
+     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetState()` that failed or deleted the
+     * store, whose healing sync the gate must not skip.
+     */
+    fun holdDue() {
+        servedNoLive = true
+    }
 
     /** Publishes [generation] as the `CRLSET` dataset's live generation, `generationEpoch++`. */
     private fun publish(generation: CrlSetGeneration): Long {
@@ -209,15 +230,18 @@ internal class CrlSetSync(
                 } catch (t: Throwable) {
                     // Only a fatal error escapes recover(); the source stays unresolved, and nothing is fetched or written.
                     restoreInterrupt(t)
+                    if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
                     storeFailures += takeCarried()
                     logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: INTERNAL_ERROR: the store re-read threw", t)
                     return SyncRun(result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = t), storeFailures)
                 }
             }
             if (unresolved) {
+                if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
                 logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: the store read is still unresolved")
                 return SyncRun(result(SyncOutcome.FAILED, SyncFailure.STORE_FAILED), storeFailures)
             }
+            unresolvedReReads = 0
             val loaded =
                 try {
                     LoadedUpdater.of(store.updater(now))
@@ -346,6 +370,7 @@ internal class CrlSetSync(
         ): SyncResult {
             storing = true
             val prunable = before.prunable()
+            if (Thread.currentThread().isInterrupted) return cancelled()
             val name = store.putGeneration(bytes)
             val loaded = (store.load(name) as? StoreRead.Found)?.value?.takeIf { it.sequence == sequence }
             if (loaded == null) {
@@ -372,6 +397,7 @@ internal class CrlSetSync(
         ): SyncResult {
             val candidates = (listOfNotNull(served()?.name) + before.named).distinct().filter { it != generation.name }
             val previous = candidates.firstOrNull { before.load(it) != null }
+            if (Thread.currentThread().isInterrupted) return cancelled()
             if (published) publish(generation)
             store.point(Pointer(generation.name, previous))
             val updated =
@@ -392,6 +418,15 @@ internal class CrlSetSync(
             if (prunable && !repair) prune(generation)
             return result
         }
+
+        /**
+         * An install `close()` cancelled (it interrupts the loader, spec §5.1), seen before the generation file is
+         * written or before the publish and flip: `FAILED` with `INTERNAL_ERROR` and [InstallCancelled], nothing
+         * published or flipped and nothing more written, since the loader is stopping and its storage may refuse an
+         * interrupted write.
+         */
+        private fun cancelled(): SyncResult =
+            result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = InstallCancelled())
 
         /**
          * The pointer as it read before this sync wrote anything, and each generation it names (or another candidate)

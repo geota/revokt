@@ -160,6 +160,9 @@ public class CrliteRuntime internal constructor(
     /** The opt-in Chrome CRLSet source (crlset.md), synced after Remote Settings in each sync step (B168). */
     private val crlSetSync: CrlSetSync? = crlSet?.invoke(snapshot, active)
 
+    /** Whether CRLite takes part in a sync step (Remote Settings syncs it, or `sync()` re-checks its seed): the gate's. */
+    private val crliteSyncs: Boolean = updater != null || loader != null
+
     /**
      * The source's datasets other than `CRLITE` (spec §7.1), then `CRLSET` when the CRLSet source is configured, each
      * pending until the start task's end too (§8).
@@ -171,7 +174,7 @@ public class CrliteRuntime internal constructor(
         ).also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
 
     /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
-    private val gate = SyncGate(store, random, logger, updater?.otherSyncs.orEmpty(), crlSetSync)
+    private val gate = SyncGate(store.takeIf { crliteSyncs }, random, logger, updater?.otherSyncs.orEmpty(), crlSetSync)
 
     /** The fetching source's id, for its entry in `updater.json`. */
     private val sourceId: String? = client?.source?.sourceId
@@ -687,7 +690,7 @@ public class CrliteRuntime internal constructor(
     private fun settle(recovery: Recovery) {
         storeReadUnresolved = recovery.unresolved
         // With no CRLite store there is no CRLite step to keep the gate open for (a CRLSet-only configuration).
-        gate.servedNoLive = store != null && !recovery.servedLive
+        gate.servedNoLive = crliteSyncs && !recovery.servedLive
         if (!recovery.unresolved) unresolvedReReads = 0
     }
 
@@ -745,7 +748,11 @@ public class CrliteRuntime internal constructor(
      * floor beside it: the store read is not left unresolved (a re-read would keep it under rule (b), its files gone),
      * and the first sync is due, to heal the store.
      */
-    private fun keptLive(end: ResetEnd): ResetEnd = end.also { settle(Recovery(false, 0, servedLive = false)) }
+    private fun keptLive(end: ResetEnd): ResetEnd =
+        end.also {
+            settle(Recovery(false, 0, servedLive = false))
+            crlSetSync?.holdDue()
+        }
 
     /**
      * In the sole-seed configuration, after the start task's store step (not run when `start()` installed the seed): a
