@@ -11,6 +11,7 @@ public final class dev/revokt/AnchorSnapshot {
 }
 
 public final class dev/revokt/ChainSource : java/lang/Enum {
+	public static final field MIXED Ldev/revokt/ChainSource;
 	public static final field PLATFORM Ldev/revokt/ChainSource;
 	public static final field RECONSTRUCTED Ldev/revokt/ChainSource;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

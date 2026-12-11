@@ -41,8 +41,9 @@ import okio.ByteString.Companion.toByteString
  * so an exemption's `PresentedChain` (#133) parses nothing twice. [reportedPath] is the reported path's certificates,
  * leaf → terminal, as this evaluation holds them for the L1/L2 layer (onecrl.md §4 "Where it runs"): the walk's
  * [Cert]s, or the [MatchKeys] of a `PLATFORM` or fallback path's own certificates, which may be neither presented
- * nor anchors; null at a position decide could not parse, and empty when there is no reported path.
- *
+ * nor anchors; null at a position decide could not parse, and empty when there is no reported path. [rewalk] is
+ * step 5's walk again for step 8's re-walk (onecrl.md §4), on a decision whose path a walk or the platform found, and
+ * null wherever the re-walk never runs (a fallback path, a verified path, step 2's anchor leaf, no path).
  */
 internal class PathDecision(
     val path: Finding.Path,
@@ -53,6 +54,7 @@ internal class PathDecision(
     val findings: List<Finding>,
     val parses: List<ParsedCertificate?>,
     val reportedPath: List<PathMatchCertificate?> = emptyList(),
+    val rewalk: Rewalk? = null,
 )
 
 /**
@@ -104,13 +106,17 @@ internal class StepFour(
  * - **Step 2:** a leaf equal by bytes to a parsed anchor is `FOUND` with the path `[leaf]`, keyed by its own SPKI.
  * - **Step 3:** the leaf is parsed once (§5.5): over `MAX_CERT_BYTES` is `PARSE_FAILED(OVERSIZE)` (checked before the
  *   parse), not strict DER (§9.2, [StrictDer]) `NOT_DER` with its clause, before step 2 (an anchor is held to the same
- *   rule), unparseable `PARSE_FAILED(STRUCTURE)` when its TLVs are strict DER, outside the §9.2 keyability profile
- *   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its clause (D8). Then more than `MAX_PRESENTED` certificates or more than
+ *   rule), unparseable `PARSE_FAILED(STRUCTURE)` when its TLVs are strict DER; none of these is walked. Then more than `MAX_PRESENTED` certificates or more than
  *   `MAX_PRESENTED_BYTES` of encodings as presented ([PresentedCertificates.encodedSize], measured without parsing) is
  *   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with no walk. Only then are the other certificates read and parsed; one
  *   the parser rejects, or whose read throws (anything but a fatal error), is dropped and counted in
  *   `candidatesDropped`, as webpki skips a candidate whose parse fails. A throw reading the leaf propagates, to the
- *   caller's catch boundary. `producerKeyable` gates the leaf only.
+ *   caller's catch boundary.
+ * - **Step 3, a leaf outside the §9.2 keyability profile** (M2, B139): it goes on through steps 4 to 6, the presented
+ *   cut included, as any leaf does, so step 8's L1/L2 layer tests the path found. Where any leaf's status would be
+ *   `FOUND` or `NO_ISSUER` it is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, the path found, if any, kept as the reported path;
+ *   `PATH_BUDGET_EXCEEDED` and `NOT_DER` stay. Its `keyabilityClause` (D8) is on every such exit, and it has no
+ *   leaf-issuer key, serial or SCTs: it is never queried. `producerKeyable` gates the leaf only.
  * - **Step 4** (Android, host' known, [DecideContext.stepFour]): the platform's verified path at host' is
  *   `FOUND(PLATFORM)`; on a throw the null-host retry (the §5.2 CT gap); a path that is empty, holds a null or does
  *   not start with the presented leaf's bytes counts as a throw, since its leaf-issuer key would not be the presented
@@ -123,6 +129,9 @@ internal class StepFour(
  *   walk whose only path ends at a preload certificate runs step 6 first: a usable fallback path is `FOUND` with
  *   `usedFallback`, and otherwise the `PRELOAD` path is `FOUND` with terminal `PRELOAD` and `anchorSha256` null, beside
  *   step 6's one `FallbackNotUsed` (§7.4 "The walk").
+ * - **The re-walk** ([Rewalk]): a decision whose path the walk or step 4 found (not a fallback path) carries step 5's
+ *   walk again, sharing the first walk's verification memo, for step 8 to run when no found path is clean
+ *   (onecrl.md §4).
  * - **Step 6:** on a walk `NotFound` or `Budget`, the PKIX fallback runs when it is enabled and the chain has at most
  *   `FALLBACK_MAX_PRESENTED` certificates. A `build` that returns null or throws is a failed fallback; a throw is
  *   caught, except a fatal error ([isFatal], §5.5), keeps an interrupt ([absorb]).
@@ -270,19 +279,16 @@ private fun notStrictWalk(
 private fun unparsedDraft(
     failed: CertificateParse.Failed,
     bytes: ByteArray,
-): Draft = unparsedClause(failed, bytes)?.let(::notDerDraft) ?: parseFailedDraft(failed.reason, null)
+): Draft = unparsedClause(failed, bytes)?.let(::notDerDraft) ?: parseFailedDraft(failed.reason)
 
 /** Step 3's `NOT_DER` exit, with [clause]. */
 private fun notDerDraft(clause: DerClause): Draft = Draft(PathStatus.NOT_DER).apply { derClause = clause }
 
-/** Step 3's `PARSE_FAILED` exit, with [reason] and, for `PRODUCER_UNKEYABLE`, its [keyability] clause. */
-private fun parseFailedDraft(
-    reason: ParseReason,
-    keyability: KeyabilityClause?,
-): Draft =
+/** Step 3's `PARSE_FAILED` exit for a leaf the parser rejects, with [reason]: `STRUCTURE` or `OVERSIZE`. */
+private fun parseFailedDraft(reason: ParseReason): Draft =
     Draft(PathStatus.PARSE_FAILED).apply {
-        this.reason = parseReason(reason)
-        keyabilityClause = keyability
+        this.reason =
+            parseReason(reason)
     }
 
 /** What step 6 found beyond the strict-DER walk and fallback: a path only through a certificate that is not, or a spent budget. */
@@ -312,6 +318,12 @@ private class Decider(
     /** A failing clause on a step-4 or step-6 path that was not used because it is not strict DER (the later one's). */
     private var notDerPath: DerClause? = null
 
+    /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
+    private var unkeyable: KeyabilityClause? = null
+
+    /** The first walk's verification memo, which the re-walk shares (onecrl.md §4). */
+    private val memo: VerificationMemo = HashMap()
+
     fun run(presentedCut: Boolean): PathDecision {
         require(chain.size > 0) { "decide needs the leaf: the presented chain is empty" }
         // Step 3's leaf parse runs first because step 2 compares the parsed leaf. A leaf the parser rejects is never
@@ -331,7 +343,8 @@ private class Decider(
         mismatch(leaf, 0)
         leaf.derClause?.let { return stopped(notDerDraft(it)) }
         if (index.isAnchorBytes(leaf)) return anchorLeaf(leaf)
-        leaf.keyabilityClause?.let { return stopped(parseFailedDraft(ParseReason.PRODUCER_UNKEYABLE, it)) }
+        // From M2 a leaf outside the keyability profile is walked (B139); result() gates its status and its keys.
+        unkeyable = leaf.keyabilityClause
         if (presentedCut && overPresented()) return presentedCut(leaf)
         context.stepFour?.let { step -> platform(step, leaf)?.let { return it } }
         candidates = presented(leaf)
@@ -343,6 +356,7 @@ private class Decider(
                 context.probe,
                 context.crossCallMemo,
                 context.requiredEku,
+                memo = memo,
             )
         findings += walk.findings
         return when (walk) {
@@ -393,6 +407,8 @@ private class Decider(
                 source = ChainSource.PLATFORM
                 pathsFound = 1
                 reportedPath = certs
+                // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
+                rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, afterPreload = false)
             },
             keys = listOfNotNull(key),
             // Single source: each reported hash is the held certificate's own DER hash, parsed from ders[i].
@@ -400,6 +416,9 @@ private class Decider(
             leaf = leaf,
         )
     }
+
+    /** What this decision has read of the presented chain so far, for the re-walk. */
+    private val reads: () -> PresentedReads = { PresentedReads(dropped, parses.toList(), findings.toList()) }
 
     /**
      * Step 3's cut, over the encodings as presented, before any issuer is parsed or dropped (`MAX_PRESENTED` bounds
@@ -507,6 +526,7 @@ private class Decider(
                 pathsFound = 1
                 terminal = walk.path.terminal
                 reportedPath = walk.path.certs
+                rewalk = Rewalk({ candidates }, reads, index, context, memo, afterPreload = preload)
             },
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),
@@ -705,7 +725,8 @@ private class Decider(
         notUsed: FallbackReason?,
     ): PathDecision {
         draft.walkStats = walk.stats
-        val depended = draft.reason == PathReason.UNSUPPORTED_ALGORITHM
+        // An unkeyable leaf's NO_ISSUER is PARSE_FAILED (result()), so no outcome depended on an unsupported algorithm.
+        val depended = draft.reason == PathReason.UNSUPPORTED_ALGORITHM && unkeyable == null
         for (oid in walk.unsupportedOids) {
             findings +=
                 Finding.UnsupportedAlgorithm
@@ -727,7 +748,9 @@ private class Decider(
 
     /**
      * The decision: [reported] is the reported path's DER hashes, leaf → terminal, empty when there is none; its last is
-     * the anchor unless the terminal is `PRELOAD`, whose path has no anchor (§5.1 invariant).
+     * the anchor unless the terminal is `PRELOAD`, whose path has no anchor (§5.1 invariant). For a leaf outside the
+     * keyability profile (step 3, B139) a `FOUND` or `NO_ISSUER` status is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, every
+     * exit carries its clause, and no key, serial or SCT is handed on, so step 7 queries nothing for it.
      */
     private fun result(
         draft: Draft,
@@ -735,13 +758,22 @@ private class Decider(
         reported: List<ByteString>,
         leaf: Cert?,
     ): PathDecision {
+        val clause = unkeyable
+        if (clause != null) {
+            draft.keyabilityClause = clause
+            if (draft.status == PathStatus.FOUND || draft.status == PathStatus.NO_ISSUER) {
+                draft.status = PathStatus.PARSE_FAILED
+                draft.reason = PathReason.PRODUCER_UNKEYABLE
+            }
+        }
+        val queried = leaf.takeIf { clause == null }
         val path =
             Finding.Path
                 .Builder()
                 .status(draft.status)
                 .source(draft.source)
                 .reason(draft.reason)
-                .issuerSpkiSha256s(keys.map { it.toByteArray() })
+                .issuerSpkiSha256s(if (queried == null) emptyList() else keys.map { it.toByteArray() })
                 .anchorSha256(reported.lastOrNull()?.takeIf { draft.terminal == TerminalKind.ANCHOR }?.toByteArray())
                 .build()
         val detail =
@@ -760,12 +792,13 @@ private class Decider(
         return PathDecision(
             path,
             detail,
-            keys,
-            leaf?.serial,
-            leaf?.scts.orEmpty(),
+            if (queried == null) emptyList() else keys,
+            queried?.serial,
+            queried?.scts.orEmpty(),
             findings.toList(),
             parses.toList(),
             draft.reportedPath,
+            draft.rewalk,
         )
     }
 
@@ -786,6 +819,7 @@ private class Draft(
     var walkStats = WalkStats(0, 0)
     var terminal = TerminalKind.ANCHOR
     var reportedPath: List<PathMatchCertificate?> = emptyList()
+    var rewalk: Rewalk? = null
 }
 
 /**
