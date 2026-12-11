@@ -5,8 +5,14 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.CrliteQuery
+import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
+import dev.revokt.FilterFormat
 import dev.revokt.Freshness
+import dev.revokt.GenerationFiles
+import dev.revokt.PreparedGeneration
+import dev.revokt.RevocationEngine
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.preload.PreloadSet
@@ -16,14 +22,12 @@ import java.util.concurrent.TimeUnit
 
 /**
  * An `INTERMEDIATES` install's end on [this] instance's loader (spec §7.4 "The generation"): generation [id] (its
- * `"<ts>"`) published with the preload set of [certificates], then the loader's state publish, which republishes the set
- * to every index. The sync itself is the engine's `PreloadSyncTest`; this is the binding's half. Without [republish],
- * the set is published ([Revokt.preloads]) and no index is republished: the state a rebuild may meet.
+ * `"<ts>"`) published with the preload set of [certificates], which republishes the set to every index first, then the
+ * loader's state publish. The sync itself is the engine's `PreloadSyncTest`; this is the binding's half.
  */
 internal fun Revokt.installPreload(
     id: String,
     certificates: List<X509Certificate>,
-    republish: Boolean = true,
 ) {
     val pem = Base64.getMimeEncoder(64, "\n".toByteArray())
     val bodies =
@@ -56,9 +60,42 @@ internal fun Revokt.installPreload(
                     current.coverageEndMillis,
                 ),
             )
-            if (republish) publish() else preloads.refresh()
+            publish()
         }.get(30, TimeUnit.SECONDS)
 }
 
 /** The `preloadGenerationId` of [this] trust manager's anchor snapshot. */
 internal val RevoktTrustManager.preloadGenerationId: String? get() = anchors?.snapshot?.preloadGenerationId
+
+/** Publishes a `CRLITE` generation on [this] instance's loader, so step 7 asks the engine (the split's input). */
+internal fun Revokt.publishCrlite() {
+    checkNotNull(loader)
+        .submit {
+            val ref = runtime.snapshot
+            val current = ref.snapshot
+            val crlite = DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, 1, null, false, true)
+            ref.publish(
+                GenerationSnapshot(
+                    current.generationEpoch + 1,
+                    current.datasets + (Dataset.CRLITE to crlite),
+                    current.coverageEndMillis,
+                ),
+            )
+            publish()
+        }.get(30, TimeUnit.SECONDS)
+}
+
+/** An engine answering `NOT_ENROLLED` for every key: the input of the `NOT_ENROLLED` split (spec §7.4). */
+internal class NotEnrolledEngine : RevocationEngine {
+    override val formats: Set<FilterFormat> = setOf(FilterFormat.V3, FilterFormat.V4)
+
+    override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
+
+    override fun activate(prepared: PreparedGeneration): Unit = error("not used")
+
+    override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
+
+    override val coverageEndMillis: Long? get() = null
+
+    override fun close() = Unit
+}

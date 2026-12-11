@@ -23,6 +23,15 @@ public class PreloadIndex internal constructor(
         require(generation.generationId == set.generationId) { "the preload set is another generation's" }
     }
 
+    /**
+     * The generation's latest published metadata (spec §7.4 "Freshness"): [generation] at first, then each republication
+     * of the same generation id, an `UNCHANGED` poll's included, which restarts its age without republishing any index.
+     * What an evaluation reads as `Verdict.dataStates[INTERMEDIATES]` while it holds this set and another is served, so a
+     * replacement never ages the held set from an older poll.
+     */
+    @Volatile
+    internal var latest: DatasetGeneration = generation
+
     /** The `INTERMEDIATES` generation the set is, `"<ts>"`: `AnchorSnapshot.preloadGenerationId`. */
     public val generationId: String get() = set.generationId
 

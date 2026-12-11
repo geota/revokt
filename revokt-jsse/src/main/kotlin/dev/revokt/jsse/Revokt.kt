@@ -143,10 +143,12 @@ public class Revokt private constructor(
     internal val rebuilds = LoaderRebuilds(this)
 
     /**
-     * The preload set every candidate index holds (spec §7.4 "The preload set"): refreshed and republished on the loader
-     * ([LoaderRebuilds.republishPreload]), passed to every anchor snapshot built.
+     * The preload set every candidate index holds (spec §7.4 "The preload set"): published, and every index republished
+     * with it ([LoaderRebuilds.republishAll]), before the generation reference serves its generation; every index built
+     * takes it under its lock.
      */
-    internal val preloads = runtime.preloadPublication(config.platformTrust)
+    internal val preloads =
+        runtime.preloadPublication(config.platformTrust).also { it.republish = rebuilds::republishAll }
 
     @Volatile
     internal var loaderThread: Thread? = null
@@ -764,17 +766,19 @@ public class Revokt private constructor(
                 loader = executor
                 schedule.firstQueuedLocked(first)
                 loaderOwnsStore = true
-                indexed = evaluatorIndex
-                // Before the flip: a handshake that reads STARTED finds each instance's snapshot.
-                for ((manager, snapshot) in snapshots) manager.anchors = snapshot
+                // Before the flip: a handshake that reads STARTED finds each instance's snapshot. Under the preload
+                // lock, each holding the published set: the start task may already have published one (spec §7.4).
+                synchronized(preloads.lock) {
+                    indexed = evaluatorIndex?.let(preloads::holding)
+                    for ((manager, snapshot) in snapshots) {
+                        manager.anchors = if (snapshot === evaluatorIndex) indexed else preloads.holding(snapshot)
+                    }
+                }
                 startTaskDone = done
                 // dataDeadline before the flip (spec §5.1 "Readiness"): a handshake that reads STARTED finds it.
                 val flipped = config.timeSource.markNow()
                 readiness.flipped(flipped, executor)
                 lifecycle = RevoktLifecycle.STARTED
-                // The start task may have served a stored intermediates generation before the flip, when nothing could
-                // be republished: once the flip is seen, the loader republishes the set it serves (spec §7.4).
-                rebuilds.queueRepublish()
                 done to flipped
             }
         } finally {
@@ -1085,9 +1089,6 @@ public class Revokt private constructor(
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
     internal fun publish() {
-        // On the loader, the generation reference's one writer (spec §5.1): an install's set is republished to every
-        // index before the state and flow step 0's readiness wake anything (spec §7.4 "The preload set").
-        if (onLoader()) rebuilds.republishPreload()
         var ready = false
         try {
             ready =

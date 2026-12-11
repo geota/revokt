@@ -8,6 +8,7 @@ package dev.revokt.jsse
 import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.engine.preload.PreloadIndex
 import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.TestDataEngine
@@ -269,52 +270,24 @@ internal class LoaderRebuilds(
     }
 
     /**
-     * The preload set's republication (spec §7.4 "The preload set"), on the loader, in `STARTED`: the set the generation
-     * reference serves published ([dev.revokt.engine.runtime.PreloadPublication.refresh]), then every live trust manager's
-     * index and [Revokt.evaluator]'s that does not hold it republished under a new `AnchorSnapshot.id`, its anchors as
-     * they are, one reference each, so a handshake reads the old index or the new one. An index that two of them share
-     * (the default delegate's and the evaluator's) is republished once and stays shared. The trust managers are read
-     * from the registry's published list, without the factory lock: one created meanwhile, which registers before it
-     * reads the published set, queues a republication when it holds another ([queueRepublish]). A throw is logged at
-     * `ERROR`, the indexes left as they were, and a fatal error rethrown.
+     * The preload set's republication (spec §7.4 "The preload set"), called by the publication under its lock before the
+     * generation reference serves the generation of [set] (null: none): every live trust manager's index and
+     * [Revokt.evaluator]'s that does not hold [set] republished under a new `AnchorSnapshot.id`, its anchors as they are,
+     * one reference each, so a handshake reads the old index or the new one. An index that two of them share (the
+     * default delegate's and the evaluator's) is republished once and stays shared. The trust managers are read from the
+     * registry's published list, without the factory lock; one not registered yet takes the set under the same lock
+     * ([TrustManagerFactory.trustManagerLocked]), as [Revokt.start] does for the instances it gives their first snapshot,
+     * which have none here yet. Nothing after [Revokt.close]: nothing is read then.
      */
-    fun republishPreload() {
-        checkGuard("LoaderRebuilds.republishPreload") { owner.onLoader() }
-        if (lifecycle != RevoktLifecycle.STARTED) return
-        try {
-            val preloads = owner.preloads
-            preloads.refresh()
-            val republished = IdentityHashMap<IndexedSnapshot, IndexedSnapshot>()
-            val next = { current: IndexedSnapshot -> republished.getOrPut(current) { preloads.republish(current) } }
-            for (tm in owner.registry.livePublished()) tm.anchors?.let { tm.anchors = next(it) }
-            owner.indexed?.let { owner.indexed = next(it) }
-        } catch (e: VirtualMachineError) {
-            throw e
-        } catch (
-            // A fault of revokt's own: the indexes keep the set they hold, and the next loader step tries again.
-            @Suppress("TooGenericExceptionCaught") t: Throwable,
-        ) {
-            runtime.log(LogLevel.ERROR, "republishing the preload set threw; the indexes are kept (spec §7.4)", t)
+    fun republishAll(set: PreloadIndex?) {
+        if (lifecycle == RevoktLifecycle.CLOSED) return
+        checkGuard("LoaderRebuilds.republishAll") { owner.onLoader() }
+        val republished = IdentityHashMap<IndexedSnapshot, IndexedSnapshot>()
+        val next = { current: IndexedSnapshot ->
+            republished.getOrPut(current) { AnchorSnapshots.withPreload(current, set) }
         }
-    }
-
-    /**
-     * Queues one [republishPreload] on the loader: after [Revokt.start]'s flip, and for a trust manager created in
-     * `STARTED` whose index does not hold the published set. Nothing when no loader takes it (closed).
-     */
-    fun queueRepublish() {
-        val executor = loader ?: return
-        try {
-            executor.execute {
-                purgeContextsFromLoader()
-                republishPreload()
-            }
-        } catch (
-            // The loader stopped: close() is under way, and nothing is read after it.
-            @Suppress("SwallowedException") e: RejectedExecutionException,
-        ) {
-            return
-        }
+        for (tm in owner.registry.livePublished()) tm.anchors?.let { tm.anchors = next(it) }
+        owner.indexed?.let { owner.indexed = next(it) }
     }
 
     /** [Revokt.close]'s sweep, once the loader has stopped: the rebuilds and publishes its stop dropped never run. */

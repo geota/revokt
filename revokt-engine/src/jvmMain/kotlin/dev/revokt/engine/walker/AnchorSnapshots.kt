@@ -82,7 +82,8 @@ public object AnchorSnapshots {
      * [indexed] holding [preload] (spec §7.4 "The preload set"): [indexed] itself when it holds that set already, else
      * its anchors as they are, under a new `id` whose `preloadGenerationId` names [preload]'s generation (null: no set),
      * with its `sha256`, `anchors` and `createdMillis`, the time its anchors were read. Neither the delegate nor the
-     * anchors' bytes are read again: the index shares the parsed anchors and [preload]'s candidates.
+     * anchors' bytes are read again: the snapshot shares the anchors' bytes, and the index the parsed anchors and
+     * [preload]'s candidates.
      */
     public fun withPreload(
         indexed: IndexedSnapshot,
@@ -93,6 +94,7 @@ public object AnchorSnapshots {
             indexed.snapshot
                 .newBuilder()
                 .id(ids.incrementAndGet())
+                .anchorDers(indexed.snapshot.anchorDers)
                 .preloadGenerationId(preload?.generationId)
                 .build()
         return IndexedSnapshot(snapshot, indexed.index.withPreload(preload?.candidates), preload)
@@ -116,6 +118,12 @@ public object AnchorSnapshots {
             }
         }
     }
+
+    /**
+     * [snapshot]'s anchor list itself, an identity key: a republication with another preload set shares it
+     * ([withPreload]), and a rebuild over the anchors read again does not.
+     */
+    public fun anchorMaterial(snapshot: AnchorSnapshot): List<Any> = snapshot.anchorDers
 
     /** SHA-256 of the distinct [ders], sorted as unsigned bytes and concatenated. */
     internal fun digest(ders: List<ByteString>): ByteString {

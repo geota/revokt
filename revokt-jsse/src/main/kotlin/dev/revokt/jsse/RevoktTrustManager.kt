@@ -608,17 +608,22 @@ internal class HandshakeGate {
  * itself, read at the call. The snapshot's certificates are parsed once per snapshot.
  */
 private class CleaningAnchors {
+    /**
+     * The anchors last parsed, keyed by the snapshot's anchor list, which a preload republication shares (spec §7.4), so
+     * neither a republication parses them again nor this holds a replaced preload set.
+     */
     @Volatile
-    private var parsed: Pair<IndexedSnapshot, Array<X509Certificate>>? = null
+    private var parsed: Pair<List<Any>, Array<X509Certificate>>? = null
 
     fun delegate(
         snapshot: IndexedSnapshot?,
         delegate: X509TrustManager,
     ): X509TrustManager {
         if (snapshot == null) return delegate
+        val anchors = AnchorSnapshots.anchorMaterial(snapshot.snapshot)
         val certificates =
-            parsed?.takeIf { it.first === snapshot }?.second
-                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = snapshot to it }
+            parsed?.takeIf { it.first === anchors }?.second
+                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = anchors to it }
         return SnapshotAnchors(delegate, certificates)
     }
 }

@@ -14,6 +14,7 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.TrustManagerStatus
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.jsse.fetch.TestPki
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
@@ -197,14 +198,18 @@ class RefreshAnchorsTest {
         val tm = revokt.trustManager
         revokt.installPreload("1800000000000", listOf(TestPki.ca))
         val before = tm.statusNow()
-        // Another set published, not yet republished to this index: the anchors are unchanged, the set is not.
-        revokt.installPreload("1800000003600", listOf(TestPki.wrongHost.certificate), republish = false)
-        assertEquals("1800000000000", tm.preloadGenerationId)
+        // This index made to hold no set while one is published: the anchors are unchanged, the set is not.
+        checkNotNull(revokt.loader)
+            .submit { tm.anchors = AnchorSnapshots.withPreload(checkNotNull(tm.anchors), null) }
+            .get(30, TimeUnit.SECONDS)
+        val stale = tm.statusNow()
+        assertNull(tm.preloadGenerationId)
         tm.refreshAnchors().await()
         val after = tm.statusNow()
+        assertNotEquals(stale.anchorSnapshotId, after.anchorSnapshotId)
         assertNotEquals(before.anchorSnapshotId, after.anchorSnapshotId)
         assertEquals(before.anchorCount, after.anchorCount)
-        assertEquals("1800000003600", tm.preloadGenerationId)
+        assertEquals("1800000000000", tm.preloadGenerationId)
     }
 
     @Test

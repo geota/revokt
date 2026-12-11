@@ -8,12 +8,18 @@ package dev.revokt.jsse
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
+import dev.revokt.FetchRequest
+import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
 import dev.revokt.JvmStorage
 import dev.revokt.LogLevel
+import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
+import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
+import dev.revokt.Rule
+import dev.revokt.Verdict
 import dev.revokt.jsse.fetch.TestPki
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -23,11 +29,15 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -152,6 +162,215 @@ class PreloadIndexWiringTest {
         assertEquals("1800000003600", tm.preloadGenerationId)
     }
 
+    /**
+     * The policy of the race: `INTERMEDIATES` required, and the split's two rules told apart (`NOT_ENROLLED` allowed,
+     * `ISSUER_UNKNOWN_TO_MOZILLA` rejected).
+     */
+    private val splitting: RevoktPolicy =
+        RevoktPolicy.DEFAULT
+            .newBuilder()
+            .requiredDatasets(setOf(Dataset.CRLITE, Dataset.INTERMEDIATES))
+            .rule(Rule.ISSUER_UNKNOWN_TO_MOZILLA, Outcome.REJECT)
+            .build()
+
+    /**
+     * A handshake while the loader is paused inside a real publication of set B (holding [TestPki.ca], the chain's
+     * issuer) over set A (which does not), [before] or after B's republication to the indexes: either way it reads one
+     * index, and its snapshot id, its split rule, its data state and its outcome all agree with that index's set; the
+     * generation B is served only once every index holds it.
+     */
+    private fun handshakeDuringPublication(before: Boolean) {
+        val builder =
+            bare()
+                .enforcement(Enforcement.OBSERVE)
+                .policy(splitting)
+                .revocationEngine(NotEnrolledEngine())
+                .logger(RevoktLogger { level, message, _ -> logged += level to message })
+        builder.platformTrust = trust
+        val revokt = builder.build().also { opened += it }
+        revokt.start()
+        val tm = revokt.trustManager
+        revokt.publishCrlite()
+        revokt.installPreload("1800000000000", listOf(TestPki.wrongHost.certificate))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val republish = revokt.preloads.republish
+        revokt.preloads.republish = { set ->
+            if (before) {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+            republish(set)
+            if (!before) {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+        }
+        val install = thread(name = "install-b") { revokt.installPreload("1800000003600", listOf(TestPki.ca)) }
+        try {
+            assertTrue(entered.await(30, TimeUnit.SECONDS))
+            // B is not served yet, either way.
+            assertEquals(
+                "1800000000000",
+                revokt.runtime.snapshot.snapshot.datasets[Dataset.INTERMEDIATES]
+                    ?.generationId,
+            )
+            val held = assertNotNull(tm.anchors)
+            val verdict = revokt.evaluate(testChain.toList())
+            val generation = verdict.dataStates[Dataset.INTERMEDIATES]?.generationId
+            assertEquals(held.snapshot.preloadGenerationId, generation)
+            assertEquals(if (before) "1800000000000" else "1800000003600", generation)
+            assertTrue(
+                logged.any {
+                    it.first == LogLevel.DEBUG && "anchorSnapshotId=${held.snapshot.id}" in it.second
+                },
+            )
+            assertTrue(Rule.NO_DATA !in verdict.rules, "${verdict.rules}")
+            if (before) {
+                assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), verdict.rules)
+                assertIs<Verdict.Rejected>(verdict)
+            } else {
+                assertEquals(setOf(Rule.NOT_ENROLLED), verdict.rules)
+                assertIs<Verdict.Accepted>(verdict)
+            }
+        } finally {
+            release.countDown()
+            install.join(30_000)
+        }
+        assertEquals(
+            "1800000003600",
+            revokt.state.value.dataStates[Dataset.INTERMEDIATES]
+                ?.generationId,
+        )
+        assertEquals("1800000003600", tm.preloadGenerationId)
+        assertIs<Verdict.Accepted>(revokt.evaluate(testChain.toList()))
+    }
+
+    @Test
+    fun `a handshake before the indexes hold the next set reads the previous one, coherently`() {
+        handshakeDuringPublication(before = true)
+    }
+
+    @Test
+    fun `a handshake once the indexes hold the next set reads it, though the generation is not served yet`() {
+        handshakeDuringPublication(before = false)
+    }
+
+    @Test
+    fun `readiness waits until every index holds the served set`() {
+        val store = JvmStorage.directory(dir.resolve("store"))
+        val first = fixture(store)
+        first.start()
+        val generation = first.awaitIntermediates()
+        first.close()
+        val builder =
+            Revokt
+                .builder()
+                .channel(CrliteChannel.COMPAT)
+                .seed(ScriptedSeed({ TestSeed.bytes }).source)
+                .remoteSettings(TestSeed.remoteSettings)
+                .http(HttpFetcher { throw IOException("no network in tests") })
+                .storage(store)
+                .enforcement(Enforcement.OBSERVE)
+                .policy(splitting)
+                .revocationEngine(CountingEngine())
+                .awaitDataMillis(200)
+        builder.platformTrust = trust
+        val revokt = builder.build().also { opened += it }
+        val early = revokt.trustManager(TestPki.recordingTrustManager())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val republish = revokt.preloads.republish
+        // The loader paused after the store step's republication, before the generation is served.
+        revokt.preloads.republish = { set ->
+            republish(set)
+            if (set != null) {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+        }
+        val starting = thread(name = "start") { revokt.start() }
+        try {
+            assertTrue(entered.await(30, TimeUnit.SECONDS))
+            // start() returns once its bounded wait for the paused start task ends, having published the state.
+            starting.join(30_000)
+            assertFalse(starting.isAlive)
+            assertNull(
+                revokt.runtime.snapshot.snapshot.datasets[Dataset.INTERMEDIATES]
+                    ?.generationId,
+            )
+            assertFalse(revokt.readyFuture().isDone, "ready before the generation is served")
+            assertNull(
+                revokt.state.value.dataStates[Dataset.INTERMEDIATES]
+                    ?.generationId,
+            )
+        } finally {
+            release.countDown()
+        }
+        revokt.readyFuture().get(30, TimeUnit.SECONDS)
+        starting.join(30_000)
+        assertEquals(generation, early.preloadGenerationId)
+        assertEquals(generation, revokt.trustManager.preloadGenerationId)
+        val verdict = revokt.evaluate(testChain.toList())
+        assertEquals(generation, verdict.dataStates[Dataset.INTERMEDIATES]?.generationId)
+        assertTrue(Rule.NO_DATA !in verdict.rules, "${verdict.rules}")
+    }
+
+    /** The recorded exchange, or every request failing while [failing]. */
+    private class Switchable : HttpFetcher {
+        private val inner = TestSeed.FixtureFetcher()
+
+        @Volatile var failing = false
+
+        override fun fetch(request: FetchRequest): FetchResponse =
+            if (failing) throw IOException("no network in tests") else inner.fetch(request)
+    }
+
+    @Test
+    fun `a reset whose first sync fails unpublishes the set, and state, indexes and verdicts agree`() {
+        val fetcher = Switchable()
+        val revokt = fixture(JvmStorage.directory(dir.resolve("store")), fetcher)
+        val early = revokt.trustManager(TestPki.recordingTrustManager())
+        revokt.start()
+        revokt.awaitIntermediates()
+        val installed = early.snapshotId()
+        fetcher.failing = true
+        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        // The reset's first sync, queued before it completed, has run once a later loader task has.
+        checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
+        assertNull(
+            revokt.state.value.dataStates[Dataset.INTERMEDIATES]
+                ?.generationId,
+        )
+        assertNull(early.preloadGenerationId)
+        assertNull(revokt.trustManager.preloadGenerationId)
+        assertNull(revokt.indexed?.snapshot?.preloadGenerationId)
+        assertNull(revokt.evaluate(testChain.toList()).dataStates[Dataset.INTERMEDIATES]?.generationId)
+        assertNotEquals(installed, early.snapshotId())
+        assertEquals(1, assertNotNull(early.status()).anchorCount, "the anchors are kept")
+    }
+
+    @Test
+    fun `a reset whose first sync reinstalls the same signed timestamp publishes the set again`() {
+        val revokt = fixture(JvmStorage.directory(dir.resolve("store")))
+        val early = revokt.trustManager(TestPki.recordingTrustManager())
+        revokt.start()
+        val generation = revokt.awaitIntermediates()
+        val installed = early.snapshotId()
+        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
+        assertEquals(
+            generation,
+            revokt.state.value.dataStates[Dataset.INTERMEDIATES]
+                ?.generationId,
+        )
+        assertEquals(generation, early.preloadGenerationId)
+        assertEquals(generation, revokt.trustManager.preloadGenerationId)
+        assertEquals(generation, revokt.evaluate(testChain.toList()).dataStates[Dataset.INTERMEDIATES]?.generationId)
+        // Unpublished by the reset, published again by the install: a new id.
+        assertNotEquals(installed, early.snapshotId())
+    }
+
     /** An instance over the test seed's recorded exchange ([fetcher]), whose intermediates collection is empty. */
     private fun fixture(
         storage: RevoktStorage = RevoktStorage.inMemory(),
@@ -228,9 +447,9 @@ class PreloadIndexWiringTest {
         first.start()
         val generation = first.awaitIntermediates()
         first.close()
-        // No sync installs here: the store step serves the stored generation, and its publish runs before the flip,
-        // in STARTING, where nothing is republished. The start task's last publish follows the flip (it detaches the
-        // first sync's future under the lock start() holds), and the flip queues a republication besides.
+        // No sync installs here: the store step serves the stored generation before the flip. Its republication and
+        // start()'s first snapshots are serialised by the preload lock, so whichever runs first, every index holds the
+        // set (spec §7.4).
         lateinit var revokt: Revokt
         val clock =
             FlipAfter {
@@ -243,8 +462,6 @@ class PreloadIndexWiringTest {
         revokt.start()
         assertTrue(clock.waited, "the store step's publish ran before the flip")
         assertEquals(generation, revokt.awaitIntermediates())
-        // The republication the flip queued has run once a later loader task has.
-        checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         revokt.assertHeldEverywhere(generation, early)
     }
 }

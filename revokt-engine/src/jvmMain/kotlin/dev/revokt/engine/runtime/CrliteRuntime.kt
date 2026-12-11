@@ -298,11 +298,17 @@ public class CrliteRuntime internal constructor(
 
     /**
      * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"), the set's
-     * certificates read under [platformTrust]'s canonicaliser, as every anchor snapshot's index reads its own; one per
-     * `Revokt`, built by the binding.
+     * certificates read under [platformTrust]'s canonicaliser, as every anchor snapshot's index reads its own: it runs
+     * before each publish of the reference, so every index holds a served generation's set before it is served. One per
+     * `Revokt`, built by the binding once, before `start()`.
      */
-    public fun preloadPublication(platformTrust: PlatformTrust): PreloadPublication =
-        PreloadPublication({ snapshot.snapshot }, platformTrust::canonicalSubject, logger)
+    public fun preloadPublication(platformTrust: PlatformTrust): PreloadPublication {
+        check(snapshot.beforePublish == null) { "one preload publication per runtime" }
+        return PreloadPublication(platformTrust::canonicalSubject, logger).also {
+            snapshot.beforePublish =
+                it::beforePublish
+        }
+    }
 
     /**
      * `start()`'s store step (spec §5.1, §6.5), on the caller's thread after the anchor snapshot and before [startSeed]:
