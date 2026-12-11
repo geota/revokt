@@ -40,7 +40,11 @@ backoff and feed-failure accounting. `MAX_CHANGESET_RECORDS` bounds attachment f
 record has no attachment, and the changeset is bounded by `MAX_JSON_BYTES` alone (`OneCrlSyncTest` "2,000 records
 install"). **The records** (`OneCrlSchemaTest`, fixtures (oc2), (oc3)), read as Firefox reads them
 (`RemoteSecuritySettings.sys.mjs:207-229`, `cert_storage/src/lib.rs:388-395`). Each record is an object with a string
-`id` (§7.1's merge needs it; anything else makes the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`). Each
+`id` (§7.1's merge needs it; anything else makes the changeset `SyncOutcome.FAILED` with `SCHEMA_REJECTED`). §7.1's
+earlier steps refuse most such changes first: a change that is not an object is `CHANGESET_MALFORMED`, and a record with
+no string `id` that is not a tombstone leaves the payload no canonical form, `SIGNATURE_INVALID`. A tombstone with no
+string `id` in a whole collection is left out of the signed payload, so the collection verifies as served and the
+schema refuses it, `SCHEMA_REJECTED`. Each
 record then gives at most one entry, by the first of two forms whose two members are both non-empty strings:
 - `issuerName` and `serialNumber`: the DER bytes of an issuer Name and the content bytes of a serial INTEGER;
 - else `subject` and `pubKeyHash`: the DER bytes of a subject Name and the SHA-256 of a SubjectPublicKeyInfo.
@@ -146,7 +150,9 @@ chain, step 2's anchor leaf, a fallback path, and every path the re-walk complet
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
 holds: presented, the anchor snapshot's or the preload's, and on a `PLATFORM` or fallback path the platform's or the
 fallback's own certificates, which may be neither presented nor anchors. Each L1 and L2 dataset with a generation is
-tested; a dataset with none tests nothing, and a hit needs no other dataset.
+tested; a dataset with none tests nothing, and a hit needs no other dataset. On the Android plain delegate, if the
+fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path, L1/L2 test
+nothing (§10 residual 19, `EmudhraSuiteTest`).
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or

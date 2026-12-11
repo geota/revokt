@@ -49,6 +49,7 @@ import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.InstallCancelled
+import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.PollSchedule
 import dev.revokt.engine.update.RemoteSettingsSync
 import dev.revokt.engine.update.SnapshotRef
@@ -1130,8 +1131,8 @@ public class CrliteRuntime internal constructor(
         /**
          * The runtime of a `Revokt` whose store is [storage]: the seed pins and collection from [remoteSettings], else
          * `MozillaRemoteSettings.DEFAULT`'s. When [remoteSettings] serves CRLite and a channel is set, its client fetches
-         * through [http] on [ioDispatcher] under the four caps (spec §4 `limits { }`), and the schedule draws its jitter
-         * from [random] (#147).
+         * through [http] on [ioDispatcher] under the four caps (spec §4 `limits { }`), each sync also syncs its `onecrl`
+         * collection (onecrl.md §2), and the schedule draws its jitter from [random] (#147).
          */
         @Suppress("LongParameterList") // One per configuration value the data side reads.
         public fun of(
@@ -1175,6 +1176,7 @@ public class CrliteRuntime internal constructor(
                 logger = logger,
                 client = client,
                 random = random,
+                datasets = { c, backend, ref -> listOf(OneCrlDatasetSync.of(c, backend, ref, logger)) },
             )
         }
     }
