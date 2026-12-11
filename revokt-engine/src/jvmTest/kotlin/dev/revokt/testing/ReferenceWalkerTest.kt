@@ -330,4 +330,80 @@ class ReferenceWalkerTest {
             assertEquals(emptySet(), ReferenceWalker(world.anchors, onHonest).walk(world.presented), "seed $seed")
         }
     }
+
+    /** leaf → I → P with I and P preloaded and no anchor above them, and a second issuer J of the leaf under preload Q. */
+    private class Nested {
+        val w = FixtureWorld()
+        val root = w.root("R", "Unrelated Root")
+        val p = w.cert("P", w.name("P"), w.name("Gone P"))
+        val i = w.cert("I", w.name("I"), p.subject, signer = p.key)
+        val q = w.cert("Q", w.name("Q"), w.name("Gone Q"))
+        val j = w.cert("J", w.name("I"), q.subject, signer = q.key)
+        val leaf = w.cert("L", w.name("leaf.example"), i.subject, w.leafKey(), i.key)
+
+        init {
+            w.verifies(leaf, j.key)
+        }
+
+        fun clean(
+            vararg listed: FixtureCert,
+            preload: List<FixtureCert> = listOf(i, p),
+        ): Pair<Set<String>, Set<String>> {
+            val hashes = listed.map { it.bytesHashHex }.toSet()
+            val reference =
+                ReferenceWalker(
+                    listOf(root.der),
+                    SymVerifier(w.ok, SymOids.UNSUPPORTED),
+                    preload = preload.map { it.der },
+                    listed = { der -> der.toByteString().sha256().hex() in hashes },
+                )
+            val presented = listOf(leaf.der)
+            return reference.walkClean(presented) to reference.walkCleanByName(presented)
+        }
+    }
+
+    @Test
+    fun `walkClean counts a preload path only where it ends, so a listed P above I leaves no clean path (B170)`() {
+        val n = Nested()
+        val iKey = setOf(n.i.keyHashHex)
+        assertEquals(iKey to iKey, n.clean(), "nothing listed: leaf → I → P is clean")
+        // leaf → I ends at P, not at I: with P listed, the prefix leaf → I is no clean path.
+        assertEquals(emptySet<String>() to emptySet(), n.clean(n.p))
+        assertEquals(emptySet<String>() to emptySet(), n.clean(n.i))
+        // A second branch, leaf → J → Q, clean, gives J's key alone.
+        val both = n.clean(n.p, preload = listOf(n.i, n.p, n.j, n.q))
+        assertEquals(setOf(n.j.keyHashHex) to setOf(n.j.keyHashHex), both)
+        // A listed leaf has no clean path.
+        assertEquals(emptySet<String>() to emptySet(), n.clean(n.leaf, preload = listOf(n.i, n.p, n.j, n.q)))
+    }
+
+    @Test
+    fun `walkClean over anchors drops paths through a listed certificate, and the kind follows the anchors`() {
+        val w = FixtureWorld()
+        val a = w.root("A", "Root A")
+        val b = w.root("B", "Root B")
+        val i = w.cert("I", w.name("I"), a.subject, signer = a.key)
+        val ib = w.cert("I_B", w.name("I"), b.subject, signer = b.key)
+        val p = w.cert("P", w.name("I"), w.name("Gone"))
+        val leaf = w.cert("L", w.name("leaf.example"), i.subject, w.leafKey(), i.key)
+        w.verifies(leaf, ib.key)
+        w.verifies(leaf, p.key)
+
+        fun clean(vararg listed: FixtureCert): Set<String> {
+            val hashes = listed.map { it.bytesHashHex }.toSet()
+            val reference =
+                ReferenceWalker(
+                    listOf(a.der, b.der),
+                    SymVerifier(w.ok, SymOids.UNSUPPORTED),
+                    preload = listOf(p.der),
+                    listed = { der -> der.toByteString().sha256().hex() in hashes },
+                )
+            return reference.walkClean(listOf(leaf.der, i.der, ib.der))
+        }
+        assertEquals(setOf(i.keyHashHex, ib.keyHashHex), clean())
+        assertEquals(setOf(ib.keyHashHex), clean(i))
+        assertEquals(setOf(ib.keyHashHex), clean(a))
+        // Every anchor path listed: the clean PRELOAD path to P is not of the kind aggregated, so nothing is clean.
+        assertEquals(emptySet(), clean(i, ib))
+    }
 }

@@ -24,11 +24,13 @@ import dev.revokt.testing.UnsupportedOwnSig
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The committed `WalkerFuzzTestInputs/` (spec §9.1, #144): each file is the encoding of the input [CORPUS] names, so a
  * change to [WalkerFuzzInput]'s layout cannot silently turn the regression corpus into other worlds. The inputs are
- * one per §9.1 review round (rounds 1–4, and round 5's preload part), one per #134 finding a mutation can reach (F1, F2 and F6; F3 is moot after
+ * one per §9.1 review round (rounds 1–4, and round 5's preload and listed parts), one per #134 finding a mutation can reach (F1, F2 and F6; F3 is moot after
  * #226, and F4 and F5 cannot be reached by a mutation), one per #144 spec correction (A1–A3), and the honest, throw
  * and dead-end shapes the properties name.
  */
@@ -51,6 +53,29 @@ class WalkerFuzzCorpusTest {
         }
     }
 
+    @Test
+    fun `walker fuzz corpus the round-5 listed inputs reach what they are named for`() {
+        fun outcome(name: String): WalkerFuzzRun.Outcome = WalkerFuzzRun(CORPUS.getValue(name)).check()
+        val clean = outcome("round5-listed-clean-alternative")
+        assertEquals(RewalkEnd.COMPLETE, clean.rewalkEnd, "the re-walk ran")
+        assertFalse(clean.onecrl, "and found the clean alternative")
+        assertTrue(clean.pathsFound >= 2)
+        assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
+        assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
+        assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
+        // Negative controls: the exemption needs both a listing and a certified recovery.
+        assertEquals(
+            WalkerFuzzRun.P3.CHECKED,
+            outcome("round5-listed-rewalk-budget").p3,
+            "listed, no certified recovery",
+        )
+        assertEquals(
+            WalkerFuzzRun.P3.CHECKED,
+            outcome("round4-certified-recover-stuff").p3,
+            "certified, nothing listed",
+        )
+    }
+
     internal companion object {
         @Suppress("LongParameterList") // one parameter per field of the encoded input
         private fun input(
@@ -62,7 +87,18 @@ class WalkerFuzzCorpusTest {
             throwKind: ThrowKind = ThrowKind.NONE,
             throwSelector: Int = 0,
             permuteSeed: Long = 0,
-        ) = WalkerFuzzInput(revoked, throwKind, seed, depth, anchors, throwSelector, permuteSeed, mutations.toList())
+            listed: Int = 0,
+        ) = WalkerFuzzInput(
+            revoked,
+            throwKind,
+            seed,
+            depth,
+            anchors,
+            throwSelector,
+            permuteSeed,
+            mutations.toList(),
+            listed,
+        )
 
         /** Seed 11's world at depth 2 under 6 anchors lists its top intermediate at index 6 of its specs. */
         private const val TOP_KEY = 6
@@ -143,6 +179,45 @@ class WalkerFuzzCorpusTest {
                 "round5-preload-retired" to input(26, 3, 8, Preload(0, retired = true), revoked = false),
                 "round5-preload-nested" to input(27, 4, 8, Preload(0), Preload(1, retired = true)),
                 "round5-preload-recover" to input(28, 3, 8, Preload(1, retired = true), Recover(1), Stuff(4, true, 0)),
+                // Round 5's listed part (#527, B149): one or two honest certificates above the leaf listed, so the layer
+                // re-walks (P1, P5 and P9 on its paths): an otherwise honest world, one with a
+                // clean alternative the re-walk reports, related junk that spends the re-walk's budget (P3's limit,
+                // never PATH_BUDGET_EXCEEDED), an anchor-certified recovery (P3 lifted), and a retired preload copy.
+                "round5-listed-honest" to input(29, 3, 8, listed = 1),
+                "round5-listed-clean-alternative" to
+                    input(
+                        -1_329_460_179_368_699_969,
+                        2,
+                        5,
+                        throwSelector = -508_008_880,
+                        permuteSeed = -5_647_119_212_814_266_708,
+                        listed = 1,
+                    ),
+                "round5-listed-rewalk-budget" to
+                    input(
+                        -96_970_275_502_306_604,
+                        0,
+                        9,
+                        Stuff(294, true, 583_432_448),
+                        revoked = false,
+                        throwSelector = 2_134_944_337,
+                        permuteSeed = -4_793_292_262_535_664_076,
+                        listed = 2,
+                    ),
+                "round5-listed-certified-recover" to
+                    input(
+                        -8_649_952_649_074_860_064,
+                        0,
+                        7,
+                        Recover(-1_687_284_574, certifiedBy = 375_627_691),
+                        throwSelector = 438_770_451,
+                        permuteSeed = -1_858_385_347_025_541_435,
+                        listed = 2,
+                    ),
+                "round5-listed-preload-retired" to
+                    input(26, 3, 8, Preload(0, retired = true), revoked = false, listed = 2),
+                // A recovery certified by an anchor below the leaf, with something listed: P3's B149 exemption.
+                "round5-listed-certified-deeper" to input(8, 3, 8, Recover(2, certifiedBy = 1), listed = 1),
             )
     }
 }

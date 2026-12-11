@@ -246,9 +246,10 @@ internal fun layerPaths(
     var failure: Throwable? = null
     val end =
         try {
-            rewalk.run { path ->
-                found.getOrPut(path.certs.map { it.bytesHash }) { tester.add(FoundPath(path.certs, path.terminal)) }
-            }
+            rewalk
+                .run { path ->
+                    found.getOrPut(path.certs.map { it.bytesHash }) { tester.add(FoundPath(path.certs, path.terminal)) }
+                }.end
         } catch (t: Throwable) {
             // A fatal error propagates; any other ends the re-walk where it stood, an incomplete check (ENGINE_ERROR)
             // over the paths completed so far, none of them a clean stop, so the first path's hit still fires.
