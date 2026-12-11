@@ -20,6 +20,12 @@ public enum class Freshness {
      */
     LAST_VERIFIED_POLL,
 
+    /**
+     * A Chrome CRLSet: its signed `NotAfter`, so its age is 0 until then and the time past it after (crlset.md "Expiry,
+     * freshness and `NO_DATA`").
+     */
+    NOT_AFTER,
+
     /** The bundled denylist: its artifact's date at 00:00 UTC, the file's `date` (onecrl.md §3, spec §7.2). */
     ARTIFACT_DATE,
 }
