@@ -20,6 +20,9 @@ import okio.ByteString.Companion.toByteString
  * as DER: those the parser reads and that are strict DER (§9.2; the preload set leaves the others out), in the order
  * given, without an exact-byte duplicate of an anchor or of an earlier preload certificate. It is indexed as the
  * anchors are. A preload certificate is a candidate, never a terminal by itself: [reconstruct] continues from it.
+ * The parsed and indexed preload is a [PreloadCandidates], built once per preload set and shared by every index that
+ * holds it ([withPreload], §7.4 "The preload set"), so republishing an index over a new set parses no anchor again
+ * and one set is held once, however many trust managers hold it.
  *
  * A candidate is **related** to a child when its subject equals the child's issuer as raw bytes or under the
  * canonicaliser, or its SKI equals the child's AKI `keyIdentifier`; a child whose AKI has no `keyIdentifier` (the
@@ -31,46 +34,62 @@ import okio.ByteString.Companion.toByteString
  * `PlatformTrust` override is passed here, and [cert] applies it to presented certificates so both sides of the
  * canonical test use the same function.
  */
-internal class CandidateIndex(
-    anchors: List<ByteArray>,
-    private val canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
-    preload: List<ByteArray> = emptyList(),
+internal class CandidateIndex private constructor(
+    private val anchorPart: AnchorPart,
+    /** The shared preload part, null when this index holds no preload set. */
+    val preloadPart: PreloadCandidates?,
 ) {
+    constructor(
+        anchors: List<ByteArray>,
+        canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
+        preload: List<ByteArray> = emptyList(),
+    ) : this(
+        AnchorPart(anchors, canonicaliser),
+        if (preload.isEmpty()) null else PreloadCandidates(preload, canonicaliser),
+    )
+
+    private val canonicaliser: (ByteArray) -> String? get() = anchorPart.canonicaliser
+
     /** The parsed anchors in snapshot order, each exact-byte duplicate after the first removed. */
-    val store: List<Cert>
+    val store: List<Cert> get() = anchorPart.store
 
     /** The parsed, strict-DER preload certificates in the order given, without an anchor's or an earlier one's bytes. */
-    val preload: List<Cert>
+    val preload: List<Cert> by lazy { preloadPart?.certs.orEmpty().filter { it.bytesHash !in anchorBytes } }
 
-    private val anchorBytes: Set<ByteString>
-    private val preloadBytes: Set<ByteString>
+    private val anchorBytes: Set<ByteString> get() = anchorPart.bytes
 
     /** Whether the store holds a certificate that is not strict DER, which the walker skips (§9.2). */
-    val hasNotStrictDer: Boolean
+    val hasNotStrictDer: Boolean get() = anchorPart.hasNotStrictDer
 
-    private val anchorGroups: Groups
-    private val preloadGroups: Groups
+    /**
+     * This index's anchors with [preload] as its preload in place of its own, sharing the parsed anchors, so nothing is
+     * parsed again (spec §7.4 "The preload set": no anchor is read again). [preload] must have been built under this
+     * index's canonicaliser.
+     */
+    fun withPreload(preload: PreloadCandidates?): CandidateIndex = CandidateIndex(anchorPart, preload)
 
-    init {
-        val unique = LinkedHashMap<ByteString, Cert>()
-        for (der in anchors) {
-            val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: continue
-            val c = cert(parsed.certificate)
-            unique.getOrPut(c.bytesHash) { c }
+    /** The anchors' part, parsed and indexed once per anchor snapshot. */
+    private class AnchorPart(
+        anchors: List<ByteArray>,
+        val canonicaliser: (ByteArray) -> String?,
+    ) {
+        val store: List<Cert>
+        val bytes: Set<ByteString>
+        val hasNotStrictDer: Boolean
+        val groups: Groups
+
+        init {
+            val unique = LinkedHashMap<ByteString, Cert>()
+            for (der in anchors) {
+                val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: continue
+                val c = Cert.of(parsed.certificate, canonicaliser)
+                unique.getOrPut(c.bytesHash) { c }
+            }
+            store = unique.values.toList()
+            bytes = unique.keys
+            hasNotStrictDer = store.any { !it.strictDer }
+            groups = Groups(store)
         }
-        store = unique.values.toList()
-        anchorBytes = unique.keys
-        hasNotStrictDer = store.any { !it.strictDer }
-        anchorGroups = Groups(store)
-        val kept = LinkedHashMap<ByteString, Cert>()
-        for (der in preload) {
-            val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: continue
-            val c = cert(parsed.certificate)
-            if (c.strictDer && c.bytesHash !in anchorBytes) kept.getOrPut(c.bytesHash) { c }
-        }
-        this.preload = kept.values.toList()
-        preloadBytes = kept.keys
-        preloadGroups = Groups(this.preload)
     }
 
     /** [p] as a [Cert] under this index's canonicaliser. */
@@ -93,7 +112,8 @@ internal class CandidateIndex(
         seen: Set<ByteString>,
     ): Sequence<Cert> {
         val fromPresented = presented.asSequence().filter { isRelated(it, child) }
-        return distinct(anchorGroups.related(child) + fromPresented + preloadGroups.related(child), seen)
+        val fromPreload = preloadPart?.groups?.related(child).orEmpty()
+        return distinct(anchorPart.groups.related(child) + fromPresented + fromPreload, seen)
     }
 
     fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorBytes
@@ -102,7 +122,8 @@ internal class CandidateIndex(
      * Whether [c]'s bytes are a [preload] certificate's, wherever [related] yielded it (spec §5.1 invariant: "found in
      * Mozilla's signed preload by Mozilla's bytes"); never for an anchor's bytes, which the preload drops.
      */
-    fun isPreloadBytes(c: Cert): Boolean = c.bytesHash in preloadBytes
+    fun isPreloadBytes(c: Cert): Boolean =
+        preloadPart != null && c.bytesHash in preloadPart.bytes && c.bytesHash !in anchorBytes
 
     private fun isRelated(
         candidate: Cert,
@@ -123,7 +144,7 @@ internal class CandidateIndex(
         }
 
     /** One certificate set, the anchors or the preload, indexed by raw subject, canonical subject and SKI. */
-    private class Groups(
+    internal class Groups(
         certs: List<Cert>,
     ) {
         private val bySubjectRaw: Map<ByteString, Group>

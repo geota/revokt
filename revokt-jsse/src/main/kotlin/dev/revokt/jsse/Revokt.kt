@@ -109,10 +109,11 @@ public class Revokt private constructor(
      * The default delegate's anchor snapshot and its index, which [evaluator] and [trustManager] share: published by
      * [start], or by [trustManager]'s creation in `STARTED` when [start] could build none; null before, after [close],
      * or while none could be built. Written under [lock] ([start], [TrustManagerFactory.trustManagerLocked]), on the
-     * loader ([LoaderRebuilds]' rebuild), and by [close] once the loader has stopped ([closingAfterStop]). The loader's
-     * write needs no lock: it writes only for [TrustManagerFactory.defaultTrustManager], which exists only after the
-     * factory's one write (its `@Volatile` write orders that one first), and the factory never writes it again; so this
-     * holds only while [TrustManagerFactory.defaultTrustManager] is held strongly and never reset. The guard's loader
+     * loader ([LoaderRebuilds]' rebuild and preload republication), and by [close] once the loader has stopped
+     * ([closingAfterStop]). The rebuild's write needs no lock: it writes only for [TrustManagerFactory.defaultTrustManager],
+     * which exists only after the factory's one write (its `@Volatile` write orders that one first), and the factory never
+     * writes it again; so this holds only while [TrustManagerFactory.defaultTrustManager] is held strongly and never reset.
+     * The republication replaces only a non-null value, and the factory writes only a null one. The guard's loader
      * allowance ([onLoader]) is thread-wide: it lets any loader task write, not only the rebuild.
      */
     @Volatile
@@ -140,6 +141,12 @@ public class Revokt private constructor(
 
     /** The `refreshAnchors()` rebuilds and the test-data publishes on the loader (spec §5.1, testing.md). */
     internal val rebuilds = LoaderRebuilds(this)
+
+    /**
+     * The preload set every candidate index holds (spec §7.4 "The preload set"): refreshed and republished on the loader
+     * ([LoaderRebuilds.republishPreload]), passed to every anchor snapshot built.
+     */
+    internal val preloads = runtime.preloadPublication(config.platformTrust)
 
     @Volatile
     internal var loaderThread: Thread? = null
@@ -765,6 +772,9 @@ public class Revokt private constructor(
                 val flipped = config.timeSource.markNow()
                 readiness.flipped(flipped, executor)
                 lifecycle = RevoktLifecycle.STARTED
+                // The start task may have served a stored intermediates generation before the flip, when nothing could
+                // be republished: once the flip is seen, the loader republishes the set it serves (spec §7.4).
+                rebuilds.queueRepublish()
                 done to flipped
             }
         } finally {
@@ -1075,6 +1085,9 @@ public class Revokt private constructor(
      * no lock of revokt's. A throw is logged, and a fatal error rethrown.
      */
     internal fun publish() {
+        // On the loader, the generation reference's one writer (spec §5.1): an install's set is republished to every
+        // index before the state and flow step 0's readiness wake anything (spec §7.4 "The preload set").
+        if (onLoader()) rebuilds.republishPreload()
         var ready = false
         try {
             ready =

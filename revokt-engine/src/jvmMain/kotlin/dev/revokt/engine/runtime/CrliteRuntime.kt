@@ -297,6 +297,14 @@ public class CrliteRuntime internal constructor(
         }
 
     /**
+     * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"), the set's
+     * certificates read under [platformTrust]'s canonicaliser, as every anchor snapshot's index reads its own; one per
+     * `Revokt`, built by the binding.
+     */
+    public fun preloadPublication(platformTrust: PlatformTrust): PreloadPublication =
+        PreloadPublication({ snapshot.snapshot }, platformTrust::canonicalSubject, logger)
+
+    /**
      * `start()`'s store step (spec §5.1, §6.5), on the caller's thread after the anchor snapshot and before [startSeed]:
      * the identity registered, the lock taken and held until [closeStore], then `store.version` read ([StoreOpen]). A
      * second instance on one store in this process throws [IllegalStateException], with nothing held. On

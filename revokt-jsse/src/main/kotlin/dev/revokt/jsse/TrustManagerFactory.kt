@@ -80,6 +80,13 @@ internal class TrustManagerFactory(
         }
         registry.register(manager)
         if (isDefault) defaultTrustManager = manager
+        // Registered first, then the published set read: a republication that published another set meanwhile either
+        // saw this instance in the registry or is seen here, and the loader republishes it (spec §7.4).
+        if (lifecycle == RevoktLifecycle.STARTED &&
+            !(owner.preloads.holdsPublished(manager.anchors) && owner.preloads.holdsPublished(indexed))
+        ) {
+            owner.rebuilds.queueRepublish()
+        }
         return manager
     }
 
@@ -104,14 +111,14 @@ internal class TrustManagerFactory(
     }
 
     /**
-     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), under [Revokt.lock]: an empty, null or throwing
-     * anchor set, or none that parses, throws [IllegalStateException]. A call back into [Revokt.trustManager] from the delegate
+     * The strict anchor snapshot over [delegate] (spec §5.1 "Anchor snapshot"), its index holding the published preload set
+     * (spec §7.4), under [Revokt.lock]: an empty, null or throwing anchor set, or none that parses, throws [IllegalStateException]. A call back into [Revokt.trustManager] from the delegate
      * throws too.
      */
     private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
         factoryThread = Thread.currentThread()
         try {
-            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
+            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis(), owner.preloads.published)
         } finally {
             factoryThread = null
         }

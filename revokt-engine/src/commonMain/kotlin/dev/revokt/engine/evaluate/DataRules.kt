@@ -66,16 +66,19 @@ internal val DATA_RULES: List<DataRuleRow> =
  * `ageMillis = now − sourceTimestampMillis`, clamped at 0 (a signed timestamp ahead of the local clock, §4);
  * `stale` is `ageMillis > staleAfter` for a dataset with a staleness entry, the loud flag that fires no rule; `rules` is
  * what [DATA_RULES] fire. A required dataset the snapshot does not hold has no generation and is not pending.
+ * `INTERMEDIATES` is read from [intermediates], the generation of the set the decision's index holds, not from
+ * [snapshot] (spec §7.4 "The preload set"; `EvaluationInput.intermediates`).
  */
 internal fun dataStates(
     snapshot: GenerationSnapshot,
     policy: PolicyForm,
     nowMillis: Long?,
+    intermediates: DatasetGeneration? = snapshot.datasets[Dataset.INTERMEDIATES],
 ): Map<Dataset, Finding.DataState> =
     buildMap {
         for (dataset in Dataset.entries) {
             val required = dataset in policy.requiredDatasets
-            val generation = snapshot.datasets[dataset]
+            val generation = if (dataset == Dataset.INTERMEDIATES) intermediates else snapshot.datasets[dataset]
             if (!required && generation == null) continue
             val timestamp = generation?.sourceTimestampMillis
             val age = if (timestamp == null || nowMillis == null) null else (nowMillis - timestamp).coerceAtLeast(0)
