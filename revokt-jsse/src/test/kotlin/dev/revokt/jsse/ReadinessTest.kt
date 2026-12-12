@@ -25,7 +25,9 @@ import dev.revokt.Rule
 import dev.revokt.UnevaluatedReason
 import dev.revokt.jsse.fetch.TestPki
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
@@ -568,6 +570,63 @@ class ReadinessTest {
             assertFailsWith<CancellationException> { runBlocking { revokt.awaitReady() } }
             assertFailsWith<CancellationException> { runBlocking { revokt.trustManager.awaitReady() } }
             held.countDown()
+        }
+    }
+
+    @Test
+    @Suppress("InjectDispatcher") // Observe every publication inline, including one overwritten by close().
+    fun `a sync publishing across close cannot become ready under a policy installed after the flip`() {
+        val revokt = builder().seed(ScriptedSeed({ headerSeed() }).source).open()
+        revokt.start()
+        val pending = revokt.readyFuture()
+        assertFalse(pending.isDone, "DEFAULT still requires CRLite")
+
+        val startedAfterClose = CountDownLatch(1)
+        val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { state ->
+                    if (revokt.isClosed && state.lifecycle == RevoktLifecycle.STARTED) startedAfterClose.countDown()
+                }
+            }
+        val sync = InterruptHold()
+        val setterPublishing = CountDownLatch(1)
+        val releaseSetter = CountDownLatch(1)
+        revokt.publicationProbe = {
+            if (Thread.currentThread() === revokt.loaderThread && sync.entered.count > 0) {
+                try {
+                    sync.hold()
+                } catch (
+                    @Suppress("SwallowedException") e: InterruptedException,
+                ) {
+                    Thread.currentThread().interrupt()
+                }
+            } else if (Thread.currentThread() !== revokt.loaderThread && setterPublishing.count > 0) {
+                setterPublishing.countDown()
+                releaseSetter.await(30, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            revokt.syncAsync()
+            assertTrue(sync.entered.await(10, TimeUnit.SECONDS), "sync reached publication in STARTED")
+            val closer = CompletableFuture.runAsync { revokt.close() }
+            assertTrue(sync.interrupted.await(10, TimeUnit.SECONDS), "close flipped and is stopping the loader")
+            assertTrue(revokt.isClosed)
+            val setter = CompletableFuture.runAsync { revokt.policy = noneRequired }
+            assertTrue(setterPublishing.await(10, TimeUnit.SECONDS), "policy installed before the setter publishes")
+            assertSame(noneRequired, revokt.policy)
+            sync.release.countDown()
+
+            val failure = assertFailsWith<ExecutionException> { pending.get(10, TimeUnit.SECONDS) }
+            assertEquals("closed", assertIs<IllegalStateException>(failure.cause).message)
+            closer.get(10, TimeUnit.SECONDS)
+            assertEquals(1L, startedAfterClose.count, "no STARTED state was published after the close flip")
+            releaseSetter.countDown()
+            setter.get(10, TimeUnit.SECONDS)
+        } finally {
+            revokt.publicationProbe = null
+            sync.release.countDown()
+            releaseSetter.countDown()
+            collector.cancel()
         }
     }
 

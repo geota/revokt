@@ -184,8 +184,10 @@ public class Revokt private constructor(
     private val published: MutableStateFlow<RevoktState> =
         MutableStateFlow(runtime.state(RevoktLifecycle.CREATED, config.enforcement, emptyList(), null, null))
 
-    /** Test seam between the two snapshot reads in [publish], null outside tests. */
+    /** Test seam between the lifecycle and settings reads in [publish], null outside tests. */
     @Volatile
+    @get:JvmSynthetic
+    @set:JvmSynthetic
     internal var publicationProbe: (() -> Unit)? = null
 
     /**
@@ -1081,21 +1083,29 @@ public class Revokt private constructor(
     internal fun publish() {
         var ready = false
         try {
+            val probe = publicationProbe
             ready =
                 published
                     .updateAndGet {
                         // start() writes the reconciled diagnostics before the volatile STARTED flip (onecrl.md §3).
-                        val currentLifecycle = lifecycle
-                        publicationProbe?.invoke()
-                        val current = settings
-                        runtime.state(
-                            currentLifecycle,
-                            current.enforcement,
-                            current.configuration,
-                            schedule.nextSyncAtMillis,
-                            lastNowMillis,
-                            current.policy.policy,
-                        )
+                        var currentLifecycle: RevoktLifecycle
+                        var candidate: RevoktState
+                        do {
+                            currentLifecycle = lifecycle
+                            probe?.invoke()
+                            val current = settings
+                            candidate =
+                                runtime.state(
+                                    currentLifecycle,
+                                    current.enforcement,
+                                    current.configuration,
+                                    schedule.nextSyncAtMillis,
+                                    lastNowMillis,
+                                    current.policy.policy,
+                                )
+                            // A policy installed after close() must not make an earlier STARTED snapshot ready (§4).
+                        } while (lifecycle != currentLifecycle)
+                        candidate
                     }.ready
             // The listeners get the value the flow holds now: a later publish that raced this one stays last.
             runtime.listeners.publishState { published.value }
@@ -1111,7 +1121,9 @@ public class Revokt private constructor(
         // snapshot leaves no dataset pending, so a handshake it wakes reads that snapshot, and readyFuture()'s once the
         // state is first ready (spec §5.1 "Readiness", §4).
         try {
-            readiness.published(lifecycle == RevoktLifecycle.STARTED && !runtime.anyPending(), ready)
+            val dataSettled = !runtime.anyPending()
+            // Inline state collectors and listeners can run while close() flips the lifecycle.
+            if (lifecycle == RevoktLifecycle.STARTED) readiness.published(dataSettled, ready)
         } catch (e: VirtualMachineError) {
             throw e
         } catch (
