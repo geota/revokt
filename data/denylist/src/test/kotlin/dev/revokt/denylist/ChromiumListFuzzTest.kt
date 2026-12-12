@@ -8,8 +8,9 @@ import com.code_intelligence.jazzer.junit.FuzzTest
 /**
  * Spec §9.1 target for the denylist job's read of Chromium's `.inc` (onecrl.md §3, [Chromium.blockList]): any bytes
  * either fail the job ([DenylistJobException], the only failure it reports) or give a non-empty list of 32-byte rows.
- * With `JAZZER_FUZZ` unset JUnit replays `ChromiumListFuzzTestInputs/`; the nightly job runs it with
- * `-max_len=4194305`, `DenylistJob.MAX_TEXT` + 1, the `.inc`'s cap.
+ * With `JAZZER_FUZZ` unset JUnit replays `ChromiumListFuzzTestInputs/` in `check`. It states `-max_len=4194305`,
+ * `DenylistJob.MAX_TEXT` + 1, the `.inc`'s cap; fuzz.yml does not yet discover a plain-JVM module's targets (a
+ * follow-up issue).
  */
 class ChromiumListFuzzTest {
     @FuzzTest(maxDuration = "60s")

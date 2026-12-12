@@ -137,14 +137,9 @@ internal object DenylistArtifact {
                 useJUnitPlatform()
                 configureTestLogging(project, this)
             }
-            // Spec §9.1 harness for the job's parser targets (CONTRIBUTING §6): a fuzzing run (JAZZER_FUZZ set; fuzz.yml)
-            // gets -Xmx256m, and fuzz.yml's standalone drivers run them on the test classpath.
-            val jazzerFuzz = providers.environmentVariable("JAZZER_FUZZ").orNull?.lowercase()
-            if (jazzerFuzz == "1" || jazzerFuzz == "true" || jazzerFuzz == "yes") tasks.named<Test>("test") { maxHeapSize = "256m" }
-            // The targets' inputs sit outside src/test/resources: Jazzer writes a finding into that directory when it
-            // exists, and fuzz.yml collects findings from the module directory (as for the KMP modules' jvmTest).
+            // The parsers' Jazzer targets replay their inputs in check. The inputs sit outside src/test/resources, where
+            // Jazzer would write a finding, ready for the nightly harness once it discovers plain-JVM modules.
             extensions.getByType<SourceSetContainer>().getByName("test").resources.srcDir("src/fuzz/resources")
-            registerJvmFuzzDrivers()
 
             val launcher =
                 extensions.getByType<JavaToolchainService>().launcherFor {
