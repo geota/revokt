@@ -184,6 +184,10 @@ public class Revokt private constructor(
     private val published: MutableStateFlow<RevoktState> =
         MutableStateFlow(runtime.state(RevoktLifecycle.CREATED, config.enforcement, emptyList(), null, null))
 
+    /** Test seam between the two snapshot reads in [publish], null outside tests. */
+    @Volatile
+    internal var publicationProbe: (() -> Unit)? = null
+
     /**
      * The instance's slow-changing state (spec §4 `revokt.state`): conflated and distinct, as a `StateFlow` is, so a
      * slow collector gets the latest state and may skip intermediate ones. `CREATED` until [start]; then published by
@@ -1080,9 +1084,12 @@ public class Revokt private constructor(
             ready =
                 published
                     .updateAndGet {
+                        // start() writes the reconciled diagnostics before the volatile STARTED flip (onecrl.md §3).
+                        val currentLifecycle = lifecycle
+                        publicationProbe?.invoke()
                         val current = settings
                         runtime.state(
-                            lifecycle,
+                            currentLifecycle,
                             current.enforcement,
                             current.configuration,
                             schedule.nextSyncAtMillis,
