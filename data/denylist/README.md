@@ -15,12 +15,15 @@ path.
 - rustls-webpki: the newest version in the crates.io sparse index that is neither yanked nor a pre-release (B173), its
   `.crate`, whose SHA-256 must be the index's `cksum`, and in it `src/verify_cert.rs`'s `DISTRUSTED_SPKIS`, each
   `include_bytes!` file wrapped as a DER SEQUENCE and hashed;
-- a list it cannot read in exactly its shape (one declaration, no block comment, whole rows, plain relative paths to
-  files in the `.crate`) fails the job;
+- a list it cannot read in exactly its shape fails the job: one declaration, written once and active (not in a
+  comment or literal, at the top level, under no attribute or conditional), no block comment inside, whole rows,
+  plain relative paths to files in the `.crate` (by their full ustar path);
 - the union, sorted, as compact JSON (`denylistFormat`, `date`, `inputs`, `spkiSha256`), which must load under the
   engine's own loader to exactly that union and date;
 - the previous release's file (`-Prevokt.previousDenylistJar`, the release workflow verifies its attestations first)
-  must load too and be older; the run releases only when the entries differ.
+  must load too and be older; the run releases only when the entries differ, and fails when it drops an entry of the
+  previous release's unless `-Prevokt.denylistAllowRemoval=<hex,...>` names exactly the dropped ones (B173);
+- each input's licence must be non-empty and still hold its licence's terms (BSD-3-Clause, ISC).
 
 It writes `build/denylist/denylist.json`, `LICENSE-DATA`, `predicate.json` (docs/attestation/denylist-v1.md) and
 `publish`. `denylistJar` packs the file stored as `/revokt/denylist.json` with `META-INF/LICENSE-DATA` in

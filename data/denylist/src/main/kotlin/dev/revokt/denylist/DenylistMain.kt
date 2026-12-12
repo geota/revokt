@@ -17,7 +17,7 @@ import java.time.Duration
 import kotlin.system.exitProcess
 
 /**
- * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> [--previous <jar>]`. Reads its inputs
+ * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
  * over HTTPS ([HttpsFetch]), builds and checks the file ([DenylistJob]), and only then writes the outputs. Exit 0 when
  * written, 1 when the job failed (nothing written), 2 on a usage error.
  */
@@ -35,7 +35,13 @@ internal fun run(
     DenylistJob.clear(out)
     return try {
         val previous = args["--previous"]?.let { DenylistJob.previousFile(Path.of(it)) }
-        val output = job.build(args.getValue("--version"), previous)
+        val allow =
+            args["--allow-removal"]?.let { list ->
+                list.split(',').toSet().also { hashes ->
+                    if (hashes.any { !isLowerHex(it, 64) }) fail("--allow-removal is not 64-hex hashes")
+                }
+            }
+        val output = job.build(args.getValue("--version"), previous, allow)
         DenylistJob.write(out, output)
         STDERR("wrote $out: ${output.entries.size} entries, publish=${output.publish}")
         0
@@ -47,8 +53,13 @@ internal fun run(
 
 internal val STDERR: (String) -> Unit = { System.err.println("denylist: $it") }
 
-/** The entries' arguments: `--name value` pairs, each of [required] once, `--previous` at most once, nothing else. */
+/**
+ * The entries' arguments: `--name value` pairs, each of [required] once, `--previous` and `--allow-removal` at most
+ * once, nothing else.
+ */
 internal object DenylistArgs {
+    private val OPTIONAL = setOf("--previous", "--allow-removal")
+
     fun parse(
         args: Array<String>,
         required: Set<String> = setOf("--version", "--out"),
@@ -57,7 +68,7 @@ internal object DenylistArgs {
         val out = LinkedHashMap<String, String>()
         for (i in args.indices step 2) {
             val name = args[i]
-            if ((name !in required && name != "--previous") || name in out) return null
+            if ((name !in required && name !in OPTIONAL) || name in out) return null
             out[name] = args[i + 1]
         }
         return out.takeIf { it.keys.containsAll(required) }
@@ -113,6 +124,6 @@ internal class HttpsFetch(
 }
 
 private fun usage(): Nothing {
-    System.err.println("usage: --version YYYY.MM.DD --out <dir> [--previous <jar>]")
+    System.err.println("usage: --version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]")
     exitProcess(2)
 }

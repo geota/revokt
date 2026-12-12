@@ -3,6 +3,7 @@
 
 package dev.revokt.denylist
 
+import dev.revokt.engine.denylist.DenylistFile
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonInteger
@@ -152,7 +153,7 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) inputs whose union equals the previous release's release nothing`() {
+    fun `data-path (dl3) inputs whose union equals the previous release's release nothing, a dropped entry fails`() {
         val older = job().build("2026.11.30", null).file
         assertFalse(job().build(version, older).publish)
         val text = older.decodeToString()
@@ -162,6 +163,19 @@ class DenylistJobTest {
             job().build(version, text.replace("\"denylistFormat\":1", "\"denylistFormat\":2").encodeToByteArray())
         }
         fails("is not before $version") { job().build(version, job().build(version, null).file) }
+        // A list that loses an entry never releases silently: an actual shrink, and a swap at the same count.
+        val gone = "0".repeat(64)
+        val shrink = text.replace("\"spkiSha256\":[", "\"spkiSha256\":[\"$gone\",").encodeToByteArray()
+        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, shrink) }
+        assertTrue(job().build(version, shrink, setOf(gone)).publish)
+        val first = Regex(""""spkiSha256":\["([0-9a-f]{64})"""").find(text)!!.groupValues[1]
+        val swap = text.replace("\"spkiSha256\":[\"$first\"", "\"spkiSha256\":[\"$gone\"").encodeToByteArray()
+        assertEquals(DenylistFile.parse(older).spkiSha256.size, DenylistFile.parse(swap).spkiSha256.size)
+        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, swap) }
+        fails("and the allowed removals are [$first]") { job().build(version, swap, setOf(first)) }
+        assertTrue(job().build(version, swap, setOf(gone)).publish)
+        fails("drops 0 of the previous release's entries") { job().build(version, older, setOf(gone)) }
+        fails("there is no previous release") { job().build(version, null, setOf(gone)) }
         fails("is not before $version") { job().build(version, job().build("2026.12.07", null).file) }
     }
 
@@ -277,8 +291,28 @@ class DenylistJobTest {
         fails("two hex digits") { Chromium.blockList(inc("{${row.replaceFirst("0x00", "0x000")}}")) }
         fails("expected '0x'") { Chromium.blockList(inc("{${row.replaceFirst("0x00", "00")}}")) }
         fails("is empty") { Chromium.blockList(inc("")) }
-        fails("0 declarations") { Chromium.blockList("kKnownInterceptionList[][32] = {{$row}};".encodeToByteArray()) }
-        fails("2 declarations") { Chromium.blockList(inc("{$row}") + inc("{$row}")) }
+        fails(
+            "0 active and 0 written",
+        ) { Chromium.blockList("kKnownInterceptionList[][32] = {{$row}};".encodeToByteArray()) }
+        fails("2 active and 2 written") { Chromium.blockList(inc("{$row}") + inc("{$row}")) }
+        // Only the declaration Chromium compiles: not one in a comment, under a changed dimension, nested or conditional.
+        val decl = "static constexpr uint8_t kSPKIBlockList[][crypto::hash::kSha256Size] = {{$row}};"
+        fails("0 active and 1 written") { Chromium.blockList("/* $decl */".encodeToByteArray()) }
+        fails("0 active and 1 written") { Chromium.blockList("// $decl".encodeToByteArray()) }
+        fails("1 active and 2 written") { Chromium.blockList("// $decl\n$decl".encodeToByteArray()) }
+        fails(
+            "0 active and 0 written",
+        ) { Chromium.blockList(decl.replace("kSha256Size", "kSha512Size").encodeToByteArray()) }
+        fails("0 active and 0 written") {
+            Chromium.blockList(decl.replace("[crypto::hash::kSha256Size]", "[64]").encodeToByteArray())
+        }
+        assertEquals(
+            1,
+            Chromium.blockList(decl.replace("[crypto::hash::kSha256Size]", "[32]").encodeToByteArray()).size,
+        )
+        fails("not at the top level") { Chromium.blockList("namespace net {\n$decl\n}".encodeToByteArray()) }
+        fails("compiles conditionally") { Chromium.blockList("#if BUILDFLAG(X)\n$decl\n#endif".encodeToByteArray()) }
+        fails("0 active and 1 written") { Chromium.blockList("const char* s = \"$decl\";".encodeToByteArray()) }
         fails("ends inside the list") {
             Chromium.blockList(inc("{$row}").decodeToString().substringBefore("};").encodeToByteArray())
         }
@@ -341,22 +375,50 @@ class DenylistJobTest {
                 "9.9.9",
             )
         }
-        fails("0 declarations") { Webpki.distrusted(mapOf(root + "verify_cert.rs" to ByteArray(0)), "9.9.9") }
+        fails("0 active and 0 written") { Webpki.distrusted(mapOf(root + "verify_cert.rs" to ByteArray(0)), "9.9.9") }
+        // Only the declaration rustls-webpki compiles: never one in a comment (nested ones too), a test module, a
+        // literal or under an attribute.
+        val decl = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];"
+
+        fun source(text: String) =
+            Webpki.distrusted(
+                mapOf(
+                    root + "verify_cert.rs" to text.encodeToByteArray(),
+                    root + "data/a.der" to byteArrayOf(1),
+                ),
+                "9.9.9",
+            )
+        assertEquals(1, source("const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];").size)
+        fails("0 active and 1 written") { source("// $decl") }
+        fails("0 active and 1 written") { source("/* outer /* inner */ $decl */") }
+        fails("1 active and 2 written") { source("/// $decl\n$decl") }
+        // A comment is whitespace to the compiler: a second declaration spelled around one is still a second one.
+        fails("2 active and 1 written") { source("$decl\nconst/**/DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
+        fails("not at the top level") { source("#[cfg(test)]\nmod tests {\n$decl\n}") }
+        fails("under an attribute") { source("#[cfg(any())]\n$decl") }
+        fails("compiles conditionally") { source("#![cfg(any())]\nconst X: u8 = 1;\n$decl") }
+        fails("0 active and 1 written") { source("const S: &str = \"$decl\";") }
+        assertEquals(1, source("const C: char = '{';\nconst S: &str = \"}//\";\n$decl").size)
         fails("no src/verify_cert.rs") { Webpki.distrusted(files("include_bytes!(\"data/a.der\")"), "9.9.8") }
     }
 
-    /** One ustar entry: a GNU header for [name] of [type], with its checksum, and [data] padded to whole blocks. */
+    /**
+     * One ustar entry: a GNU header for [name] of [type] (a POSIX one when [prefix] is set), with its checksum, and
+     * [data] padded to whole blocks.
+     */
     private fun entry(
         name: String,
         data: ByteArray,
         type: Char = '0',
         size: String = "%011o".format(data.size),
+        prefix: String? = null,
     ): ByteArray {
         val h = ByteArray(512)
         name.encodeToByteArray().copyInto(h, 0)
         size.encodeToByteArray().copyInto(h, 124)
         h[156] = type.code.toByte()
-        "ustar  \u0000".encodeToByteArray().copyInto(h, 257)
+        (if (prefix == null) "ustar  \u0000" else "ustar\u000000").encodeToByteArray().copyInto(h, 257)
+        prefix?.encodeToByteArray()?.copyInto(h, 345)
         " ".repeat(8).encodeToByteArray().copyInto(h, 148)
         "%06o\u0000 ".format(h.sumOf { it.toInt() and 0xff }).encodeToByteArray().copyInto(h, 148)
         return h + data + ByteArray((512 - data.size % 512) % 512)
@@ -379,6 +441,23 @@ class DenylistJobTest {
                 ).mapValues { it.value.toList() },
         )
         fails("pax header") { CrateArchive.files(gzip(entry("pax", "16 path=a/pax\n".encodeToByteArray(), 'x') + end)) }
+        // A POSIX path is prefix/name: an unrelated prefix never stands in for the path the job looks up.
+        assertEquals(
+            setOf("other/rustls-webpki-9.9.9/src/verify_cert.rs", "plain/name"),
+            CrateArchive
+                .files(
+                    gzip(
+                        entry("rustls-webpki-9.9.9/src/verify_cert.rs", byteArrayOf(1), prefix = "other") +
+                            entry("plain/name", byteArrayOf(2), prefix = "") +
+                            end,
+                    ),
+                ).keys,
+        )
+        fails("two entries named alike") {
+            CrateArchive.files(
+                gzip(entry("b", byteArrayOf(1), prefix = "a") + entry("a/b", byteArrayOf(2)) + end),
+            )
+        }
         fails("two entries named alike") {
             CrateArchive.files(
                 gzip(entry("a", byteArrayOf(1)) + entry("a", byteArrayOf(2)) + end),
@@ -392,6 +471,79 @@ class DenylistJobTest {
         fails("not a ustar header") { CrateArchive.files(gzip(tar.copyOf().also { it[257] = 'v'.code.toByte() })) }
         fails("not octal") { CrateArchive.files(gzip(entry("a", byteArrayOf(1), size = "00000000009") + end)) }
         fails("unpacks to more than") { CrateArchive.files(gzip(ByteArray(CrateArchive.MAX_UNPACKED + 1))) }
+    }
+
+    /** A `.crate` of rustls-webpki [v] with [files] under its root, and the index line naming its checksum. */
+    private fun crate(
+        v: String,
+        vararg files: Pair<String, ByteArray>,
+    ): Map<String, ByteArray> {
+        val crate =
+            gzip(
+                files.fold(ByteArray(0)) { acc, (name, data) -> acc + entry("rustls-webpki-$v/$name", data) } +
+                    ByteArray(1024),
+            )
+        val line = """{"name":"rustls-webpki","vers":"$v","cksum":"${sha256(crate).hex()}","yanked":false}""" + "\n"
+        return mapOf(Webpki.INDEX_URL to line.encodeToByteArray(), Webpki.crateUrl(v) to crate)
+    }
+
+    private val isc: ByteArray get() = CrateArchive.files(crate()).getValue("rustls-webpki-0.103.17/LICENSE")
+
+    @Test
+    fun `data-path (dl3) an entry only webpki lists reaches the file, wrapped as a SEQUENCE`() {
+        val spki = ByteArray(40) { (it * 7).toByte() }
+        val source =
+            "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/x.der\")];"
+                .encodeToByteArray()
+        val out =
+            job(
+                crate("9.0.0", "src/verify_cert.rs" to source, "src/data/x.der" to spki, "LICENSE" to isc),
+            ).build(version, null)
+        // The SEQUENCE TLV by hand: tag 0x30, the short-form length 40, the contents.
+        val expected = sha256(byteArrayOf(0x30, 40) + spki).hex()
+        assertEquals(110, out.entries.size)
+        assertTrue("\"$expected\"" in out.file.decodeToString())
+        assertEquals("9.0.0", out.inputs.webpkiVersion)
+    }
+
+    @Test
+    fun `data-path (dl3) each input's licence is checked on its own`() {
+        val chromium = Chromium.fileUrl(RecordedInputs.COMMIT, Chromium.LICENSE)
+        fails("Chromium's LICENSE is empty") { job(mapOf(chromium to ByteArray(0))).build(version, null) }
+        fails("Chromium's LICENSE is empty") {
+            job(
+                mapOf(chromium to Base64.getEncoder().encode("//\n// \n".encodeToByteArray())),
+            ).build(version, null)
+        }
+        val mit =
+            Base64.getEncoder().encode(
+                "Permission is hereby granted, free of charge, to any person".encodeToByteArray(),
+            )
+        fails("Chromium's LICENSE no longer holds the terms") { job(mapOf(chromium to mit)).build(version, null) }
+        val source =
+            "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/x.der\")];"
+                .encodeToByteArray()
+
+        fun webpki(licence: ByteArray) =
+            crate(
+                "9.0.0",
+                "src/verify_cert.rs" to source,
+                "src/data/x.der" to byteArrayOf(1),
+                "LICENSE" to licence,
+            )
+        fails("rustls-webpki's LICENSE is empty") { job(webpki(ByteArray(0))).build(version, null) }
+        fails("rustls-webpki's LICENSE no longer holds the terms") {
+            job(webpki(Base64.getDecoder().decode(mit))).build(version, null)
+        }
+        fails("the .crate holds no LICENSE") {
+            job(
+                crate(
+                    "9.0.0",
+                    "src/verify_cert.rs" to source,
+                    "src/data/x.der" to byteArrayOf(1),
+                ),
+            ).build(version, null)
+        }
     }
 
     @Test

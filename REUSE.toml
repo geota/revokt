@@ -46,7 +46,13 @@ SPDX-License-Identifier = "MPL-2.0"
 # 87c0b533add1213dd5b7bbc6f2f3b1132941c1db, and rustls-webpki 0.103.17's .crate (which holds its own LICENSE). Test
 # inputs only, read by no main source set (docs/dev/corpus.md "Denylist corpus").
 [[annotations]]
-path = ["corpus/denylist/chromium-87c0b533/**"]
+path = ["corpus/denylist/chromium-87c0b533/cert_verify_proc_blocklist.inc"]
+precedence = "override"
+SPDX-FileCopyrightText = "2016 The Chromium Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["corpus/denylist/chromium-87c0b533/LICENSE"]
 precedence = "override"
 SPDX-FileCopyrightText = "2015 The Chromium Authors"
 SPDX-License-Identifier = "BSD-3-Clause"

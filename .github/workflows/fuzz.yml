@@ -337,6 +337,7 @@ jobs:
           MAX_LEN: ${{ matrix.target.maxLen }}
           TIMEOUT: ${{ matrix.target.timeout }}
           ORACLE: ${{ matrix.target.oracle }}
+          TEST_TASK: ${{ matrix.target.testTask }}
         run: |
           set -euo pipefail
           # As the targets job checks: only [A-Za-z0-9._/-] in the name and source, before either is echoed.
@@ -358,8 +359,9 @@ jobs:
           echo "$NAME: ${args[*]:1}"
           out=$RUNNER_TEMP/fuzz-out
           mkdir -m 700 "$out"
-          # An oracle target runs in jvmOracleTest under -Prevokt.native (B115); every other in jvmTest.
-          task=jvmTest
+          # An oracle target runs in jvmOracleTest under -Prevokt.native (B115); a JVM module's in its test task (the
+          # denylist job's parsers, #525); every other in jvmTest.
+          case $TEST_TASK in jvmTest|test) task=$TEST_TASK ;; *) echo "::error::unknown test task"; exit 1 ;; esac
           native=()
           if [ "$ORACLE" = true ]; then task=jvmOracleTest; native=(-Prevokt.native); fi
           # Stale results would read as a test run that never happened.
@@ -369,8 +371,9 @@ jobs:
             "${native[@]}" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon \
             < /dev/null > "$out/gradle.log" 2>&1 || status=$?
           # Jazzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into the module directory, as these
-          # targets keep their inputs under src/jvmTest/resources and not src/test/resources. libFuzzer names it by the
-          # input's SHA-1, which gives a short input away, and harden-runner records process arguments. So each one is
+          # targets keep their inputs under src/jvmTest/resources (a JVM module's under src/fuzz/resources) and not
+          # src/test/resources. libFuzzer names it by the input's SHA-1, which gives a short input away, and
+          # harden-runner records process arguments. So each one is
           # copied to a numbered name, input-<n>-<kind>, through a redirection (no command sees the old name), and the
           # originals are removed by find, whose arguments hold only the patterns, with any Java reproducer
           # (Crash_<sha1>.java, which holds the input). The standalone driver runs below write theirs into fuzz-out

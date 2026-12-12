@@ -373,19 +373,28 @@ class DataArtifactPluginFunctionalTest {
     fun `the denylist jar holds exactly the manifest, the licences and the stored file the job wrote`() =
         withDir { dir ->
             val version = "2026.12.06"
-            val file = """{"denylistFormat":1,"date":"$version","inputs":[],"spkiSha256":[]}""".toByteArray()
-            val licence = "chromium: BSD-3-Clause\nrustls-webpki: ISC\n".toByteArray()
+            val inputs = """[{"name":"chromium","commit":"${"a".repeat(40)}","sha256":"${"b".repeat(64)}"}]"""
+            val file = """{"denylistFormat":1,"date":"$version","inputs":$inputs,"spkiSha256":["${"c".repeat(64)}"]}""".toByteArray()
+            val bsd = "// Redistribution and use in source and binary forms, with or without\n// modification, are permitted"
+            val isc = "Permission to use, copy, modify, and/or distribute this software for any\npurpose"
+            val licence = "x\n\nchromium a, x, under BSD-3-Clause:\n\n$bsd\n\nrustls-webpki 1.0.0, x, under ISC:\n\n$isc\n".toByteArray()
             val written = File(dir, "out").apply { mkdirs() }
 
             fun outputs(
                 predicateVersion: String = version,
                 sha: String = sha256(file),
                 name: String = DataArtifacts.DENYLIST_RESOURCE,
+                format: String = "1",
+                predicateInputs: String = inputs,
+                entries: String = "1",
+                extra: String = "",
+                licenceText: ByteArray = licence,
             ) {
                 File(written, DataArtifacts.DENYLIST_FILE).writeBytes(file)
-                File(written, DataArtifacts.DENYLIST_LICENSE_FILE).writeBytes(licence)
+                File(written, DataArtifacts.DENYLIST_LICENSE_FILE).writeBytes(licenceText)
                 File(written, DataArtifacts.DENYLIST_PREDICATE_FILE).writeText(
-                    """{"version":"$predicateVersion","denylistFormat":1,"file":{"name":"$name","sha256":"$sha"},"inputs":[],"entries":0}""",
+                    """{"version":"$predicateVersion","denylistFormat":$format,"file":{"name":"$name","sha256":"$sha"},""" +
+                        """"inputs":$predicateInputs,"entries":$entries$extra}""",
                 )
             }
 
@@ -442,12 +451,44 @@ class DataArtifactPluginFunctionalTest {
             outputs(predicateVersion = "2026.12.13")
             fails(jar("pv.jar", good, licences, resource), "the predicate's version is '2026.12.13'")
             outputs(sha = "0".repeat(64))
-            fails(jar("psha.jar", good, licences, resource), "the predicate's file.sha256 is not")
+            fails(jar("psha.jar", good, licences, resource), "the predicate's file is not")
             outputs(name = "revokt/seed-compat.zip")
-            fails(jar("pname.jar", good, licences, resource), "the predicate's file.name is not")
+            fails(jar("pname.jar", good, licences, resource), "the predicate's file is not")
+            // Every predicate field against the jar's own file, each mismatch alone.
+            outputs(format = "2")
+            fails(jar("pformat.jar", good, licences, resource), "the predicate's denylistFormat is not the file's")
+            outputs(predicateInputs = "[]")
+            fails(jar("pinputs.jar", good, licences, resource), "the predicate's inputs are not the file's")
+            outputs(predicateInputs = inputs.replace("b".repeat(64), "d".repeat(64)))
+            fails(jar("pinputs2.jar", good, licences, resource), "the predicate's inputs are not the file's")
+            outputs(entries = "2")
+            fails(jar("pentries.jar", good, licences, resource), "the predicate's entries is not the file's entry count")
+            outputs(extra = ""","note":"x"""")
+            fails(jar("pextra.jar", good, licences, resource), "the predicate's fields are")
+            // Each input's licence on its own: a section that lost its terms fails even when the bytes match the job's.
+            for ((cut, says) in listOf(bsd to "no BSD-3-Clause terms for chromium", isc to "no ISC terms for rustls-webpki")) {
+                val partial = licence.decodeToString().replace(cut, "").toByteArray()
+                outputs(licenceText = partial)
+                fails(jar("plicence-${says.length}.jar", good, licences.copy(second = partial), resource), says)
+            }
             File(written, DataArtifacts.DENYLIST_PREDICATE_FILE).delete()
             fails(jar("nopredicate.jar", good, licences, resource), "no predicate the job wrote")
         }
+
+    @Test
+    fun `writeDenylist refuses a blank or relative previous jar and a blank allowed removal, and omits what is unset`() {
+        val out = File("/tmp/out")
+        assertEquals(listOf("--version", "2026.12.06", "--out", out.absolutePath), DenylistArtifact.jobArgs("2026.12.06", null, null, out))
+        assertEquals(
+            listOf("--version", "2026.12.06", "--out", out.absolutePath, "--previous", "/a/prev.jar", "--allow-removal", "ab"),
+            DenylistArtifact.jobArgs("2026.12.06", "/a/prev.jar", "ab", out),
+        )
+        for ((previous, allow) in listOf("" to null, " " to null, "prev.jar" to null, "/a/prev.jar" to "")) {
+            val e = runCatching { DenylistArtifact.jobArgs("2026.12.06", previous, allow, out) }.exceptionOrNull()
+            assertTrue(e is org.gradle.api.GradleException, "previous '$previous', allow '$allow' was accepted")
+        }
+        assertTrue(runCatching { DenylistArtifact.jobArgs(null, null, null, out) }.isFailure)
+    }
 
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

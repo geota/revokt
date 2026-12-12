@@ -61,10 +61,14 @@ internal class DenylistJob(
     private val fetch: Fetch,
     private val log: (String) -> Unit = {},
 ) {
-    /** The file of [version] (`YYYY.MM.DD`, the run's UTC date), compared with [previous], the last release's file. */
+    /**
+     * The file of [version] (`YYYY.MM.DD`, the run's UTC date), compared with [previous], the last release's file.
+     * [allowRemoval] is the maintainer's override for a release that drops entries: exactly the dropped hashes (B173).
+     */
     fun build(
         version: String,
         previous: ByteArray?,
+        allowRemoval: Set<String>? = null,
     ): DenylistOutput {
         val commit = Chromium.commit(fetch.get(Chromium.MAIN_URL, MAX_SMALL))
         val inc = Chromium.decodeText(fetch.get(Chromium.fileUrl(commit, Chromium.INC), MAX_TEXT), Chromium.INC)
@@ -89,7 +93,14 @@ internal class DenylistJob(
         val inputs = DenylistInputs(commit, sha256(inc).hex(), release.version, release.cksum)
         val file = fileBytes(version, inputs, entries)
         val loaded = selfLoad(file, version, entries)
-        val publish = previous == null || changed(previous, version, loaded)
+        if (previous == null &&
+            allowRemoval != null
+        ) {
+            fail("an allowed removal names entries but there is no previous release")
+        }
+        val publish = previous == null || changed(previous, version, loaded, allowRemoval.orEmpty())
+        checkLicence(chromiumLicence, "Chromium's LICENSE", BSD_3_CLAUSE)
+        checkLicence(webpkiLicence, "${Webpki.NAME}'s LICENSE", ISC)
         val licence = licence(version, inputs, chromiumLicence, webpkiLicence)
         return DenylistOutput(file, licence, predicate(version, file, inputs, entries.size), entries, inputs, publish)
     }
@@ -141,6 +152,7 @@ internal class DenylistJob(
             previous: ByteArray,
             version: String,
             loaded: DenylistFile,
+            allowRemoval: Set<String> = emptySet(),
         ): Boolean {
             val old =
                 try {
@@ -149,7 +161,53 @@ internal class DenylistJob(
                     fail("the previous release's file would not load: ${e.message}", e)
                 }
             if (old.date >= version) fail("the previous release's date ${old.date} is not before $version")
+            // A list that loses an entry, even one a new entry replaces, never releases silently (B173): the run fails
+            // and names the dropped hashes, unless the maintainer names exactly those.
+            val removed = (old.spkiSha256 - loaded.spkiSha256).map { it.hex() }.toSortedSet()
+            if (removed != allowRemoval.toSortedSet()) {
+                fail(
+                    "the new list drops ${removed.size} of the previous release's entries ${removed.joinToString(
+                        ",",
+                        "[",
+                        "]",
+                    )}, " +
+                        "and the allowed removals are ${allowRemoval.sorted().joinToString(
+                            ",",
+                            "[",
+                            "]",
+                        )}: a maintainer names exactly " +
+                        "the dropped entries with -Prevokt.denylistAllowRemoval to release it",
+                )
+            }
             return old.spkiSha256 != loaded.spkiSha256
+        }
+
+        /** Phrases each input's licence must hold, read with `//` and line breaks folded away. */
+        val BSD_3_CLAUSE: List<String> =
+            listOf(
+                "Redistribution and use in source and binary forms, with or without modification, are permitted provided",
+                "Neither the name of",
+                "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"",
+            )
+        val ISC: List<String> =
+            listOf(
+                "Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted",
+                "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHORS DISCLAIM ALL WARRANTIES",
+            )
+
+        /**
+         * [text], one input's licence, is non-empty UTF-8 and still the licence the manifest declares ([phrases]); a
+         * notice whose terms changed stops the run for review.
+         */
+        fun checkLicence(
+            text: ByteArray,
+            what: String,
+            phrases: List<String>,
+        ) {
+            val folded = utf8(text, what).replace("//", " ").replace(Regex("\\s+"), " ").trim()
+            if (folded.isEmpty()) fail("$what is empty")
+            val missing = phrases.filterNot { it in folded }
+            if (missing.isNotEmpty()) fail("$what no longer holds the terms the manifest declares: ${missing.first()}")
         }
 
         /** The previous release's file, from its jar [jar] (already verified by its attestations, release-seed.yml). */

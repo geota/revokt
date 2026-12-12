@@ -2371,5 +2371,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   webpki; neither empty), so a reshaped source fails the run and is read again by hand, never half read. The release
   is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
   each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
-  `LICENSE`). Chromium compiles `kSPKIBlockList` into the binary at its own commit, and webpki compiles
-  `DISTRUSTED_SPKIS` into each release; neither reads a list at run time. Firefox and upki have no SPKI denylist.
+  `LICENSE`), each of which must still hold its licence's terms. A list is the one compiled: its declaration must
+  appear once in the source and once outside comments and literals, at the top level, under no attribute or
+  conditional, and Chromium's with its 32-byte row dimension; a `.crate` path is its full ustar path. A release that
+  drops an entry of the previous release's, even one a new entry replaces at the same count, fails the run and names
+  the dropped hashes, unless the maintainer names exactly those (`-Prevokt.denylistAllowRemoval`); onecrl.md §3
+  releases on any change, and a silent shrink would lift a rejection with no one deciding it. Chromium compiles
+  `kSPKIBlockList` into the binary at its own commit, and webpki compiles `DISTRUSTED_SPKIS` into each release; neither
+  reads a list at run time, and each removes an entry only in a reviewed change. Firefox and upki have no SPKI
+  denylist.

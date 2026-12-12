@@ -58,6 +58,9 @@ object DataArtifacts {
     /** The Gradle property that names the last released denylist jar, verified by its attestations (release-seed.yml). */
     const val PREVIOUS_DENYLIST_PROPERTY = "revokt.previousDenylistJar"
 
+    /** The Gradle property that names the entries a release may drop, exactly, comma-separated (the maintainer's, B173). */
+    const val DENYLIST_ALLOW_REMOVAL_PROPERTY = "revokt.denylistAllowRemoval"
+
     /** The job's outputs, in its output directory: the file, the licences, the predicate, and whether to release. */
     const val DENYLIST_FILE = "denylist.json"
     const val DENYLIST_LICENSE_FILE = "LICENSE-DATA"

@@ -125,15 +125,110 @@ internal class Scanner(
     }
 
     companion object {
-        /** A scanner just after the only match of [declaration] in [text]; none or more than one fails the job. */
+        /**
+         * A scanner just after the one declaration [declaration] matches in [text]. It must match once in the raw text
+         * and once in its [activeCode], so a copy inside a comment or a literal is ambiguous and fails the job, as do
+         * none, two, one inside braces (a `mod`, a function, a namespace) and one under an attribute.
+         */
         fun after(
             text: String,
             declaration: Regex,
             what: String,
         ): Scanner {
-            val matches = declaration.findAll(text).toList()
-            if (matches.size != 1) fail("$what: ${matches.size} declarations of the list, not one")
-            return Scanner(text, matches.single().range.last + 1, what)
+            val code = activeCode(text)
+            val raw = declaration.findAll(text).count()
+            val active = declaration.findAll(code).toList()
+            val single = raw == 1 && active.size == 1
+            if (!single) fail("$what: ${active.size} active and $raw written declarations of the list, not one")
+            val at = active.single().range
+            val before = code.substring(0, at.first)
+            val nested = before.count { it == '{' } != before.count { it == '}' }
+            if (nested) fail("$what: the declaration is not at the top level")
+            val attributed = before.trimEnd().endsWith(']')
+            if (attributed) fail("$what: the declaration is under an attribute")
+            val conditional = Regex("""(?m)^\s*#\s*(if|ifdef|ifndef|elif|else)\b|#!\s*\[""").containsMatchIn(code)
+            if (conditional) fail("$what: the source compiles conditionally")
+            return Scanner(text, at.last + 1, what)
+        }
+
+        /**
+         * [text] with every comment and the inside of every string and character literal blanked to spaces (line breaks
+         * kept), so offsets are unchanged: what a compiler reads as code. Block comments nest, as Rust's do; reading a
+         * C comment as nested can only hide code, which fails the job, never show a comment as code.
+         */
+        fun activeCode(text: String): String {
+            val out = StringBuilder(text)
+
+            fun blank(
+                from: Int,
+                to: Int,
+            ) {
+                for (k in from until minOf(to, text.length)) if (out[k] != '\n') out[k] = ' '
+            }
+            var i = 0
+            while (i < text.length) {
+                val end =
+                    when {
+                        text.startsWith("//", i) -> {
+                            text.indexOf('\n', i).takeIf { it >= 0 } ?: text.length
+                        }
+
+                        text.startsWith("/*", i) -> {
+                            blockEnd(text, i)
+                        }
+
+                        text[i] == '"' -> {
+                            stringEnd(text, i)
+                        }
+
+                        text[i] == '\'' -> {
+                            CHAR
+                                .matchAt(text, i)
+                                ?.range
+                                ?.last
+                                ?.plus(1)
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                if (end == null) {
+                    i++
+                } else {
+                    // A literal keeps its quotes; a comment is blanked whole.
+                    if (text[i] == '"' || text[i] == '\'') blank(i + 1, end - 1) else blank(i, end)
+                    i = end
+                }
+            }
+            return out.toString()
+        }
+
+        private val CHAR = Regex("""'(\\[^']{1,10}|[^'\\\n])'""")
+
+        private fun blockEnd(
+            text: String,
+            start: Int,
+        ): Int {
+            var depth = 0
+            var j = start
+            while (j < text.length) {
+                when {
+                    text.startsWith("/*", j) -> depth++.also { j += 2 }
+                    text.startsWith("*/", j) -> if (--depth == 0) return j + 2 else j += 2
+                    else -> j++
+                }
+            }
+            return text.length
+        }
+
+        private fun stringEnd(
+            text: String,
+            start: Int,
+        ): Int {
+            var j = start + 1
+            while (j < text.length && text[j] != '"') j += if (text[j] == '\\') 2 else 1
+            return minOf(j + 1, text.length)
         }
     }
 }
@@ -151,7 +246,11 @@ internal object Chromium {
     private const val COMMIT_HEX = 40
     private const val ENTRY_BYTES = 32
 
-    private val DECLARATION = Regex("""\bkSPKIBlockList\s*\[\s*]\s*\[[^\]\n]*]\s*=\s*\{""")
+    /** The declaration Chromium compiles: 32-byte rows, as `crypto::hash::kSha256Size` or the literal 32. */
+    private val DECLARATION =
+        Regex(
+            """\bstatic\s+constexpr\s+uint8_t\s+kSPKIBlockList\s*\[\s*]\s*\[\s*(crypto::hash::kSha256Size|32)\s*]\s*=\s*\{""",
+        )
 
     /** A file at [commit], as Gitiles' `?format=TEXT` serves it (base64). */
     fun fileUrl(
@@ -219,7 +318,10 @@ internal object Webpki {
     const val INDEX_URL = "https://index.crates.io/ru/st/rustls-webpki"
     private const val CKSUM_HEX = 64
 
-    private val DECLARATION = Regex("""\bDISTRUSTED_SPKIS\s*:\s*&\s*\[\s*&\s*\[\s*u8\s*]\s*]\s*=\s*&\s*\[""")
+    private val DECLARATION =
+        Regex(
+            """\b(pub(\s*\(\s*crate\s*\))?\s+)?const\s+DISTRUSTED_SPKIS\s*:\s*&\s*\[\s*&\s*\[\s*u8\s*]\s*]\s*=\s*&\s*\[""",
+        )
     private val SEMVER =
         Regex("""(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?""")
     private val PATH = Regex("""[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*""")
@@ -319,13 +421,15 @@ internal object CrateArchive {
             if ((pos until pos + BLOCK).all { tar[it] == 0.toByte() }) return out
             if (++entries > MAX_ENTRIES) fail("the .crate holds more than $MAX_ENTRIES entries")
             val header = tar.copyOfRange(pos, pos + BLOCK)
-            checkHeader(header)
+            val posix = checkHeader(header)
             val size = octal(header, 124, 12)
             val dataStart = pos + BLOCK
             if (size > tar.size - dataStart) fail("a .crate entry runs past the archive")
             val data = tar.copyOfRange(dataStart, dataStart + size.toInt())
             pos = dataStart + ((size + BLOCK - 1) / BLOCK * BLOCK).toInt()
-            val name = longName ?: cString(header, 0, 100)
+            // A POSIX ustar path is its prefix field, a slash and its name field; GNU's header has no prefix field.
+            val prefix = if (posix) cString(header, 345, 155) else ""
+            val name = longName ?: cString(header, 0, 100).let { if (prefix.isEmpty()) it else "$prefix/$it" }
             longName = null
             when (header[156].toInt().toChar()) {
                 '0', '\u0000' -> if (out.put(name, data) != null) fail("the .crate holds two entries named alike")
@@ -347,13 +451,17 @@ internal object CrateArchive {
         return tar
     }
 
-    /** POSIX `ustar\u000000` or GNU `ustar  \u0000`, and the header checksum with its own field as spaces. */
-    private fun checkHeader(header: ByteArray) {
+    /**
+     * POSIX `ustar\u000000` (true) or GNU `ustar  \u0000` (false), and the header checksum with its own field as
+     * spaces; anything else fails the job.
+     */
+    private fun checkHeader(header: ByteArray): Boolean {
         val magic = String(header, 257, 8, Charsets.ISO_8859_1)
         if (magic != "ustar\u000000" && magic != "ustar  \u0000") fail("a .crate entry is not a ustar header")
         var sum = 0L
         for (i in header.indices) sum += if (i in 148 until 156) ' '.code else header[i].toInt() and 0xff
         if (sum != octal(header, 148, 8)) fail("a .crate entry's header checksum does not match")
+        return magic == "ustar\u000000"
     }
 
     private fun octal(

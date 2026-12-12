@@ -56,7 +56,8 @@ abstract class DenylistExec : JavaExec() {
  * None of these is part of `check` (they reach Chromium's Gitiles and crates.io):
  * - `writeDenylist`: the job, on Temurin 21, writes `build/denylist/` ([DataArtifacts.DENYLIST_OUTPUTS]); it needs
  *   `-Prevokt.denylistVersion=YYYY.MM.DD`, takes the last release's jar as `-Prevokt.previousDenylistJar=<absolute path>`
- *   when there is one, and is never up to date;
+ *   when there is one (a blank value is refused), takes `-Prevokt.denylistAllowRemoval=<hex,...>` when the maintainer
+ *   releases a list that drops exactly those entries (B173), and is never up to date;
  * - `denylistJar`: the jar an app bundles, holding the file, stored, as `revokt/denylist.json`, the job's
  *   `META-INF/LICENSE-DATA`, the manifest, and nothing else;
  * - `verifyDenylistJar` ([VerifyDenylistJarTask]).
@@ -72,6 +73,31 @@ internal object DenylistArtifact {
 
     /** The version the check path writes: the day the recorded inputs were read (references.md). */
     private const val TEST_VERSION = "2026.12.06"
+
+    /**
+     * `writeDenylist`'s arguments. The previous jar must be an absolute path: a relative one would resolve against
+     * data/denylist, and a blank one is refused, never read as "no previous release" (only omitting the property means
+     * the first release). An allowed removal must name entries.
+     */
+    internal fun jobArgs(
+        version: String?,
+        previous: String?,
+        allowRemoval: String?,
+        out: File,
+    ): List<String> {
+        val v = version ?: throw GradleException("writeDenylist needs -P${DataArtifacts.DENYLIST_VERSION_PROPERTY}=YYYY.MM.DD, the run's UTC date (onecrl.md §3).")
+        if (previous != null && (previous.isBlank() || !File(previous).isAbsolute)) {
+            throw GradleException(
+                "-P${DataArtifacts.PREVIOUS_DENYLIST_PROPERTY} must be the previous jar's absolute path, not '$previous'; omit it only for the first release.",
+            )
+        }
+        if (allowRemoval != null && allowRemoval.isBlank()) {
+            throw GradleException("-P${DataArtifacts.DENYLIST_ALLOW_REMOVAL_PROPERTY} must name the dropped entries; omit it otherwise.")
+        }
+        return listOf("--version", v, "--out", out.absolutePath) +
+            (previous?.let { listOf("--previous", it) } ?: emptyList()) +
+            (allowRemoval?.let { listOf("--allow-removal", it) } ?: emptyList())
+    }
 
     fun apply(project: Project): Unit =
         with(project) {
@@ -111,6 +137,14 @@ internal object DenylistArtifact {
                 useJUnitPlatform()
                 configureTestLogging(project, this)
             }
+            // Spec §9.1 harness for the job's parser targets (CONTRIBUTING §6): a fuzzing run (JAZZER_FUZZ set; fuzz.yml)
+            // gets -Xmx256m, and fuzz.yml's standalone drivers run them on the test classpath.
+            val jazzerFuzz = providers.environmentVariable("JAZZER_FUZZ").orNull?.lowercase()
+            if (jazzerFuzz == "1" || jazzerFuzz == "true" || jazzerFuzz == "yes") tasks.named<Test>("test") { maxHeapSize = "256m" }
+            // The targets' inputs sit outside src/test/resources: Jazzer writes a finding into that directory when it
+            // exists, and fuzz.yml collects findings from the module directory (as for the KMP modules' jvmTest).
+            extensions.getByType<SourceSetContainer>().getByName("test").resources.srcDir("src/fuzz/resources")
+            registerJvmFuzzDrivers()
 
             val launcher =
                 extensions.getByType<JavaToolchainService>().launcherFor {
@@ -122,6 +156,7 @@ internal object DenylistArtifact {
             val test = sourceSets.getByName("test")
             val version = providers.gradleProperty(DataArtifacts.DENYLIST_VERSION_PROPERTY)
             val previous = providers.gradleProperty(DataArtifacts.PREVIOUS_DENYLIST_PROPERTY)
+            val allowRemoval = providers.gradleProperty(DataArtifacts.DENYLIST_ALLOW_REMOVAL_PROPERTY)
             val write =
                 tasks.register<DenylistExec>("writeDenylist") {
                     description = "Reads Chromium's main and rustls-webpki's newest release, verifies and writes the denylist (network; never in check)."
@@ -132,19 +167,7 @@ internal object DenylistArtifact {
                     outputDir.set(layout.buildDirectory.dir("denylist"))
                     val out = outputDir
                     argumentProviders.add(
-                        CommandLineArgumentProvider {
-                            val v = version.orNull
-                                ?: throw GradleException(
-                                    "writeDenylist needs -P${DataArtifacts.DENYLIST_VERSION_PROPERTY}=YYYY.MM.DD, the run's UTC date (onecrl.md §3).",
-                                )
-                            val prev = previous.orNull?.takeIf { it.isNotEmpty() }
-                            // Absolute only: a relative path would resolve against data/denylist, not where Gradle was started.
-                            if (prev != null && !File(prev).isAbsolute) {
-                                throw GradleException("-P${DataArtifacts.PREVIOUS_DENYLIST_PROPERTY} must be an absolute path, not '$prev'.")
-                            }
-                            listOf("--version", v, "--out", out.get().asFile.absolutePath) +
-                                (prev?.let { listOf("--previous", it) } ?: emptyList())
-                        },
+                        CommandLineArgumentProvider { jobArgs(version.orNull, previous.orNull, allowRemoval.orNull, out.get().asFile) },
                     )
                     outputs.upToDateWhen { false }
                     outputs.cacheIf { false }
@@ -278,6 +301,7 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                 if (licence == null || written == null || licence.isEmpty() || !licence.contentEquals(written)) {
                     out += "${DataArtifacts.LICENSE_ENTRY} is not the inputs' licences the job wrote"
                 }
+                out += licenceProblems(licence?.decodeToString().orEmpty())
                 val entry = z.getEntry(resource)
                 val bytes = entry?.let { e -> z.getInputStream(e).use { it.readBytes() } }
                 if (entry == null || bytes == null) {
@@ -286,27 +310,50 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                     if (entry.method != java.util.zip.ZipEntry.STORED) out += "$resource is deflated: store it (entryCompression = STORED)"
                     val file = File(outputs, DataArtifacts.DENYLIST_FILE).takeIf { it.isFile }?.readBytes()
                     if (file == null || !bytes.contentEquals(file)) out += "$resource differs from the file the job wrote"
-                    val date = (parse(bytes) as? Map<*, *>)?.get("date")
-                    if (date != version) out += "$resource's date is '$date', not the version $version"
-                    out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), bytes, version)
+                    val json = parse(bytes) as? Map<*, *>
+                    if (json?.get("date") != version) out += "$resource's date is '${json?.get("date")}', not the version $version"
+                    out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), bytes, json, version)
                 }
             }
             return out
         }
 
-        /** docs/attestation/denylist-v1.md: the predicate's `version`, `file.name` and `file.sha256` are the jar's. */
+        /**
+         * docs/attestation/denylist-v1.md: the predicate holds exactly its five fields, each the jar's: `version` the
+         * version and the file's `date`, `denylistFormat` the file's, `file` the entry and its SHA-256, `inputs` the
+         * file's member for member, `entries` the file's entry count.
+         */
         private fun predicateProblems(
             predicate: File,
             file: ByteArray,
+            json: Map<*, *>?,
             version: String,
         ): List<String> {
             val p = predicate.takeIf { it.isFile }?.let { parse(it.readBytes()) } as? Map<*, *> ?: return listOf("no predicate the job wrote")
-            val named = p["file"] as? Map<*, *>
             val sha = MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(it) }
+            val fields = setOf("version", "denylistFormat", "file", "inputs", "entries")
+            val count = (json?.get("spkiSha256") as? List<*>)?.size
             return listOfNotNull(
+                "the predicate's fields are ${p.keys}, not $fields".takeIf { p.keys != fields },
                 "the predicate's version is '${p["version"]}', not $version".takeIf { p["version"] != version },
-                "the predicate's file.name is not ${DataArtifacts.DENYLIST_RESOURCE}".takeIf { named?.get("name") != DataArtifacts.DENYLIST_RESOURCE },
-                "the predicate's file.sha256 is not the SHA-256 of ${DataArtifacts.DENYLIST_RESOURCE}".takeIf { named?.get("sha256") != sha },
+                "the predicate's denylistFormat is not the file's".takeIf { json == null || p["denylistFormat"] != json["denylistFormat"] },
+                "the predicate's file is not {name: ${DataArtifacts.DENYLIST_RESOURCE}, sha256: the entry's}"
+                    .takeIf { p["file"] != mapOf("name" to DataArtifacts.DENYLIST_RESOURCE, "sha256" to sha) },
+                "the predicate's inputs are not the file's".takeIf { json == null || p["inputs"] != json["inputs"] },
+                "the predicate's entries is not the file's entry count".takeIf { count == null || (p["entries"] as? Number)?.toInt() != count },
+            )
+        }
+
+        /** Each input's licence, on its own: the section after its heading holds its licence's terms. */
+        private fun licenceProblems(text: String): List<String> {
+            val chromium = text.substringAfter("under BSD-3-Clause:\n", "").substringBefore("\nrustls-webpki ")
+            val webpki = text.substringAfter("under ISC:\n", "")
+            val fold = { s: String -> s.replace("//", " ").replace(Regex("\\s+"), " ") }
+            return listOfNotNull(
+                "${DataArtifacts.LICENSE_ENTRY} holds no BSD-3-Clause terms for chromium"
+                    .takeIf { "Redistribution and use in source and binary forms" !in fold(chromium) },
+                "${DataArtifacts.LICENSE_ENTRY} holds no ISC terms for rustls-webpki"
+                    .takeIf { "Permission to use, copy, modify, and/or distribute this software" !in fold(webpki) },
             )
         }
 
