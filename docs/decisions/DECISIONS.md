@@ -2348,7 +2348,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     header and the archive's identity, through its end and its close; a load that writes nothing inflates no
     attachment, so a start beside a current stored generation costs no attachment inflation. When the first writer is
     `CRLITE`'s install, that pass stages each verified body as its content-addressed blob, unreferenced (so not live)
-    until the install's pointer flips, and pruned if it never does; the install reads those blobs and never the archive
+    until the install's pointer flips; if it never does, the prune after a later install removes them (a seed-only
+    instance whose re-checks stay `UNCHANGED` keeps them until one). The install reads those blobs and never the archive
     again. An adopt that went first and whose generation the engine then refuses is followed by one more staging pass
     for the install. An archive fault in the pass leaves only unreferenced blobs; a blob write that fails stops further
     writes but not the pass, and is `CRLITE`'s store failure unless the source faults too, which wins. Any archive fault
@@ -2356,17 +2357,18 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     x5u validity or schema fault, decided by the read, is `SEED_UNREADABLE` for that part's dataset alone (onecrl.md §2).
     Write everything, then activate once: `CRLITE`'s install writes its blobs and generation file and prepares, the
     `ONECRL` part writes between that `prepare` and `activate`, and `CRLITE`'s activation publishes both datasets in one
-    snapshot, at `start()` and at `resetState()`, so no handshake reads a new engine under an old snapshot. When
+    snapshot, at `start()` and at `resetState()`, with no OneCRL I/O between `activate` and that publish. The window
+    between them, and a handshake that captured the old snapshot before the publish, are any install's (§6.5). When
     `CRLITE` installs nothing (skipped, adopted, `start()`'s synchronous sole-seed path), `ONECRL` loads after it and
     publishes alone. (PR #563 review rounds 1 to 4.)
   - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
     `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
-    activation: the `ONECRL` store must read first, and the `ONECRL` part's unresolved read or `close()`'s cancellation,
-    checked up to `activate`, stops `CRLITE`'s activation. Before it, any dataset's unresolved read, an interrupt or a
-    fatal error swaps nothing and fails the call; `CRLITE`'s publish right after its activation is the swap, so the
-    reset completes whatever follows, an interrupt or a throw in later bookkeeping included, and the engine and the
-    snapshot never split.
+    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked before
+    the `ONECRL` part writes and again before `activate`, and the part's unresolved read or fatal error stop `CRLITE`'s
+    activation. Before it, any of these swaps nothing and fails the call; `CRLITE`'s publish right after its
+    activation is the swap, so the reset completes whatever follows, an interrupt or a throw in later bookkeeping
+    included. A swap that publishes no `CRLITE` generation clears the engine after it, as one that yields nothing does.
   - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.

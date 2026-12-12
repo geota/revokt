@@ -749,16 +749,18 @@ public class CrliteRuntime internal constructor(
      *    reference that shows nothing served: the seed-load rule sees no generation loaded, so the seed installs with the
      *    watermark at its `<ts>` and no `previous`, and the generation the engine serves now, whose files are gone, is
      *    neither kept nor counted. Meanwhile the published snapshot and the engine's generation stay live, so a handshake
-     *    is never `NO_DATA` while they exist. Every store write comes first (onecrl.md §2): the `ONECRL` part re-runs
-     *    first, touching no engine, and the shared read's commit gate stages `CRLITE`'s blobs; then `CRLITE`'s re-run,
-     *    whose `activate` is the commit, checking `close()`'s cancellation up to it.
+     *    is never `NO_DATA` while they exist. Every store write comes first (onecrl.md §2): the `ONECRL` store's read is
+     *    probed; `CRLITE`'s re-run writes its blobs (staged by the shared read's commit gate) and generation file and
+     *    prepares; the `ONECRL` part re-runs between that `prepare` and `activate` (else after the re-run, when it did
+     *    not install), and `activate` is the commit. `close()`'s cancellation is checked before the `ONECRL` part
+     *    writes and again before `activate`.
      * 3. The commit: `CRLITE`'s publish right after its `activate` is swapped into the published reference at once
-     *    ([swapIn], `generationEpoch++`, every dataset as the re-run left it), so no handshake reads the new engine under
-     *    the old snapshot, and the reset completes whatever follows. With no activation, what a re-run that resolved left
-     *    is swapped in after it: when it holds no generation (no seed, or one that does not open or load), the empty
-     *    snapshot, `generationEpoch++`, and only then the engine cleared. A re-run of any dataset that did not resolve
-     *    (a store fault, `close()`'s interrupt, a fatal error) before an activation swaps nothing: the published and the
-     *    engine's generations are kept and the call fails ([keptLive]).
+     *    ([swapIn], `generationEpoch++`, every dataset as the re-run left it), with no `ONECRL` I/O between them, and the
+     *    reset completes whatever follows. With no activation, what a re-run that resolved left is swapped in after it:
+     *    when it holds no generation (no seed, or one that does not open or load), the empty snapshot,
+     *    `generationEpoch++`, and only then the engine cleared, as it is after a swap with no `CRLITE` generation. A
+     *    re-run of any dataset that did not resolve (a store fault, `close()`'s cancellation, a fatal error) before an
+     *    activation swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]).
      *
      * Anchor snapshots are the binding's and are untouched. A fatal error fails the call and is returned on
      * [ResetEnd.fatal], for the binding to rethrow after it completes the call.
@@ -787,14 +789,16 @@ public class CrliteRuntime internal constructor(
         // activate (an unresolved one stops it), and CRLite's activation is the commit; close() is checked up to it.
         val fatal =
             guarded("resetState()'s store step threw") {
-                val part = oneCrlSeed.reseeding(nowMillis, reloaded, read, counters::storeFailures) ?: return@guarded
+                val part =
+                    oneCrlSeed.reseeding(nowMillis, reloaded, read, counters::storeFailures, ::syncsCancelled)
+                        ?: return@guarded
                 recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read, ::syncsCancelled)
-                oneCrlUnresolved = part.run()
+                oneCrlUnresolved = part.finish()
             }
         // Once CRLite activated, the reset is complete (the swap was its commit step), whatever followed (a fatal error in
         // later bookkeeping: the store read left unresolved). Before that, any dataset's unresolved read, close()'s
         // interrupt or a fatal error swaps nothing: the old generations stay.
-        val settled = reloaded.settled(recovery, oneCrlUnresolved)
+        val settled = reloaded.settled(recovery, oneCrlUnresolved, syncsCancelled())
         if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
         settle(settled)
         val swapFatal = guarded(SWAP_THREW, reloaded::swapRest)

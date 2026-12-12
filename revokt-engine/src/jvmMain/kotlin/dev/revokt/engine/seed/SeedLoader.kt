@@ -554,7 +554,7 @@ internal class SeedLoader(
         private fun archiveFaulted(
             read: SeedRead.Read,
             detail: String,
-        ): SeedLoad = unreadable(detail, null, storeFailures, part = read.claimReport(), dataset = Dataset.CRLITE)
+        ): SeedLoad = unreadable(detail, null, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
@@ -1066,8 +1066,10 @@ internal class SeedLoader(
         storeFailures: Int,
         part: Boolean = true,
         dataset: Dataset = this.dataset,
+        claimed: Boolean? = null,
     ): SeedLoad.Unreadable {
-        val reported = !oneCrl || part
+        // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
+        val reported = claimed ?: (!oneCrl || part)
         if (reported) logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
         return SeedLoad.Unreadable(
             detail,

@@ -238,33 +238,72 @@ internal class OneCrlSeedStep(
      * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
      * unresolved, for the next sync to re-read) with a seed loader over [ref], run between `CRLITE`'s `prepare` and
-     * `activate` ([SeedRead.Read.beforeActivate], an unresolved read stopping the activation), else after it.
-     * Its store failures go to [count]. Null when the `ONECRL` store does not read ([readable]): the reset ends first.
+     * `activate` ([SeedRead.Read.beforeActivate]), else after `CRLITE`'s re-run ([Reseed.finish]), and never once
+     * [cancelled] (`close()`) is visible. Its store failures go to [count]. Null when the `ONECRL` store does not read
+     * ([readable]): the reset ends first.
      */
     fun reseeding(
         nowMillis: () -> Long,
         ref: SnapshotRef,
         read: SeedRead?,
         count: (Int) -> Unit,
+        cancelled: () -> Boolean,
     ): Reseed? {
         if (!readable(nowMillis)) return null
         val chain = chain
         val reseed =
-            Reseed {
-                if (chain != null) count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
-                chain?.unresolved ?: false
+            Reseed(cancelled) {
+                if (chain == null) return@Reseed false
+                // A fatal error the part's install caught (its pointer write's, after its private publish) is the
+                // reset's: it stops the activation and fails the call (#563 review).
+                var fatal: Throwable? = null
+                val keep = chain.onSeedLoad
+                chain.onSeedLoad = { load ->
+                    keep(load)
+                    (load as? SeedLoad.Failed)?.cause?.takeIf(::isFatal)?.let { fatal = it }
+                }
+                try {
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
+                } finally {
+                    chain.onSeedLoad = keep
+                }
+                fatal?.let { throw it }
+                chain.unresolved
             }
-        (read as? SeedRead.Read)?.beforeActivate = { !reseed.run() }
+        (read as? SeedRead.Read)?.beforeActivate = reseed::beforeActivate
         return reseed
     }
 
-    /** A reset's re-run of the part ([reseeding]). */
+    /**
+     * A reset's re-run of the part ([reseeding]): [recover] runs it, once, and says whether its read stays unresolved;
+     * a fatal error it throws is kept and thrown again by [finish].
+     */
     class Reseed(
+        private val cancelled: () -> Boolean,
         private val recover: () -> Boolean,
     ) {
         private var unresolved: Boolean? = null
+        private var fatal: Throwable? = null
 
-        /** Runs the part, once (the activation's hook, else after it): whether its read stays unresolved. */
-        fun run(): Boolean = unresolved ?: recover().also { unresolved = it }
+        /** `CRLITE`'s activation hook: true (activate) only when not [cancelled] and the part ran with its read resolved. */
+        fun beforeActivate(): Boolean = !cancelled() && !run() && !cancelled()
+
+        /**
+         * After `CRLITE`'s re-run: whether the part's read stays unresolved, running it now unless it ran or the reset
+         * is [cancelled] (unresolved then: nothing written); the fatal error of its run thrown again.
+         */
+        fun finish(): Boolean = if (unresolved == null && fatal == null && cancelled()) true else run()
+
+        @Suppress("TooGenericExceptionCaught") // A fatal error is kept to throw again, every throwable rethrown.
+        private fun run(): Boolean {
+            fatal?.let { throw it }
+            unresolved?.let { return it }
+            return try {
+                recover().also { unresolved = it }
+            } catch (t: Throwable) {
+                if (isFatal(t)) fatal = t
+                throw t
+            }
+        }
     }
 }

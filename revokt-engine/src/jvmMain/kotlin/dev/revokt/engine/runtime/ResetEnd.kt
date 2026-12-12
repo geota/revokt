@@ -74,7 +74,8 @@ internal fun SnapshotRef.servesCrlite(): Boolean = snapshot.datasets[Dataset.CRL
 /**
  * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: when [reloaded] holds a generation,
  * every dataset is published as it holds it, in one write, `generationEpoch++`, and each of [owned] (the datasets the
- * store holds, whose files the reset deleted) that [reloaded] does not hold is dropped; when it holds none, [clear]
+ * store holds, whose files the reset deleted) that [reloaded] does not hold is dropped, and [engine] is cleared after
+ * the publish when no `CRLITE` generation is among them; when it holds none, [clear]
  * publishes the empty snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old
  * snapshot still finds data.
  */
@@ -92,6 +93,9 @@ internal fun SnapshotRef.swapIn(
         // dataset the re-run did not publish (a seed's ONECRL part gone) is no dataset of the snapshot any more.
         val datasets = current.datasets - owned + reloaded.datasets
         publish(GenerationSnapshot(current.generationEpoch + 1, datasets, reloaded.coverageEndMillis))
+        // No CRLite generation published (its part did not load, or its activation's publish was lost): the engine's,
+        // whose files are gone, is cleared after the publish, as for a re-run that yielded nothing.
+        if (yielded[Dataset.CRLITE] == null) engine.clear()
         return
     }
     clear()
@@ -115,23 +119,25 @@ internal class ResetRef(
     override fun publish(next: GenerationSnapshot) {
         super.publish(next)
         if (committed != null || next.datasets[Dataset.CRLITE]?.generationId == null) return
-        committed = next
         swap(next)
+        committed = next
     }
 
     /**
      * What the reset settles ([CrliteRuntime.reset]): after the commit, the re-run's [recovery], or, when a fatal error in
      * later bookkeeping left none, the store read unresolved; before it, [recovery] only when it resolved, with the
-     * `ONECRL` part's read resolved too (not [oneCrlUnresolved]) and no interrupt (`close()`), else null: nothing swaps.
+     * `ONECRL` part's read resolved too (not [oneCrlUnresolved]) and not [cancelled] (`close()`'s signal or interrupt),
+     * else null: nothing swaps.
      */
     fun settled(
         recovery: Recovery?,
         oneCrlUnresolved: Boolean,
+        cancelled: Boolean,
     ): Recovery? =
         if (committed != null) {
             recovery ?: Recovery(unresolved = true, storeFailures = 0, servedLive = true)
         } else {
-            recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !Thread.currentThread().isInterrupted }
+            recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !cancelled }
         }
 
     /** Swaps in what the re-run published: with no commit, all of it; after one, a later step's own publish, if any. */

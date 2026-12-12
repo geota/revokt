@@ -16,6 +16,8 @@ import java.io.IOException
 import java.io.InputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -252,6 +254,93 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         } finally {
             storage.failRead = { null }
         }
+    }
+
+    @Test
+    fun `an interrupt set by CRLite's prepare stops the reset before OneCRL writes - both old generations stay`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        engine.onPrepare = { Thread.currentThread().interrupt() }
+        try {
+            runtime.reset { now + hour }
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
+            assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL write once the cancel is visible")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `close()'s signal without an interrupt stops the reset before OneCRL writes - both old generations stay`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        runtime.cancelSyncs()
+        val end = runtime.reset { now + hour }
+        assertFalse(Thread.currentThread().isInterrupted)
+        assertNotNull(end.failure, "the reset fails")
+        assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL write")
+        assertEquals(crlite, engine.live, "never activated")
+        assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+    }
+
+    @Test
+    fun `a fatal error in OneCRL's pointer write stops CRLite's activation and fails the reset`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        storage.failWrite = { if (it == "onecrl/all/current") OutOfMemoryError("injected") else null }
+        try {
+            val end = runtime.reset { now + hour }
+            assertIs<OutOfMemoryError>(end.fatal, "the reset fails with the fatal error")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a fatal coverage getter after CRLite's reset activation never leaves the engine unpublished`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        scripted.bytes = newer()
+        engine.coverageEnd = { throw OutOfMemoryError("injected") }
+        runtime.reset { now + hour }
+        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, "the engine is what is published")
+    }
+
+    @Test
+    fun `an archive fault is reported once across the re-check's store re-read and its load`() {
+        val scripted = Scripted(seed2().bytes())
+        storage.failRead = { if (it == pointerKey) IOException("disk") else null }
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        storage.failRead = { null }
+        scripted.opens = 0
+        // The re-check's read takes 3 opens; the commit gate, the store re-read's install, the 4th.
+        scripted.fault = 3 to { cutAfterFirst(it) }
+        recording.messages.clear()
+        runtime.syncStep(now + hour)
+        assertEquals(4, scripted.opens, "the gate's pass was reached once")
+        val reports = recording.messages.count { it.second.contains("the seed is unreadable") }
+        assertEquals(1, reports, "one report")
     }
 
     @Test
