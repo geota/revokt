@@ -13,26 +13,47 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The floor check's re-verification (#308; `seedTimestamp<Channel>`), over the check path's test-signed jar
- * (`testSeedJar`, which the test task depends on) under the fixture's test pin: the signed `<ts>` of a jar whose content
- * signature verifies, and no `<ts>` for one that does not, with an earlier output deleted.
+ * The floor check's re-verification (#308; `seedTimestamp<Channel>`), over jars of the check path's test-signed archives
+ * of each `seedFormat` (`writeTestSeedFormat1` and `2`, which the test task depends on, whatever format the build
+ * writes) under the fixture's test pin: the signed `<ts>` of a jar whose content signature verifies, then a `seedFormat`
+ * 2 jar's OneCRL `<ts>`, and no `<ts>` for one that does not, with an earlier output deleted.
  */
 class SeedTimestampTest {
-    private val jar: Path = Path.of(checkNotNull(System.getProperty("revokt.testSeedJar")) { "run through Gradle" })
+    private val jars: Path = Files.createTempDirectory("seed-timestamp-jars")
+
+    @AfterTest
+    fun deleteJars() {
+        jars.toFile().deleteRecursively()
+    }
+
+    private fun archiveOf(format: Int): ByteArray =
+        Files.readAllBytes(
+            Path.of(checkNotNull(System.getProperty("revokt.testSeedFormat$format")) { "run through Gradle" }),
+        )
+
+    /** The `seedFormat` 2 archive, which carries the OneCRL part, and its jar. */
+    private val archive: ByteArray = archiveOf(2)
+    private val jar: Path = jarOf(jars.resolve("format-2.jar"), RESOURCE to archive)
+
+    /** The `seedFormat` 1 archive, which carries none, and its jar. */
+    private val archive1: ByteArray = archiveOf(1)
+    private val jar1: Path = jarOf(jars.resolve("format-1.jar"), RESOURCE to archive1)
+
     private val pin: ByteArray = hex(Files.readString(Path.of(System.getProperty("revokt.testSeedPin"))).trim())
     private val pinned: MozillaRemoteSettings =
         MozillaRemoteSettings.DEFAULT
@@ -41,20 +62,19 @@ class SeedTimestampTest {
             .build()
     private val verifier = JcaSignatureVerifier()
 
-    /** [entry]'s `last_modified`, read with `java.util.zip`, not the loader. */
-    private fun lastModified(entry: String): Long =
-        ZipFile(jar.toFile()).use { zip ->
-            val archive = zip.getInputStream(zip.getEntry(RESOURCE)).readBytes()
-            ZipInputStream(archive.inputStream()).use { z ->
-                generateSequence { z.nextEntry }.first { it.name == entry }
-                Regex(""""last_modified":"(\d+)"""").find(z.readBytes().decodeToString())!!.groupValues[1].toLong()
-            }
+    /** [entry]'s `last_modified` in [bytes], read with `java.util.zip`, not the loader; null with no such entry. */
+    private fun lastModified(
+        bytes: ByteArray,
+        entry: String,
+    ): Long? =
+        ZipInputStream(bytes.inputStream()).use { z ->
+            generateSequence { z.nextEntry }.firstOrNull { it.name == entry } ?: return null
+            Regex(""""last_modified":"(\d+)"""").find(z.readBytes().decodeToString())!!.groupValues[1].toLong()
         }
 
-    private val signedTs: Long = lastModified("records.json")
-
-    /** The check path writes `seedFormat` 2 while no minor is released: its jar carries the OneCRL part. */
-    private val oneCrlTs: Long = lastModified("onecrl/records.json")
+    private val signedTs: Long = checkNotNull(lastModified(archive, "records.json"))
+    private val oneCrlTs: Long = checkNotNull(lastModified(archive, "onecrl/records.json"))
+    private val signedTs1: Long = checkNotNull(lastModified(archive1, "records.json"))
 
     private fun withDir(block: (Path) -> Unit) {
         val dir = Files.createTempDirectory("seed-timestamp")
@@ -98,10 +118,8 @@ class SeedTimestampTest {
         return path
     }
 
-    private val archive: ByteArray = ZipFile(jar.toFile()).use { it.getInputStream(it.getEntry(RESOURCE)).readBytes() }
-
     @Test
-    fun `the check path's jar verifies at its signed ts, and its OneCRL part at its own`() {
+    fun `a seedFormat 2 jar verifies at its signed ts, and its OneCRL part at its own`() {
         val verified = assertIs<SeedSignature.Verified>(verified())
         assertEquals(signedTs, verified.timestampMillis)
         assertEquals(oneCrlTs, verified.oneCrlTimestampMillis)
@@ -109,12 +127,22 @@ class SeedTimestampTest {
     }
 
     @Test
-    fun `the ts is written as one line, then the OneCRL part's, over an earlier output`() =
+    fun `a seedFormat 1 jar verifies at its signed ts, with no OneCRL part`() {
+        assertNull(lastModified(archive1, "onecrl/records.json"), "a seedFormat 1 archive carries no OneCRL part")
+        val verified = assertIs<SeedSignature.Verified>(verified(jar1))
+        assertEquals(signedTs1, verified.timestampMillis)
+        assertNull(verified.oneCrlTimestampMillis)
+    }
+
+    @Test
+    fun `the ts is written as one line, then a seedFormat 2 jar's OneCRL part's, over an earlier output`() =
         withDir { dir ->
             val out = dir.resolve("revokt-seed-compat.ts").apply { writeText("1\n") }
             assertEquals(0, writeTimestamp(jar, CrliteChannel.COMPAT, pinned, verifier, out))
             assertEquals("$signedTs\n$oneCrlTs\n", out.readText())
             assertEquals(listOf(out), Files.list(dir).use { it.toList() }, "no temporary file is left")
+            assertEquals(0, writeTimestamp(jar1, CrliteChannel.COMPAT, pinned, verifier, out))
+            assertEquals("$signedTs1\n", out.readText(), "a seedFormat 1 jar's is one line")
         }
 
     @Test

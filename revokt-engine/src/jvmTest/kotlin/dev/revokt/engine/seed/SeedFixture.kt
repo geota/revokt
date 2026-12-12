@@ -161,7 +161,7 @@ internal open class SeedFixture : CrliteSyncFixture() {
     /**
      * [server] serving [part] as the `onecrl` collection at its `<ts>` (signed by [part]'s key, a `_since` answered with
      * the records modified after it), and `monitor/changes` listing `cert-revocations` at the server's `<ts>` and
-     * `onecrl` at [part]'s, unless [listed] is false.
+     * `onecrl` at [part]'s, unless [listed] is false. A [part] whose chain is not the server's is served its own x5u.
      */
     protected fun serveOneCrl(
         server: Server,
@@ -175,6 +175,17 @@ internal open class SeedFixture : CrliteSyncFixture() {
                     """"last_modified":${server.ts}}${if (listed) oneCrl else ""}],"timestamp":${server.ts}}""",
             )
         }
+        val oneX5u =
+            if (part.chain === served) {
+                x5u
+            } else {
+                "https://content-signature-2.cdn.mozilla.net/chains/onecrl.chain".also {
+                    server.overrides[it] = {
+                        dev.revokt.engine.fetch
+                            .ok(pem(part.chain))
+                    }
+                }
+            }
         val url = "$base/buckets/security-state/collections/onecrl/changeset?_expected=${part.ts}"
         server.prefixed[url] = { request ->
             val since = request.url.substringAfter("&_since=", "").toLongOrNull()
@@ -189,7 +200,7 @@ internal open class SeedFixture : CrliteSyncFixture() {
                 }
             dev.revokt.engine.fetch.ok(
                 """{"changes":[${changes.joinToString(",")}],"timestamp":${part.ts},"metadata":{"signatures":""" +
-                    """[{"x5u":"$x5u","signature":"${part.signature()}","mode":"p384ecdsa"}]}}""",
+                    """[{"x5u":"$oneX5u","signature":"${part.signature()}","mode":"p384ecdsa"}]}}""",
             )
         }
     }

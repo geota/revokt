@@ -101,9 +101,10 @@ done
 
 
 def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash_override=None, extra_records=(),
-             size_override=None, onecrl_ts=None, seed_format=None):
+             size_override=None, onecrl_ts=None, seed_format=None, onecrl_raw=None):
     """A seed archive: seed.json, records.json and attachments/<f> for each (record id, filename, bytes); with
-    [onecrl_ts], seedFormat 2 with the OneCRL part's three entries after index.bin."""
+    [onecrl_ts], seedFormat 2 with the OneCRL part's three entries after index.bin, its records.json [onecrl_raw] when
+    given."""
     records = []
     for rid, name, data in attachments:
         digest = hash_override.get(name) if hash_override else None
@@ -130,8 +131,9 @@ def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash
         z.writestr("x5u.pem", "pem")
         z.writestr("index.bin", b"\0")
         if onecrl_ts is not None:
-            z.writestr("onecrl/records.json", json.dumps({"data": [{"id": "o1"}], "last_modified": str(onecrl_ts)},
-                                                         separators=(",", ":")))
+            z.writestr("onecrl/records.json",
+                       onecrl_raw if onecrl_raw is not None else
+                       json.dumps({"data": [{"id": "o1"}], "last_modified": str(onecrl_ts)}, separators=(",", ":")))
             z.writestr("onecrl/signature", "sig")
             z.writestr("onecrl/x5u.pem", "pem")
         for _, name, data in attachments:
@@ -231,6 +233,16 @@ class PredicateTest(Base):
                     out = self.run_script(PREDICATE, mode, jar, "compat", "2026.11.30") if mode == "ts" else self.predicate(jar)
                     self.assertEqual(out.returncode, 1, out.stdout)
                     self.assertIn(says, out.stderr)
+
+    def test_an_empty_or_unparsable_onecrl_records_json_is_no_timestamp(self):
+        for raw in ("", "  \n", '{"last_modified":"1"}{"last_modified":"2"}', '[]', '{"last_modified":1}'):
+            with self.subTest(raw=raw):
+                jar, _ = self.jar(onecrl_ts=5, onecrl_raw=raw)
+                for mode in ("onecrl-ts", "predicate"):
+                    out = (self.run_script(PREDICATE, mode, jar, "compat", "2026.11.30") if mode == "onecrl-ts"
+                           else self.predicate(jar))
+                    self.assertEqual(out.returncode, 1, out.stdout)
+                    self.assertIn("onecrl/records.json has no signed last_modified", out.stderr)
 
     def test_ts_prints_the_signed_timestamp(self):
         jar, _ = self.jar()
@@ -337,7 +349,7 @@ class FloorTest(Base):
             if not attested:
                 (self.gh / "unattested").mkdir(exist_ok=True)
                 (self.gh / "unattested" / name).write_text("")
-            predicate = {"channel": ch, "version": version,
+            predicate = {"channel": ch, "version": version, "seedFormat": 1 if onecrl_ts is None else 2,
                          "recordsLastModified": attested_ts if attested_ts is not None else ts}
             if onecrl_ts is not None:
                 predicate["onecrl"] = {"recordsLastModified": onecrl_ts}
@@ -509,6 +521,25 @@ class FloorTest(Base):
         out = self.floor()
         self.assertEqual(out.returncode, 1)
         self.assertIn("refusing a compat seed without OneCRL", out.stderr)
+
+    def test_a_seed_v2_statement_must_name_the_jars_seed_format(self):
+        def wrong(format_):
+            def edit(ch, version, predicate):
+                q = dict(predicate)
+                if format_ is None:
+                    del q["seedFormat"]
+                else:
+                    q["seedFormat"] = format_
+                return [q]
+            return edit
+        for format_ in (None, 1):
+            with self.subTest(seedFormat=format_):
+                self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500, predicates=wrong(format_)),
+                                "draft": False}])
+                self.new_jars(2000, onecrl_ts=500)
+                out = self.floor()
+                self.assertEqual(out.returncode, 1)
+                self.assertIn("attestation is not for compat 2026.11.23 seedFormat 2", out.stderr)
 
     def test_a_seed_format_2_release_must_be_attested_under_seed_v2(self):
         self.releases([{"tag_name": self.prev_release(1000, onecrl_ts=500, attested_type=PREDICATE_TYPE),

@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
 import kotlin.system.exitProcess
 
 /**
@@ -26,11 +27,14 @@ import kotlin.system.exitProcess
  * of revokt-jsse and the seed jar alone, through the public builder plus the `@RevoktInternalApi` engine seam (an engine
  * that records the generation it activates), in the sole-seed `ENFORCE` configuration (the
  * bundled seed, no fetching source, so `MozillaRemoteSettings.DEFAULT`'s pins and no network): `start()` throws on a seed
- * that is absent or unreadable, and the engine must then hold the seed's generation. Exit 0 on success, 1 otherwise.
+ * that is absent or unreadable, and the engine must then hold the seed's generation. `--format` is the `seedFormat` the
+ * build wrote, which the bundled `seed.json` must name. Exit 0 on success, 1 otherwise.
  */
 fun main(args: Array<String>) {
-    val channel = channelOf(args.toList()).takeIf { args.size == 2 } ?: usage("--channel compat|default")
-    exitProcess(smokeLoad(channel) { })
+    val list = args.toList()
+    val channel = channelOf(list).takeIf { args.size == 4 } ?: usage("--channel compat|default --format 1|2")
+    val format = formatOf(list.drop(2)) ?: usage("--channel compat|default --format 1|2")
+    exitProcess(smokeLoad(channel, format) { })
 }
 
 /**
@@ -43,11 +47,13 @@ object TestPinSmokeLoad {
     @JvmStatic
     fun main(args: Array<String>) {
         val list = args.toList()
-        val channel = channelOf(list.take(2)) ?: usage("--channel compat --pin-file <file>")
-        if (list.size != 4 || list[2] != "--pin-file") usage("--channel compat --pin-file <file>")
+        val use = "--channel compat --format 1|2 --pin-file <file>"
+        val channel = channelOf(list.take(2)) ?: usage(use)
+        val format = formatOf(list.drop(2).take(2)) ?: usage(use)
+        if (list.size != 6 || list[4] != "--pin-file") usage(use)
         val pin =
             Files
-                .readString(Path.of(list[3]))
+                .readString(Path.of(list[5]))
                 .trim()
                 .chunked(2)
                 .map { it.toInt(16).toByte() }
@@ -58,7 +64,7 @@ object TestPinSmokeLoad {
                 .pinnedRootSpkiSha256s(listOf(pin))
                 .build()
         exitProcess(
-            smokeLoad(channel) {
+            smokeLoad(channel, format) {
                 remoteSettings(source)
                 http(HttpFetcher { throw IOException("the smoke load never fetches") })
             },
@@ -66,13 +72,22 @@ object TestPinSmokeLoad {
     }
 }
 
-/** Starts a `Revokt` on the bundled seed of [channel], configured by [configure]; 0 when the seed is live. */
+/**
+ * Starts a `Revokt` on the bundled seed of [channel], configured by [configure]; 0 when the seed is live and its
+ * `seed.json` names [format], the `seedFormat` the build wrote.
+ */
 fun smokeLoad(
     channel: CrliteChannel,
+    format: Int,
     configure: Revokt.Builder.() -> Unit,
 ): Int {
     if (SeedSource.bundled().resolve(channel) == null) {
         System.err.println("smoke: no /revokt/seed-${channel.name.lowercase()}.zip on the class path")
+        return 1
+    }
+    val named = bundledFormat(channel)
+    if (named != format) {
+        System.err.println("smoke: the bundled seed.json names seedFormat $named, not the $format the build wrote")
         return 1
     }
     val engine = Recording(KotlinRevocationEngine())
@@ -126,6 +141,25 @@ private fun channelOf(args: List<String>): CrliteChannel? =
     } else {
         null
     }
+
+/** `--format 1|2` at the head of [args], or null. */
+private fun formatOf(args: List<String>): Int? =
+    if (args.size >= 2 && args[0] == "--format") args[1].toIntOrNull()?.takeIf { it == 1 || it == 2 } else null
+
+/** The `seedFormat` the bundled archive of [channel]'s `seed.json` names, read with `java.util.zip`; null if none. */
+private fun bundledFormat(channel: CrliteChannel): Int? {
+    val name = "revokt/seed-${channel.name.lowercase()}.zip"
+    val archive = Thread.currentThread().contextClassLoader.getResourceAsStream(name) ?: return null
+    return ZipInputStream(archive).use { zip ->
+        generateSequence { zip.nextEntry }.firstOrNull { it.name == "seed.json" } ?: return null
+        val json = zip.readBytes().decodeToString()
+        Regex(""""seedFormat"\s*:\s*(\d+)""")
+            .find(json)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+    }
+}
 
 private fun usage(text: String): Nothing {
     System.err.println("usage: $text")

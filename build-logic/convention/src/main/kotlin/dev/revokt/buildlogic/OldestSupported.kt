@@ -80,14 +80,25 @@ internal object OldestSupported {
      * The `seedFormat` the weekly job writes (seed-archive.md "The published format", B146): the newest one both this
      * commit and the oldest supported minor read. `seedFormat` 2 is read from 0.4, so 1 while [oldest] (the property)
      * names a release below 0.4.0, and 2 from 0.4.0 on, or while no minor is released ([oldest] blank: the oldest
-     * supported minor is this commit). Null when [oldest] is not an `X.Y.Z` version.
+     * supported minor is this commit), but only when [format2] (the build sets [FORMAT_2_PROPERTY]): until revokt-jsse
+     * treats a `seedFormat` 2 seed as a local `ONECRL` source (#567), the job writes `seedFormat` 1 by default (B172).
+     * Null when [oldest] is not an `X.Y.Z` version.
      */
-    fun seedFormat(oldest: String): Int? {
+    fun seedFormat(
+        oldest: String,
+        format2: Boolean = false,
+    ): Int? {
         val named = oldest.trim()
-        if (named.isEmpty()) return SEED_FORMAT_NEWEST
-        val parts = parse(named) ?: return null
-        return if (compare(parts, FORMAT_2_SINCE) < 0) 1 else SEED_FORMAT_NEWEST
+        val parts = if (named.isEmpty()) null else parse(named) ?: return null
+        val reads2 = parts == null || compare(parts, FORMAT_2_SINCE) >= 0
+        return if (reads2 && format2) SEED_FORMAT_NEWEST else 1
     }
+
+    /**
+     * The build property that lets the job write `seedFormat` 2 ([seedFormat]); `true` only. No workflow sets it until
+     * revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567, which makes 2 the default).
+     */
+    const val FORMAT_2_PROPERTY = "revokt.seedFormat2"
 
     /** The newest `seedFormat` this commit reads and writes: 2, read from 0.4.0 ([FORMAT_2_SINCE]). */
     const val SEED_FORMAT_NEWEST = 2

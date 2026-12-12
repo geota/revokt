@@ -68,7 +68,9 @@ for channel in $channels; do
   jar="$dir/revokt-seed-$channel-$version.jar"
   new_ts=$(bash "$here/seed_predicate.sh" ts "$jar" "$channel" "$version") || fail "cannot read the new $channel seed"
   new_one=
-  if [ "$(bash "$here/seed_predicate.sh" format "$jar" "$channel" "$version")" = 2 ]; then
+  new_format=$(bash "$here/seed_predicate.sh" format "$jar" "$channel" "$version") ||
+    fail "cannot read the new $channel seed's seedFormat"
+  if [ "$new_format" = 2 ]; then
     new_one=$(bash "$here/seed_predicate.sh" onecrl-ts "$jar" "$channel" "$version") ||
       fail "cannot read the new $channel seed's OneCRL part"
   fi
@@ -83,14 +85,21 @@ for channel in $channels; do
   # The predicate version follows the jar's seedFormat: seed-v1 attests 1, seed-v2 attests 2 (B152).
   old_format=$(bash "$here/seed_predicate.sh" format "$work/$name" "$channel" "$prev_version") ||
     fail "cannot read $prev's $name"
-  case $old_format in 1) predicate_type=$PREDICATE_TYPE_V1 ;; *) predicate_type=$PREDICATE_TYPE_V2 ;; esac
+  case $old_format in
+    1) predicate_type=$PREDICATE_TYPE_V1 ;;
+    2) predicate_type=$PREDICATE_TYPE_V2 ;;
+    *) fail "$prev's $name is seedFormat $old_format, neither 1 nor 2" ;;
+  esac
   gh attestation verify "$work/$name" "${verify[@]}" --predicate-type "$predicate_type" --format json \
     >|"$work/verified.json" || fail "$prev's $name has no seed-v$old_format attestation from $SIGNER_WORKFLOW on main"
-  attested=$(jq -r --arg ch "$channel" --arg v "$prev_version" '
+  # The statement names the jar's channel, version and seedFormat, so a seed-v2 statement of seedFormat 1 is refused.
+  attested=$(jq -r --arg ch "$channel" --arg v "$prev_version" --argjson f "$old_format" '
     [.[].verificationResult.statement.predicate
-      | if .channel == $ch and .version == $v then .recordsLastModified else error("another seed") end]
+      | if .channel == $ch and .version == $v and .seedFormat == $f then .recordsLastModified
+        else error("another seed") end]
     | unique | if length == 1 and (.[0] | type == "number") then .[0] | tostring else error("no single <ts>") end' \
-    "$work/verified.json") || fail "$prev's $name attestation is not for $channel $prev_version with one <ts>"
+    "$work/verified.json") ||
+    fail "$prev's $name attestation is not for $channel $prev_version seedFormat $old_format with one <ts>"
   old_ts=$(bash "$here/seed_predicate.sh" ts "$work/$name" "$channel" "$prev_version") ||
     fail "cannot read $prev's $name"
   [ "$old_ts" = "$attested" ] || fail "$prev's $name holds <ts> $old_ts, its attestation $attested"

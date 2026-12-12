@@ -19,7 +19,10 @@ verifies a whole collection:
 
 **The seed format.** The job writes the newest `seedFormat` that both this commit and the oldest supported engine minor
 read (seed-archive.md "The published format"): 1 while `revokt.oldestSupportedVersion` names a release below 0.4.0, and
-2 from 0.4.0 on, or while no minor is released. In `seedFormat` 2 it also fetches the whole `onecrl` collection, from the
+2 from 0.4.0 on, or while no minor is released, but `seedFormat` 2 only with `-Prevokt.seedFormat2=true`: until
+revokt-jsse treats a `seedFormat` 2 seed as a local OneCRL source (#567, which makes 2 the default), no workflow sets it,
+and the job writes `seedFormat` 1. The smoke loads check that the bundled `seed.json` names the format the build wrote.
+In `seedFormat` 2 it also fetches the whole `onecrl` collection, from the
 same `monitor/changes`, and verifies it the same way, with the OneCRL schema (onecrl.md §2).
 
 `buildSeed` writes the archive. The job then loads it once from memory under the same pins, and only after that writes

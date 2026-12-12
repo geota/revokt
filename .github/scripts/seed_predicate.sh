@@ -54,9 +54,16 @@ unzip -p "$jar" "$entry" >| "$work/seed.zip"
 unzip -p "$work/seed.zip" seed.json >| "$work/seed.json" || fail "$entry holds no seed.json"
 unzip -p "$work/seed.zip" records.json >| "$work/records.json" || fail "$entry holds no records.json"
 
+# A part's signed <ts>: its records file is exactly one JSON object whose last_modified is a decimal string (an empty
+# file, which jq reads as no value, is no <ts>).
+signed_ts() {
+  jq -sr 'if length == 1 and (.[0] | type == "object") then .[0].last_modified else error("not one object") end
+    | if type == "string" and test("^[0-9]{1,16}$") then . else error("not a <ts>") end' "$1"
+}
+
 # The signed <ts>: a decimal string in records.json, the same integer in seed.json.
-ts=$(jq -r '.last_modified | if type == "string" and test("^[0-9]{1,16}$") then . else error("not a <ts>") end' \
-  "$work/records.json") || fail "records.json has no signed last_modified"
+ts=$(signed_ts "$work/records.json") || fail "records.json has no signed last_modified"
+[ -n "$ts" ] || fail "records.json has no signed last_modified"
 header=$(jq -r --arg ch "$channel" '
   if (.channel == ($ch | ascii_upcase)) and (.seedFormat | type == "number" and . == floor)
     and (.recordsLastModified | type == "number" and . == floor)
@@ -71,9 +78,9 @@ unzip -Z1 "$work/seed.zip" | grep -xF onecrl/records.json >/dev/null && has_onec
 case "$seed_format $has_onecrl" in
   "1 0") one_ts= ;;
   "2 1")
-    unzip -p "$work/seed.zip" onecrl/records.json >| "$work/onecrl.json"
-    one_ts=$(jq -r '.last_modified | if type == "string" and test("^[0-9]{1,16}$") then . else error("not a <ts>") end' \
-      "$work/onecrl.json") || fail "onecrl/records.json has no signed last_modified"
+    unzip -p "$work/seed.zip" onecrl/records.json >| "$work/onecrl.json" || fail "$entry's onecrl/records.json does not read"
+    one_ts=$(signed_ts "$work/onecrl.json") || fail "onecrl/records.json has no signed last_modified"
+    [ -n "$one_ts" ] || fail "onecrl/records.json has no signed last_modified"
     ;;
   "1 1") fail "seedFormat 1 holds onecrl/records.json" ;;
   "2 0") fail "seedFormat 2 holds no onecrl/records.json" ;;

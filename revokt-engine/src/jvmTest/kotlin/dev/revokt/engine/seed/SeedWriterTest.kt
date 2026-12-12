@@ -443,6 +443,27 @@ internal class SeedWriterTest : SeedFixture() {
     }
 
     @Test
+    fun `a OneCRL part valid at the fetch but not at its own signed ts fails the self-load, output unchanged`() {
+        // The OneCRL leaf is valid from the day after the part's <ts>: the fetch checks it at now, the self-load at <ts>.
+        val later = chain(leaf = leaf(validity = window("20261022000000Z", "20500101000000Z")))
+        val server = withOneCrl(OneCrlPart(chain = later))
+        val dir = Files.createTempDirectory("seed-job")
+        try {
+            val out = dir.resolve("revokt-seed-compat.zip")
+            val previous = byteArrayOf(1, 2, 3)
+            out.writeBytes(previous)
+            val failed =
+                assertIs<SeedJobResult.Failed>(job(server, seedFormat = 2).write(ts + 2 * day, "2026.10.23", out))
+            assertTrue("the self-load fails" in failed.detail, failed.detail)
+            assertTrue("the OneCRL part" in failed.detail, failed.detail)
+            assertContentEquals(previous, out.readBytes())
+            assertEquals(listOf(out), dir.listDirectoryEntries(), "no temporary file is left")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a write that fails halfway leaves nothing at the final path and no temporary file`() {
         val dir = Files.createTempDirectory("seed-job")
         try {

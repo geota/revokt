@@ -276,14 +276,19 @@ class DataArtifactPluginFunctionalTest {
     }
 
     @Test
-    fun `(oc5) the job writes seedFormat 1 while the oldest supported minor is below 0_4_0, else 2`() {
-        for ((oldest, format) in listOf("0.3.0" to "1", "0.3.7" to "1", "0.4.0" to "2", "1.0.0" to "2", null to "2")) {
+    fun `(oc5) the job writes seedFormat 1 by default, and with the opt-in 1 below 0_4_0, else 2`() {
+        val cases =
+            listOf("0.3.0" to "1", "0.3.7" to "1", "0.4.0" to "2", "1.0.0" to "2", null to "2").flatMap { (oldest, format) ->
+                listOf(Triple(oldest, true, format), Triple(oldest, false, "1"))
+            }
+        for ((oldest, optIn, format) in cases) {
             withDir { dir ->
                 oldestBuild(dir, oldest = oldest)
-                val out = runner(dir, ":revokt-seed:writeArgs", "-Prevokt.seedVersion=2026.12.10").build().output
+                val flags = listOfNotNull("-Prevokt.seedVersion=2026.12.10", "-P${OldestSupported.FORMAT_2_PROPERTY}=true".takeIf { optIn })
+                val out = runner(dir, ":revokt-seed:writeArgs", *flags.toTypedArray()).build().output
                 for (job in listOf("writeSeedCompat", "writeTestSeed")) {
                     val args = out.lines().single { it.startsWith("args $job: ") }
-                    assertTrue(" --format $format " in args, "$oldest: $args")
+                    assertTrue(" --format $format " in args, "$oldest, opt-in $optIn: $args")
                 }
             }
         }

@@ -2373,6 +2373,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.
   - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
+  - (lead, PR #563 part-2 review) Until revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567),
+    a published format 2 seed could not serve a required `ONECRL` under `ENFORCE`, so the job fails closed: it writes
+    `seedFormat` 1 by default and `seedFormat` 2 only with `-Prevokt.seedFormat2=true`, which no workflow sets (`B146`'s
+    rule then applies). #567 makes 2 the default when it lands. Each smoke load checks that the bundled `seed.json`
+    names the format the build wrote.
   - PR #565, the weekly job: a newer OneCRL `<ts>`, or a first OneCRL part after a `seedFormat` 1 release, is
     released even when every channel's CRLite `<ts>` equals the previous release's (§7.2's "nothing new" predates
     OneCRL; onecrl.md §2 now says so); a new seed without OneCRL after a `seedFormat` 2 release fails the run, since
