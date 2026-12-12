@@ -98,6 +98,8 @@ class DataArtifactPlugin : Plugin<Project> {
             jvmToolchain(Conventions.JDK_BUILD)
             compilerOptions { allWarningsAsErrors.set(true) }
         }
+        // The denylist job (onecrl.md §3, #525) has its own tasks and none of the seed's.
+        if (path == DataArtifacts.DENYLIST_PROJECT) return@with DenylistArtifact.apply(this)
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val smoke = sourceSets.create("smoke")
         // The oldest supported minor's release, when gradle.properties names one: the smoke sources again, compiled and

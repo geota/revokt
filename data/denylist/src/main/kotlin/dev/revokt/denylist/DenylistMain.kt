@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// detekt 1.23 cannot read the 2.4 stdlib's metadata and reports the code after a call returning Nothing as unreachable
+// (as in revokt-engine's SeedJob); kotlinc's own check holds.
+@file:Suppress("UnreachableCode")
+
+package dev.revokt.denylist
+
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.system.exitProcess
+
+/**
+ * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
+ * over HTTPS ([HttpsFetch]), builds and checks the file ([DenylistJob]), and only then writes the outputs. Exit 0 when
+ * written, 1 when the job failed (nothing written), 2 on a usage error.
+ */
+fun main(args: Array<String>) {
+    val parsed = DenylistArgs.parse(args) ?: usage()
+    exitProcess(run(DenylistJob(HttpsFetch(), STDERR), parsed))
+}
+
+/** Runs [job] with [args] and reports on stderr: 0 when the outputs are written, 1 otherwise. */
+internal fun run(
+    job: DenylistJob,
+    args: Map<String, String>,
+): Int {
+    val out = Path.of(args.getValue("--out"))
+    DenylistJob.clear(out)
+    return try {
+        val previous = args["--previous"]?.let { DenylistJob.previousFile(Path.of(it)) }
+        val allow =
+            args["--allow-removal"]?.let { list ->
+                list.split(',').toSet().also { hashes ->
+                    if (hashes.any { !isLowerHex(it, 64) }) fail("--allow-removal is not 64-hex hashes")
+                }
+            }
+        val output = job.build(args.getValue("--version"), previous, allow)
+        DenylistJob.write(out, output)
+        STDERR("wrote $out: ${output.entries.size} entries, publish=${output.publish}")
+        0
+    } catch (e: DenylistJobException) {
+        STDERR("nothing written: ${e.message}")
+        1
+    }
+}
+
+internal val STDERR: (String) -> Unit = { System.err.println("denylist: $it") }
+
+/**
+ * The entries' arguments: `--name value` pairs, each of [required] once, `--previous` and `--allow-removal` at most
+ * once, nothing else.
+ */
+internal object DenylistArgs {
+    private val OPTIONAL = setOf("--previous", "--allow-removal")
+
+    fun parse(
+        args: Array<String>,
+        required: Set<String> = setOf("--version", "--out"),
+    ): Map<String, String>? {
+        if (args.size % 2 != 0) return null
+        val out = LinkedHashMap<String, String>()
+        for (i in args.indices step 2) {
+            val name = args[i]
+            if ((name !in required && name !in OPTIONAL) || name in out) return null
+            out[name] = args[i + 1]
+        }
+        return out.takeIf { it.keys.containsAll(required) }
+    }
+}
+
+/**
+ * GETs over HTTPS with the JDK's client: no redirect followed, a 200 or nothing, a body over its cap refused rather
+ * than truncated. Every input is checked after the read (a hash, the index checksum, the parsers), so the transport is
+ * not trusted for anything but availability.
+ */
+internal class HttpsFetch(
+    private val client: HttpClient =
+        HttpClient
+            .newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(30))
+            .build(),
+) : Fetch {
+    override fun get(
+        url: String,
+        maxBytes: Int,
+    ): ByteArray {
+        if (!url.startsWith("https://")) fail("not an https URL: $url")
+        val request =
+            HttpRequest
+                .newBuilder(URI.create(url))
+                .timeout(Duration.ofMinutes(2))
+                .header("User-Agent", "revokt-denylist-job")
+                .GET()
+                .build()
+        val response =
+            try {
+                client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            } catch (e: IOException) {
+                fail("GET $url failed: ${e::class.java.name}", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                fail("GET $url was interrupted", e)
+            }
+        response.body().use { body ->
+            if (response.statusCode() != 200) fail("GET $url answered ${response.statusCode()}")
+            val bytes =
+                try {
+                    body.readNBytes(maxBytes + 1)
+                } catch (e: IOException) {
+                    fail("GET $url failed while reading: ${e::class.java.name}", e)
+                }
+            if (bytes.size > maxBytes) fail("GET $url is over $maxBytes bytes")
+            return bytes
+        }
+    }
+}
+
+private fun usage(): Nothing {
+    System.err.println("usage: --version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]")
+    exitProcess(2)
+}
