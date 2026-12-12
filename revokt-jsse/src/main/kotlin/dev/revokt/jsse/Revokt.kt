@@ -1121,9 +1121,8 @@ public class Revokt private constructor(
         // snapshot leaves no dataset pending, so a handshake it wakes reads that snapshot, and readyFuture()'s once the
         // state is first ready (spec §5.1 "Readiness", §4).
         try {
-            val dataSettled = !runtime.anyPending()
-            // Inline state collectors and listeners can run while close() flips the lifecycle.
-            if (lifecycle == RevoktLifecycle.STARTED) readiness.published(dataSettled, ready)
+            // The CAS result determines public readiness even if close() flips while an inline collector runs (§4).
+            readiness.published(lifecycle == RevoktLifecycle.STARTED && !runtime.anyPending(), ready)
         } catch (e: VirtualMachineError) {
             throw e
         } catch (

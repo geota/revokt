@@ -111,13 +111,6 @@ class ReadinessTest {
 
     private val chain: Array<X509Certificate> = arrayOf(TestPki.loopback.certificate, TestPki.ca)
 
-    /** No required dataset: `needsData` is false and `ready` is true once started. */
-    private val noneRequired: RevoktPolicy =
-        RevoktPolicy.DEFAULT
-            .newBuilder()
-            .requiredDatasets(emptySet())
-            .build()
-
     /**
      * `needsData` through `NO_ISSUER` (spec §5.1 flow step 0), with `NO_DATA` allowed, so `ENFORCE` is not the sole-seed
      * configuration and the seed loads on the loader.
@@ -787,27 +780,6 @@ class ReadinessTest {
     private fun onLoader() = Thread.currentThread().name.startsWith("revokt-loader")
 
     /**
-     * A hold on the loader thread that close()'s interrupt ends: it counts down [interrupted], then keeps the loader,
-     * with pending still set, until [release], and rethrows the interrupt.
-     */
-    private class InterruptHold {
-        val entered = CountDownLatch(1)
-        val interrupted = CountDownLatch(1)
-        val release = CountDownLatch(1)
-
-        fun hold() {
-            entered.countDown()
-            try {
-                CountDownLatch(1).await(30, TimeUnit.SECONDS)
-            } catch (e: InterruptedException) {
-                interrupted.countDown()
-                release.await(30, TimeUnit.SECONDS)
-                throw e
-            }
-        }
-    }
-
-    /**
      * With the start task in [hold] (started under `OBSERVE`, so the seed loads on the loader), `ENFORCE`, a step-0
      * waiter, and `close()`, which interrupts the hold. While the loader still holds pending, a waiter woken then gets
      * [WAKE_GRACE_MILLIS] to evaluate; then the loader goes on, clears pending and exits, and the waiter is `NO_DATA`.
@@ -861,5 +833,102 @@ class ReadinessTest {
     private companion object {
         /** How long a waiter woken while pending would take to evaluate, at most; only the reorder mutant needs it. */
         const val WAKE_GRACE_MILLIS = 300L
+    }
+}
+
+/** The first ready publication fixes public readiness (spec §4, data-path fixture (h)). */
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class ReadinessPublicationTest {
+    @Test
+    @Suppress("InjectDispatcher") // The state collector pauses the loader inline after the state flow CAS.
+    fun `data-path (h) readyFuture succeeds when close follows a ready publication`() {
+        val starterPublishing = CountDownLatch(1)
+        val revokt =
+            bare()
+                .enforcement(Enforcement.OBSERVE)
+                .policy(noneRequired)
+                .revocationEngine(StubEngine())
+                .also { it.loaderProbe = { starterPublishing.await(30, TimeUnit.SECONDS) } }
+                .build()
+        val pending = revokt.readyFuture()
+        val readyCollector = InterruptHold()
+        val releaseStarter = CountDownLatch(1)
+        // Start the loader's task after the STARTED flip, while start()'s own publication is held.
+        revokt.publicationProbe = {
+            if (!revokt.onLoader() && !revokt.isClosed) {
+                starterPublishing.countDown()
+                releaseStarter.await(30, TimeUnit.SECONDS)
+            }
+        }
+        val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { state ->
+                    if (state.ready) {
+                        try {
+                            readyCollector.hold()
+                        } catch (
+                            @Suppress("SwallowedException") e: InterruptedException,
+                        ) {
+                            Thread.currentThread().interrupt()
+                        }
+                    }
+                }
+            }
+        try {
+            val starter = CompletableFuture.runAsync { revokt.start() }
+            assertTrue(readyCollector.entered.await(10, TimeUnit.SECONDS), "the collector observed ready")
+            assertFalse(revokt.isClosed)
+            assertTrue(revokt.state.value.ready)
+            assertFalse(pending.isDone, "the collector still holds the loader before readiness completion")
+
+            val closer = CompletableFuture.runAsync { revokt.close() }
+            assertTrue(
+                readyCollector.interrupted.await(10, TimeUnit.SECONDS),
+                "close flipped and is stopping the loader",
+            )
+            assertTrue(revokt.isClosed)
+            readyCollector.release.countDown()
+
+            // Spec §4: the first ready state determines readiness even if close() has since flipped the lifecycle.
+            assertNull(pending.get(10, TimeUnit.SECONDS))
+            closer.get(10, TimeUnit.SECONDS)
+            assertNull(revokt.readyFuture().get(10, TimeUnit.SECONDS))
+            releaseStarter.countDown()
+            starter.get(10, TimeUnit.SECONDS)
+        } finally {
+            revokt.publicationProbe = null
+            collector.cancel()
+            starterPublishing.countDown()
+            readyCollector.release.countDown()
+            releaseStarter.countDown()
+            revokt.close()
+        }
+    }
+}
+
+/** No required dataset: `needsData` is false and `ready` is true once started. */
+private val noneRequired: RevoktPolicy =
+    RevoktPolicy.DEFAULT
+        .newBuilder()
+        .requiredDatasets(emptySet())
+        .build()
+
+/**
+ * Holds the loader until close() interrupts it. Signals [interrupted], then waits for [release] before rethrowing.
+ */
+private class InterruptHold {
+    val entered = CountDownLatch(1)
+    val interrupted = CountDownLatch(1)
+    val release = CountDownLatch(1)
+
+    fun hold() {
+        entered.countDown()
+        try {
+            CountDownLatch(1).await(30, TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            interrupted.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            throw e
+        }
     }
 }
