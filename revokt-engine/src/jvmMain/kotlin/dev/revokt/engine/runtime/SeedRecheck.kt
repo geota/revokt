@@ -24,82 +24,130 @@ internal class SeedRecheck(
     private val counters: StatusCounters,
     private val logger: RevoktLogger,
 ) {
-    /**
-     * - [SeedLoad.Installed]: `INSTALLED` with the seed's generation id (the loader pruned as a sync install does).
-     * - [SeedLoad.Adopted]: `INSTALLED` with the id of the adopted generation the loader served, then pointed to.
-     * - [SeedLoad.Skipped]: `UNCHANGED` (the loader wrote only the attempt, or re-flipped the pointer to the generation
-     *   the engine serves).
-     * - [SeedLoad.Unreadable], [SeedLoad.Absent], [SeedLoad.ChannelMismatch]: `FAILED` with `SEED_UNREADABLE`.
-     * - [SeedLoad.Failed]: `FAILED` with its failure (a store failure, or the install's own after `activate`).
-     */
+    /** [result] of the `CRLITE` part alone. */
     fun result(
         load: SeedLoad,
         nowMillis: Long,
+    ): SyncResult = result(listOf(Dataset.CRLITE to load), nowMillis)
+
+    /**
+     * The re-check of each part in [loads], in sync order (`CRLITE`, then `ONECRL`), combined as §7.1 "Datasets in one
+     * sync" combines a sync's datasets: `installed` lists every part installed; the outcome, failure and cause are the
+     * first `FAILED` part's, with [SyncResult.dataset] naming it, else `INSTALLED` when any part installed, else
+     * `UNCHANGED`. Each part:
+     * - [SeedLoad.Installed]: installed with the seed's generation id (the loader pruned as a sync install does).
+     * - [SeedLoad.Adopted]: installed with the id of the adopted generation the loader served, then pointed to.
+     * - [SeedLoad.Skipped]: unchanged (the loader wrote only the attempt, or re-flipped the pointer to the generation
+     *   the engine serves).
+     * - [SeedLoad.Unreadable]: `FAILED` with `SEED_UNREADABLE`; [SeedLoad.Absent] and [SeedLoad.ChannelMismatch] too,
+     *   for `CRLITE`, which reports a fault of the whole seed; for another part they add nothing, nor does
+     *   [SeedLoad.NoPart] (a `seedFormat` 1 seed has no `ONECRL` part).
+     * - [SeedLoad.Failed]: `FAILED` with its failure (a store failure, or the install's own after it published).
+     */
+    fun result(
+        loads: List<Pair<Dataset, SeedLoad>>,
+        nowMillis: Long,
     ): SyncResult {
-        counters.storeFailures(load.storeFailures)
-        val failures = load.storeFailures
+        val failures = loads.sumOf { it.second.storeFailures }
+        counters.storeFailures(failures)
         if (failures > 0) logger.safeLog(LogLevel.WARN, "the sync counted $failures store failures")
+        val installed = LinkedHashMap<Dataset, String>()
+        var failed: SyncResult? = null
+        for ((dataset, load) in loads) {
+            val failure = part(dataset, load, installed)
+            if (failure != null && failed == null) {
+                failed = ended(SyncOutcome.FAILED, failure.first, nowMillis, failure.second, dataset)
+            }
+        }
+        return failed?.let { first ->
+            SyncResult
+                .Builder()
+                .outcome(first.outcome)
+                .atMillis(nowMillis)
+                .installed(installed)
+                .dataset(first.dataset)
+                .failure(first.failure)
+                .cause(first.cause)
+                .build()
+        } ?: if (installed.isEmpty()) {
+            ended(SyncOutcome.UNCHANGED, null, nowMillis, null, null)
+        } else {
+            SyncResult
+                .Builder()
+                .outcome(SyncOutcome.INSTALLED)
+                .atMillis(nowMillis)
+                .installed(installed)
+                .build()
+        }
+    }
+
+    /** One part's [load] of [dataset] ([result]): its id added to [installed], or its failure and cause, or null. */
+    private fun part(
+        dataset: Dataset,
+        load: SeedLoad,
+        installed: MutableMap<Dataset, String>,
+    ): Pair<SyncFailure, Throwable?>? {
+        val crlite = dataset == Dataset.CRLITE
         return when (load) {
             is SeedLoad.Installed -> {
                 logger.safeLog(LogLevel.INFO, "seed: installed ${load.generationId}")
-                installed(load.generationId, nowMillis)
+                installed[dataset] = load.generationId
+                null
             }
 
             is SeedLoad.Adopted -> {
                 // The re-check serves the adopted generation before it flips the pointer (§6.5), so it is live.
-                installed(checkNotNull(load.generationId) { "the re-check serves what it adopts" }, nowMillis)
+                installed[dataset] = checkNotNull(load.generationId) { "the re-check serves what it adopts" }
+                null
             }
 
-            is SeedLoad.Skipped -> {
-                ended(SyncOutcome.UNCHANGED, null, nowMillis, null)
+            is SeedLoad.Skipped, is SeedLoad.NoPart -> {
+                null
             }
 
             is SeedLoad.Failed -> {
-                ended(SyncOutcome.FAILED, load.failure, nowMillis, load.cause)
+                load.failure to load.cause
             }
 
             is SeedLoad.Unreadable -> {
-                ended(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE, nowMillis, load.cause)
+                SyncFailure.SEED_UNREADABLE to load.cause
             }
 
             is SeedLoad.Absent -> {
-                logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: the seed source opened no archive")
-                ended(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE, nowMillis, null)
+                if (crlite) logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
+                (SyncFailure.SEED_UNREADABLE to null).takeIf { crlite }
             }
 
             is SeedLoad.ChannelMismatch -> {
-                logger.safeLog(
-                    LogLevel.WARN,
-                    "${WarningCode.SEED_UNREADABLE}: ${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is for " +
-                        "${load.seedChannel}, not the configured channel (spec §4, §6.5)",
-                )
-                ended(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE, nowMillis, null)
+                if (crlite) {
+                    logger.safeLog(
+                        LogLevel.WARN,
+                        "${WarningCode.SEED_UNREADABLE}: ${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is " +
+                            "for ${load.seedChannel}, not the configured channel (spec §4, §6.5)",
+                    )
+                }
+                (SyncFailure.SEED_UNREADABLE to null).takeIf { crlite }
             }
         }
     }
-
-    private fun installed(
-        generationId: String,
-        nowMillis: Long,
-    ): SyncResult =
-        SyncResult
-            .Builder()
-            .outcome(SyncOutcome.INSTALLED)
-            .atMillis(nowMillis)
-            .installed(mapOf(Dataset.CRLITE to generationId))
-            .build()
 
     private fun ended(
         outcome: SyncOutcome,
         failure: SyncFailure?,
         nowMillis: Long,
         cause: Throwable?,
+        dataset: Dataset?,
     ): SyncResult =
         SyncResult
             .Builder()
             .outcome(outcome)
             .atMillis(nowMillis)
+            .dataset(dataset)
             .failure(failure)
             .cause(cause)
             .build()
+
+    private companion object {
+        const val ABSENT = "the seed source opened no archive"
+    }
 }

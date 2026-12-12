@@ -126,7 +126,8 @@ internal sealed interface InstallResult {
  * `INTERNAL_ERROR` elsewhere, so nothing escapes the loader thread.
  *
  * The publish follows `activate`: a verdict in between carries the new answer under the old epoch for that evaluation (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once. [cancelled] is read before the generation file is written and again between `prepare` and `activate`:
+ * two at once. [beforeActivate] runs between `prepare` and `activate` (a seed's other parts' writes, onecrl.md §2):
+ * false stops the install as a cancel does. [cancelled] is read before the generation file is written and again there:
  * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
  * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).
  */
@@ -141,7 +142,9 @@ internal fun install(
     updater: UpdaterRecord?,
     logger: RevoktLogger,
     cancelled: () -> Boolean = { false },
-): InstallResult = Install(generation, engine, store, snapshot, publication, updater, logger, cancelled).run()
+    beforeActivate: () -> Boolean = { true },
+): InstallResult =
+    Install(generation, engine, store, snapshot, publication, updater, logger, cancelled, beforeActivate).run()
 
 /** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
 internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
@@ -406,6 +409,7 @@ private class Install(
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
     private val cancelled: () -> Boolean,
+    private val beforeActivate: () -> Boolean,
 ) : PointerFlip(store, snapshot, publication) {
     private val file = generation.file
 
@@ -457,9 +461,13 @@ private class Install(
             loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
+        // A seed's other parts write here, before the one activation (onecrl.md §2); false stops it, as a cancel does.
+        step = SyncFailure.INTERNAL_ERROR
+        val proceed = beforeActivate()
+        step = SyncFailure.ENGINE_FAILED
         // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, never
         // activated, and nothing is published or flipped.
-        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
+        if (!proceed || cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         engine.activate(p)
         activated = true
         step = SyncFailure.INTERNAL_ERROR

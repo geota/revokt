@@ -19,7 +19,8 @@ import okio.ByteString.Companion.toByteString
  * A generation file (spec §6.5): one generation of [dataset] and [channel], stored under the SHA-256 of its own bytes
  * ([GenerationFileJson.name]). It holds the verified collection payload, [records] at [lastModified] (`<ts>`), and the
  * [signature] that verified it under the leaf whose SHA-256 is [signerLeafSha256]. [seedFormat] is set exactly for a
- * seed's generation ([Freshness.SEED_SIGNED_TIME]). Everything else a generation has (its placed filters and their names,
+ * seed's generation: one in [Freshness.SEED_SIGNED_TIME], or a seed's `ONECRL` part, in [Freshness.LAST_VERIFIED_POLL]
+ * (onecrl.md §2). Everything else a generation has (its placed filters and their names,
  * each blob's hash, its id, its format) is derived from [records] at load, never stored.
  *
  * [records] are the payload's records: sorted by id, tombstones removed, ids distinct, every number an integer, so
@@ -44,9 +45,14 @@ internal class GenerationFile(
         ) { "the records have no canonical form" }
 
     init {
+        // A seed's generation: SEED_SIGNED_TIME, or a seed's ONECRL part, which keeps LAST_VERIFIED_POLL (onecrl.md §2).
+        val seedFreshness =
+            freshness == Freshness.SEED_SIGNED_TIME ||
+                (dataset == Dataset.ONECRL && freshness == Freshness.LAST_VERIFIED_POLL)
         require(
-            (freshness == Freshness.SEED_SIGNED_TIME) == (seedFormat != null),
-        ) { "seedFormat is set exactly for a seed" }
+            freshness != Freshness.SEED_SIGNED_TIME || seedFormat != null,
+        ) { "a SEED_SIGNED_TIME file has a seedFormat" }
+        require(seedFormat == null || seedFreshness) { "seedFormat is set only for a seed" }
         require(seedFormat == null || seedFormat > 0) { "seedFormat $seedFormat is not positive" }
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }
         require(signature.size > 0 && signature.size % 2 == 0) { "the signature is not a raw r || s pair" }

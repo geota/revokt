@@ -13,23 +13,29 @@ import dev.revokt.Dataset
 import dev.revokt.HttpFetcher
 import dev.revokt.KotlinRevocationEngine
 import dev.revokt.MozillaRemoteSettings
+import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncFailure
+import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.onecrl.OneCrlRecords
 import dev.revokt.engine.store.InMemoryStorage
 import dev.revokt.engine.store.StoreLayout
+import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.FilterRecord
 import dev.revokt.engine.update.IndexBuild
+import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.Placement
 import dev.revokt.engine.update.SnapshotRef
+import dev.revokt.engine.update.StoredGeneration
 import dev.revokt.engine.update.placeFilters
 import dev.revokt.engine.verify.ContentSignature
 import kotlinx.coroutines.CoroutineDispatcher
@@ -72,7 +78,10 @@ internal sealed interface SeedJobResult {
  * schema, the placement, the server root's attachment base, and each placed attachment by size and SHA-256), then
  * [buildSeed], then loaded once by [SeedLoader] from the bytes in memory under [source]'s pins into a fresh in-memory
  * store and a [KotlinRevocationEngine]. Only an archive that installs is returned, and [write] writes nothing before
- * that.
+ * that. In [seedFormat] 2 (onecrl.md §2) the job also fetches the whole `onecrl` collection in the same run, from the
+ * same `monitor/changes`, verifies it the same way and checks its records against the OneCRL schema; the archive then
+ * carries it, and the self-load must install both parts. [seedFormat] is 1 or 2: the newest format both this commit
+ * and the oldest supported minor read (seed-archive.md "The published format"), which the build passes.
  *
  * No `_since`, no reset-and-retry, no backoff: one attempt, and any failure ends the job. The clock is the caller's
  * ([build]'s `nowMillis`, the x5u validity of the fetch); the self-load checks the x5u at the seed's signed `<ts>`, as
@@ -87,22 +96,32 @@ internal class SeedJob(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val maxAgeMillis: Long = checkNotNull(RevoktPolicy.DEFAULT.staleness(Dataset.CRLITE)).staleAfterMillis,
     private val writeFile: (Path, ByteArray) -> Unit = { path, bytes -> Files.write(path, bytes) },
+    private val seedFormat: Int = SeedLoader.SEED_FORMAT.toInt(),
 ) {
+    init {
+        require(seedFormat.toLong() in SeedLoader.SEED_FORMATS) { "seedFormat $seedFormat is not one the engine reads" }
+    }
+
     /** The archive, built and self-loaded; nothing is written. */
     fun build(nowMillis: Long): SeedJobResult {
         val client = RemoteSettingsClient(source, Dataset.CRLITE, fetcher, io)
-        val expected = client.pollChanges().ok { return it }
-        val changeset = client.fetchChangeset(expected, since = null).ok { return it }
-        // The whole collection merges over nothing, as the sync's does; a record with no string id is verified as served.
-        val records = ContentSignature.merge(emptyList(), changeset.changes) ?: changeset.changes
-        val verified =
-            when (val verification = ChangesetVerifier(client, verifier, nowMillis).verify(changeset, records)) {
-                is ChangesetVerification.Verified -> verification
-
-                is ChangesetVerification.Failed -> return SeedJobResult.Failed(
-                    verification.failure,
-                    verification.detail,
-                )
+        // One monitor/changes for every collection of the run, as one sync reads it once (spec §7.1).
+        val listing =
+            when (val read = client.pollListing()) {
+                is ClientResult.Ok -> read
+                else -> return read.notOk().let { SeedJobResult.Failed(it.failure, it.detail) }
+            }
+        val verified = whole(client, listing, nowMillis).ok { return it }
+        val oneCrl =
+            if (seedFormat == 2) {
+                val part = whole(client.forDataset(Dataset.ONECRL), listing, nowMillis).ok { return it }
+                val read = OneCrlRecords.read(part.records)
+                if (read is OneCrlRecords.Read.Rejected) {
+                    return SeedJobResult.Failed(SyncFailure.SCHEMA_REJECTED, "onecrl: ${read.detail}")
+                }
+                part
+            } else {
+                null
             }
         val crlite = client.checkRecords(verified.records, channel).ok { return it }
         val filters =
@@ -123,7 +142,7 @@ internal class SeedJob(
         }
         KotlinRevocationEngine().use { engine ->
             val build =
-                when (val built = buildSeed(verified, channel, bodies, engine.formats, verifier)) {
+                when (val built = buildSeed(verified, channel, bodies, engine.formats, verifier, oneCrl)) {
                     is SeedBuild.Built -> built
                     is SeedBuild.Refused -> return SeedJobResult.Failed(null, built.detail)
                 }
@@ -131,6 +150,40 @@ internal class SeedJob(
             return SeedJobResult.Built(build)
         }
     }
+
+    /**
+     * [client]'s whole collection at the `_expected` [listing] lists for it, with no `_since`, verified at [nowMillis] as
+     * a sync verifies a whole collection; a fetch or verification failure is the job's end.
+     */
+    private fun whole(
+        client: RemoteSettingsClient,
+        listing: ClientResult.Ok<ChangesListing>,
+        nowMillis: Long,
+    ): ClientResult<ChangesetVerification.Verified> {
+        val expected =
+            when (val listed = client.expected(listing)) {
+                is ClientResult.Ok -> listed.value
+                else -> return listed.notOk()
+            }
+        val changeset =
+            when (val fetched = client.fetchChangeset(expected, since = null)) {
+                is ClientResult.Ok -> fetched.value
+                else -> return fetched.notOk()
+            }
+        // The whole collection merges over nothing, as the sync's does; a record with no string id is verified as served.
+        val records = ContentSignature.merge(emptyList(), changeset.changes) ?: changeset.changes
+        return when (val verification = ChangesetVerifier(client, verifier, nowMillis).verify(changeset, records)) {
+            is ChangesetVerification.Verified -> ClientResult.Ok(verification, null, null)
+            is ChangesetVerification.Failed -> ClientResult.Failed(verification.failure, verification.detail)
+        }
+    }
+
+    /** A result that is not [ClientResult.Ok] as a failure: a 304 answers no request the job makes (it has no cursor). */
+    private fun ClientResult<*>.notOk(): ClientResult.Failed =
+        when (this) {
+            is ClientResult.Failed -> this
+            else -> ClientResult.Failed(SyncFailure.CHANGESET_FETCH, "304 to a request with no cursor")
+        }
 
     /**
      * [build], then the archive written to [out] under [version] (`YYYY.MM.DD`, the run's UTC date, spec §7.2 "date-
@@ -197,38 +250,35 @@ internal class SeedJob(
                     null,
                 ),
             )
+        val seed = SeedSource.of { ByteArrayInputStream(bytes) }
+        val storage = InMemoryStorage()
+        val policy = SeedPolicy(source.pinnedRootSpkis, fetchingSource = true)
         val loader =
-            SeedLoader(
-                SeedSource.of { ByteArrayInputStream(bytes) },
-                StoreLayout(InMemoryStorage(), Dataset.CRLITE, channel),
-                engine,
-                snapshot,
-                verifier,
-                SeedPolicy(source.pinnedRootSpkis, fetchingSource = true),
-                logger,
-            )
-        return when (val load = loader.load(build.timestampMillis)) {
-            is SeedLoad.Installed -> {
-                when {
-                    load.generationId != build.generationId -> {
-                        "installed ${load.generationId}, not ${build.generationId}"
-                    }
-
-                    load.timestampMillis != build.timestampMillis -> {
-                        "installed at ${load.timestampMillis}, not ${build.timestampMillis}"
-                    }
-
-                    else -> {
-                        null
-                    }
-                }
-            }
-
-            else -> {
-                "$load"
-            }
-        }
+            SeedLoader(seed, StoreLayout(storage, Dataset.CRLITE, channel), engine, snapshot, verifier, policy, logger)
+        // One read of the archive for both parts, CRLite first, as every logical seed load reads it (onecrl.md §2).
+        val read = loader.read()
+        crliteProblem(build, loader.load(build.timestampMillis, read = read))?.let { return it }
+        val ts = build.oneCrlTimestampMillis ?: return null
+        val layout =
+            OneCrlDatasetSync.layout(storage, RevoktLimits.MAX_JSON_BYTES, RevoktLimits.MAX_CHANGESET_RECORDS)
+        val chain = OneCrlDatasetSync.seedOnlyChain(layout, snapshot, logger)
+        val serve: (StoredGeneration, UpdaterRecord?) -> DatasetGeneration? = { s, u -> chain.serve(s, u, true) }
+        val one = SeedLoader(seed, layout, engine, snapshot, verifier, policy, logger, channel, serve)
+        val load = one.load(ts, read = read)
+        return if (load is SeedLoad.Installed && load.generationId == "$ts") null else "the OneCRL part: $load"
     }
+
+    /** Why [load], the CRLite part's self-load, is not exactly [build]'s generation at its `<ts>`, or null. */
+    private fun crliteProblem(
+        build: SeedBuild.Built,
+        load: SeedLoad,
+    ): String? =
+        when {
+            load !is SeedLoad.Installed -> "$load"
+            load.generationId != build.generationId -> "installed ${load.generationId}, not ${build.generationId}"
+            load.timestampMillis != build.timestampMillis -> "installed at ${load.timestampMillis}, not its signed <ts>"
+            else -> null
+        }
 
     private inline fun <T> ClientResult<T>.ok(fail: (SeedJobResult.Failed) -> Nothing): T =
         when (this) {

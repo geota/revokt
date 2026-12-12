@@ -46,10 +46,12 @@ class SeedArchiveFuzzTest {
                     .toSet()
                     .size == archive.entries.size,
             ) { "a duplicate name" }
-            try {
-                archive.requireFixed()
-            } catch (_: SeedFormatException) {
-                // Most inputs have no seed's entries; the directory is still read below.
+            for (format in 1L..2L) {
+                try {
+                    archive.requireFixed(format)
+                } catch (_: SeedFormatException) {
+                    // Most inputs have no seed's entries; the directory is still read below.
+                }
             }
             for (entry in archive.entries) {
                 val first = readOrNull(archive, entry) ?: continue

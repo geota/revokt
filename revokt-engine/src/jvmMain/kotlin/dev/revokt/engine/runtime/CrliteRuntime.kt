@@ -43,6 +43,7 @@ import dev.revokt.engine.policy.startDiagnostics
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedPolicy
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.OpenedStore
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
@@ -180,7 +181,8 @@ public class CrliteRuntime internal constructor(
 
     /**
      * The source's datasets other than `CRLITE` (spec §7.1), then `CRLSET` when the CRLSet source is configured, each
-     * pending until the start task's end too (§8).
+     * pending until the start task's end too (§8). `ONECRL` when only the seed supplies it is none of them: it is a
+     * dataset of the snapshot once its seed part loads.
      */
     private val others: List<Dataset> =
         crlSetDatasets(
@@ -226,6 +228,10 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var soleSeed = false
 
+    /** `start()`'s sole-seed read of the seed, which the start task's other parts share; consumed by the start task. */
+    @Volatile
+    private var startRead: SeedRead? = null
+
     /** Whether `start()`'s sole-seed step left the seed live, so the start task's chain has nothing to load. */
     @Volatile
     private var seededSynchronously = false
@@ -252,6 +258,10 @@ public class CrliteRuntime internal constructor(
     private var seedHeaderFailed = false
 
     private val sticky = StickyWarnings()
+
+    /** The seed's `ONECRL` part (onecrl.md §2), loaded by its own loader on its own store; its warnings kept (§4). */
+    private val oneCrlSeed =
+        OneCrlSeedStep(seed, store, updater, active, engine, verifier, seedPolicy, snapshot, logger, sticky)
 
     /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
     internal val denylist =
@@ -383,6 +393,7 @@ public class CrliteRuntime internal constructor(
         check(header !is SeedLoad.ChannelMismatch) { CHANNEL_MISMATCH }
         if (header != null) {
             seedHeaderFailed = true
+            oneCrlSeed.disable()
             check(!soleSeed) { unreadable(header) }
             noteSeed(header)
             return SeedStep.NONE
@@ -404,7 +415,9 @@ public class CrliteRuntime internal constructor(
         cancelled: () -> Boolean = { false },
     ) {
         val loader = checkNotNull(loader) { "no seed to decode" }
-        val load = loader.load(nowMillis, cancelled = cancelled)
+        // The start task loads the ONECRL part from this same read: one archive per logical seed load (onecrl.md §2).
+        val read = loader.read().also { startRead = it }
+        val load = loader.load(nowMillis, cancelled = cancelled, read = read)
         counters.storeFailures(load.storeFailures)
         when (load) {
             is SeedLoad.Installed -> {
@@ -465,16 +478,23 @@ public class CrliteRuntime internal constructor(
         nowMillis: () -> Long,
     ): StartTaskEnd {
         var fatal: Throwable? = null
+        // One read of the seed for every part this start task loads (onecrl.md §2): start()'s, else a fresh one.
+        val read = startRead.also { startRead = null } ?: loader?.takeIf { loadSeed }?.let { it.read() }
+        // Write everything, then activate once (onecrl.md §2): the ONECRL part writes between CRLite's seed prepare and
+        // activate, and CRLite's publish carries both datasets.
+        val staged = oneCrlSeed.staging(nowMillis, read, snapshot)
         try {
-            if (!seededSynchronously) settle(recover(nowMillis, withSeed = loadSeed))
+            if (!seededSynchronously) settle(recover(nowMillis, withSeed = loadSeed, read = read))
         } catch (t: Throwable) {
             restoreInterrupt(t)
             if (isFatal(t)) fatal = t
             logger.safeLog(LogLevel.ERROR, "the start task's store step threw", t)
+        } finally {
+            staged?.release()
         }
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
-        fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(updater?.recover(nowMillis) ?: 0) }
+        fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged)) }
         // The CRLSet's own pointer (crlset.md); one that does not run here stays unresolved for its first sync.
         fatal = fatal ?: guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
         reportNoData()
@@ -605,17 +625,19 @@ public class CrliteRuntime internal constructor(
             updater ?: return loader?.let { seedSync(it, nowMillis) }
                 ?: SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
         var result: SyncResult? = null
+        // One seed read for every re-read this sync runs, CRLite's and each other dataset's (B172), read only if one runs.
+        val read = lazy { loader?.takeIf { !seedHeaderFailed }?.read() }
         return try {
             if (storeReadUnresolved) {
-                reRead(nowMillis)?.let {
+                reRead(nowMillis, read.value)?.let {
                     return SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), it, null)
                 }
             }
-            val run = sync.syncOnce(nowMillis)
+            val run = sync.syncOnce(nowMillis) { read.value }
             result = run.result
             run.updater?.let { updaterRecord = it }
             gate.noteSuccess(nowMillis, run.updater)
-            report(run)
+            report(run, logger, counters)
             openGate(run.updater)
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
         } catch (t: Throwable) {
@@ -652,14 +674,17 @@ public class CrliteRuntime internal constructor(
         nowMillis: Long,
     ): SyncStep =
         try {
-            if (storeReadUnresolved && reRead(nowMillis) != null) {
-                SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), null, null)
-            } else {
-                val load = loader.load(nowMillis, sync = true)
-                val result = SeedRecheck(counters, logger).result(load, nowMillis)
-                gate.noteSuccess(nowMillis, load.written)
-                SyncStep(result, null, null)
-            }
+            // One read for both parts; each part's store is re-read, and its seed re-checked, on its own.
+            val read = loader.read()
+            val crlite =
+                if (storeReadUnresolved && reRead(nowMillis, read) != null) {
+                    SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
+                } else {
+                    loader.load(nowMillis, sync = true, read = read).also { gate.noteSuccess(nowMillis, it.written) }
+                }
+            val loads =
+                listOfNotNull(Dataset.CRLITE to crlite, oneCrlSeed.recheck(nowMillis, read, counters::storeFailures))
+            SyncStep(SeedRecheck(counters, logger).result(loads, nowMillis), null, null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
             val fatal = isFatal(t)
@@ -693,8 +718,11 @@ public class CrliteRuntime internal constructor(
      * null once it resolves, else when to try again: each re-read decodes again what failed, so the next waits the
      * failure backoff of the consecutive re-reads (spec §5.1 "The sync schedule").
      */
-    private fun reRead(nowMillis: Long): Long? {
-        settle(recover({ nowMillis }, withSeed = loader != null && !seedHeaderFailed))
+    private fun reRead(
+        nowMillis: Long,
+        read: SeedRead? = null,
+    ): Long? {
+        settle(recover({ nowMillis }, withSeed = loader != null && !seedHeaderFailed, read = read))
         if (!storeReadUnresolved) return null
         if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
         logger.safeLog(LogLevel.WARN, "the store read is still unresolved: no sync until it resolves (spec §7.1)")
@@ -721,11 +749,18 @@ public class CrliteRuntime internal constructor(
      *    reference that shows nothing served: the seed-load rule sees no generation loaded, so the seed installs with the
      *    watermark at its `<ts>` and no `previous`, and the generation the engine serves now, whose files are gone, is
      *    neither kept nor counted. Meanwhile the published snapshot and the engine's generation stay live, so a handshake
-     *    is never `NO_DATA` while they exist; the engine swaps at `activate`, as any install's does.
-     * 3. What the re-run left is published ([swapIn]): a generation with `generationEpoch++`; when it resolved with none
-     *    (no seed, or one that does not open or load), the empty snapshot, `generationEpoch++`, and only then the engine
-     *    cleared. A re-run that yielded nothing and did not resolve (a store fault, `close()`'s interrupt, a fatal error)
-     *    swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]).
+     *    is never `NO_DATA` while they exist. Every store write comes first (onecrl.md §2): the `ONECRL` store's read is
+     *    probed; `CRLITE`'s re-run writes its blobs (staged by the shared read's commit gate) and generation file and
+     *    prepares; the `ONECRL` part re-runs between that `prepare` and `activate` (else after the re-run, when it did
+     *    not install), and `activate` is the commit. `close()`'s cancellation is checked before the `ONECRL` part
+     *    writes and again before `activate`.
+     * 3. The commit: `CRLITE`'s publish right after its `activate` is swapped into the published reference at once
+     *    ([swapIn], `generationEpoch++`, every dataset as the re-run left it), with no `ONECRL` I/O between them, and the
+     *    reset completes whatever follows. With no activation, what a re-run that resolved left is swapped in after it:
+     *    when it holds no generation (no seed, or one that does not open or load), the empty snapshot,
+     *    `generationEpoch++`, and only then the engine cleared, as it is after a swap with no `CRLITE` generation. A
+     *    re-run of any dataset that did not resolve (a store fault, `close()`'s cancellation, a fatal error) before an
+     *    activation swaps nothing: the published and the engine's generations are kept and the call fails ([keptLive]).
      *
      * Anchor snapshots are the binding's and are untouched. A fatal error fails the call and is returned on
      * [ResetEnd.fatal], for the binding to rethrow after it completes the call.
@@ -738,22 +773,35 @@ public class CrliteRuntime internal constructor(
         seededSynchronously = false
         updater?.resolved()
         crlSetSync?.resolved()
-        val reloaded = SnapshotRef(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch, others))
+        // Every dataset the store holds is as the re-run leaves it; an empty swap keeps the denylist start() loaded: the
+        // instance's for its life, never stored (onecrl.md §3).
+        val owned = setOf(Dataset.CRLITE) + others + listOfNotNull(Dataset.ONECRL.takeIf { oneCrlSeed.owns })
+        val reloaded =
+            ResetRef(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch, others)) {
+                snapshot.swapIn(it, engine, owned, denylist::clear)
+            }
         var recovery: Recovery? = null
-        // Only a fatal error escapes recover().
+        var oneCrlUnresolved = true
+        // One read of the seed for both parts' re-runs (onecrl.md §2).
+        val read = loader?.takeIf { !seedHeaderFailed }?.let { it.read() }
+        // Only a fatal error escapes recover(). Write everything, then activate once: the ONECRL store must read first;
+        // CRLite's re-run writes its blobs and generation file, OneCRL's part writes between CRLite's prepare and its
+        // activate (an unresolved one stops it), and CRLite's activation is the commit; close() is checked up to it.
         val fatal =
             guarded("resetState()'s store step threw") {
-                recovery =
-                    recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded))
+                val part =
+                    oneCrlSeed.reseeding(nowMillis, reloaded, read, counters::storeFailures, ::syncsCancelled)
+                        ?: return@guarded
+                recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read, ::syncsCancelled)
+                oneCrlUnresolved = part.finish()
             }
-        // Resolved: no fatal error, no interrupt (close()), and the store step settled, with or without a generation.
-        val resolved = recovery?.unresolved == false && !Thread.currentThread().isInterrupted
-        val kept = !resolved && !reloaded.snapshot.yieldsGeneration()
-        if (kept) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
-        recovery?.let(::settle)
-        // An empty swap keeps the denylist start() loaded: the instance's for its life, never stored (onecrl.md §3).
-        val swapFatal =
-            guarded("resetState()'s swap threw") { snapshot.swapIn(reloaded.snapshot, engine, denylist::clear) }
+        // Once CRLite activated, the reset is complete (the swap was its commit step), whatever followed (a fatal error in
+        // later bookkeeping: the store read left unresolved). Before that, any dataset's unresolved read, close()'s
+        // interrupt or a fatal error swaps nothing: the old generations stay.
+        val settled = reloaded.settled(recovery, oneCrlUnresolved, syncsCancelled())
+        if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
+        settle(settled)
+        val swapFatal = guarded(SWAP_THREW, reloaded::swapRest)
         reportNoData()
         return ResetEnd(fatal, fatal ?: swapFatal)
     }
@@ -823,6 +871,8 @@ public class CrliteRuntime internal constructor(
         withSeed: Boolean,
         ref: SnapshotRef = snapshot,
         seedLoader: SeedLoader? = loader,
+        read: SeedRead? = null,
+        cancelled: () -> Boolean = { false },
     ): Recovery {
         val store = store ?: return Recovery(unresolved = false, storeFailures = 0, servedLive = false)
         val failed = LinkedHashSet<String>()
@@ -861,18 +911,20 @@ public class CrliteRuntime internal constructor(
             val seeds =
                 seedLoader.takeIf { withSeed }
                     ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
+            // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2).
+            val shared = read ?: seeds.read()
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
             repeat(store.generationNames().size + 2) {
-                val load = seeds.load(nowMillis, failed, setOfNotNull(served), faults)
+                val load = seeds.load(nowMillis, failed, setOfNotNull(served), faults, cancelled, read = shared)
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {
                         return done(loaded(load), cause = (load as? SeedLoad.Failed)?.cause)
                     }
 
-                    is SeedLoad.Absent, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
+                    is SeedLoad.Absent, is SeedLoad.NoPart, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
                         loaded(load)
                         val live = served == null && chain() == StartChain.LIVE
                         return done(unresolved = false, live = live)
@@ -907,17 +959,6 @@ public class CrliteRuntime internal constructor(
             logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
             done(unresolved = true, cause = t)
         }
-    }
-
-    /** Logs [run]'s result, which [state] also carries as `lastSync`: `FAILED` is the sync's own log line. */
-    private fun report(run: SyncRun) {
-        val result = run.result
-        if (result.outcome == SyncOutcome.INSTALLED) {
-            logger.safeLog(LogLevel.INFO, "${result.sourceId}: installed ${result.installed.values.joinToString()}")
-        }
-        for (w in result.warnings) logger.safeLog(LogLevel.WARN, "${w.code}: ${w.message}")
-        counters.storeFailures(run.storeFailures)
-        if (run.storeFailures > 0) logger.safeLog(LogLevel.WARN, "the sync counted ${run.storeFailures} store failures")
     }
 
     /**
@@ -1140,20 +1181,8 @@ public class CrliteRuntime internal constructor(
         logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
     }
 
-    private fun unreadable(load: SeedLoad): String =
-        "${WarningCode.SEED_UNREADABLE}: the seed is the only local data source and " +
-            (if (load is SeedLoad.Absent) "opened no archive" else "did not load") +
-            ", and under ENFORCE with NO_DATA rejecting every handshake would be rejected: fix the seed artifact, " +
-            "or allow NO_DATA (spec §4; the cause is logged)"
-
     @RevoktInternalApi
     public companion object {
-        private const val ABSENT = "the configured seed source opened no archive"
-
-        private val CHANNEL_MISMATCH =
-            "${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is for another channel than the configured " +
-                "one; ship the seed of the configured channel (spec §4, §6.5)"
-
         /**
          * The runtime of a `Revokt` whose store is [storage]: the seed pins and collection from [remoteSettings], else
          * `MozillaRemoteSettings.DEFAULT`'s. When [remoteSettings] serves CRLite and a channel is set, its client fetches
@@ -1181,22 +1210,13 @@ public class CrliteRuntime internal constructor(
             val source = remoteSettings ?: MozillaRemoteSettings.DEFAULT
             val fetching = remoteSettings?.collection(Dataset.CRLITE) != null
             val client =
-                if (fetching && channel != null) {
-                    RemoteSettingsClient(
-                        checkNotNull(remoteSettings),
-                        Dataset.CRLITE,
+                remoteSettings?.takeIf { fetching && channel != null }?.let {
+                    crliteClient(
+                        it,
                         http,
                         ioDispatcher,
-                        FetchLimits(
-                            caps.maxJsonBytes,
-                            caps.maxX5uBytes,
-                            caps.maxFilterBytes,
-                            caps.maxChangesetRecords,
-                            maxPreloadRecords = caps.maxPreloadRecords,
-                        ),
+                        caps,
                     )
-                } else {
-                    null
                 }
             return CrliteRuntime(
                 seed = seed,
@@ -1237,8 +1257,62 @@ public class CrliteRuntime internal constructor(
     )
 }
 
+/**
+ * Logs [run]'s result, which `state()` also carries as `lastSync`, to [logger], counting its store failures on
+ * [counters]: `FAILED` is the sync's own log line.
+ */
+private fun report(
+    run: SyncRun,
+    logger: RevoktLogger,
+    counters: StatusCounters,
+) {
+    val result = run.result
+    if (result.outcome == SyncOutcome.INSTALLED) {
+        logger.safeLog(LogLevel.INFO, "${result.sourceId}: installed ${result.installed.values.joinToString()}")
+    }
+    for (w in result.warnings) logger.safeLog(LogLevel.WARN, "${w.code}: ${w.message}")
+    counters.storeFailures(run.storeFailures)
+    if (run.storeFailures > 0) logger.safeLog(LogLevel.WARN, "the sync counted ${run.storeFailures} store failures")
+}
+
+private const val ABSENT = "the configured seed source opened no archive"
+
+private val CHANNEL_MISMATCH =
+    "${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is for another channel than the configured " +
+        "one; ship the seed of the configured channel (spec §4, §6.5)"
+
+private fun unreadable(load: SeedLoad): String =
+    "${WarningCode.SEED_UNREADABLE}: the seed is the only local data source and " +
+        (if (load is SeedLoad.Absent) "opened no archive" else "did not load") +
+        ", and under ENFORCE with NO_DATA rejecting every handshake would be rejected: fix the seed artifact, " +
+        "or allow NO_DATA (spec §4; the cause is logged)"
+
+/** The Remote Settings client of [remoteSettings]' CRLite collection, fetching through [http] under [caps] (spec §4). */
+private fun crliteClient(
+    remoteSettings: MozillaRemoteSettings,
+    http: HttpFetcher,
+    ioDispatcher: CoroutineDispatcher,
+    caps: CrliteRuntime.FetchCaps,
+): RemoteSettingsClient =
+    RemoteSettingsClient(
+        remoteSettings,
+        Dataset.CRLITE,
+        http,
+        ioDispatcher,
+        FetchLimits(
+            caps.maxJsonBytes,
+            caps.maxX5uBytes,
+            caps.maxFilterBytes,
+            caps.maxChangesetRecords,
+            maxPreloadRecords = caps.maxPreloadRecords,
+        ),
+    )
+
 /** The log line of a throw from the start task's step for the source's other datasets. */
 private const val OTHERS_THREW = "the start task's other datasets threw"
+
+/** The log line of a throw from `resetState()`'s swap. */
+private const val SWAP_THREW = "resetState()'s swap threw"
 
 /** The log line of a throw from the start task's step for the CRLSet source. */
 private const val CRLSET_THREW = "the start task's CRLSet step threw"

@@ -2336,6 +2336,62 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - (lead, PR #561 review) `ChainSource.MIXED` is set only when the paths found include one from the walk besides the
     platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`. onecrl.md §4's re-walk
     paragraph, which named `MIXED` for every `PLATFORM` re-walk, now says so too.
+- 2026-12-11 (lead, #524, for the maintainer to confirm): **a seed's two parts load and report on their own, and the
+  seed's OneCRL part is bound to its collection no more than a live fetch is (B172).** PR #563 readings:
+  - Both parts of one logical seed load (the start task, `sync()`'s re-check, `resetState()`, the job's self-load)
+    read one archive, read once: its size and central directory are what every later read of it re-checks. Every
+    archive-wide check finishes in that read, before either part loads: the zip, `seed.json`, the fixed entries of its
+    `seedFormat` and their caps, every local header (no body inflated but the fixed entries), and, once the `CRLITE`
+    part verifies and places, the `attachments/` entries exactly its placed records' filenames. Then verify all, then
+    commit: before the first write of either part (an install, an adoption, a heal re-flip, the re-check's attempt
+    record), one more pass over the whole archive checks every attachment body against its signed record, every local
+    header and the archive's identity, through its end and its close; a load that writes nothing inflates no
+    attachment, so a start beside a current stored generation costs no attachment inflation. When the first writer is
+    `CRLITE`'s install, that pass stages each verified body as its content-addressed blob, unreferenced (so not live)
+    until the install's pointer flips; if it never does, the prune after a later install removes them (a seed-only
+    instance whose re-checks stay `UNCHANGED` keeps them until one). The install reads those blobs and never the archive
+    again. An adopt that went first and whose generation the engine then refuses is followed by one more staging pass
+    for the install. An archive fault in the pass leaves only unreferenced blobs; a blob write that fails stops further
+    writes but not the pass, and is `CRLITE`'s store failure unless the source faults too, which wins. Any archive fault
+    means neither part writes, reported once, as `SEED_UNREADABLE` for `CRLITE`. Only a part's own signature, payload,
+    x5u validity or schema fault, decided by the read, is `SEED_UNREADABLE` for that part's dataset alone (onecrl.md §2).
+    Write everything, then activate once: `CRLITE`'s install writes its blobs and generation file and prepares, the
+    `ONECRL` part writes between that `prepare` and `activate`, and `CRLITE`'s activation publishes both datasets in one
+    snapshot, at `start()` and at `resetState()`, with no OneCRL I/O between `activate` and that publish. The window
+    between them, and a handshake that captured the old snapshot before the publish, are any install's (§6.5). When
+    `CRLITE` installs nothing (skipped, adopted, `start()`'s synchronous sole-seed path), `ONECRL` loads after it and
+    publishes alone. (PR #563 review rounds 1 to 4.)
+  - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
+    loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
+    `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
+    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked before
+    the `ONECRL` part writes and again before `activate`, and the part's unresolved read or fatal error stop `CRLITE`'s
+    activation. Before it, any of these swaps nothing and fails the call; `CRLITE`'s publish right after its
+    activation is the swap, so the reset completes whatever follows, an interrupt or a throw in later bookkeeping
+    included. A swap that publishes no `CRLITE` generation clears the engine after it, as one that yields nothing does.
+  - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
+    and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
+    included.
+  - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
+  - (lead, PR #563 part-2 review) Until revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567),
+    a published format 2 seed could not serve a required `ONECRL` under `ENFORCE`, so the job fails closed: it writes
+    `seedFormat` 1 by default and `seedFormat` 2 only with `-Prevokt.seedFormat2=true`, which no workflow sets (`B146`'s
+    rule then applies). #567 makes 2 the default when it lands. Each smoke load checks that the bundled `seed.json`
+    names the format the build wrote.
+  - PR #565, the weekly job: a newer OneCRL `<ts>`, or a first OneCRL part after a `seedFormat` 1 release, is
+    released even when every channel's CRLite `<ts>` equals the previous release's (§7.2's "nothing new" predates
+    OneCRL; onecrl.md §2 now says so); a new seed without OneCRL after a `seedFormat` 2 release fails the run, since
+    it would silently drop the OneCRL seed (only `revokt.oldestSupportedVersion` going backwards does that); and
+    `seed_predicate.sh` requires `seedFormat` 1 or 2, where it took any integer, failing closed on a format it cannot
+    attest.
+  - The OneCRL part is verified exactly as a live `onecrl` fetch: one signer name,
+    `onecrl.content-signature.mozilla.org`, serves every security-state collection, and the content signature binds
+    no collection id (§7.1), so a sibling collection's signed changeset in the `onecrl/` entries installs as whatever
+    entries it gives, as on the URL. §10 residual 18 (B126) now says so for the seed. Firefox binds its bundled
+    `onecrl.json` dump by the file it ships, as revokt binds the seed by the attested job. Declined: rejecting a part
+    whose records all give no entry, which B126 and onecrl.md §2 rule out (Firefox skips such records). upki and
+    Chrome: not applicable (no OneCRL).
+
 - 2026-12-11 (maintainer, #566): **after a walk whose only path is `PRELOAD` and whose fallback found none, an `ANCHOR`
   path through a certificate that is not strict DER makes the decision `NOT_DER` (B171).** Found by #564's walker-fuzzer
   soak (P3): with leaf → X → Y → R, X only in the preload and Y or R OneCRL-listed, the chain is `Rejected(ONECRL)`;

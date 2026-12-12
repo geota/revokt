@@ -67,6 +67,23 @@ class OldestSupportedTest {
     }
 
     @Test
+    fun `the seed format is 1 by default, and with the opt-in 1 below 0_4_0, 2 from it on and while nothing is released`() {
+        // seedFormat 2 only when the build opts in (#567 pending): 1 by default, whatever the oldest minor.
+        for (oldest in listOf("", "  ", "0.2.0", "0.3.9", "0.4.0", "0.10.0", "1.0.0")) {
+            assertEquals(1, OldestSupported.seedFormat(oldest), oldest)
+        }
+        assertEquals(2, OldestSupported.seedFormat("", format2 = true))
+        assertEquals(2, OldestSupported.seedFormat("  ", format2 = true))
+        assertEquals(1, OldestSupported.seedFormat("0.2.0", format2 = true))
+        assertEquals(1, OldestSupported.seedFormat("0.3.9", format2 = true))
+        assertEquals(2, OldestSupported.seedFormat("0.4.0", format2 = true))
+        assertEquals(2, OldestSupported.seedFormat("0.10.0", format2 = true))
+        assertEquals(2, OldestSupported.seedFormat("1.0.0", format2 = true))
+        assertEquals(null, OldestSupported.seedFormat("v0.4.0"))
+        assertEquals(null, OldestSupported.seedFormat("v0.4.0", format2 = true))
+    }
+
+    @Test
     fun `versions are plain X_Y_Z`() {
         assertEquals(listOf(0, 2, 0), OldestSupported.parse("0.2.0"))
         assertEquals(listOf(1, 10, 3), OldestSupported.parse("1.10.3"))

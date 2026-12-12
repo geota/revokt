@@ -17,18 +17,29 @@ import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
- * The seed job's entry (#145; `writeSeed<Channel>`): `--channel compat|default --version YYYY.MM.DD --out <file>`.
+ * The seed job's entry (#145; `writeSeed<Channel>`): `--channel compat|default --version YYYY.MM.DD --format 1|2 --out
+ * <file>`. `--format` is the `seedFormat` to write, the newest both this commit and the oldest supported minor read,
+ * which the build derives from `revokt.oldestSupportedVersion` (seed-archive.md "The published format"); 2 adds the
+ * `onecrl` collection, fetched in the same run (onecrl.md §2).
  * Fetches Mozilla's production `cert-revocations` changeset with [JdkHttpFetcher] under [MozillaRemoteSettings.DEFAULT]
  * (its hosts, x5u rules and pinned root), verifies it as a live sync does, builds the archive, self-loads it, and only
  * then writes it ([SeedJob.write]). The wall clock is read here, once, for the fetch's x5u validity. Exit 0 when
  * written, 1 when the job failed (nothing written), 2 on a usage error.
  */
 fun main(args: Array<String>) {
-    val parsed = SeedArgs.parse(args, setOf("--channel", "--version", "--out")) ?: usage()
+    val parsed = SeedArgs.parse(args, setOf("--channel", "--version", "--format", "--out")) ?: usage()
     val channel = SeedArgs.channel(parsed.getValue("--channel")) ?: usage()
+    val format = SeedArgs.format(parsed.getValue("--format")) ?: usage()
     exitProcess(
         run(
-            SeedJob(MozillaRemoteSettings.DEFAULT, JdkHttpFetcher(), JcaSignatureVerifier(), channel, STDERR),
+            SeedJob(
+                MozillaRemoteSettings.DEFAULT,
+                JdkHttpFetcher(),
+                JcaSignatureVerifier(),
+                channel,
+                STDERR,
+                seedFormat = format,
+            ),
             System.currentTimeMillis(),
             parsed.getValue("--version"),
             Path.of(parsed.getValue("--out")),
@@ -82,9 +93,12 @@ internal object SeedArgs {
 
     /** The channel whose wire name is [name] (`compat`, `default`), or null. */
     fun channel(name: String): CrliteChannel? = CrliteChannel.entries.firstOrNull { it.name.lowercase() == name }
+
+    /** The `seedFormat` [text] names, `1` or `2`, or null. */
+    fun format(text: String): Int? = text.toIntOrNull()?.takeIf { it == 1 || it == 2 }
 }
 
 private fun usage(): Nothing {
-    System.err.println("usage: --channel compat|default --version YYYY.MM.DD --out <file>")
+    System.err.println("usage: --channel compat|default --version YYYY.MM.DD --format 1|2 --out <file>")
     exitProcess(2)
 }

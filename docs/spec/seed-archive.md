@@ -25,7 +25,8 @@ and the oldest supported minor (§7.2) read, in the filter format Mozilla signs.
 `seedFormat` 2 from 0.4, so while `revokt.oldestSupportedVersion` names a release below 0.4.0 the job writes
 `seedFormat` 1 and the oldest supported minor's smoke load reads it; while no minor is released the oldest supported
 minor is the job's commit, and the job writes `seedFormat` 2 (`SeedWriterTest`, `DataArtifactPluginFunctionalTest`;
-B146).
+B146). Until revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567), the job writes `seedFormat` 2
+only when the build sets `revokt.seedFormat2`, and `seedFormat` 1 otherwise (B172).
 **The writer** (`buildSeed` and the job's core `SeedJob`, internal to revokt-engine; `SeedWriterTest`): the entries in
 the order `seed.json`, `records.json`, `signature`, `x5u.pem`, `index.bin`, for `seedFormat` 2 then `onecrl/records.json`,
 `onecrl/signature` and `onecrl/x5u.pem` ([onecrl.md §2](onecrl.md#2-onecrl)), then `attachments/<f>` in placement order;

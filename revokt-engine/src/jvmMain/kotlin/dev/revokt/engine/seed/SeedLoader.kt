@@ -28,16 +28,19 @@ import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.fetch.CrliteRecord
 import dev.revokt.engine.fetch.CrliteSchema
 import dev.revokt.engine.fetch.RecordCheck
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.json.JsonParseException
 import dev.revokt.engine.json.JsonString
+import dev.revokt.engine.onecrl.OneCrlRecords
 import dev.revokt.engine.parse.X5uPem
 import dev.revokt.engine.parse.X5uPemRead
 import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.SeedFormatException
 import dev.revokt.engine.seed.parse.SeedHeader
+import dev.revokt.engine.seed.parse.ZipEntry
 import dev.revokt.engine.store.BlobWrite
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.Pointer
@@ -58,10 +61,12 @@ import dev.revokt.engine.update.StoredServe
 import dev.revokt.engine.update.blobsMatch
 import dev.revokt.engine.update.buildIndex
 import dev.revokt.engine.update.install
+import dev.revokt.engine.update.installRecords
 import dev.revokt.engine.update.loadFiles
 import dev.revokt.engine.update.place
 import dev.revokt.engine.update.placeFilters
 import dev.revokt.engine.update.pruneAfter
+import dev.revokt.engine.update.publishStored
 import dev.revokt.engine.update.reflip
 import dev.revokt.engine.update.serveStored
 import dev.revokt.engine.update.servedFile
@@ -100,6 +105,17 @@ internal sealed interface SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
         override fun toString(): String = "Absent"
+    }
+
+    /**
+     * The seed's `seedFormat` carries no part for this loader's dataset (a `seedFormat` 1 seed has no `ONECRL` part,
+     * onecrl.md §2): nothing was read past the header, nothing installed, and nothing is wrong.
+     */
+    class NoPart : SeedLoad {
+        override val storeFailures: Int get() = 0
+        override val warnings: List<RevoktWarning> get() = emptyList()
+
+        override fun toString(): String = "NoPart"
     }
 
     /** `seed.json` names [seedChannel], not the configured channel: `SEED_CHANNEL_MISMATCH`, which `start()` throws. */
@@ -205,11 +221,19 @@ internal class SeedPolicy(
 )
 
 /**
- * Reads, verifies and installs the seed archive [source] opens, for the dataset and channel of [store] (spec §6.5 "Seed
- * archive", issue #138). Blocking: the loader runs it on its dispatcher, or the `start()` caller in the sole-seed
+ * Reads, verifies and installs one part of the seed archive [source] opens, the part of [store]'s dataset (spec §6.5
+ * "Seed archive", issue #138; onecrl.md §2 "The seed"): `CRLITE`, every seed's, or `ONECRL`, a `seedFormat` 2 seed's
+ * `onecrl/` entries. Each part is loaded by its own loader under its own dataset's store, so a failure of one part is
+ * `SEED_UNREADABLE` for that part's dataset alone; a fault of the archive or its header fails both, and is reported
+ * once, by the `CRLITE` loader. Blocking: the loader runs it on its dispatcher, or the `start()` caller in the sole-seed
  * `ENFORCE` path (§4 S bullet), never two at once. Every throwable is caught, an `OutOfMemoryError` included.
+ *
+ * [channel] is the configured CRLite channel, `seed.json`'s to match ([store]'s own for `CRLITE`). [serve] is the
+ * `ONECRL` part's Load steps 3 and 4 and what the snapshot publishes for it (its handler's, with its path evidence,
+ * [installRecords]); null for `CRLITE`.
  */
 @OptIn(dev.revokt.RevoktInternalApi::class)
+@Suppress("LongParameterList") // A part's store, its engine side and, for ONECRL, the channel and the handler's serve.
 internal class SeedLoader(
     private val source: SeedSource,
     private val store: StoreLayout,
@@ -218,33 +242,53 @@ internal class SeedLoader(
     private val verifier: SignatureVerifier,
     private val policy: SeedPolicy,
     private val logger: RevoktLogger,
+    channel: CrliteChannel? = null,
+    private val serve: ((StoredGeneration, UpdaterRecord?) -> DatasetGeneration?)? = null,
+    crliteStore: StoreLayout? = null,
 ) {
-    private val channel: CrliteChannel = store.crliteChannel
+    private val dataset: Dataset = store.dataset
+
+    private val channel: CrliteChannel = channel ?: store.crliteChannel
 
     init {
-        require(store.dataset == Dataset.CRLITE) { "a seed is CRLITE, not ${store.dataset}" }
+        require(dataset == Dataset.CRLITE || dataset == Dataset.ONECRL) { "a seed carries no $dataset" }
+        require((dataset == Dataset.ONECRL) == (serve != null)) { "serve is the ONECRL part's, and only its" }
     }
 
-    /**
-     * The header read alone (§5.1 `start()`): the archive's end record and central directory, the fixed entries
-     * ([SeedArchive.requireFixed]), then `seed.json` and its checks; nothing else is inflated. Null when the header
-     * passes; otherwise the load's end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
-     */
-    @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    fun checkHeader(): SeedLoad? =
-        try {
-            when (val read = header()) {
-                is HeaderRead.Ended -> read.load
-                is HeaderRead.Read -> null
-            }
-        } catch (t: Throwable) {
-            restoreInterrupt(t)
-            unreadable(t.message ?: t.toString(), t, 0)
-        }
+    /** Whether this loader reads the `ONECRL` part. */
+    private val oneCrl: Boolean get() = dataset == Dataset.ONECRL
 
     /**
-     * One load at [nowMillis], in the order of #138 (spec §6.5, §7.2):
-     * 1. The header ([checkHeader]): `seedFormat`, `engineFloor`, `dataset`, `filterFormat` and `channel`.
+     * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
+     * then the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]); nothing else is inflated. Null when the
+     * header passes; otherwise the load's end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
+     */
+    fun checkHeader(): SeedLoad? = reader.header()?.let(::ended)
+
+    /** The read of this seed that both parts' loads share ([SeedReader]): one per logical seed load (onecrl.md §2). */
+    private val reader: SeedReader =
+        SeedReader(
+            source,
+            engine.formats,
+            verifier,
+            policy.pinnedRootSpkis,
+            this.channel,
+            store.maxChangesetRecords,
+            blobs = crliteStore ?: store.takeIf { dataset == Dataset.CRLITE },
+        )
+
+    /**
+     * One read of the seed ([SeedReader.read]), for one logical seed load: the archive opened and checked whole, each
+     * part verified on its own. Pass the same read to each part's [load] so both read one archive.
+     */
+    fun read(): SeedRead = reader.read()
+
+    /**
+     * One load at [nowMillis] of this loader's part of [read], the read of the seed both parts of one logical load share
+     * (steps 1 to 5 are the read's, [SeedReader]), in the order of #138 (spec §6.5, §7.2), of the `CRLITE` part; the
+     * `ONECRL` part's are steps 1 to 4 over its own three entries, its schema, then steps 6 and 9 on its own store:
+     * 1. The header ([checkHeader]): `seedFormat` (1 or 2), `engineFloor`, `dataset`, `filterFormat`, the fixed entries
+     *    of that `seedFormat`, and `channel`.
      * 2. The fixed entries inflated under their caps; then **raw verification** before any JSON is decoded: `x5u.pem`
      *    read as PEM and validated to the pinned root ([validateX5uChain], every check but validity), and `signature`
      *    over `records.json`'s bytes unchanged ([ContentSignature.verifyRawPayload]).
@@ -261,9 +305,10 @@ internal class SeedLoader(
      *    SHA-256, and written as the sync writes it, as its blob (a stored one that re-hashes is reused).
      * 8. `index.bin` rebuilt ([buildIndex]) and byte-compared with the archive's; every placed filter's encoding listed
      *    by the engine, and `seed.json`'s `filterFormat` the full filter's decoded encoding.
-     * 9. The install ([install]): `SIGNED`, `fromSeed`, [Freshness.SEED_SIGNED_TIME], generation id `"<ts>/<last placed
-     *    record id>"`, `updater.json` with `seedInstalledAtMillis` = now and the watermark at `max(watermark, <ts>)`, or
-     *    at `<ts>` when no generation loaded (§7.1). A seed load at `start()` never prunes and never deletes (§6.5).
+     * 9. The install ([install]): `SIGNED`, `fromSeed`, [Freshness.SEED_SIGNED_TIME], the archive's `seedFormat`,
+     *    generation id `"<ts>/<last placed record id>"`, `updater.json` with `seedInstalledAtMillis` = now and the
+     *    watermark at `max(watermark, <ts>)`, or at `<ts>` when no generation loaded (§7.1). A seed load at `start()`
+     *    never prunes and never deletes (§6.5).
      *
      * Any seed fault is [SeedLoad.Unreadable]; a failed `prepare` or `activate` is too (§6.5: "the corresponding load
      * failure, `SEED_UNREADABLE` for the seed"). A read interrupted by the thread's interrupt (okio's `InterruptedIOException`) is `SEED_UNREADABLE` as
@@ -291,53 +336,33 @@ internal class SeedLoader(
         faults: MutableSet<String> = HashSet(),
         cancelled: () -> Boolean = { false },
         sync: Boolean = false,
-    ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync).run()
+        read: SeedRead = read(),
+    ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read).run()
 
-    /** What the header read gave: the archive and its header's `filterFormat`, or the load's end. */
-    private sealed interface HeaderRead {
-        class Read(
-            val archive: SeedArchive,
-            val filterFormat: FilterFormat,
-        ) : HeaderRead
+    /** A [SeedRead.Ended] as this part's load ends: the whole seed's fault, reported by the `CRLITE` loader alone. */
+    private fun ended(read: SeedRead.Ended): SeedLoad =
+        when (read.kind) {
+            SeedRead.Kind.ABSENT -> {
+                SeedLoad.Absent()
+            }
 
-        class Ended(
-            val load: SeedLoad,
-        ) : HeaderRead
-    }
+            SeedRead.Kind.CHANNEL_MISMATCH -> {
+                // The CRLITE loader reports a mismatch, which start() throws; the ONECRL part is not loaded either.
+                val warnings =
+                    if (oneCrl) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            warning(WarningCode.SEED_CHANNEL_MISMATCH, read.detail),
+                        )
+                    }
+                SeedLoad.ChannelMismatch(checkNotNull(read.seedChannel), warnings)
+            }
 
-    /** The header read; seed faults throw [SeedFormatException]. */
-    private fun header(): HeaderRead {
-        val archive = SeedArchive.open(source::open) ?: return HeaderRead.Ended(SeedLoad.Absent())
-        archive.requireFixed()
-        var bytes: ByteArray? = null
-        val entry = checkNotNull(archive.entry(SeedArchive.SEED_JSON))
-        archive.read(listOf(entry to SeedHeader.MAX_BYTES)) { _, b -> bytes = b }
-        val header = SeedHeader.read(checkNotNull(bytes))
-        if (header.seedFormat != SEED_FORMAT) fail("seedFormat ${header.seedFormat}; this engine reads $SEED_FORMAT")
-        if (header.engineFloor > ENGINE_LEVEL) fail("engineFloor ${header.engineFloor} is above this engine's level")
-        if (header.dataset != Dataset.CRLITE.name) fail("dataset ${header.dataset}, not ${Dataset.CRLITE.name}")
-        val format =
-            FilterFormat.entries.firstOrNull { it.name == header.filterFormat }
-                ?: fail("filterFormat ${header.filterFormat} is not a filter format")
-        if (format !in engine.formats) fail("filterFormat $format is not in the engine's ${engine.formats}")
-        if (header.channel != channel.name) {
-            val message = "the seed is for ${header.channel}, the configured channel is ${channel.name}"
-            return HeaderRead.Ended(
-                SeedLoad.ChannelMismatch(header.channel, listOf(warning(WarningCode.SEED_CHANNEL_MISMATCH, message))),
-            )
+            SeedRead.Kind.UNREADABLE -> {
+                unreadable(read.detail, read.cause, 0, part = false)
+            }
         }
-        return HeaderRead.Read(archive, format)
-    }
-
-    /** The verified fixed entries: the records, `<ts>`, the x5u path, the signature, and the bytes kept. */
-    private class Verified(
-        val records: List<JsonObject>,
-        val timestamp: Long,
-        val path: X5uPath,
-        val signature: ByteArray,
-        val recordsJson: ByteArray,
-        val index: ByteArray,
-    )
 
     /**
      * What the store holds for this dataset and channel when the load reads it: the [updater] record, the [pointer]
@@ -359,7 +384,8 @@ internal class SeedLoader(
      * the re-check's prune ([sync]) deletes, after it.
      */
     @OptIn(RevoktInternalApi::class)
-    @Suppress("LongParameterList") // [load]'s inputs.
+    // [load]'s inputs, and one function per step of the load and the seed-load rule, for either part.
+    @Suppress("LongParameterList", "TooManyFunctions")
     private inner class Attempt(
         private val now: Long,
         private val unloadable: Set<String>,
@@ -367,12 +393,14 @@ internal class SeedLoader(
         private val faults: MutableSet<String>,
         private val cancelled: () -> Boolean,
         private val sync: Boolean,
+        private val seed: SeedRead,
     ) {
         /**
          * The files the adopt scan passes over without counting them: [excluded], and at the re-check the generation the
          * engine serves, which a pointer that cannot be trusted is re-flipped to instead ([healed]), never re-served.
          */
-        private val passedOver: Set<String> = if (sync) excluded + setOfNotNull(snapshot.servedFile()) else excluded
+        private val passedOver: Set<String> =
+            if (sync) excluded + setOfNotNull(snapshot.servedFile(dataset)) else excluded
 
         /**
          * [record] as this load writes it: at the re-check, the attempt and the success recorded (spec §4 `sync`, §8,
@@ -424,7 +452,7 @@ internal class SeedLoader(
             val fatalInStore = inStore && isFatal(t)
             if (installing || fatalInStore) storeFailures++
             val detail = if (t is SeedFormatException) t.message.orEmpty() else "the load threw: $t"
-            return unreadable(detail, t, storeFailures)
+            return unreadable(if (oneCrl) "the OneCRL part: $detail" else detail, t, storeFailures)
         }
 
         /** [block] as a store step: a throw from it is a store failure ([thrown]). */
@@ -437,81 +465,104 @@ internal class SeedLoader(
         }
 
         private fun steps(): SeedLoad {
-            val opened =
-                when (val read = header()) {
-                    is HeaderRead.Ended -> return read.load
-                    is HeaderRead.Read -> read
+            val read =
+                when (seed) {
+                    is SeedRead.Ended -> return ended(seed)
+                    is SeedRead.Read -> seed
                 }
-            val archive = opened.archive
-            val verified = verify(archive)
-            val ts = verified.timestamp
-            val crlite =
-                when (val check = CrliteSchema.check(verified.records, channel, store.maxChangesetRecords)) {
-                    is RecordCheck.Passed -> check.records
-                    is RecordCheck.Rejected -> fail("records.json fails the schema: ${check.detail}")
+            if (oneCrl) return oneCrlSteps(read)
+            read.archiveFault?.let { return archiveFaulted(read, it) }
+            val part =
+                when (val crlite = read.crlite) {
+                    is SeedRead.Part.Faulted -> return faulted(crlite)
+                    is SeedRead.Part.Verified -> crlite.value
                 }
-            val records = crlite.map { it.toFilterRecord() }
-            val placed =
-                when (val placement = placeFilters(records, channel)) {
-                    is Placement.Placed -> placement.filters
-                    is IndexBuild.Refused -> fail("records.json builds no generation: $placement")
-                }
-            val byId = crlite.associateBy { it.id }
-            val signed = placed.map { byId.getValue(it.record.id) }
-            signed.firstOrNull { it.attachment.size > RevoktLimits.MAX_FILTER_BYTES }?.let {
-                fail("${it.id} declares ${it.attachment.size} bytes, over MAX_FILTER_BYTES")
-            }
-            val entries = archive.attachments(placed.map { it.record.filename })
+            val signed = part.signed
             val stored = stored { read() }
-            decide(stored, ts, verified.path)?.let { return it }
+            decide(stored, signed.timestamp, signed.path)?.let { return it }
+            committing(stage = true)?.let { return it }
+            staged(read)
             val bodies = Bodies()
-            val bySeedEntry = entries.zip(signed).toMap()
-            val caps = entries.zip(signed) { e, r -> e to minOf(r.attachment.size, RevoktLimits.MAX_FILTER_BYTES) }
-            archive.read(caps) { entry, bytes -> bodies.write(bySeedEntry.getValue(entry), bytes) }
+            val byId = part.crlite.associateBy { it.id }
             val built =
-                when (val build = buildIndex(records, channel) { bodies.read(byId.getValue(it.id)) }) {
+                when (val build = buildIndex(part.records, channel) { bodies.read(byId.getValue(it.id)) }) {
                     is IndexBuild.Built -> build
                     is IndexBuild.Refused -> fail("index.bin cannot be rebuilt: $build")
                 }
-            if (!built.index.contentEquals(verified.index)) fail("the shipped index.bin differs from the rebuilt one")
-            bodies.unlisted(placed)?.let { fail("${it.record.id} is in an encoding the engine does not list") }
+            if (!built.index.contentEquals(part.index)) fail("the shipped index.bin differs from the rebuilt one")
+            bodies.unlisted(part.placed)?.let { fail("${it.record.id} is in an encoding the engine does not list") }
             val pending =
                 PendingGeneration(
-                    file(verified),
+                    file(signed, read.seedFormat),
                     built.filters,
                     built.index,
-                    bodies.format(placed, opened.filterFormat),
+                    bodies.format(part.placed, read.filterFormat),
                 )
             // §7.1: a seed that installs because no generation loaded (no trustworthy pointer, nothing live in the
             // engine) sets the watermark to its <ts>, as the sync's install does; beside a loaded generation it keeps the
             // max.
-            val engineLive = snapshot.snapshot.datasets[Dataset.CRLITE]?.generationId
-            val noneLoaded = !stored.trusted && engineLive == null
-            return installed(pending, stored.updater, noneLoaded = noneLoaded)
+            return installed(pending, stored.updater, noneLoaded = noneLoaded(stored))
         }
 
         /**
-         * Steps 2 to 4: the fixed entries read in one pass, verified as raw bytes, then decoded and checked at `<ts>`.
-         * Every failure is a seed fault.
+         * The `ONECRL` part (onecrl.md §2 "The seed"), verified and schema-checked by the read ([SeedReader]): the store
+         * read and the seed-load rule ([decide]) on this dataset's store, then the records-only install
+         * ([installedRecords]). No attachment, no `index.bin`. An archive fault the `CRLITE` part's load found since the
+         * read fails it as the whole seed's.
          */
-        private fun verify(archive: SeedArchive): Verified {
-            val fixed = HashMap<String, ByteArray>()
-            val caps =
-                listOf(
-                    SeedArchive.RECORDS to RevoktLimits.MAX_JSON_BYTES,
-                    SeedArchive.SIGNATURE to MAX_SIGNATURE_BYTES,
-                    SeedArchive.X5U to RevoktLimits.MAX_X5U_BYTES,
-                    SeedArchive.INDEX to C2spIndex.MAX_BYTES.toLong(),
-                )
-            val wanted = caps.map { (name, cap) -> checkNotNull(archive.entry(name)) to cap }
-            archive.read(wanted) { e, b -> fixed[e.name] = b }
-            val recordsJson = fixed.getValue(SeedArchive.RECORDS)
-            val signature = fixed.getValue(SeedArchive.SIGNATURE)
-            val x5u = fixed.getValue(SeedArchive.X5U)
-            val signed = verifySignedRecords(recordsJson, signature, x5u, policy.pinnedRootSpkis, verifier)
-            val index = fixed.getValue(SeedArchive.INDEX)
-            return Verified(signed.records, signed.timestamp, signed.path, signature, recordsJson, index)
+        private fun oneCrlSteps(read: SeedRead.Read): SeedLoad {
+            // The whole archive's fault takes precedence over this part's own: it ends both parts as the seed's.
+            read.archiveFault?.let { return archiveFaulted(read, it) }
+            val signed =
+                when (val part = read.oneCrl) {
+                    null -> return SeedLoad.NoPart()
+                    is SeedRead.Part.Faulted -> return faulted(part)
+                    is SeedRead.Part.Verified -> part.value
+                }
+            val stored = stored { read() }
+            decide(stored, signed.timestamp, signed.path)?.let { return it }
+            committing()?.let { return it }
+            return installedRecords(file(signed, read.seedFormat), stored.updater, noneLoaded(stored))
         }
+
+        /**
+         * The commit gate staged every attachment of [read]'s `CRLITE` part as its blob, verified; the install reads those,
+         * never the archive. A staging write that failed is this install's store failure; a re-written blob of a
+         * generation this load counted as rejected is that fault, counted once (#235).
+         */
+        private fun staged(read: SeedRead.Read) {
+            read.stagingFault?.let { stored { throw it } }
+            if (!read.staged) stored { error("the commit gate staged no blob for this install") }
+            if (!rejected) read.rewritten.forEach { fault(it.hex()) }
+        }
+
+        /**
+         * The commit gate (verify all, then commit; onecrl.md §2): before this part's first write, the read's
+         * [SeedRead.Read.commitGate] passes the archive whole, every attachment body checked against its signed record,
+         * staging the `CRLITE` part's bodies when [stage] (its install). Null when it passed; otherwise the load ends as
+         * the whole seed's fault, and nothing is written.
+         */
+        private fun committing(stage: Boolean = false): SeedLoad? {
+            val read = seed as? SeedRead.Read ?: return null
+            return read.commitGate(stage)?.let { archiveFaulted(read, it) }
+        }
+
+        /**
+         * The archive's fault [detail], found after the read's own checks: `SEED_UNREADABLE` for both parts, reported once,
+         * as the seed's (`CRLITE`), by whichever part meets it first.
+         */
+        private fun archiveFaulted(
+            read: SeedRead.Read,
+            detail: String,
+        ): SeedLoad = unreadable(detail, null, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
+
+        /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
+        private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
+            unreadable(if (oneCrl) "the OneCRL part: ${part.detail}" else part.detail, part.cause, storeFailures)
+
+        /** Whether no generation of this dataset loaded: no trustworthy pointer and nothing live in the engine (§7.1). */
+        private fun noneLoaded(stored: Stored): Boolean =
+            !stored.trusted && snapshot.snapshot.datasets[dataset]?.generationId == null
 
         /**
          * `updater.json`, the pointer, and each generation it names through Load's steps 1 and 2 (the decisions on #138
@@ -594,10 +645,7 @@ internal class SeedLoader(
             ts: Long,
             seed: X5uPath,
         ): SeedLoad? {
-            val engineLive =
-                snapshot.snapshot.datasets[Dataset.CRLITE]
-                    ?.takeIf { it.generationId != null }
-                    ?.sourceTimestampMillis
+            val engineLive = servedTimestamp()
             if (stored.trusted) {
                 val liveTs = checkNotNull(stored.live).timestampMillis
                 val notOlder = listOfNotNull(engineLive, liveTs).maxOrNull()?.takeIf { it >= ts }
@@ -607,24 +655,13 @@ internal class SeedLoader(
             val floor = maxOf(ts + 1, engineLive ?: Long.MIN_VALUE)
             val candidates = stored { scan(floor) }
             val adopted = candidates.firstOrNull { (name, file) -> stored { adoptable(name, file, seed) } }
-            if (adopted != null) {
-                val (name, file) = adopted
-                if (sync) return servedAdoption(stored, name, file)
-                stored {
-                    // The record read (an absent or malformed one replaced), its watermark raised to the adopted <ts>,
-                    // before the flip: a failed flip then leaves an honest failure, and the next load adopts again.
-                    val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
-                    store.writeUpdater(attempted(stored.updater.copy(watermarkMillis = watermark)), now)
-                    store.point(Pointer(name, null))
-                }
-                logger.safeLog(LogLevel.INFO, "${store.root}: adopted $name, newer than the seed's $ts")
-                return SeedLoad.Adopted(name, file.lastModified, storeFailures)
-            }
+            if (adopted != null) return adopt(stored, adopted.first, adopted.second, ts)
             // A served generation newer than the seed is kept; so is the previous the chain fell back to ([excluded])
             // when not older, as rule (a) keeps it (#336). An equal one otherwise is the seed's own, whose flip failed:
             // the seed installs again and heals the pointer.
             val kept = engineLive?.takeIf { it > ts || (passedOver.isNotEmpty() && it >= ts) } ?: return null
             if (sync) {
+                committing()?.let { return it }
                 healed(stored, ts, kept)?.let { return it }
                 // An equal served generation that fails Load's steps 1 to 3: the seed installs over it, as the sync's
                 // heal-install does (§6.5).
@@ -632,6 +669,39 @@ internal class SeedLoader(
             }
             return skipped(stored, ts, kept)
         }
+
+        /**
+         * Rule (b)'s adoption of the stored generation [name] ([file]), newer than the seed at [ts], once the commit gate
+         * passed: at the re-check, served first ([servedAdoption]); at `start()`, `updater.json` written from the record
+         * read with its watermark raised to the adopted `<ts>`, then the pointer flipped to it alone.
+         */
+        private fun adopt(
+            stored: Stored,
+            name: String,
+            file: GenerationFile,
+            ts: Long,
+        ): SeedLoad {
+            committing()?.let { return it }
+            if (sync) return servedAdoption(stored, name, file)
+            stored {
+                // The record read (an absent or malformed one replaced), its watermark raised to the adopted <ts>,
+                // before the flip: a failed flip then leaves an honest failure, and the next load adopts again.
+                val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
+                store.writeUpdater(attempted(stored.updater.copy(watermarkMillis = watermark)), now)
+                store.point(Pointer(name, null))
+            }
+            logger.safeLog(LogLevel.INFO, "${store.root}: adopted $name, newer than the seed's $ts")
+            return SeedLoad.Adopted(name, file.lastModified, storeFailures)
+        }
+
+        /**
+         * The signed `<ts>` of the generation of this dataset the engine serves, or null: a `LAST_VERIFIED_POLL`
+         * generation's age is its last verified poll, so its signed `<ts>` is [DatasetGeneration.signedTimestampMillis].
+         */
+        private fun servedTimestamp(): Long? =
+            snapshot.snapshot.datasets[dataset]
+                ?.takeIf { it.generationId != null }
+                ?.let { it.signedTimestampMillis ?: it.sourceTimestampMillis }
 
         /**
          * The re-check's rule (b) adoption of [name] ([file]), in the install's order (spec §6.5): the generation served
@@ -646,8 +716,16 @@ internal class SeedLoader(
             name: String,
             file: GenerationFile,
         ): SeedLoad {
-            val before = snapshot.servedFile()
-            val served = stored { serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger) }
+            val before = snapshot.servedFile(dataset)
+            val served =
+                stored {
+                    val serve = serve
+                    if (serve == null) {
+                        serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger)
+                    } else {
+                        publishStored(name, store, snapshot) { serve(it, stored.updater) }
+                    }
+                }
             if (served is StoredServe.Failed) {
                 fault(name)
                 logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
@@ -683,7 +761,7 @@ internal class SeedLoader(
             ts: Long,
             kept: Long,
         ): SeedLoad? {
-            val served = snapshot.servedFile() ?: return null
+            val served = snapshot.servedFile(dataset) ?: return null
             val generation = (stored { store.stored(served) } as? StoreRead.Found)?.value
             if (generation == null || !stored { store.blobsMatch(generation) }) {
                 if (fault(served)) logger.safeLog(LogLevel.WARN, "${store.root}: the served $served does not re-read")
@@ -736,7 +814,8 @@ internal class SeedLoader(
             stored: Stored,
             ts: Long,
             kept: Long,
-        ): SeedLoad.Skipped {
+        ): SeedLoad {
+            if (sync) committing()?.let { return it }
             val written = if (sync) attempted(stored.updater).also { stored { store.writeUpdater(it, now) } } else null
             return SeedLoad.Skipped(ts, kept, storeFailures, written)
         }
@@ -792,8 +871,9 @@ internal class SeedLoader(
         ): Boolean {
             val generation = store.place(name, file) ?: return false
             // The whole of every filter decoded (§6.5): an adopt writes updater.json and flips the pointer before any
-            // prepare, so a filter whose coverage reads and whose rest does not decode is never adopted.
-            store.loadFiles(generation, read = FilterRead.WHOLE) ?: return false
+            // prepare, so a filter whose coverage reads and whose rest does not decode is never adopted. An ONECRL
+            // generation has no filter: its Load steps 3 and 4 are void (store.md), and step 2 is its schema.
+            if (!oneCrl) store.loadFiles(generation, read = FilterRead.WHOLE) ?: return false
             val seedLeaf =
                 seed.links[0]
                     .der
@@ -809,21 +889,6 @@ internal class SeedLoader(
         /** The bodies of the seed's generation, each written as its blob as it is inflated. */
         private inner class Bodies {
             private val encodings = HashMap<String, Encoding?>()
-
-            /** [bytes], [r]'s attachment as inflated: checked against its signed size and hash, then written. */
-            fun write(
-                r: CrliteRecord,
-                bytes: ByteArray,
-            ) {
-                val sha256 = r.attachment.sha256
-                if (bytes.size.toLong() != r.attachment.size || bytes.toByteString().sha256() != sha256) {
-                    fail("attachments/${r.attachment.filename} does not match its signed size and hash")
-                }
-                stored {
-                    // A blob of a generation this load counted as rejected is that fault, counted once (#235).
-                    if (store.putBlob(bytes) == BlobWrite.REWRITTEN && !rejected) fault(sha256.hex())
-                }
-            }
 
             /** [r]'s body as written, re-hashed, for [buildIndex]; its encoding is noted. */
             fun read(r: CrliteRecord): ByteArray {
@@ -856,18 +921,22 @@ internal class SeedLoader(
         }
 
         /**
-         * The seed's generation file (spec §6.5): its verified records and `<ts>`, the signature that verified them and its
-         * leaf's SHA-256, [Freshness.SEED_SIGNED_TIME] and `seedFormat`.
+         * The seed part's generation file (spec §6.5): its verified records and `<ts>`, the signature that verified them
+         * and its leaf's SHA-256, and the archive's [seedFormat]; [Freshness.SEED_SIGNED_TIME] for `CRLITE`, and for
+         * `ONECRL` [Freshness.LAST_VERIFIED_POLL] with no channel (onecrl.md §2).
          */
-        private fun file(verified: Verified): GenerationFile {
+        private fun file(
+            verified: VerifiedPart,
+            seedFormat: Int,
+        ): GenerationFile {
             val raw =
                 RawSignature.decode(verified.signature.decodeToString()) ?: fail("the signature is not raw r || s")
             val records = ContentSignature.payloadRecords(verified.records) ?: fail("records.json is not a payload")
             return GenerationFile(
-                dataset = Dataset.CRLITE,
-                channel = channel,
-                freshness = Freshness.SEED_SIGNED_TIME,
-                seedFormat = SEED_FORMAT.toInt(),
+                dataset = dataset,
+                channel = channel.takeIf { !oneCrl },
+                freshness = if (oneCrl) Freshness.LAST_VERIFIED_POLL else Freshness.SEED_SIGNED_TIME,
+                seedFormat = seedFormat,
                 signature = raw.toByteString(),
                 signerLeafSha256 =
                     verified.path.links[0]
@@ -904,14 +973,54 @@ internal class SeedLoader(
             val publication =
                 Publication(
                     true,
-                    SEED_FORMAT.toInt(),
+                    checkNotNull(pending.file.seedFormat),
                     gateOpen,
                     now,
                     pointerCounted = true,
                     counted = counted + unloadable,
                 )
             installing = true
-            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled)
+            val others = (seed as? SeedRead.Read)?.beforeActivate ?: { true }
+            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled, others)
+            return ended(result, ts, updated)
+        }
+
+        /**
+         * The `ONECRL` part's install (onecrl.md §2): [installRecords] of [file] over the [read] record, with the watermark
+         * as [installed] sets it, `seedInstalledAtMillis` = now, and `datasetVerifiedPollAtMillis` the part's signed
+         * `<ts>` (a seed load is no poll, so the generation ages from that `<ts>` until a sync verifies, B151); published
+         * through the handler's [serve]. Pruned after at the re-check only, as [installed].
+         */
+        private fun installedRecords(
+            file: GenerationFile,
+            read: UpdaterRecord,
+            noneLoaded: Boolean,
+        ): SeedLoad {
+            val ts = file.lastModified
+            val raised = maxOf(read.watermarkMillis ?: Long.MIN_VALUE, ts)
+            val updated =
+                attempted(
+                    read.copy(
+                        watermarkMillis = if (noneLoaded) ts else raised,
+                        seedInstalledAtMillis = now,
+                        datasetVerifiedPollAtMillis = ts,
+                    ),
+                )
+            val gateOpen = !policy.fetchingSource || (read.datasetLastAttemptAtMillis ?: Long.MIN_VALUE) >= now
+            val publication =
+                Publication(true, file.seedFormat, gateOpen, now, pointerCounted = true, counted = counted + unloadable)
+            installing = true
+            val serve = checkNotNull(serve)
+            val result = installRecords(file, store, snapshot, publication, updated, logger) { serve(it, updated) }
+            return ended(result, ts, updated)
+        }
+
+        /** How an install of the seed part at [ts] ([updated] written) ended, as a [SeedLoad]. */
+        private fun ended(
+            result: InstallResult,
+            ts: Long,
+            updated: UpdaterRecord,
+        ): SeedLoad {
             storeFailures += result.storeFailures
             return when (result) {
                 is InstallResult.Installed -> {
@@ -947,34 +1056,50 @@ internal class SeedLoader(
         }
     }
 
+    /**
+     * `SEED_UNREADABLE` for [detail]. A fault of the archive or its header, before [part] began, is the whole seed's: the
+     * `CRLITE` loader logs and reports it, and the `ONECRL` loader, which meets the same fault, neither.
+     */
     private fun unreadable(
         detail: String,
         cause: Throwable?,
         storeFailures: Int,
+        part: Boolean = true,
+        dataset: Dataset = this.dataset,
+        claimed: Boolean? = null,
     ): SeedLoad.Unreadable {
-        logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
+        // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
+        val reported = claimed ?: (!oneCrl || part)
+        if (reported) logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
         return SeedLoad.Unreadable(
             detail,
             cause,
             storeFailures,
-            listOf(warning(WarningCode.SEED_UNREADABLE, detail)),
+            if (reported) listOf(warning(WarningCode.SEED_UNREADABLE, detail, dataset)) else emptyList(),
         )
     }
 
     private fun warning(
         code: WarningCode,
         message: String,
+        dataset: Dataset = this.dataset,
     ): RevoktWarning =
         RevoktWarning
             .Builder()
             .code(code)
-            .dataset(Dataset.CRLITE)
+            .dataset(dataset)
             .message("seed: $message")
             .build()
 
     companion object {
-        /** The `seedFormat` this engine reads and [buildIndex] writes (spec §6.5: its output is frozen per format). */
+        /**
+         * The `seedFormat` the writer writes by default: 1, which every supported minor reads (spec §6.5 "The published
+         * format"). [buildIndex]'s output is frozen per format and the same in 1 and 2.
+         */
         const val SEED_FORMAT: Long = 1
+
+        /** The `seedFormat`s this engine reads: 1, and 2, which adds the `ONECRL` part (onecrl.md §2). */
+        val SEED_FORMATS: LongRange = 1L..2L
 
         /** The level `engineFloor` is compared with: a seed whose floor is above it is `SEED_UNREADABLE` (§6.5). */
         const val ENGINE_LEVEL: Long = 1

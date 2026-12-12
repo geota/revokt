@@ -63,8 +63,10 @@ abstract class SeedTimestampExec : JavaExec() {
  * set sees only revokt-jsse's API (the public builder and its `@RevoktInternalApi` engine seam).
  *
  * Per channel, none of them part of `check` (they reach Mozilla):
- * - `writeSeed<Channel>`: the job, on Temurin 21 ([jobLauncher]), writes `build/seed/revokt-seed-<channel>.zip`;
- *   it needs `-Prevokt.seedVersion=YYYY.MM.DD` and is never up to date;
+ * - `writeSeed<Channel>`: the job, on Temurin 21 ([jobLauncher]), writes `build/seed/revokt-seed-<channel>.zip` in
+ *   the `seedFormat` both this commit and the oldest supported minor read ([OldestSupported.seedFormat]: 1 while that
+ *   minor is below 0.4.0, else 2, which adds OneCRL, and 2 only with `-Prevokt.seedFormat2=true` until #567); it needs
+ *   `-Prevokt.seedVersion=YYYY.MM.DD` and is never up to date;
  * - `seedJar<Channel>`: the jar an app bundles, holding that archive, stored, as `revokt/seed-<channel>.zip`, the
  *   data licence text as `META-INF/LICENSE-DATA` and in the manifest, and nothing else;
  * - `verifySeedJar<Channel>` ([VerifySeedJarTask]) and `smokeLoadSeed<Channel>`, which starts a `Revokt` on the jar
@@ -162,6 +164,10 @@ class DataArtifactPlugin : Plugin<Project> {
             configureTestLogging(project, this)
         }
 
+        // The seedFormat every write job writes: the newest both this commit and the oldest supported minor read.
+        // Format 2 only when the build opts in (-Prevokt.seedFormat2=true): no workflow does until #567 (B172).
+        val format2 = providers.gradleProperty(OldestSupported.FORMAT_2_PROPERTY).getOrElse("false").trim() == "true"
+        val seedFormat = checkNotNull(OldestSupported.seedFormat(oldestVersion, format2)).toString()
         val version: Provider<String> = providers.gradleProperty(DataArtifacts.VERSION_PROPERTY)
         val jarVersion = version.getOrElse(UNSET_VERSION)
         val launcher = jobLauncher()
@@ -212,7 +218,16 @@ class DataArtifactPlugin : Plugin<Project> {
                                 ?: throw GradleException(
                                     "writeSeed$suffix needs -P${DataArtifacts.VERSION_PROPERTY}=YYYY.MM.DD, the run's UTC date (spec §7.2).",
                                 )
-                            listOf("--channel", channel, "--version", v, "--out", out.get().asFile.absolutePath)
+                            listOf(
+                                "--channel",
+                                channel,
+                                "--version",
+                                v,
+                                "--format",
+                                seedFormat,
+                                "--out",
+                                out.get().asFile.absolutePath,
+                            )
                         },
                     )
                     outputs.upToDateWhen { false }
@@ -231,7 +246,7 @@ class DataArtifactPlugin : Plugin<Project> {
                     javaLauncher.set(launcher)
                     classpath = smoke.runtimeClasspath + files(jar)
                     mainClass.set(SMOKE_MAIN)
-                    args("--channel", channel)
+                    args("--channel", channel, "--format", seedFormat)
                     notCompatibleWithConfigurationCache("runs after the network write")
                 }
             if (smokeOldest == null) {
@@ -249,7 +264,7 @@ class DataArtifactPlugin : Plugin<Project> {
                     javaLauncher.set(launcher)
                     classpath = smokeOldest.runtimeClasspath + files(jar)
                     mainClass.set(SMOKE_MAIN)
-                    args("--channel", channel)
+                    args("--channel", channel, "--format", seedFormat)
                     notCompatibleWithConfigurationCache("runs after the network write")
                 }
             }
@@ -287,30 +302,39 @@ class DataArtifactPlugin : Plugin<Project> {
         // The check path: the same tasks over the committed test-signed fixture, no network.
         val fixture = layout.projectDirectory.dir("src/test/resources/fixture")
         val corpus = rootProject.layout.projectDirectory.dir("corpus/clubcard")
-        val writeTest =
-            tasks.register<SeedArchiveExec>("writeTestSeed") {
-                description = "Writes the compat seed archive from the committed test-signed fixture (no network)."
-                group = "verification"
-                javaLauncher.set(launcher)
-                classpath = sourceSets.getByName("test").runtimeClasspath
-                mainClass.set(TEST_JOB_MAIN)
-                inputs.dir(fixture).withPropertyName("fixture")
-                inputs.dir(corpus).withPropertyName("corpus")
-                archive.set(layout.buildDirectory.file("test-seed/revokt-seed-compat.zip"))
-                val out = archive
-                argumentProviders.add(
-                    CommandLineArgumentProvider {
-                        listOf(
-                            "--fixture",
-                            fixture.asFile.absolutePath,
-                            "--corpus",
-                            corpus.asFile.absolutePath,
-                            "--out",
-                            out.get().asFile.absolutePath,
-                        )
-                    },
-                )
-            }
+        fun writeTestSeed(
+            name: String,
+            format: String,
+            path: String,
+        ) = tasks.register<SeedArchiveExec>(name) {
+            description = "Writes a seedFormat $format compat seed archive from the committed test-signed fixture (no network)."
+            group = "verification"
+            javaLauncher.set(launcher)
+            classpath = sourceSets.getByName("test").runtimeClasspath
+            mainClass.set(TEST_JOB_MAIN)
+            inputs.dir(fixture).withPropertyName("fixture")
+            inputs.dir(corpus).withPropertyName("corpus")
+            inputs.property("seedFormat", format)
+            archive.set(layout.buildDirectory.file(path))
+            val out = archive
+            argumentProviders.add(
+                CommandLineArgumentProvider {
+                    listOf(
+                        "--fixture",
+                        fixture.asFile.absolutePath,
+                        "--corpus",
+                        corpus.asFile.absolutePath,
+                        "--format",
+                        format,
+                        "--out",
+                        out.get().asFile.absolutePath,
+                    )
+                },
+            )
+        }
+        val writeTest = writeTestSeed("writeTestSeed", seedFormat, "test-seed/revokt-seed-compat.zip")
+        // SeedTimestampTest's archives, one per seedFormat, whatever format the build writes.
+        val testFormats = listOf("1", "2").associateWith { writeTestSeed("writeTestSeedFormat$it", it, "test-seed/format-$it.zip") }
         val testJar = seedJar("testSeedJar", "compat", writeTest.flatMap { it.archive }, licence, "check", "test-seed")
         val verifyTest = verifySeedJar("verifyTestSeedJar", "compat", testJar, writeTest.flatMap { it.archive })
         val smokeTest =
@@ -323,24 +347,23 @@ class DataArtifactPlugin : Plugin<Project> {
                 mainClass.set(TEST_SMOKE_MAIN)
                 inputs.files(testJar).withPropertyName("jar")
                 inputs.file(fixture.file("pin.txt")).withPropertyName("pin")
-                args("--channel", "compat", "--pin-file", fixture.file("pin.txt").asFile.absolutePath)
+                args("--channel", "compat", "--format", seedFormat, "--pin-file", fixture.file("pin.txt").asFile.absolutePath)
                 val marker = layout.buildDirectory.file("test-seed/smoke-load.ok")
                 outputs.file(marker)
                 doLast { marker.get().asFile.writeText("ok\n") }
             }
 
-        // SeedTimestampTest re-verifies the check path's jar through the floor check's entry, under the fixture's pin.
+        // SeedTimestampTest re-verifies an archive of each seedFormat through the floor check's entry, under the
+        // fixture's pin.
         tasks.named<Test>("test") {
-            val testJarFile = testJar.flatMap { it.archiveFile }
+            val archives = testFormats.mapValues { (_, task) -> task.flatMap { it.archive } }
             val pin = fixture.file("pin.txt")
-            inputs.files(testJarFile).withPropertyName("testSeedJar")
+            archives.forEach { (format, file) -> inputs.files(file).withPropertyName("testSeedFormat$format") }
             inputs.file(pin).withPropertyName("pin")
             jvmArgumentProviders.add(
                 CommandLineArgumentProvider {
-                    listOf(
-                        "-Drevokt.testSeedJar=${testJarFile.get().asFile.absolutePath}",
-                        "-Drevokt.testSeedPin=${pin.asFile.absolutePath}",
-                    )
+                    archives.map { (format, file) -> "-Drevokt.testSeedFormat$format=${file.get().asFile.absolutePath}" } +
+                        "-Drevokt.testSeedPin=${pin.asFile.absolutePath}"
                 },
             )
         }

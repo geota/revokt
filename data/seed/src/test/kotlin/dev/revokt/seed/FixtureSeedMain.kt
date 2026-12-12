@@ -17,13 +17,14 @@ import java.nio.file.Path
 import kotlin.system.exitProcess
 
 /**
- * The check path's job (`writeTestSeed`, #145): `--fixture <dir> --corpus <corpus/clubcard> --out <file>`. The same
+ * The check path's job (`writeTestSeed`, #145): `--fixture <dir> --corpus <corpus/clubcard> --format 1|2 --out <file>`. The same
  * [SeedJob.write] and [run] as `writeSeed<Channel>`, over [FixtureFetcher] instead of the network and under the
  * fixture's test pin instead of Mozilla's, at the fixture's clock and version. The fixture is test-signed
  * (`SeedCheckFixtureWriter` in revokt-engine's tests): no real or Mozilla key.
  */
 fun main(args: Array<String>) {
-    val parsed = SeedArgs.parse(args, setOf("--fixture", "--corpus", "--out")) ?: exitProcess(2)
+    val parsed = SeedArgs.parse(args, setOf("--fixture", "--corpus", "--format", "--out")) ?: exitProcess(2)
+    val format = SeedArgs.format(parsed.getValue("--format")) ?: exitProcess(2)
     val fixture = Path.of(parsed.getValue("--fixture"))
     val fetcher = FixtureFetcher(fixture, Path.of(parsed.getValue("--corpus")))
     val pin = hex(Files.readString(fixture.resolve("pin.txt")).trim())
@@ -32,7 +33,7 @@ fun main(args: Array<String>) {
             .newBuilder()
             .pinnedRootSpkiSha256s(listOf(pin))
             .build()
-    val job = SeedJob(source, fetcher, JcaSignatureVerifier(), CrliteChannel.COMPAT, STDERR)
+    val job = SeedJob(source, fetcher, JcaSignatureVerifier(), CrliteChannel.COMPAT, STDERR, seedFormat = format)
     val now = Files.readString(fixture.resolve("now.txt")).trim().toLong()
     val version = Files.readString(fixture.resolve("version.txt")).trim()
     val status = run(job, now, version, Path.of(parsed.getValue("--out")))

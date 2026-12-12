@@ -21,11 +21,16 @@ import java.io.IOException
 
 /** What [verifySeedSignature] found. */
 internal sealed interface SeedSignature {
-    /** The seed's content signature verifies, at its signed `<ts>`, [timestampMillis]. */
+    /**
+     * The seed's content signature verifies, at its signed `<ts>`, [timestampMillis]; and, for a seed that carries a
+     * OneCRL part (`onecrl/records.json`, onecrl.md §2), that part's verifies too, at its own [oneCrlTimestampMillis].
+     */
     class Verified(
         val timestampMillis: Long,
+        val oneCrlTimestampMillis: Long? = null,
     ) : SeedSignature {
-        override fun toString(): String = "Verified($timestampMillis)"
+        override fun toString(): String =
+            "Verified($timestampMillis${oneCrlTimestampMillis?.let { ", OneCRL $it" } ?: ""})"
     }
 
     /** It does not, for [detail]. */
@@ -46,6 +51,10 @@ internal sealed interface SeedSignature {
  * - `records.json`, `signature` and `x5u.pem` under the loader's caps, then [verifySignedRecords], the loader's own
  *   steps 2 to 4: the x5u chain inside the archive validated to [source]'s pins, the raw content signature over
  *   `records.json`, the canonical payload, which gives the `<ts>`, and the x5u validity at that `<ts>`.
+ *
+ * - when the archive holds `onecrl/records.json` (a `seedFormat` 2 seed's OneCRL part, onecrl.md §2), its
+ *   `onecrl/signature` and `onecrl/x5u.pem` too, under the same caps, and [verifySignedRecords] over them: the part's
+ *   own `<ts>`, the job's OneCRL floor. Whether the entry is there is read from the archive, never from `seed.json`.
  *
  * The archive is read by [SeedArchive], which every seed load reads it with, without [SeedArchive.requireFixed]'s
  * layout check. No clock is read. Every refusal is [SeedSignature.Refused], any throwable included, an
@@ -81,7 +90,7 @@ internal fun verifySeedSignature(
                 source.pinnedRootSpkis,
                 verifier,
             )
-        SeedSignature.Verified(signed.timestamp)
+        SeedSignature.Verified(signed.timestamp, oneCrlTimestamp(archive, source, verifier))
     } catch (e: SeedFormatException) {
         SeedSignature.Refused(e.message ?: e.toString())
     } catch (e: IOException) {
@@ -90,6 +99,34 @@ internal fun verifySeedSignature(
         restoreInterrupt(t)
         SeedSignature.Refused("the check threw: $t")
     }
+}
+
+/**
+ * The signed `<ts>` of [archive]'s OneCRL part, verified as [verifySeedSignature] verifies the CRLite part, or null when
+ * the archive holds no `onecrl/records.json`. A part missing its signature or x5u entry is a [SeedFormatException].
+ */
+private fun oneCrlTimestamp(
+    archive: SeedArchive,
+    source: MozillaRemoteSettings,
+    verifier: SignatureVerifier,
+): Long? {
+    archive.entry(SeedArchive.ONECRL_RECORDS) ?: return null
+    val caps =
+        listOf(
+            SeedArchive.ONECRL_RECORDS to RevoktLimits.MAX_JSON_BYTES,
+            SeedArchive.ONECRL_SIGNATURE to SeedLoader.MAX_SIGNATURE_BYTES,
+            SeedArchive.ONECRL_X5U to RevoktLimits.MAX_X5U_BYTES,
+        )
+    val wanted = caps.map { (name, cap) -> (archive.entry(name) ?: unreadable("the archive holds no $name")) to cap }
+    val bytes = HashMap<String, ByteArray>()
+    archive.read(wanted) { e, b -> bytes[e.name] = b }
+    return verifySignedRecords(
+        bytes.getValue(SeedArchive.ONECRL_RECORDS),
+        bytes.getValue(SeedArchive.ONECRL_SIGNATURE),
+        bytes.getValue(SeedArchive.ONECRL_X5U),
+        source.pinnedRootSpkis,
+        verifier,
+    ).timestamp
 }
 
 /** The [CrliteChannel] that `seed.json`'s [bytes] name as `channel`; anything else is a [SeedFormatException]. */
