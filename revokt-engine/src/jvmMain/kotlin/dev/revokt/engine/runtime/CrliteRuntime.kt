@@ -44,6 +44,7 @@ import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedPolicy
 import dev.revokt.engine.seed.SeedRead
+import dev.revokt.engine.seed.fatalSeen
 import dev.revokt.engine.store.OpenedStore
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
@@ -787,12 +788,14 @@ public class CrliteRuntime internal constructor(
         // Only a fatal error escapes recover(). Write everything, then activate once: the ONECRL store must read first;
         // CRLite's re-run writes its blobs and generation file, OneCRL's part writes between CRLite's prepare and its
         // activate (an unresolved one stops it), and CRLite's activation is the commit; close() is checked up to it.
+        // Fatal first: once the read has seen a fatal error, nothing more is written or activated (only the
+        // post-activation swap below), exactly as once close() cancelled.
+        val stop = { syncsCancelled() || read.fatalSeen() != null }
         val fatal =
             guarded("resetState()'s store step threw") {
                 val part =
-                    oneCrlSeed.reseeding(nowMillis, reloaded, read, counters::storeFailures, ::syncsCancelled)
-                        ?: return@guarded
-                recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read, ::syncsCancelled)
+                    oneCrlSeed.reseeding(nowMillis, reloaded, read, counters::storeFailures, stop) ?: return@guarded
+                recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read, stop)
                 oneCrlUnresolved = part.finish()
             }
         // Once CRLite activated, the reset is complete whatever followed (an engine with no published CRLite generation
@@ -800,7 +803,7 @@ public class CrliteRuntime internal constructor(
         // swaps nothing: the old generations stay. A fatal error met anywhere (the store step, a load's installer, store
         // or coverage getter, the recovery) fails the call once the state is consistent: never a success (#563 review).
         val activated = (read as? SeedRead.Read)?.crliteActivated == true
-        val seen = fatal ?: (read as? SeedRead.Read)?.fatal ?: recovery?.cause?.takeIf(::isFatal)
+        val seen = listOfNotNull(fatal, read.fatalSeen(), recovery?.cause?.takeIf(::isFatal)).firstOrNull()
         val settled = reloaded.settled(recovery, oneCrlUnresolved || seen != null, syncsCancelled(), activated)
         if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, seen))
         settle(settled)

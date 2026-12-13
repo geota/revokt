@@ -52,6 +52,9 @@ internal sealed interface SeedRead {
         val cause: Throwable? = null,
         val seedChannel: String? = null,
     ) : SeedRead {
+        /** [cause] when it is fatal (a verifier's or the source's `OutOfMemoryError`): the logical load's fatal. */
+        val fatal: Throwable? get() = cause?.takeIf(::isFatal)
+
         override fun toString(): String = "Ended($kind: $detail)"
     }
 
@@ -103,7 +106,11 @@ internal sealed interface SeedRead {
         var crliteActivated = false
             private set
 
-        /** The first fatal error a load of this read met (an installer's, a store's, a coverage getter's); null if none. */
+        /**
+         * The first fatal error a load of this read met (a staging write's or the archive's, noted when it happens; an
+         * installer's, a store's, a coverage getter's, noted as its load ends); null if none. A later fault never
+         * replaces it.
+         */
         @Volatile
         var fatal: Throwable? = null
             private set
@@ -179,7 +186,10 @@ internal sealed interface SeedRead {
             } catch (t: Throwable) {
                 restoreInterrupt(t)
                 archiveFault = t.message ?: t.toString()
-                if (isFatal(t)) throw t
+                if (isFatal(t)) {
+                    noteFatal(t)
+                    throw t
+                }
             }
             return archiveFault
         }
@@ -196,9 +206,11 @@ internal sealed interface SeedRead {
                 if (store.putBlob(bytes) == BlobWrite.REWRITTEN) rewritten += sha256
             } catch (t: Throwable) {
                 // A fatal one too is the store's: the install throws it as its store step, counted as main counts a
-                // blob write's (§6.5); the pass goes on to its end, writing nothing more.
+                // blob write's (§6.5); the pass goes on to its end, writing nothing more. A fatal one is noted at once
+                // ([fatal]): nothing after it writes or activates (resetState()).
                 restoreInterrupt(t)
                 stagingFault = t
+                if (isFatal(t)) noteFatal(t)
             }
         }
 
@@ -442,3 +454,14 @@ internal class SeedReader(
 }
 
 private fun fail(message: String): Nothing = throw SeedFormatException(message)
+
+/**
+ * The fatal error this logical load has seen so far, the one slot `resetState()` checks before every commit point: a
+ * read's [SeedRead.Read.fatal], or an ended read's fatal cause; null when none, or with no read.
+ */
+internal fun SeedRead?.fatalSeen(): Throwable? =
+    when (this) {
+        is SeedRead.Read -> fatal
+        is SeedRead.Ended -> fatal
+        null -> null
+    }

@@ -565,7 +565,10 @@ internal class SeedLoader(
                 )
             }
             val read = seed as? SeedRead.Read ?: return null
-            return read.commitGate(stage)?.let { archiveFaulted(read, it) }
+            val fault = read.commitGate(stage) ?: return null
+            // A staging write that failed before the archive faulted is still this install's store failure (§6.5).
+            if (stage && read.stagingFault != null) storeFailures++
+            return archiveFaulted(read, fault)
         }
 
         /**
@@ -575,7 +578,8 @@ internal class SeedLoader(
         private fun archiveFaulted(
             read: SeedRead.Read,
             detail: String,
-        ): SeedLoad = unreadable(detail, null, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
+        ): SeedLoad =
+            unreadable(detail, read.fatal, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =

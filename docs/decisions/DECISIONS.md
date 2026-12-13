@@ -2367,10 +2367,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked by the
     part's store immediately before each write call (every write and delete, as CRLSet's `admit`, #557) and again
     before `activate`, and the part's unresolved read or a fatal error at any stage (never read as an unreadable seed)
-    stop `CRLITE`'s activation. Before it, any of these swaps nothing and fails the call. One rule for fatal errors: a
-    fatal cause any part of the reset met (the store step, an installer, a store write, a staging write, the coverage
-    getter, the recovery) fails the call with it once the published state is consistent, never a success; a fatal
-    staging write counts its store failure, as a fatal blob write does. Once `CRLITE` has activated, the reset
+    stop `CRLITE`'s activation. Before it, any of these swaps nothing and fails the call. Fatal first: a fatal cause
+    from any source (a staging write, the archive's close, either part's verification, an installer, the recovery,
+    the coverage getter) is kept in one slot of the logical load the moment it is seen, and no later fault, a close's
+    `IOException` included, replaces it. The slot is checked as the cancellation is, before the `ONECRL` part runs,
+    by its store before each write, and before `activate`: once a fatal is seen nothing more is written or activated,
+    but the post-activation swap and clear. The call then fails with it, never a success, and a fatal staging write
+    counts its store failure, as a fatal blob write does, an archive fault after it included. Once `CRLITE` has activated, the reset
     completes whatever follows, cancellation, an interrupt or a throw included: its publish is the swap, and when that
     publish was lost (a fatal coverage getter) the re-run's snapshot is swapped in and, holding no `CRLITE`
     generation, clears the engine after it, as a swap that yields nothing does.

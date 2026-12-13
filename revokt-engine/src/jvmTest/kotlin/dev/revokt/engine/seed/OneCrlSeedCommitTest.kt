@@ -8,6 +8,8 @@ package dev.revokt.engine.seed
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.RevoktLifecycle
+import dev.revokt.SignatureVerifier
+import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
@@ -30,8 +32,11 @@ import kotlin.test.assertTrue
  */
 internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     /** A runtime over [scripted] started at [now], with its opens reset to 0. */
-    private fun started(scripted: Scripted): CrliteRuntime {
-        val runtime = runtime(scripted.source)
+    private fun started(
+        scripted: Scripted,
+        verifier: SignatureVerifier = this.verifier,
+    ): CrliteRuntime {
+        val runtime = runtime(scripted.source, verifier = verifier)
         start(runtime)
         scripted.opens = 0
         return runtime
@@ -354,26 +359,125 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         }
     }
 
-    @Test
-    fun `a fatal CRLite staging write fails the reset with it and swaps nothing`() {
-        // The seed load ends unreadable (no Recovery cause): the fatal error still reaches the caller.
-        val scripted = Scripted(seed2().bytes())
-        val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
-        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
-        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
-        scripted.bytes = newer()
-        storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) OutOfMemoryError("injected") else null }
-        try {
-            val end = runtime.reset { now + hour }
-            assertIs<OutOfMemoryError>(end.fatal, "the fatal error reaches the caller")
-            assertEquals(crlite, engine.live, "never activated")
-            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
-            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
-        } finally {
-            storage.failWrite = { null }
+    /** A verifier that throws a fatal error on the OneCRL part's content signature once [armed]. */
+    private class OneCrlFatal(
+        private val inner: SignatureVerifier,
+    ) : SignatureVerifier by inner {
+        var armed = false
+        var fire: () -> Unit = {}
+
+        override fun verify(
+            sigAlg: ByteArray,
+            spki: ByteArray,
+            message: ByteArray,
+            signature: ByteArray,
+        ): VerifyResult {
+            if (armed && "issuerName" in message.decodeToString()) {
+                fire()
+                throw OutOfMemoryError("injected: OneCRL verification")
+            }
+            return inner.verify(sigAlg, spki, message, signature)
         }
     }
+
+    /**
+     * A reset with a fatal error injected at one source ([name]): [arm] installs it, calling `fire` the moment it
+     * throws. Fatal first: it reaches the caller, no OneCRL write follows it, and, before activation, both old
+     * generations stay live; a staging write's counts its store failure.
+     */
+    private class FatalSource(
+        val name: String,
+        val beforeActivation: Boolean = true,
+        val countsStore: Boolean = false,
+        val arm: OneCrlSeedCommitTest.(Scripted, TestEngine, OneCrlFatal, () -> Unit) -> Unit,
+    )
+
+    private fun oom(
+        fire: () -> Unit,
+        where: String,
+    ): Nothing {
+        fire()
+        throw OutOfMemoryError("injected: $where")
+    }
+
+    @Test
+    fun `fatal first - a fatal error at each source fails the reset with it, and no OneCRL write follows it`() {
+        val blob: (String) -> Boolean = { it.startsWith("crlite/compat/blobs/") }
+        val sources =
+            listOf(
+                FatalSource("a CRLite staging write", countsStore = true) { _, _, _, fire ->
+                    writeFault = { if (blob(it)) oom(fire, "staging") else null }
+                },
+                FatalSource("a staging write beside a close that throws", countsStore = true) { scripted, _, _, fire ->
+                    writeFault = { if (blob(it)) oom(fire, "staging") else null }
+                    // The reset's read takes 3 opens; the commit gate's pass, the 4th, then fails at its close.
+                    scripted.fault = 3 to { closeThrows(it) }
+                },
+                FatalSource("the archive's close") { scripted, _, _, fire ->
+                    scripted.fault = 3 to { bytes ->
+                        object : ByteArrayInputStream(bytes) {
+                            override fun close(): Unit = oom(fire, "close")
+                        }
+                    }
+                },
+                FatalSource("the OneCRL part's verification") { _, _, verifier, fire ->
+                    verifier.fire = fire
+                    verifier.armed = true
+                },
+                FatalSource("CRLite's generation write") { _, _, _, fire ->
+                    writeFault = { if (it.startsWith("crlite/compat/generations/")) oom(fire, "generation") else null }
+                },
+                FatalSource("CRLite's prepare") { _, engine, _, fire ->
+                    engine.onPrepare = { oom(fire, "prepare") }
+                },
+                FatalSource("the coverage getter", beforeActivation = false) { _, engine, _, fire ->
+                    engine.coverageEnd = { oom(fire, "coverage") }
+                },
+            )
+        for (source in sources) {
+            storage.inner.names().forEach(storage.inner::delete)
+            val verifier = OneCrlFatal(this.verifier)
+            val scripted = Scripted(seed2().bytes())
+            val runtime = started(scripted, verifier)
+            val engine = runtime.engine as TestEngine
+            val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+            val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+            val failures = runtime.counters.storeFailureCount
+            scripted.bytes = newer()
+            var fired = false
+            val after = ArrayList<String>()
+            writeFault = { null }
+            source.arm(this, scripted, engine, verifier) { fired = true }
+            storage.failWrite = { key ->
+                if (fired && key.startsWith("onecrl/")) after += key
+                writeFault(key)
+            }
+            try {
+                val end = runtime.reset { now + hour }
+                assertTrue(fired, "${source.name}: the fault fired")
+                assertIs<OutOfMemoryError>(end.fatal, "${source.name}: the fatal error reaches the caller")
+                assertEquals(end.fatal, end.failure, "${source.name}: never a success")
+                assertEquals(emptyList(), after, "${source.name}: no OneCRL write after it")
+                if (source.beforeActivation) {
+                    assertEquals(crlite, engine.live, "${source.name}: never activated")
+                    assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId, source.name)
+                    assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId, source.name)
+                } else {
+                    assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, source.name)
+                }
+                if (source.countsStore) {
+                    assertTrue(runtime.counters.storeFailureCount > failures, "${source.name}: a store failure")
+                }
+            } finally {
+                storage.failWrite = { null }
+                writeFault = { null }
+                verifier.armed = false
+            }
+        }
+    }
+
+    /** The store write fault a [FatalSource] arms, beside the test's own write tracking. */
+    private var writeFault: (String) -> Throwable? = { null }
 
     @Test
     fun `a cancellation latched by OneCRL's generation-key read writes no generation file`() {
