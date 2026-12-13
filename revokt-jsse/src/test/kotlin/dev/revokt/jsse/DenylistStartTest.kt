@@ -19,12 +19,22 @@ import dev.revokt.Severity
 import dev.revokt.Verdict
 import dev.revokt.WarningCode
 import dev.revokt.jsse.fetch.TestPki
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -145,11 +155,12 @@ class DenylistStartTest {
         assertEquals(before?.sourceTimestampMillis, after.sourceTimestampMillis)
     }
 
-    private fun required(): Revokt =
+    private fun required(configure: Revokt.Builder.() -> Unit = {}): Revokt =
         bare()
             .enforcement(Enforcement.OBSERVE)
             .policy(noneRequired.newBuilder().requiredDatasets(setOf(Dataset.DENYLIST)).build())
             .revocationEngine(StubEngine())
+            .apply(configure)
             .build()
             .also { opened += it }
 
@@ -195,9 +206,11 @@ class DenylistStartTest {
     }
 
     @Test
+    @Suppress("InjectDispatcher") // Configures an unrelated validation warning without a fetching source.
     fun `one presence observation per validation pass and diagnostics follow the completed absent read`() {
-        for (enforcement in listOf(Enforcement.OBSERVE, Enforcement.ENFORCE)) {
-            val instance = required()
+        val severities = listOf(Enforcement.OBSERVE to Severity.WARNING, Enforcement.ENFORCE to Severity.ERROR)
+        for ((enforcement, severity) in severities) {
+            val instance = required { ioDispatcher = Dispatchers.Unconfined }
             withDenylist(denylist().encodeToByteArray()) {
                 instance.enforcement = enforcement
                 val thread = Thread.currentThread()
@@ -216,18 +229,85 @@ class DenylistStartTest {
                         .denylistWarnings()
                         .isEmpty(),
                 )
-                val diagnostics = instance.validate(enforcement).filter { it.dataset == Dataset.DENYLIST }
-                assertEquals(listOf(DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA), diagnostics.map { it.code })
+                val diagnostics = instance.validate(enforcement)
+                val missing = diagnostics.single { it.dataset == Dataset.DENYLIST }
+                assertEquals(DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, missing.code)
+                assertEquals(severity, missing.severity)
+                val unrelated = diagnostics.single { it.code == DiagnosticCode.IO_DISPATCHER_UNCONFINED }
+                assertEquals(Severity.WARNING, unrelated.severity)
                 assertEquals(
-                    diagnostics.filter { it.severity == Severity.WARNING },
-                    instance.state.value.diagnostics
-                        .filter { it.dataset == Dataset.DENYLIST },
+                    if (severity == Severity.WARNING) listOf(missing, unrelated) else listOf(unrelated),
+                    instance.state.value.diagnostics,
                 )
                 assertEquals(2, lookups, "the completed outcome is retained")
                 assertMissingRequired(instance)
             }
         }
     }
+
+    @Test
+    fun `start reconciliation uses the policy set during the denylist read`() {
+        val instance = required()
+        withDenylist(denylist().encodeToByteArray()) {
+            val denylist = HeldAbsentDenylist()
+            val start = denylist.start(instance)
+            try {
+                assertTrue(denylist.reading.await(10, TimeUnit.SECONDS), "start is reading the denylist")
+                instance.policy = noneRequired
+            } finally {
+                denylist.finishRead.countDown()
+            }
+            start.get(10, TimeUnit.SECONDS)
+        }
+        val state = instance.state.value
+        assertEquals(RevoktLifecycle.STARTED, state.lifecycle)
+        assertTrue(state.ready)
+        assertTrue(state.diagnostics.none { it.dataset == Dataset.DENYLIST })
+    }
+
+    @Test
+    @Suppress("InjectDispatcher") // Collect inline to observe the first STARTED snapshot before it can be conflated.
+    fun `the first STARTED publication carries reconciled diagnostics when a setter races startup`() =
+        runBlocking {
+            val instance = required { enforcement(Enforcement.OFF) }
+            val firstStarted =
+                async(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                    instance.state.first { it.lifecycle == RevoktLifecycle.STARTED }
+                }
+            withDenylist(denylist().encodeToByteArray()) {
+                val denylist = HeldAbsentDenylist()
+                val startPublishing = CountDownLatch(1)
+                val finishPublishing = CountDownLatch(1)
+                val setterThread = Thread.currentThread()
+                var flippedDuringSetter = false
+                instance.publicationProbe = {
+                    if (Thread.currentThread() === setterThread) {
+                        // Let startup reconcile and flip between the setter's two reads.
+                        denylist.finishRead.countDown()
+                        flippedDuringSetter = startPublishing.await(10, TimeUnit.SECONDS)
+                    } else {
+                        if (Thread.currentThread() !== instance.loaderThread) startPublishing.countDown()
+                        // Hold both startup publishers until the setter has published.
+                        finishPublishing.await()
+                    }
+                }
+                val start = denylist.start(instance)
+                try {
+                    assertTrue(denylist.reading.await(10, TimeUnit.SECONDS), "start is reading the denylist")
+                    instance.enforcement = Enforcement.OBSERVE
+                    assertTrue(flippedDuringSetter, "start reached publish between the setter's reads")
+                } finally {
+                    instance.publicationProbe = null
+                    denylist.finishRead.countDown()
+                    finishPublishing.countDown()
+                }
+                start.get(10, TimeUnit.SECONDS)
+            }
+            val state = withTimeout(10_000) { firstStarted.await() }
+            val diagnostic = state.diagnostics.single { it.dataset == Dataset.DENYLIST }
+            assertEquals(DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, diagnostic.code)
+            assertEquals(Severity.WARNING, diagnostic.severity)
+        }
 
     @Test
     fun `an absent required denylist fires NO_DATA and is not pending`() {
@@ -317,6 +397,30 @@ class DenylistStartTest {
                 .takeIf { name == RESOURCE }
                 ?.toUri()
                 ?.toURL()
+    }
+
+    /** The resource is present at validation, then its startup read waits before reporting absence. */
+    private class HeldAbsentDenylist : ClassLoader(null) {
+        private val present = Thread.currentThread().contextClassLoader
+        private var lookups = 0
+        val reading = CountDownLatch(1)
+        val finishRead = CountDownLatch(1)
+
+        override fun findResource(name: String) =
+            if (name != RESOURCE) {
+                null
+            } else if (lookups++ == 0) {
+                present.getResource(name)
+            } else {
+                reading.countDown()
+                assertTrue(finishRead.await(10, TimeUnit.SECONDS), "denylist read can finish")
+                null
+            }
+
+        fun start(instance: Revokt): FutureTask<Unit> =
+            FutureTask(instance::start).also { task ->
+                thread(isDaemon = true, contextClassLoader = this) { task.run() }
+            }
     }
 
     private companion object {
