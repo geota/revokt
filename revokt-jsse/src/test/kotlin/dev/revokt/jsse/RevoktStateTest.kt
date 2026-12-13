@@ -68,6 +68,15 @@ class RevoktStateTest {
             opened += it
         }
 
+    @Test
+    fun `publication probe accessors are hidden from Java source`() {
+        val methods = Revokt::class.java.declaredMethods
+        for (accessor in listOf("getPublicationProbe", "setPublicationProbe")) {
+            val method = methods.single { it.name.substringBefore('$') == accessor }
+            assertTrue(method.isSynthetic, "$accessor is visible to Java source")
+        }
+    }
+
     /** Records each scheduled sync's delay and never fires one. */
     private class Delays : PollTimer {
         val recorded = CopyOnWriteArrayList<Long>()
