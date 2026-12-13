@@ -13,7 +13,7 @@ import java.util.zip.GZIPOutputStream
  * bytes either fail the job ([DenylistJobException]) or give files with non-empty paths whose sizes add up to no more
  * than the unpacked cap. With `JAZZER_FUZZ` unset JUnit replays `CrateArchiveFuzzTestInputs/` in `check`. It states
  * `-max_len=16777217`, `DenylistJob.MAX_CRATE` + 1, the `.crate`'s cap; fuzz.yml does not yet discover a plain-JVM
- * module's targets (a follow-up issue).
+ * module's targets (#573).
  */
 class CrateArchiveFuzzTest {
     @FuzzTest(maxDuration = "60s")

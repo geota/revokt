@@ -39,7 +39,8 @@ class DenylistJobTest {
         )
     private val version = "2026.12.06"
 
-    private fun job(overrides: Map<String, ByteArray> = emptyMap()) = DenylistJob(RecordedInputs(corpus, overrides))
+    private fun job(overrides: Map<String, ByteArray> = emptyMap()) =
+        DenylistJob(RecordedInputs(corpus, overrides), RecordedInputs.PINS)
 
     private fun fails(
         says: String,
@@ -278,45 +279,59 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) kSPKIBlockList is read only in its exact shape`() {
-        fun inc(body: String) =
-            "static constexpr uint8_t\n    kSPKIBlockList[][crypto::hash::kSha256Size] = {\n$body\n};\n"
-                .encodeToByteArray()
+    fun `data-path (dl3) kSPKIBlockList is read only in today's shape, line by line`() {
         val row = (0 until 32).joinToString(", ") { "0x%02x".format(it) }
+        val head = "static constexpr uint8_t\n    kSPKIBlockList[][crypto::hash::kSha256Size] = {\n"
+
+        fun inc(body: String) = "// A header.\n$head$body\n};\n".encodeToByteArray()
+
+        fun read(text: String) = Chromium.blockList(text.encodeToByteArray())
         assertEquals(2, Chromium.blockList(inc("    // a.pem\n    {$row},\n    {$row}")).size)
         assertEquals(1, Chromium.blockList(inc("{$row,},")).size)
-        fails("block comment") { Chromium.blockList(inc("/* {$row} */ {$row}")) }
-        fails("has 31 bytes") { Chromium.blockList(inc("{${(0 until 31).joinToString(",") { "0x00" }}}")) }
-        fails("has 33 bytes") { Chromium.blockList(inc("{$row, 0x00}")) }
-        fails("two hex digits") { Chromium.blockList(inc("{${row.replaceFirst("0x00", "0x000")}}")) }
-        fails("expected '0x'") { Chromium.blockList(inc("{${row.replaceFirst("0x00", "00")}}")) }
-        fails("is empty") { Chromium.blockList(inc("")) }
-        fails(
-            "0 active and 0 written",
-        ) { Chromium.blockList("kKnownInterceptionList[][32] = {{$row}};".encodeToByteArray()) }
-        fails("2 active and 2 written") { Chromium.blockList(inc("{$row}") + inc("{$row}")) }
-        // Only the declaration Chromium compiles: not one in a comment, under a changed dimension, nested or conditional.
-        val decl = "static constexpr uint8_t kSPKIBlockList[][crypto::hash::kSha256Size] = {{$row}};"
-        fails("0 active and 1 written") { Chromium.blockList("/* $decl */".encodeToByteArray()) }
-        fails("0 active and 1 written") { Chromium.blockList("// $decl".encodeToByteArray()) }
-        fails("1 active and 2 written") { Chromium.blockList("// $decl\n$decl".encodeToByteArray()) }
-        fails(
-            "0 active and 0 written",
-        ) { Chromium.blockList(decl.replace("kSha256Size", "kSha512Size").encodeToByteArray()) }
-        fails("0 active and 0 written") {
-            Chromium.blockList(decl.replace("[crypto::hash::kSha256Size]", "[64]").encodeToByteArray())
-        }
         assertEquals(
             1,
-            Chromium.blockList(decl.replace("[crypto::hash::kSha256Size]", "[32]").encodeToByteArray()).size,
+            read("static constexpr uint8_t kSPKIBlockList[][crypto::hash::kSha256Size] = {\n{$row}\n};").size,
         )
-        fails("not at the top level") { Chromium.blockList("namespace net {\n$decl\n}".encodeToByteArray()) }
-        fails("compiles conditionally") { Chromium.blockList("#if BUILDFLAG(X)\n$decl\n#endif".encodeToByteArray()) }
-        fails("0 active and 1 written") { Chromium.blockList("const char* s = \"$decl\";".encodeToByteArray()) }
-        fails("ends inside the list") {
+        fails("has 31 bytes") { Chromium.blockList(inc("{${(0 until 31).joinToString(", ") { "0x00" }}}")) }
+        fails("has 33 bytes") { Chromium.blockList(inc("{$row, 0x00}")) }
+        fails("is empty") { read("$head};\n") }
+        fails("line 4 is not a line of the list grammar") { Chromium.blockList(inc("")) }
+        fails("kSPKIBlockList is not declared") {
+            read("static constexpr uint8_t kKnownInterceptionList[][crypto::hash::kSha256Size] = {\n{$row}\n};")
+        }
+        fails("is declared twice") { Chromium.blockList(inc("{$row}") + inc("{$row}")) }
+        fails("has no closing line") {
             Chromium.blockList(inc("{$row}").decodeToString().substringBefore("};").encodeToByteArray())
         }
         fails("is not UTF-8") { Chromium.blockList(inc("{$row}") + byteArrayOf(0xff.toByte())) }
+        // Anything the grammar does not model fails, wherever it is: a comment that hides the list, a block comment,
+        // a preprocessor line, a raw string, a macro, another dimension or list, a namespace, upper-case hex.
+        fails("kSPKIBlockList is not declared") {
+            read("// static constexpr uint8_t kSPKIBlockList[][crypto::hash::kSha256Size] = {{$row}};")
+        }
+        for (
+        (what, text) in listOf(
+            "block comment" to "/* x */\n" + inc("{$row}").decodeToString(),
+            "block comment inside" to inc("/* {$row} */ {$row}").decodeToString(),
+            "#if" to "#if 0\n" + inc("{$row}").decodeToString() + "#endif\n",
+            "#define" to "#define kSPKIBlockList kOther\n" + inc("{$row}").decodeToString(),
+            "raw string" to "const char* s = R\"(\n" + inc("{$row}").decodeToString() + ")\";\n",
+            "dimension 64" to inc("{$row}").decodeToString().replace("kSha256Size", "kSha512Size"),
+            "literal dimension" to inc("{$row}").decodeToString().replace("[crypto::hash::kSha256Size]", "[32]"),
+            "another list" to inc("{$row}").decodeToString().replace("kSPKIBlockList", "kOtherList"),
+            "namespace" to "namespace net {\n" + inc("{$row}").decodeToString() + "}\n",
+            "upper-case hex" to inc("{${row.replace("0x0a", "0x0A")}}").decodeToString(),
+            "a byte with three digits" to inc("{${row.replaceFirst("0x00", "0x000")}}").decodeToString(),
+            "a byte without 0x" to inc("{${row.replaceFirst("0x00", "00")}}").decodeToString(),
+            "a comment after a row" to inc("{$row} // x").decodeToString(),
+        )
+        ) {
+            assertTrue(what.isNotEmpty())
+            fails("is not a line of the list grammar") { read(text) }
+        }
+        fails("byte-order mark") { read("\uFEFF" + inc("{$row}").decodeToString()) }
+        fails("carriage return") { read(inc("{$row}").decodeToString().replace("\n", "\r\n")) }
+        fails("ending in a backslash") { read("// a spliced comment \\\n" + inc("{$row}").decodeToString()) }
     }
 
     @Test
@@ -345,61 +360,69 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) DISTRUSTED_SPKIS is read only in its exact shape, from files in the crate`() {
+    fun `data-path (dl3) DISTRUSTED_SPKIS is read only in today's shape, from files in the crate`() {
         val root = "rustls-webpki-9.9.9/src/"
-
-        fun files(
-            list: String,
-            vararg extra: Pair<String, ByteArray>,
-        ) = mapOf(
-            root + "verify_cert.rs" to
-                "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[\n$list\n];\n".encodeToByteArray(),
-            root + "data/a.der" to byteArrayOf(1, 2),
-            *extra,
-        )
-
-        fun read(list: String) = Webpki.distrusted(files(list), "9.9.9")
-        assertContentEquals(byteArrayOf(1, 2), read("    // one\n    include_bytes!(\"data/a.der\"),").single())
-        assertEquals(2, read("include_bytes!(\"data/a.der\"), include_bytes!( \"data/a.der\" )").size)
-        fails("no plain relative path") { read("include_bytes!(\"../src/data/a.der\")") }
-        fails("no plain relative path") { read("include_bytes!(\"/data/a.der\")") }
-        fails("not in the .crate") { read("include_bytes!(\"data/b.der\")") }
-        fails("expected 'include_bytes!'") { read("b\"\\x30\"") }
-        fails("is empty") { read("") }
-        fails("is empty") {
-            Webpki.distrusted(
-                files(
-                    "include_bytes!(\"data/e.der\")",
-                    root + "data/e.der" to ByteArray(0),
-                ),
-                "9.9.9",
-            )
-        }
-        fails("0 active and 0 written") { Webpki.distrusted(mapOf(root + "verify_cert.rs" to ByteArray(0)), "9.9.9") }
-        // Only the declaration rustls-webpki compiles: never one in a comment (nested ones too), a test module, a
-        // literal or under an attribute.
-        val decl = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];"
+        val head = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &["
+        val list = "$head\n    include_bytes!(\"data/a.der\"),\n];\n"
 
         fun source(text: String) =
             Webpki.distrusted(
                 mapOf(
                     root + "verify_cert.rs" to text.encodeToByteArray(),
-                    root + "data/a.der" to byteArrayOf(1),
+                    root + "data/a.der" to byteArrayOf(1, 2),
                 ),
                 "9.9.9",
             )
-        assertEquals(1, source("const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];").size)
-        fails("0 active and 1 written") { source("// $decl") }
-        fails("0 active and 1 written") { source("/* outer /* inner */ $decl */") }
-        fails("1 active and 2 written") { source("/// $decl\n$decl") }
-        // A comment is whitespace to the compiler: a second declaration spelled around one is still a second one.
-        fails("2 active and 1 written") { source("$decl\nconst/**/DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
-        fails("not at the top level") { source("#[cfg(test)]\nmod tests {\n$decl\n}") }
-        fails("under an attribute") { source("#[cfg(any())]\n$decl") }
-        fails("compiles conditionally") { source("#![cfg(any())]\nconst X: u8 = 1;\n$decl") }
-        fails("0 active and 1 written") { source("const S: &str = \"$decl\";") }
-        assertEquals(1, source("const C: char = '{';\nconst S: &str = \"}//\";\n$decl").size)
-        fails("no src/verify_cert.rs") { Webpki.distrusted(files("include_bytes!(\"data/a.der\")"), "9.9.8") }
+        assertContentEquals(byteArrayOf(1, 2), source("enum Role {\n    Issuer,\n}\n\n// The list.\n$list").single())
+        assertEquals(
+            2,
+            source(
+                "$head\n    // one\n    include_bytes!(\"data/a.der\"),\n    include_bytes!(\"data/a.der\"),\n];\n",
+            ).size,
+        )
+        assertEquals(1, source("const C: char = '{';\nconst S: &str = \"}//\";\n$list").size)
+        assertEquals(1, source("#[cfg(feature = \"alloc\")]\nuse alloc::vec::Vec;\n$list").size)
+        fails("not in the .crate") { source(list.replace("a.der", "b.der")) }
+        fails("no plain relative path") { source(list.replace("data/a.der", "../src/data/a.der")) }
+        fails("no plain relative path") { source(list.replace("data/a.der", "/data/a.der")) }
+        fails("is empty") { source("$head\n];\n") }
+        fails("has no closing line") { source("$head\n    include_bytes!(\"data/a.der\"),\n") }
+        fails("line 2 is not a line of the list grammar") { source("$head\n    b\"\\x30\",\n];\n") }
+        fails(
+            "line 2 is not a line of the list grammar",
+        ) { source("$head\n    /* x */ include_bytes!(\"data/a.der\"),\n];\n") }
+        fails("0 declaration lines and 1 declarations") {
+            source("pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];")
+        }
+        fails("0 declaration lines and 1 declarations") { source(list.replace("pub(crate)", "pub(in crate)")) }
+        fails("0 declaration lines and 0 declarations") { source(ByteArray(0).decodeToString()) }
+        fails("0 declaration lines and 0 declarations") { source(list.prependIndent("// ")) }
+        fails("1 declaration lines and 0 declarations") { source("/* outer /* inner */\n$list*/") }
+        fails("1 declaration lines and 0 declarations") { source("const S: &str = \"\n$list\";") }
+        // A commented-out list beside a real declaration of another shape: the line read must be the compiled one.
+        fails("inside a comment or a literal") { source("/*\n$list*/\nconst DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
+        fails("1 declaration lines and 2 declarations") { source("$list\nconst/**/DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
+        fails("not at the top level") { source("#[cfg(test)]\nmod tests {\n$list}\n") }
+        fails("follows no finished item") { source("#[cfg(any())]\n$list") }
+        fails("follows no finished item") { source("#[cfg(any())]\n// a comment between\n$list") }
+        for (
+        (construct, text) in listOf(
+            "a raw string" to "const S: &str = r#\"\n$list\"#;",
+            "a raw string" to "const S: &[u8] = br\"x\";\n$list",
+            "macro_rules!" to "macro_rules! m { () => {} }\n$list",
+            "stringify!" to "const S: &str = stringify!(x);\n$list",
+            "include!" to "include!(\"other.rs\");\n$list",
+            "cfg_attr" to "#[cfg_attr(any(), allow(dead_code))]\nfn f() {}\n$list",
+            "an inner attribute" to "#![cfg(any())]\n$list",
+        )
+        ) {
+            fails("holds $construct, which the reader does not model") { source(text) }
+        }
+        fails("byte-order mark") { source("\uFEFF$list") }
+        fails("carriage return") { source(list.replace("\n", "\r\n")) }
+        fails("no src/verify_cert.rs") {
+            Webpki.distrusted(mapOf(root + "verify_cert.rs" to list.encodeToByteArray()), "9.9.8")
+        }
     }
 
     /**
@@ -463,6 +486,13 @@ class DenylistJobTest {
                 gzip(entry("a", byteArrayOf(1)) + entry("a", byteArrayOf(2)) + end),
             )
         }
+        // A member path is canonical, so two spellings never name one file Cargo would unpack once.
+        val alias = entry("c-1/src/verify_cert.rs", byteArrayOf(1)) + entry("c-1/src/./verify_cert.rs", byteArrayOf(2))
+        fails("not canonical") { CrateArchive.files(gzip(alias + end)) }
+        for (path in listOf("a//b", "a/../b", "../b", "/b", "a\\b", "a/", "")) {
+            fails("not canonical") { CrateArchive.files(gzip(entry(path, byteArrayOf(1)) + end)) }
+        }
+        fails("not canonical") { CrateArchive.files(gzip(entry("", byteArrayOf(1), prefix = "") + end)) }
         fails("ends without its end blocks") { CrateArchive.files(gzip(entry("a", byteArrayOf(1)))) }
         fails("runs past the archive") { CrateArchive.files(gzip(entry("a", ByteArray(600)).copyOf(1024))) }
         fails("is not gzip") { CrateArchive.files(byteArrayOf(1, 2, 3)) }
@@ -487,14 +517,15 @@ class DenylistJobTest {
         return mapOf(Webpki.INDEX_URL to line.encodeToByteArray(), Webpki.crateUrl(v) to crate)
     }
 
+    private val webpkiOnlySource =
+        "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[\n    include_bytes!(\"data/x.der\"),\n];\n"
+
     private val isc: ByteArray get() = CrateArchive.files(crate()).getValue("rustls-webpki-0.103.17/LICENSE")
 
     @Test
     fun `data-path (dl3) an entry only webpki lists reaches the file, wrapped as a SEQUENCE`() {
         val spki = ByteArray(40) { (it * 7).toByte() }
-        val source =
-            "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/x.der\")];"
-                .encodeToByteArray()
+        val source = webpkiOnlySource.encodeToByteArray()
         val out =
             job(
                 crate("9.0.0", "src/verify_cert.rs" to source, "src/data/x.der" to spki, "LICENSE" to isc),
@@ -507,22 +538,25 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) each input's licence is checked on its own`() {
+    fun `data-path (dl3) each input's licence is its pinned text, byte for byte`() {
         val chromium = Chromium.fileUrl(RecordedInputs.COMMIT, Chromium.LICENSE)
-        fails("Chromium's LICENSE is empty") { job(mapOf(chromium to ByteArray(0))).build(version, null) }
-        fails("Chromium's LICENSE is empty") {
-            job(
-                mapOf(chromium to Base64.getEncoder().encode("//\n// \n".encodeToByteArray())),
-            ).build(version, null)
+        val recorded = Files.readAllBytes(corpus.resolve("chromium-87c0b533/LICENSE"))
+        val pinned = RecordedInputs.PINS.getValue("chromium")
+        val empty = sha256(ByteArray(0)).hex()
+        fails("Chromium's LICENSE at ${RecordedInputs.COMMIT} is not the pinned licence: pinned $pinned, read $empty") {
+            job(mapOf(chromium to ByteArray(0))).build(version, null)
         }
-        val mit =
-            Base64.getEncoder().encode(
-                "Permission is hereby granted, free of charge, to any person".encodeToByteArray(),
+        // A notice with one clause gone, the binary-redistribution clause, is another text.
+        val cut =
+            recorded.decodeToString().replace(
+                "//    * Redistributions in binary form must reproduce the above\n",
+                "",
             )
-        fails("Chromium's LICENSE no longer holds the terms") { job(mapOf(chromium to mit)).build(version, null) }
-        val source =
-            "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/x.der\")];"
-                .encodeToByteArray()
+        assertTrue(cut.length < recorded.size)
+        fails("is not the pinned licence") {
+            job(mapOf(chromium to Base64.getEncoder().encode(cut.encodeToByteArray()))).build(version, null)
+        }
+        val source = webpkiOnlySource.encodeToByteArray()
 
         fun webpki(licence: ByteArray) =
             crate(
@@ -531,9 +565,22 @@ class DenylistJobTest {
                 "src/data/x.der" to byteArrayOf(1),
                 "LICENSE" to licence,
             )
-        fails("rustls-webpki's LICENSE is empty") { job(webpki(ByteArray(0))).build(version, null) }
-        fails("rustls-webpki's LICENSE no longer holds the terms") {
-            job(webpki(Base64.getDecoder().decode(mit))).build(version, null)
+        val isc = this.isc
+        val webpkiPin = RecordedInputs.PINS.getValue("rustls-webpki")
+        fails("rustls-webpki 9.0.0's LICENSE is not the pinned licence: pinned $webpkiPin, read $empty") {
+            job(webpki(ByteArray(0))).build(version, null)
+        }
+        // The notice-retention condition gone.
+        val retention =
+            isc.decodeToString().replace(
+                "provided that the above\ncopyright notice and this permission notice appear in all copies",
+                "",
+            )
+        assertTrue(retention.length < isc.size)
+        fails("is not the pinned licence") { job(webpki(retention.encodeToByteArray())).build(version, null) }
+        assertEquals(110, job(webpki(isc)).build(version, null).entries.size)
+        fails("no licence pin for rustls-webpki") {
+            DenylistJob(RecordedInputs(corpus), mapOf("chromium" to pinned)).build(version, null)
         }
         fails("the .crate holds no LICENSE") {
             job(
@@ -544,6 +591,15 @@ class DenylistJobTest {
                 ),
             ).build(version, null)
         }
+        // LICENSE-DATA holds each text byte for byte after a heading stating its length.
+        val out = job().build(version, null).licence
+        val text = String(out, Charsets.ISO_8859_1)
+        assertTrue("under BSD-3-Clause, LICENSE (${recorded.size} bytes):\n\n" in text, text)
+        assertTrue(String(recorded, Charsets.ISO_8859_1) in text)
+        assertTrue(text.endsWith(String(isc, Charsets.ISO_8859_1)))
+        assertEquals(RecordedInputs.PINS, DenylistArgs.pins("chromium=$pinned,rustls-webpki=$webpkiPin"))
+        assertEquals(null, DenylistArgs.pins("chromium=$pinned"))
+        assertEquals(null, DenylistArgs.pins("chromium=$pinned,rustls-webpki=${webpkiPin.uppercase()}"))
     }
 
     @Test

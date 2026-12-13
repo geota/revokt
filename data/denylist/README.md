@@ -15,15 +15,16 @@ path.
 - rustls-webpki: the newest version in the crates.io sparse index that is neither yanked nor a pre-release (B173), its
   `.crate`, whose SHA-256 must be the index's `cksum`, and in it `src/verify_cert.rs`'s `DISTRUSTED_SPKIS`, each
   `include_bytes!` file wrapped as a DER SEQUENCE and hashed;
-- a list it cannot read in exactly its shape fails the job: one declaration, written once and active (not in a
-  comment or literal, at the top level, under no attribute or conditional), no block comment inside, whole rows,
-  plain relative paths to files in the `.crate` (by their full ustar path);
+- both lists are read by a strict whitelist of today's shape (B173): Chromium's whole file line by line, webpki's
+  exact declaration, entry and closing lines in a file with no raw string or macro construct; anything else fails the
+  job, and the maintainer updates the grammar. `.crate` member paths must be canonical;
 - the union, sorted, as compact JSON (`denylistFormat`, `date`, `inputs`, `spkiSha256`), which must load under the
   engine's own loader to exactly that union and date;
 - the previous release's file (`-Prevokt.previousDenylistJar`, the release workflow verifies its attestations first)
   must load too and be older; the run releases only when the entries differ, and fails when it drops an entry of the
   previous release's unless `-Prevokt.denylistAllowRemoval=<hex,...>` names exactly the dropped ones (B173);
-- each input's licence must be non-empty and still hold its licence's terms (BSD-3-Clause, ISC).
+- each input's licence must be the text pinned by SHA-256 in build-logic (`DataArtifacts.DENYLIST_LICENCE_PINS`); a
+  changed notice fails the run with both hashes until the maintainer reviews and re-pins it.
 
 It writes `build/denylist/denylist.json`, `LICENSE-DATA`, `predicate.json` (docs/attestation/denylist-v1.md) and
 `publish`. `denylistJar` packs the file stored as `/revokt/denylist.json` with `META-INF/LICENSE-DATA` in
@@ -49,7 +50,7 @@ with the released file byte for byte; `DenylistJobTest` does that over the input
 **In `check`, with no network:** `writeTestDenylist`, `testDenylistJar` and `verifyTestDenylistJar` run the same job
 over the recorded inputs, and the Jazzer targets of the three parsers (`ChromiumListFuzzTest`, `WebpkiListFuzzTest`,
 `CrateArchiveFuzzTest`) replay their inputs in `src/fuzz/resources`. The nightly fuzz job does not yet discover a
-plain-JVM module's targets (a follow-up issue).
+plain-JVM module's targets (#573).
 
 **Verifying a jar before bundling it:**
 

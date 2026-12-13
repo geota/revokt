@@ -34,7 +34,7 @@ internal data class DenylistInputs(
 ) {
     /** The file's `inputs` member, compact, in the spec's member order. */
     fun json(): String =
-        """[{"name":"chromium","commit":"$chromiumCommit","sha256":"$chromiumSha256"},""" +
+        """[{"name":"${DenylistJob.CHROMIUM}","commit":"$chromiumCommit","sha256":"$chromiumSha256"},""" +
             """{"name":"${Webpki.NAME}","version":"$webpkiVersion","cksum":"$webpkiCksum"}]"""
 }
 
@@ -56,9 +56,11 @@ internal class DenylistOutput(
  * [fetch], verifies the `.crate` against its index checksum, extracts both lists, writes the union as compact JSON, and
  * accepts the file only when the engine's own loader ([DenylistFile.parse]) loads it to exactly that union and date.
  * The output is a function of the inputs it names and the version alone, so a rebuild from them is byte-identical.
+ * [licencePins] holds the SHA-256 of each input's licence text the maintainer approved, by input name (B173).
  */
 internal class DenylistJob(
     private val fetch: Fetch,
+    private val licencePins: Map<String, String>,
     private val log: (String) -> Unit = {},
 ) {
     /**
@@ -99,8 +101,8 @@ internal class DenylistJob(
             fail("an allowed removal names entries but there is no previous release")
         }
         val publish = previous == null || changed(previous, version, loaded, allowRemoval.orEmpty())
-        checkLicence(chromiumLicence, "Chromium's LICENSE", BSD_3_CLAUSE)
-        checkLicence(webpkiLicence, "${Webpki.NAME}'s LICENSE", ISC)
+        checkLicence(chromiumLicence, CHROMIUM, "Chromium's LICENSE at $commit", licencePins)
+        checkLicence(webpkiLicence, Webpki.NAME, "${Webpki.NAME} ${release.version}'s LICENSE", licencePins)
         val licence = licence(version, inputs, chromiumLicence, webpkiLicence)
         return DenylistOutput(file, licence, predicate(version, file, inputs, entries.size), entries, inputs, publish)
     }
@@ -182,32 +184,27 @@ internal class DenylistJob(
             return old.spkiSha256 != loaded.spkiSha256
         }
 
-        /** Phrases each input's licence must hold, read with `//` and line breaks folded away. */
-        val BSD_3_CLAUSE: List<String> =
-            listOf(
-                "Redistribution and use in source and binary forms, with or without modification, are permitted provided",
-                "Neither the name of",
-                "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"",
-            )
-        val ISC: List<String> =
-            listOf(
-                "Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted",
-                "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHORS DISCLAIM ALL WARRANTIES",
-            )
+        /** The input names [DenylistInputs] gives, which key the licence pins. */
+        const val CHROMIUM: String = "chromium"
 
         /**
-         * [text], one input's licence, is non-empty UTF-8 and still the licence the manifest declares ([phrases]); a
-         * notice whose terms changed stops the run for review.
+         * [text], input [name]'s licence, is the text the maintainer approved: its SHA-256 is the pin. A notice that
+         * changed in any byte stops the run, naming the input and both hashes, until the maintainer reviews the new
+         * terms and re-pins it (B173).
          */
         fun checkLicence(
             text: ByteArray,
+            name: String,
             what: String,
-            phrases: List<String>,
+            pins: Map<String, String>,
         ) {
-            val folded = utf8(text, what).replace("//", " ").replace(Regex("\\s+"), " ").trim()
-            if (folded.isEmpty()) fail("$what is empty")
-            val missing = phrases.filterNot { it in folded }
-            if (missing.isNotEmpty()) fail("$what no longer holds the terms the manifest declares: ${missing.first()}")
+            val pinned = pins[name] ?: fail("no licence pin for $name")
+            val read = sha256(text).hex()
+            if (read != pinned) {
+                fail(
+                    "$what is not the pinned licence: pinned $pinned, read $read; review its terms and re-pin it (DataArtifacts.DENYLIST_LICENCE_PINS)",
+                )
+            }
         }
 
         /** The previous release's file, from its jar [jar] (already verified by its attestations, release-seed.yml). */
@@ -238,23 +235,26 @@ internal class DenylistJob(
                     "\n"
             ).encodeToByteArray()
 
-        /** `META-INF/LICENSE-DATA`: each input with the licence its source carries, read at the version the file names. */
+        /**
+         * `META-INF/LICENSE-DATA`: each input with the licence its source carries, read at the version the file names,
+         * byte for byte after a heading that states its length, so the jar's verifier can check each one on its own.
+         */
         fun licence(
             version: String,
             inputs: DenylistInputs,
             chromium: ByteArray,
             webpki: ByteArray,
-        ): ByteArray =
-            buildString {
-                append(
-                    "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\n",
-                )
-                append("each under its licence below.\n\n")
-                append("chromium ${inputs.chromiumCommit}, ${Chromium.INC} (kSPKIBlockList), under BSD-3-Clause:\n\n")
-                append(utf8(chromium, "Chromium's LICENSE").trimEnd('\n')).append("\n\n")
-                append("${Webpki.NAME} ${inputs.webpkiVersion}, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC:\n\n")
-                append(utf8(webpki, "${Webpki.NAME}'s LICENSE").trimEnd('\n')).append("\n")
-            }.encodeToByteArray()
+        ): ByteArray {
+            val head =
+                "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\n" +
+                    "each under its licence below.\n\n" +
+                    "$CHROMIUM ${inputs.chromiumCommit}, ${Chromium.INC} (kSPKIBlockList), under BSD-3-Clause, " +
+                    "LICENSE (${chromium.size} bytes):\n\n"
+            val middle =
+                "\n${Webpki.NAME} ${inputs.webpkiVersion}, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC, " +
+                    "LICENSE (${webpki.size} bytes):\n\n"
+            return head.encodeToByteArray() + chromium + middle.encodeToByteArray() + webpki
+        }
 
         /**
          * Writes [output] to [dir] as [DenylistOutput]'s four files, each through a temporary file. Call [clear] before

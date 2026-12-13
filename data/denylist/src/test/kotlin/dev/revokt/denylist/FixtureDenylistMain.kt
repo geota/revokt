@@ -13,9 +13,10 @@ import kotlin.system.exitProcess
  * [--previous <jar>]`. The same [DenylistJob] and [run] as `writeDenylist`, over [RecordedInputs] instead of the network.
  */
 fun main(args: Array<String>) {
-    val parsed = DenylistArgs.parse(args, setOf("--corpus", "--version", "--out")) ?: exitProcess(2)
+    val parsed = DenylistArgs.parse(args, setOf("--corpus", "--version", "--out", "--licence-pins")) ?: exitProcess(2)
+    val pins = DenylistArgs.pins(parsed.getValue("--licence-pins")) ?: exitProcess(2)
     val inputs = RecordedInputs(Path.of(parsed.getValue("--corpus")))
-    val status = run(DenylistJob(inputs, STDERR), parsed)
+    val status = run(DenylistJob(inputs, pins, STDERR), parsed)
     if (status == 0 && inputs.unanswered.isNotEmpty()) {
         System.err.println("denylist: the job asked for URLs the recorded inputs do not hold: ${inputs.unanswered}")
         exitProcess(1)
@@ -66,6 +67,13 @@ class RecordedInputs(
         const val TREE = "0000000000000000000000000000000000000000"
         const val VERSION = "0.103.17"
         const val CKSUM = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+
+        /** The licence pins of the recorded inputs, which the build's (DataArtifacts.DENYLIST_LICENCE_PINS) equal. */
+        val PINS: Map<String, String> =
+            mapOf(
+                "chromium" to "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+                "rustls-webpki" to "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+            )
         const val INC_SHA256 = "e8f7f45ee96c940f41ec889f22072ca00c96877edf7ad38a331bf7fa23df9333"
 
         /** The sparse index's lines for 0.103.16, 0.103.17 and 0.104.0-alpha.9, trimmed to the members the job reads. */

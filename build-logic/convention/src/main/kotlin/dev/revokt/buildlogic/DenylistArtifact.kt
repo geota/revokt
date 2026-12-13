@@ -94,7 +94,7 @@ internal object DenylistArtifact {
         if (allowRemoval != null && allowRemoval.isBlank()) {
             throw GradleException("-P${DataArtifacts.DENYLIST_ALLOW_REMOVAL_PROPERTY} must name the dropped entries; omit it otherwise.")
         }
-        return listOf("--version", v, "--out", out.absolutePath) +
+        return listOf("--version", v, "--out", out.absolutePath, "--licence-pins", DataArtifacts.licencePins()) +
             (previous?.let { listOf("--previous", it) } ?: emptyList()) +
             (allowRemoval?.let { listOf("--allow-removal", it) } ?: emptyList())
     }
@@ -186,7 +186,16 @@ internal object DenylistArtifact {
                     val out = outputDir
                     argumentProviders.add(
                         CommandLineArgumentProvider {
-                            listOf("--corpus", corpus.asFile.absolutePath, "--version", TEST_VERSION, "--out", out.get().asFile.absolutePath)
+                            listOf(
+                                "--corpus",
+                                corpus.asFile.absolutePath,
+                                "--version",
+                                TEST_VERSION,
+                                "--out",
+                                out.get().asFile.absolutePath,
+                                "--licence-pins",
+                                DataArtifacts.licencePins(),
+                            )
                         },
                     )
                 }
@@ -275,6 +284,7 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
             jar: File,
             outputs: File,
             version: String,
+            pins: Map<String, String> = DataArtifacts.DENYLIST_LICENCE_PINS,
         ): List<String> {
             val resource = DataArtifacts.DENYLIST_RESOURCE
             val allowed = setOf("META-INF/", "META-INF/MANIFEST.MF", DataArtifacts.LICENSE_ENTRY, "revokt/", resource)
@@ -296,7 +306,7 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                 if (licence == null || written == null || licence.isEmpty() || !licence.contentEquals(written)) {
                     out += "${DataArtifacts.LICENSE_ENTRY} is not the inputs' licences the job wrote"
                 }
-                out += licenceProblems(licence?.decodeToString().orEmpty())
+                out += licenceProblems(licence ?: ByteArray(0), pins)
                 val entry = z.getEntry(resource)
                 val bytes = entry?.let { e -> z.getInputStream(e).use { it.readBytes() } }
                 if (entry == null || bytes == null) {
@@ -306,6 +316,7 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                     val file = File(outputs, DataArtifacts.DENYLIST_FILE).takeIf { it.isFile }?.readBytes()
                     if (file == null || !bytes.contentEquals(file)) out += "$resource differs from the file the job wrote"
                     val json = parse(bytes) as? Map<*, *>
+                    if (json == null) out += "$resource is not strict JSON (one object, no duplicate member)"
                     if (json?.get("date") != version) out += "$resource's date is '${json?.get("date")}', not the version $version"
                     out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), bytes, json, version)
                 }
@@ -324,7 +335,9 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
             json: Map<*, *>?,
             version: String,
         ): List<String> {
-            val p = predicate.takeIf { it.isFile }?.let { parse(it.readBytes()) } as? Map<*, *> ?: return listOf("no predicate the job wrote")
+            val p =
+                predicate.takeIf { it.isFile }?.let { parse(it.readBytes()) } as? Map<*, *>
+                    ?: return listOf("no predicate the job wrote that is strict JSON (one object, no duplicate member)")
             val sha = MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(it) }
             val fields = setOf("version", "denylistFormat", "file", "inputs", "entries")
             val count = (json?.get("spkiSha256") as? List<*>)?.size
@@ -335,27 +348,45 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                 "the predicate's file is not {name: ${DataArtifacts.DENYLIST_RESOURCE}, sha256: the entry's}"
                     .takeIf { p["file"] != mapOf("name" to DataArtifacts.DENYLIST_RESOURCE, "sha256" to sha) },
                 "the predicate's inputs are not the file's".takeIf { json == null || p["inputs"] != json["inputs"] },
-                "the predicate's entries is not the file's entry count".takeIf { count == null || (p["entries"] as? Number)?.toInt() != count },
+                // An exact integer: StrictJson refuses a fraction, and the count is compared unnarrowed.
+                "the predicate's entries is not the file's entry count"
+                    .takeIf { count == null || p["entries"] != java.math.BigInteger.valueOf(count.toLong()) },
             )
         }
 
-        /** Each input's licence, on its own: the section after its heading holds its licence's terms. */
-        private fun licenceProblems(text: String): List<String> {
-            val chromium = text.substringAfter("under BSD-3-Clause:\n", "").substringBefore("\nrustls-webpki ")
-            val webpki = text.substringAfter("under ISC:\n", "")
-            val fold = { s: String -> s.replace("//", " ").replace(Regex("\\s+"), " ") }
-            return listOfNotNull(
-                "${DataArtifacts.LICENSE_ENTRY} holds no BSD-3-Clause terms for chromium"
-                    .takeIf { "Redistribution and use in source and binary forms" !in fold(chromium) },
-                "${DataArtifacts.LICENSE_ENTRY} holds no ISC terms for rustls-webpki"
-                    .takeIf { "Permission to use, copy, modify, and/or distribute this software" !in fold(webpki) },
-            )
+        /**
+         * Each input's licence, on its own: after its heading, which states its length, the section's bytes hash to the
+         * licence the maintainer pinned ([pins], [DataArtifacts.DENYLIST_LICENCE_PINS] in a build), and nothing else is in the entry.
+         */
+        private fun licenceProblems(
+            bytes: ByteArray,
+            pins: Map<String, String>,
+        ): List<String> {
+            // ISO-8859-1 maps each byte to one char, so text offsets are byte offsets.
+            val text = String(bytes, Charsets.ISO_8859_1)
+            val heading = Regex("""(?m)^(chromium|rustls-webpki) \S+, .*, LICENSE \((\d+) bytes\):\n\n""")
+            val found = LinkedHashMap<String, String>()
+            var end = -1
+            var at = 0
+            while (true) {
+                val m = heading.find(text, at) ?: break
+                val start = m.range.last + 1
+                val length = m.groupValues[2].toIntOrNull() ?: return listOf("${DataArtifacts.LICENSE_ENTRY}: a length that is no number")
+                if (start + length > bytes.size) return listOf("${DataArtifacts.LICENSE_ENTRY}: ${m.groupValues[1]}'s section runs past the entry")
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(start, start + length)).joinToString("") { "%02x".format(it) }
+                if (found.put(m.groupValues[1], sha) != null) return listOf("${DataArtifacts.LICENSE_ENTRY}: ${m.groupValues[1]} has two sections")
+                end = start + length
+                at = end
+            }
+            return pins.mapNotNull { (name, pin) ->
+                "${DataArtifacts.LICENSE_ENTRY}: $name's licence is not the pinned one (pinned $pin, read ${found[name]})".takeIf { found[name] != pin }
+            } + listOfNotNull("${DataArtifacts.LICENSE_ENTRY}: text after the last licence".takeIf { end >= 0 && end != bytes.size })
         }
 
         @Suppress("TooGenericExceptionCaught") // Anything unparsable is a problem to report, never a crash.
         private fun parse(bytes: ByteArray): Any? =
             try {
-                groovy.json.JsonSlurper().parse(bytes)
+                StrictJson.parse(bytes)
             } catch (e: Exception) {
                 null
             }

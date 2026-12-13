@@ -11,7 +11,7 @@ import com.code_intelligence.jazzer.junit.FuzzTest
  * the job ([DenylistJobException]) or give a non-empty list whose every entry is that file's bytes, the only file there
  * is. With `JAZZER_FUZZ` unset JUnit replays `WebpkiListFuzzTestInputs/` in `check`. It states `-max_len=67108865`,
  * `CrateArchive.MAX_UNPACKED` + 1, the cap on the `.crate`'s unpacked bytes; fuzz.yml does not yet discover a plain-JVM
- * module's targets (a follow-up issue).
+ * module's targets (#573).
  */
 class WebpkiListFuzzTest {
     @FuzzTest(maxDuration = "60s")

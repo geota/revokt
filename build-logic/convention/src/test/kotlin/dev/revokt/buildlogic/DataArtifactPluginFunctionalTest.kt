@@ -377,7 +377,12 @@ class DataArtifactPluginFunctionalTest {
             val file = """{"denylistFormat":1,"date":"$version","inputs":$inputs,"spkiSha256":["${"c".repeat(64)}"]}""".toByteArray()
             val bsd = "// Redistribution and use in source and binary forms, with or without\n// modification, are permitted"
             val isc = "Permission to use, copy, modify, and/or distribute this software for any\npurpose"
-            val licence = "x\n\nchromium a, x, under BSD-3-Clause:\n\n$bsd\n\nrustls-webpki 1.0.0, x, under ISC:\n\n$isc\n".toByteArray()
+            val licence =
+                (
+                    "x\n\nchromium a, x, under BSD-3-Clause, LICENSE (${bsd.length} bytes):\n\n$bsd" +
+                        "\nrustls-webpki 1.0.0, x, under ISC, LICENSE (${isc.length} bytes):\n\n$isc"
+                ).toByteArray()
+            val pins = mapOf("chromium" to sha256(bsd.toByteArray()), "rustls-webpki" to sha256(isc.toByteArray()))
             val written = File(dir, "out").apply { mkdirs() }
 
             fun outputs(
@@ -428,14 +433,14 @@ class DataArtifactPluginFunctionalTest {
             val licences = Triple(DataArtifacts.LICENSE_ENTRY, licence, false)
             val resource = Triple(DataArtifacts.DENYLIST_RESOURCE, file, true)
             outputs()
-            assertEquals(emptyList(), VerifyDenylistJarTask.problems(jar("ok.jar", good, licences, resource), written, version))
+            assertEquals(emptyList(), VerifyDenylistJarTask.problems(jar("ok.jar", good, licences, resource), written, version, pins))
 
             fun fails(
                 jar: File,
                 says: String,
                 v: String = version,
             ) {
-                val found = VerifyDenylistJarTask.problems(jar, written, v)
+                val found = VerifyDenylistJarTask.problems(jar, written, v, pins)
                 assertTrue(found.any { says in it }, "$found")
             }
             fails(jar("deflated.jar", good, licences, resource.copy(third = false)), "is deflated")
@@ -465,12 +470,33 @@ class DataArtifactPluginFunctionalTest {
             fails(jar("pentries.jar", good, licences, resource), "the predicate's entries is not the file's entry count")
             outputs(extra = ""","note":"x"""")
             fails(jar("pextra.jar", good, licences, resource), "the predicate's fields are")
-            // Each input's licence on its own: a section that lost its terms fails even when the bytes match the job's.
-            for ((cut, says) in listOf(bsd to "no BSD-3-Clause terms for chromium", isc to "no ISC terms for rustls-webpki")) {
-                val partial = licence.decodeToString().replace(cut, "").toByteArray()
+            // An exact integer, compared unnarrowed, from strict JSON: a fraction, a value that narrows to the count, and a
+            // duplicate member all fail.
+            outputs(entries = "1.0")
+            fails(jar("pfraction.jar", good, licences, resource), "no predicate the job wrote that is strict JSON")
+            outputs(entries = "4294967297")
+            fails(jar("poverflow.jar", good, licences, resource), "the predicate's entries is not the file's entry count")
+            outputs(extra = ""","entries":1""")
+            fails(jar("pdup.jar", good, licences, resource), "no predicate the job wrote that is strict JSON")
+            val dup = file.decodeToString().replace("{\"denylistFormat\":1,", "{\"denylistFormat\":1,\"denylistFormat\":1,").toByteArray()
+            outputs()
+            File(written, DataArtifacts.DENYLIST_FILE).writeBytes(dup)
+            fails(jar("fdup.jar", good, licences, resource.copy(second = dup)), "is not strict JSON")
+            // Each input's licence on its own, against its pin: a section that lost a clause fails even when the bytes
+            // are the job's, and so do a missing section and text after the last.
+            for ((name, cut) in listOf("chromium" to "modification, ", "rustls-webpki" to "for any")) {
+                val section = if (name == "chromium") bsd else isc
+                val partial = licence.decodeToString().replace(section, section.replace(cut, "")).replace("(${section.length} bytes)", "(${section.length - cut.length} bytes)").toByteArray()
                 outputs(licenceText = partial)
-                fails(jar("plicence-${says.length}.jar", good, licences.copy(second = partial), resource), says)
+                fails(jar("plicence-$name.jar", good, licences.copy(second = partial), resource), "$name's licence is not the pinned one")
             }
+            val one = licence.decodeToString().substringBefore("\nrustls-webpki").toByteArray()
+            outputs(licenceText = one)
+            fails(jar("plicence-one.jar", good, licences.copy(second = one), resource), "rustls-webpki's licence is not the pinned one")
+            val after = licence + "x".toByteArray()
+            outputs(licenceText = after)
+            fails(jar("plicence-after.jar", good, licences.copy(second = after), resource), "text after the last licence")
+            outputs()
             File(written, DataArtifacts.DENYLIST_PREDICATE_FILE).delete()
             fails(jar("nopredicate.jar", good, licences, resource), "no predicate the job wrote")
         }
@@ -478,9 +504,10 @@ class DataArtifactPluginFunctionalTest {
     @Test
     fun `writeDenylist refuses a blank or relative previous jar and a blank allowed removal, and omits what is unset`() {
         val out = File("/tmp/out")
-        assertEquals(listOf("--version", "2026.12.06", "--out", out.absolutePath), DenylistArtifact.jobArgs("2026.12.06", null, null, out))
+        val pins = listOf("--licence-pins", DataArtifacts.licencePins())
+        assertEquals(listOf("--version", "2026.12.06", "--out", out.absolutePath) + pins, DenylistArtifact.jobArgs("2026.12.06", null, null, out))
         assertEquals(
-            listOf("--version", "2026.12.06", "--out", out.absolutePath, "--previous", "/a/prev.jar", "--allow-removal", "ab"),
+            listOf("--version", "2026.12.06", "--out", out.absolutePath) + pins + listOf("--previous", "/a/prev.jar", "--allow-removal", "ab"),
             DenylistArtifact.jobArgs("2026.12.06", "/a/prev.jar", "ab", out),
         )
         for ((previous, allow) in listOf("" to null, " " to null, "prev.jar" to null, "/a/prev.jar" to "")) {

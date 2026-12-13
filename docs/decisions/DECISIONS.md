@@ -2371,9 +2371,19 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   webpki; neither empty), so a reshaped source fails the run and is read again by hand, never half read. The release
   is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
   each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
-  `LICENSE`), each of which must still hold its licence's terms. A list is the one compiled: its declaration must
-  appear once in the source and once outside comments and literals, at the top level, under no attribute or
-  conditional, and Chromium's with its 32-byte row dimension; a `.crate` path is its full ustar path. A release that
+  `LICENSE`), each pinned by the SHA-256 of the text the maintainer approved (build-logic
+  `DataArtifacts.DENYLIST_LICENCE_PINS`): a notice that changes in any byte fails the run, naming the input and both
+  hashes, until the maintainer reads the new terms and re-pins it, and the jar's verifier checks each section of
+  `LICENSE-DATA` against its pin. The sources are read by a strict whitelist, not by guessing what a compiler sees:
+  Chromium's `.inc` only as today's whole-line grammar (blank lines, line comments, the two lists with today's
+  declaration lines, rows of lowercase `0x` bytes, `};` alone), so a preprocessor line, a raw string, a macro or any
+  reshaping fails; webpki's `DISTRUSTED_SPKIS` only as today's exact declaration line, `include_bytes!` lines and `];`,
+  once in the file and outside comments and literals, at the top level after a finished item, in a file with no raw
+  string, `macro_rules!`, `stringify!`, `include!`, `cfg_attr` or inner attribute. Either source with a byte-order mark,
+  a carriage return or a line ending in a backslash fails. A legitimate upstream reshaping then fails the weekly run
+  loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
+  path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
+  name one file. A release that
   drops an entry of the previous release's, even one a new entry replaces at the same count, fails the run and names
   the dropped hashes, unless the maintainer names exactly those (`-Prevokt.denylistAllowRemoval`); onecrl.md §3
   releases on any change, and a silent shrink would lift a rejection with no one deciding it. Chromium compiles

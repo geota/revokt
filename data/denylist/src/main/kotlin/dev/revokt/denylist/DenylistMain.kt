@@ -17,13 +17,14 @@ import java.time.Duration
 import kotlin.system.exitProcess
 
 /**
- * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
+ * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> --licence-pins <name=hex,...> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
  * over HTTPS ([HttpsFetch]), builds and checks the file ([DenylistJob]), and only then writes the outputs. Exit 0 when
  * written, 1 when the job failed (nothing written), 2 on a usage error.
  */
 fun main(args: Array<String>) {
     val parsed = DenylistArgs.parse(args) ?: usage()
-    exitProcess(run(DenylistJob(HttpsFetch(), STDERR), parsed))
+    val pins = DenylistArgs.pins(parsed.getValue("--licence-pins")) ?: usage()
+    exitProcess(run(DenylistJob(HttpsFetch(), pins, STDERR), parsed))
 }
 
 /** Runs [job] with [args] and reports on stderr: 0 when the outputs are written, 1 otherwise. */
@@ -58,11 +59,21 @@ internal val STDERR: (String) -> Unit = { System.err.println("denylist: $it") }
  * once, nothing else.
  */
 internal object DenylistArgs {
+    /** `--licence-pins chromium=<hex>,rustls-webpki=<hex>` as name to SHA-256, or null when it is not exactly that. */
+    fun pins(value: String): Map<String, String>? {
+        val pins = value.split(',').map { it.substringBefore('=', "") to it.substringAfter('=', "") }
+        val names = setOf(DenylistJob.CHROMIUM, Webpki.NAME)
+        return pins.toMap().takeIf { m ->
+            pins.size == names.size && m.keys == names &&
+                m.values.all { isLowerHex(it, 64) }
+        }
+    }
+
     private val OPTIONAL = setOf("--previous", "--allow-removal")
 
     fun parse(
         args: Array<String>,
-        required: Set<String> = setOf("--version", "--out"),
+        required: Set<String> = setOf("--version", "--out", "--licence-pins"),
     ): Map<String, String>? {
         if (args.size % 2 != 0) return null
         val out = LinkedHashMap<String, String>()
@@ -124,6 +135,8 @@ internal class HttpsFetch(
 }
 
 private fun usage(): Nothing {
-    System.err.println("usage: --version YYYY.MM.DD --out <dir> [--previous <jar>] [--allow-removal <hex,...>]")
+    System.err.println(
+        "usage: --version YYYY.MM.DD --out <dir> --licence-pins chromium=<hex>,rustls-webpki=<hex> [--previous <jar>] [--allow-removal <hex,...>]",
+    )
     exitProcess(2)
 }

@@ -14,7 +14,8 @@ dependencies {
     implementation(libs.okio)
 
     testImplementation(libs.kotlin.test.junit5)
-    // The parsers' Jazzer targets (CONTRIBUTING §6): JUnit replays their inputs in check; fuzz.yml fuzzes them.
+    // The parsers' Jazzer targets (CONTRIBUTING §6): JUnit replays their inputs in check. Nightly fuzzing of a plain-JVM
+    // module's targets is #573.
     testImplementation(libs.jazzer.junit)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

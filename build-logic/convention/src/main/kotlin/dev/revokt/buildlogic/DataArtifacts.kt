@@ -61,6 +61,22 @@ object DataArtifacts {
     /** The Gradle property that names the entries a release may drop, exactly, comma-separated (the maintainer's, B173). */
     const val DENYLIST_ALLOW_REMOVAL_PROPERTY = "revokt.denylistAllowRemoval"
 
+    /**
+     * The SHA-256 of each denylist input's licence text, as the maintainer approved it (B173): the job fails on any other
+     * text, naming the input and both hashes, and the jar's verifier checks each section of `LICENSE-DATA` against it.
+     * Re-pin only after reading the new terms.
+     */
+    val DENYLIST_LICENCE_PINS: Map<String, String> =
+        mapOf(
+            // Chromium's LICENSE (BSD-3-Clause) at 87c0b533.
+            "chromium" to "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+            // rustls-webpki 0.103.17's LICENSE (ISC-style).
+            "rustls-webpki" to "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+        )
+
+    /** [DENYLIST_LICENCE_PINS] as the job's `--licence-pins` value. */
+    fun licencePins(): String = DENYLIST_LICENCE_PINS.entries.joinToString(",") { "${it.key}=${it.value}" }
+
     /** The job's outputs, in its output directory: the file, the licences, the predicate, and whether to release. */
     const val DENYLIST_FILE = "denylist.json"
     const val DENYLIST_LICENSE_FILE = "LICENSE-DATA"
