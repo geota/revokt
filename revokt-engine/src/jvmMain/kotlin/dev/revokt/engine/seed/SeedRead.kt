@@ -103,6 +103,16 @@ internal sealed interface SeedRead {
         var crliteActivated = false
             private set
 
+        /** The first fatal error a load of this read met (an installer's, a store's, a coverage getter's); null if none. */
+        @Volatile
+        var fatal: Throwable? = null
+            private set
+
+        /** Notes [t], a fatal cause a load of this read ended with ([fatal]); the first one is kept. */
+        fun noteFatal(t: Throwable) {
+            if (fatal == null) fatal = t
+        }
+
         /** Notes that the `CRLITE` install activated ([crliteActivated]). */
         fun noteActivated() {
             crliteActivated = true
@@ -185,7 +195,8 @@ internal sealed interface SeedRead {
             try {
                 if (store.putBlob(bytes) == BlobWrite.REWRITTEN) rewritten += sha256
             } catch (t: Throwable) {
-                if (isFatal(t)) throw t
+                // A fatal one too is the store's: the install throws it as its store step, counted as main counts a
+                // blob write's (§6.5); the pass goes on to its end, writing nothing more.
                 restoreInterrupt(t)
                 stagingFault = t
             }

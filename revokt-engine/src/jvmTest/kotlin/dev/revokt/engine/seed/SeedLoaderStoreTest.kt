@@ -50,6 +50,17 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     }
 
     @Test
+    fun `a load cancelled before its first write keeps the store failures it already counted`() {
+        storage.inner.write(updaterKey, "{not json".encodeToByteArray())
+        val bytes = Seed().bytes()
+        val load = loader(Counted { bytes }.source).load(ts + hour, cancelled = { true })
+        val failed = assertIs<SeedLoad.Failed>(load)
+        assertIs<dev.revokt.engine.update.InstallCancelled>(failed.cause)
+        assertEquals(1, failed.storeFailures, "the malformed updater.json")
+        assertTrue(store.generationNames().isEmpty(), "nothing written")
+    }
+
+    @Test
     fun `an updater_json with one malformed source entry keeps the rest, the watermark included, and counts it`() {
         storage.inner.write(
             updaterKey,
@@ -260,6 +271,14 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     @Test
     fun `an out-of-memory error from the store is caught, unreadable and counted`() {
         storage.failWrite = { if ("/generations/" in it) OutOfMemoryError("store") else null }
+        val unreadable = assertIs<SeedLoad.Unreadable>(load(Seed()))
+        assertEquals(1, unreadable.storeFailures)
+        assertTrue(store.generationNames().isEmpty())
+    }
+
+    @Test
+    fun `an out-of-memory error from a staged blob write is caught, unreadable and counted`() {
+        storage.failWrite = { if ("/blobs/" in it) OutOfMemoryError("store") else null }
         val unreadable = assertIs<SeedLoad.Unreadable>(load(Seed()))
         assertEquals(1, unreadable.storeFailures)
         assertTrue(store.generationNames().isEmpty())

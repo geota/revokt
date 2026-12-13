@@ -316,14 +316,119 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a fatal coverage getter after CRLite's reset activation never leaves the engine unpublished`() {
+    fun `a fatal coverage getter after CRLite's reset activation clears CRLite, publishes OneCRL, fails the reset`() {
+        // The getter alone, beside close()'s latched signal, and beside the thread's interrupt flag.
+        val latches: List<Pair<String, (CrliteRuntime) -> Unit>> =
+            listOf(
+                "alone" to { _ -> },
+                "cancelSyncs" to { it.cancelSyncs() },
+                "interrupt" to { _ -> Thread.currentThread().interrupt() },
+            )
+        for ((name, latch) in latches) {
+            storage.inner.names().forEach(storage.inner::delete)
+            val scripted = Scripted(seed2().bytes())
+            val runtime = started(scripted)
+            val engine = runtime.engine as TestEngine
+            scripted.bytes = newer()
+            var ran = 0
+            engine.coverageEnd = {
+                ran++
+                latch(runtime)
+                throw OutOfMemoryError("injected")
+            }
+            try {
+                val end = runtime.reset { now + hour }
+                assertTrue(ran > 0, "$name: the getter ran")
+                assertIs<OutOfMemoryError>(end.fatal, "$name: the fatal error reaches the caller")
+                assertNull(engine.live, "$name: CRLite cleared")
+                assertNull(runtime.dataset(Dataset.CRLITE)?.generationId, "$name: no CRLite published")
+                assertEquals(
+                    "${oneTs + hour}",
+                    runtime.dataset(Dataset.ONECRL)?.generationId,
+                    "$name: OneCRL published",
+                )
+            } finally {
+                Thread.interrupted()
+                engine.coverageEnd = { null }
+            }
+        }
+    }
+
+    @Test
+    fun `a fatal CRLite staging write fails the reset with it and swaps nothing`() {
+        // The seed load ends unreadable (no Recovery cause): the fatal error still reaches the caller.
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
         val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
-        engine.coverageEnd = { throw OutOfMemoryError("injected") }
-        runtime.reset { now + hour }
-        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, "the engine is what is published")
+        storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) OutOfMemoryError("injected") else null }
+        try {
+            val end = runtime.reset { now + hour }
+            assertIs<OutOfMemoryError>(end.fatal, "the fatal error reaches the caller")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a cancellation latched by OneCRL's generation-key read writes no generation file`() {
+        assertNoOneCrlWriteAfter(read = { it.startsWith("onecrl/all/generations/") })
+    }
+
+    @Test
+    fun `a cancellation latched by OneCRL's pointer write lets no updater_json write follow`() {
+        assertNoOneCrlWriteAfter(write = { it == "onecrl/all/current" })
+    }
+
+    /**
+     * A reset in which close() latches during the first OneCRL store [read] or [write] that matches (the call itself
+     * returns normally): no OneCRL write follows it, CRLite never activates, the reset fails and both old generations
+     * stay published.
+     */
+    private fun assertNoOneCrlWriteAfter(
+        read: (String) -> Boolean = { false },
+        write: (String) -> Boolean = { false },
+    ) {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        var latched = false
+        val after = ArrayList<String>()
+        storage.failRead = {
+            if (!latched && read(it)) {
+                latched = true
+                runtime.cancelSyncs()
+            }
+            null
+        }
+        storage.failWrite = {
+            if (latched && it.startsWith("onecrl/")) after += it
+            if (!latched && write(it)) {
+                latched = true
+                runtime.cancelSyncs()
+            }
+            null
+        }
+        try {
+            val end = runtime.reset { now + hour }
+            assertTrue(latched, "the latch ran")
+            assertNotNull(end.failure, "the reset fails")
+            assertEquals(emptyList(), after, "no OneCRL write after the cancellation")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failRead = { null }
+            storage.failWrite = { null }
+        }
     }
 
     @Test
@@ -378,20 +483,6 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             storage.failRead = { null }
             storage.failWrite = { null }
         }
-    }
-
-    @Test
-    fun `a fatal coverage getter that latches a cancellation after activation still leaves the engine published`() {
-        val scripted = Scripted(seed2().bytes())
-        val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
-        scripted.bytes = newer()
-        engine.coverageEnd = {
-            runtime.cancelSyncs()
-            throw OutOfMemoryError("injected")
-        }
-        runtime.reset { now + hour }
-        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, "the engine is what is published")
     }
 
     @Test

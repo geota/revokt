@@ -102,6 +102,8 @@ class DataArtifactPlugin : Plugin<Project> {
         }
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val smoke = sourceSets.create("smoke")
+        // The tests check the smoke sources' JDK-only helpers (the seed.json format scan) directly.
+        dependencies.add(sourceSets.getByName("test").implementationConfigurationName, smoke.output)
         // The oldest supported minor's release, when gradle.properties names one: the smoke sources again, compiled and
         // run against it. A malformed value fails every build, so it never reaches a release job.
         val oldestVersion = providers.gradleProperty(OldestSupported.PROPERTY).getOrElse("").trim()

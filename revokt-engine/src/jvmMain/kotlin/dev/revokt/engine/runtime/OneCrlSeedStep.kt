@@ -20,6 +20,8 @@ import dev.revokt.engine.seed.SeedPolicy
 import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
+import dev.revokt.engine.store.over
+import dev.revokt.engine.update.AdmittedStorage
 import dev.revokt.engine.update.DatasetChain
 import dev.revokt.engine.update.OneCrlDatasetSync
 import dev.revokt.engine.update.RemoteSettingsSync
@@ -83,12 +85,14 @@ internal class OneCrlSeedStep(
         chain: DatasetChain,
         ref: SnapshotRef,
         cancelled: () -> Boolean = { false },
+        admitting: Boolean = false,
     ): SeedLoader? {
         val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
+        val store = if (admitting) chain.store.over { AdmittedStorage(it) { !cancelled() } } else chain.store
         return SeedLoader(
             seed,
-            chain.store,
+            store,
             engine,
             ref,
             verifier,
@@ -266,7 +270,7 @@ internal class OneCrlSeedStep(
                     cause?.takeIf(::isFatal)?.let { fatal = it }
                 }
                 try {
-                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled)))
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled, admitting = true)))
                 } finally {
                     chain.onSeedLoad = keep
                 }

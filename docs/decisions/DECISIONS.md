@@ -2364,10 +2364,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
     `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
-    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked right
-    before each `ONECRL` write (its generation file, its private publish, its pointer) and again before `activate`,
-    and the part's unresolved read or a fatal error at any stage (never read as an unreadable seed) stop `CRLITE`'s
-    activation. Before it, any of these swaps nothing and fails the call. Once `CRLITE` has activated, the reset
+    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked by the
+    part's store immediately before each write call (every write and delete, as CRLSet's `admit`, #557) and again
+    before `activate`, and the part's unresolved read or a fatal error at any stage (never read as an unreadable seed)
+    stop `CRLITE`'s activation. Before it, any of these swaps nothing and fails the call. One rule for fatal errors: a
+    fatal cause any part of the reset met (the store step, an installer, a store write, a staging write, the coverage
+    getter, the recovery) fails the call with it once the published state is consistent, never a success; a fatal
+    staging write counts its store failure, as a fatal blob write does. Once `CRLITE` has activated, the reset
     completes whatever follows, cancellation, an interrupt or a throw included: its publish is the swap, and when that
     publish was lost (a fatal coverage getter) the re-run's snapshot is swapped in and, holding no `CRLITE`
     generation, clears the engine after it, as a swap that yields nothing does.

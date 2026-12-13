@@ -795,17 +795,18 @@ public class CrliteRuntime internal constructor(
                 recovery = recover(nowMillis, !seedHeaderFailed, reloaded, seedLoader(reloaded), read, ::syncsCancelled)
                 oneCrlUnresolved = part.finish()
             }
-        // Once CRLite activated, the reset is complete (the swap was its commit step), whatever followed (a fatal error in
-        // later bookkeeping: the store read left unresolved). Before that, any dataset's unresolved read, close()'s
-        // interrupt or a fatal error swaps nothing: the old generations stay.
-        // Once CRLite activated, the swap completes (an engine with no published CRLite generation is cleared after it).
+        // Once CRLite activated, the reset is complete whatever followed (an engine with no published CRLite generation
+        // is cleared after the swap). Before that, any dataset's unresolved read, close()'s cancellation or a fatal error
+        // swaps nothing: the old generations stay. A fatal error met anywhere (the store step, a load's installer, store
+        // or coverage getter, the recovery) fails the call once the state is consistent: never a success (#563 review).
         val activated = (read as? SeedRead.Read)?.crliteActivated == true
-        val settled = reloaded.settled(recovery, oneCrlUnresolved, syncsCancelled(), activated)
-        if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, fatal))
+        val seen = fatal ?: (read as? SeedRead.Read)?.fatal ?: recovery?.cause?.takeIf(::isFatal)
+        val settled = reloaded.settled(recovery, oneCrlUnresolved || seen != null, syncsCancelled(), activated)
+        if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, seen))
         settle(settled)
         val swapFatal = guarded(SWAP_THREW, reloaded::swapRest)
         reportNoData()
-        return ResetEnd(fatal, fatal ?: swapFatal)
+        return ResetEnd(seen, seen ?: swapFatal)
     }
 
     /**

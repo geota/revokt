@@ -339,7 +339,12 @@ internal class SeedLoader(
         cancelled: () -> Boolean = this.cancelled,
         sync: Boolean = false,
         read: SeedRead = read(),
-    ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read).run()
+    ): SeedLoad =
+        Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read).run().also { load ->
+            // A fatal cause any load of the read met is the logical load's: resetState() reports it (#563 review).
+            val cause = (load as? SeedLoad.Failed)?.cause ?: (load as? SeedLoad.Unreadable)?.cause
+            if (cause != null && isFatal(cause)) (read as? SeedRead.Read)?.noteFatal(cause)
+        }
 
     /** A [SeedRead.Ended] as this part's load ends: the whole seed's fault, reported by the `CRLITE` loader alone. */
     private fun ended(read: SeedRead.Ended): SeedLoad =
@@ -443,6 +448,10 @@ internal class SeedLoader(
          * install counts one). Nothing is deleted.
          */
         private fun thrown(t: Throwable): SeedLoad {
+            // A write an admitting store refused once cancelled: no seed fault, no store failure.
+            if (t is InstallCancelled) {
+                return SeedLoad.Failed(SyncFailure.INTERNAL_ERROR, "cancelled before a write", t, false, storeFailures)
+            }
             val storeFault = inStore && t !is SeedFormatException && !isFatal(t)
             if (storeFault) {
                 storeFailures++
@@ -552,7 +561,7 @@ internal class SeedLoader(
                     "cancelled before a write",
                     InstallCancelled(),
                     false,
-                    0,
+                    storeFailures,
                 )
             }
             val read = seed as? SeedRead.Read ?: return null
@@ -1023,10 +1032,7 @@ internal class SeedLoader(
                 Publication(true, file.seedFormat, gateOpen, now, pointerCounted = true, counted = counted + unloadable)
             installing = true
             val serve = checkNotNull(serve)
-            val result =
-                installRecords(file, store, snapshot, publication, updated, logger, cancelled = cancelled) {
-                    serve(it, updated)
-                }
+            val result = installRecords(file, store, snapshot, publication, updated, logger) { serve(it, updated) }
             return ended(result, ts, updated)
         }
 
