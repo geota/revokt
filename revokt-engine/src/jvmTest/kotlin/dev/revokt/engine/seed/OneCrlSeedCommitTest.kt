@@ -327,6 +327,74 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a fatal error in OneCRL's generation write stops CRLite's activation and fails the reset`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        storage.failWrite = { if (it.startsWith("onecrl/all/generations/")) OutOfMemoryError("injected") else null }
+        try {
+            val end = runtime.reset { now + hour }
+            assertIs<OutOfMemoryError>(end.fatal, "the reset fails with the fatal error")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a cancellation latched during OneCRL's store read stops its writes - both old generations stay`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
+        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        scripted.bytes = newer()
+        // The reset's probe reads the OneCRL pointer first; close() latches during the part's own read of it, after
+        // CRLite's prepare, and the read returns normally.
+        var reads = 0
+        val writes = ArrayList<String>()
+        storage.failRead = {
+            if (it == "onecrl/all/current" && reads++ == 1) runtime.cancelSyncs()
+            null
+        }
+        storage.failWrite = {
+            if (it.startsWith("onecrl/")) writes += it
+            null
+        }
+        try {
+            val end = runtime.reset { now + hour }
+            assertTrue(reads > 1, "the part's read ran")
+            assertNotNull(end.failure, "the reset fails")
+            assertEquals(emptyList(), writes, "no OneCRL write after the cancellation")
+            assertEquals(crlite, engine.live, "never activated")
+            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
+            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+        } finally {
+            storage.failRead = { null }
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a fatal coverage getter that latches a cancellation after activation still leaves the engine published`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        val engine = runtime.engine as TestEngine
+        scripted.bytes = newer()
+        engine.coverageEnd = {
+            runtime.cancelSyncs()
+            throw OutOfMemoryError("injected")
+        }
+        runtime.reset { now + hour }
+        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, "the engine is what is published")
+    }
+
+    @Test
     fun `an archive fault is reported once across the re-check's store re-read and its load`() {
         val scripted = Scripted(seed2().bytes())
         storage.failRead = { if (it == pointerKey) IOException("disk") else null }

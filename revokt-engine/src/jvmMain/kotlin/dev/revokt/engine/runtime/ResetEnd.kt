@@ -124,7 +124,8 @@ internal class ResetRef(
     }
 
     /**
-     * What the reset settles ([CrliteRuntime.reset]): after the commit, the re-run's [recovery], or, when a fatal error in
+     * What the reset settles ([CrliteRuntime.reset]): after the commit, or once `CRLITE` [activated] even when its publish
+     * was lost (a fatal coverage getter), whatever the cancellation, the re-run's [recovery], or, when a fatal error in
      * later bookkeeping left none, the store read unresolved; before it, [recovery] only when it resolved, with the
      * `ONECRL` part's read resolved too (not [oneCrlUnresolved]) and not [cancelled] (`close()`'s signal or interrupt),
      * else null: nothing swaps.
@@ -133,8 +134,9 @@ internal class ResetRef(
         recovery: Recovery?,
         oneCrlUnresolved: Boolean,
         cancelled: Boolean,
+        activated: Boolean,
     ): Recovery? =
-        if (committed != null) {
+        if (committed != null || activated) {
             recovery ?: Recovery(unresolved = true, storeFailures = 0, servedLive = true)
         } else {
             recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !cancelled }

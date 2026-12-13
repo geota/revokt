@@ -95,6 +95,19 @@ internal sealed interface SeedRead {
         @Synchronized
         fun claimReport(): Boolean = !reported.also { reported = true }
 
+        /**
+         * Whether the `CRLITE` part's install activated its generation on the engine (whatever followed): `resetState()`
+         * then completes its swap, never leaving the engine beside the old snapshot.
+         */
+        @Volatile
+        var crliteActivated = false
+            private set
+
+        /** Notes that the `CRLITE` install activated ([crliteActivated]). */
+        fun noteActivated() {
+            crliteActivated = true
+        }
+
         /** Whether [commitGate] has run; it runs at most once. */
         private var gated = false
 

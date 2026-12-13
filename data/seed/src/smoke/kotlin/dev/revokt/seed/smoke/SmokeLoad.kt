@@ -146,19 +146,31 @@ private fun channelOf(args: List<String>): CrliteChannel? =
 private fun formatOf(args: List<String>): Int? =
     if (args.size >= 2 && args[0] == "--format") args[1].toIntOrNull()?.takeIf { it == 1 || it == 2 } else null
 
-/** The `seedFormat` the bundled archive of [channel]'s `seed.json` names, read with `java.util.zip`; null if none. */
+/**
+ * The `seedFormat` the bundled archive of [channel]'s `seed.json` names, read with `java.util.zip`: its top-level member,
+ * the header being one flat object (seed-archive.md "`seed.json`"); null when there is none, more than one, or the object
+ * nests another.
+ */
 private fun bundledFormat(channel: CrliteChannel): Int? {
     val name = "revokt/seed-${channel.name.lowercase()}.zip"
     val archive = Thread.currentThread().contextClassLoader.getResourceAsStream(name) ?: return null
     return ZipInputStream(archive).use { zip ->
         generateSequence { zip.nextEntry }.firstOrNull { it.name == "seed.json" } ?: return null
-        val json = zip.readBytes().decodeToString()
-        Regex(""""seedFormat"\s*:\s*(\d+)""")
-            .find(json)
-            ?.groupValues
-            ?.get(1)
-            ?.toIntOrNull()
+        seedFormatOf(zip.readBytes().decodeToString())
     }
+}
+
+/** The top-level `seedFormat` of [json], a flat object; null when it nests an object or array, or has no single one. */
+internal fun seedFormatOf(json: String): Int? {
+    val text = json.trim()
+    val flat = text.startsWith("{") && text.endsWith("}") && text.count { it == '{' } == 1 && '[' !in text
+    if (!flat) return null
+    val members = Regex(""""seedFormat"\s*:\s*(\d+)""").findAll(text).toList()
+    return members
+        .singleOrNull()
+        ?.groupValues
+        ?.get(1)
+        ?.toIntOrNull()
 }
 
 private fun usage(text: String): Nothing {

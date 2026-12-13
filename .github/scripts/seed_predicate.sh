@@ -58,7 +58,7 @@ unzip -p "$work/seed.zip" records.json >| "$work/records.json" || fail "$entry h
 # file, which jq reads as no value, is no <ts>).
 signed_ts() {
   jq -sr 'if length == 1 and (.[0] | type == "object") then .[0].last_modified else error("not one object") end
-    | if type == "string" and test("^[0-9]{1,16}$") then . else error("not a <ts>") end' "$1"
+    | if type == "string" and test("\\A[0-9]{1,16}\\z") then . else error("not a <ts>") end' "$1"
 }
 
 # The signed <ts>: a decimal string in records.json, the same integer in seed.json.

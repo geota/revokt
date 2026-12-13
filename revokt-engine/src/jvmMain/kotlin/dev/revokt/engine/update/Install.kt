@@ -175,8 +175,9 @@ internal fun installRecords(
     updater: UpdaterRecord,
     logger: RevoktLogger,
     before: PointerRead? = null,
+    cancelled: () -> Boolean = { false },
     serve: (StoredGeneration) -> DatasetGeneration?,
-): InstallResult = RecordsInstall(file, store, snapshot, publication, updater, logger, before, serve).run()
+): InstallResult = RecordsInstall(file, store, snapshot, publication, updater, logger, before, cancelled, serve).run()
 
 /**
  * The pointer and each generation it names through Load's steps 1 and 2, as read before an install's first write: a
@@ -334,6 +335,7 @@ private class RecordsInstall(
     private val updater: UpdaterRecord,
     private val logger: RevoktLogger,
     private val before: PointerRead?,
+    private val cancelled: () -> Boolean,
     private val serve: (StoredGeneration) -> DatasetGeneration?,
 ) : PointerFlip(store, snapshot, publication) {
     private var published = false
@@ -366,6 +368,9 @@ private class RecordsInstall(
             logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
             return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
         }
+        // close()'s cancellation, checked right before each write (resetState()'s OneCRL part, onecrl.md §2): nothing is
+        // written after it, and the install fails as a cancelled one, counting no store failure.
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         val name = store.putGeneration(bytes)
         val stored =
             (store.stored(name) as? StoreRead.Found)?.value
@@ -374,6 +379,7 @@ private class RecordsInstall(
         val generation =
             serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
                 ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1
         snapshot.publish(
@@ -381,6 +387,7 @@ private class RecordsInstall(
         )
         published = true
         step = SyncFailure.STORE_FAILED
+        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
         store.point(Pointer(name, previous(name)))
         store.writeUpdater(updater, publication.nowMillis)
         val healed = pointerBefore is StoreRead.Malformed
@@ -388,12 +395,13 @@ private class RecordsInstall(
         return InstallResult.Installed(name, stored.generationId, epoch, storeFailures, healed, prunable)
     }
 
-    /** Ends the install as [failure], counting its store failure; nothing is deleted. */
+    /** Ends the install as [failure], counting its store failure when [counted]; nothing is deleted. */
     private fun fail(
         failure: SyncFailure,
         cause: Throwable?,
+        counted: Boolean = true,
     ): InstallResult {
-        storeFailures++
+        if (counted) storeFailures++
         return InstallResult.Failed(failure, cause, activated = published, storeFailures = storeFailures)
     }
 }

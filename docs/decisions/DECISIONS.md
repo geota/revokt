@@ -2364,11 +2364,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
     loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
     `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
-    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked before
-    the `ONECRL` part writes and again before `activate`, and the part's unresolved read or fatal error stop `CRLITE`'s
-    activation. Before it, any of these swaps nothing and fails the call; `CRLITE`'s publish right after its
-    activation is the swap, so the reset completes whatever follows, an interrupt or a throw in later bookkeeping
-    included. A swap that publishes no `CRLITE` generation clears the engine after it, as one that yields nothing does.
+    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked right
+    before each `ONECRL` write (its generation file, its private publish, its pointer) and again before `activate`,
+    and the part's unresolved read or a fatal error at any stage (never read as an unreadable seed) stop `CRLITE`'s
+    activation. Before it, any of these swaps nothing and fails the call. Once `CRLITE` has activated, the reset
+    completes whatever follows, cancellation, an interrupt or a throw included: its publish is the swap, and when that
+    publish was lost (a fatal coverage getter) the re-run's snapshot is swapped in and, holding no `CRLITE`
+    generation, clears the engine after it, as a swap that yields nothing does.
   - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.

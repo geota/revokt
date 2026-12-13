@@ -235,7 +235,8 @@ class PredicateTest(Base):
                     self.assertIn(says, out.stderr)
 
     def test_an_empty_or_unparsable_onecrl_records_json_is_no_timestamp(self):
-        for raw in ("", "  \n", '{"last_modified":"1"}{"last_modified":"2"}', '[]', '{"last_modified":1}'):
+        for raw in ("", "  \n", '{"last_modified":"1"}{"last_modified":"2"}', '[]', '{"last_modified":1}',
+                    '{"last_modified":"5\\n"}'):
             with self.subTest(raw=raw):
                 jar, _ = self.jar(onecrl_ts=5, onecrl_raw=raw)
                 for mode in ("onecrl-ts", "predicate"):

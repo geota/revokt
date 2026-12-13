@@ -245,6 +245,8 @@ internal class SeedLoader(
     channel: CrliteChannel? = null,
     private val serve: ((StoredGeneration, UpdaterRecord?) -> DatasetGeneration?)? = null,
     crliteStore: StoreLayout? = null,
+    /** `close()`'s cancellation every [load] checks by default before each write (`resetState()`'s OneCRL part). */
+    private val cancelled: () -> Boolean = { false },
 ) {
     private val dataset: Dataset = store.dataset
 
@@ -334,7 +336,7 @@ internal class SeedLoader(
         unloadable: Set<String> = emptySet(),
         excluded: Set<String> = emptySet(),
         faults: MutableSet<String> = HashSet(),
-        cancelled: () -> Boolean = { false },
+        cancelled: () -> Boolean = this.cancelled,
         sync: Boolean = false,
         read: SeedRead = read(),
     ): SeedLoad = Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read).run()
@@ -543,6 +545,16 @@ internal class SeedLoader(
          * the whole seed's fault, and nothing is written.
          */
         private fun committing(stage: Boolean = false): SeedLoad? {
+            // close()'s cancellation stops the load before its first write, as an install's does (spec §5.1 (i)).
+            if (cancelled()) {
+                return SeedLoad.Failed(
+                    SyncFailure.INTERNAL_ERROR,
+                    "cancelled before a write",
+                    InstallCancelled(),
+                    false,
+                    0,
+                )
+            }
             val read = seed as? SeedRead.Read ?: return null
             return read.commitGate(stage)?.let { archiveFaulted(read, it) }
         }
@@ -1011,7 +1023,10 @@ internal class SeedLoader(
                 Publication(true, file.seedFormat, gateOpen, now, pointerCounted = true, counted = counted + unloadable)
             installing = true
             val serve = checkNotNull(serve)
-            val result = installRecords(file, store, snapshot, publication, updated, logger) { serve(it, updated) }
+            val result =
+                installRecords(file, store, snapshot, publication, updated, logger, cancelled = cancelled) {
+                    serve(it, updated)
+                }
             return ended(result, ts, updated)
         }
 
@@ -1024,6 +1039,7 @@ internal class SeedLoader(
             storeFailures += result.storeFailures
             return when (result) {
                 is InstallResult.Installed -> {
+                    if (!oneCrl) (seed as? SeedRead.Read)?.noteActivated()
                     // Only over a pointer that read with every generation it named reading, never after a heal (§6.5).
                     if (sync && result.prunable) store.pruneAfter(result.name, logger) { storeFailures++ }
                     SeedLoad.Installed(
@@ -1039,8 +1055,11 @@ internal class SeedLoader(
                 is InstallResult.Failed -> {
                     val detail = "the install failed: $result"
                     // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not activated, not logged.
-                    val cancel = result.cause is InstallCancelled
-                    if (!result.activated && result.failure != SyncFailure.STORE_FAILED && !cancel) {
+                    // Nor, for the ONECRL part, is a fatal error: it stays Failed with its cause, never an unreadable seed,
+                    // so it stops resetState()'s activation (#563 review). CRLite's keeps store.md's reading.
+                    val kept = result.cause is InstallCancelled || (oneCrl && result.cause?.let(::isFatal) == true)
+                    if (result.activated && !oneCrl) (seed as? SeedRead.Read)?.noteActivated()
+                    if (!result.activated && result.failure != SyncFailure.STORE_FAILED && !kept) {
                         unreadable(detail, result.cause, storeFailures)
                     } else {
                         SeedLoad.Failed(

@@ -82,6 +82,7 @@ internal class OneCrlSeedStep(
     private fun loader(
         chain: DatasetChain,
         ref: SnapshotRef,
+        cancelled: () -> Boolean = { false },
     ): SeedLoader? {
         val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
@@ -96,6 +97,7 @@ internal class OneCrlSeedStep(
             channel = channel,
             serve = { stored, updater -> chain.serve(stored, updater, true) },
             crliteStore = crlite,
+            cancelled = cancelled,
         )
     }
 
@@ -260,10 +262,11 @@ internal class OneCrlSeedStep(
                 val keep = chain.onSeedLoad
                 chain.onSeedLoad = { load ->
                     keep(load)
-                    (load as? SeedLoad.Failed)?.cause?.takeIf(::isFatal)?.let { fatal = it }
+                    val cause = (load as? SeedLoad.Failed)?.cause ?: (load as? SeedLoad.Unreadable)?.cause
+                    cause?.takeIf(::isFatal)?.let { fatal = it }
                 }
                 try {
-                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref)))
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled)))
                 } finally {
                     chain.onSeedLoad = keep
                 }
