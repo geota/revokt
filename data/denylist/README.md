@@ -15,9 +15,10 @@ path.
 - rustls-webpki: the newest version in the crates.io sparse index that is neither yanked nor a pre-release (B173), its
   `.crate`, whose SHA-256 must be the index's `cksum`, and in it `src/verify_cert.rs`'s `DISTRUSTED_SPKIS`, each
   `include_bytes!` file wrapped as a DER SEQUENCE and hashed;
-- both lists are read by a strict whitelist of today's shape (B173): Chromium's whole file line by line, webpki's
-  exact declaration, entry and closing lines in a file with no raw string or macro construct; anything else fails the
-  job, and the maintainer updates the grammar. `.crate` member paths must be canonical;
+- both lists are read by a strict whitelist of today's shape (B173): Chromium's whole file line by line, with no
+  backslash anywhere; webpki's through a Rust lexer, so attributes, macros and the declaration's context are checked
+  on the tokens rustc compiles, and again line by line. Anything else fails the job, and the maintainer updates the
+  grammar. `.crate` member paths must be canonical;
 - the union, sorted, as compact JSON (`denylistFormat`, `date`, `inputs`, `spkiSha256`), which must load under the
   engine's own loader to exactly that union and date;
 - the previous release's file (`-Prevokt.previousDenylistJar`, the release workflow verifies its attestations first)

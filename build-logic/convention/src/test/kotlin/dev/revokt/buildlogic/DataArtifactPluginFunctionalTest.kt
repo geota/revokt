@@ -373,14 +373,19 @@ class DataArtifactPluginFunctionalTest {
     fun `the denylist jar holds exactly the manifest, the licences and the stored file the job wrote`() =
         withDir { dir ->
             val version = "2026.12.06"
-            val inputs = """[{"name":"chromium","commit":"${"a".repeat(40)}","sha256":"${"b".repeat(64)}"}]"""
+            val commit = "a".repeat(40)
+            val inputs =
+                """[{"name":"chromium","commit":"$commit","sha256":"${"b".repeat(64)}"},""" +
+                    """{"name":"rustls-webpki","version":"1.0.0","cksum":"${"e".repeat(64)}"}]"""
             val file = """{"denylistFormat":1,"date":"$version","inputs":$inputs,"spkiSha256":["${"c".repeat(64)}"]}""".toByteArray()
             val bsd = "// Redistribution and use in source and binary forms, with or without\n// modification, are permitted"
             val isc = "Permission to use, copy, modify, and/or distribute this software for any\npurpose"
+            val chromiumHeading = "chromium $commit, net/cert/cert_verify_proc_blocklist.inc (kSPKIBlockList), under BSD-3-Clause, LICENSE"
             val licence =
                 (
-                    "x\n\nchromium a, x, under BSD-3-Clause, LICENSE (${bsd.length} bytes):\n\n$bsd" +
-                        "\nrustls-webpki 1.0.0, x, under ISC, LICENSE (${isc.length} bytes):\n\n$isc"
+                    "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\n" +
+                        "each under its licence below.\n\n$chromiumHeading (${bsd.length} bytes):\n\n$bsd" +
+                        "\nrustls-webpki 1.0.0, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC, LICENSE (${isc.length} bytes):\n\n$isc"
                 ).toByteArray()
             val pins = mapOf("chromium" to sha256(bsd.toByteArray()), "rustls-webpki" to sha256(isc.toByteArray()))
             val written = File(dir, "out").apply { mkdirs() }
@@ -492,7 +497,19 @@ class DataArtifactPluginFunctionalTest {
             }
             val one = licence.decodeToString().substringBefore("\nrustls-webpki").toByteArray()
             outputs(licenceText = one)
-            fails(jar("plicence-one.jar", good, licences.copy(second = one), resource), "rustls-webpki's licence is not the pinned one")
+            fails(jar("plicence-one.jar", good, licences.copy(second = one), resource), "rustls-webpki's heading is not the one")
+            // The headings are the job's, exactly: another licence named, a length past the entry or too long to read.
+            for ((n, bad) in listOf(
+                licence.decodeToString().replace("under BSD-3-Clause", "under Apache-2.0") to "chromium's heading is not the one",
+                licence.decodeToString().replace("(${bsd.length} bytes)", "(999999999 bytes)") to "chromium's section runs past the entry",
+                licence.decodeToString().replace("(${bsd.length} bytes)", "(2147483647 bytes)") to "chromium's heading is not the one",
+                licence.decodeToString().replace("rustls-webpki 1.0.0,", "rustls-webpki 1.0.1,") to "rustls-webpki's heading is not the one",
+                licence.decodeToString().replace("revokt-denylist $version", "revokt-denylist 2026.12.07") to "does not start with the preamble",
+            ).withIndex()) {
+                val (text, says) = bad
+                outputs(licenceText = text.toByteArray())
+                fails(jar("plicence-head-$n.jar", good, licences.copy(second = text.toByteArray()), resource), says)
+            }
             val after = licence + "x".toByteArray()
             outputs(licenceText = after)
             fails(jar("plicence-after.jar", good, licences.copy(second = after), resource), "text after the last licence")

@@ -143,86 +143,6 @@ internal object Source {
         if (lines.any { it.endsWith('\\') }) fail("$what has a line ending in a backslash")
         return lines
     }
-
-    /**
-     * [text] with every comment and the inside of every string and character literal blanked to spaces (line breaks
-     * kept), so offsets are unchanged: what a compiler reads as code, for text that holds no raw string (refused before
-     * this runs). Block comments nest, as Rust's do.
-     */
-    fun activeCode(text: String): String {
-        val out = StringBuilder(text)
-
-        fun blank(
-            from: Int,
-            to: Int,
-        ) {
-            for (k in from until minOf(to, text.length)) if (out[k] != '\n') out[k] = ' '
-        }
-        var i = 0
-        while (i < text.length) {
-            val end =
-                when {
-                    text.startsWith("//", i) -> {
-                        text.indexOf('\n', i).takeIf { it >= 0 } ?: text.length
-                    }
-
-                    text.startsWith("/*", i) -> {
-                        blockEnd(text, i)
-                    }
-
-                    text[i] == '"' -> {
-                        stringEnd(text, i)
-                    }
-
-                    text[i] == '\'' -> {
-                        CHAR
-                            .matchAt(text, i)
-                            ?.range
-                            ?.last
-                            ?.plus(1)
-                    }
-
-                    else -> {
-                        null
-                    }
-                }
-            if (end == null) {
-                i++
-            } else {
-                // A literal keeps its quotes; a comment is blanked whole.
-                if (text[i] == '"' || text[i] == '\'') blank(i + 1, end - 1) else blank(i, end)
-                i = end
-            }
-        }
-        return out.toString()
-    }
-
-    private val CHAR = Regex("""'(\\[^']{1,10}|[^'\\\n])'""")
-
-    private fun blockEnd(
-        text: String,
-        start: Int,
-    ): Int {
-        var depth = 0
-        var j = start
-        while (j < text.length) {
-            when {
-                text.startsWith("/*", j) -> depth++.also { j += 2 }
-                text.startsWith("*/", j) -> if (--depth == 0) return j + 2 else j += 2
-                else -> j++
-            }
-        }
-        return text.length
-    }
-
-    private fun stringEnd(
-        text: String,
-        start: Int,
-    ): Int {
-        var j = start + 1
-        while (j < text.length && text[j] != '"') j += if (text[j] == '\\') 2 else 1
-        return minOf(j + 1, text.length)
-    }
 }
 
 /**
@@ -286,7 +206,11 @@ internal object Chromium {
      */
     fun blockList(inc: ByteArray): List<ByteArray> {
         val what = "Chromium's kSPKIBlockList"
-        val lines = Source.lines(utf8(inc, INC), INC)
+        val text = utf8(inc, INC)
+        // Clang splices a backslash and the line break after it, spaces between included: none is allowed anywhere.
+        if ('\\' in text) fail("$INC holds a backslash")
+        val lines = Source.lines(text, INC)
+        val seen = HashSet<String>()
         var found: List<ByteArray>? = null
         var i = 0
         while (i < lines.size) {
@@ -302,10 +226,8 @@ internal object Chromium {
             val stray = (body until end).firstOrNull { !COMMENT.matches(lines[it]) && !BODY.matches(lines[it]) }
             if (stray != null) fail("$INC: line ${stray + 1} is not a line of the list grammar")
             val rows = rows(lines.subList(body, end).joinToString("\n") + "\n}", "Chromium's $name")
-            if (name == "kSPKIBlockList") {
-                if (found != null) fail("$what is declared twice")
-                found = rows
-            }
+            if (!seen.add(name)) fail("Chromium's $name is declared twice")
+            if (name == "kSPKIBlockList") found = rows
             i = end + 1
         }
         return found ?: fail("$what is not declared")
@@ -378,23 +300,6 @@ internal object Webpki {
     private const val HEADER = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &["
     private val ENTRY = Regex("""    include_bytes!\("([A-Za-z0-9_./-]+)"\),""")
     private val COMMENT = Regex("""[ ]*//.*""")
-    private val DECLARED = Regex("""\b(const|static)\s+DISTRUSTED_SPKIS\b""")
-
-    /**
-     * Constructs the reader does not model, refused anywhere in the file: a raw string (inside which anything can look
-     * like code), a macro definition or a macro that turns tokens into a value, an `include!`, a conditional attribute
-     * and an inner attribute (which could disable the whole module).
-     */
-    private val UNMODELLED =
-        listOf(
-            Regex("""(^|[^A-Za-z0-9_])b?r#*"""") to "a raw string",
-            Regex("""\bmacro_rules!""") to "macro_rules!",
-            Regex("""\bstringify!""") to "stringify!",
-            Regex("""\binclude!""") to "include!",
-            Regex("""\bcfg_attr\b""") to "cfg_attr",
-            Regex("""#!\s*\[""") to "an inner attribute",
-        )
-
     private val SEMVER =
         Regex("""(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?""")
     private val PATH = Regex("""[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*""")
@@ -444,10 +349,9 @@ internal object Webpki {
 
     /**
      * Each `include_bytes!` file of `DISTRUSTED_SPKIS` in `src/verify_cert.rs` of [files] (the `.crate` of [version]),
-     * in list order: the SPKI contents without tag and length. Read in today's shape only (B173): the file holds none of
-     * [UNMODELLED]; the declaration is the one line [HEADER], at the top level, outside every comment and literal, after
-     * a finished item (so under no attribute such as `#[cfg]`), and the file's only declaration of the name; then
-     * `include_bytes!` lines of plain relative paths, or line comments, then `];` alone on its line.
+     * in list order: the SPKI contents without tag and length. Read twice, and both must agree (B173): from the file's
+     * tokens ([RustList], what rustc compiles), and line by line in today's shape ([HEADER], `include_bytes!` lines of
+     * plain relative paths or line comments, then `];` alone).
      */
     fun distrusted(
         files: Map<String, ByteArray>,
@@ -458,16 +362,18 @@ internal object Webpki {
         val source = files[src + "verify_cert.rs"] ?: fail("the .crate holds no src/verify_cert.rs")
         val text = utf8(source, "src/verify_cert.rs")
         val lines = Source.lines(text, "src/verify_cert.rs")
-        val unmodelled = UNMODELLED.firstOrNull { it.first.containsMatchIn(text) }
-        if (unmodelled != null) fail("src/verify_cert.rs holds ${unmodelled.second}, which the reader does not model")
-        val start = declarationLine(lines, Source.activeCode(text).split('\n'), what)
+        val found = RustList.read(RustLexer.tokens(text, "src/verify_cert.rs"), what)
+        val start = found.line
+        if (lines[start] != HEADER) fail("$what: the declaration is not the line $HEADER")
         val end = (start + 1 until lines.size).firstOrNull { lines[it] == "];" } ?: fail("$what has no closing line")
-        val out = ArrayList<ByteArray>()
-        for (k in start + 1 until end) {
-            if (COMMENT.matches(lines[k])) continue
-            val path =
+        val linePaths =
+            (start + 1 until end).filterNot { COMMENT.matches(lines[it]) }.map { k ->
                 ENTRY.matchEntire(lines[k])?.groupValues?.get(1)
                     ?: fail("$what: line ${k + 1} is not a line of the list grammar")
+            }
+        if (linePaths != found.paths) fail("$what: its lines and its tokens name different files")
+        val out = ArrayList<ByteArray>()
+        for (path in found.paths) {
             val plain = PATH.matches(path) && path.split('/').none { it == "." || it == ".." }
             if (!plain) fail("$what: entry ${out.size} names no plain relative path")
             val bytes = files[src + path] ?: fail("$what: entry ${out.size}'s file is not in the .crate")
@@ -476,30 +382,6 @@ internal object Webpki {
         }
         if (out.isEmpty()) fail("$what is empty")
         return out
-    }
-
-    /**
-     * The index of the one [HEADER] line in [lines], when [code] (the same lines as a compiler reads them) shows it as
-     * the file's only declaration of the name, whole, at the top level and after a finished item.
-     */
-    private fun declarationLine(
-        lines: List<String>,
-        code: List<String>,
-        what: String,
-    ): Int {
-        val at = lines.indices.filter { lines[it] == HEADER }
-        val declared = code.sumOf { DECLARED.findAll(it).count() }
-        val single = at.size == 1 && declared == 1
-        if (!single) fail("$what: ${at.size} declaration lines and $declared declarations, not one")
-        val start = at.single()
-        if (code[start] != lines[start]) fail("$what: the declaration line is inside a comment or a literal")
-        val before = code.subList(0, start)
-        val nested = before.sumOf { l -> l.count { it == '{' } } != before.sumOf { l -> l.count { it == '}' } }
-        if (nested) fail("$what: the declaration is not at the top level")
-        val previous = before.lastOrNull { it.isNotBlank() }?.trim()
-        val afterItem = previous == null || previous.endsWith("}") || previous.endsWith(";")
-        if (!afterItem) fail("$what: the declaration follows no finished item (an attribute?)")
-        return start
     }
 }
 

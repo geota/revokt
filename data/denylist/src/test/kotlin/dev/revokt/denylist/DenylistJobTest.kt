@@ -331,7 +331,18 @@ class DenylistJobTest {
         }
         fails("byte-order mark") { read("\uFEFF" + inc("{$row}").decodeToString()) }
         fails("carriage return") { read(inc("{$row}").decodeToString().replace("\n", "\r\n")) }
-        fails("ending in a backslash") { read("// a spliced comment \\\n" + inc("{$row}").decodeToString()) }
+        // Clang splices a backslash and the line break after it, trailing spaces included: in a comment that hides
+        // the next row from the compiler. No backslash is allowed anywhere.
+        fails("holds a backslash") { read("// a spliced comment \\\n" + inc("{$row}").decodeToString()) }
+        fails("holds a backslash") { Chromium.blockList(inc("    // a.pem \\   \n    {$row},\n    {$row}")) }
+        fails("holds a backslash") {
+            Chromium.blockList(inc("{$row} ").decodeToString().replace("0x1f", "0x1f\\").encodeToByteArray())
+        }
+        val interception =
+            "static constexpr uint8_t kKnownInterceptionList[][crypto::hash::kSha256Size] = {\n{$row}\n};\n"
+        fails("Chromium's kKnownInterceptionList is declared twice") {
+            read(inc("{$row}").decodeToString() + interception + interception)
+        }
     }
 
     @Test
@@ -360,7 +371,7 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) DISTRUSTED_SPKIS is read only in today's shape, from files in the crate`() {
+    fun `data-path (dl3) DISTRUSTED_SPKIS is read from its tokens, as rustc compiles it, and in today's shape`() {
         val root = "rustls-webpki-9.9.9/src/"
         val head = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &["
         val list = "$head\n    include_bytes!(\"data/a.der\"),\n];\n"
@@ -380,44 +391,58 @@ class DenylistJobTest {
                 "$head\n    // one\n    include_bytes!(\"data/a.der\"),\n    include_bytes!(\"data/a.der\"),\n];\n",
             ).size,
         )
-        assertEquals(1, source("const C: char = '{';\nconst S: &str = \"}//\";\n$list").size)
-        assertEquals(1, source("#[cfg(feature = \"alloc\")]\nuse alloc::vec::Vec;\n$list").size)
+        // Literals, lifetimes, raw strings and comments that look like code are read as what they are.
+        val lexed =
+            "const C: char = '{';\nconst Q: char = '\\'';\nfn f<'a>(x: &'a str) -> &'a str { x }\n" +
+                "const S: &str = \"}//\\\" {\";\nconst R: &str = r#\"\" } \"#;\nconst B: &[u8] = b\"{\";\n/* /* { */ } */\n$list"
+        assertEquals(1, source(lexed).size)
+        // Today's attributes and expression macros: a known cfg on a finished item, oid! in a constant.
+        assertEquals(
+            1,
+            source("#[cfg(feature = \"alloc\")]\nuse alloc::vec::Vec;\nconst X: &[u8] = &oid!(1, 3);\n$list").size,
+        )
         fails("not in the .crate") { source(list.replace("a.der", "b.der")) }
         fails("no plain relative path") { source(list.replace("data/a.der", "../src/data/a.der")) }
-        fails("no plain relative path") { source(list.replace("data/a.der", "/data/a.der")) }
         fails("is empty") { source("$head\n];\n") }
-        fails("has no closing line") { source("$head\n    include_bytes!(\"data/a.der\"),\n") }
-        fails("line 2 is not a line of the list grammar") { source("$head\n    b\"\\x30\",\n];\n") }
+        fails("unbalanced delimiters") { source("$head\n    include_bytes!(\"data/a.der\"),\n") }
+        fails("entry 0 is not include_bytes!") { source("$head\n    b\"\\x30\",\n];\n") }
         fails(
             "line 2 is not a line of the list grammar",
         ) { source("$head\n    /* x */ include_bytes!(\"data/a.der\"),\n];\n") }
-        fails("0 declaration lines and 1 declarations") {
-            source("pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[include_bytes!(\"data/a.der\")];")
-        }
-        fails("0 declaration lines and 1 declarations") { source(list.replace("pub(crate)", "pub(in crate)")) }
-        fails("0 declaration lines and 0 declarations") { source(ByteArray(0).decodeToString()) }
-        fails("0 declaration lines and 0 declarations") { source(list.prependIndent("// ")) }
-        fails("1 declaration lines and 0 declarations") { source("/* outer /* inner */\n$list*/") }
-        fails("1 declaration lines and 0 declarations") { source("const S: &str = \"\n$list\";") }
-        // A commented-out list beside a real declaration of another shape: the line read must be the compiled one.
-        fails("inside a comment or a literal") { source("/*\n$list*/\nconst DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
-        fails("1 declaration lines and 2 declarations") { source("$list\nconst/**/DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
-        fails("not at the top level") { source("#[cfg(test)]\nmod tests {\n$list}\n") }
-        fails("follows no finished item") { source("#[cfg(any())]\n$list") }
-        fails("follows no finished item") { source("#[cfg(any())]\n// a comment between\n$list") }
-        for (
-        (construct, text) in listOf(
-            "a raw string" to "const S: &str = r#\"\n$list\"#;",
-            "a raw string" to "const S: &[u8] = br\"x\";\n$list",
-            "macro_rules!" to "macro_rules! m { () => {} }\n$list",
-            "stringify!" to "const S: &str = stringify!(x);\n$list",
-            "include!" to "include!(\"other.rs\");\n$list",
-            "cfg_attr" to "#[cfg_attr(any(), allow(dead_code))]\nfn f() {}\n$list",
-            "an inner attribute" to "#![cfg(any())]\n$list",
-        )
-        ) {
-            fails("holds $construct, which the reader does not model") { source(text) }
-        }
+        fails("path is not a plain string literal") { source(list.replace("(\"data/a.der\")", "(r\"data/a.der\")")) }
+        fails("not the line $head") { source(list.replace("&[&[u8]] = &[", "&[&[u8]] =\n&[")) }
+        fails("0 list declarations") { source(list.replace("pub(crate)", "pub(in crate)")) }
+        fails("0 list declarations") { source(ByteArray(0).decodeToString()) }
+        fails("0 list declarations") { source(list.prependIndent("// ")) }
+        fails("0 list declarations") { source("/* outer /* inner */\n$list*/") }
+        fails("0 list declarations") { source("const S: &str = r#\"\n$list\"#;") }
+        fails("0 list declarations") { source("const S: &[u8] = br##\"\n$list\"##;") }
+        // A second declaration, split across lines or around a comment, is still a second one.
+        fails("2 declarations of the name") { source("$list\nconst\nDISTRUSTED_SPKIS: &[&[u8]] = &[];") }
+        fails("2 declarations of the name") { source("$list\nconst/**/DISTRUSTED_SPKIS: &[&[u8]] = &[];") }
+        fails("2 declarations of the name") { source("$list\nuse other::X as DISTRUSTED_SPKIS;") }
+        // What encloses the list or applies to it: a module, a macro's tokens, an attribute, an inner attribute.
+        fails("not at the top level") { source("#[cfg(feature = \"alloc\")]\nmod tests {\n$list}\n") }
+        fails("not at the top level") { source("stringify ! {\n$list}\n") }
+        fails("not at the top level") { source("const S: &str = stringify ! (\n$list);") }
+        fails("follows no finished item") { source("#[allow(dead_code)]\n$list") }
+        fails("a cfg attribute the reader does not know") { source("#[cfg(any())]\n$list") }
+        fails(
+            "a cfg attribute the reader does not know",
+        ) { source("#[cfg /* hidden */ (any())]\nconst X: u8 = 1;\n$list") }
+        fails(
+            "a cfg attribute the reader does not know",
+        ) { source("#[cfg_attr(any(), allow(dead_code))]\nfn f() {}\n$list") }
+        fails("an inner attribute") { source("#![cfg(any())]\nconst X: u8 = 1;\n$list") }
+        fails("an inner attribute") { source("# /* x */ ! [cfg /* y */ (any())]\nconst X: u8 = 1;\n$list") }
+        // Macros that could expand to items or shadow include_bytes.
+        fails("macro_rules! on line 1") { source("macro_rules! include_bytes { (\$x:expr) => { b\"\" } }\n$list") }
+        fails("include_bytes outside the list on line 1") { source("use other::include_bytes;\n$list") }
+        fails("a macro invocation in item position on line 1") { source("define_items! {}\n$list") }
+        fails("a macro_use attribute") { source("#[macro_use]\nextern crate other;\n$list") }
+        fails("a character the reader does not model") { source("const X: &str = é;\n$list") }
+        fails("an unterminated block comment") { source("/* $list") }
+        fails("an unterminated raw string") { source("const S: &str = r#\"$list") }
         fails("byte-order mark") { source("\uFEFF$list") }
         fails("carriage return") { source(list.replace("\n", "\r\n")) }
         fails("no src/verify_cert.rs") {

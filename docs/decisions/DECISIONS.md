@@ -2377,10 +2377,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `LICENSE-DATA` against its pin. The sources are read by a strict whitelist, not by guessing what a compiler sees:
   Chromium's `.inc` only as today's whole-line grammar (blank lines, line comments, the two lists with today's
   declaration lines, rows of lowercase `0x` bytes, `};` alone), so a preprocessor line, a raw string, a macro or any
-  reshaping fails; webpki's `DISTRUSTED_SPKIS` only as today's exact declaration line, `include_bytes!` lines and `];`,
-  once in the file and outside comments and literals, at the top level after a finished item, in a file with no raw
-  string, `macro_rules!`, `stringify!`, `include!`, `cfg_attr` or inner attribute. Either source with a byte-order mark,
-  a carriage return or a line ending in a backslash fails. A legitimate upstream reshaping then fails the weekly run
+  reshaping fails, and so do any backslash (Clang splices one before a line break, spaces between included) and a list
+  declared twice; webpki's `src/verify_cert.rs` through a small Rust lexer (nested block and line comments, normal, byte,
+  C and raw strings, character literals, lifetimes), so the checks see the tokens rustc compiles: no inner attribute;
+  every `cfg` or `cfg_attr` attribute one of today's two, token for token; no `macro_use`, `macro_export` or
+  `macro_rules!`; no macro invocation in item position at the top level; `include_bytes` only as the list's macro; one
+  declaration of the name, `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[` at delimiter depth 0 after a finished
+  item, with `include_bytes!("<path>"),` entries of plain string literals; and its lines must also be today's exact
+  declaration, entry and `];` lines, naming the same files. Either source with a byte-order mark or a carriage return
+  fails. A legitimate upstream reshaping then fails the weekly run
   loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
   path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
   name one file. A release that

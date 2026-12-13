@@ -306,7 +306,6 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                 if (licence == null || written == null || licence.isEmpty() || !licence.contentEquals(written)) {
                     out += "${DataArtifacts.LICENSE_ENTRY} is not the inputs' licences the job wrote"
                 }
-                out += licenceProblems(licence ?: ByteArray(0), pins)
                 val entry = z.getEntry(resource)
                 val bytes = entry?.let { e -> z.getInputStream(e).use { it.readBytes() } }
                 if (entry == null || bytes == null) {
@@ -316,6 +315,7 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                     val file = File(outputs, DataArtifacts.DENYLIST_FILE).takeIf { it.isFile }?.readBytes()
                     if (file == null || !bytes.contentEquals(file)) out += "$resource differs from the file the job wrote"
                     val json = parse(bytes) as? Map<*, *>
+                    out += licenceProblems(licence ?: ByteArray(0), pins, version, json?.get("inputs") as? List<*>)
                     if (json == null) out += "$resource is not strict JSON (one object, no duplicate member)"
                     if (json?.get("date") != version) out += "$resource's date is '${json?.get("date")}', not the version $version"
                     out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), bytes, json, version)
@@ -355,32 +355,45 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
         }
 
         /**
-         * Each input's licence, on its own: after its heading, which states its length, the section's bytes hash to the
-         * licence the maintainer pinned ([pins], [DataArtifacts.DENYLIST_LICENCE_PINS] in a build), and nothing else is in the entry.
+         * `LICENSE-DATA`, read whole: the preamble naming [version], then each input's exact heading (the commit or
+         * version the file's `inputs` name, the licence the manifest declares, the section's length), then that many
+         * bytes, which hash to the licence the maintainer pinned ([pins], [DataArtifacts.DENYLIST_LICENCE_PINS] in a
+         * build), and nothing after the last.
          */
         private fun licenceProblems(
             bytes: ByteArray,
             pins: Map<String, String>,
+            version: String,
+            inputs: List<*>?,
         ): List<String> {
+            val entry = DataArtifacts.LICENSE_ENTRY
             // ISO-8859-1 maps each byte to one char, so text offsets are byte offsets.
             val text = String(bytes, Charsets.ISO_8859_1)
-            val heading = Regex("""(?m)^(chromium|rustls-webpki) \S+, .*, LICENSE \((\d+) bytes\):\n\n""")
-            val found = LinkedHashMap<String, String>()
-            var end = -1
-            var at = 0
-            while (true) {
-                val m = heading.find(text, at) ?: break
-                val start = m.range.last + 1
-                val length = m.groupValues[2].toIntOrNull() ?: return listOf("${DataArtifacts.LICENSE_ENTRY}: a length that is no number")
-                if (start + length > bytes.size) return listOf("${DataArtifacts.LICENSE_ENTRY}: ${m.groupValues[1]}'s section runs past the entry")
+            val preamble = "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\neach under its licence below.\n\n"
+            if (!text.startsWith(preamble)) return listOf("$entry does not start with the preamble for $version")
+            val named = inputs.orEmpty().filterIsInstance<Map<*, *>>()
+            val chromium = named.firstOrNull { it["name"] == "chromium" }?.get("commit")
+            val webpki = named.firstOrNull { it["name"] == "rustls-webpki" }?.get("version")
+            val sections =
+                listOf(
+                    Triple("chromium", "", "chromium $chromium, net/cert/cert_verify_proc_blocklist.inc (kSPKIBlockList), under BSD-3-Clause, LICENSE ("),
+                    Triple("rustls-webpki", "\n", "rustls-webpki $webpki, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC, LICENSE ("),
+                )
+            val out = ArrayList<String>()
+            var at = preamble.length
+            for ((name, separator, heading) in sections) {
+                val head = Regex(Regex.escape(separator + heading) + """([0-9]{1,9}) bytes\):\n\n""").matchAt(text, at)
+                    ?: return out + "$entry: $name's heading is not the one the job writes for the file's inputs"
+                val start = head.range.last + 1
+                val length = head.groupValues[1].toInt()
+                // Compared with what remains, never added to the offset first, so no length can wrap.
+                if (length > bytes.size - start) return out + "$entry: $name's section runs past the entry"
                 val sha = MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(start, start + length)).joinToString("") { "%02x".format(it) }
-                if (found.put(m.groupValues[1], sha) != null) return listOf("${DataArtifacts.LICENSE_ENTRY}: ${m.groupValues[1]} has two sections")
-                end = start + length
-                at = end
+                if (sha != pins[name]) out += "$entry: $name's licence is not the pinned one (pinned ${pins[name]}, read $sha)"
+                at = start + length
             }
-            return pins.mapNotNull { (name, pin) ->
-                "${DataArtifacts.LICENSE_ENTRY}: $name's licence is not the pinned one (pinned $pin, read ${found[name]})".takeIf { found[name] != pin }
-            } + listOfNotNull("${DataArtifacts.LICENSE_ENTRY}: text after the last licence".takeIf { end >= 0 && end != bytes.size })
+            if (at != bytes.size) out += "$entry: text after the last licence"
+            return out
         }
 
         @Suppress("TooGenericExceptionCaught") // Anything unparsable is a problem to report, never a crash.
