@@ -348,6 +348,22 @@ internal object Webpki {
     }
 
     /**
+     * The crate's other sources do not shadow the `include_bytes!` the list calls (a crate-level `macro_rules!` or
+     * import, [RustList.checkNoShadow]).
+     */
+    private fun noShadow(
+        files: Map<String, ByteArray>,
+        version: String,
+    ) {
+        val src = "$NAME-$version/src/"
+        val others = files.filterKeys { it.startsWith(src) && it.endsWith(".rs") && it != src + "verify_cert.rs" }
+        for ((name, bytes) in others) {
+            val file = name.removePrefix("$NAME-$version/")
+            RustList.checkNoShadow(RustLexer.tokens(utf8(bytes, file), file), file)
+        }
+    }
+
+    /**
      * Each `include_bytes!` file of `DISTRUSTED_SPKIS` in `src/verify_cert.rs` of [files] (the `.crate` of [version]),
      * in list order: the SPKI contents without tag and length. Read twice, and both must agree (B173): from the file's
      * tokens ([RustList], what rustc compiles), and line by line in today's shape ([HEADER], `include_bytes!` lines of
@@ -363,6 +379,7 @@ internal object Webpki {
         val text = utf8(source, "src/verify_cert.rs")
         val lines = Source.lines(text, "src/verify_cert.rs")
         val found = RustList.read(RustLexer.tokens(text, "src/verify_cert.rs"), what)
+        noShadow(files, version)
         val start = found.line
         if (lines[start] != HEADER) fail("$what: the declaration is not the line $HEADER")
         val end = (start + 1 until lines.size).firstOrNull { lines[it] == "];" } ?: fail("$what has no closing line")

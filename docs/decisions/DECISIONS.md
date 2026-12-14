@@ -2380,10 +2380,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   reshaping fails, and so do any backslash (Clang splices one before a line break, spaces between included) and a list
   declared twice; webpki's `src/verify_cert.rs` through a small Rust lexer (nested block and line comments, normal, byte,
   C and raw strings, character literals, lifetimes), so the checks see the tokens rustc compiles: no inner attribute;
-  every `cfg` or `cfg_attr` attribute one of today's two, token for token; no `macro_use`, `macro_export` or
-  `macro_rules!`; no macro invocation in item position at the top level; `include_bytes` only as the list's macro; one
-  declaration of the name, `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[` at delimiter depth 0 after a finished
-  item, with `include_bytes!("<path>"),` entries of plain string literals; and its lines must also be today's exact
+  every outer attribute one of today's nine, token for token (so no other `cfg`, and no unknown or path-qualified name
+  that could be a procedural macro); no `macro_rules!`; no macro invocation in item position at the top level, its
+  path included; `include_bytes` only as the list's macro, and in the crate's other sources only as a call; the name
+  only as that constant (no second declaration, import, binding, path-qualified or macro use); one declaration,
+  `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[` at delimiter depth 0 after a finished item, with `include_bytes!("<path>"),` entries of plain string literals; and its lines must also be today's exact
   declaration, entry and `];` lines, naming the same files. Either source with a byte-order mark or a carriage return
   fails. A legitimate upstream reshaping then fails the weekly run
   loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's

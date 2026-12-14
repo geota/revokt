@@ -236,26 +236,56 @@ internal object RustLexer {
 /**
  * rustls-webpki's `DISTRUSTED_SPKIS` read from its tokens ([RustLexer], B173), so what the reader takes for the list is
  * what rustc compiles:
- * - no inner attribute (`#!`), and every `cfg` or `cfg_attr` attribute one of [KNOWN_CFGS], token for token; no
- *   `macro_use` or `macro_export`;
+ * - no inner attribute (`#!`), and every outer attribute one of [KNOWN_ATTRIBUTES], token for token;
  * - no `macro_rules!` anywhere, and no macro invocation in item position at the top level, where one could expand to
  *   items;
  * - `include_bytes` only as the list's macro, so no import or definition can shadow it;
+ * - the name used only as that constant: no second declaration, import or binding ([names]);
  * - one declaration of the name, the list's: `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[`, at delimiter depth 0
  *   (no macro or item encloses it) right after a finished item (no attribute on it), then `include_bytes!("<path>"),`
  *   entries of plain string literals and `];`.
  */
 internal object RustList {
-    /** The `cfg` attributes `src/verify_cert.rs` holds today, as their tokens. */
-    private val KNOWN_CFGS: Set<String> =
+    /**
+     * The outer attributes `src/verify_cert.rs` holds today, each as its full token sequence: any other attribute, a
+     * `cfg` or a path-qualified or unknown name that could be a procedural macro, fails the job.
+     */
+    private val KNOWN_ATTRIBUTES: Set<String> =
         setOf(
             """cfg ( feature = "alloc" )""",
             """cfg ( all ( test , feature = "alloc" , any ( feature = "ring" , feature = "aws-lc-rs" ) ) )""",
+            "allow ( clippy : : large_enum_variant )",
+            "derive ( Clone , Copy )",
+            "derive ( Clone , Copy , Debug , Eq , PartialEq )",
+            "derive ( Clone , Copy , PartialEq )",
+            "derive ( Clone , PartialEq , Eq )",
+            "inline",
+            "test",
         )
 
     private val HEAD = "pub ( crate ) const DISTRUSTED_SPKIS : & [ & [ u8 ] ] = & [".split(' ')
+
+    /** The tokens that, before a name, bind it: a declaration, an import, a pattern. */
     private val DECLARING =
-        setOf("const", "static", "fn", "as", "struct", "enum", "type", "mod", "union", "trait", "use")
+        setOf(
+            "const",
+            "static",
+            "fn",
+            "as",
+            "struct",
+            "enum",
+            "type",
+            "mod",
+            "union",
+            "trait",
+            "use",
+            "let",
+            "mut",
+            "ref",
+        )
+
+    /** The tokens that may follow the name where an expression uses it. */
+    private val EXPRESSION_ENDS = setOf(",", ")", ";", "]", "}", ".")
 
     /** The tokens after which an item starts: the end of an item, or of the attribute on it. */
     private val ITEM_ENDS = setOf(";", "}", "]")
@@ -276,19 +306,27 @@ internal object RustList {
         val starts = tokens.indices.filter { at -> HEAD.indices.all { tokens.getOrNull(at + it)?.text == HEAD[it] } }
         if (starts.size != 1) fail("$what: ${starts.size} list declarations, not one")
         val start = starts.single()
-        val declared =
-            tokens.indices.count {
-                tokens[it].isIdent(
-                    "DISTRUSTED_SPKIS",
-                ) && tokens.getOrNull(it - 1)?.text in DECLARING
-            }
-        if (declared != 1) fail("$what: $declared declarations of the name, not one")
+        names(tokens, start + HEAD.indexOf("DISTRUSTED_SPKIS"), what)
         if (depth[start] != 0) fail("$what: the declaration is not at the top level")
         val afterItem = tokens.getOrNull(start - 1)?.let { it.isPunct(";") || it.isPunct("}") } ?: true
         if (!afterItem) fail("$what: the declaration follows no finished item (an attribute?)")
         val (paths, entryAt) = entries(tokens, start + HEAD.size, what)
         macros(tokens, depth, entryAt, what)
         return Found(tokens[start].line, paths)
+    }
+
+    /**
+     * Another source file of the crate ([tokens]) defines or imports no `include_bytes` that could shadow the builtin
+     * the list calls: the name appears only as a macro call, never after `macro_rules!`, in an import or a binding.
+     */
+    fun checkNoShadow(
+        tokens: List<RustToken>,
+        what: String,
+    ) {
+        for (i in tokens.indices.filter { tokens[it].isIdent("include_bytes") }) {
+            val call = tokens.getOrNull(i + 1)?.isPunct("!") == true && tokens.getOrNull(i - 1)?.isPunct("!") != true
+            if (!call) fail("$what: include_bytes is defined or imported on line ${tokens[i].line + 1}")
+        }
     }
 
     /** The delimiter depth before each token; an unbalanced or mismatched delimiter fails the job. */
@@ -320,7 +358,36 @@ internal object RustList {
         return out
     }
 
-    /** The attribute rules: no inner attribute, only [KNOWN_CFGS] for `cfg`, no macro import or export. */
+    /**
+     * Every use of the name but its declaration ([declaration]) is a plain expression naming that constant: not a
+     * second declaration, an import or a binding (any of which could shadow it where webpki reads it), not inside a
+     * `use` item, not path-qualified (another item of that name) and not a macro or a path prefix.
+     */
+    private fun names(
+        tokens: List<RustToken>,
+        declaration: Int,
+        what: String,
+    ) {
+        val inUse = BooleanArray(tokens.size)
+        var k = 0
+        while (k < tokens.size) {
+            if (tokens[k].isIdent("use")) {
+                while (k < tokens.size && !tokens[k].isPunct(";")) inUse[k++] = true
+            }
+            k++
+        }
+        for (i in tokens.indices.filter { tokens[it].isIdent("DISTRUSTED_SPKIS") && it != declaration }) {
+            val line = tokens[i].line + 1
+            val previous = tokens.getOrNull(i - 1)
+            val qualified = previous?.isPunct(":") == true && tokens.getOrNull(i - 2)?.isPunct(":") == true
+            val binds = inUse[i] || previous?.text in DECLARING
+            if (binds) fail("$what: the name is declared, imported or bound again on line $line")
+            val expression = !qualified && tokens.getOrNull(i + 1)?.text in EXPRESSION_ENDS
+            if (!expression) fail("$what: the name is used other than as the constant on line $line")
+        }
+    }
+
+    /** The attribute rules: no inner attribute, and every outer attribute one of [KNOWN_ATTRIBUTES], token for token. */
     private fun attributes(
         tokens: List<RustToken>,
         what: String,
@@ -328,13 +395,9 @@ internal object RustList {
         for (i in tokens.indices.filter { tokens[it].isPunct("#") }) {
             val next = tokens.getOrNull(i + 1) ?: fail("$what: a # at the end of the file")
             if (next.isPunct("!")) fail("$what: an inner attribute on line ${next.line + 1}")
-            if (!next.isPunct("[")) continue
-            val body = attributeBody(tokens, i + 1)
-            val name = body.firstOrNull()?.text
-            val cfg = name == "cfg" || name == "cfg_attr"
-            val unknownCfg = cfg && body.joinToString(" ") !in KNOWN_CFGS
-            if (unknownCfg) fail("$what: a cfg attribute the reader does not know on line ${next.line + 1}")
-            if (name == "macro_use" || name == "macro_export") fail("$what: a $name attribute on line ${next.line + 1}")
+            if (!next.isPunct("[")) fail("$what: a # the reader does not model on line ${next.line + 1}")
+            val body = attributeBody(tokens, i + 1).joinToString(" ")
+            if (body !in KNOWN_ATTRIBUTES) fail("$what: an attribute the reader does not know on line ${next.line + 1}")
         }
     }
 
@@ -405,7 +468,7 @@ internal object RustList {
             if (bang && t.text == "macro_rules") fail("$what: macro_rules! on line $line")
             // In item position at the top level a macro can expand to items, a shadowing `include_bytes` or a second
             // list among them; in an expression (`&oid!(...)`) it can only be an expression.
-            val topLevelItem = depth[i] == 0 && itemPosition(tokens, i)
+            val topLevelItem = depth[i] == 0 && itemPosition(tokens, pathStart(tokens, i))
             val invocation = bang && opensAfterBang(tokens, i)
             if (invocation && topLevelItem) fail("$what: a macro invocation in item position on line $line")
         }
@@ -415,6 +478,19 @@ internal object RustList {
         tokens: List<RustToken>,
         i: Int,
     ): Boolean = tokens.getOrNull(i + 2)?.text in setOf("(", "[", "{")
+
+    /** The first token of the path that ends at [i]: `a::b::name` starts at `a`, `::name` at its `::`. */
+    private fun pathStart(
+        tokens: List<RustToken>,
+        i: Int,
+    ): Int {
+        var k = i
+        while (k >= 2 && tokens[k - 1].isPunct(":") && tokens[k - 2].isPunct(":")) {
+            k -= 2
+            if (k >= 1 && tokens[k - 1].kind == RustToken.Kind.IDENT) k-- else break
+        }
+        return k
+    }
 
     private fun itemPosition(
         tokens: List<RustToken>,
