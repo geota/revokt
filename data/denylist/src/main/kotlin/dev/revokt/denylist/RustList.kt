@@ -329,6 +329,184 @@ internal object RustList {
         }
     }
 
+    /**
+     * The crate-wide rules (B173), on every source file of the crate ([tokens] of [what]): a lexical allowlist of what
+     * today's crate holds, failing on anything new, so nothing can bring in an `include_bytes` other than the builtin.
+     * - `macro_rules!` only under a name other than `include_bytes` ([checkNoShadow] refuses that name anywhere);
+     * - `#[macro_use]` only on an in-crate `mod x;`, or the exact `#[cfg_attr(test, macro_use)]` on `extern crate alloc`;
+     * - `extern crate` only `std` and `alloc`, under today's exact attributes ([EXTERN_CRATES]);
+     * - `#[path]` only as `#[path = "."]` or `#[path = "alg_tests.rs"]`;
+     * - a glob import only from `super`, `self` or `crate`, or of an enum the crate declares ([enums], whose variants
+     *   are no macros);
+     * - an inner attribute only as one of today's ([KNOWN_INNER]);
+     * - no `include!` or `env!`, and `concat!` only inside a `macro_rules!` body.
+     */
+    fun checkCrateFile(
+        tokens: List<RustToken>,
+        enums: Set<String>,
+        what: String,
+    ) {
+        checkNoShadow(tokens, what)
+        val macroBodies = macroRulesBodies(tokens)
+        for (i in tokens.indices) {
+            val t = tokens[i]
+            val line = t.line + 1
+            val bang = tokens.getOrNull(i + 1)?.isPunct("!") == true
+            val pullsInCode = t.kind == RustToken.Kind.IDENT && t.text in setOf("include", "env")
+            if (pullsInCode && bang) fail("$what: ${t.text}! on line $line")
+            val looseConcat = t.isIdent("concat") && i !in macroBodies
+            if (looseConcat && bang) fail("$what: concat! outside a macro_rules! body on line $line")
+            if (t.isIdent("extern") && tokens.getOrNull(i + 1)?.isIdent("crate") == true) externCrate(tokens, i, what)
+            if (t.isIdent("use")) globImport(tokens, i, enums, what)
+            if (t.isPunct("#")) crateAttribute(tokens, i, what)
+        }
+    }
+
+    /** The names of the enums [tokens] declares. */
+    fun enums(tokens: List<RustToken>): Set<String> =
+        tokens.indices
+            .filter { tokens[it].isIdent("enum") }
+            .mapNotNull { tokens.getOrNull(it + 1)?.text }
+            .toSet()
+
+    /** The token indices inside every `macro_rules! name { ... }` body. */
+    private fun macroRulesBodies(tokens: List<RustToken>): Set<Int> {
+        val out = HashSet<Int>()
+        for (i in tokens.indices.filter {
+            tokens[it].isIdent("macro_rules") &&
+                tokens.getOrNull(it + 1)?.isPunct("!") == true
+        }) {
+            var depth = 0
+            var k = i + 3
+            do {
+                val t = tokens.getOrNull(k) ?: break
+                if (t.text in OPENERS && t.kind == RustToken.Kind.PUNCT) depth++
+                if (t.text in CLOSERS && t.kind == RustToken.Kind.PUNCT) depth--
+                out += k++
+            } while (depth > 0)
+        }
+        return out
+    }
+
+    /** `extern crate <name>;` at [at]: only `std` or `alloc`, under exactly today's attributes. */
+    private fun externCrate(
+        tokens: List<RustToken>,
+        at: Int,
+        what: String,
+    ) {
+        val name = tokens.getOrNull(at + 2)?.text
+        val shape = tokens.getOrNull(at + 3)?.isPunct(";") == true
+        val expected = EXTERN_CRATES[name]
+        if (!shape || expected == null || attributesBefore(tokens, at) != expected) {
+            fail("$what: an extern crate the reader does not know on line ${tokens[at].line + 1}")
+        }
+    }
+
+    /** A `use` item at [at] with a glob: only `super`/`self`/`crate` paths, or an enum the crate declares. */
+    private fun globImport(
+        tokens: List<RustToken>,
+        at: Int,
+        enums: Set<String>,
+        what: String,
+    ) {
+        val end = (at until tokens.size).firstOrNull { tokens[it].isPunct(";") } ?: fail("$what: a use item with no ;")
+        val item = tokens.subList(at + 1, end)
+        if (item.none { it.isPunct("*") }) return
+        val path = item.joinToString(" ")
+        val first = item.firstOrNull()?.text
+        val simple = Regex("""[A-Za-z_]\w*( : : [A-Za-z_]\w*)* : : \*""").matches(path)
+        val local = first in setOf("super", "self", "crate") || (item.size == 4 && first in enums)
+        if (!simple || !local) fail("$what: a glob import the reader does not allow on line ${tokens[at].line + 1}")
+    }
+
+    /** An outer or inner attribute at [at]: `macro_use`, `path` and inner attributes only in today's forms. */
+    private fun crateAttribute(
+        tokens: List<RustToken>,
+        at: Int,
+        what: String,
+    ) {
+        val line = tokens[at].line + 1
+        val inner = tokens.getOrNull(at + 1)?.isPunct("!") == true
+        val open = if (inner) at + 2 else at + 1
+        if (tokens.getOrNull(open)?.isPunct("[") != true) fail("$what: a # the reader does not model on line $line")
+        val body = attributeBody(tokens, open)
+        val text = body.joinToString(" ")
+        if (inner) {
+            if (text !in KNOWN_INNER) fail("$what: an inner attribute the reader does not know on line $line")
+            return
+        }
+        val unknownPath = body.firstOrNull()?.text == "path" && text !in KNOWN_PATHS
+        if (unknownPath) fail("$what: a #[path] the reader does not know on line $line")
+        if (body.any { it.isIdent("macro_use") }) {
+            val afterAttributes = nextItem(tokens, open)
+            val inCrateModule =
+                text == "macro_use" && tokens.getOrNull(afterAttributes)?.isIdent("mod") == true &&
+                    tokens.getOrNull(afterAttributes + 2)?.isPunct(";") == true
+            val alloc =
+                text == "cfg_attr ( test , macro_use )" && tokens.getOrNull(afterAttributes)?.isIdent("extern") == true
+            if (!inCrateModule && !alloc) fail("$what: a macro_use the reader does not allow on line $line")
+        }
+    }
+
+    /** The index of the first token after the attribute whose `[` is at [open] and any attributes that follow it. */
+    private fun nextItem(
+        tokens: List<RustToken>,
+        open: Int,
+    ): Int {
+        var k = open + attributeBody(tokens, open).size + 2
+        while (tokens.getOrNull(k)?.isPunct("#") == true && tokens.getOrNull(k + 1)?.isPunct("[") == true) {
+            k += attributeBody(tokens, k + 1).size + 3
+        }
+        return k
+    }
+
+    /** The outer attributes directly before the item at [at], in order, each as its joined tokens. */
+    private fun attributesBefore(
+        tokens: List<RustToken>,
+        at: Int,
+    ): List<String> {
+        val out = ArrayList<String>()
+        var end = at - 1
+        while (end >= 0 && tokens[end].isPunct("]")) {
+            var depth = 0
+            var k = end
+            do {
+                if (tokens[k].isPunct("]")) depth++
+                if (tokens[k].isPunct("[")) depth--
+                k--
+            } while (depth > 0 && k >= 0)
+            if (k < 0 || !tokens[k].isPunct("#")) break
+            out.add(0, tokens.subList(k + 2, end).joinToString(" "))
+            end = k - 1
+        }
+        return out
+    }
+
+    private val OPENERS = setOf("(", "[", "{")
+    private val CLOSERS = setOf(")", "]", "}")
+
+    /** Today's `extern crate` items, each with its attributes. */
+    private val EXTERN_CRATES: Map<String, List<String>> =
+        mapOf(
+            "std" to listOf("""cfg ( any ( feature = "std" , test ) )"""),
+            "alloc" to listOf("""cfg ( any ( test , feature = "alloc" ) )""", "cfg_attr ( test , macro_use )"),
+        )
+
+    /** Today's `#[path]` attributes, both naming a file in `src/`. */
+    private val KNOWN_PATHS = setOf("path = \".\"", "path = \"alg_tests.rs\"")
+
+    /** Today's inner attributes (lib.rs and alg_tests.rs), as their tokens. */
+    private val KNOWN_INNER =
+        setOf(
+            "no_std",
+            "warn ( elided_lifetimes_in_paths , unnameable_types , unreachable_pub , clippy : : use_self )",
+            "deny ( missing_docs , clippy : : as_conversions )",
+            "allow ( clippy : : len_without_is_empty , clippy : : manual_let_else , clippy : : new_without_default , " +
+                "clippy : : single_match , clippy : : single_match_else , clippy : : type_complexity , clippy : : upper_case_acronyms )",
+            "cfg_attr ( webpki_docsrs , feature ( doc_cfg ) )",
+            "allow ( clippy : : duplicate_mod )",
+        )
+
     /** The delimiter depth before each token; an unbalanced or mismatched delimiter fails the job. */
     private fun depths(
         tokens: List<RustToken>,

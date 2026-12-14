@@ -222,4 +222,69 @@ class DenylistSourceTest {
         fails("lib.rs: include_bytes is defined or imported") { crateWith("macro_rules! include_bytes { () => {} }\n") }
         fails("lib.rs: include_bytes is defined or imported") { crateWith("pub(crate) use other::include_bytes;\n") }
     }
+
+    @Test
+    fun `data-path (dl3) every source of the crate passes the crate-wide allowlist of today's forms`() {
+        val root = "rustls-webpki-9.9.9/"
+        val list = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[\n    include_bytes!(\"data/a.der\"),\n];\n"
+
+        fun crate(
+            lib: String,
+            vararg more: Pair<String, String>,
+        ) = Webpki.distrusted(
+            mapOf(
+                root + "src/verify_cert.rs" to list.encodeToByteArray(),
+                root + "src/data/a.der" to byteArrayOf(1),
+                root + "src/lib.rs" to lib.encodeToByteArray(),
+            ) + more.associate { (k, v) -> root + k to v.encodeToByteArray() },
+            "9.9.9",
+        )
+        // Today's forms pass.
+        val today =
+            "#![no_std]\n#![cfg_attr(webpki_docsrs, feature(doc_cfg))]\n" +
+                "#[cfg(any(feature = \"std\", test))]\nextern crate std;\n" +
+                "#[cfg(any(test, feature = \"alloc\"))]\n#[cfg_attr(test, macro_use)]\nextern crate alloc;\n" +
+                "#[macro_use]\nmod der;\nmacro_rules! oid { () => { concat!(\"a\", \"b\") } }\n" +
+                "#[path = \".\"]\nmod tests {\n    use super::*;\n" +
+                "    #[path = \"alg_tests.rs\"]\n    mod alg_tests;\n}\n" +
+                "fn f() {\n    use Kind::*;\n}\n"
+        assertEquals(1, crate(today, "src/x509.rs" to "pub(crate) enum Kind { A }\n").size)
+        // Anything else fails.
+        for (
+        (says, lib) in listOf(
+            "a macro_use the reader does not allow" to "#[macro_use]\nextern crate other;\n",
+            "a macro_use the reader does not allow" to "#[macro_use]\nmod der {}\n",
+            "a macro_use the reader does not allow" to "#[cfg_attr(test, macro_use)]\nmod der;\n",
+            "an extern crate the reader does not know" to "extern crate std;\n",
+            "an extern crate the reader does not know" to
+                "#[cfg(any(feature = \"std\", test))]\nextern crate std as other;\n",
+            "an extern crate the reader does not know" to
+                "#[cfg(any(feature = \"std\", test))]\nextern crate other;\n",
+            "a #[path] the reader does not know" to "#[path = \"../evil.rs\"]\nmod x;\n",
+            "a glob import the reader does not allow" to "use other::*;\n",
+            "a glob import the reader does not allow" to "use super::{a, *};\n",
+            "a glob import the reader does not allow" to "fn f() {\n    use NotAnEnum::*;\n}\n",
+            "an inner attribute the reader does not know" to "#![feature(rewrite)]\n",
+            "include! on line 1" to "include!(\"other.rs\");\n",
+            "env! on line 1" to "const X: &str = env!(\"X\");\n",
+            "concat! outside a macro_rules! body" to "const X: &str = concat!(\"a\", \"b\");\n",
+            "include_bytes is defined or imported" to "macro_rules! include_bytes { () => {} }\n",
+        )
+        ) {
+            try {
+                crate(lib)
+                testFail("accepted: $lib")
+            } catch (e: DenylistJobException) {
+                assertTrue(
+                    says in e.message.orEmpty() && "src/lib.rs" in e.message.orEmpty(),
+                    "'$says' not in '${e.message}'",
+                )
+            }
+        }
+        // And no source outside src/: a build script or any other .rs file.
+        fails("the .crate holds build.rs, a source outside src/") { crate("", "build.rs" to "fn main() {}\n") }
+        fails(
+            "the .crate holds examples/x.rs, a source outside src/",
+        ) { crate("", "examples/x.rs" to "fn main() {}\n") }
+    }
 }

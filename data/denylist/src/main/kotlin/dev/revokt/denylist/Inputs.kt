@@ -348,19 +348,25 @@ internal object Webpki {
     }
 
     /**
-     * The crate's other sources do not shadow the `include_bytes!` the list calls (a crate-level `macro_rules!` or
-     * import, [RustList.checkNoShadow]).
+     * The crate's sources, every `.rs` file, are within src/ and pass the crate-wide allowlist
+     * ([RustList.checkCrateFile], B173), so nothing shadows the `include_bytes!` the list calls.
      */
     private fun noShadow(
         files: Map<String, ByteArray>,
         version: String,
     ) {
         val src = "$NAME-$version/src/"
-        val others = files.filterKeys { it.startsWith(src) && it.endsWith(".rs") && it != src + "verify_cert.rs" }
-        for ((name, bytes) in others) {
-            val file = name.removePrefix("$NAME-$version/")
-            RustList.checkNoShadow(RustLexer.tokens(utf8(bytes, file), file), file)
-        }
+        val root = "$NAME-$version/"
+        // Code outside src/ is refused: a build script, or any other source the crate could compile.
+        val outside = files.keys.firstOrNull { it.endsWith(".rs") && !it.startsWith(src) }
+        if (outside != null) fail("the .crate holds ${outside.removePrefix(root)}, a source outside src/")
+        val sources =
+            files.filterKeys { it.startsWith(src) && it.endsWith(".rs") }.map { (name, bytes) ->
+                val file = name.removePrefix(root)
+                file to RustLexer.tokens(utf8(bytes, file), file)
+            }
+        val enums = sources.flatMap { RustList.enums(it.second) }.toSet()
+        for ((file, tokens) in sources) RustList.checkCrateFile(tokens, enums, file)
     }
 
     /**

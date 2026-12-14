@@ -2385,7 +2385,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   path included; `include_bytes` only as the list's macro, and in the crate's other sources only as a call; the name
   only as that constant (no second declaration, import, binding, path-qualified or macro use); one declaration,
   `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[` at delimiter depth 0 after a finished item, with `include_bytes!("<path>"),` entries of plain string literals; and its lines must also be today's exact
-  declaration, entry and `];` lines, naming the same files. Either source with a byte-order mark or a carriage return
+  declaration, entry and `];` lines, naming the same files. Every source of the crate passes a lexical allowlist of today's crate, failing
+  closed on anything new, so nothing brings in an `include_bytes` other than the builtin: `macro_rules!` except one
+  named `include_bytes`; `#[macro_use]` only on an in-crate `mod x;` or as `#[cfg_attr(test, macro_use)]` on `extern
+  crate alloc`; `extern crate` only `std` and `alloc` under today's exact attributes; `#[path]` only as `"."` or
+  `"alg_tests.rs"`; a glob import only from `super`, `self` or `crate`, or of an enum the crate declares (its variants
+  are no macros; `use DistributionPointName::*` imports one declared in another file); inner attributes only as
+  today's; no `include!` or `env!`; `concat!` only inside a `macro_rules!` body; and no build script or other `.rs`
+  file outside `src/`. Either source with a byte-order mark or a carriage return
   fails. A legitimate upstream reshaping then fails the weekly run
   loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
   path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
