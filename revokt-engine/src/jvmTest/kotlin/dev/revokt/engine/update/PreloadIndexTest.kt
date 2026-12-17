@@ -69,9 +69,9 @@ internal class PreloadIndexTest : PreloadFixture() {
         publication.prepare = { set ->
             republications += snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId to set?.generationId
             val prepared =
-                indexes.mapIndexed { i, it ->
-                    if (failAfterFirst && i == 1) throw IllegalStateException("preparing failed")
-                    AnchorSnapshots.withPreload(it, set)
+                indexes.mapIndexed { i, index ->
+                    check(!(failAfterFirst && i == 1)) { "preparing failed" }
+                    AnchorSnapshots.withPreload(index, set)
                 }
             ({ indexes = prepared })
         }

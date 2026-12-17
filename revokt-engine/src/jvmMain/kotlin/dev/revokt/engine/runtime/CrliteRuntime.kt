@@ -108,7 +108,7 @@ public class CrliteRuntime internal constructor(
     policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,
     private val storage: StorageBackend,
-    private val logger: RevoktLogger,
+    internal val logger: RevoktLogger,
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
     datasets: (RemoteSettingsClient, StorageBackend, SnapshotRef) -> List<DatasetSync> = { _, _, _ -> emptyList() },
@@ -307,16 +307,6 @@ public class CrliteRuntime internal constructor(
             logger.safeLog(LogLevel.WARN, "no anchor snapshot: Evaluator.evaluate throws until one exists", t)
             null
         }
-
-    /**
-     * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"): it runs before
-     * each publish of the reference, so every index holds a served generation's set before it is served. One per
-     * `Revokt`, built by the binding once, before `start()`.
-     */
-    public fun preloadPublication(): PreloadPublication {
-        check(snapshot.beforePublish == null) { "one preload publication per runtime" }
-        return PreloadPublication(logger).also { snapshot.beforePublish = it::beforePublish }
-    }
 
     /**
      * `start()`'s store step (spec §5.1, §6.5), on the caller's thread after the anchor snapshot and before [startSeed]:

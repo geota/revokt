@@ -97,3 +97,14 @@ public class PreloadPublication internal constructor(
     /** [indexed] holding [published]: itself when it does, else republished under a new id with its anchors as they are. */
     public fun holding(indexed: IndexedSnapshot): IndexedSnapshot = AnchorSnapshots.withPreload(indexed, published)
 }
+
+/**
+ * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"): it runs before
+ * each publish of the reference, so every index holds a served generation's set before it is served. One per `Revokt`,
+ * built by the binding once, before `start()`.
+ */
+@RevoktInternalApi
+public fun CrliteRuntime.preloadPublication(): PreloadPublication {
+    check(snapshot.beforePublish == null) { "one preload publication per runtime" }
+    return PreloadPublication(logger).also { snapshot.beforePublish = it::beforePublish }
+}
