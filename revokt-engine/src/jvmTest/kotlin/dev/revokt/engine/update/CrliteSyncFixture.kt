@@ -248,6 +248,12 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
         var failRead: (String) -> Throwable? = { null }
         var failDelete: (String) -> Throwable? = { null }
         var hidden: (String) -> Boolean = { false }
+        var failNames: Throwable? = null
+
+        override fun names(): Set<String> {
+            failNames?.let { throw it }
+            return inner.names()
+        }
 
         override fun read(name: String): ByteArray? {
             failRead(name)?.let { throw it }

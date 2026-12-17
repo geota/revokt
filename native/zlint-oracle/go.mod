@@ -1,6 +1,6 @@
 module github.com/geota/revokt/native/zlint-oracle
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/zmap/zcrypto v0.0.0-20260906180147-3ed30b1e9340

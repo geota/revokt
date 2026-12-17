@@ -2336,6 +2336,70 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - (lead, PR #561 review) `ChainSource.MIXED` is set only when the paths found include one from the walk besides the
     platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`. onecrl.md §4's re-walk
     paragraph, which named `MIXED` for every `PLATFORM` re-walk, now says so too.
+- 2026-12-11 (lead, #524, for the maintainer to confirm): **a seed's two parts load and report on their own, and the
+  seed's OneCRL part is bound to its collection no more than a live fetch is (B172).** PR #563 readings:
+  - Both parts of one logical seed load (the start task, `sync()`'s re-check, `resetState()`, the job's self-load)
+    read one archive, read once: its size and central directory are what every later read of it re-checks. Every
+    archive-wide check finishes in that read, before either part loads: the zip, `seed.json`, the fixed entries of its
+    `seedFormat` and their caps, every local header (no body inflated but the fixed entries), and, once the `CRLITE`
+    part verifies and places, the `attachments/` entries exactly its placed records' filenames. Then verify all, then
+    commit: before the first write of either part (an install, an adoption, a heal re-flip, the re-check's attempt
+    record), one more pass over the whole archive checks every attachment body against its signed record, every local
+    header and the archive's identity, through its end and its close; a load that writes nothing inflates no
+    attachment, so a start beside a current stored generation costs no attachment inflation. When the first writer is
+    `CRLITE`'s install, that pass stages each verified body as its content-addressed blob, unreferenced (so not live)
+    until the install's pointer flips; if it never does, the prune after a later install removes them (a seed-only
+    instance whose re-checks stay `UNCHANGED` keeps them until one). The install reads those blobs and never the archive
+    again. An adopt that went first and whose generation the engine then refuses is followed by one more staging pass
+    for the install. An archive fault in the pass leaves only unreferenced blobs; a blob write that fails stops further
+    writes but not the pass, and is `CRLITE`'s store failure unless the source faults too, which wins. Any archive fault
+    means neither part writes, reported once, as `SEED_UNREADABLE` for `CRLITE`. Only a part's own signature, payload,
+    x5u validity or schema fault, decided by the read, is `SEED_UNREADABLE` for that part's dataset alone (onecrl.md §2).
+    Write everything, then activate once: `CRLITE`'s install writes its blobs and generation file and prepares, the
+    `ONECRL` part writes between that `prepare` and `activate`, and `CRLITE`'s activation publishes both datasets in one
+    snapshot, at `start()` and at `resetState()`, with no OneCRL I/O between `activate` and that publish. The window
+    between them, and a handshake that captured the old snapshot before the publish, are any install's (§6.5). When
+    `CRLITE` installs nothing (skipped, adopted, `start()`'s synchronous sole-seed path), `ONECRL` loads after it and
+    publishes alone. (PR #563 review rounds 1 to 4.)
+  - With no fetching source, `ONECRL` is not a pending dataset at `start()`: it enters the snapshot when its seed part
+    loads, so a `seedFormat` 1 seed lists no `ONECRL` dataset (fixture (oc5): "no `ONECRL` generation"), and a
+    `resetState()` whose seed no longer carries OneCRL drops it. `resetState()` writes everything before its one
+    activation: the `ONECRL` store must read first; `close()`'s cancellation (its signal or interrupt), checked by the
+    part's store immediately before each write call (every write and delete, as CRLSet's `admit`, #557) and again
+    before `activate`, and the part's unresolved read or a fatal error at any stage (never read as an unreadable seed)
+    stop `CRLITE`'s activation. Before it, any of these swaps nothing and fails the call. Fatal first: a fatal cause
+    from any source (a staging write, the archive's close, either part's verification, an installer, the recovery,
+    the coverage getter) is kept in one slot of the logical load the moment it is seen, and no later fault, a close's
+    `IOException` included, replaces it. The slot is checked as the cancellation is, before the `ONECRL` part runs,
+    by its store before each write, and before `activate`: once a fatal is seen nothing more is written or activated,
+    but the post-activation swap and clear. The call then fails with it, never a success, and a fatal staging write
+    counts its store failure, as a fatal blob write does, an archive fault after it included. Once `CRLITE` has activated, the reset
+    completes whatever follows, cancellation, an interrupt or a throw included: its publish is the swap, and when that
+    publish was lost (a fatal coverage getter) the re-run's snapshot is swapped in and, holding no `CRLITE`
+    generation, clears the engine after it, as a swap that yields nothing does.
+  - The seed `STALE` gate is per dataset (§8): the gate of a seed's `ONECRL` generation opens at once with no fetching source,
+    and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
+    included.
+  - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
+  - (lead, PR #563 part-2 review) Until revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567),
+    a published format 2 seed could not serve a required `ONECRL` under `ENFORCE`, so the job fails closed: it writes
+    `seedFormat` 1 by default and `seedFormat` 2 only with `-Prevokt.seedFormat2=true`, which no workflow sets (`B146`'s
+    rule then applies). #567 makes 2 the default when it lands. Each smoke load checks that the bundled `seed.json`
+    names the format the build wrote.
+  - PR #565, the weekly job: a newer OneCRL `<ts>`, or a first OneCRL part after a `seedFormat` 1 release, is
+    released even when every channel's CRLite `<ts>` equals the previous release's (§7.2's "nothing new" predates
+    OneCRL; onecrl.md §2 now says so); a new seed without OneCRL after a `seedFormat` 2 release fails the run, since
+    it would silently drop the OneCRL seed (only `revokt.oldestSupportedVersion` going backwards does that); and
+    `seed_predicate.sh` requires `seedFormat` 1 or 2, where it took any integer, failing closed on a format it cannot
+    attest.
+  - The OneCRL part is verified exactly as a live `onecrl` fetch: one signer name,
+    `onecrl.content-signature.mozilla.org`, serves every security-state collection, and the content signature binds
+    no collection id (§7.1), so a sibling collection's signed changeset in the `onecrl/` entries installs as whatever
+    entries it gives, as on the URL. §10 residual 18 (B126) now says so for the seed. Firefox binds its bundled
+    `onecrl.json` dump by the file it ships, as revokt binds the seed by the attested job. Declined: rejecting a part
+    whose records all give no entry, which B126 and onecrl.md §2 rule out (Firefox skips such records). upki and
+    Chrome: not applicable (no OneCRL).
+
 - 2026-12-11 (maintainer, #566): **after a walk whose only path is `PRELOAD` and whose fallback found none, an `ANCHOR`
   path through a certificate that is not strict DER makes the decision `NOT_DER` (B171).** Found by #564's walker-fuzzer
   soak (P3): with leaf → X → Y → R, X only in the preload and Y or R OneCRL-listed, the chain is `Rejected(ONECRL)`;
@@ -2359,3 +2423,44 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Declined: the literal reading, under which a re-encoded envelope, which an on-path attacker can produce without a
     key, turns a OneCRL rejection into an allow wherever a preload path exists; and the whole `NotFound` check, for the
     false reject above.
+- 2026-12-11 (lead, #525, for the maintainer to confirm): **the denylist job's "newest release" of rustls-webpki is
+  the highest version in the crates.io index that is neither yanked nor a pre-release, and a list it cannot read in
+  its exact shape fails the job (B173).** onecrl.md §3 said the job reads "rustls-webpki's newest release on crates.io";
+  the index lists pre-releases beside releases (on 2026-12-11, `0.104.0-alpha.9` after `0.103.17`), and 0.104's
+  alphas have no `DISTRUSTED_SPKIS` (references.md "M2"). Cargo resolves a requirement to the highest such version
+  and never to a pre-release unless asked, and crates.io's `max_stable_version` is the same version, so a project that
+  depends on rustls-webpki runs that release's list. A version with build metadata at the top, or two at the same
+  number, fails the job rather than pick one. The release
+  is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
+  each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
+  `LICENSE`), each pinned by the SHA-256 of the text the maintainer approved (build-logic
+  `DataArtifacts.DENYLIST_LICENCE_PINS`): a notice that changes in any byte fails the run, naming the input and both
+  hashes, until the maintainer reads the new terms and re-pins it, and the jar's verifier checks each section of
+  `LICENSE-DATA` against its pin. The sources are read by a strict whitelist, not by guessing what a compiler sees:
+  Chromium's `.inc` only as today's whole-line grammar (blank lines, line comments, the two lists with today's
+  declaration lines, rows of lowercase `0x` bytes, `};` alone), so a preprocessor line, a raw string, a macro or any
+  reshaping fails, and so do any backslash (Clang splices one before a line break, spaces between included) and a list
+  declared twice, and the `.inc` with a byte-order mark or a carriage return fails. **webpki's list is pinned, not
+  parsed (the maintainer's decision, 2026-12-16):** the repository holds the 8 `DISTRUSTED_SPKIS` entries as their
+  SPKI hashes with their file names, pinned to the release they were read from (0.103.17), the SHA-256 of its
+  `src/verify_cert.rs` and the SHA-256 of each file the list names (`data/denylist` `WebpkiPin`). Each week the job
+  still resolves the newest stable release and verifies the `.crate` against the index checksum, reads it with the
+  canonical-path tar reader, and only compares hashes: with `src/verify_cert.rs` and every pinned file unchanged it
+  takes the pinned hashes; any difference fails the run, naming the new version and the changed files, so the
+  maintainer reviews the upstream diff and re-pins. Parsing Rust cannot be made complete (each review round found
+  another construct with a different meaning to rustc: raw strings, splices, cfg and macro tricks, shadowing), while
+  drift is rare and a human reviews it. What the pin detects is any change to those nine files; a release that
+  leaves them intact but changes elsewhere which list webpki's verifier is given (for example in `src/lib.rs` or
+  `src/end_entity.rs`) passes unnoticed, a residual the maintainer accepts because the denylist is availability-only
+  and the list's own source is unchanged. A `.crate` holds only regular files, directories and long-name headers, as
+  Cargo unpacks it: a link, device or pax member, a directory sharing a file's path, or a file inside a file's path
+  fails. A legitimate reshaping of Chromium's file then fails the
+  weekly run loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
+  path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
+  name one file. A release that
+  drops an entry of the previous release's, even one a new entry replaces at the same count, fails the run and names
+  the dropped hashes, unless the maintainer names exactly those (`-Prevokt.denylistAllowRemoval`); onecrl.md §3
+  releases on any change, and a silent shrink would lift a rejection with no one deciding it. Chromium compiles
+  `kSPKIBlockList` into the binary at its own commit, and webpki compiles `DISTRUSTED_SPKIS` into each release; neither
+  reads a list at run time, and each removes an entry only in a reviewed change. Firefox and upki have no SPKI
+  denylist.

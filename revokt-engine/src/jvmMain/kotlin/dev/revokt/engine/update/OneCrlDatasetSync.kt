@@ -54,24 +54,7 @@ internal class OneCrlDatasetSync(
      * The `ONECRL` [PathEvidence] over [stored]'s verified records, or null when the schema rejects them (so the file
      * does not load). The records that give no entry are counted and logged here, once for each generation built.
      */
-    override fun evidence(stored: StoredGeneration): PathEvidence? =
-        when (val read = OneCrlRecords.read(stored.file.records)) {
-            is OneCrlRecords.Read.Rejected -> {
-                null
-            }
-
-            is OneCrlRecords.Read.Entries -> {
-                if (read.skipped > 0) {
-                    val records = stored.file.records.size
-                    logger.safeLog(
-                        LogLevel.WARN,
-                        "${store.root}: ${read.skipped} of $records records of ${stored.generationId} give no " +
-                            "entry and are skipped (onecrl.md §2)",
-                    )
-                }
-                read.set
-            }
-        }
+    override fun evidence(stored: StoredGeneration): PathEvidence? = evidence(stored, store, logger)
 
     override fun attempt(
         now: Long,
@@ -119,6 +102,50 @@ internal class OneCrlDatasetSync(
     }
 
     companion object {
+        /**
+         * The `ONECRL` [PathEvidence] over [stored]'s verified records in [store], or null when the schema rejects them
+         * (so the file does not load). The records that give no entry are counted and logged, once for each generation
+         * built.
+         */
+        fun evidence(
+            stored: StoredGeneration,
+            store: StoreLayout,
+            logger: RevoktLogger,
+        ): PathEvidence? =
+            when (val read = OneCrlRecords.read(stored.file.records)) {
+                is OneCrlRecords.Read.Rejected -> {
+                    null
+                }
+
+                is OneCrlRecords.Read.Entries -> {
+                    if (read.skipped > 0) {
+                        val records = stored.file.records.size
+                        logger.safeLog(
+                            LogLevel.WARN,
+                            "${store.root}: ${read.skipped} of $records records of ${stored.generationId} give no " +
+                                "entry and are skipped (onecrl.md §2)",
+                        )
+                    }
+                    read.set
+                }
+            }
+
+        /**
+         * The `ONECRL` dataset a seed alone supplies, with no fetching source (onecrl.md §2): its chain over [store]
+         * ([layout]), each generation published with its evidence, aged from its signed `<ts>`, since no source polls,
+         * and its seed `STALE` gate open (§8: with no fetching source the gate is open at once).
+         */
+        fun seedOnlyChain(
+            store: StoreLayout,
+            snapshot: SnapshotRef,
+            logger: RevoktLogger,
+        ): DatasetChain =
+            DatasetChain(store, snapshot, logger) { stored, updater, live ->
+                evidence(stored, store, logger)?.let {
+                    recordsGeneration(stored, updater, live, null, it, null, fetchingSource = false)
+                }
+            }
+
         /**
          * The OneCRL dataset of the source [client] serves, over [storage]: its layout ([layout]) under the client's caps.
          * Every source has a `onecrl` collection (onecrl.md §2: a default one, with no opt-out).

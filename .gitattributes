@@ -2,6 +2,7 @@
 corpus/** -text
 **/src/test/resources/** -text
 **/src/*Test/resources/** -text
+**/src/fuzz/resources/** -text
 *.bin binary
 *.zip binary
 *.filter binary

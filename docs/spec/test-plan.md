@@ -313,7 +313,8 @@ tests; **live checks** are informational.
   `sourceTimestampMillis` the local time of the first sync whose OneCRL changeset verifies, an `UNCHANGED` included; a
   `seedFormat` 1 archive → CRLite seeded and no `ONECRL` generation; a `seedFormat` 2 header over a `seedFormat` 1
   entry set, or `seedFormat` 1 over 2's, → `SEED_UNREADABLE`; the job with `revokt.oldestSupportedVersion` `0.3.0` →
-  a `seedFormat` 1 archive that both minors' smoke loads read, and with `0.4.0` or none → `seedFormat` 2, attested
+  a `seedFormat` 1 archive that both minors' smoke loads read, and with `0.4.0` or none and the build's
+  `revokt.seedFormat2` opt-in (B172, until #567; without it `seedFormat` 1) → `seedFormat` 2, attested
   under seed predicate version 2 with `onecrl.recordsLastModified`; a previous `seedFormat` 2 release whose OneCRL
   `<ts>` is newer than the run's → the job fails, and a previous `seedFormat` 1 release sets no OneCRL floor; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
   the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part

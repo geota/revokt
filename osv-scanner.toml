@@ -4,6 +4,9 @@
 # OSV-Scanner allow-list (CONTRIBUTING §7). Every entry carries an `ignoreUntil` date and a reason; an entry past
 # its date fails the scan again.
 
+# Scan the Go oracles' go directive, their toolchain floor (native/AGENTS.md), against Go stdlib advisories.
+ScanGoModVersion = true
+
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
 # ignoreUntil = 2026-12-31

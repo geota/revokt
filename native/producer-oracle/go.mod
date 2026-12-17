@@ -1,6 +1,6 @@
 module github.com/geota/revokt/native/producer-oracle
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/google/certificate-transparency-go v1.3.2

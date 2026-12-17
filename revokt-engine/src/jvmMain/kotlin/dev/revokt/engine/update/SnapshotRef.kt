@@ -11,7 +11,7 @@ import kotlin.concurrent.Volatile
  * Its only writers are the loader dispatcher and, in the sole-seed synchronous path of §4 S, the `start()` caller
  * before any loader task exists; [publish] is serialised by them, never called from a handshake.
  */
-internal class SnapshotRef(
+internal open class SnapshotRef(
     initial: GenerationSnapshot,
 ) {
     @Volatile
@@ -27,9 +27,16 @@ internal class SnapshotRef(
     @Volatile
     var beforePublish: ((GenerationSnapshot) -> (() -> Unit)?)? = null
 
-    fun publish(next: GenerationSnapshot) {
+    /**
+     * While set, what every [publish] applies to its snapshot first: a seed's staged `ONECRL` part riding on `CRLITE`'s
+     * publish, so an activation and both datasets go out at once (onecrl.md §2).
+     */
+    var carry: ((GenerationSnapshot) -> GenerationSnapshot)? = null
+
+    /** Publishes [next]; `resetState()`'s private reference also swaps it into the published one at activation. */
+    open fun publish(next: GenerationSnapshot) {
         val after = beforePublish?.invoke(next)
-        snapshot = next
+        snapshot = carry?.invoke(next) ?: next
         after?.invoke()
     }
 

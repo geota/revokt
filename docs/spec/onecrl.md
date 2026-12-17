@@ -79,7 +79,9 @@ read it under store.md's rule ages the generation from that same `<ts>`, B169), 
 time as for any generation ([intermediates.md](intermediates.md) "Freshness"; `OneCrlSeedTest`; fixture (oc5); B151).
 When the job writes `seedFormat` 2 ([seed-archive.md](seed-archive.md) "The published format", B146), it writes the
 OneCRL part from the `onecrl` changeset it fetched in the same run, refuses a OneCRL `<ts>` older than the previous
-release's, and applies §7.2's three-day bound to the CRLite `<ts>` only. The previous release's OneCRL `<ts>` is read
+release's, or a seed without OneCRL after a `seedFormat` 2 release, releases a OneCRL `<ts>` newer than the previous
+release's, or a first OneCRL part, even when every CRLite `<ts>` is unchanged, and applies §7.2's three-day bound to the
+CRLite `<ts>` only (`test_seed_scripts.py`). The previous release's OneCRL `<ts>` is read
 as §7.2 reads its CRLite one: its `onecrl/` entries verified again, and that `<ts>` equal to the release's attested
 `onecrl.recordsLastModified` ([seed predicate version 2](../attestation/seed-v2.md)); a previous release in
 `seedFormat` 1 sets no OneCRL floor (`SeedWriterTest`, `SeedTimestampTest`, `test_seed_scripts.py`; B152). Firefox bundles the same
@@ -114,9 +116,14 @@ in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each i
   {"name":"rustls-webpki","version":<the crates.io version>,"cksum":<the crates.io index checksum of the .crate>}]`;
 - `spkiSha256`: every entry as 64 lowercase hex, strictly ascending.
 
-The job reads Chromium's `main` and rustls-webpki's newest release on crates.io at its run time, verifies the `.crate`
-against the index checksum, extracts both lists by the rules above, records the inputs, and releases only when
-`spkiSha256` differs from the previous release's; the GitHub attestation binds the jar, and with it the inputs it names,
+The job reads Chromium's `main` and rustls-webpki's newest release on crates.io (neither yanked nor a pre-release,
+B173) at its run time, verifies the `.crate`
+against the index checksum, extracts Chromium's list by the rules above and checks webpki's against the repository's
+pin (the SHA-256 of `src/verify_cert.rs` and of each file the list names, as read at 0.103.17; the maintainer's
+decision of 2026-12-16, B173): with every hash equal it takes the pinned hashes, and any difference fails the run,
+naming the version and the changed files, for the maintainer to review and re-pin. It records the inputs, and releases only when
+`spkiSha256` differs from the previous release's (one that drops an entry fails unless the maintainer names exactly
+the dropped entries, B173); the GitHub attestation binds the jar, and with it the inputs it names,
 to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v1.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
 and compare it byte for byte.
 

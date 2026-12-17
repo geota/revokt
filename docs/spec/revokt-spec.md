@@ -1321,7 +1321,8 @@ that do not depend on the seed format: `seed.json`'s channel, the x5u chain insi
 raw signature over `records.json`, the canonical payload, and the x5u validity at its signed `<ts>`, and no schema,
 since the content signature names no collection: the attestation binds the jar to the job that fetched
 `cert-revocations` and schema-checked it in its full self-load; it requires that `<ts>` to equal the attested one,
-refuses a signed `<ts>` older than it, and releases nothing when every channel's equals it, as Firefox ignores a
+refuses a signed `<ts>` older than it, and releases nothing when every channel's equals it and no OneCRL part is newer or
+new ([onecrl.md](onecrl.md) §2), as Firefox ignores a
 changeset older than its local data once that data verifies; a previous release that does not verify fails the job,
 where Firefox imports the older changeset; `SeedSignatureTest`, `SeedTimestampTest`, `test_seed_scripts.py`
 `FloorTest`),
@@ -1565,7 +1566,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      can serve Mozilla's signed `cert-revocations` or `intermediates` changeset on the `onecrl` URL installs a OneCRL
      with no entries, or with the older intermediates records' subject-and-key entries, at that changeset's `<ts>`.
      Reaching the URL needs the TLS connection to the Remote Settings host, as for every §7.1 fetch. Firefox shares
-     this residual.
+     this residual. A seed's `ONECRL` part is verified as a live fetch is, so such a changeset in its `onecrl/` entries
+     installs the same way (`OneCrlSeedTest`); there the archive stands in for the URL, and the attested job for the
+     TLS connection ([onecrl.md](onecrl.md) §2).
   19. [M2] **An omitted listed intermediate on the Android plain delegate.** Where `verifiedChain` returns null,
      the platform may accept a chain whose missing OneCRL-listed intermediate is not in the preload (residual 6). If
      the fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path,
