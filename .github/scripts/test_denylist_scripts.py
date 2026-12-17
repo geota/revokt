@@ -31,7 +31,10 @@ case "$1 ${2:-}" in
   "api --paginate")
     [ ! -e "$d/api-fails" ] || { echo "HTTP 502" >&2; exit 1; }
     case $3 in
-      *matching-refs*) if [ -f "$d/refs.json" ]; then cat "$d/refs.json"; else echo '[]'; fi ;;
+      *matching-refs*)
+        [ ! -e "$d/refs-fail" ] || { echo "HTTP 502" >&2; exit 1; }
+        if [ -f "$d/refs.json" ]; then cat "$d/refs.json"; else echo '[]'; fi ;;
+      # --paginate prints each page's array in turn.
       *) cat "$d/releases.json" ;;
     esac ;;
   "release download")
@@ -77,12 +80,17 @@ class PreviousTest(unittest.TestCase):
         self.output = self.tmp / "github_output"
         self.output.write_text("")
         self.releases([])
+        self.tagged = []
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def releases(self, entries):
-        (self.gh / "releases.json").write_text(json.dumps(entries))
+    def releases(self, *pages):
+        """The release listing, one JSON array per page, as gh api --paginate prints it."""
+        (self.gh / "releases.json").write_text("\n".join(json.dumps(page) for page in (pages or ([],))))
+
+    def tags(self, *versions):
+        (self.gh / "refs.json").write_text(json.dumps([{"ref": f"refs/tags/denylist-{v}"} for v in versions]))
 
     def prev_release(self, version=None, predicate=None, jar=True, file=FILE):
         version = version or self.PREV
@@ -102,7 +110,12 @@ class PreviousTest(unittest.TestCase):
         (self.gh / "verified").mkdir(exist_ok=True)
         (self.gh / "verified" / f"{name}.json").write_text(
             json.dumps([{"verificationResult": {"statement": {"predicate": stated}}}]))
+        self.tagged.append(version)
+        self.tags(*self.tagged)
         return tag
+
+    def outputs(self):
+        return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
 
     def run_previous(self, version=None):
         env = dict(os.environ)
@@ -131,22 +144,38 @@ class PreviousTest(unittest.TestCase):
         self.releases([{"tag_name": "v0.2.0", "draft": False}, {"tag_name": "seed-2026.12.07", "draft": False}])
         out = self.run_previous()
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(self.output.read_text(), "previous=\n")
+        self.assertEqual(self.outputs(), {"previous": "", "previous-tag": "", "previous-sha256": ""})
 
     def test_the_newest_published_release_is_downloaded_and_verified(self):
         older = self.prev_release("2026.11.30")
         newest = self.prev_release()
-        self.releases([{"tag_name": older, "draft": False}, {"tag_name": newest, "draft": False},
-                       {"tag_name": "denylist-2026.12.10", "draft": True}])
+        oldest = self.prev_release("2026.11.23")
+        # Out of order across two pages, the newest first, and a draft (which a read token never lists).
+        self.releases([{"tag_name": newest, "draft": False}, {"tag_name": oldest, "draft": False}],
+                      [{"tag_name": older, "draft": False}, {"tag_name": "denylist-2026.12.10", "draft": True}])
         out = self.run_previous()
         self.assertEqual(out.returncode, 0, out.stderr)
         jar = self.dir / f"revokt-denylist-{self.PREV}.jar"
-        self.assertEqual(self.output.read_text(), f"previous={jar}\n")
         self.assertTrue(jar.is_file())
+        self.assertEqual(self.outputs(), {"previous": str(jar), "previous-tag": newest,
+                                          "previous-sha256": hashlib.sha256(jar.read_bytes()).hexdigest()})
 
     def test_tags_without_a_release_fail(self):
-        (self.gh / "refs.json").write_text(json.dumps([{"ref": f"refs/tags/denylist-{self.PREV}"}]))
-        self.assert_fails("denylist tags exist but no published denylist release does")
+        self.tags(self.PREV)
+        self.assert_fails(f"the newest denylist tag denylist-{self.PREV} has no published release (the newest published is none)")
+
+    def test_a_newer_orphan_tag_never_lowers_the_floor_to_an_older_release(self):
+        older = self.prev_release("2026.11.30")
+        self.releases([{"tag_name": older, "draft": False}])
+        self.tags("2026.11.30", self.PREV)
+        self.assert_fails(f"the newest denylist tag denylist-{self.PREV} has no published release (the newest published is {older})")
+        self.assertFalse((self.dir / "revokt-denylist-2026.11.30.jar").exists(), "the older release was downloaded")
+
+    def test_a_tag_query_failure_fails_and_sets_nothing(self):
+        self.releases([{"tag_name": self.prev_release(), "draft": False}])
+        (self.gh / "refs-fail").write_text("")
+        self.assert_fails("cannot list the denylist tags")
+        self.assertEqual(self.output.read_text(), "")
 
     def test_a_previous_release_not_older_fails(self):
         self.releases([{"tag_name": self.prev_release(self.NEW), "draft": False}])

@@ -8,12 +8,13 @@
 # this workflow's work on main: once for provenance, once for the denylist-v1 predicate, whose version, file.name and
 # file.sha256 must be that release's and its jar's file. The job (:revokt-denylist:writeDenylist) then reads the file,
 # fails unless the engine's loader loads it, and compares the entries.
-# The first release has none; a denylist-* tag with no published denylist release fails the run, so deleting the
-# releases does not reset the comparison. A previous release that is missing its jar, or whose attestations do not
+# The first release has none. The newest denylist-* tag must have a published release, so deleting releases neither
+# resets the comparison nor lowers it to an older release. A previous release that is missing its jar, or whose attestations do not
 # verify, fails the run: the maintainer repairs it by hand.
 #
-#   denylist_previous.sh <version> <dir>   downloads the previous jar into <dir>; writes previous=<its path>, or
-#                                          previous= when there is none, to $GITHUB_OUTPUT
+#   denylist_previous.sh <version> <dir>   downloads the previous jar into <dir>; writes previous=<its path>,
+#                                          previous-tag=<its tag> and previous-sha256=<the jar's SHA-256>, each empty
+#                                          when there is none, to $GITHUB_OUTPUT
 # Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_OUTPUT, DENYLIST_PREDICATE_TYPE and SIGNER_WORKFLOW.
 set -euo pipefail
 
@@ -29,19 +30,25 @@ version=$1 dir=$2
 [ -d "$dir" ] || fail "no directory $dir"
 repo=$GITHUB_REPOSITORY
 
-# Published releases only (a draft is not a release; a contents: read token does not list drafts anyway).
+# Published releases only (a draft is not a release; a contents: read token does not list drafts anyway), and every
+# denylist tag: the newest tag must be the newest published release, so a deleted release never lowers the floor to an
+# older one.
 releases=$(gh api --paginate "repos/$repo/releases?per_page=100") || fail "cannot list the releases"
+refs=$(gh api --paginate "repos/$repo/git/matching-refs/tags/denylist-") || fail "cannot list the denylist tags"
+pattern='denylist-[0-9]{4}\.[0-9]{2}\.[0-9]{2}'
 prev=$(printf '%s\n' "$releases" | jq -r '.[] | select(.draft | not) | .tag_name' |
-  { grep -Ex 'denylist-[0-9]{4}\.[0-9]{2}\.[0-9]{2}' || true; } | sort | tail -n 1)
+  { grep -Ex "$pattern" || true; } | sort | tail -n 1)
+newest_tag=$(printf '%s\n' "$refs" | jq -r '.[].ref' | sed -n 's|^refs/tags/||p' |
+  { grep -Ex "$pattern" || true; } | sort | tail -n 1)
 
-if [ -z "$prev" ]; then
-  refs=$(gh api --paginate "repos/$repo/git/matching-refs/tags/denylist-") || fail "cannot list the denylist tags"
-  tags=$(printf '%s\n' "$refs" | jq -r '.[].ref' | { grep -Ex 'refs/tags/denylist-[0-9]{4}\.[0-9]{2}\.[0-9]{2}' || true; })
-  [ -z "$tags" ] || fail "denylist tags exist but no published denylist release does: restore the release or ask the maintainer"
+if [ -z "$newest_tag" ]; then
+  [ -z "$prev" ] || fail "the denylist release $prev has no tag: ask the maintainer"
   echo "::notice::denylist previous: no earlier denylist release or tag (the first release)"
-  echo "previous=" >>"$GITHUB_OUTPUT"
+  { echo "previous="; echo "previous-tag="; echo "previous-sha256="; } >>"$GITHUB_OUTPUT"
   exit 0
 fi
+[ "$prev" = "$newest_tag" ] ||
+  fail "the newest denylist tag $newest_tag has no published release (the newest published is ${prev:-none}): restore it or ask the maintainer"
 prev_version=${prev#denylist-}
 [[ "$prev_version" < "$version" ]] || fail "the newest denylist release $prev is not older than $version"
 
@@ -64,4 +71,8 @@ jq -e --arg v "$prev_version" --arg sha "$file_sha" '
   "$work/verified.json" >/dev/null || fail "$prev's $name attestation is not for $prev_version and the file its jar holds"
 
 echo "denylist previous: $prev, verified"
-echo "previous=$jar" >>"$GITHUB_OUTPUT"
+{
+  echo "previous=$jar"
+  echo "previous-tag=$prev"
+  echo "previous-sha256=$(sha256sum "$jar" | cut -d' ' -f1)"
+} >>"$GITHUB_OUTPUT"

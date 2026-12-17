@@ -454,6 +454,10 @@ jobs:
       sha256: ${{ steps.facts.outputs.sha256 }}
       predicate-sha256: ${{ steps.facts.outputs.predicate-sha256 }}
       entries: ${{ steps.facts.outputs.entries }}
+      # The release the entries were compared with (empty for the first): the publish job requires it to be the floor
+      # still, so a publish-only rerun never releases against a stale comparison.
+      previous-tag: ${{ steps.previous.outputs.previous-tag }}
+      previous-sha256: ${{ steps.previous.outputs.previous-sha256 }}
     steps:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
@@ -588,7 +592,8 @@ jobs:
         with:
           egress-policy: block
           # As the seed publish job: the run artifact, the release and attestation APIs, asset uploads and read-back,
-          # and Sigstore's public-good instance.
+          # and Sigstore's public-good instance; github.com also serves the script's checkout and the previous
+          # release's jar, which the floor recheck verifies again.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -625,6 +630,32 @@ jobs:
             --jq '.[] | select(.tag_name == env.TAG) | .id' | wc -l | tr -d ' ')
           if [ "$releases" != 0 ]; then
             echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
+            exit 1
+          fi
+      # The script alone, at this run's commit: nothing is built or run from the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/denylist_previous.sh
+          sparse-checkout-cone-mode: false
+      # Before anything is signed: the newest denylist release, verified again, must be the one the build compared the
+      # entries with. A publish-only rerun after a newer release, or after the floor moved, fails and needs a rebuild.
+      - name: the previous release is still the one the build compared with
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release-seed.yml
+          EXPECTED_TAG: ${{ needs.denylist.outputs.previous-tag }}
+          EXPECTED_SHA256: ${{ needs.denylist.outputs.previous-sha256 }}
+        run: |
+          set -euo pipefail
+          floor="$RUNNER_TEMP/floor"
+          mkdir -p "$floor/jar"
+          : >| "$floor/out"
+          GITHUB_OUTPUT="$floor/out" bash .github/scripts/denylist_previous.sh "$VERSION" "$floor/jar"
+          tag=$(sed -n 's/^previous-tag=//p' "$floor/out")
+          sha=$(sed -n 's/^previous-sha256=//p' "$floor/out")
+          if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
+            echo "::error::the previous denylist release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
             exit 1
           fi
       - name: provenance
@@ -694,13 +725,16 @@ jobs:
           back="$RUNNER_TEMP/readback"
           mkdir -p "$back"
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases/${ID:?}/assets?per_page=100" \
-            --jq '.[] | "\(.id) \(.name)"' >| "$RUNNER_TEMP/assets.txt"
-          expected=$(cd "$RUNNER_TEMP/assets" && printf '%s\n' * | sort)
-          [ "$(cut -d' ' -f2 "$RUNNER_TEMP/assets.txt" | sort)" = "$expected" ] ||
-            { echo "::error::the draft's assets are not the ones uploaded"; exit 1; }
-          while read -r asset name; do
+            --jq '.[] | {id, name}' | jq -s '.' >| "$RUNNER_TEMP/assets.json"
+          # The complete names, compared as JSON with the uploaded set; each asset is then fetched by its numeric id
+          # into a path named from that set, never from the API's name.
+          expected=$(cd "$RUNNER_TEMP/assets" && printf '%s\n' * | jq -R . | jq -s 'sort')
+          jq -e --argjson want "$expected" '(map(.name) | sort) == $want and all(.[]; .id | type == "number")' \
+            "$RUNNER_TEMP/assets.json" >/dev/null || { echo "::error::the draft's assets are not the ones uploaded"; exit 1; }
+          for name in $(jq -r '.[]' <<< "$expected"); do
+            asset=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .id' "$RUNNER_TEMP/assets.json")
             gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" >| "$back/$name"
-          done < "$RUNNER_TEMP/assets.txt"
+          done
           jar="$back/revokt-denylist-$VERSION.jar"
           printf '%s  %s\n' "${SHA256:?}" "$jar" | sha256sum -c --strict -
           cmp -- "$back/revokt-denylist-$VERSION.provenance.sigstore.json" "$back/revokt-denylist-$VERSION.intoto.jsonl"
