@@ -70,9 +70,12 @@ jq -e --arg v "$prev_version" --arg sha "$file_sha" '
     .version == $v and .file.name == "revokt/denylist.json" and .file.sha256 == $sha)' \
   "$work/verified.json" >/dev/null || fail "$prev's $name attestation is not for $prev_version and the file its jar holds"
 
+# The digest in a checked assignment, before any output: a floor is never written without its jar's SHA-256.
+jar_sha=$(sha256sum -- "$jar" | cut -d' ' -f1) || fail "cannot hash $prev's $name"
+[[ $jar_sha =~ ^[0-9a-f]{64}$ ]] || fail "the SHA-256 of $prev's $name is not 64 hex digits"
 echo "denylist previous: $prev, verified"
 {
   echo "previous=$jar"
   echo "previous-tag=$prev"
-  echo "previous-sha256=$(sha256sum "$jar" | cut -d' ' -f1)"
+  echo "previous-sha256=$jar_sha"
 } >>"$GITHUB_OUTPUT"

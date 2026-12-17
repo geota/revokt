@@ -61,6 +61,16 @@ case "$1 ${2:-}" in
 esac
 """
 
+FAKE_SHA256SUM = r"""#!/usr/bin/env bash
+# A fake sha256sum for test_denylist_scripts.py: the real one ($REAL_SHA256SUM) on standard input; on a file it fails
+# when $FAKE_GH_DIR/sha-fails exists and prints a short digest when $FAKE_GH_DIR/sha-short exists.
+set -euo pipefail
+d=${FAKE_GH_DIR:?}
+if [ $# -gt 0 ] && [ -e "$d/sha-fails" ]; then echo "read error" >&2; exit 1; fi
+if [ $# -gt 0 ] && [ -e "$d/sha-short" ]; then echo "abc  ${!#}"; exit 0; fi
+exec "${REAL_SHA256SUM:?}" "$@"
+"""
+
 FILE = b'{"denylistFormat":1,"date":"2026.12.07","inputs":[],"spkiSha256":[]}'
 
 
@@ -75,6 +85,9 @@ class PreviousTest(unittest.TestCase):
         fake = self.gh / "bin" / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(0o755)
+        sha = self.gh / "bin" / "sha256sum"
+        sha.write_text(FAKE_SHA256SUM)
+        sha.chmod(0o755)
         self.dir = self.tmp / "out"
         self.dir.mkdir()
         self.output = self.tmp / "github_output"
@@ -122,6 +135,7 @@ class PreviousTest(unittest.TestCase):
         env.update({
             "PATH": f"{self.gh / 'bin'}{os.pathsep}{os.environ['PATH']}",
             "FAKE_GH_DIR": str(self.gh),
+            "REAL_SHA256SUM": shutil.which("sha256sum"),
             "FAKE_REPO": REPO,
             "FAKE_SIGNER": SIGNER,
             "FAKE_PREDICATE_TYPE": PREDICATE_TYPE,
@@ -150,9 +164,10 @@ class PreviousTest(unittest.TestCase):
         older = self.prev_release("2026.11.30")
         newest = self.prev_release()
         oldest = self.prev_release("2026.11.23")
-        # Out of order across two pages, the newest first, and a draft (which a read token never lists).
-        self.releases([{"tag_name": newest, "draft": False}, {"tag_name": oldest, "draft": False}],
-                      [{"tag_name": older, "draft": False}, {"tag_name": "denylist-2026.12.10", "draft": True}])
+        # Out of order across two pages: the newest on the second, ahead of an older one, so neither a resolver that
+        # reads the first page alone nor one that takes the last entry without sorting finds it; and a draft.
+        self.releases([{"tag_name": oldest, "draft": False}, {"tag_name": "denylist-2026.12.10", "draft": True}],
+                      [{"tag_name": newest, "draft": False}, {"tag_name": older, "draft": False}])
         out = self.run_previous()
         self.assertEqual(out.returncode, 0, out.stderr)
         jar = self.dir / f"revokt-denylist-{self.PREV}.jar"
@@ -170,6 +185,18 @@ class PreviousTest(unittest.TestCase):
         self.tags("2026.11.30", self.PREV)
         self.assert_fails(f"the newest denylist tag denylist-{self.PREV} has no published release (the newest published is {older})")
         self.assertFalse((self.dir / "revokt-denylist-2026.11.30.jar").exists(), "the older release was downloaded")
+
+    def test_a_jar_that_cannot_be_hashed_writes_no_floor(self):
+        for flag, says in (("sha-fails", "cannot hash"), ("sha-short", "is not 64 hex digits")):
+            with self.subTest(flag=flag):
+                self.output.write_text("")
+                self.releases([{"tag_name": self.prev_release(), "draft": False}])
+                (self.gh / flag).write_text("")
+                try:
+                    self.assert_fails(says)
+                    self.assertEqual(self.output.read_text(), "")
+                finally:
+                    (self.gh / flag).unlink()
 
     def test_a_tag_query_failure_fails_and_sets_nothing(self):
         self.releases([{"tag_name": self.prev_release(), "draft": False}])

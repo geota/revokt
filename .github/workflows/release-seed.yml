@@ -654,6 +654,13 @@ jobs:
           GITHUB_OUTPUT="$floor/out" bash .github/scripts/denylist_previous.sh "$VERSION" "$floor/jar"
           tag=$(sed -n 's/^previous-tag=//p' "$floor/out")
           sha=$(sed -n 's/^previous-sha256=//p' "$floor/out")
+          # A floor always comes with its jar's digest: two empty digests never match.
+          for digest in "$sha" "$EXPECTED_SHA256"; do
+            if [ -n "$tag$EXPECTED_TAG" ] && ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::a previous denylist release without a 64-hex jar digest: re-run the whole workflow"
+              exit 1
+            fi
+          done
           if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
             echo "::error::the previous denylist release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
             exit 1
