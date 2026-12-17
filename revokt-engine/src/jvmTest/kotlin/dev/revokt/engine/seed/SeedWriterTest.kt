@@ -80,8 +80,16 @@ internal class SeedWriterTest : SeedFixture() {
 
     private fun loadBytes(bytes: ByteArray): SeedLoad = loader(Counted { bytes }.source).load(now)
 
-    private fun job(server: Server = Server()): SeedJob =
-        SeedJob(source, server.fetcher, verifier, CrliteChannel.COMPAT)
+    private fun job(
+        server: Server = Server(),
+        seedFormat: Int = 1,
+    ): SeedJob = SeedJob(source, server.fetcher, verifier, CrliteChannel.COMPAT, seedFormat = seedFormat)
+
+    /** A server serving `cert-revocations` and, listed in the same `monitor/changes`, [part] as `onecrl`. */
+    private fun withOneCrl(
+        part: OneCrlPart = OneCrlPart(),
+        listed: Boolean = true,
+    ): Server = Server().also { serveOneCrl(it, part, listed) }
 
     @Test
     fun `the archive round-trips through the loader, its index byte-equal and seed json the first stored entry`() {
@@ -240,6 +248,169 @@ internal class SeedWriterTest : SeedFixture() {
         refused(build(signed("A".repeat(65 shl 10))), "over 64 KiB")
     }
 
+    /** The `onecrl` collection at [at], verified as a sync verifies it (served on the fixture's CRLite URL). */
+    private fun oneCrlVerified(
+        at: Long = ts - hour,
+        records: List<String> = listOf(oneCrlRecord("o1", at = at), oneCrlRecord("o2", serial = "Ag==", at = at)),
+    ): ChangesetVerification.Verified = verified(Server(ts = at, records = records))
+
+    @Test
+    fun `(oc5) with the onecrl changeset the archive is seedFormat 2, OneCRL entries after index bin, both loading`() {
+        val one = oneCrlVerified()
+        val build =
+            built(
+                buildSeed(verified(), CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, one),
+            )
+        assertEquals(2, build.seedFormat)
+        assertEquals(ts - hour, build.oneCrlTimestampMillis)
+        val file = Files.createTempFile("seed", ".zip")
+        try {
+            file.writeBytes(build.bytes)
+            ZipFile(file.toFile()).use { zip ->
+                assertEquals(
+                    listOf("seed.json", "records.json", "signature", "x5u.pem", "index.bin") +
+                        listOf("onecrl/records.json", "onecrl/signature", "onecrl/x5u.pem") +
+                        listOf(full, delta).map { "attachments/${it.filename}" },
+                    zip.entries().toList().map { it.name },
+                )
+                assertEquals(
+                    header(CrliteChannel.COMPAT, FilterFormat.V3, ts, seedFormat = 2).decodeToString(),
+                    zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString(),
+                )
+                assertTrue(
+                    """"seedFormat":2""" in zip.getInputStream(zip.getEntry("seed.json")).readBytes().decodeToString(),
+                )
+                assertContentEquals(
+                    ContentSignature.recordsJson(one.records, one.timestamp),
+                    zip.getInputStream(zip.getEntry("onecrl/records.json")).readBytes(),
+                )
+                assertEquals(
+                    one.entry.signature,
+                    zip.getInputStream(zip.getEntry("onecrl/signature")).readBytes().decodeToString(),
+                )
+                assertContentEquals(
+                    one.x5uBody.toByteArray(),
+                    zip.getInputStream(zip.getEntry("onecrl/x5u.pem")).readBytes(),
+                )
+                assertEquals(ZipEntry.DEFLATED, zip.getEntry("onecrl/records.json").method)
+            }
+        } finally {
+            file.deleteIfExists()
+        }
+        // Both parts load from one read of the written archive: the OneCRL part with its evidence and signed <ts>.
+        val source = Counted { build.bytes }.source
+        val read = loader(source).read()
+        installed(loader(source).load(now, read = read))
+        assertEquals(2, live().seedFormat)
+        val oneCrlStore =
+            dev.revokt.engine.update.OneCrlDatasetSync
+                .layout(storage, dev.revokt.RevoktLimits.MAX_JSON_BYTES, dev.revokt.RevoktLimits.MAX_CHANGESET_RECORDS)
+        val chain =
+            dev.revokt.engine.update.OneCrlDatasetSync
+                .seedOnlyChain(oneCrlStore, snapshot, logger)
+        val oneCrlLoader =
+            SeedLoader(
+                source,
+                oneCrlStore,
+                UpdateFixtures.TestEngine(),
+                snapshot,
+                verifier,
+                SeedPolicy(pinned, true),
+                logger,
+                channel = CrliteChannel.COMPAT,
+                serve = { stored, updater -> chain.serve(stored, updater, true) },
+            )
+        assertEquals("${ts - hour}", installed(oneCrlLoader.load(now, read = read)).generationId)
+        val generation = checkNotNull(snapshot.snapshot.datasets[dev.revokt.Dataset.ONECRL])
+        assertEquals(dev.revokt.Freshness.LAST_VERIFIED_POLL, generation.freshness)
+        assertEquals(ts - hour, generation.signedTimestampMillis)
+        assertEquals(2, (generation.pathEvidence as dev.revokt.engine.onecrl.OneCrlSet).size)
+    }
+
+    @Test
+    fun `it refuses a OneCRL part whose signature does not verify over what it writes, or is over its cap`() {
+        val v = verified()
+        val one = oneCrlVerified()
+
+        fun signed(signature: String?) =
+            ChangesetVerification.Verified(
+                one.index,
+                SignatureEntry(signature, one.entry.x5u, one.entry.mode),
+                one.records,
+                one.timestamp,
+                one.x5uBody,
+                one.path,
+                null,
+            )
+
+        fun build(oneCrl: ChangesetVerification.Verified) =
+            buildSeed(v, CrliteChannel.COMPAT, bodies(full, delta), setOf(FilterFormat.V3), verifier, oneCrl)
+        refused(build(signed(v.entry.signature)), "does not verify over the onecrl/records.json written")
+        refused(build(signed(null)), "onecrl/records.json: the verified entry has no signature")
+        refused(build(signed("A".repeat(65 shl 10))), "the signature is over 64 KiB")
+    }
+
+    @Test
+    fun `(oc5) in seedFormat 2 the job carries the onecrl collection of the same run, both parts self-loaded`() {
+        val part = OneCrlPart()
+        val server = withOneCrl(part)
+        val built = assertIs<SeedJobResult.Built>(job(server, seedFormat = 2).build(now)).build
+        assertEquals(2, built.seedFormat)
+        assertEquals(part.ts, built.oneCrlTimestampMillis)
+        val monitors = server.fetcher.requests.count { it.url == monitor }
+        assertEquals(1, monitors, "one monitor/changes for both collections")
+        assertTrue(server.fetcher.requests.any { "/collections/onecrl/changeset?_expected=${part.ts}" in it.url })
+        assertTrue(server.fetcher.requests.none { "_since" in it.url }, "the whole collection, no _since")
+        val archive = checkNotNull(SeedArchive.open { Buffer().write(built.bytes) })
+        var records: ByteArray? = null
+        archive.read(listOf(checkNotNull(archive.entry(SeedArchive.ONECRL_RECORDS)) to (1L shl 20))) { _, b ->
+            records =
+                b
+        }
+        assertContentEquals(part.payload(), records)
+        installed(loadBytes(built.bytes))
+    }
+
+    @Test
+    fun `in seedFormat 1 the job fetches no onecrl and writes no OneCRL part`() {
+        val server = withOneCrl()
+        val built = assertIs<SeedJobResult.Built>(job(server, seedFormat = 1).build(now)).build
+        assertEquals(1, built.seedFormat)
+        assertNull(built.oneCrlTimestampMillis)
+        assertTrue(server.fetcher.requests.none { "/collections/onecrl/" in it.url })
+    }
+
+    @Test
+    fun `a onecrl collection that is unlisted, or does not verify, ends a seedFormat 2 job with its code`() {
+        val unlisted = assertIs<SeedJobResult.Failed>(job(withOneCrl(listed = false), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.CHANGESET_MALFORMED, unlisted.failure)
+        val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
+        val unsigned = assertIs<SeedJobResult.Failed>(job(withOneCrl(bad), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.SIGNATURE_INVALID, unsigned.failure)
+        // (oc2)'s whole-collection case: a tombstone with no string id is left out of the payload, so the collection
+        // verifies as served, and the OneCRL schema refuses it.
+        val tombstone =
+            OneCrlPart(records = listOf(oneCrlRecord("o1"), """{"deleted":true,"id":7,"last_modified":1}"""))
+        val rejected = assertIs<SeedJobResult.Failed>(job(withOneCrl(tombstone), seedFormat = 2).build(now))
+        assertEquals(SyncFailure.SCHEMA_REJECTED, rejected.failure)
+    }
+
+    @Test
+    fun `the three-day bound applies to the CRLite ts only, never to the OneCRL part's`() {
+        // OneCRL changes only when a CA is listed: a month-old collection is current, and the job writes it.
+        val month = 30 * day
+        val old = OneCrlPart(ts = ts - month, records = listOf(oneCrlRecord("o1", at = ts - month)))
+        val dir = Files.createTempDirectory("seed-job")
+        try {
+            val out = dir.resolve("revokt-seed-compat.zip")
+            val written =
+                assertIs<SeedJobResult.Built>(job(withOneCrl(old), seedFormat = 2).write(now, "2026.10.21", out))
+            assertEquals(ts - month, written.build.oneCrlTimestampMillis)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `the job writes only after the self-load passes, through a temporary file`() {
         val dir = Files.createTempDirectory("seed-job")
@@ -266,6 +437,27 @@ internal class SeedWriterTest : SeedFixture() {
             val failed = assertIs<SeedJobResult.Failed>(job(server).write(ts + 2 * day, "2026.10.23", out))
             assertTrue("the self-load fails" in failed.detail, failed.detail)
             assertEquals(emptyList(), dir.listDirectoryEntries())
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a OneCRL part valid at the fetch but not at its own signed ts fails the self-load, output unchanged`() {
+        // The OneCRL leaf is valid from the day after the part's <ts>: the fetch checks it at now, the self-load at <ts>.
+        val later = chain(leaf = leaf(validity = window("20261022000000Z", "20500101000000Z")))
+        val server = withOneCrl(OneCrlPart(chain = later))
+        val dir = Files.createTempDirectory("seed-job")
+        try {
+            val out = dir.resolve("revokt-seed-compat.zip")
+            val previous = byteArrayOf(1, 2, 3)
+            out.writeBytes(previous)
+            val failed =
+                assertIs<SeedJobResult.Failed>(job(server, seedFormat = 2).write(ts + 2 * day, "2026.10.23", out))
+            assertTrue("the self-load fails" in failed.detail, failed.detail)
+            assertTrue("the OneCRL part" in failed.detail, failed.detail)
+            assertContentEquals(previous, out.readBytes())
+            assertEquals(listOf(out), dir.listDirectoryEntries(), "no temporary file is left")
         } finally {
             dir.toFile().deleteRecursively()
         }
