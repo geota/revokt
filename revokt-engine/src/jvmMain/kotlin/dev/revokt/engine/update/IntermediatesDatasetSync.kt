@@ -14,6 +14,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.SyncFailure
 import dev.revokt.SyncResult
+import dev.revokt.canonicalSubject
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.RemoteSettingsClient
@@ -58,6 +59,7 @@ internal class IntermediatesDatasetSync(
     store: StoreLayout,
     snapshot: SnapshotRef,
     logger: RevoktLogger,
+    private val canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
 ) : DatasetSync(client, store, snapshot, logger) {
     init {
         require(store.dataset == Dataset.INTERMEDIATES && store.channel == null) {
@@ -70,13 +72,14 @@ internal class IntermediatesDatasetSync(
     /**
      * Load's steps 3 and 4 over [stored] (intermediates.md "The generation"): each record's blob read, re-hashed and
      * measured against its signed size, and added to the [PreloadSet] one at a time, so only the kept certificates are
-     * held, never the bodies; null, a failed load, when a blob is missing, does not re-hash or is of another size, and
-     * then nothing built so far is published. The records left out are counted and logged here, once for each
+     * held, never the bodies, then its candidates under [canonicaliser], the binding's, as every anchor snapshot's index
+     * reads its own (spec §7.4 "The preload set"); null, a failed load, when a blob is missing, does not re-hash or is of
+     * another size, and then nothing built so far is published; a throw building the set is a failed load too. The records left out are counted and logged here, once for each
      * generation built. A blob read goes through [storeRead]: one that throws leaves a start-time read unresolved and
      * fails an install's load-back with `STORE_FAILED`.
      */
     override fun preload(stored: StoredGeneration): PreloadSet? {
-        val builder = PreloadSet.Builder(stored.generationId, client.limits.maxX5uBytes)
+        val builder = PreloadSet.Builder(stored.generationId, client.limits.maxX5uBytes, canonicaliser)
         for (blob in stored.blobs) builder.add(storeRead { store.readBlob(blob) } ?: return null)
         val set = builder.build()
         if (set.leftOut > 0) {
@@ -260,10 +263,17 @@ internal class IntermediatesDatasetSync(
             storage: StorageBackend,
             snapshot: SnapshotRef,
             logger: RevoktLogger,
+            canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
         ): IntermediatesDatasetSync? {
             client.source.collection(Dataset.INTERMEDIATES) ?: return null
             val layout = layout(storage, client.limits.maxJsonBytes, client.limits.maxPreloadRecords)
-            return IntermediatesDatasetSync(client.forDataset(Dataset.INTERMEDIATES), layout, snapshot, logger)
+            return IntermediatesDatasetSync(
+                client.forDataset(Dataset.INTERMEDIATES),
+                layout,
+                snapshot,
+                logger,
+                canonicaliser,
+            )
         }
 
         /**

@@ -270,24 +270,28 @@ internal class LoaderRebuilds(
     }
 
     /**
-     * The preload set's republication (spec §7.4 "The preload set"), called by the publication under its lock before the
-     * generation reference serves the generation of [set] (null: none): every live trust manager's index and
-     * [Revokt.evaluator]'s that does not hold [set] republished under a new `AnchorSnapshot.id`, its anchors as they are,
-     * one reference each, so a handshake reads the old index or the new one. An index that two of them share (the
-     * default delegate's and the evaluator's) is republished once and stays shared. The trust managers are read from the
-     * registry's published list, without the factory lock; one not registered yet takes the set under the same lock
-     * ([TrustManagerFactory.trustManagerLocked]), as [Revokt.start] does for the instances it gives their first snapshot,
-     * which have none here yet. Nothing after [Revokt.close]: nothing is read then.
+     * The preload set's republication (spec §7.4 "The preload set"), prepared under the publication's lock: every live
+     * trust manager's index and [Revokt.evaluator]'s that does not hold [set] (null: none) gets its replacement, under a
+     * new `AnchorSnapshot.id`, its anchors as they are; the returned commit only assigns them, one reference each, so a
+     * handshake reads the old index or the new one and a throw while preparing leaves every index as it was. An index
+     * two of them share (the default delegate's and the evaluator's) is replaced once and stays shared. The trust managers
+     * are read from the registry's published list, without the factory lock; one not registered yet takes the set under
+     * the same lock ([TrustManagerFactory.trustManagerLocked]), as [Revokt.start] does for the instances it gives their
+     * first snapshot. Off the loader (`close()`'s final clear, once the loader has stopped and nothing reads) there is
+     * nothing to republish: null.
      */
-    fun republishAll(set: PreloadIndex?) {
-        if (lifecycle == RevoktLifecycle.CLOSED) return
-        checkGuard("LoaderRebuilds.republishAll") { owner.onLoader() }
-        val republished = IdentityHashMap<IndexedSnapshot, IndexedSnapshot>()
+    fun prepareAll(set: PreloadIndex?): (() -> Unit)? {
+        if (!owner.onLoader()) return null
+        val replaced = IdentityHashMap<IndexedSnapshot, IndexedSnapshot>()
         val next = { current: IndexedSnapshot ->
-            republished.getOrPut(current) { AnchorSnapshots.withPreload(current, set) }
+            replaced.getOrPut(current) { AnchorSnapshots.withPreload(current, set) }
         }
-        for (tm in owner.registry.livePublished()) tm.anchors?.let { tm.anchors = next(it) }
-        owner.indexed?.let { owner.indexed = next(it) }
+        val managers = owner.registry.livePublished().mapNotNull { tm -> tm.anchors?.let { tm to next(it) } }
+        val evaluator = owner.indexed?.let(next)
+        return {
+            for ((tm, anchors) in managers) tm.anchors = anchors
+            if (evaluator != null) owner.indexed = evaluator
+        }
     }
 
     /** [Revokt.close]'s sweep, once the loader has stopped: the rebuilds and publishes its stop dropped never run. */

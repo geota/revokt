@@ -14,7 +14,6 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
-import dev.revokt.canonicalSubject
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.policy.firedRule
 import dev.revokt.engine.preload.PreloadIndex
@@ -91,7 +90,7 @@ class EnrolmentSplitTest {
                 signedTimestampMillis = 1_800_000_000_000,
                 preload = set,
             )
-        return PreloadIndex.of(generation, ::canonicalSubject)
+        return PreloadIndex.of(generation)
     }
 
     /**

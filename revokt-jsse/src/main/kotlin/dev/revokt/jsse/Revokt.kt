@@ -143,12 +143,15 @@ public class Revokt private constructor(
     internal val rebuilds = LoaderRebuilds(this)
 
     /**
-     * The preload set every candidate index holds (spec §7.4 "The preload set"): published, and every index republished
-     * with it ([LoaderRebuilds.republishAll]), before the generation reference serves its generation; every index built
-     * takes it under its lock.
+     * The preload set every candidate index holds (spec §7.4 "The preload set"): every index's replacement prepared and
+     * committed with it ([LoaderRebuilds.prepareAll]) as the generation reference changes the set it serves; every index
+     * built takes it under its lock.
      */
-    internal val preloads =
-        runtime.preloadPublication(config.platformTrust).also { it.republish = rebuilds::republishAll }
+    internal val preloads = runtime.preloadPublication().also { it.prepare = rebuilds::prepareAll }
+
+    /** A test seam: runs on [start]'s thread just before the first snapshots are given the published set. */
+    @Volatile
+    internal var beforeFirstSnapshots: () -> Unit = {}
 
     @Volatile
     internal var loaderThread: Thread? = null
@@ -768,6 +771,7 @@ public class Revokt private constructor(
                 loaderOwnsStore = true
                 // Before the flip: a handshake that reads STARTED finds each instance's snapshot. Under the preload
                 // lock, each holding the published set: the start task may already have published one (spec §7.4).
+                beforeFirstSnapshots()
                 synchronized(preloads.lock) {
                     indexed = evaluatorIndex?.let(preloads::holding)
                     for ((manager, snapshot) in snapshots) {

@@ -136,7 +136,7 @@ class AnchorSnapshotsTest {
         val set = PreloadSet.build(id, bodies, 1L shl 20)
         val generation =
             DatasetGeneration(id, Freshness.LAST_VERIFIED_POLL, false, 1, null, false, true, preload = set)
-        return PreloadIndex.of(generation, ::canonicalSubject)
+        return PreloadIndex.of(generation)
     }
 
     @Test

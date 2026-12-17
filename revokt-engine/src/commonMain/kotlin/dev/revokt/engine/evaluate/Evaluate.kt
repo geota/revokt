@@ -72,18 +72,15 @@ internal class EvaluationInput(
     /**
      * The `INTERMEDIATES` generation as the index holds it, `Verdict.dataStates[INTERMEDIATES]`'s source (spec §7.4 "The
      * preload set": the state of the set held by the index the decision read), read once, here, at flow step 2, so the
-     * enforced verdict and the shadow see the same: the served generation when it is the held set's; else the held set's
-     * latest published metadata ([PreloadIndex.latest]), while another generation is served; with no set held, the served
-     * entry when it has no generation (pending or none), else no generation, not pending.
+     * enforced verdict and the shadow see the same: the held publication's own latest metadata ([PreloadIndex.latest]),
+     * whatever is served by then; with no set held, the served entry when it has no generation (pending or none), else
+     * no generation, not pending.
      */
     val intermediates: DatasetGeneration? =
-        snapshot.datasets[Dataset.INTERMEDIATES].let { served ->
-            if (preload == null) {
+        preload?.latest
+            ?: snapshot.datasets[Dataset.INTERMEDIATES].let { served ->
                 if (served?.generationId == null) served else NO_GENERATION
-            } else {
-                served?.takeIf { it.generationId == preload.generationId } ?: preload.latest
             }
-        }
 
     private companion object {
         val NO_GENERATION = DatasetGeneration(null, null, false, null, null, false, false)

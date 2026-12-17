@@ -15,6 +15,7 @@ import dev.revokt.JvmStorage
 import dev.revokt.LogLevel
 import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.net.Socket
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -43,7 +45,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.TimeSource
 
 /**
  * Spec §7.4 "The preload set" (test-plan.md `PreloadIndexTest`), the binding's half: an `INTERMEDIATES` install
@@ -194,16 +195,17 @@ class PreloadIndexWiringTest {
         revokt.installPreload("1800000000000", listOf(TestPki.wrongHost.certificate))
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val republish = revokt.preloads.republish
-        revokt.preloads.republish = { set ->
+        val prepare = revokt.preloads.prepare
+        revokt.preloads.prepare = { set ->
+            if (before) pause(entered, release)
+            val commit = prepare(set)
             if (before) {
-                entered.countDown()
-                release.await(30, TimeUnit.SECONDS)
-            }
-            republish(set)
-            if (!before) {
-                entered.countDown()
-                release.await(30, TimeUnit.SECONDS)
+                commit
+            } else {
+                {
+                    commit?.invoke()
+                    pause(entered, release)
+                }
             }
         }
         val install = thread(name = "install-b") { revokt.installPreload("1800000003600", listOf(TestPki.ca)) }
@@ -256,13 +258,38 @@ class PreloadIndexWiringTest {
         handshakeDuringPublication(before = false)
     }
 
-    @Test
-    fun `readiness waits until every index holds the served set`() {
+    /** Counts [entered] down and waits for [release], an interrupt (`close()`'s) deferred until it is released. */
+    private fun pause(
+        entered: CountDownLatch,
+        release: CountDownLatch,
+    ) {
+        entered.countDown()
+        var interrupted = false
+        while (true) {
+            try {
+                if (release.await(30, TimeUnit.SECONDS)) break
+            } catch (e: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+
+    /** A stored intermediates generation (the fixture's, empty) in a fresh store directory, and its id. */
+    private fun stored(): Pair<RevoktStorage, String> {
         val store = JvmStorage.directory(dir.resolve("store"))
         val first = fixture(store)
         first.start()
         val generation = first.awaitIntermediates()
         first.close()
+        return store to generation
+    }
+
+    /**
+     * An instance over [store] whose syncs fail, so only the start task's store step serves the stored generation, under
+     * the race's policy, with an engine that answers `NOT_ENROLLED` for every key.
+     */
+    private fun restarted(store: RevoktStorage): Revokt {
         val builder =
             Revokt
                 .builder()
@@ -273,47 +300,120 @@ class PreloadIndexWiringTest {
                 .storage(store)
                 .enforcement(Enforcement.OBSERVE)
                 .policy(splitting)
-                .revocationEngine(CountingEngine())
-                .awaitDataMillis(200)
+                .revocationEngine(NotEnrolledKotlinEngine())
+                .awaitDataMillis(30_000)
         builder.platformTrust = trust
-        val revokt = builder.build().also { opened += it }
+        return builder.build().also { opened += it }
+    }
+
+    /**
+     * A handshake on [tm] through an overload that waits at flow step 0 (spec §5.1), on its own thread; under the race's
+     * policy the empty fixture set held gives `ISSUER_UNKNOWN_TO_MOZILLA`, no set `NOT_ENROLLED`, and no data `NO_DATA`.
+     */
+    private fun waitingHandshake(tm: RevoktTrustManager): Thread =
+        thread(name = "waiting-handshake") { tm.checkServerTrusted(testChain, "UNKNOWN", null as Socket?) }
+
+    /** The `INTERMEDIATES` generation [revokt]'s generation reference serves. */
+    private fun served(revokt: Revokt): String? =
+        revokt.runtime.snapshot.snapshot.datasets[Dataset.INTERMEDIATES]
+            ?.generationId
+
+    private fun Revokt.awaitStarted() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (lifecycleState != RevoktLifecycle.STARTED) {
+            check(System.nanoTime() < deadline) { "not STARTED" }
+            Thread.onSpinWait()
+        }
+    }
+
+    @Test
+    fun `startup, snapshots before the store step - a waiting handshake proceeds once every index holds the set`() {
+        val (store, generation) = stored()
+        val revokt = restarted(store)
         val early = revokt.trustManager(TestPki.recordingTrustManager())
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val republish = revokt.preloads.republish
-        // The loader paused after the store step's republication, before the generation is served.
-        revokt.preloads.republish = { set ->
-            republish(set)
-            if (set != null) {
-                entered.countDown()
-                release.await(30, TimeUnit.SECONDS)
-            }
+        // The loader gated as it is about to serve the stored generation, so start() gives its snapshots first.
+        val hook = checkNotNull(revokt.runtime.snapshot.beforePublish)
+        revokt.runtime.snapshot.beforePublish = { next ->
+            if (next.datasets[Dataset.INTERMEDIATES]?.generationId != null && release.count > 0) pause(entered, release)
+            hook(next)
         }
         val starting = thread(name = "start") { revokt.start() }
+        val handshake: Thread
         try {
             assertTrue(entered.await(30, TimeUnit.SECONDS))
-            // start() returns once its bounded wait for the paused start task ends, having published the state.
-            starting.join(30_000)
-            assertFalse(starting.isAlive)
-            assertNull(
-                revokt.runtime.snapshot.snapshot.datasets[Dataset.INTERMEDIATES]
-                    ?.generationId,
-            )
+            revokt.awaitStarted()
+            assertNull(early.preloadGenerationId)
+            handshake = waitingHandshake(early)
+            awaitParked(handshake)
             assertFalse(revokt.readyFuture().isDone, "ready before the generation is served")
-            assertNull(
-                revokt.state.value.dataStates[Dataset.INTERMEDIATES]
-                    ?.generationId,
-            )
         } finally {
             release.countDown()
         }
-        revokt.readyFuture().get(30, TimeUnit.SECONDS)
+        handshake.join(30_000)
         starting.join(30_000)
         assertEquals(generation, early.preloadGenerationId)
-        assertEquals(generation, revokt.trustManager.preloadGenerationId)
-        val verdict = revokt.evaluate(testChain.toList())
-        assertEquals(generation, verdict.dataStates[Dataset.INTERMEDIATES]?.generationId)
-        assertTrue(Rule.NO_DATA !in verdict.rules, "${verdict.rules}")
+        val status = revokt.status()
+        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA), "the handshake waited for the data")
+        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+    }
+
+    @Test
+    fun `startup, store step before the first snapshots - start() gives every index the set already published`() {
+        val (store, generation) = stored()
+        val revokt = restarted(store)
+        val early = revokt.trustManager(TestPki.recordingTrustManager())
+        // start() gated before its first snapshots until the loader serves the stored generation.
+        revokt.beforeFirstSnapshots = {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (served(revokt) == null) {
+                check(System.nanoTime() < deadline) { "the store step did not serve the generation" }
+                Thread.onSpinWait()
+            }
+        }
+        revokt.start()
+        assertEquals(generation, revokt.preloads.published?.generationId)
+        assertEquals(generation, early.preloadGenerationId)
+        val handshake = waitingHandshake(early)
+        handshake.join(30_000)
+        val status = revokt.status()
+        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+    }
+
+    @Test
+    fun `an install finishing while close() runs still republishes every index before it is served`() {
+        val revokt = built()
+        revokt.start()
+        val tm = revokt.trustManager
+        revokt.installPreload("1800000000000", listOf(TestPki.wrongHost.certificate))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hook = checkNotNull(revokt.runtime.snapshot.beforePublish)
+        revokt.runtime.snapshot.beforePublish = { next ->
+            if (next.datasets[Dataset.INTERMEDIATES]?.generationId == "1800000003600") pause(entered, release)
+            hook(next)
+        }
+        val install =
+            thread(name = "install-b") {
+                runCatching { revokt.installPreload("1800000003600", listOf(TestPki.ca)) }
+            }
+        assertTrue(entered.await(30, TimeUnit.SECONDS))
+        val closing = thread(name = "close") { revokt.close() }
+        try {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (revokt.lifecycleState != RevoktLifecycle.CLOSED) {
+                check(System.nanoTime() < deadline) { "not CLOSED" }
+                Thread.onSpinWait()
+            }
+        } finally {
+            release.countDown()
+        }
+        closing.join(30_000)
+        install.join(30_000)
+        // A handshake that passed flow step 1 before the flip reads this index: it holds the set B was served with.
+        assertEquals("1800000003600", tm.preloadGenerationId)
     }
 
     /** The recorded exchange, or every request failing while [failing]. */
@@ -375,7 +475,6 @@ class PreloadIndexWiringTest {
     private fun fixture(
         storage: RevoktStorage = RevoktStorage.inMemory(),
         fetcher: HttpFetcher = TestSeed.FixtureFetcher(),
-        timeSource: TimeSource = TimeSource.Monotonic,
     ): Revokt {
         val builder =
             Revokt
@@ -389,30 +488,7 @@ class PreloadIndexWiringTest {
                 .revocationEngine(CountingEngine())
                 .logger(RevoktLogger { level, message, _ -> logged += level to message })
         builder.platformTrust = trust
-        builder.timeSource = timeSource
         return builder.build().also { opened += it }
-    }
-
-    /**
-     * The monotonic clock, whose first reading on [thread] (`start()`'s flip, its only reading there) waits until
-     * [ready]: so the loader's start task runs its store step, and the publish after it, before the flip.
-     */
-    private class FlipAfter(
-        private val ready: () -> Boolean,
-    ) : TimeSource {
-        @Volatile var thread: Thread? = null
-
-        @Volatile var waited = false
-
-        override fun markNow(): TimeSource.Monotonic.ValueTimeMark {
-            if (Thread.currentThread() === thread) {
-                thread = null
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-                while (!ready() && System.nanoTime() < deadline) Thread.sleep(1)
-                waited = ready()
-            }
-            return TimeSource.Monotonic.markNow()
-        }
     }
 
     private fun Revokt.awaitIntermediates(): String =
@@ -438,30 +514,5 @@ class PreloadIndexWiringTest {
         revokt.start()
         // The set is republished before the state that names the generation is published.
         revokt.assertHeldEverywhere(revokt.awaitIntermediates(), early)
-    }
-
-    @Test
-    fun `a stored intermediates generation the start task serves before the flip is held by every index`() {
-        val store = JvmStorage.directory(dir.resolve("store"))
-        val first = fixture(store)
-        first.start()
-        val generation = first.awaitIntermediates()
-        first.close()
-        // No sync installs here: the store step serves the stored generation before the flip. Its republication and
-        // start()'s first snapshots are serialised by the preload lock, so whichever runs first, every index holds the
-        // set (spec §7.4).
-        lateinit var revokt: Revokt
-        val clock =
-            FlipAfter {
-                revokt.state.value.dataStates[Dataset.INTERMEDIATES]
-                    ?.generationId != null
-            }
-        revokt = fixture(store, HttpFetcher { throw IOException("no network in tests") }, clock)
-        val early = revokt.trustManager(TestPki.recordingTrustManager())
-        clock.thread = Thread.currentThread()
-        revokt.start()
-        assertTrue(clock.waited, "the store step's publish ran before the flip")
-        assertEquals(generation, revokt.awaitIntermediates())
-        revokt.assertHeldEverywhere(generation, early)
     }
 }

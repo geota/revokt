@@ -83,12 +83,18 @@ logged once per generation at `WARN` through `RevoktLogger`. The **preload keys*
 certificates kept. One immutable preload set per generation is shared by every trust manager's `CandidateIndex` and by
 `Evaluator.evaluate`: publishing it republishes each index with its anchors as they are and the new set, under a new
 `AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the next evaluation reads the new index, and no
-anchor is read again; a set that fails to build leaves the published one in place. The republication precedes the
-generation's publication, so the state, readiness and a handshake that read the generation find every index holding
-its set, and an index read before it holds the previous set, which its evaluation reports. A later publication of the
-same generation (an `UNCHANGED` poll) republishes nothing and carries its metadata, the verified-poll time included,
-to the held set; a publication that serves no `INTERMEDIATES` generation (a reset that left none) unpublishes the
-set, every index republished with none. A `refreshAnchors()` rebuild keeps
+anchor is read again. The set and its candidates are built at Load's step 4, so a set that does not build is a
+failed load; republishing prepares every index's replacement and then assigns them all, and a failure while preparing
+publishes nothing and fails the install before its pointer flip, every reader keeping the previous set. A new set is
+republished before its generation is published, so the state, readiness and a handshake that read the generation find
+every index holding its set; a publication that serves no `INTERMEDIATES` generation (a reset that left none)
+unpublishes the set once the generation is no longer served, every index republished with none, so until then every
+index holds the set the generation reference serves. Either way an evaluation that read its index before the
+republication reports that index's set, its walk, its split and its data state alike. A later publication of the same
+generation (an `UNCHANGED` poll) republishes nothing and its metadata, the verified-poll time included, becomes the held
+publication's; an evaluation reports the metadata of the publication its index holds, never another publication's of
+the same `<ts>` (a reinstall after a reset). Republication runs on every loader write, `close()`'s included, and not
+for `close()`'s final clear, after the loader has stopped. A `refreshAnchors()` rebuild keeps
 the published set, rebuilds and republications run on the loader one at a time, and a rebuild keeps the current
 snapshot and id only when both its anchors' `sha256` and its `preloadGenerationId` equal the current ones
 (`RefreshAnchorsTest`). `Verdict.dataStates[INTERMEDIATES]` is the state of the set held by the index the decision read at flow step 2

@@ -19,7 +19,6 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.canonicalSubject
 import dev.revokt.engine.evaluate.EvaluationInput
 import dev.revokt.engine.evaluate.NamedEngine
 import dev.revokt.engine.evaluate.evaluate
@@ -67,7 +66,6 @@ class UpkiEnrolmentSplitTest {
                     signedTimestampMillis = 1_800_000_000_000,
                     preload = set,
                 ),
-                ::canonicalSubject,
             )
         }
 

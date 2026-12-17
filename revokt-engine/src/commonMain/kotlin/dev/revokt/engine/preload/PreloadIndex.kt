@@ -25,10 +25,10 @@ public class PreloadIndex internal constructor(
     }
 
     /**
-     * The generation's latest published metadata (spec §7.4 "Freshness"): [generation] at first, then each republication
-     * of the same generation id, an `UNCHANGED` poll's included, which restarts its age without republishing any index.
-     * What an evaluation reads as `Verdict.dataStates[INTERMEDIATES]` while it holds this set and another is served, so a
-     * replacement never ages the held set from an older poll.
+     * This publication's latest metadata (spec §7.4 "Freshness"): [generation] at first, then each republication of the
+     * same generation while this set stays published, an `UNCHANGED` poll's included, which restarts its age without
+     * republishing any index. What an evaluation holding this set reads as `Verdict.dataStates[INTERMEDIATES]`, whatever
+     * is served by then: never an older poll's, nor a later publication's of the same `<ts>` (a reinstall after a reset).
      */
     @Volatile
     internal var latest: DatasetGeneration = generation
@@ -39,13 +39,10 @@ public class PreloadIndex internal constructor(
     override fun toString(): String = "PreloadIndex($set)"
 
     internal companion object {
-        /** The index of [generation]'s preload set, its certificates parsed under [canonicaliser]. */
-        fun of(
-            generation: DatasetGeneration,
-            canonicaliser: (ByteArray) -> String?,
-        ): PreloadIndex {
+        /** The publication of [generation]'s preload set, with the candidates its load built; parses nothing. */
+        fun of(generation: DatasetGeneration): PreloadIndex {
             val set = requireNotNull(generation.preload) { "an INTERMEDIATES generation without its preload set" }
-            return PreloadIndex(generation, set, PreloadCandidates(set.certificates, canonicaliser))
+            return PreloadIndex(generation, set, set.candidates)
         }
     }
 }

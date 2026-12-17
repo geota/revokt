@@ -90,11 +90,14 @@ public object AnchorSnapshots {
         preload: PreloadIndex?,
     ): IndexedSnapshot {
         if (indexed.preload === preload) return indexed
+        val current = indexed.snapshot
         val snapshot =
-            indexed.snapshot
-                .newBuilder()
+            AnchorSnapshot
+                .Builder()
                 .id(ids.incrementAndGet())
-                .anchorDers(indexed.snapshot.anchorDers)
+                .sha256(current.sha256)
+                .anchorDers(current.anchorDers)
+                .createdMillis(current.createdMillis)
                 .preloadGenerationId(preload?.generationId)
                 .build()
         return IndexedSnapshot(snapshot, indexed.index.withPreload(preload?.candidates), preload)

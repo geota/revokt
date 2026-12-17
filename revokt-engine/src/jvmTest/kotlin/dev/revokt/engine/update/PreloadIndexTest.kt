@@ -13,7 +13,6 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
-import dev.revokt.canonicalSubject
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -29,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(RevoktTestingApi::class)
 internal class PreloadIndexTest : PreloadFixture() {
-    private val publication = PreloadPublication(::canonicalSubject) { _, _, _ -> }
+    private val publication = PreloadPublication { _, _, _ -> }
 
     private val h = Honest()
     private val honest =
@@ -61,11 +61,19 @@ internal class PreloadIndexTest : PreloadFixture() {
     /** What the generation reference served when each republication ran, and the set it was given. */
     private val republications = ArrayList<Pair<String?, String?>>()
 
+    /** When set, preparing throws after it has prepared the first replacement: a failure mid-preparation. */
+    private var failAfterFirst = false
+
     init {
         snapshot.beforePublish = { publication.beforePublish(it) }
-        publication.republish = { set ->
+        publication.prepare = { set ->
             republications += snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId to set?.generationId
-            indexes = indexes.map { AnchorSnapshots.withPreload(it, set) }
+            val prepared =
+                indexes.mapIndexed { i, it ->
+                    if (failAfterFirst && i == 1) throw IllegalStateException("preparing failed")
+                    AnchorSnapshots.withPreload(it, set)
+                }
+            ({ indexes = prepared })
         }
     }
 
@@ -166,6 +174,62 @@ internal class PreloadIndexTest : PreloadFixture() {
     }
 
     @Test
+    fun `a republication failing after one prepared index changes nothing, and the install fails before its flip`() {
+        install(ts, pres)
+        val held = indexes
+        val pointed = preloadLive()
+        val next = ts + day
+        failAfterFirst = true
+        preload.ts = next
+        pres = pres + pre(4, next)
+        val run = preloadSync(preloadServer(), now = next + hour)
+        run.assert(SyncFailure.INTERNAL_ERROR)
+        // Every reader keeps A: the indexes, the published set, the generation reference and the pointer.
+        assertSame(held, indexes)
+        assertEquals("$ts", publication.published?.generationId)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+        assertEquals(pointed, preloadLive())
+        // The retry prepares again and commits B to every index.
+        failAfterFirst = false
+        preloadSync(preloadServer(), now = next + 2 * hour).assert(SyncOutcome.INSTALLED)
+        assertEquals("$next", publication.published?.generationId)
+        assertEquals(listOf("$next"), indexes.map { it.snapshot.preloadGenerationId }.distinct())
+        assertEquals("$next", generation(Dataset.INTERMEDIATES).generationId)
+    }
+
+    @Test
+    fun `a same-timestamp reinstall lends no freshness to a retired publication an evaluation still holds`() {
+        install(ts, pres)
+        val retired = checkNotNull(indexes[0].preload)
+        val served = snapshot.snapshot
+        // A reset that left no generation, then the same <ts> installed again at a later verified poll.
+        snapshot.publish(
+            GenerationSnapshot(
+                served.generationEpoch + 1,
+                served.datasets + (Dataset.INTERMEDIATES to noGeneration()),
+                null,
+            ),
+        )
+        val repolled = generation(Dataset.INTERMEDIATES, served).copy(sourceTimestampMillis = ts + 20 * hour)
+        snapshot.publish(
+            GenerationSnapshot(served.generationEpoch + 2, served.datasets + (Dataset.INTERMEDIATES to repolled), null),
+        )
+        assertNotSame(retired, publication.published)
+        val now = ts + 30 * hour
+        // A threshold between the reinstall's age (10 h) and the retired publication's (29 h).
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rejectStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
+                .build()
+        val rig = EvaluatorRig(honest, policy, snapshot.snapshot, clock = { now })
+        rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), retired)
+        val state = rig.presented(honest.presented).dataStates.getValue(Dataset.INTERMEDIATES)
+        assertEquals(ts + hour, state.sourceTimestampMillis, "the retired publication's own poll")
+        assertTrue(Rule.STALE in state.rules, "${state.rules}")
+    }
+
+    @Test
     fun `a served entry with no generation unpublishes the set, and the same generation served again republishes it`() {
         install(ts, pres)
         val served = snapshot.snapshot
@@ -177,7 +241,8 @@ internal class PreloadIndexTest : PreloadFixture() {
             ),
         )
         assertNull(publication.published)
-        assertEquals("$ts" to null, republications.last())
+        // Unpublished once the reference serves no generation: until then every index held the set it served.
+        assertEquals(null to null, republications.last())
         assertEquals(listOf(null), indexes.map { it.snapshot.preloadGenerationId }.distinct())
         // The same signed <ts> installed again is published again.
         snapshot.publish(served)
@@ -210,6 +275,11 @@ internal class PreloadIndexTest : PreloadFixture() {
         assertNull(none.generationId)
         assertFalse(none.pending)
     }
+
+    private fun generation(
+        dataset: Dataset,
+        of: GenerationSnapshot,
+    ): DatasetGeneration = checkNotNull(of.datasets[dataset])
 
     private fun noGeneration() = DatasetGeneration(null, null, false, null, null, false, false)
 }

@@ -11,6 +11,7 @@ import dev.revokt.Dataset
 import dev.revokt.FilterFormat
 import dev.revokt.Freshness
 import dev.revokt.GenerationFiles
+import dev.revokt.KotlinRevocationEngine
 import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.engine.generation.DatasetGeneration
@@ -98,4 +99,11 @@ internal class NotEnrolledEngine : RevocationEngine {
     override val coverageEndMillis: Long? get() = null
 
     override fun close() = Unit
+}
+
+/** The Kotlin engine, which loads the test seed, answering `NOT_ENROLLED` for every key. */
+internal class NotEnrolledKotlinEngine(
+    private val inner: RevocationEngine = KotlinRevocationEngine(),
+) : RevocationEngine by inner {
+    override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
 }

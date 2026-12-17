@@ -31,6 +31,7 @@ import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
 import dev.revokt.WarningCode
+import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.FetchLimits
@@ -297,17 +298,13 @@ public class CrliteRuntime internal constructor(
         }
 
     /**
-     * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"), the set's
-     * certificates read under [platformTrust]'s canonicaliser, as every anchor snapshot's index reads its own: it runs
-     * before each publish of the reference, so every index holds a served generation's set before it is served. One per
+     * The preload-set publication over this runtime's generation reference (spec §7.4 "The preload set"): it runs before
+     * each publish of the reference, so every index holds a served generation's set before it is served. One per
      * `Revokt`, built by the binding once, before `start()`.
      */
-    public fun preloadPublication(platformTrust: PlatformTrust): PreloadPublication {
+    public fun preloadPublication(): PreloadPublication {
         check(snapshot.beforePublish == null) { "one preload publication per runtime" }
-        return PreloadPublication(platformTrust::canonicalSubject, logger).also {
-            snapshot.beforePublish =
-                it::beforePublish
-        }
+        return PreloadPublication(logger).also { snapshot.beforePublish = it::beforePublish }
     }
 
     /**
@@ -1191,6 +1188,7 @@ public class CrliteRuntime internal constructor(
             caps: FetchCaps,
             random: Random,
             crlSet: ChromeCrlSet? = null,
+            canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
         ): CrliteRuntime {
             val source = remoteSettings ?: MozillaRemoteSettings.DEFAULT
             val fetching = remoteSettings?.collection(Dataset.CRLITE) != null
@@ -1228,7 +1226,7 @@ public class CrliteRuntime internal constructor(
                 datasets = { c, backend, ref ->
                     listOfNotNull(
                         OneCrlDatasetSync.of(c, backend, ref, logger),
-                        IntermediatesDatasetSync.of(c, backend, ref, logger),
+                        IntermediatesDatasetSync.of(c, backend, ref, logger, canonicaliser),
                     )
                 },
                 crlSet = crlSet?.let { crlSetSyncOf(it, http, ioDispatcher, caps, verifier, logger) },
