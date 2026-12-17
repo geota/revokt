@@ -39,4 +39,48 @@ object DataArtifacts {
 
     /** `SeedSource.bundled()`'s resource for [channel], relative to the class-path root. */
     fun resource(channel: String): String = "revokt/seed-$channel.zip"
+
+    /** The denylist job's project (onecrl.md §3, #525): `data-artifact` gives it [DenylistArtifact]'s tasks. */
+    const val DENYLIST_PROJECT = ":revokt-denylist"
+
+    /** The denylist artifact's name: `revokt-denylist-<version>.jar`. */
+    const val DENYLIST_NAME = "revokt-denylist"
+
+    /** The denylist's resource, relative to the class-path root, which the engine's `DenylistLoader` reads. */
+    const val DENYLIST_RESOURCE = "revokt/denylist.json"
+
+    /** The denylist jar's [LICENSE_ATTRIBUTE]: its inputs' licences, whose texts are its [LICENSE_ENTRY]. */
+    const val DENYLIST_LICENSE = "BSD-3-Clause AND ISC; contains data from Chromium and rustls-webpki, see $LICENSE_ENTRY"
+
+    /** The Gradle property that carries the denylist's date version, `YYYY.MM.DD`. */
+    const val DENYLIST_VERSION_PROPERTY = "revokt.denylistVersion"
+
+    /** The Gradle property that names the last released denylist jar, verified by its attestations (release-seed.yml). */
+    const val PREVIOUS_DENYLIST_PROPERTY = "revokt.previousDenylistJar"
+
+    /** The Gradle property that names the entries a release may drop, exactly, comma-separated (the maintainer's, B173). */
+    const val DENYLIST_ALLOW_REMOVAL_PROPERTY = "revokt.denylistAllowRemoval"
+
+    /**
+     * The SHA-256 of each denylist input's licence text, as the maintainer approved it (B173): the job fails on any other
+     * text, naming the input and both hashes, and the jar's verifier checks each section of `LICENSE-DATA` against it.
+     * Re-pin only after reading the new terms.
+     */
+    val DENYLIST_LICENCE_PINS: Map<String, String> =
+        mapOf(
+            // Chromium's LICENSE (BSD-3-Clause) at 87c0b533.
+            "chromium" to "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+            // rustls-webpki 0.103.17's LICENSE (ISC-style).
+            "rustls-webpki" to "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+        )
+
+    /** [DENYLIST_LICENCE_PINS] as the job's `--licence-pins` value. */
+    fun licencePins(): String = DENYLIST_LICENCE_PINS.entries.joinToString(",") { "${it.key}=${it.value}" }
+
+    /** The job's outputs, in its output directory: the file, the licences, the predicate, and whether to release. */
+    const val DENYLIST_FILE = "denylist.json"
+    const val DENYLIST_LICENSE_FILE = "LICENSE-DATA"
+    const val DENYLIST_PREDICATE_FILE = "predicate.json"
+    const val DENYLIST_PUBLISH_FILE = "publish"
+    val DENYLIST_OUTPUTS: List<String> = listOf(DENYLIST_FILE, DENYLIST_LICENSE_FILE, DENYLIST_PREDICATE_FILE, DENYLIST_PUBLISH_FILE)
 }

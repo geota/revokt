@@ -123,9 +123,14 @@ in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each i
   {"name":"rustls-webpki","version":<the crates.io version>,"cksum":<the crates.io index checksum of the .crate>}]`;
 - `spkiSha256`: every entry as 64 lowercase hex, strictly ascending.
 
-The job reads Chromium's `main` and rustls-webpki's newest release on crates.io at its run time, verifies the `.crate`
-against the index checksum, extracts both lists by the rules above, records the inputs, and releases only when
-`spkiSha256` differs from the previous release's; the GitHub attestation binds the jar, and with it the inputs it names,
+The job reads Chromium's `main` and rustls-webpki's newest release on crates.io (neither yanked nor a pre-release,
+B173) at its run time, verifies the `.crate`
+against the index checksum, extracts Chromium's list by the rules above and checks webpki's against the repository's
+pin (the SHA-256 of `src/verify_cert.rs` and of each file the list names, as read at 0.103.17; the maintainer's
+decision of 2026-12-16, B173): with every hash equal it takes the pinned hashes, and any difference fails the run,
+naming the version and the changed files, for the maintainer to review and re-pin. It records the inputs, and releases only when
+`spkiSha256` differs from the previous release's (one that drops an entry fails unless the maintainer names exactly
+the dropped entries, B173); the GitHub attestation binds the jar, and with it the inputs it names,
 to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v1.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
 and compare it byte for byte.
 
