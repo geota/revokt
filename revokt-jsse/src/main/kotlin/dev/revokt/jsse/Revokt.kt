@@ -8,6 +8,7 @@ package dev.revokt.jsse
 import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
+import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.Evaluator
 import dev.revokt.HttpFetcher
@@ -575,15 +576,18 @@ public class Revokt private constructor(
      *    process holds, a store that cannot be opened or one of a newer layout runs the instance in memory for the life
      *    of the process, with the warning logged (`STORE_LOCKED`, `STORE_UNREADABLE`, `STORE_NEWER_LAYOUT`);
      * 4. the seed's `seed.json` header: a seed for another channel throws [IllegalStateException]
-     *    (`SEED_CHANNEL_MISMATCH`);
+     *    (`SEED_CHANNEL_MISMATCH`). Its `seedFormat` decides whether the seed is a local `ONECRL` source (2 only), so
+     *    `validate()`'s `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for `ONECRL` is checked again here: an `ERROR` throws;
      * 5. under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` required, where the seed is the only local data source
      *    and the store has no pointer and `live` that pass Load's steps 1 and 2, the seed's whole load on this thread,
      *    **with the factory lock released**, so a [trustManager] read meanwhile waits only for the lock's short holds:
      *    a seed that is absent, unreadable, or does not install throws [IllegalStateException] (`SEED_UNREADABLE`)
-     *    instead of every handshake being rejected. Then the lock is taken again, and a [trustManager] created
-     *    meanwhile gets its snapshot;
-     * 6. the flip to `STARTED`, and one task on the loader thread `revokt-loader-<n>`: the seed's load unless step 5 ran
-     *    it, then, with a fetching source, the first sync, then the data's `pending` cleared. The loader then syncs on
+     *    instead of every handshake being rejected. Likewise with `ONECRL` required, the seed's `ONECRL` part when the
+     *    `ONECRL` store has no such `live` (onecrl.md §2): a seed that is absent or unreadable, or a part that leaves no
+     *    `ONECRL` generation, throws. Then the lock is taken again, and a [trustManager] created meanwhile gets its
+     *    snapshot;
+     * 6. the flip to `STARTED`, and one task on the loader thread `revokt-loader-<n>`: the seed's load, of each part step
+     *    5 did not run, then, with a fetching source, the first sync, then the data's `pending` cleared. The loader then syncs on
      *    its schedule (spec §5.1, §7.1, #147): 6 h plus a jitter of up to 36 min after a poll that did not fail, the
      *    source's backoff after one that did, every wait between 60 s and 24 h.
      *
@@ -720,9 +724,25 @@ public class Revokt private constructor(
             runtime.openStore()
             // The bundled denylist (onecrl.md §3 "Loading"): read once, on this thread, before the flip.
             runtime.startDenylist()
-            val step = runtime.startSeedHeader(soleSeed)
-            if (step == CrliteRuntime.SeedStep.DECODE) decodeUnlocked()
-            val loadSeed = step == CrliteRuntime.SeedStep.LOADER
+            val step = runtime.startSeedHeader(soleSeed.crlite, soleSeed.oneCrl)
+            // The header has named the seed's format, so whether it is a local ONECRL source is known now: a required
+            // ONECRL whose seed carries no OneCRL part fails here under ENFORCE, before any decode (spec §4 V, onecrl.md
+            // §2), as validate() would have failed at step 1 had it known.
+            synchronized(setterLock) {
+                val current = settings
+                checkValid(
+                    validateConfiguration(config, current.policy.policy, current.enforcement, null).filter {
+                        it.code == DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA && it.dataset == Dataset.ONECRL
+                    },
+                    current.enforcement,
+                )
+            }
+            val loadSeed =
+                when (step) {
+                    CrliteRuntime.SeedStep.DECODE -> decodeUnlocked()
+                    CrliteRuntime.SeedStep.LOADER -> true
+                    CrliteRuntime.SeedStep.NONE -> false
+                }
             // A trust manager first created during the steps above (consumer code on this thread, or any thread during
             // the decode) saw CREATED and has no snapshot: it gets one before the flip, or start() throws (spec §5.1
             // lifecycle). The default delegate's reuses the evaluator's index when there is one.
@@ -732,8 +752,8 @@ public class Revokt private constructor(
             // another thread, is seen here, and one after the flip validates in STARTED.
             return synchronized(setterLock) {
                 check(soleSeed(settings) == soleSeed) {
-                    "the enforcement or policy changed during start() so that the seed's synchronous load is now " +
-                        "${if (soleSeed) "not " else ""}required (spec §4 S bullet): start() again"
+                    "the enforcement or policy changed during start() so that which parts of the seed load " +
+                        "synchronously changed (spec §4 S bullet): start() again"
                 }
                 // onecrl.md §3: the completed denylist read is authoritative. Reconcile warnings for the
                 // latest settings, without a second throwing gate if a source vanished during start().
@@ -787,11 +807,12 @@ public class Revokt private constructor(
      * generation closed) or had activated (outcome (ii), the generation published and left on disk), this throws
      * `IllegalStateException("closed")` once the lock is taken again, with any throw of the decode suppressed in it.
      */
-    private fun decodeUnlocked() {
+    private fun decodeUnlocked(): Boolean {
         var failure: Throwable? = null
+        var loadSeed = false
         lock.unlock()
         try {
-            runtime.decodeSeed(nowMillis()) { starting.cancelled }
+            loadSeed = runtime.decodeSeed(nowMillis()) { starting.cancelled }
         } catch (
             // Rethrown below, once the lock is held again, unless close() ran meanwhile.
             @Suppress("TooGenericExceptionCaught") t: Throwable,
@@ -806,6 +827,7 @@ public class Revokt private constructor(
             throw IllegalStateException("closed").also { e -> failure?.let(e::addSuppressed) }
         }
         failure?.let { throw it }
+        return loadSeed
     }
 
     /**
@@ -1147,16 +1169,27 @@ public class Revokt private constructor(
     }
 
     /**
-     * The sole-seed `ENFORCE` configuration (spec §4 S bullet) for [settings]' pair: `ENFORCE`, `NO_DATA` rejecting,
-     * `CRLITE` (the seed's dataset) required, and a seed, which in 0.2 is always the only local data source (the store
-     * is in memory, fresh at every build). A dataset that is not required never produces `NO_DATA`, so its unreadable
-     * seed is a warning, as V `NO_DATA_AT_FLIP` reads it.
+     * The sole-seed `ENFORCE` configuration (spec §4 S bullet) for [settings]' pair, per dataset a seed carries: `ENFORCE`,
+     * `NO_DATA` rejecting, the dataset required, and a seed, the only local data source of `CRLITE` and, when the header
+     * names `seedFormat` 2, of `ONECRL` (onecrl.md §2). A dataset that is not required never produces `NO_DATA`, so its
+     * unreadable seed is a warning, as V `NO_DATA_AT_FLIP` reads it.
      */
-    private fun soleSeed(settings: Settings): Boolean =
-        settings.enforcement == Enforcement.ENFORCE &&
-            settings.policy.policy.outcome(Rule.NO_DATA) == Outcome.REJECT &&
-            Dataset.CRLITE in settings.policy.policy.requiredDatasets &&
-            config.seed != null
+    private fun soleSeed(settings: Settings): SoleSeed {
+        val policy = settings.policy.policy
+        val sole =
+            settings.enforcement == Enforcement.ENFORCE && policy.outcome(Rule.NO_DATA) == Outcome.REJECT &&
+                config.seed != null
+        return SoleSeed(
+            sole && Dataset.CRLITE in policy.requiredDatasets,
+            sole && Dataset.ONECRL in policy.requiredDatasets,
+        )
+    }
+
+    /** [soleSeed]'s answer: whether `start()` loads the seed's `CRLITE` part, and its `ONECRL` part, as the sole seed. */
+    private data class SoleSeed(
+        val crlite: Boolean,
+        val oneCrl: Boolean,
+    )
 
     /** [start]'s wait for the start task: up to `awaitData` from the flip, measured on the configured time source. */
     private fun join(

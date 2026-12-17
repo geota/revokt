@@ -1,0 +1,208 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(dev.revokt.RevoktInternalApi::class)
+
+package dev.revokt.engine.seed
+
+import dev.revokt.Dataset
+import dev.revokt.DiagnosticCode
+import dev.revokt.Enforcement
+import dev.revokt.LogLevel
+import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktWarning
+import dev.revokt.SeedSource
+import dev.revokt.Staleness
+import dev.revokt.WarningCode
+import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.CrliteRuntime.SeedStep
+import dev.revokt.engine.runtime.PolicyPair
+import java.io.ByteArrayInputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * A `seedFormat` 2 seed as the local source of `ONECRL` (#567; spec §4 V and S bullets, onecrl.md §2): the header's
+ * `seedFormat` read at `start()`, the sole-seed decode of the `ONECRL` part when `ONECRL` is required, the start task's
+ * `NO_DATA` report for it, and `SEED_PAST_REJECT_THRESHOLD` per dataset.
+ */
+internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
+    /** A OneCRL part whose signature does not verify: `SEED_UNREADABLE` for `ONECRL` alone. */
+    private fun badPart(): OneCrlPart =
+        OneCrlPart().apply {
+            signature =
+                sign(payload() + byteArrayOf(0x20), leafKey.private)
+        }
+
+    private fun CrliteRuntime.warnings(): List<RevoktWarning> =
+        state(RevoktLifecycle.STARTED, Enforcement.ENFORCE, emptyList(), null, now).warnings
+
+    private fun bytesOf(seed: Seed): SeedSource {
+        val bytes = seed.bytes()
+        return SeedSource.of { ByteArrayInputStream(bytes) }
+    }
+
+    @Test
+    fun `the header read at start() says whether the seed is a local ONECRL source`() {
+        val two = runtime(seed2())
+        assertNull(two.seedCarriesOneCrl(), "unknown before start() reads the header")
+        two.startSeedHeader(soleSeed = false)
+        assertEquals(true, two.seedCarriesOneCrl())
+        val cases =
+            listOf(
+                "seedFormat 1" to bytesOf(Seed()),
+                "an unreadable header" to SeedSource.of { ByteArrayInputStream(ByteArray(3)) },
+                "no archive" to SeedSource.none(),
+            )
+        for ((what, source) in cases) {
+            val runtime = runtime(source)
+            runtime.startSeedHeader(soleSeed = false)
+            assertEquals(false, runtime.seedCarriesOneCrl(), what)
+        }
+    }
+
+    @Test
+    fun `under the ONECRL sole seed start() loads the part itself, and the start task leaves it as it is`() {
+        val runtime = runtime(seed2())
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        assertTrue(runtime.decodeSeed(now), "CRLite's seed stays the start task's")
+        val one = assertNotNull(runtime.dataset(Dataset.ONECRL))
+        assertEquals("$oneTs", one.generationId)
+        assertTrue(one.fromSeed)
+        assertNull(runtime.dataset(Dataset.CRLITE)?.generationId, "CRLite loads on the loader")
+        runtime.startTask(loadSeed = true) { now }
+        assertTrue(assertNotNull(runtime.dataset(Dataset.CRLITE)).fromSeed, "the start task installs CRLite's part")
+        assertSame(one, runtime.dataset(Dataset.ONECRL), "the start task does not run the ONECRL part again")
+        assertEquals(1, oneCrlStore.generationNames().size)
+        assertEquals(emptyList(), runtime.warnings())
+    }
+
+    @Test
+    fun `with CRLite's sole seed too, start() loads both parts and one publish carries them`() {
+        val runtime = runtime(seed2())
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
+        val before = runtime.snapshot.snapshot.generationEpoch
+        assertFalse(runtime.decodeSeed(now), "nothing is left to the start task")
+        val after = runtime.snapshot.snapshot
+        assertEquals(before + 1, after.generationEpoch, "one publish")
+        assertTrue(assertNotNull(after.datasets[Dataset.CRLITE]).fromSeed)
+        assertEquals("$oneTs", after.datasets[Dataset.ONECRL]?.generationId)
+    }
+
+    @Test
+    fun `a ONECRL part that leaves no generation throws SEED_UNREADABLE only under the ONECRL sole seed`() {
+        val runtime = runtime(seed2(badPart()))
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
+        val e = assertFailsWith<IllegalStateException> { runtime.decodeSeed(now) }
+        assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+        assertTrue("ONECRL" in e.message.orEmpty(), e.message)
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertTrue(assertNotNull(runtime.dataset(Dataset.CRLITE)).fromSeed, "the CRLite part loads on its own")
+        // Not required: the part's failure is a warning, and CRLite's sole seed decodes as before.
+        reset()
+        val crliteOnly = runtime(seed2(badPart()))
+        assertEquals(SeedStep.DECODE, crliteOnly.startSeedHeader(soleSeed = true))
+        assertFalse(crliteOnly.decodeSeed(now))
+        crliteOnly.startTask(loadSeed = false) { now }
+        assertNull(crliteOnly.dataset(Dataset.ONECRL)?.generationId)
+        assertTrue(crliteOnly.warnings().any { it.code == WarningCode.SEED_UNREADABLE && it.dataset == Dataset.ONECRL })
+    }
+
+    @Test
+    fun `an unreadable or absent seed throws SEED_UNREADABLE at the header under the ONECRL sole seed`() {
+        for (source in listOf(SeedSource.of { ByteArrayInputStream(ByteArray(3)) }, SeedSource.none())) {
+            val e = assertFailsWith<IllegalStateException> { runtime(source).startSeedHeader(false, soleOneCrl = true) }
+            assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+            assertEquals(SeedStep.NONE, runtime(source).startSeedHeader(soleSeed = false, soleOneCrl = false))
+        }
+    }
+
+    @Test
+    fun `a seedFormat 1 seed under the ONECRL sole seed decodes nothing and reports no ONECRL data`() {
+        // The binding refuses this configuration after the header (V NO_DATA_REJECTS_WITHOUT_LOCAL_DATA); the runtime
+        // alone loads no ONECRL part, and its start task reports no missing ONECRL generation it never had a source for.
+        val runtime = runtime(Seed())
+        assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        runtime.startTask(loadSeed = true) { now }
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        assertEquals(emptyList(), runtime.warnings())
+    }
+
+    @Test
+    fun `a stored ONECRL live that passes Load's steps 1 and 2 leaves the part to the start task`() {
+        start(runtime(seed2()))
+        val stored = assertNotNull(oneCrlStore.generationNames().single())
+        reset(keepStore = true)
+        val runtime = runtime(seed2())
+        assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        runtime.startTask(loadSeed = true) { now }
+        assertEquals(stored, runtime.dataset(Dataset.ONECRL)?.generationFile)
+    }
+
+    @Test
+    fun `a start task that leaves no ONECRL generation under the ONECRL sole seed logs NO_DATA at ERROR`() {
+        // A stored live that passes Load's steps 1 and 2 at start(), so the part is the loader's, whose pointer read
+        // then throws on the loader: the read stays unresolved, and the start task leaves no ONECRL generation.
+        start(runtime(seed2()))
+        reset(keepStore = true)
+
+        fun startWith(soleOneCrl: Boolean): CrliteRuntime {
+            recording.messages.clear()
+            val runtime = runtime(seed2())
+            assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false, soleOneCrl = soleOneCrl))
+            storage.failRead = { if (it == "onecrl/all/current") java.io.IOException("disk") else null }
+            runtime.startTask(loadSeed = true) { now }
+            storage.failRead = { null }
+            assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+            return runtime
+        }
+
+        fun noData() =
+            recording.messages.filter { (level, m) -> level == LogLevel.ERROR && "no ONECRL generation" in m }
+        val sole = startWith(soleOneCrl = true)
+        assertEquals(1, noData().size, "${recording.messages}")
+        assertTrue(sole.warnings().any { it.code == WarningCode.SEED_UNREADABLE && it.dataset == Dataset.ONECRL })
+        val notSole = startWith(soleOneCrl = false)
+        assertEquals(emptyList(), noData(), "not required: no NO_DATA to report")
+        assertFalse(notSole.warnings().any { it.dataset == Dataset.ONECRL }, "${notSole.warnings()}")
+    }
+
+    @Test
+    fun `SEED_PAST_REJECT_THRESHOLD reports the ONECRL seed generation against ONECRL's rejectStaleAfter`() {
+        // The OneCRL part is signed an hour before CRLite's, and now is an hour after CRLite's: two hours old.
+        val policy =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .staleness(Dataset.ONECRL, Staleness.ofMillis(hour, hour + hour / 2))
+                .build()
+        val code = DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
+        for (sole in listOf(false, true)) {
+            reset()
+            val runtime = runtime(seed2())
+            runtime.policySource = { PolicyPair(policy, 1) }
+            if (sole) {
+                assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+                runtime.decodeSeed(now)
+            } else {
+                assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false))
+            }
+            runtime.startTask(loadSeed = true) { now }
+            assertEquals(
+                listOf(Dataset.ONECRL),
+                runtime.diagnostics().filter { it.code == code }.map { it.dataset },
+                "sole $sole",
+            )
+            // A looser ONECRL bound, published by a setter, clears it at the same measured age.
+            val loose = policy.newBuilder().staleness(Dataset.ONECRL, Staleness.ofMillis(hour, 3 * hour)).build()
+            runtime.policySource = { PolicyPair(loose, 2) }
+            assertEquals(emptyList(), runtime.diagnostics().filter { it.code == code })
+        }
+    }
+}

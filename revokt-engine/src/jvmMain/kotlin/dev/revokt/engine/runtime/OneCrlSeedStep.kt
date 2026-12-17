@@ -80,6 +80,19 @@ internal class OneCrlSeedStep(
     /** Whether the `ONECRL` dataset is this step's own (only the seed supplies it), not a fetching source's. */
     val owns: Boolean get() = seedOnly != null
 
+    /**
+     * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL` ([loadedNow]): the
+     * start task then runs it no more. `resetState()`'s re-run clears it, being the start task's own.
+     */
+    @Volatile
+    var loadedSynchronously: Boolean = false
+
+    /**
+     * Whether the `ONECRL` store's pointer reads and its `live` passes Load's steps 1 and 2 ([storedLive], spec §4 S
+     * bullet), on the calling thread; false with no `ONECRL` chain.
+     */
+    fun hasStoredLive(): Boolean = storedLive(chain?.store)
+
     /** The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store. */
     private fun loader(
         chain: DatasetChain,
@@ -121,22 +134,43 @@ internal class OneCrlSeedStep(
         nowMillis: () -> Long,
         read: SeedRead?,
         staged: Staged?,
-    ): Int = (source?.recover(nowMillis, read, staged?.let { Dataset.ONECRL }) ?: 0) + (staged?.finish() ?: 0)
+    ): Int {
+        val skip = Dataset.ONECRL.takeIf { staged != null || loadedSynchronously }
+        return (source?.recover(nowMillis, read, skip) ?: 0) + (staged?.finish() ?: 0)
+    }
 
     /**
      * The start task's store step for the part (write everything, then activate once; onecrl.md §2), at [nowMillis],
      * over [read], the seed read the start task's parts share, publishing on [public] ([Staged]). Null with no part to
-     * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step.
+     * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step; null too once `start()`
+     * loaded the part ([loadedSynchronously]).
      */
     fun staging(
         nowMillis: () -> Long,
         read: SeedRead?,
         public: SnapshotRef,
     ): Staged? {
+        if (loadedSynchronously) return null
         val chain = chain?.takeIf { seed != null && crlite != null } ?: return null
         val staged = Staged(public) { staging -> chain.recover(nowMillis(), read, staging, loader(chain, staging)) }
         (read as? SeedRead.Read)?.beforeActivate = { staged.run().let { true } }
         return staged
+    }
+
+    /**
+     * `start()`'s own run of the part (spec §4 S bullet, the sole-seed configuration for `ONECRL`): [staged] finished
+     * ([Staged.finish]: run unless `CRLITE`'s decode ran it, and published alone unless that decode's publish carried
+     * it), [read]'s activation hook cleared so the start task's `CRLITE` install does not run it again, and the part
+     * marked [loadedSynchronously]. Its store failures.
+     */
+    fun loadedNow(
+        staged: Staged,
+        read: SeedRead,
+    ): Int {
+        val failures = staged.finish()
+        (read as? SeedRead.Read)?.beforeActivate = { true }
+        loadedSynchronously = true
+        return failures
     }
 
     /**

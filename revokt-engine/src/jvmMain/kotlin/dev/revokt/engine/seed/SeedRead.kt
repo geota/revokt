@@ -279,14 +279,14 @@ internal class SeedReader(
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]) and the channel; nothing else is inflated. Null
-     * when the header passes.
+     * when the header passes, after [format] is given its `seedFormat`.
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    fun header(): SeedRead.Ended? =
+    fun header(format: (Int) -> Unit = {}): SeedRead.Ended? =
         try {
             when (val opened = open()) {
                 is Opened.Ended -> opened.ended
-                is Opened.Header -> null
+                is Opened.Header -> null.also { format(opened.seedFormat) }
             }
         } catch (t: Throwable) {
             restoreInterrupt(t)

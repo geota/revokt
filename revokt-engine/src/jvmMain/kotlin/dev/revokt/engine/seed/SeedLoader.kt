@@ -263,9 +263,10 @@ internal class SeedLoader(
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * then the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]); nothing else is inflated. Null when the
-     * header passes; otherwise the load's end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
+     * header passes, after [format] is given its `seedFormat`; otherwise the load's end: [SeedLoad.Absent],
+     * [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
      */
-    fun checkHeader(): SeedLoad? = reader.header()?.let(::ended)
+    fun checkHeader(format: (Int) -> Unit = {}): SeedLoad? = reader.header(format)?.let(::ended)
 
     /** The read of this seed that both parts' loads share ([SeedReader]): one per logical seed load (onecrl.md §2). */
     private val reader: SeedReader =

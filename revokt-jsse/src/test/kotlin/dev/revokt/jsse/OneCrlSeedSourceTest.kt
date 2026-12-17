@@ -1,0 +1,188 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class)
+
+package dev.revokt.jsse
+
+import dev.revokt.Dataset
+import dev.revokt.DiagnosticCode
+import dev.revokt.Enforcement
+import dev.revokt.PolicyDiagnostic
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktState
+import dev.revokt.SeedSource
+import dev.revokt.Severity
+import dev.revokt.WarningCode
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Timeout
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * A `seedFormat` 2 seed as the local source of `ONECRL` (#567; spec §4 V `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA`,
+ * `NO_DATA_AT_FLIP` and the S bullet, onecrl.md §2): before `start()` reads the seed's header any seed counts, after it
+ * only one whose header names `seedFormat` 2, and `start()` checks the code again once the header is read; with
+ * `ONECRL` required under `ENFORCE` and `NO_DATA` rejecting, the seed's `ONECRL` part loads inside `start()`, which
+ * throws `SEED_UNREADABLE` when it leaves no `ONECRL` generation.
+ */
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class OneCrlSeedSourceTest {
+    private val opened = ArrayList<Revokt>()
+
+    @AfterTest
+    fun release() {
+        opened.forEach { it.close() }
+    }
+
+    private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
+
+    private fun Revokt.awaitState(predicate: (RevoktState) -> Boolean): RevoktState =
+        runBlocking { withTimeout(10_000) { state.first(predicate) } }
+
+    /** `DEFAULT` with [required] its required datasets: `NO_DATA` rejects. */
+    private fun requiring(vararg required: Dataset): RevoktPolicy =
+        RevoktPolicy.DEFAULT
+            .newBuilder()
+            .requiredDatasets(required.toSet())
+            .build()
+
+    private fun List<PolicyDiagnostic>.noLocalOneCrl(): List<PolicyDiagnostic> =
+        filter { it.code == DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA && it.dataset == Dataset.ONECRL }
+
+    private fun seed(bytes: () -> ByteArray?): SeedSource = ScriptedSeed(bytes).source
+
+    @Test
+    fun `before start() any seed counts as ONECRL's local source, and no seed does not`() {
+        val seeded = bare().seed(seed { headerSeed() }).policy(requiring(Dataset.ONECRL)).open()
+        assertEquals(
+            emptyList(),
+            seeded.validate(Enforcement.ENFORCE).noLocalOneCrl(),
+            "start() decides, once it has read the header",
+        )
+        val none = bare().policy(requiring(Dataset.ONECRL)).open()
+        assertEquals(listOf(Severity.ERROR), none.validate(Enforcement.ENFORCE).noLocalOneCrl().map { it.severity })
+    }
+
+    @Test
+    fun `a required ONECRL beside a seedFormat 1 seed fails start() under ENFORCE once the header is read`() {
+        val revokt =
+            bare()
+                .seed(
+                    seed {
+                        headerSeed()
+                    },
+                ).policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.ENFORCE)
+                .open()
+        val e = assertFailsWith<IllegalStateException> { revokt.start() }
+        assertTrue("${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}" in e.message.orEmpty(), e.message)
+        assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        assertEquals(listOf(Severity.ERROR), revokt.validate(Enforcement.ENFORCE).noLocalOneCrl().map { it.severity })
+    }
+
+    @Test
+    fun `under OBSERVE it is a WARNING on state, and the flip to ENFORCE is refused`() {
+        val revokt =
+            bare()
+                .seed(
+                    seed {
+                        headerSeed()
+                    },
+                ).policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.OBSERVE)
+                .open()
+        revokt.start()
+        val started = revokt.awaitState { s -> s.lifecycle == RevoktLifecycle.STARTED }
+        assertEquals(listOf(Severity.WARNING), started.diagnostics.noLocalOneCrl().map { it.severity })
+        val e = assertFailsWith<IllegalStateException> { revokt.enforcement = Enforcement.ENFORCE }
+        assertTrue("${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}" in e.message.orEmpty(), e.message)
+        assertEquals(Enforcement.OBSERVE, revokt.enforcement)
+    }
+
+    @Test
+    fun `a seedFormat 2 seed serves a required ONECRL under ENFORCE, loaded inside start()`() {
+        for (required in listOf(setOf(Dataset.ONECRL), setOf(Dataset.CRLITE, Dataset.ONECRL))) {
+            val revokt =
+                TestSeed
+                    .soleSeed(ScriptedSeed({ TestSeed.bytes2 }), CountingEngine())
+                    .policy(requiring(*required.toTypedArray()))
+                    .open()
+            revokt.start()
+            val state = revokt.awaitState { s -> s.dataStates.values.none { it.pending } }
+            val oneCrl = assertNotNull(state.dataStates[Dataset.ONECRL], "$required")
+            assertTrue(oneCrl.fromSeed, "$required: $oneCrl")
+            assertEquals(2, oneCrl.seedFormat)
+            assertEquals(emptyList(), revokt.validate(Enforcement.ENFORCE).noLocalOneCrl(), "$required")
+            assertTrue(state.warnings.none { it.code == WarningCode.SEED_UNREADABLE }, "$required: ${state.warnings}")
+        }
+    }
+
+    @Test
+    fun `a seedFormat 2 seed whose ONECRL part does not load fails start() with SEED_UNREADABLE`() {
+        // Only ONECRL is required, so CRLite's part stays the loader's: the throw is the ONECRL part's own decode.
+        val revokt =
+            bare()
+                .seed(seed { headerSeed(seedFormat = 2) })
+                .policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.ENFORCE)
+                .open()
+        val e = assertFailsWith<IllegalStateException> { revokt.start() }
+        assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+        assertTrue("ONECRL" in e.message.orEmpty(), e.message)
+        assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        // An unreadable seed fails at the header, as CRLite's sole seed does.
+        val unreadable =
+            bare()
+                .seed(seed { ByteArray(3) })
+                .policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.ENFORCE)
+                .open()
+        val header = assertFailsWith<IllegalStateException> { unreadable.start() }
+        assertTrue("${WarningCode.SEED_UNREADABLE}" in header.message.orEmpty(), header.message)
+    }
+
+    @Test
+    fun `a seed fault reported as CRLite's counts as ONECRL's unreadable source for NO_DATA_AT_FLIP`() {
+        // The header reads as seedFormat 2 on start()'s thread, then the source opens no readable archive on the loader:
+        // the whole seed is SEED_UNREADABLE, reported once, as CRLITE's (onecrl.md §2), and ONECRL has no generation.
+        val onLoader = { Thread.currentThread().name.startsWith("revokt-loader-") }
+        val revokt =
+            bare()
+                .seed(seed { if (onLoader()) ByteArray(3) else headerSeed(seedFormat = 2) })
+                .policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.OBSERVE)
+                .open()
+        revokt.start()
+        val state =
+            revokt.awaitState { s ->
+                s.lifecycle == RevoktLifecycle.STARTED &&
+                    s.dataStates.values.none { it.pending }
+            }
+        assertEquals(null, state.dataStates[Dataset.ONECRL]?.generationId)
+        assertEquals(
+            listOf(Dataset.CRLITE),
+            state.warnings
+                .filter {
+                    it.code == WarningCode.SEED_UNREADABLE
+                }.map { it.dataset },
+        )
+        val flip = revokt.validate(Enforcement.ENFORCE)
+        assertEquals(emptyList(), flip.noLocalOneCrl(), "the header named seedFormat 2")
+        assertEquals(
+            listOf(Dataset.ONECRL),
+            flip
+                .filter {
+                    it.code == DiagnosticCode.NO_DATA_AT_FLIP && it.severity == Severity.ERROR
+                }.map { it.dataset },
+        )
+    }
+}

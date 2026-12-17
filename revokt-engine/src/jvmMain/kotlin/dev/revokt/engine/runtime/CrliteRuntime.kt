@@ -225,9 +225,32 @@ public class CrliteRuntime internal constructor(
      */
     private var unresolvedReReads = 0
 
-    /** Whether `start()` ran in the sole-seed `ENFORCE` configuration (spec §4 S bullet). */
+    /** Whether `start()` ran in the sole-seed `ENFORCE` configuration for `CRLITE` (spec §4 S bullet). */
     @Volatile
     private var soleSeed = false
+
+    /** Whether `start()` ran in the sole-seed `ENFORCE` configuration for `ONECRL` (spec §4 S bullet, onecrl.md §2). */
+    @Volatile
+    private var soleOneCrl = false
+
+    /**
+     * The `seedFormat` `start()`'s header read found: null before that read, and when the seed is absent or its header
+     * does not read (spec §4 V: only a `seedFormat` 2 seed is a local source of `ONECRL`).
+     */
+    @Volatile
+    private var headerFormat: Int? = null
+
+    /** Whether `start()` has read the seed's header (or found no seed to read). */
+    @Volatile
+    private var headerRead = false
+
+    /** Whether [startSeedHeader] left `CRLITE`'s seed to [decodeSeed]. */
+    @Volatile
+    private var decodeCrlite = false
+
+    /** Whether [startSeedHeader] left the `ONECRL` part to [decodeSeed]. */
+    @Volatile
+    private var decodeOneCrl = false
 
     /** `start()`'s sole-seed read of the seed, which the start task's other parts share; consumed by the start task. */
     @Volatile
@@ -271,14 +294,14 @@ public class CrliteRuntime internal constructor(
         }
 
     /**
-     * The served seed generation's signed `<ts>` and the clock reading of the step that took it, for
+     * Per dataset, the served seed generation's signed `<ts>` and the clock reading of the step that took it, for
      * `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24): taken by `start()`'s sole-seed install or the start task's store
-     * step. Session-sticky: it stays after a sync replaces the seed, and no later clock reading changes it; the code is
-     * computed from it under the policy each [diagnostics] call reads, so it follows a policy setter call. Null when no
-     * seed generation was served.
+     * step, `CRLITE`'s and the `ONECRL` part's each on its own. Session-sticky: it stays after a sync replaces the seed,
+     * and no later clock reading changes it; the code is computed from it under the policy each [diagnostics] call
+     * reads, so it follows a policy setter call. No entry for a dataset with no seed generation served.
      */
     @Volatile
-    private var seedAge: LongArray? = null
+    private var seedAges: Map<Dataset, LongArray> = emptyMap()
 
     /** How the last sync ended ([syncStep]), for `RevoktState.lastSync`; null before the first. */
     @Volatile
@@ -345,14 +368,15 @@ public class CrliteRuntime internal constructor(
     /**
      * The synchronous seed steps of `start()` (spec §4 S bullet, §5.1), on the caller's thread, before the flip:
      * [startSeedHeader], then, when it returns [SeedStep.DECODE], [decodeSeed]. Returns whether the loader's start task
-     * still has the seed to load. The binding runs the two itself, so that it can release its factory lock around the
-     * decode.
+     * still has the `CRLITE` seed to load. The binding runs the two itself, so that it can release its factory lock
+     * around the decode.
      */
     public fun startSeed(
         soleSeed: Boolean,
         nowMillis: Long,
+        soleOneCrl: Boolean = false,
     ): Boolean =
-        when (startSeedHeader(soleSeed)) {
+        when (startSeedHeader(soleSeed, soleOneCrl)) {
             SeedStep.NONE -> {
                 false
             }
@@ -363,71 +387,123 @@ public class CrliteRuntime internal constructor(
 
             SeedStep.DECODE -> {
                 decodeSeed(nowMillis)
-                false
             }
         }
 
     /**
      * What `start()` does with the seed (spec §4 S bullet, §5.1): [NONE] when there is none to load, [LOADER] when the
-     * loader's start task loads it, [DECODE] when `start()` verifies and installs it on its own thread ([decodeSeed]).
+     * loader's start task loads it, [DECODE] when `start()` verifies and installs a part on its own thread
+     * ([decodeSeed], which says whether the start task still loads `CRLITE`'s).
      */
     @RevoktInternalApi
     public enum class SeedStep { NONE, LOADER, DECODE }
 
     /**
+     * Whether the seed is a local data source of `ONECRL` (spec §4 V, onecrl.md §2): null before `start()` has read the
+     * seed's header, then whether that header named `seedFormat` 2. A seed that is absent, or whose header does not
+     * read, is none (fail closed); the read is the instance's answer for its life.
+     */
+    public fun seedCarriesOneCrl(): Boolean? = if (headerRead) headerFormat == 2 else null
+
+    /**
      * `start()`'s seed header step (spec §4 S bullet, §5.1), on the caller's thread under the binding's factory lock:
      * 1. the `seed.json` header, read in every configuration: a channel mismatch throws `IllegalStateException`
-     *    (`SEED_CHANNEL_MISMATCH`);
-     * 2. under [soleSeed] (`ENFORCE`, `NO_DATA` rejecting, `CRLITE` required, the seed the only local data source) the
-     *    pointer and its `live` generation file through Load's steps 1 and 2: one that passes leaves the seed to the
-     *    start task ([SeedStep.LOADER]), so the common cold start never decodes on the calling thread and a readable
-     *    store masks a bad seed; none leaves the whole load to `start()` ([SeedStep.DECODE]).
+     *    (`SEED_CHANNEL_MISMATCH`); its `seedFormat` is kept ([seedCarriesOneCrl]);
+     * 2. per dataset in its sole-seed configuration (`ENFORCE`, `NO_DATA` rejecting, the dataset required, the seed its
+     *    only local data source: [soleSeed] for `CRLITE`, [soleOneCrl] for `ONECRL`, whose part a `seedFormat` 2 seed
+     *    carries), the dataset's pointer and its `live` generation file through Load's steps 1 and 2: one that passes
+     *    leaves the dataset to the start task, so the common cold start never decodes on the calling thread and a
+     *    readable store masks a bad seed; none leaves its part to `start()` ([SeedStep.DECODE]); else [SeedStep.LOADER].
      *
      * Elsewhere an absent or unreadable seed is a logged `SEED_UNREADABLE` ([SeedStep.NONE]), and the instance runs
-     * without it; under [soleSeed] it throws `IllegalStateException` (`SEED_UNREADABLE`). The messages name the code and
-     * never the seed's contents, a path or an exception's text: [SeedLoader] has logged the detail.
+     * without it; under [soleSeed] or [soleOneCrl] it throws `IllegalStateException` (`SEED_UNREADABLE`). The messages
+     * name the code and never the seed's contents, a path or an exception's text: [SeedLoader] has logged the detail.
      */
-    public fun startSeedHeader(soleSeed: Boolean): SeedStep {
+    public fun startSeedHeader(
+        soleSeed: Boolean,
+        soleOneCrl: Boolean = false,
+    ): SeedStep {
         this.soleSeed = soleSeed
-        val loader = loader ?: return SeedStep.NONE
-        val header = loader.checkHeader()
+        this.soleOneCrl = soleOneCrl
+        decodeCrlite = false
+        decodeOneCrl = false
+        headerFormat = null
+        val loader = loader ?: return SeedStep.NONE.also { headerRead = true }
+        var format: Int? = null
+        val header = loader.checkHeader { format = it }
+        headerFormat = format
+        headerRead = true
         check(header !is SeedLoad.ChannelMismatch) { CHANNEL_MISMATCH }
         if (header != null) {
             seedHeaderFailed = true
             oneCrlSeed.disable()
-            check(!soleSeed) { unreadable(header) }
+            check(!soleSeed && !soleOneCrl) { unreadable(header) }
             noteSeed(header)
             return SeedStep.NONE
         }
-        if (!soleSeed || storedLive(store)) return SeedStep.LOADER
-        return SeedStep.DECODE
+        decodeCrlite = soleSeed && !storedLive(store)
+        decodeOneCrl = soleOneCrl && format == 2 && !oneCrlSeed.hasStoredLive()
+        return if (decodeCrlite || decodeOneCrl) SeedStep.DECODE else SeedStep.LOADER
     }
 
     /**
      * The sole-seed decode (spec §4 S bullet, §5.1), on `start()`'s thread with the binding's factory lock released,
-     * after [startSeedHeader] returned [SeedStep.DECODE]: the seed's whole load, which must leave the seed live. A seed
-     * that is absent, unreadable, or whose install failed before `activate` throws `IllegalStateException`
-     * (`SEED_UNREADABLE`), since every handshake would otherwise be rejected without a word (spec §2 goal 3).
-     * [cancelled] is read between `prepare` and `activate` (a `close()` during the decode, outcome (i)): true closes the
-     * prepared generation, activates nothing and returns normally, the seed not live; the binding then throws.
+     * after [startSeedHeader] returned [SeedStep.DECODE], over one read of the seed that the start task's parts then
+     * share (onecrl.md §2). For `CRLITE`, the seed's whole load, which must leave the seed live: a seed that is absent,
+     * unreadable, or whose install failed before `activate` throws `IllegalStateException` (`SEED_UNREADABLE`), since
+     * every handshake would otherwise be rejected without a word (spec §2 goal 3). For `ONECRL`, the part's store step
+     * (the seed-load rule on its own store), written between `CRLITE`'s `prepare` and `activate` when `CRLITE` decodes
+     * too, so one publish carries both, else published alone: one that leaves no `ONECRL` generation throws
+     * `IllegalStateException` (`SEED_UNREADABLE`). [cancelled] is read between `prepare` and `activate` (a `close()`
+     * during the decode, outcome (i)): true closes the prepared generation, activates nothing and returns normally, the
+     * seed not live; the binding then throws. Returns whether the start task still loads `CRLITE`'s seed: true when only
+     * the `ONECRL` part decoded here.
      */
     public fun decodeSeed(
         nowMillis: Long,
         cancelled: () -> Boolean = { false },
-    ) {
+    ): Boolean {
         val loader = checkNotNull(loader) { "no seed to decode" }
-        // The start task loads the ONECRL part from this same read: one archive per logical seed load (onecrl.md §2).
+        // The start task loads the other part from this same read: one archive per logical seed load (onecrl.md §2).
         val read = loader.read().also { startRead = it }
+        // The ONECRL part writes between CRLite's prepare and activate when CRLite decodes too (write everything, then
+        // activate once), else here alone.
+        val staged = if (decodeOneCrl) oneCrlSeed.staging({ nowMillis }, read, snapshot) else null
+        try {
+            if (decodeCrlite && !decodeCrliteSeed(loader, read, nowMillis, cancelled)) return false
+        } finally {
+            staged?.release()
+        }
+        if (staged != null) {
+            counters.storeFailures(oneCrlSeed.loadedNow(staged, read))
+            noteServedSeed(Dataset.ONECRL, snapshot) { nowMillis }
+            check(snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId != null) {
+                "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only " +
+                    "local data source under ENFORCE with NO_DATA rejecting (spec §4 S bullet, onecrl.md §2)"
+            }
+        }
+        return !decodeCrlite
+    }
+
+    /**
+     * [decodeSeed]'s `CRLITE` part over [read]: false when [cancelled] stopped it before `activate`, nothing live.
+     */
+    private fun decodeCrliteSeed(
+        loader: SeedLoader,
+        read: SeedRead,
+        nowMillis: Long,
+        cancelled: () -> Boolean,
+    ): Boolean {
         val load = loader.load(nowMillis, cancelled = cancelled, read = read)
         counters.storeFailures(load.storeFailures)
         when (load) {
             is SeedLoad.Installed -> {
-                noteSeedAge(load.timestampMillis, nowMillis)
+                noteSeedAge(Dataset.CRLITE, load.timestampMillis, nowMillis)
             }
 
             is SeedLoad.Failed -> {
                 // Cancelled before activate: nothing is live, and the instance is closing.
-                if (!load.activated && load.cause is InstallCancelled) return
+                if (!load.activated && load.cause is InstallCancelled) return false
                 // The engine holds the seed; the snapshot was published unless a fatal error interrupted it (§6.5).
                 check(load.activated) { unreadable(load) }
             }
@@ -439,6 +515,7 @@ public class CrliteRuntime internal constructor(
         seededSynchronously = true
         // The sole-seed install read the store and left the seed live: the read is resolved, as the chain's would be.
         storeReadUnresolved = false
+        return true
     }
 
     /**
@@ -496,6 +573,10 @@ public class CrliteRuntime internal constructor(
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
         fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged)) }
+        // The ONECRL part's seed age, from what its step left served, unless start() loaded the part and noted it.
+        if (!oneCrlSeed.loadedSynchronously) {
+            fatal = fatal ?: guarded(OTHERS_THREW) { noteServedSeed(Dataset.ONECRL, snapshot, nowMillis) }
+        }
         // The CRLSet's own pointer (crlset.md); one that does not run here stays unresolved for its first sync.
         fatal = fatal ?: guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
         reportNoData()
@@ -772,6 +853,7 @@ public class CrliteRuntime internal constructor(
         updaterRecord = null
         // The re-run is the start task's own, never start()'s synchronous seed.
         seededSynchronously = false
+        oneCrlSeed.loadedSynchronously = false
         updater?.resolved()
         crlSetSync?.resolved()
         // Every dataset the store holds is as the re-run leaves it; an empty swap keeps the denylist start() loaded: the
@@ -808,6 +890,7 @@ public class CrliteRuntime internal constructor(
         if (settled == null) return keptLive(reloadFailed(logger, recovery?.cause, seen))
         settle(settled)
         val swapFatal = guarded(SWAP_THREW, reloaded::swapRest)
+        noteServedSeed(Dataset.ONECRL, snapshot, nowMillis)
         reportNoData()
         return ResetEnd(seen, seen ?: swapFatal)
     }
@@ -825,22 +908,30 @@ public class CrliteRuntime internal constructor(
         }
 
     /**
-     * In the sole-seed configuration, after the start task's store step (not run when `start()` installed the seed): a
-     * step that left no generation (spec §4 S bullet: a stored `live` that passes Load's steps 1 and 2 but not 3 or 4
-     * beside a seed that does not install, or a store read that threw and stays unresolved) is logged at `ERROR`, naming
-     * `SEED_UNREADABLE` and `NO_DATA`, since `start()` has returned, and `SEED_UNREADABLE` is kept for
-     * `RevoktState.warnings`, beside the dataset's `generationId == null` and `pending == false` (the triple
-     * `NO_DATA_AT_FLIP` reads). Not while the loader thread is interrupted: `close()` is stopping it, and the reference
-     * is about to be cleared.
+     * In the sole-seed configuration, after the start task's store step (not run for a dataset whose part `start()`
+     * loaded): a step that left no generation of a sole-seed dataset (spec §4 S bullet: a stored `live` that passes Load's
+     * steps 1 and 2 but not 3 or 4 beside a seed that does not install, or a store read that threw and stays unresolved)
+     * is logged at `ERROR`, naming `SEED_UNREADABLE` and `NO_DATA`, since `start()` has returned, and `SEED_UNREADABLE`
+     * is kept for `RevoktState.warnings` with that dataset, beside its `generationId == null` and `pending == false` (the
+     * triple `NO_DATA_AT_FLIP` reads). `CRLITE` under [soleSeed]; `ONECRL` under [soleOneCrl] when the header named
+     * `seedFormat` 2. Not while the loader thread is interrupted: `close()` is stopping it, and the reference is about to
+     * be cleared.
      */
     private fun reportNoData() {
-        if (!soleSeed || seededSynchronously || Thread.currentThread().isInterrupted) return
-        if (snapshot.snapshot.datasets[Dataset.CRLITE]?.generationId != null) return
-        val message =
-            "the start task left no generation (the stored one does not load or its read failed, and the seed does " +
-                "not install), so NO_DATA rejects every handshake until one installs (spec §4)"
-        logger.safeLog(LogLevel.ERROR, "${WarningCode.SEED_UNREADABLE}: $message")
-        sticky.add(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, message)
+        if (Thread.currentThread().isInterrupted) return
+        val sole =
+            listOfNotNull(
+                Dataset.CRLITE.takeIf { soleSeed && !seededSynchronously },
+                Dataset.ONECRL.takeIf { soleOneCrl && headerFormat == 2 && !oneCrlSeed.loadedSynchronously },
+            )
+        for (dataset in sole) {
+            if (snapshot.snapshot.datasets[dataset]?.generationId != null) continue
+            val message =
+                "the start task left no $dataset generation (the stored one does not load or its read failed, and " +
+                    "the seed does not install), so NO_DATA rejects every handshake until one installs (spec §4)"
+            logger.safeLog(LogLevel.ERROR, "${WarningCode.SEED_UNREADABLE}: $message")
+            sticky.add(WarningCode.SEED_UNREADABLE, dataset, message)
+        }
     }
 
     /**
@@ -1010,16 +1101,20 @@ public class CrliteRuntime internal constructor(
         val served = ref.snapshot.datasets[dataset]
         if (served?.generationId == null) return
         val at = served.sourceTimestampMillis?.takeIf { served.fromSeed } ?: return
-        noteSeedAge(at, nowMillis())
+        noteSeedAge(dataset, at, nowMillis())
     }
 
-    /** Decides `SEED_PAST_REJECT_THRESHOLD` for a served seed generation signed at [at], at [nowMillis]: kept and logged. */
+    /**
+     * Decides `SEED_PAST_REJECT_THRESHOLD` for [dataset]'s served seed generation signed at [at], at [nowMillis]: kept
+     * and logged.
+     */
     private fun noteSeedAge(
+        dataset: Dataset,
         at: Long,
         nowMillis: Long,
     ) {
-        seedAge = longArrayOf(at, nowMillis)
-        val past = seedPastRejectThreshold(policy.form, at, nowMillis)
+        seedAges = seedAges + (dataset to longArrayOf(at, nowMillis))
+        val past = seedPastRejectThreshold(policy.form, dataset, at, nowMillis)
         past.forEach { logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}") }
     }
 
@@ -1040,17 +1135,20 @@ public class CrliteRuntime internal constructor(
 
     /**
      * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order, each under the published policy, so a
-     * policy setter call changes them at the next publish: `SEED_PAST_REJECT_THRESHOLD` from the served seed's age at
-     * the step that took it ([seedAge]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`.
-     * Reads no clock.
+     * policy setter call changes them at the next publish: `SEED_PAST_REJECT_THRESHOLD` per dataset, from its served seed
+     * generation's age at the step that took it ([seedAges]), then `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and
+     * `RULE_FLIPPED_THIS_MINOR`. Reads no clock.
      */
     public fun diagnostics(): List<PolicyDiagnostic> = diagnostics(policy.form)
 
     /** [diagnostics] under [form], the policy of the caller's one read of the pair. */
     private fun diagnostics(form: PolicyForm): List<PolicyDiagnostic> {
-        val age = seedAge
-        val past = if (age == null) emptyList() else seedPastRejectThreshold(form, age[0], age[1])
-        return past + startDiagnostics(form, probe, seedTimestampMillis = null, nowMillis = 0)
+        val ages = seedAges
+        val past =
+            Dataset.entries.flatMap { dataset ->
+                ages[dataset]?.let { seedPastRejectThreshold(form, dataset, it[0], it[1]) }.orEmpty()
+            }
+        return past + startDiagnostics(form, probe, seedTimestamps = emptyMap(), nowMillis = 0)
     }
 
     /**

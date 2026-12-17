@@ -158,9 +158,17 @@ private fun strictOnAndroid(
         emptyList()
     }
 
-/** Whether this warning is the start task's finding that [dataset]'s local source is unreadable. */
+/**
+ * Whether this warning is the start task's finding that [dataset]'s local source is unreadable. A seed's archive-wide
+ * fault is reported once, as `CRLITE`'s (onecrl.md §2), so for `ONECRL`, whose local source is that seed's part, it
+ * counts too.
+ */
 private fun RevoktWarning.unreadableSourceOf(dataset: Dataset): Boolean =
-    (code == WarningCode.SEED_UNREADABLE && this.dataset == dataset) || code == WarningCode.STORE_UNREADABLE
+    code == WarningCode.STORE_UNREADABLE ||
+        (
+            code == WarningCode.SEED_UNREADABLE &&
+                (this.dataset == dataset || (dataset == Dataset.ONECRL && this.dataset == Dataset.CRLITE))
+        )
 
 /** A CRLite source without `CRLITE` among the required datasets: a loss of data would be silent. */
 private fun noRequiredDatasets(
