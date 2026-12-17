@@ -2366,9 +2366,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   alphas have no `DISTRUSTED_SPKIS` (references.md "M2"). Cargo resolves a requirement to the highest such version
   and never to a pre-release unless asked, and crates.io's `max_stable_version` is the same version, so a project that
   depends on rustls-webpki runs that release's list. A version with build metadata at the top, or two at the same
-  number, fails the job rather than pick one. The lists are read in their exact shape (one declaration; no block
-  comment; whole 32-byte rows for Chromium; `include_bytes!` of a plain relative path to a file in the `.crate` for
-  webpki; neither empty), so a reshaped source fails the run and is read again by hand, never half read. The release
+  number, fails the job rather than pick one. The release
   is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
   each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
   `LICENSE`), each pinned by the SHA-256 of the text the maintainer approved (build-logic
@@ -2378,22 +2376,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Chromium's `.inc` only as today's whole-line grammar (blank lines, line comments, the two lists with today's
   declaration lines, rows of lowercase `0x` bytes, `};` alone), so a preprocessor line, a raw string, a macro or any
   reshaping fails, and so do any backslash (Clang splices one before a line break, spaces between included) and a list
-  declared twice; webpki's `src/verify_cert.rs` through a small Rust lexer (nested block and line comments, normal, byte,
-  C and raw strings, character literals, lifetimes), so the checks see the tokens rustc compiles: no inner attribute;
-  every outer attribute one of today's nine, token for token (so no other `cfg`, and no unknown or path-qualified name
-  that could be a procedural macro); no `macro_rules!`; no macro invocation in item position at the top level, its
-  path included; `include_bytes` only as the list's macro, and in the crate's other sources only as a call; the name
-  only as that constant (no second declaration, import, binding, path-qualified or macro use); one declaration,
-  `pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[` at delimiter depth 0 after a finished item, with `include_bytes!("<path>"),` entries of plain string literals; and its lines must also be today's exact
-  declaration, entry and `];` lines, naming the same files. Every source of the crate passes a lexical allowlist of today's crate, failing
-  closed on anything new, so nothing brings in an `include_bytes` other than the builtin: `macro_rules!` except one
-  named `include_bytes`; `#[macro_use]` only on an in-crate `mod x;` or as `#[cfg_attr(test, macro_use)]` on `extern
-  crate alloc`; `extern crate` only `std` and `alloc` under today's exact attributes; `#[path]` only as `"."` or
-  `"alg_tests.rs"`; a glob import only from `super`, `self` or `crate`, or of an enum the crate declares (its variants
-  are no macros; `use DistributionPointName::*` imports one declared in another file); inner attributes only as
-  today's; no `include!` or `env!`; `concat!` only inside a `macro_rules!` body; and no build script or other `.rs`
-  file outside `src/`. Either source with a byte-order mark or a carriage return
-  fails. A legitimate upstream reshaping then fails the weekly run
+  declared twice, and the `.inc` with a byte-order mark or a carriage return fails. **webpki's list is pinned, not
+  parsed (the maintainer's decision, 2026-12-16):** the repository holds the 8 `DISTRUSTED_SPKIS` entries as their
+  SPKI hashes with their file names, pinned to the release they were read from (0.103.17), the SHA-256 of its
+  `src/verify_cert.rs` and the SHA-256 of each file the list names (`data/denylist` `WebpkiPin`). Each week the job
+  still resolves the newest stable release and verifies the `.crate` against the index checksum, reads it with the
+  canonical-path tar reader, and only compares hashes: with `src/verify_cert.rs` and every pinned file unchanged it
+  takes the pinned hashes; any difference fails the run, naming the new version and the changed files, so the
+  maintainer reviews the upstream diff and re-pins. Parsing Rust cannot be made complete (each review round found
+  another construct with a different meaning to rustc: raw strings, splices, cfg and macro tricks, shadowing), while
+  drift is rare and a human reviews it. A legitimate upstream reshaping then fails the weekly run
   loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
   path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
   name one file. A release that

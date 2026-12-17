@@ -13,12 +13,12 @@ path.
 - Chromium: `main`'s commit from Gitiles, then `net/cert/cert_verify_proc_blocklist.inc` and `LICENSE` at that commit;
   every row of `kSPKIBlockList`, each 32 bytes as it is, never `kKnownInterceptionList`;
 - rustls-webpki: the newest version in the crates.io sparse index that is neither yanked nor a pre-release (B173), its
-  `.crate`, whose SHA-256 must be the index's `cksum`, and in it `src/verify_cert.rs`'s `DISTRUSTED_SPKIS`, each
-  `include_bytes!` file wrapped as a DER SEQUENCE and hashed;
-- both lists are read by a strict whitelist of today's shape (B173): Chromium's whole file line by line, with no
-  backslash anywhere; webpki's through a Rust lexer, so attributes, macros and the declaration's context are checked
-  on the tokens rustc compiles, and again line by line. Anything else fails the job, and the maintainer updates the
-  grammar. `.crate` member paths must be canonical;
+  `.crate`, whose SHA-256 must be the index's `cksum`; its `DISTRUSTED_SPKIS` is pinned in `WebpkiPin` (the 8 SPKI
+  hashes, as read at 0.103.17), and the job only checks that `src/verify_cert.rs` and each listed file hash to their
+  pins. No Rust is parsed; any difference fails the run, naming the version and the changed files, for the maintainer
+  to review the upstream diff and re-pin (the maintainer's decision, 2026-12-16);
+- Chromium's list is read by a strict whitelist of today's shape, line by line, with no backslash anywhere (B173);
+  anything else fails the job, and the maintainer updates the grammar. `.crate` member paths must be canonical;
 - the union, sorted, as compact JSON (`denylistFormat`, `date`, `inputs`, `spkiSha256`), which must load under the
   engine's own loader to exactly that union and date;
 - the previous release's file (`-Prevokt.previousDenylistJar`, the release workflow verifies its attestations first)
@@ -49,8 +49,7 @@ version and its index checksum. Anyone can read those, extract both lists by the
 with the released file byte for byte; `DenylistJobTest` does that over the inputs in `corpus/denylist` (fixture (dl3)).
 
 **In `check`, with no network:** `writeTestDenylist`, `testDenylistJar` and `verifyTestDenylistJar` run the same job
-over the recorded inputs, and the Jazzer targets of the three parsers (`ChromiumListFuzzTest`, `WebpkiListFuzzTest`,
-`CrateArchiveFuzzTest`) replay their inputs in `src/fuzz/resources`. The nightly fuzz job does not yet discover a
+over the recorded inputs, and the Jazzer targets of the two parsers (`ChromiumListFuzzTest`, `CrateArchiveFuzzTest`) replay their inputs in `src/fuzz/resources`. The nightly fuzz job does not yet discover a
 plain-JVM module's targets (#573).
 
 **Verifying a jar before bundling it:**

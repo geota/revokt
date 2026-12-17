@@ -53,7 +53,8 @@ internal class DenylistOutput(
 
 /**
  * The weekly denylist job (onecrl.md §3, B152): reads Chromium's `main` and rustls-webpki's newest release through
- * [fetch], verifies the `.crate` against its index checksum, extracts both lists, writes the union as compact JSON, and
+ * [fetch], verifies the `.crate` against its index checksum, reads Chromium's list and checks webpki's against its pin
+ * ([WebpkiPin]), writes the union as compact JSON, and
  * accepts the file only when the engine's own loader ([DenylistFile.parse]) loads it to exactly that union and date.
  * The output is a function of the inputs it names and the version alone, so a rebuild from them is byte-identical.
  * [licencePins] holds the SHA-256 of each input's licence text the maintainer approved, by input name (B173).
@@ -87,11 +88,11 @@ internal class DenylistJob(
         val cksum = sha256(crate).hex()
         if (cksum != release.cksum) fail("the ${Webpki.NAME} ${release.version} .crate fails its index checksum")
         val files = CrateArchive.files(crate)
-        val webpki = Webpki.distrusted(files, release.version).map { sha256(derSequence(it)) }
+        val webpki = Webpki.pinned(files, release.version)
         val webpkiLicence = files["${Webpki.NAME}-${release.version}/LICENSE"] ?: fail("the .crate holds no LICENSE")
         log("${Webpki.NAME} ${release.version}: ${webpki.size} DISTRUSTED_SPKIS entries")
 
-        val entries = (chromium + webpki).map { it.hex() }.toSortedSet().toList()
+        val entries = (chromium.map { it.hex() } + webpki).toSortedSet().toList()
         val inputs = DenylistInputs(commit, sha256(inc).hex(), release.version, release.cksum)
         val file = fileBytes(version, inputs, entries)
         val loaded = selfLoad(file, version, entries)

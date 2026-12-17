@@ -395,24 +395,72 @@ class DenylistJobTest {
         return mapOf(Webpki.INDEX_URL to line.encodeToByteArray(), Webpki.crateUrl(v) to crate)
     }
 
-    private val webpkiOnlySource =
-        "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &[\n    include_bytes!(\"data/x.der\"),\n];\n"
+    /** The recorded crate's files, as release [v], with [changes] applied (a null removes the file). */
+    private fun release(
+        v: String,
+        vararg changes: Pair<String, ByteArray?>,
+    ): Map<String, ByteArray> {
+        val files =
+            CrateArchive
+                .files(
+                    crate(),
+                ).mapKeys { it.key.removePrefix("rustls-webpki-${RecordedInputs.VERSION}/") }
+                .toMutableMap()
+        for ((name, bytes) in changes) if (bytes == null) files.remove(name) else files[name] = bytes
+        return crate(v, *files.toList().toTypedArray())
+    }
 
     private val isc: ByteArray get() = CrateArchive.files(crate()).getValue("rustls-webpki-0.103.17/LICENSE")
 
     @Test
-    fun `data-path (dl3) an entry only webpki lists reaches the file, wrapped as a SEQUENCE`() {
-        val spki = ByteArray(40) { (it * 7).toByte() }
-        val source = webpkiOnlySource.encodeToByteArray()
-        val out =
-            job(
-                crate("9.0.0", "src/verify_cert.rs" to source, "src/data/x.der" to spki, "LICENSE" to isc),
-            ).build(version, null)
-        // The SEQUENCE TLV by hand: tag 0x30, the short-form length 40, the contents.
-        val expected = sha256(byteArrayOf(0x30, 40) + spki).hex()
-        assertEquals(110, out.entries.size)
-        assertTrue("\"$expected\"" in out.file.decodeToString())
-        assertEquals("9.0.0", out.inputs.webpkiVersion)
+    fun `data-path (dl3) webpki's list is the pinned one, checked file by file against the newest release`() {
+        // The same files under a newer version: the pinned hashes, and the version read recorded.
+        val same = job(release("9.0.0")).build(version, null)
+        assertEquals(109, same.entries.size)
+        assertEquals("9.0.0", same.inputs.webpkiVersion)
+        assertTrue(WebpkiPin.ENTRIES.all { it.spkiSha256 in same.entries })
+        // Any changed or missing file fails, naming the version and every file.
+        val der = "src/" + WebpkiPin.ENTRIES[2].file
+        val other = "src/" + WebpkiPin.ENTRIES[7].file
+        val pinned = "differs from the pinned ${WebpkiPin.VERSION} in"
+        fails("rustls-webpki 9.0.0 $pinned src/verify_cert.rs:") {
+            job(release("9.0.0", "src/verify_cert.rs" to "// changed\n".encodeToByteArray())).build(version, null)
+        }
+        fails(
+            "rustls-webpki 9.0.0 $pinned $der:",
+        ) { job(release("9.0.0", der to byteArrayOf(0x30, 0))).build(version, null) }
+        fails("rustls-webpki 9.0.0 $pinned $der, $other:") {
+            job(release("9.0.0", der to null, other to ByteArray(1))).build(version, null)
+        }
+        // The SPKI hashes are those of the pinned files, each wrapped as a SEQUENCE, computed here independently.
+        val files = CrateArchive.files(crate())
+        for (entry in WebpkiPin.ENTRIES) {
+            val content = files.getValue("rustls-webpki-${RecordedInputs.VERSION}/src/${entry.file}")
+            assertEquals(entry.fileSha256, sha256(content).hex())
+            val n = content.size
+            val length =
+                when {
+                    n < 0x80 -> byteArrayOf(n.toByte())
+                    n < 0x100 -> byteArrayOf(0x81.toByte(), n.toByte())
+                    else -> byteArrayOf(0x82.toByte(), (n shr 8).toByte(), n.toByte())
+                }
+            assertEquals(entry.spkiSha256, sha256(byteArrayOf(0x30) + length + content).hex())
+        }
+        assertEquals(
+            sha256(files.getValue("rustls-webpki-${RecordedInputs.VERSION}/src/verify_cert.rs")).hex(),
+            WebpkiPin.VERIFY_CERT_SHA256,
+        )
+        // webpki's hashes reach the file even when Chromium's list lacks them.
+        val inc = Files.readAllBytes(corpus.resolve("chromium-87c0b533/cert_verify_proc_blocklist.inc"))
+        val rows = Chromium.blockList(inc).filterNot { it.hex() in WebpkiPin.ENTRIES.map { e -> e.spkiSha256 } }
+        assertEquals(101, rows.size)
+        val reduced =
+            "static constexpr uint8_t kSPKIBlockList[][crypto::hash::kSha256Size] = {\n" +
+                rows.joinToString("") { r -> "{" + r.joinToString(", ") { "0x%02x".format(it) } + "},\n" } + "};\n"
+        val incUrl = Chromium.fileUrl(RecordedInputs.COMMIT, Chromium.INC)
+        val out = job(mapOf(incUrl to Base64.getEncoder().encode(reduced.encodeToByteArray()))).build(version, null)
+        assertEquals(109, out.entries.size)
+        assertTrue(WebpkiPin.ENTRIES.all { it.spkiSha256 in out.entries })
     }
 
     @Test
@@ -434,15 +482,8 @@ class DenylistJobTest {
         fails("is not the pinned licence") {
             job(mapOf(chromium to Base64.getEncoder().encode(cut.encodeToByteArray()))).build(version, null)
         }
-        val source = webpkiOnlySource.encodeToByteArray()
 
-        fun webpki(licence: ByteArray) =
-            crate(
-                "9.0.0",
-                "src/verify_cert.rs" to source,
-                "src/data/x.der" to byteArrayOf(1),
-                "LICENSE" to licence,
-            )
+        fun webpki(licence: ByteArray) = release("9.0.0", "LICENSE" to licence)
         val isc = this.isc
         val webpkiPin = RecordedInputs.PINS.getValue("rustls-webpki")
         fails("rustls-webpki 9.0.0's LICENSE is not the pinned licence: pinned $webpkiPin, read $empty") {
@@ -456,19 +497,11 @@ class DenylistJobTest {
             )
         assertTrue(retention.length < isc.size)
         fails("is not the pinned licence") { job(webpki(retention.encodeToByteArray())).build(version, null) }
-        assertEquals(110, job(webpki(isc)).build(version, null).entries.size)
+        assertEquals(109, job(webpki(isc)).build(version, null).entries.size)
         fails("no licence pin for rustls-webpki") {
             DenylistJob(RecordedInputs(corpus), mapOf("chromium" to pinned)).build(version, null)
         }
-        fails("the .crate holds no LICENSE") {
-            job(
-                crate(
-                    "9.0.0",
-                    "src/verify_cert.rs" to source,
-                    "src/data/x.der" to byteArrayOf(1),
-                ),
-            ).build(version, null)
-        }
+        fails("the .crate holds no LICENSE") { job(release("9.0.0", "LICENSE" to null)).build(version, null) }
         // LICENSE-DATA holds each text byte for byte after a heading stating its length.
         val out = job().build(version, null).licence
         val text = String(out, Charsets.ISO_8859_1)
@@ -502,7 +535,7 @@ class DenylistJobTest {
                 }
             for (attempt in listOf({
                 Chromium.blockList(i)
-            }, { Webpki.distrusted(CrateArchive.files(gzip(t)), RecordedInputs.VERSION) })) {
+            }, { Webpki.pinned(CrateArchive.files(gzip(t)), RecordedInputs.VERSION) })) {
                 try {
                     attempt()
                 } catch (_: DenylistJobException) {

@@ -125,7 +125,7 @@ internal class Scanner(
 }
 
 /**
- * The strict reading of a source file (B173): the job accepts a list only in today's canonical shape, whole line by
+ * The strict reading of Chromium's `.inc` (B173): the job accepts the list only in today's canonical shape, whole line by
  * whole line, and fails on anything its grammar does not model, so an upstream reshaping fails the run loudly and the
  * maintainer updates the grammar. Text with a byte-order mark, a carriage return or a line ending in a backslash (a
  * C++ line splice) is refused before any line is read.
@@ -288,21 +288,16 @@ internal object Chromium {
 }
 
 /**
- * rustls-webpki's `DISTRUSTED_SPKIS` (onecrl.md §3), read from its newest release on crates.io: the sparse index names
- * the version and the `.crate`'s checksum, and the `.crate` is that version's source.
+ * rustls-webpki's `DISTRUSTED_SPKIS` (onecrl.md §3), checked against its pin ([WebpkiPin]) in the newest release on
+ * crates.io: the sparse index names the version and the `.crate`'s checksum, and the `.crate` is that version's source.
  */
 internal object Webpki {
     const val NAME = "rustls-webpki"
     const val INDEX_URL = "https://index.crates.io/ru/st/rustls-webpki"
     private const val CKSUM_HEX = 64
 
-    /** The declaration line, its entry lines and its closing line, exactly as rustls-webpki writes them today. */
-    private const val HEADER = "pub(crate) const DISTRUSTED_SPKIS: &[&[u8]] = &["
-    private val ENTRY = Regex("""    include_bytes!\("([A-Za-z0-9_./-]+)"\),""")
-    private val COMMENT = Regex("""[ ]*//.*""")
     private val SEMVER =
         Regex("""(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?""")
-    private val PATH = Regex("""[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*""")
 
     /** A release: its version and the SHA-256 of its `.crate` that the index records, lowercase hex. */
     data class Release(
@@ -348,63 +343,38 @@ internal object Webpki {
     }
 
     /**
-     * The crate's sources, every `.rs` file, are within src/ and pass the crate-wide allowlist
-     * ([RustList.checkCrateFile], B173), so nothing shadows the `include_bytes!` the list calls.
+     * The SPKI hashes of `DISTRUSTED_SPKIS` in [files] (the `.crate` of [version]), as pinned ([WebpkiPin], the
+     * maintainer's decision of 2026-12-16, B173): `src/verify_cert.rs` and every file the pinned list names must hash
+     * to their pins, and then the pinned hashes are the list. No Rust is parsed. Any difference fails the run, naming
+     * the version and every changed file, so the maintainer reviews the upstream diff and re-pins.
      */
-    private fun noShadow(
+    fun pinned(
         files: Map<String, ByteArray>,
         version: String,
-    ) {
+    ): List<String> {
         val src = "$NAME-$version/src/"
-        val root = "$NAME-$version/"
-        // Code outside src/ is refused: a build script, or any other source the crate could compile.
-        val outside = files.keys.firstOrNull { it.endsWith(".rs") && !it.startsWith(src) }
-        if (outside != null) fail("the .crate holds ${outside.removePrefix(root)}, a source outside src/")
-        val sources =
-            files.filterKeys { it.startsWith(src) && it.endsWith(".rs") }.map { (name, bytes) ->
-                val file = name.removePrefix(root)
-                file to RustLexer.tokens(utf8(bytes, file), file)
-            }
-        val enums = sources.flatMap { RustList.enums(it.second) }.toSet()
-        for ((file, tokens) in sources) RustList.checkCrateFile(tokens, enums, file)
-    }
-
-    /**
-     * Each `include_bytes!` file of `DISTRUSTED_SPKIS` in `src/verify_cert.rs` of [files] (the `.crate` of [version]),
-     * in list order: the SPKI contents without tag and length. Read twice, and both must agree (B173): from the file's
-     * tokens ([RustList], what rustc compiles), and line by line in today's shape ([HEADER], `include_bytes!` lines of
-     * plain relative paths or line comments, then `];` alone).
-     */
-    fun distrusted(
-        files: Map<String, ByteArray>,
-        version: String,
-    ): List<ByteArray> {
-        val src = "$NAME-$version/src/"
-        val what = "$NAME's DISTRUSTED_SPKIS"
-        val source = files[src + "verify_cert.rs"] ?: fail("the .crate holds no src/verify_cert.rs")
-        val text = utf8(source, "src/verify_cert.rs")
-        val lines = Source.lines(text, "src/verify_cert.rs")
-        val found = RustList.read(RustLexer.tokens(text, "src/verify_cert.rs"), what)
-        noShadow(files, version)
-        val start = found.line
-        if (lines[start] != HEADER) fail("$what: the declaration is not the line $HEADER")
-        val end = (start + 1 until lines.size).firstOrNull { lines[it] == "];" } ?: fail("$what has no closing line")
-        val linePaths =
-            (start + 1 until end).filterNot { COMMENT.matches(lines[it]) }.map { k ->
-                ENTRY.matchEntire(lines[k])?.groupValues?.get(1)
-                    ?: fail("$what: line ${k + 1} is not a line of the list grammar")
-            }
-        if (linePaths != found.paths) fail("$what: its lines and its tokens name different files")
-        val out = ArrayList<ByteArray>()
-        for (path in found.paths) {
-            val plain = PATH.matches(path) && path.split('/').none { it == "." || it == ".." }
-            if (!plain) fail("$what: entry ${out.size} names no plain relative path")
-            val bytes = files[src + path] ?: fail("$what: entry ${out.size}'s file is not in the .crate")
-            if (bytes.isEmpty()) fail("$what: entry ${out.size}'s file is empty")
-            out += bytes
+        val checked =
+            listOf("verify_cert.rs" to WebpkiPin.VERIFY_CERT_SHA256) +
+                WebpkiPin.ENTRIES.map { it.file to it.fileSha256 }
+        val changed =
+            checked
+                .filter { (file, pin) ->
+                    files[src + file]?.let { sha256(it).hex() } != pin
+                }.map { "src/${it.first}" }
+        if (changed.isNotEmpty()) {
+            fail(
+                "$NAME $version differs from the pinned ${WebpkiPin.VERSION} in ${changed.joinToString(
+                    ", ",
+                )}: review the upstream diff " +
+                    "of DISTRUSTED_SPKIS and re-pin WebpkiPin",
+            )
         }
-        if (out.isEmpty()) fail("$what is empty")
-        return out
+        // The pins agree with themselves: each SPKI hash is the pinned file's, wrapped as a SEQUENCE.
+        for (entry in WebpkiPin.ENTRIES) {
+            val wrapped = sha256(derSequence(files.getValue(src + entry.file))).hex()
+            if (wrapped != entry.spkiSha256) fail("WebpkiPin: ${entry.file}'s SPKI hash is not its file's")
+        }
+        return WebpkiPin.ENTRIES.map { it.spkiSha256 }
     }
 }
 
