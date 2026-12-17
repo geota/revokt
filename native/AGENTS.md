@@ -12,5 +12,5 @@ Rules that differ from the root `AGENTS.md`:
   reported upstream (spec §9.2).
 - Go is not installed on the PR tier, and no CI job builds the Go oracles yet (`producer-oracle`, `zlint-oracle`, each its
   own module and pin): `native/producer-oracle/record-goldens.sh` builds them when it records their goldens. Both
-  modules declare `go 1.27.5`, so a recording needs Go 1.27.5 or later (GO-2026-7051 affects the standard library
-  before 1.27.5); raise the directive in both when a Go advisory needs a newer toolchain.
+  modules declare `go 1.27.5`, so a recording needs Go 1.27.5 or later (GO-2026-7051, in the standard library, is
+  fixed in 1.27.5 on the Go 1.27 line); raise the directive in both when a Go advisory needs a newer toolchain.
