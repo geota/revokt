@@ -152,7 +152,7 @@ internal class RevoktConfig(
     /**
      * Whether [dataset] has a local data source (spec §4 V): the seed for `CRLITE`; for `ONECRL` a seed whose header names
      * `seedFormat` 2 (onecrl.md §2), any seed until `start()` has read that header, which `start()` then checks again
-     * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none; the bundled denylist for
+     * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none (a `start()` that throws forgets the read); the bundled denylist for
      * `DENYLIST`.
      */
     fun hasLocalSource(dataset: Dataset): Boolean =

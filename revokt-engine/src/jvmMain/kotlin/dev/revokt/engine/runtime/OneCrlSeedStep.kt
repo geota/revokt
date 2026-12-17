@@ -56,7 +56,7 @@ internal class OneCrlSeedStep(
     private val ages: SeedAges,
 ) {
     /** Keeps a seed load's warnings for `RevoktState.warnings`, as `CRLITE`'s are kept (spec §4). */
-    private val keep: (SeedLoad) -> Unit = { load -> load.warnings.forEach(sticky::add) }
+    private val keep: (SeedLoad) -> Unit = sticky::add
 
     /** The syncing source's `ONECRL` chain, or null. */
     private val sourceChain: DatasetChain? = source?.otherSyncs?.firstOrNull { it.dataset == Dataset.ONECRL }?.chain
@@ -148,7 +148,20 @@ internal class OneCrlSeedStep(
         nowMillis: () -> Long,
         read: SeedRead?,
         public: SnapshotRef,
-    ): Staged? = if (decode) staging(nowMillis, read, public) else null
+        stop: () -> Boolean,
+    ): Staged? = if (decode) staging(nowMillis, read, public, stop) else null
+
+    /**
+     * Forgets the header read of a `start()` that threw (#567): until the retry reads it again the seed counts as a
+     * local `ONECRL` source ([carriesOneCrl] null), and its part is no longer disabled ([disable]).
+     */
+    fun forgetHeader() {
+        sole = false
+        headerRead = false
+        headerFormat = null
+        decode = false
+        chain?.seedEnabled = true
+    }
 
     /** The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store. */
     private fun loader(
@@ -209,10 +222,21 @@ internal class OneCrlSeedStep(
         nowMillis: () -> Long,
         read: SeedRead?,
         public: SnapshotRef,
+        stop: (() -> Boolean)? = null,
     ): Staged? {
         if (loadedSynchronously) return null
         val chain = chain?.takeIf { seed != null && crlite != null } ?: return null
-        val staged = Staged(public) { staging -> chain.recover(nowMillis(), read, staging, loader(chain, staging)) }
+        val staged =
+            Staged(public) { staging ->
+                when {
+                    stop == null -> chain.recover(nowMillis(), read, staging, loader(chain, staging))
+
+                    // start()'s decode: nothing once stopped, and every write admitted only while not stopped.
+                    stop() -> 0
+
+                    else -> chain.recover(nowMillis(), read, staging, loader(chain, staging, stop, admitting = true))
+                }
+            }
         (read as? SeedRead.Read)?.beforeActivate = { staged.run().let { true } }
         return staged
     }

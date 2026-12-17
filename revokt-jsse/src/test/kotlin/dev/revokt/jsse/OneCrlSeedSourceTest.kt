@@ -86,7 +86,8 @@ class OneCrlSeedSourceTest {
         val e = assertFailsWith<IllegalStateException> { revokt.start() }
         assertTrue("${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}" in e.message.orEmpty(), e.message)
         assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
-        assertEquals(listOf(Severity.ERROR), revokt.validate(Enforcement.ENFORCE).noLocalOneCrl().map { it.severity })
+        // The failed start() forgot its header read: before the next one, any seed counts again (#580 review).
+        assertEquals(emptyList(), revokt.validate(Enforcement.ENFORCE).noLocalOneCrl())
     }
 
     @Test
@@ -124,6 +125,85 @@ class OneCrlSeedSourceTest {
             assertEquals(emptyList(), revokt.validate(Enforcement.ENFORCE).noLocalOneCrl(), "$required")
             assertTrue(state.warnings.none { it.code == WarningCode.SEED_UNREADABLE }, "$required: ${state.warnings}")
         }
+    }
+
+    @Test
+    fun `a start() that failed at the seed's header retries with the repaired seed on the same instance`() {
+        val bytes =
+            java.util.concurrent.atomic
+                .AtomicReference<ByteArray?>(null)
+        val revokt =
+            TestSeed
+                .soleSeed(ScriptedSeed({ bytes.get() }), CountingEngine())
+                .policy(requiring(Dataset.ONECRL))
+                .open()
+        val attempts =
+            listOf(
+                Triple("an absent seed", null, "${WarningCode.SEED_UNREADABLE}"),
+                Triple("an unreadable header", ByteArray(3), "${WarningCode.SEED_UNREADABLE}"),
+                Triple("a seedFormat 1 header", TestSeed.bytes, "${DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA}"),
+            )
+        for ((what, seed, code) in attempts) {
+            bytes.set(seed)
+            val e = assertFailsWith<IllegalStateException>(what) { revokt.start() }
+            assertTrue(code in e.message.orEmpty(), "$what: ${e.message}")
+            assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        }
+        bytes.set(TestSeed.bytes2)
+        revokt.start()
+        val state = revokt.awaitState { s -> s.dataStates.values.none { it.pending } }
+        assertTrue(assertNotNull(state.dataStates[Dataset.ONECRL]).fromSeed, "${state.dataStates}")
+    }
+
+    @Test
+    fun `a seed replaced between the header and the load is unreadable, and the flip to ENFORCE is refused`() {
+        // start() reads a seedFormat 2 header; the loader would open a valid seedFormat 1 seed in its place.
+        val onLoader = { Thread.currentThread().name.startsWith("revokt-loader-") }
+        val revokt =
+            TestSeed
+                .soleSeed(ScriptedSeed({ if (onLoader()) TestSeed.bytes else TestSeed.bytes2 }), CountingEngine())
+                .policy(requiring(Dataset.ONECRL))
+                .enforcement(Enforcement.OBSERVE)
+                .open()
+        revokt.start()
+        val state =
+            revokt.awaitState { s ->
+                s.lifecycle == RevoktLifecycle.STARTED &&
+                    s.dataStates.values.none { it.pending }
+            }
+        assertEquals(null, state.dataStates[Dataset.ONECRL]?.generationId)
+        assertEquals(
+            null,
+            state.dataStates[Dataset.CRLITE]?.generationId,
+            "the load is the header's archive or nothing",
+        )
+        val flip = revokt.validate(Enforcement.ENFORCE)
+        assertEquals(
+            listOf(Dataset.ONECRL),
+            flip
+                .filter {
+                    it.code == DiagnosticCode.NO_DATA_AT_FLIP && it.severity == Severity.ERROR
+                }.map { it.dataset },
+        )
+        assertFailsWith<IllegalStateException> { revokt.enforcement = Enforcement.ENFORCE }
+        assertEquals(Enforcement.OBSERVE, revokt.enforcement)
+    }
+
+    @Test
+    fun `CRLite's SEED_UNREADABLE counts for ONECRL's NO_DATA_AT_FLIP only after a fault of the whole archive`() {
+        fun seedUnreadable(dataset: Dataset) =
+            dev.revokt.RevoktWarning
+                .Builder()
+                .code(WarningCode.SEED_UNREADABLE)
+                .dataset(dataset)
+                .message("x")
+                .build()
+        val crlite = seedUnreadable(Dataset.CRLITE)
+        assertTrue(crlite.unreadableSourceOf(Dataset.ONECRL, archiveFault = true))
+        assertTrue(!crlite.unreadableSourceOf(Dataset.ONECRL, archiveFault = false), "a CRLite part's own fault")
+        assertTrue(crlite.unreadableSourceOf(Dataset.CRLITE, archiveFault = false))
+        assertTrue(seedUnreadable(Dataset.ONECRL).unreadableSourceOf(Dataset.ONECRL, archiveFault = false))
+        assertTrue(!seedUnreadable(Dataset.ONECRL).unreadableSourceOf(Dataset.CRLITE, archiveFault = true))
     }
 
     @Test

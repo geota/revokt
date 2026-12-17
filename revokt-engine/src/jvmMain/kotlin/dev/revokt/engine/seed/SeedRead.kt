@@ -277,16 +277,26 @@ internal class SeedReader(
     private val blobs: StoreLayout? = null,
 ) {
     /**
+     * The archive whose header [header] last passed, which the next [read] continues from instead of opening the source
+     * again (#567): `start()`'s header and the load that follows are one read of one archive, whose every later re-open
+     * must find the same size and central directory, so a seed replaced between them is `SEED_UNREADABLE` and the load
+     * sees the `seedFormat` the header named. Consumed by that read.
+     */
+    @Volatile
+    private var headerOpened: Opened.Header? = null
+
+    /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]) and the channel; nothing else is inflated. Null
-     * when the header passes, after [format] is given its `seedFormat`.
+     * when the header passes, after [format] is given its `seedFormat`; the next [read] continues from that archive.
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
     fun header(format: (Int) -> Unit = {}): SeedRead.Ended? =
         try {
+            headerOpened = null
             when (val opened = open()) {
                 is Opened.Ended -> opened.ended
-                is Opened.Header -> null.also { format(opened.seedFormat) }
+                is Opened.Header -> null.also { format(opened.seedFormat) }.also { headerOpened = opened }
             }
         } catch (t: Throwable) {
             restoreInterrupt(t)
@@ -302,7 +312,7 @@ internal class SeedReader(
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
     fun read(): SeedRead =
         try {
-            when (val opened = open()) {
+            when (val opened = headerOpened.also { headerOpened = null } ?: open()) {
                 is Opened.Ended -> opened.ended
                 is Opened.Header -> whole(opened)
             }

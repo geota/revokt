@@ -548,7 +548,8 @@ remaining a subsequence.
   `validate(enforcement)` returns the diagnostics. A seed is the local source of `CRLITE`, and of `ONECRL` when its
   `seed.json` names `seedFormat` 2 ([onecrl.md §2](onecrl.md#2-onecrl)): until `start()` has read the header any seed
   counts for `ONECRL`, and from that read only a header naming `seedFormat` 2 does, for the life of the instance (a seed
-  that opens no archive or whose header does not read is none); `start()` evaluates the code for `ONECRL` again right
+  that opens no archive or whose header does not read is none; a `start()` that throws forgets its read, so its retry,
+  over a repaired seed too, reads the header again); `start()` evaluates the code for `ONECRL` again right
   after its header read, before any decode, and throws on its `ERROR` as on step 1's (`OneCrlSeedSourceTest`). With `requiredDatasets` empty, `NO_DATA` can never
   fire and readiness never waits for data; V `NO_REQUIRED_DATASETS`: a CRLite source configured and
   `CRLITE ∉ requiredDatasets` → `WARNING` (data loss would be silent). V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`:
@@ -607,7 +608,9 @@ remaining a subsequence.
   or whose header does not read throws `SEED_UNREADABLE` at the header, and when the `ONECRL` store's pointer and `live`
   do not pass Load's steps 1 and 2, the part's store step (the seed-load rule on `onecrl/all/`) runs inside `start()`
   on the calling thread, from the read the start task's parts then share, and throws `SEED_UNREADABLE` when it leaves no
-  `ONECRL` generation; when `CRLITE`'s seed decodes there too, the part writes between its `prepare` and `activate` and
+  `ONECRL` generation; `close()`'s cancellation and the read's fatal slot are checked before the part runs, and once
+  either is set no write of the part is admitted, so a `close()` during the decode, `CRLITE`'s `prepare` included,
+  leaves the `ONECRL` pointer and `updater.json` as they were (§5.1 outcome (i), as `resetState()`'s re-run); when `CRLITE`'s seed decodes there too, the part writes between its `prepare` and `activate` and
   one publish carries both, else it publishes alone and `CRLITE`'s part stays the start task's; a start task that leaves
   no `ONECRL` generation in that configuration is logged and kept as `SEED_UNREADABLE` with `dataset = ONECRL`, as for
   `CRLITE` (`OneCrlSoleSeedTest`, `OneCrlSeedSourceTest`); `STORE_UNREADABLE` never throws (§6.5); a seed

@@ -1159,6 +1159,8 @@ public class Revokt private constructor(
      * nothing); a release that throws is logged, so the start's own throwable is the one that propagates.
      */
     private fun releaseStore() {
+        // The attempt's header read with it (#567): a retry reads the seed afresh, a repaired one included.
+        runtime.forgetSeedHeader()
         try {
             runtime.closeStore()
         } catch (

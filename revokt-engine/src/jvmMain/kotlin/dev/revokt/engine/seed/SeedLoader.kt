@@ -128,12 +128,16 @@ internal sealed interface SeedLoad {
         override fun toString(): String = "ChannelMismatch($seedChannel)"
     }
 
-    /** The seed is not one this engine loads: `SEED_UNREADABLE`, and the seed is ignored. Nothing was installed. */
+    /**
+     * The seed is not one this engine loads: `SEED_UNREADABLE`, and the seed is ignored. Nothing was installed. [archive]
+     * when the fault is the whole archive's (its header, its structure or its identity), not one part's own (#567).
+     */
     class Unreadable(
         val detail: String,
         val cause: Throwable?,
         override val storeFailures: Int,
         override val warnings: List<RevoktWarning>,
+        val archive: Boolean = false,
     ) : SeedLoad {
         override fun toString(): String = "Unreadable($detail)"
     }
@@ -580,7 +584,14 @@ internal class SeedLoader(
             read: SeedRead.Read,
             detail: String,
         ): SeedLoad =
-            unreadable(detail, read.fatal, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
+            unreadable(
+                detail,
+                read.fatal,
+                storeFailures,
+                dataset = Dataset.CRLITE,
+                claimed = read.claimReport(),
+                archive = true,
+            )
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
@@ -1097,6 +1108,7 @@ internal class SeedLoader(
         part: Boolean = true,
         dataset: Dataset = this.dataset,
         claimed: Boolean? = null,
+        archive: Boolean = !part,
     ): SeedLoad.Unreadable {
         // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
         val reported = claimed ?: (!oneCrl || part)
@@ -1106,6 +1118,7 @@ internal class SeedLoader(
             cause,
             storeFailures,
             if (reported) listOf(warning(WarningCode.SEED_UNREADABLE, detail, dataset)) else emptyList(),
+            archive,
         )
     }
 

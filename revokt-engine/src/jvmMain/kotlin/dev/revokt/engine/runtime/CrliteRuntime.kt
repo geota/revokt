@@ -261,7 +261,7 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var seedHeaderFailed = false
 
-    private val sticky = StickyWarnings()
+    internal val sticky = StickyWarnings()
 
     /** The served seed generations' ages, per dataset, for `SEED_PAST_REJECT_THRESHOLD` (spec §4, B24). */
     private val seedAges = SeedAges(logger) { policy.form }
@@ -374,9 +374,16 @@ public class CrliteRuntime internal constructor(
     /**
      * Whether the seed is a local data source of `ONECRL` (spec §4 V, onecrl.md §2): null before `start()` has read the
      * seed's header, then whether that header named `seedFormat` 2. A seed that is absent, or whose header does not
-     * read, is none (fail closed); the read is the instance's answer for its life.
+     * read, is none (fail closed); the read is the instance's answer for its life, unless that `start()` throws
+     * ([forgetSeedHeader]).
      */
     public fun seedCarriesOneCrl(): Boolean? = oneCrlSeed.carriesOneCrl()
+
+    /** A `start()` that threw forgets its header read (#567), so its retry opens and reads the seed afresh. */
+    public fun forgetSeedHeader() {
+        seedHeaderFailed = false
+        oneCrlSeed.forgetHeader()
+    }
 
     /**
      * `start()`'s seed header step (spec §4 S bullet, §5.1), on the caller's thread under the binding's factory lock:
@@ -436,7 +443,8 @@ public class CrliteRuntime internal constructor(
         val read = loader.read().also { startRead = it }
         // The ONECRL part writes between CRLite's prepare and activate when CRLite decodes too (write everything, then
         // activate once), else here alone.
-        val staged = oneCrlSeed.decodeStaging({ nowMillis }, read, snapshot)
+        // close()'s cancellation and the read's fatal slot stop the part before any write (spec §5.1 outcome (i)).
+        val staged = oneCrlSeed.decodeStaging({ nowMillis }, read, snapshot) { cancelled() || read.fatalSeen() != null }
         try {
             if (decodeCrlite) {
                 val load = loader.load(nowMillis, cancelled = cancelled, read = read)
@@ -1000,7 +1008,7 @@ public class CrliteRuntime internal constructor(
      * a seed that opened no archive, which carries none of its own; the loader logs the others.
      */
     private fun noteSeed(load: SeedLoad) {
-        for (w in load.warnings) sticky.add(w)
+        sticky.add(load)
         if (load is SeedLoad.Absent) {
             logAbsent()
             sticky.add(WarningCode.SEED_UNREADABLE, Dataset.CRLITE, ABSENT)

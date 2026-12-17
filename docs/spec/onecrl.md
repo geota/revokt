@@ -75,7 +75,7 @@ part loading (`OneCrlSeedTest` "a OneCRL signature failure leaves the CRLite see
 and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). **A `seedFormat` 2 seed is the local data source
 of `ONECRL`** for spec §4's configuration diagnostics and its sole-seed rule, as the seed is `CRLITE`'s: known from
 `start()`'s header read, which `start()` follows with `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for `ONECRL` again, so a
-required `ONECRL` beside a `seedFormat` 1 seed fails `start()` under `ENFORCE`; with `ONECRL` required under `ENFORCE`
+required `ONECRL` beside a `seedFormat` 1 seed fails `start()` under `ENFORCE` with `NO_DATA` rejecting; with `ONECRL` required under `ENFORCE`
 and `NO_DATA` rejecting, the part loads inside `start()` when the `ONECRL` store holds no `live` that passes Load's steps
 1 and 2, and one that leaves no `ONECRL` generation throws `SEED_UNREADABLE`; `SEED_PAST_REJECT_THRESHOLD` reads the
 part's seed generation against `ONECRL`'s `rejectStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,

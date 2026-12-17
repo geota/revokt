@@ -2444,6 +2444,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     after its header read would be accepted and reject every handshake.
   - `SEED_PAST_REJECT_THRESHOLD` is per dataset: `ONECRL`'s seed generation against `ONECRL`'s `rejectStaleAfter`,
     measured from the OneCRL part's signed `<ts>`, one diagnostic per dataset with `dataset` set.
+  - (PR #580 review) The header read is the `start()` attempt's: a `start()` that throws forgets it (and re-enables the
+    `ONECRL` part a failed header disabled), so a retry over a repaired seed reads it again rather than failing on a
+    cached "no OneCRL source". The header and the start's load are one read of one archive, so a seed replaced between
+    them is the whole archive's `SEED_UNREADABLE`, which `NO_DATA_AT_FLIP` then reads for `ONECRL`. Only such a fault of
+    the whole archive (absent, header, structure, identity or the commit gate) counts for `ONECRL`; a `CRLITE` part's own
+    fault never does. On the start path, `close()`'s cancellation and the read's fatal slot stop the `ONECRL` part before
+    it runs, and once set no write of it is admitted, as `resetState()`'s re-run does.
   - The seed job writes `seedFormat` 2 by default from 0.4.0 on, or while no minor is released, and the
     `revokt.seedFormat2` opt-in is gone: B172's reason for it is resolved.
   - Firefox (`cac25a6`) bundles the `onecrl` collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`,

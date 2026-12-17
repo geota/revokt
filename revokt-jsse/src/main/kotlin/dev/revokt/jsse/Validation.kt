@@ -18,6 +18,7 @@ import dev.revokt.RevoktWarning
 import dev.revokt.Rule
 import dev.revokt.Severity
 import dev.revokt.WarningCode
+import dev.revokt.engine.runtime.seedArchiveUnreadable
 import dev.revokt.policyDiagnostic
 import dev.revokt.validatePolicy
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,7 @@ internal fun validateConfiguration(
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
         noFetchingSource(config, localSources) +
-        noDataAtFlip(policy, enforcement, started) +
+        noDataAtFlip(policy, enforcement, started, config.runtime.seedArchiveUnreadable()) +
         strictOnAndroid(config, policy) +
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
@@ -106,6 +107,7 @@ private fun noDataAtFlip(
     policy: RevoktPolicy,
     enforcement: Enforcement,
     started: RevoktState?,
+    archiveFault: Boolean,
 ): List<PolicyDiagnostic> {
     if (started == null || enforcement != Enforcement.ENFORCE || policy.outcome(Rule.NO_DATA) != Outcome.REJECT) {
         return emptyList()
@@ -116,7 +118,7 @@ private fun noDataAtFlip(
             data != null &&
                 data.generationId == null &&
                 !data.pending &&
-                started.warnings.any { it.unreadableSourceOf(dataset) }
+                started.warnings.any { it.unreadableSourceOf(dataset, archiveFault) }
         }.map { dataset ->
             diagnostic(
                 DiagnosticCode.NO_DATA_AT_FLIP,
@@ -159,15 +161,22 @@ private fun strictOnAndroid(
     }
 
 /**
- * Whether this warning is the start task's finding that [dataset]'s local source is unreadable. A seed's archive-wide
- * fault is reported once, as `CRLITE`'s (onecrl.md §2), so for `ONECRL`, whose local source is that seed's part, it
- * counts too.
+ * Whether this warning is the start task's finding that [dataset]'s local source is unreadable. A fault of the seed's
+ * whole archive is reported once, as `CRLITE`'s (onecrl.md §2), so for `ONECRL`, whose local source is that seed's
+ * part, `CRLITE`'s `SEED_UNREADABLE` counts too when [archiveFault] says a seed load of this session ended on one; a
+ * `CRLITE` part's own fault never does (B174).
  */
-private fun RevoktWarning.unreadableSourceOf(dataset: Dataset): Boolean =
+internal fun RevoktWarning.unreadableSourceOf(
+    dataset: Dataset,
+    archiveFault: Boolean,
+): Boolean =
     code == WarningCode.STORE_UNREADABLE ||
         (
             code == WarningCode.SEED_UNREADABLE &&
-                (this.dataset == dataset || (dataset == Dataset.ONECRL && this.dataset == Dataset.CRLITE))
+                (
+                    this.dataset == dataset ||
+                        (dataset == Dataset.ONECRL && this.dataset == Dataset.CRLITE && archiveFault)
+                )
         )
 
 /** A CRLite source without `CRLITE` among the required datasets: a loss of data would be silent. */
