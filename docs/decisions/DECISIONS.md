@@ -2502,6 +2502,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     pointer and `updater.json` can no longer split them. The loader's start task keeps its own cancellation (#579 tracks
     the fatal interleavings). `SEED_PAST_REJECT_THRESHOLD` reads the signed `<ts>` (`signedTimestamp`), never a verified
     poll's time, so a restart after an `UNCHANGED` poll still reports an old OneCRL seed.
+  - (PR #580 review round 3) The attempt publishes the header's result as soon as the header passes, before the store
+    probes a backend may hold, then a copy with the decode decisions, so a setter meanwhile already reads the header. A
+    retry whose seed work is done (`CRLITE` live from the failed attempt, and no `ONECRL` part left to load) reads the
+    header afresh but no archive body, so fixture (h)'s retry verifies nothing twice.
   - The seed job writes `seedFormat` 2 by default from 0.4.0 on, or while no minor is released, and the
     `revokt.seedFormat2` opt-in is gone: B172's reason for it is resolved.
   - Firefox (`cac25a6`) bundles the `onecrl` collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`,

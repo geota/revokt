@@ -235,22 +235,42 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
 
     @Test
     fun `validation reads one attempt whole - never a passed header's flag beside a forgotten format`() {
+        // A reader samples the published answer while attempts pass a seedFormat 2 header and are forgotten. Every sample
+        // is recorded as text ("provisional" for null), a throw of the reader fails the test, and the run goes on until
+        // both states were seen: a false would be one attempt's flag beside another's format.
         val runtime = runtime(seed2())
         val seen =
             java.util.concurrent.ConcurrentHashMap
-                .newKeySet<Boolean?>()
+                .newKeySet<String>()
+        val failure =
+            java.util.concurrent.atomic
+                .AtomicReference<Throwable?>()
         val stop =
             java.util.concurrent.atomic
                 .AtomicBoolean()
-        val reader = Thread { while (!stop.get()) seen += runtime.seedCarriesOneCrl() }
+        val reader =
+            Thread {
+                try {
+                    while (!stop.get()) seen += runtime.seedCarriesOneCrl()?.toString() ?: "provisional"
+                } catch (t: Throwable) {
+                    failure.set(t)
+                }
+            }
         reader.start()
-        repeat(2_000) {
+        val deadline =
+            System.nanoTime() +
+                java.util.concurrent.TimeUnit.SECONDS
+                    .toNanos(20)
+        var attempts = 0
+        while ((attempts < 2_000 || !seen.containsAll(listOf("provisional", "true"))) && System.nanoTime() < deadline) {
             runtime.startSeedHeader(soleSeed = false)
             runtime.forgetSeedHeader()
+            attempts++
         }
         stop.set(true)
         reader.join()
-        assertFalse(false in seen, "a format-2 attempt and a forgotten one both count as a source: $seen")
+        failure.get()?.let { throw it }
+        assertEquals(setOf("provisional", "true"), seen.toSet(), "both states seen, and never false")
     }
 
     @Test

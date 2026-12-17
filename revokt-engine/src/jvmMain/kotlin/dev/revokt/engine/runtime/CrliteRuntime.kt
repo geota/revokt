@@ -398,13 +398,12 @@ public class CrliteRuntime internal constructor(
         val header = loader?.checkHeader { passed = it }
         oneCrlSeed.beginAttempt(enabled = header == null)
         val ok = loader != null && header == null
+        // The header's result first, before the store probes below, which a backend may hold: validation meanwhile
+        // already reads this attempt's format (#580 review); then the decode decisions, as a copy of it.
+        val read = SeedAttempt(true, passed?.seedFormat, passed, soleCrlite = soleSeed, soleOneCrl = soleOneCrl)
+        attempt = read
         attempt =
-            SeedAttempt(
-                headerRead = true,
-                format = passed?.seedFormat,
-                header = passed,
-                soleCrlite = soleSeed,
-                soleOneCrl = soleOneCrl,
+            read.copy(
                 decodeCrlite = ok && soleSeed && !storedLive(store),
                 decodeOneCrl = ok && soleOneCrl && passed?.seedFormat == 2 && !oneCrlSeed.hasStoredLive(),
             )
@@ -501,7 +500,10 @@ public class CrliteRuntime internal constructor(
         var fatal: Throwable? = null
         // One read of the seed for every part this start task loads (onecrl.md §2): start()'s, else a fresh one.
         val a = attempt
-        val read = a.read ?: loader?.takeIf { loadSeed }?.read(a.header)
+        // The body is read only for a part still to load: not for a seed start() already left live (a retry of fixture
+        // (h)) whose archive carries no OneCRL part, or whose part start() loaded (#580 review): no part reads it then.
+        val needed = !seededSynchronously || (a.format == 2 && !oneCrlSeed.loadedSynchronously)
+        val read = a.read ?: loader?.takeIf { loadSeed }?.let { if (needed) it.read(a.header) else NOTHING_LEFT }
         attempt = a.consumed()
         // Write everything, then activate once (onecrl.md §2): the ONECRL part writes between CRLite's seed prepare and
         // activate, and CRLite's publish carries both datasets.
@@ -1299,6 +1301,9 @@ private fun soleSeedLive(load: SeedLoad): Boolean =
             error(if (load is SeedLoad.ChannelMismatch) CHANNEL_MISMATCH else unreadable(load))
         }
     }
+
+/** The start task's read when `start()` left no part to load: no part reads the archive again (#580 review). */
+private val NOTHING_LEFT = SeedRead.Ended(SeedRead.Kind.ABSENT, "start() left no part of the seed to load")
 
 private const val ABSENT = "the configured seed source opened no archive"
 

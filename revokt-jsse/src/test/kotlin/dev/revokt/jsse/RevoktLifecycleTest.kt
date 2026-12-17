@@ -653,8 +653,9 @@ class RevoktLifecycleTest {
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         assertNotNull(manager.anchors)
         assertEquals(1, counting.prepares.get(), "no second decode")
-        // The retry's attempt is its own (#567): it reads the seed afresh rather than the failed attempt's read.
-        assertTrue(verifications.get() > verified, "the retry reads the seed again")
+        // The retry's attempt is its own (#567), but its seed's work is done: CRLite is live from the first attempt and a
+        // seedFormat 1 archive carries no OneCRL part, so the retry checks the header afresh and reads no body.
+        assertEquals(verified, verifications.get(), "no second seed verification")
     }
 
     @Test
