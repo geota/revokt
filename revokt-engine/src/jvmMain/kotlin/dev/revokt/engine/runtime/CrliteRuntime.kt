@@ -450,7 +450,7 @@ public class CrliteRuntime internal constructor(
         } finally {
             staged?.release()
         }
-        if (staged != null) {
+        if (oneCrlSeed.decode) {
             counters.storeFailures(oneCrlSeed.decoded(staged, read, nowMillis))
         }
         return !decodeCrlite

@@ -84,8 +84,11 @@ internal class OneCrlSeedStep(
     val owns: Boolean get() = seedOnly != null
 
     /**
-     * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL` ([loadedNow]): the
-     * start task then runs it no more. `resetState()`'s re-run clears it, being the start task's own.
+     * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL`, and it left an
+     * `ONECRL` generation published ([decoded]): the start task then runs it no more. Set only once that check passes, so
+     * a decode that threw leaves it clear; each `start()`'s [header] clears it unless an `ONECRL` generation is still
+     * published, so a retry after a failed decode decodes the part again (fail closed). `resetState()`'s re-run clears it,
+     * being the start task's own.
      */
     @Volatile
     var loadedSynchronously: Boolean = false
@@ -120,6 +123,8 @@ internal class OneCrlSeedStep(
         sole: Boolean,
         format: Int?,
     ) {
+        // A retry after a decode that published nothing loads the part again; one beside a published part keeps it.
+        if (snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId == null) loadedSynchronously = false
         this.sole = sole
         headerFormat = format
         headerRead = true
@@ -215,8 +220,8 @@ internal class OneCrlSeedStep(
     /**
      * `start()`'s own run of the part (spec §4 S bullet, the sole-seed configuration for `ONECRL`): [staged] finished
      * ([Staged.finish]: run unless `CRLITE`'s decode ran it, and published alone unless that decode's publish carried
-     * it), [read]'s activation hook cleared so the start task's `CRLITE` install does not run it again, and the part
-     * marked [loadedSynchronously]. Its store failures.
+     * it), and [read]'s activation hook cleared so the start task's `CRLITE` install does not run it again. Its store
+     * failures.
      */
     private fun loadedNow(
         staged: Staged,
@@ -224,27 +229,28 @@ internal class OneCrlSeedStep(
     ): Int {
         val failures = staged.finish()
         (read as? SeedRead.Read)?.beforeActivate = { true }
-        loadedSynchronously = true
         return failures
     }
 
     /**
-     * `start()`'s decode of the part ended ([loadedNow]) at [nowMillis], its seed age noted: its store failures, or
-     * `IllegalStateException` (`SEED_UNREADABLE`) when it left no `ONECRL` generation on [staged]'s reference, since the
-     * seed is `ONECRL`'s only local data source under `ENFORCE` with `NO_DATA` rejecting (spec §4 S bullet).
+     * `start()`'s decode of the part, whenever [header] left it there ([decode]): [staged], when there is one, ended
+     * ([loadedNow]) at [nowMillis], and its seed age noted. Its store failures, or `IllegalStateException`
+     * (`SEED_UNREADABLE`) when no `ONECRL` generation is published, since the seed is `ONECRL`'s only local data source
+     * under `ENFORCE` with `NO_DATA` rejecting (spec §4 S bullet); only once that check passes is the part
+     * [loadedSynchronously].
      */
     fun decoded(
-        staged: Staged,
+        staged: Staged?,
         read: SeedRead,
         nowMillis: Long,
     ): Int {
-        val failures = loadedNow(staged, read)
-        ages.noteServed(Dataset.ONECRL, staged.public) { nowMillis }
-        val loaded = staged.public.snapshot.datasets[Dataset.ONECRL]
-        check(loaded?.generationId != null) {
+        val failures = staged?.let { loadedNow(it, read) } ?: 0
+        ages.noteServed(Dataset.ONECRL, snapshot) { nowMillis }
+        check(snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId != null) {
             "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only " +
                 "local data source under ENFORCE with NO_DATA rejecting (spec §4 S bullet, onecrl.md §2)"
         }
+        loadedSynchronously = true
         return failures
     }
 
@@ -256,7 +262,7 @@ internal class OneCrlSeedStep(
      * part when it did not run, and publishes it alone when no publish carried it.
      */
     class Staged(
-        val public: SnapshotRef,
+        private val public: SnapshotRef,
         private val recover: (SnapshotRef) -> Int,
     ) {
         private var failures: Int? = null

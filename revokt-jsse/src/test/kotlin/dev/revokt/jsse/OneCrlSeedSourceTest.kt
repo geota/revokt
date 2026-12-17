@@ -127,6 +127,28 @@ class OneCrlSeedSourceTest {
     }
 
     @Test
+    fun `start() fails again while the ONECRL part does not load, and starts once it is repaired`() {
+        // A start() that threw is retried on the same instance: each attempt decodes the part again (fail closed).
+        val bytes =
+            java.util.concurrent.atomic
+                .AtomicReference(headerSeed(seedFormat = 2))
+        val revokt =
+            TestSeed
+                .soleSeed(ScriptedSeed({ bytes.get() }), CountingEngine())
+                .policy(requiring(Dataset.ONECRL))
+                .open()
+        repeat(2) { attempt ->
+            val e = assertFailsWith<IllegalStateException>("attempt $attempt") { revokt.start() }
+            assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+            assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        }
+        bytes.set(TestSeed.bytes2)
+        revokt.start()
+        val state = revokt.awaitState { s -> s.dataStates.values.none { it.pending } }
+        assertTrue(assertNotNull(state.dataStates[Dataset.ONECRL]).fromSeed, "${state.dataStates}")
+    }
+
+    @Test
     fun `a seedFormat 2 seed whose ONECRL part does not load fails start() with SEED_UNREADABLE`() {
         // Only ONECRL is required, so CRLite's part stays the loader's: the throw is the ONECRL part's own decode.
         val revokt =

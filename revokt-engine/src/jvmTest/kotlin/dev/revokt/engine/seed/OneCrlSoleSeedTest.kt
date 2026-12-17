@@ -111,6 +111,33 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a decode that threw is retried by the next start(), and a repaired part then loads and is kept`() {
+        // The same runtime across start() attempts, as Revokt retries it: a failed decode must not mark the part loaded.
+        val scripted = Scripted(seed2(badPart()).bytes())
+        val runtime = runtime(scripted.source)
+        repeat(2) { attempt ->
+            assertEquals(
+                SeedStep.DECODE,
+                runtime.startSeedHeader(soleSeed = false, soleOneCrl = true),
+                "attempt $attempt",
+            )
+            val e = assertFailsWith<IllegalStateException>("attempt $attempt") { runtime.decodeSeed(now) }
+            assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+            assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        }
+        scripted.bytes = seed2().bytes()
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        assertTrue(runtime.decodeSeed(now))
+        val one = assertNotNull(runtime.dataset(Dataset.ONECRL))
+        assertEquals("$oneTs", one.generationId)
+        // A start() retried after that (a later step threw) keeps the published part: the store's live now passes, so
+        // the part is the loader's, and the start task leaves the generation start() loaded.
+        assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        runtime.startTask(loadSeed = true) { now }
+        assertSame(one, runtime.dataset(Dataset.ONECRL))
+    }
+
+    @Test
     fun `a ONECRL part that leaves no generation throws SEED_UNREADABLE only under the ONECRL sole seed`() {
         val runtime = runtime(seed2(badPart()))
         assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
