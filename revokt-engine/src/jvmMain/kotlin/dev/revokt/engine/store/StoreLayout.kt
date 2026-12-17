@@ -64,7 +64,8 @@ internal enum class BlobWrite { WRITTEN, REUSED, REWRITTEN }
  * what prune keeps are `dev.revokt.engine.update`'s, beside the install.
  */
 internal class StoreLayout(
-    private val storage: StorageBackend,
+    /** The backend this layout reads and writes through ([over] wraps it). */
+    internal val storage: StorageBackend,
     val dataset: Dataset,
     val channel: CrliteChannel?,
     val maxJsonBytes: Long = RevoktLimits.MAX_JSON_BYTES,
@@ -238,3 +239,7 @@ internal class StoreLayout(
 }
 
 internal const val SHA256_BYTES: Int = 32
+
+/** This layout over [wrap] of its storage (an admitting one, `resetState()`'s OneCRL part), all else the same. */
+internal fun StoreLayout.over(wrap: (StorageBackend) -> StorageBackend): StoreLayout =
+    StoreLayout(wrap(storage), dataset, channel, maxJsonBytes, maxChangesetRecords, places, blobsOf)

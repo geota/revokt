@@ -174,6 +174,16 @@ class DataArtifactPluginFunctionalTest {
                 val classpath = tasks.named("smokeLoadOldestSeedCompat").map { (it as JavaExec).classpath }
                 doLast { classpath.get().files.forEach { println("classpath: " + it.invariantSeparatorsPath) } }
             }
+            // The arguments each job entry runs with, the network one and the check path's.
+            tasks.register("writeArgs") {
+                val jobs = listOf("writeSeedCompat", "writeTestSeed").map { name -> tasks.named(name).map { name to it as JavaExec } }
+                doLast {
+                    for (job in jobs) {
+                        val (name, exec) = job.get()
+                        println("args " + name + ": " + exec.argumentProviders.flatMap { it.asArguments() }.joinToString(" "))
+                    }
+                }
+            }
             """.trimIndent(),
         )
         File(dir, "data/seed/gradle.lockfile").writeText("dev.revokt:revokt-jsse:0.2.0=smokeOldestRuntimeClasspath\nempty=\n")
@@ -262,6 +272,25 @@ class DataArtifactPluginFunctionalTest {
         assertTrue(says in failed, failed)
         for (task in listOf("writeSeedCompat", "writeSeedDefault", "compileSmokeOldestKotlin")) {
             assertFalse("Task :revokt-seed:$task" in failed, "$task ran before the guard:\n$failed")
+        }
+    }
+
+    @Test
+    fun `(oc5) the job writes seedFormat 1 by default, and with the opt-in 1 below 0_4_0, else 2`() {
+        val cases =
+            listOf("0.3.0" to "1", "0.3.7" to "1", "0.4.0" to "2", "1.0.0" to "2", null to "2").flatMap { (oldest, format) ->
+                listOf(Triple(oldest, true, format), Triple(oldest, false, "1"))
+            }
+        for ((oldest, optIn, format) in cases) {
+            withDir { dir ->
+                oldestBuild(dir, oldest = oldest)
+                val flags = listOfNotNull("-Prevokt.seedVersion=2026.12.10", "-P${OldestSupported.FORMAT_2_PROPERTY}=true".takeIf { optIn })
+                val out = runner(dir, ":revokt-seed:writeArgs", *flags.toTypedArray()).build().output
+                for (job in listOf("writeSeedCompat", "writeTestSeed")) {
+                    val args = out.lines().single { it.startsWith("args $job: ") }
+                    assertTrue(" --format $format " in args, "$oldest, opt-in $optIn: $args")
+                }
+            }
         }
     }
 

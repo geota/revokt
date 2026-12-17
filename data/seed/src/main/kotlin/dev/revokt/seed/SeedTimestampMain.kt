@@ -24,7 +24,8 @@ import kotlin.system.exitProcess
  * The floor check's re-verification of a released seed jar (#308; `seedTimestamp<Channel>`): `--channel
  * compat|default --jar <file> --out <file>`. Verifies the content signature of the jar's `revokt/seed-<channel>.zip`
  * under [MozillaRemoteSettings.DEFAULT]'s pins, with the x5u valid at the signed `<ts>` ([verifiedTimestamp]), and
- * writes that `<ts>` to `--out`, one decimal line. No network: the x5u chain is inside the archive. Exit 0 when
+ * writes that `<ts>` to `--out`, one decimal line, then, for a seed that carries a OneCRL part (onecrl.md §2), that
+ * part's verified `<ts>` on a second line. No network: the x5u chain is inside the archive. Exit 0 when
  * verified, 1 otherwise (nothing written; an earlier `--out` is deleted first), 2 on a usage error. An object, since
  * [main] in SeedMain.kt is the package's top-level `main`.
  */
@@ -81,10 +82,10 @@ internal fun writeTimestamp(
     out: Path,
 ): Int {
     Files.deleteIfExists(out)
-    val ts =
+    val verified =
         when (val result = verifiedTimestamp(jar, channel, source, verifier)) {
             is SeedSignature.Verified -> {
-                result.timestampMillis
+                result
             }
 
             is SeedSignature.Refused -> {
@@ -97,7 +98,10 @@ internal fun writeTimestamp(
         val directory = out.toAbsolutePath().parent
         Files.createDirectories(directory)
         temporary = Files.createTempFile(directory, out.fileName.toString(), ".tmp")
-        Files.writeString(temporary, "$ts\n")
+        Files.writeString(
+            temporary,
+            "${verified.timestampMillis}\n" + (verified.oneCrlTimestampMillis?.let { "$it\n" } ?: ""),
+        )
         Files.move(temporary, out, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     } catch (e: IOException) {
         System.err.println("seed: writing $out failed: $e")
@@ -105,7 +109,8 @@ internal fun writeTimestamp(
     } finally {
         temporary?.let { Files.deleteIfExists(it) }
     }
-    System.err.println("seed: $jar verified: the signed <ts> is $ts")
+    val oneCrl = verified.oneCrlTimestampMillis?.let { ", the OneCRL part's $it" } ?: ""
+    System.err.println("seed: $jar verified: the signed <ts> is ${verified.timestampMillis}$oneCrl")
     return 0
 }
 

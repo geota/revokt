@@ -23,11 +23,14 @@ class SeedArchiveTest {
     private val seedJson = """{"seedFormat":1}""".encodeToByteArray()
     private val data = ByteArray(5_000) { (it % 7).toByte() }
 
-    /** A well-formed archive of the fixed entries and [attachments], `seed.json` first. */
-    private fun fixed(vararg attachments: String): TestZip =
+    /** A well-formed archive of the fixed entries of [format] and [attachments], `seed.json` first. */
+    private fun fixed(
+        vararg attachments: String,
+        format: Set<String> = SeedArchive.FIXED,
+    ): TestZip =
         TestZip().apply {
             add(SeedArchive.SEED_JSON, seedJson, STORED)
-            for (name in SeedArchive.FIXED.drop(1)) add(name, "$name body".encodeToByteArray())
+            for (name in format.drop(1)) add(name, "$name body".encodeToByteArray())
             for (name in attachments) add(SeedArchive.ATTACHMENTS + name, data)
         }
 
@@ -80,7 +83,7 @@ class SeedArchiveTest {
     fun `every entry reads back, stored or deflated, in one pass in offset order`() {
         val zip = fixed("a.filter", "b.filter")
         val archive = open(zip.bytes())
-        archive.requireFixed()
+        archive.requireFixed(1)
         val read = LinkedHashMap<String, ByteArray>()
         archive.read(archive.entries.reversed().map { it to (1L shl 20) }) { e, b -> read[e.name] = b }
         assertEquals(zip.entries.map { it.name }, read.keys.toList())
@@ -144,7 +147,9 @@ class SeedArchiveTest {
     @Test
     fun `the central directory's count, size and offset are checked`() {
         rejects(TestZip().bytes(), "0 entries")
-        // One past the cap, 5 + MAX_CHANGESET_RECORDS, whatever the record cap is.
+        // One past the cap, 8 + MAX_CHANGESET_RECORDS (seedFormat 2's fixed entries and the attachments), whatever the
+        // record cap is.
+        assertEquals(8 + dev.revokt.RevoktLimits.MAX_CHANGESET_RECORDS, SeedArchive.maxEntries)
         val over = SeedArchive.maxEntries + 1
         rejects(
             fixed()
@@ -216,14 +221,39 @@ class SeedArchiveTest {
 
     @Test
     fun `the fixed entries come first, are all there, and nothing else lies outside attachments`() {
-        open(fixed().bytes()).requireFixed()
+        open(fixed().bytes()).requireFixed(1)
 
-        fun requireFixed(zip: TestZip): String =
-            assertFailsWith<SeedFormatException> { open(zip.bytes()).requireFixed() }.message.orEmpty()
+        fun requireFixed(
+            zip: TestZip,
+            format: Long = 1,
+        ): String = assertFailsWith<SeedFormatException> { open(zip.bytes()).requireFixed(format) }.message.orEmpty()
         assertTrue("not seed.json" in requireFixed(fixed().apply { directoryOrder = listOf(1, 0, 2, 3, 4) }))
         assertTrue("no index.bin" in requireFixed(fixed().apply { entries.removeAt(4) }))
         for (extra in listOf("/abs", "attachments\\x", "Seed.json", "RECORDS.JSON", "Attachments/a", "x/", "")) {
             assertTrue("extra entry" in requireFixed(fixed().add(extra, data)), extra)
+        }
+        assertTrue("seedFormat 3 has no fixed entries" in requireFixed(fixed(), format = 3))
+    }
+
+    @Test
+    fun `the fixed entries are those of the seedFormat seed json names, so one format's set fails the other`() {
+        // onecrl.md §2, (oc5): seedFormat 2 adds three entries after index.bin; each set is exact for its format.
+        val two = fixed("a.filter", format = SeedArchive.FIXED_2)
+        open(two.bytes()).requireFixed(2)
+        assertEquals(SeedArchive.FIXED_2.toList(), two.entries.take(8).map { it.name })
+
+        fun requireFixed(
+            zip: TestZip,
+            format: Long,
+        ): String = assertFailsWith<SeedFormatException> { open(zip.bytes()).requireFixed(format) }.message.orEmpty()
+        assertTrue("extra entry \"onecrl/records.json\"" in requireFixed(two, 1))
+        assertTrue("no onecrl/records.json entry" in requireFixed(fixed(), 2))
+        for (missing in listOf(SeedArchive.ONECRL_RECORDS, SeedArchive.ONECRL_SIGNATURE, SeedArchive.ONECRL_X5U)) {
+            val without = fixed(format = SeedArchive.FIXED_2).apply { entries.removeIf { it.name == missing } }
+            assertTrue("no $missing entry" in requireFixed(without, 2), missing)
+        }
+        for (extra in listOf("onecrl/attachments/x", "OneCRL/records.json", "onecrl/", "onecrl/index.bin")) {
+            assertTrue("extra entry" in requireFixed(fixed(format = SeedArchive.FIXED_2).add(extra, data), 2), extra)
         }
     }
 

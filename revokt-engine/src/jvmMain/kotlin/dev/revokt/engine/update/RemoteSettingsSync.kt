@@ -22,6 +22,7 @@ import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.RemoteSettingsClient
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.UpdaterRecord
@@ -88,17 +89,30 @@ internal class RemoteSettingsSync(
      * `FAILED` dataset's in order, else the first `SKIPPED` dataset's, else `INSTALLED` when any dataset installed and
      * `UNCHANGED` otherwise, with the last response's status; `dataset` names the dataset they come from, null for
      * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
+     * A dataset whose store read is unresolved is re-read first, over [seedRead], the seed read this sync's re-reads
+     * share.
      */
-    fun syncOnce(nowMillis: Long): SyncRun = SyncPass(nowMillis).run()
+    fun syncOnce(
+        nowMillis: Long,
+        seedRead: () -> SeedRead? = { null },
+    ): SyncRun = SyncPass(nowMillis, seedRead).run()
 
     /**
      * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
-     * at [nowMillis], in sync order; the store failures counted.
+     * at [nowMillis], in sync order, [read] the seed read the logical load shares; the store failures counted.
      */
-    fun recover(nowMillis: Long): Int = otherSyncs.sumOf { it.recover(nowMillis) }
+    fun recover(
+        nowMillis: Long,
+        read: SeedRead? = null,
+        skip: Dataset? = null,
+    ): Int = otherSyncs.filter { it.dataset != skip }.sumOf { it.recover(nowMillis, read) }
 
-    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset. */
-    fun recover(nowMillis: () -> Long): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis())
+    /** [recover] at [nowMillis]'s reading, which is read only when there is another dataset, but [skip] (run already). */
+    fun recover(
+        nowMillis: () -> Long,
+        read: SeedRead? = null,
+        skip: Dataset? = null,
+    ): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis(), read, skip)
 
     /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {
@@ -121,6 +135,8 @@ internal class RemoteSettingsSync(
 
     private inner class SyncPass(
         private val now: Long,
+        /** The seed read a dataset's re-read shares with the runtime's `CRLITE` re-read this sync (B172), when one runs. */
+        private val seedRead: () -> SeedRead?,
     ) {
         private var storeFailures = 0
         private val warnings = ArrayList<RevoktWarning>()
@@ -178,7 +194,9 @@ internal class RemoteSettingsSync(
             d: DatasetSync,
             ends: MutableMap<DatasetSync, Ended>,
         ): LoadedUpdater? {
-            if (d.unresolved) storeFailures += d.recover(now)
+            // Only a dataset with a seed part reads the seed: an intermediates retry opens no archive.
+            val seeded = d.chain.seed != null && d.chain.seedEnabled
+            if (d.unresolved) storeFailures += d.recover(now, if (seeded) seedRead() else null)
             if (d.unresolved) {
                 logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: the store read is still unresolved")
                 ends[d] = Ended(d, stopped(SyncFailure.STORE_FAILED, d.dataset, null, null), null, threw = true)
@@ -232,6 +250,8 @@ internal class RemoteSettingsSync(
                 storeFailures += updater?.storeFailures ?: continue
                 val next = UpdaterTransitions.after(updater.record, sourceId, SyncFailure.BACKOFF, now)
                 val kept = write(d, patched(next, source))
+                // A SKIPPED/BACKOFF sync is a completed attempt (B10): each other dataset's seed gate opens on it too.
+                if (kept != null && d.dataset != Dataset.CRLITE) d.openSeedGate(kept)
                 if (d == datasets.first()) first = kept
             }
             return SyncRun(stopped(SyncFailure.BACKOFF, null, null, null), storeFailures, first)
@@ -261,7 +281,11 @@ internal class RemoteSettingsSync(
                 val next = patched(record, source)
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
-                (kept ?: record.takeIf { run.written })?.let { e.dataset.noteSuccess(now, it) }
+                (kept ?: record.takeIf { run.written })?.let {
+                    e.dataset.noteSuccess(now, it)
+                    // CRLite's seed gate is the runtime's (it reads the first record below); each other dataset's its own.
+                    if (e.dataset.dataset != Dataset.CRLITE) e.dataset.openSeedGate(it)
+                }
                 if (e.dataset == datasets.first()) first = kept ?: record.takeIf { run.written }
             }
             return first
