@@ -50,6 +50,9 @@ class OneCrlStartCommitTest {
 
         @Volatile var heldRead = false
 
+        /** The `onecrl/all/` keys written, in order. */
+        val oneCrlWrites: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         private val used = AtomicBoolean()
@@ -70,6 +73,7 @@ class OneCrlStartCommitTest {
             name: String,
             bytes: ByteArray,
         ) {
+            if (name.startsWith("onecrl/all/")) oneCrlWrites += name
             if (!heldRead) hold(name)
             files[name] = bytes.copyOf()
         }
@@ -168,6 +172,8 @@ class OneCrlStartCommitTest {
             it.startsWith("onecrl/all/") && !it.endsWith("/current") &&
                 !it.endsWith("/updater.json")
         }
+        assertTrue(backend.oneCrlWrites.first().startsWith("onecrl/all/generations/"), "${backend.oneCrlWrites}")
+        assertEquals(listOf("onecrl/all/current", "onecrl/all/updater.json"), backend.oneCrlWrites.drop(1))
         assertEquals(1, backend.files.keys.count { it.startsWith("onecrl/all/generations/") }, "the generation file")
     }
 
@@ -183,6 +189,11 @@ class OneCrlStartCommitTest {
         val stored = files.getValue(generation).copyOf()
         val backend = Held(files)
         closeAtFirstWrite(backend) { it == "onecrl/all/current" }
+        assertEquals(
+            listOf("onecrl/all/current", "onecrl/all/updater.json"),
+            backend.oneCrlWrites.toList(),
+            "current is the first OneCRL write: the stored file is not rewritten",
+        )
         assertTrue(stored.contentEquals(backend.files[generation]), "the stored generation file, unchanged")
     }
 }

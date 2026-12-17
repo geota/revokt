@@ -22,6 +22,7 @@ import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.jsse.fetch.TestPki
 import dev.revokt.verify.JcaSignatureVerifier
+import kotlinx.coroutines.flow.first
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
@@ -653,6 +654,15 @@ class RevoktLifecycleTest {
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         assertNotNull(manager.anchors)
         assertEquals(1, counting.prepares.get(), "no second decode")
+        // start() may return on awaitData's expiry: compare once the retry's start task has ended (nothing pending).
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(30_000) {
+                revokt.state.first { s ->
+                    s.lifecycle == RevoktLifecycle.STARTED &&
+                        s.dataStates.values.none { it.pending }
+                }
+            }
+        }
         // The retry's attempt is its own (#567), but its seed's work is done: CRLite is live from the first attempt and a
         // seedFormat 1 archive carries no OneCRL part, so the retry checks the header afresh and reads no body.
         assertEquals(verified, verifications.get(), "no second seed verification")
