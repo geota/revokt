@@ -12,6 +12,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
 import dev.revokt.SyncFailure
+import dev.revokt.WarningCode
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
@@ -48,9 +49,11 @@ internal class OneCrlSeedStep(
     private val engine: RevocationEngine,
     private val verifier: SignatureVerifier,
     private val policy: SeedPolicy,
-    snapshot: SnapshotRef,
+    private val snapshot: SnapshotRef,
     private val logger: RevoktLogger,
     sticky: StickyWarnings,
+    /** Where the part's served seed generation notes its age (spec §4 `SEED_PAST_REJECT_THRESHOLD`). */
+    private val ages: SeedAges,
 ) {
     /** Keeps a seed load's warnings for `RevoktState.warnings`, as `CRLITE`'s are kept (spec §4). */
     private val keep: (SeedLoad) -> Unit = { load -> load.warnings.forEach(sticky::add) }
@@ -87,11 +90,60 @@ internal class OneCrlSeedStep(
     @Volatile
     var loadedSynchronously: Boolean = false
 
+    /** Whether `start()` ran in the sole-seed configuration for `ONECRL` (spec §4 S bullet), as [header] last set it. */
+    @Volatile
+    private var sole = false
+
     /**
-     * Whether the `ONECRL` store's pointer reads and its `live` passes Load's steps 1 and 2 ([storedLive], spec §4 S
-     * bullet), on the calling thread; false with no `ONECRL` chain.
+     * The `seedFormat` `start()`'s header read found, or null: before that read, and when the seed is absent or its header
+     * does not read ([carriesOneCrl]).
      */
-    fun hasStoredLive(): Boolean = storedLive(chain?.store)
+    @Volatile
+    private var headerFormat: Int? = null
+
+    /** Whether `start()` has read the seed's header, or found no seed to read. */
+    @Volatile
+    private var headerRead = false
+
+    /** Whether [header] left the part to `start()`'s own decode ([decodeStaging], [decoded]). */
+    @Volatile
+    var decode: Boolean = false
+        private set
+
+    /**
+     * `start()`'s header step for the part (spec §4 S bullet): [sole] is the sole-seed configuration for `ONECRL`, and
+     * [format] the header's `seedFormat`, null before the read and when it did not pass. In that configuration a
+     * `seedFormat` 2 seed beside an `ONECRL` store whose pointer and `live` do not pass Load's steps 1 and 2
+     * ([storedLive], on the calling thread) leaves the part to `start()` ([decode]).
+     */
+    fun header(
+        sole: Boolean,
+        format: Int?,
+    ) {
+        this.sole = sole
+        headerFormat = format
+        headerRead = true
+        decode = sole && format == 2 && !storedLive(chain?.store)
+    }
+
+    /**
+     * Whether the seed is a local data source of `ONECRL` (spec §4 V, onecrl.md §2): null before `start()` has read the
+     * header, then whether it named `seedFormat` 2.
+     */
+    fun carriesOneCrl(): Boolean? = if (headerRead) headerFormat == 2 else null
+
+    /**
+     * Whether the start task reports a missing `ONECRL` generation as `NO_DATA` (spec §4 S bullet): in the sole-seed
+     * configuration for `ONECRL`, with a `seedFormat` 2 header, unless `start()` loaded the part itself.
+     */
+    val noData: Dataset? get() = Dataset.ONECRL.takeIf { sole && headerFormat == 2 && !loadedSynchronously }
+
+    /** [staging] for `start()`'s own decode of the part, when [header] left it there; else null. */
+    fun decodeStaging(
+        nowMillis: () -> Long,
+        read: SeedRead?,
+        public: SnapshotRef,
+    ): Staged? = if (decode) staging(nowMillis, read, public) else null
 
     /** The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store. */
     private fun loader(
@@ -136,7 +188,10 @@ internal class OneCrlSeedStep(
         staged: Staged?,
     ): Int {
         val skip = Dataset.ONECRL.takeIf { staged != null || loadedSynchronously }
-        return (source?.recover(nowMillis, read, skip) ?: 0) + (staged?.finish() ?: 0)
+        val failures = (source?.recover(nowMillis, read, skip) ?: 0) + (staged?.finish() ?: 0)
+        // The part's seed age, from what its step left served, unless start() loaded it and noted it ([decoded]).
+        if (!loadedSynchronously) ages.noteServed(Dataset.ONECRL, snapshot, nowMillis)
+        return failures
     }
 
     /**
@@ -163,13 +218,33 @@ internal class OneCrlSeedStep(
      * it), [read]'s activation hook cleared so the start task's `CRLITE` install does not run it again, and the part
      * marked [loadedSynchronously]. Its store failures.
      */
-    fun loadedNow(
+    private fun loadedNow(
         staged: Staged,
         read: SeedRead,
     ): Int {
         val failures = staged.finish()
         (read as? SeedRead.Read)?.beforeActivate = { true }
         loadedSynchronously = true
+        return failures
+    }
+
+    /**
+     * `start()`'s decode of the part ended ([loadedNow]) at [nowMillis], its seed age noted: its store failures, or
+     * `IllegalStateException` (`SEED_UNREADABLE`) when it left no `ONECRL` generation on [staged]'s reference, since the
+     * seed is `ONECRL`'s only local data source under `ENFORCE` with `NO_DATA` rejecting (spec §4 S bullet).
+     */
+    fun decoded(
+        staged: Staged,
+        read: SeedRead,
+        nowMillis: Long,
+    ): Int {
+        val failures = loadedNow(staged, read)
+        ages.noteServed(Dataset.ONECRL, staged.public) { nowMillis }
+        val loaded = staged.public.snapshot.datasets[Dataset.ONECRL]
+        check(loaded?.generationId != null) {
+            "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only local " +
+                "data source under ENFORCE with NO_DATA rejecting (spec §4 S bullet, onecrl.md §2)"
+        }
         return failures
     }
 
@@ -181,7 +256,7 @@ internal class OneCrlSeedStep(
      * part when it did not run, and publishes it alone when no publish carried it.
      */
     class Staged(
-        private val public: SnapshotRef,
+        val public: SnapshotRef,
         private val recover: (SnapshotRef) -> Int,
     ) {
         private var failures: Int? = null
