@@ -267,10 +267,10 @@ internal class SeedLoader(
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * then the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]); nothing else is inflated. Null when the
-     * header passes, after [format] is given its `seedFormat`; otherwise the load's end: [SeedLoad.Absent],
-     * [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
+     * header passes, after [passed] is given it, for the same attempt's [read] to continue from; otherwise the load's
+     * end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
      */
-    fun checkHeader(format: (Int) -> Unit = {}): SeedLoad? = reader.header(format)?.let(::ended)
+    fun checkHeader(passed: (PassedHeader) -> Unit = {}): SeedLoad? = reader.header(passed)?.let(::ended)
 
     /** The read of this seed that both parts' loads share ([SeedReader]): one per logical seed load (onecrl.md §2). */
     private val reader: SeedReader =
@@ -286,9 +286,10 @@ internal class SeedLoader(
 
     /**
      * One read of the seed ([SeedReader.read]), for one logical seed load: the archive opened and checked whole, each
-     * part verified on its own. Pass the same read to each part's [load] so both read one archive.
+     * part verified on its own. Pass the same read to each part's [load] so both read one archive. [from], a header
+     * that passed, makes the read continue from that archive ([SeedReader.read]).
      */
-    fun read(): SeedRead = reader.read()
+    fun read(from: PassedHeader? = null): SeedRead = reader.read(from)
 
     /**
      * One load at [nowMillis] of this loader's part of [read], the read of the seed both parts of one logical load share

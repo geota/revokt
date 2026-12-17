@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -175,22 +176,81 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `close() during the ONECRL part's own writes admits none after it`() {
-        // The part's first write (its generation file) sees close() arrive: no write is admitted after it, so neither the
-        // pointer flip nor updater.json, its commit points, happen and no later instance recovers the part. (The binding
-        // then throws "closed", whatever the decode returned, and drops what it published in memory.)
-        var cancelled = false
-        storage.failWrite = { name ->
-            if (name.startsWith("onecrl/")) cancelled = true
-            null
+    fun `close() at the ONECRL pointer flip lets the admitted commit finish as a unit`() {
+        // The review's interleaving: close() arrives as the part writes its pointer, before its updater.json. The first
+        // write of the commit was admitted, so the rest is too, and CRLite activates: never a pointer beside an older or
+        // absent updater.json (spec §5.1 outcome (ii); the binding then throws "closed" with the data committed).
+        for (crliteToo in listOf(true, false)) {
+            reset()
+            var cancelled = false
+            storage.failWrite = { name ->
+                if (name == "onecrl/all/current") cancelled = true
+                null
+            }
+            val runtime = runtime(seed2())
+            assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = crliteToo, soleOneCrl = true))
+            assertEquals(!crliteToo, runtime.decodeSeed(now) { cancelled }, "crliteToo $crliteToo")
+            storage.failWrite = { null }
+            assertTrue(cancelled)
+            assertIs<dev.revokt.engine.store.StoreRead.Found<*>>(oneCrlStore.pointer(), "crliteToo $crliteToo")
+            assertIs<dev.revokt.engine.store.StoreRead.Found<*>>(
+                oneCrlStore.updater(now),
+                "updater.json with the pointer",
+            )
+            assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId)
+            if (crliteToo) assertTrue(assertNotNull(runtime.dataset(Dataset.CRLITE)).fromSeed, "CRLite activated too")
         }
-        val runtime = runtime(seed2())
+    }
+
+    @Test
+    fun `a seed replaced between the header and start()'s own decode is unreadable, nothing written`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = runtime(scripted.source)
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
+        scripted.bytes = seed2(partAt(oneTs + day)).bytes()
+        val e = assertFailsWith<IllegalStateException> { runtime.decodeSeed(now) }
+        assertTrue("${WarningCode.SEED_UNREADABLE}" in e.message.orEmpty(), e.message)
+        assertEquals(emptySet(), oneCrlStore.generationNames())
+        assertEquals(emptySet(), store.generationNames())
+    }
+
+    @Test
+    fun `a decode that failed then a retry through LOADER loads the repaired archive, not the old read`() {
+        // The review's case: only ONECRL is the sole seed; a seedFormat 2 header passes, the body read fails (a decode
+        // that throws); the seed is repaired and the retry, no longer the sole seed (OBSERVE), takes LOADER.
+        val scripted = Scripted(seed2().bytes())
+        scripted.fault = 2 to { broken() }
+        val runtime = runtime(scripted.source)
         assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
-        runCatching { runtime.decodeSeed(now) { cancelled } }
-        storage.failWrite = { null }
-        assertTrue(cancelled)
-        assertEquals(dev.revokt.engine.store.StoreRead.Absent, oneCrlStore.pointer(), "no OneCRL pointer flip")
-        assertEquals(dev.revokt.engine.store.StoreRead.Absent, oneCrlStore.updater(now), "no OneCRL updater.json")
+        assertFailsWith<IllegalStateException> { runtime.decodeSeed(now) }
+        assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+        runtime.forgetSeedHeader()
+        assertNull(runtime.seedCarriesOneCrl(), "the failed attempt is gone whole")
+        scripted.fault = null
+        assertEquals(SeedStep.LOADER, runtime.startSeedHeader(soleSeed = false, soleOneCrl = false))
+        runtime.startTask(loadSeed = true) { now }
+        assertTrue(assertNotNull(runtime.dataset(Dataset.CRLITE)).fromSeed, "the new archive's CRLite part")
+        assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId, "and its OneCRL part")
+    }
+
+    @Test
+    fun `validation reads one attempt whole - never a passed header's flag beside a forgotten format`() {
+        val runtime = runtime(seed2())
+        val seen =
+            java.util.concurrent.ConcurrentHashMap
+                .newKeySet<Boolean?>()
+        val stop =
+            java.util.concurrent.atomic
+                .AtomicBoolean()
+        val reader = Thread { while (!stop.get()) seen += runtime.seedCarriesOneCrl() }
+        reader.start()
+        repeat(2_000) {
+            runtime.startSeedHeader(soleSeed = false)
+            runtime.forgetSeedHeader()
+        }
+        stop.set(true)
+        reader.join()
+        assertFalse(false in seen, "a format-2 attempt and a forgotten one both count as a source: $seen")
     }
 
     @Test

@@ -252,6 +252,94 @@ class OneCrlSeedSourceTest {
         assertTrue("${WarningCode.SEED_UNREADABLE}" in header.message.orEmpty(), header.message)
     }
 
+    /** A map store whose reads of `onecrl/all/current` throw: an independent OneCRL store read failure. */
+    private class OneCrlReadFails : dev.revokt.engine.store.StorageBackend {
+        private val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+        override fun read(name: String): ByteArray? {
+            if (name == "onecrl/all/current") throw java.io.IOException("the disk refused $name")
+            return files[name]?.copyOf()
+        }
+
+        override fun write(
+            name: String,
+            bytes: ByteArray,
+        ) {
+            files[name] = bytes.copyOf()
+        }
+
+        override fun delete(name: String) {
+            files.remove(name)
+        }
+
+        override fun names(): Set<String> = files.keys.toSet()
+
+        override fun lock(): AutoCloseable = AutoCloseable { }
+    }
+
+    /** [TestSeed.bytes2] with one byte of `index.bin` changed: a fault of the CRLite part alone (its index mismatch). */
+    private fun crliteIndexFault(): ByteArray {
+        val entries = ArrayList<Pair<String, ByteArray>>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(TestSeed.bytes2)).use { input ->
+            generateSequence { input.nextEntry }.forEach { entries += it.name to input.readBytes() }
+        }
+        val index = entries.single { it.first == "index.bin" }.second
+        index[index.size - 1] = (index[index.size - 1] + 1).toByte()
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            for ((name, bytes) in entries) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `beside a OneCRL store read failure, only a fault of the whole seed raises ONECRL's NO_DATA_AT_FLIP`() {
+        // The same empty, settled ONECRL (its store read fails, so no generation) beside two seed faults reported as
+        // CRLITE's: the CRLite part's own index mismatch, then a seed replaced between the header and the load.
+        val onLoader = { Thread.currentThread().name.startsWith("revokt-loader-") }
+        val partFault = crliteIndexFault()
+        val cases =
+            listOf<Pair<String, () -> ByteArray>>(
+                "a CRLite part's own fault" to { partFault },
+                "a fault of the whole archive" to { if (onLoader()) TestSeed.bytes else TestSeed.bytes2 },
+            )
+        for ((what, bytes) in cases) {
+            val revokt =
+                TestSeed
+                    .soleSeed(ScriptedSeed(bytes), CountingEngine())
+                    .policy(requiring(Dataset.ONECRL))
+                    .enforcement(Enforcement.OBSERVE)
+                    .storage(dev.revokt.RevoktStorage.of(OneCrlReadFails()))
+                    .open()
+            revokt.start()
+            val state =
+                revokt.awaitState { s ->
+                    s.lifecycle == RevoktLifecycle.STARTED &&
+                        s.dataStates.values.none { it.pending }
+                }
+            assertEquals(null, state.dataStates[Dataset.ONECRL]?.generationId, what)
+            assertEquals(
+                listOf(Dataset.CRLITE),
+                state.warnings.filter { it.code == WarningCode.SEED_UNREADABLE }.map { it.dataset },
+                what,
+            )
+            val flip = revokt.validate(Enforcement.ENFORCE).filter { it.code == DiagnosticCode.NO_DATA_AT_FLIP }
+            if (what == "a CRLite part's own fault") {
+                assertEquals(emptyList(), flip, what)
+                revokt.enforcement = Enforcement.ENFORCE
+                assertEquals(Enforcement.ENFORCE, revokt.enforcement, "the setter accepts: no unreadable OneCRL source")
+            } else {
+                assertEquals(listOf(Dataset.ONECRL to Severity.ERROR), flip.map { it.dataset to it.severity }, what)
+                assertFailsWith<IllegalStateException>(what) { revokt.enforcement = Enforcement.ENFORCE }
+                assertEquals(Enforcement.OBSERVE, revokt.enforcement)
+            }
+        }
+    }
+
     @Test
     fun `a seed fault reported as CRLite's counts as ONECRL's unreadable source for NO_DATA_AT_FLIP`() {
         // The header reads as seedFormat 2 on start()'s thread, then the source opens no readable archive on the loader:

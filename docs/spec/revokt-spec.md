@@ -608,9 +608,13 @@ remaining a subsequence.
   or whose header does not read throws `SEED_UNREADABLE` at the header, and when the `ONECRL` store's pointer and `live`
   do not pass Load's steps 1 and 2, the part's store step (the seed-load rule on `onecrl/all/`) runs inside `start()`
   on the calling thread, from the read the start task's parts then share, and throws `SEED_UNREADABLE` when it leaves no
-  `ONECRL` generation; `close()`'s cancellation and the read's fatal slot are checked before the part runs, and once
-  either is set no write of the part is admitted, so a `close()` during the decode, `CRLITE`'s `prepare` included,
-  leaves the `ONECRL` pointer and `updater.json` as they were (§5.1 outcome (i), as `resetState()`'s re-run); when `CRLITE`'s seed decodes there too, the part writes between its `prepare` and `activate` and
+  `ONECRL` generation; the part's writes (its generation file, pointer and `updater.json`) and `CRLITE`'s activation
+  are one commit unit: `close()`'s cancellation or the read's fatal slot, seen before the unit's first write is
+  admitted, stops all of it, leaving the `ONECRL` pointer and `updater.json` as they were and `CRLITE` unactivated
+  (§5.1 outcome (i)), and once a write is admitted the unit finishes, and `start()` throws `closed` with the data
+  committed (outcome (ii)), never a pointer beside an older `updater.json`; the header's result, the archive the load
+  continues from and the decode's read belong to that `start()` attempt alone, and a `start()` that throws drops them
+  whole, keeping any generation it published; when `CRLITE`'s seed decodes there too, the part writes between its `prepare` and `activate` and
   one publish carries both, else it publishes alone and `CRLITE`'s part stays the start task's; a start task that leaves
   no `ONECRL` generation in that configuration is logged and kept as `SEED_UNREADABLE` with `dataset = ONECRL`, as for
   `CRLITE` (`OneCrlSoleSeedTest`, `OneCrlSeedSourceTest`); `STORE_UNREADABLE` never throws (§6.5); a seed

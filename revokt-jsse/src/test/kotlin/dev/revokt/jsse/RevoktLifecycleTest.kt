@@ -653,7 +653,8 @@ class RevoktLifecycleTest {
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         assertNotNull(manager.anchors)
         assertEquals(1, counting.prepares.get(), "no second decode")
-        assertEquals(verified, verifications.get(), "no second seed verification")
+        // The retry's attempt is its own (#567): it reads the seed afresh rather than the failed attempt's read.
+        assertTrue(verifications.get() > verified, "the retry reads the seed again")
     }
 
     @Test

@@ -86,93 +86,39 @@ internal class OneCrlSeedStep(
     /**
      * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL`, and it left an
      * `ONECRL` generation published ([decoded]): the start task then runs it no more. Set only once that check passes, so
-     * a decode that threw leaves it clear; each `start()`'s [header] clears it unless an `ONECRL` generation is still
+     * a decode that threw leaves it clear; each `start()` attempt ([beginAttempt]) clears it unless an `ONECRL` generation is still
      * published, so a retry after a failed decode decodes the part again (fail closed). `resetState()`'s re-run clears it,
      * being the start task's own.
      */
     @Volatile
     var loadedSynchronously: Boolean = false
 
-    /** Whether `start()` ran in the sole-seed configuration for `ONECRL` (spec §4 S bullet), as [header] last set it. */
-    @Volatile
-    private var sole = false
-
     /**
-     * The `seedFormat` `start()`'s header read found, or null: before that read, and when the seed is absent or its header
-     * does not read ([carriesOneCrl]).
+     * A `start()` attempt begins (spec §4 S bullet): a retry after a decode that published nothing loads the part again,
+     * and one beside a published part keeps it ([loadedSynchronously]); [enabled] is whether its header passed, so that
+     * the store step's re-runs read the seed ([DatasetChain.seedEnabled]) only then, as `CRLITE`'s do.
      */
-    @Volatile
-    private var headerFormat: Int? = null
-
-    /** Whether `start()` has read the seed's header, or found no seed to read. */
-    @Volatile
-    private var headerRead = false
-
-    /** Whether [header] left the part to `start()`'s own decode ([decodeStaging], [decoded]). */
-    @Volatile
-    var decode: Boolean = false
-        private set
-
-    /**
-     * `start()`'s header step for the part (spec §4 S bullet): [sole] is the sole-seed configuration for `ONECRL`, and
-     * [format] the header's `seedFormat`, null before the read and when it did not pass. In that configuration a
-     * `seedFormat` 2 seed beside an `ONECRL` store whose pointer and `live` do not pass Load's steps 1 and 2
-     * ([storedLive], on the calling thread) leaves the part to `start()` ([decode]).
-     */
-    fun header(
-        sole: Boolean,
-        format: Int?,
-    ) {
-        // A retry after a decode that published nothing loads the part again; one beside a published part keeps it.
+    fun beginAttempt(enabled: Boolean) {
         if (snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId == null) loadedSynchronously = false
-        this.sole = sole
-        headerFormat = format
-        headerRead = true
-        decode = sole && format == 2 && !storedLive(chain?.store)
+        chain?.seedEnabled = enabled
     }
 
     /**
-     * Whether the seed is a local data source of `ONECRL` (spec §4 V, onecrl.md §2): null before `start()` has read the
-     * header, then whether it named `seedFormat` 2.
+     * Whether the `ONECRL` store's pointer reads and its `live` passes Load's steps 1 and 2 ([storedLive], spec §4 S
+     * bullet), on the calling thread; false with no `ONECRL` chain.
      */
-    fun carriesOneCrl(): Boolean? = if (headerRead) headerFormat == 2 else null
-
-    /**
-     * Whether the start task reports a missing `ONECRL` generation as `NO_DATA` (spec §4 S bullet): in the sole-seed
-     * configuration for `ONECRL`, with a `seedFormat` 2 header, unless `start()` loaded the part itself.
-     */
-    val noData: Dataset? get() = Dataset.ONECRL.takeIf { sole && headerFormat == 2 && !loadedSynchronously }
-
-    /** [staging] for `start()`'s own decode of the part, when [header] left it there; else null. */
-    fun decodeStaging(
-        nowMillis: () -> Long,
-        read: SeedRead?,
-        public: SnapshotRef,
-        stop: () -> Boolean,
-    ): Staged? = if (decode) staging(nowMillis, read, public, stop) else null
-
-    /**
-     * Forgets the header read of a `start()` that threw (#567): until the retry reads it again the seed counts as a
-     * local `ONECRL` source ([carriesOneCrl] null), and its part is no longer disabled ([disable]).
-     */
-    fun forgetHeader() {
-        sole = false
-        headerRead = false
-        headerFormat = null
-        decode = false
-        chain?.seedEnabled = true
-    }
+    fun hasStoredLive(): Boolean = storedLive(chain?.store)
 
     /** The loader of the part over [chain]'s store, publishing through [ref]; null with no seed or no `CRLITE` store. */
     private fun loader(
         chain: DatasetChain,
         ref: SnapshotRef,
         cancelled: () -> Boolean = { false },
-        admitting: Boolean = false,
+        admit: (() -> Boolean)? = null,
     ): SeedLoader? {
         val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
-        val store = if (admitting) chain.store.over { AdmittedStorage(it) { !cancelled() } } else chain.store
+        val store = if (admit != null) chain.store.over { AdmittedStorage(it, admit) } else chain.store
         return SeedLoader(
             seed,
             store,
@@ -186,14 +132,6 @@ internal class OneCrlSeedStep(
             crliteStore = crlite,
             cancelled = cancelled,
         )
-    }
-
-    /**
-     * `start()` found the seed's header absent or unreadable: no re-run of the store step reads the seed again, as for
-     * `CRLITE`; `sync()`'s re-check still re-opens the source ([recheck]), as `CRLITE`'s does.
-     */
-    fun disable() {
-        chain?.seedEnabled = false
     }
 
     /**
@@ -216,25 +154,38 @@ internal class OneCrlSeedStep(
      * The start task's store step for the part (write everything, then activate once; onecrl.md §2), at [nowMillis],
      * over [read], the seed read the start task's parts share, publishing on [public] ([Staged]). Null with no part to
      * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step; null too once `start()`
-     * loaded the part ([loadedSynchronously]).
+     * loaded the part ([loadedSynchronously]). With [boundary], `start()`'s own decode: the part runs nothing once the
+     * boundary stopped, and each of its writes is admitted by it, so its durable commit and `CRLITE`'s activation are one
+     * unit ([CommitBoundary]).
      */
     fun staging(
         nowMillis: () -> Long,
         read: SeedRead?,
         public: SnapshotRef,
-        stop: (() -> Boolean)? = null,
+        boundary: CommitBoundary? = null,
     ): Staged? {
         if (loadedSynchronously) return null
         val chain = chain?.takeIf { seed != null && crlite != null } ?: return null
         val staged =
             Staged(public) { staging ->
                 when {
-                    stop == null -> chain.recover(nowMillis(), read, staging, loader(chain, staging))
+                    boundary == null -> {
+                        chain.recover(nowMillis(), read, staging, loader(chain, staging))
+                    }
 
-                    // start()'s decode: nothing once stopped, and every write admitted only while not stopped.
-                    stop() -> 0
+                    // start()'s decode: nothing once stopped, and every write admitted by the one boundary.
+                    boundary.stopped() -> {
+                        0
+                    }
 
-                    else -> chain.recover(nowMillis(), read, staging, loader(chain, staging, stop, admitting = true))
+                    else -> {
+                        chain.recover(
+                            nowMillis(),
+                            read,
+                            staging,
+                            loader(chain, staging, boundary::stopped, boundary::admit),
+                        )
+                    }
                 }
             }
         (read as? SeedRead.Read)?.beforeActivate = { staged.run().let { true } }
@@ -257,7 +208,7 @@ internal class OneCrlSeedStep(
     }
 
     /**
-     * `start()`'s decode of the part, whenever [header] left it there ([decode]): [staged], when there is one, ended
+     * `start()`'s decode of the part, whenever the attempt's header left it there: [staged], when there is one, ended
      * ([loadedNow]) at [nowMillis], and its seed age noted. Its store failures, or `IllegalStateException`
      * (`SEED_UNREADABLE`) when no `ONECRL` generation is published, since the seed is `ONECRL`'s only local data source
      * under `ENFORCE` with `NO_DATA` rejecting (spec §4 S bullet); only once that check passes is the part
@@ -409,7 +360,7 @@ internal class OneCrlSeedStep(
                     cause?.takeIf(::isFatal)?.let { fatal = it }
                 }
                 try {
-                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled, admitting = true)))
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled) { !cancelled() }))
                 } finally {
                     chain.onSeedLoad = keep
                 }

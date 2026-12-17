@@ -40,7 +40,8 @@ internal class SeedAges(
     ) {
         val served = ref.snapshot.datasets[dataset]
         if (served?.generationId == null) return
-        val at = served.sourceTimestampMillis?.takeIf { served.fromSeed } ?: return
+        // The signed <ts>: a LAST_VERIFIED_POLL generation's sourceTimestampMillis is its last verified poll (#567).
+        val at = served.signedTimestamp?.takeIf { served.fromSeed } ?: return
         note(dataset, at, nowMillis())
     }
 

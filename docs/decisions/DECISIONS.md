@@ -2492,6 +2492,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     the whole archive (absent, header, structure, identity or the commit gate) counts for `ONECRL`; a `CRLITE` part's own
     fault never does. On the start path, `close()`'s cancellation and the read's fatal slot stop the `ONECRL` part before
     it runs, and once set no write of it is admitted, as `resetState()`'s re-run does.
+  - (PR #580 follow-up review) One attempt object holds a `start()`'s seed state (the header's result, the archive the
+    load continues from, the decode's read, the sole-seed decisions), published whole through one reference: validation
+    reads one attempt, never one attempt's flag beside another's format, and a `start()` that throws drops it whole, so
+    a retry through the loader reads the repaired seed, never the failed attempt's read; a generation it published stays.
+    On the start path the `ONECRL` part's writes and `CRLITE`'s activation are one commit unit under one cancellation
+    boundary: cancellation seen before its first write is admitted stops all of it (outcome (i)); once one is admitted
+    the unit finishes and `start()` throws `closed` with the data committed (outcome (ii)), so a `close()` between the
+    pointer and `updater.json` can no longer split them. The loader's start task keeps its own cancellation (#579 tracks
+    the fatal interleavings). `SEED_PAST_REJECT_THRESHOLD` reads the signed `<ts>` (`signedTimestamp`), never a verified
+    poll's time, so a restart after an `UNCHANGED` poll still reports an old OneCRL seed.
   - The seed job writes `seedFormat` 2 by default from 0.4.0 on, or while no minor is released, and the
     `revokt.seedFormat2` opt-in is gone: B172's reason for it is resolved.
   - Firefox (`cac25a6`) bundles the `onecrl` collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`,
