@@ -242,8 +242,8 @@ internal class OneCrlSeedStep(
         ages.noteServed(Dataset.ONECRL, staged.public) { nowMillis }
         val loaded = staged.public.snapshot.datasets[Dataset.ONECRL]
         check(loaded?.generationId != null) {
-            "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only local " +
-                "data source under ENFORCE with NO_DATA rejecting (spec §4 S bullet, onecrl.md §2)"
+            "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only " +
+                "local data source under ENFORCE with NO_DATA rejecting (spec §4 S bullet, onecrl.md §2)"
         }
         return failures
     }
