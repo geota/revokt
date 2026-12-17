@@ -2423,3 +2423,44 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Declined: the literal reading, under which a re-encoded envelope, which an on-path attacker can produce without a
     key, turns a OneCRL rejection into an allow wherever a preload path exists; and the whole `NotFound` check, for the
     false reject above.
+- 2026-12-11 (lead, #525, for the maintainer to confirm): **the denylist job's "newest release" of rustls-webpki is
+  the highest version in the crates.io index that is neither yanked nor a pre-release, and a list it cannot read in
+  its exact shape fails the job (B173).** onecrl.md §3 said the job reads "rustls-webpki's newest release on crates.io";
+  the index lists pre-releases beside releases (on 2026-12-11, `0.104.0-alpha.9` after `0.103.17`), and 0.104's
+  alphas have no `DISTRUSTED_SPKIS` (references.md "M2"). Cargo resolves a requirement to the highest such version
+  and never to a pre-release unless asked, and crates.io's `max_stable_version` is the same version, so a project that
+  depends on rustls-webpki runs that release's list. A version with build metadata at the top, or two at the same
+  number, fails the job rather than pick one. The release
+  is `denylist-YYYY.MM.DD`, under the seeds' publishing switch and environment, and its `META-INF/LICENSE-DATA` carries
+  each input's licence as read at the version the file names (Chromium's `LICENSE` at the commit, the `.crate`'s
+  `LICENSE`), each pinned by the SHA-256 of the text the maintainer approved (build-logic
+  `DataArtifacts.DENYLIST_LICENCE_PINS`): a notice that changes in any byte fails the run, naming the input and both
+  hashes, until the maintainer reads the new terms and re-pins it, and the jar's verifier checks each section of
+  `LICENSE-DATA` against its pin. The sources are read by a strict whitelist, not by guessing what a compiler sees:
+  Chromium's `.inc` only as today's whole-line grammar (blank lines, line comments, the two lists with today's
+  declaration lines, rows of lowercase `0x` bytes, `};` alone), so a preprocessor line, a raw string, a macro or any
+  reshaping fails, and so do any backslash (Clang splices one before a line break, spaces between included) and a list
+  declared twice, and the `.inc` with a byte-order mark or a carriage return fails. **webpki's list is pinned, not
+  parsed (the maintainer's decision, 2026-12-16):** the repository holds the 8 `DISTRUSTED_SPKIS` entries as their
+  SPKI hashes with their file names, pinned to the release they were read from (0.103.17), the SHA-256 of its
+  `src/verify_cert.rs` and the SHA-256 of each file the list names (`data/denylist` `WebpkiPin`). Each week the job
+  still resolves the newest stable release and verifies the `.crate` against the index checksum, reads it with the
+  canonical-path tar reader, and only compares hashes: with `src/verify_cert.rs` and every pinned file unchanged it
+  takes the pinned hashes; any difference fails the run, naming the new version and the changed files, so the
+  maintainer reviews the upstream diff and re-pins. Parsing Rust cannot be made complete (each review round found
+  another construct with a different meaning to rustc: raw strings, splices, cfg and macro tricks, shadowing), while
+  drift is rare and a human reviews it. What the pin detects is any change to those nine files; a release that
+  leaves them intact but changes elsewhere which list webpki's verifier is given (for example in `src/lib.rs` or
+  `src/end_entity.rs`) passes unnoticed, a residual the maintainer accepts because the denylist is availability-only
+  and the list's own source is unchanged. A `.crate` holds only regular files, directories and long-name headers, as
+  Cargo unpacks it: a link, device or pax member, a directory sharing a file's path, or a file inside a file's path
+  fails. A legitimate reshaping of Chromium's file then fails the
+  weekly run loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
+  path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
+  name one file. A release that
+  drops an entry of the previous release's, even one a new entry replaces at the same count, fails the run and names
+  the dropped hashes, unless the maintainer names exactly those (`-Prevokt.denylistAllowRemoval`); onecrl.md §3
+  releases on any change, and a silent shrink would lift a rejection with no one deciding it. Chromium compiles
+  `kSPKIBlockList` into the binary at its own commit, and webpki compiles `DISTRUSTED_SPKIS` into each release; neither
+  reads a list at run time, and each removes an entry only in a reviewed change. Firefox and upki have no SPKI
+  denylist.

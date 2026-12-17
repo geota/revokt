@@ -55,6 +55,8 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlin.test)
+    // StrictJsonFuzzTest (CONTRIBUTING §6): JUnit replays its inputs in check.
+    testImplementation(libs.jazzer.junit)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

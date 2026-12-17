@@ -270,3 +270,20 @@ annotates the directory MPL-2.0; it is a test input only, read by no main source
 artifact, so it adds nothing MPL to an Apache artifact (spec §3.1). The build passes the directory to `revokt-engine`'s
 tests as `-Drevokt.onecrlCorpus`; `OneCrlSyncTest`'s fixture (oc6) re-signs its records with the test signer and
 installs them. A newer list replaces it only in its own PR (maintainer approval, 2026-12-09, #523).
+
+## Denylist corpus (`corpus/denylist/`)
+
+The inputs fixture (dl3) records for the denylist job (onecrl.md §3, references.md "M2: OneCRL, the denylist and the
+path layer"), each kept byte for byte:
+
+- `chromium-87c0b533/cert_verify_proc_blocklist.inc` and `chromium-87c0b533/LICENSE`: Chromium's files at
+  `87c0b533add1213dd5b7bbc6f2f3b1132941c1db` (`chromium/src` `main` on 2026-12-06), read through Gitiles (37,092 and
+  1,536 bytes; 109 `kSPKIBlockList` rows). BSD-3-Clause, which `REUSE.toml` annotates.
+- `rustls-webpki-0.103.17.crate`: the `.crate` from `static.crates.io` (93,433 bytes), whose SHA-256 is the crates.io
+  index's `cksum` `e3a0760a…3fd5`; it holds the 8 `DISTRUSTED_SPKIS` files and its ISC `LICENSE`.
+
+They are test inputs only, read by no main source set. The jar the check path builds from them (`testDenylistJar`)
+carries their licences in `META-INF/LICENSE-DATA` exactly as a released jar does, and is never published. The build
+passes the directory to `revokt-denylist`'s tests as `-Drevokt.denylistCorpus` and to `writeTestDenylist`; Gitiles' `main`
+answer and the sparse index are the test's own (`RecordedInputs`). Newer inputs replace them only in their own PR, with
+the counts in test-plan.md (dl3) updated.
