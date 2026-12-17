@@ -265,6 +265,29 @@ class DenylistJobTest {
     }
 
     @Test
+    fun `data-path (dl3) a response body is read whole within its deadline and its cap, or the run fails`() {
+        assertContentEquals(
+            byteArrayOf(1, 2),
+            readWithin(byteArrayOf(1, 2).inputStream(), 2, java.time.Duration.ofSeconds(5), "GET x"),
+        )
+        fails("GET x is over 2 bytes") {
+            readWithin(byteArrayOf(1, 2, 3).inputStream(), 2, java.time.Duration.ofSeconds(5), "GET x")
+        }
+        // A server that sends the headers and then stalls: the pipe is never written.
+        val stalled = java.io.PipedInputStream(java.io.PipedOutputStream())
+        fails(
+            "GET x did not finish within PT0.2S",
+        ) { readWithin(stalled, 2, java.time.Duration.ofMillis(200), "GET x") }
+        val broken =
+            object : java.io.InputStream() {
+                override fun read(): Int = throw java.io.IOException("reset")
+            }
+        fails("GET x failed while reading: java.io.IOException") {
+            readWithin(broken, 2, java.time.Duration.ofSeconds(5), "GET x")
+        }
+    }
+
+    @Test
     fun `data-path (dl3) Gitiles' answers are checked before anything is read from them`() {
         fails("no 40-hex commit") {
             job(mapOf(Chromium.MAIN_URL to ")]}'\n{\"commit\":\"87C0\"}".encodeToByteArray())).build(version, null)
@@ -333,15 +356,28 @@ class DenylistJobTest {
             CrateArchive
                 .files(
                     gzip(
-                        entry("a/b", byteArrayOf(7)) + entry("a", ByteArray(0), '5') +
-                            entry("a/link", ByteArray(0), '2') +
+                        entry("a/b", byteArrayOf(7)) + entry("a/", ByteArray(0), '5') +
                             entry("././@LongLink", "a/very/long\u0000".encodeToByteArray(), 'L') +
                             entry("x", byteArrayOf(8)) +
                             end,
                     ),
                 ).mapValues { it.value.toList() },
         )
-        fails("pax header") { CrateArchive.files(gzip(entry("pax", "16 path=a/pax\n".encodeToByteArray(), 'x') + end)) }
+        // Only files, directories and long names, as Cargo unpacks: no link, device, fifo or pax header.
+        for (type in listOf('1', '2', '3', '4', '6', '7', 'x', 'g', 'K', 'S')) {
+            fails("no file or directory") { CrateArchive.files(gzip(entry("a/link", ByteArray(0), type) + end)) }
+        }
+        // A directory never shares a file's path, two directories never share one, and no file sits inside a file.
+        val named = "two entries named alike"
+        fails(named) { CrateArchive.files(gzip(entry("a", byteArrayOf(1)) + entry("a/", ByteArray(0), '5') + end)) }
+        fails(named) { CrateArchive.files(gzip(entry("a/", ByteArray(0), '5') + entry("a", byteArrayOf(1)) + end)) }
+        fails(named) { CrateArchive.files(gzip(entry("a/", ByteArray(0), '5') + entry("a", ByteArray(0), '5') + end)) }
+        fails("inside another file's path") {
+            CrateArchive.files(
+                gzip(entry("a", byteArrayOf(1)) + entry("a/b", byteArrayOf(2)) + end),
+            )
+        }
+        fails("not canonical") { CrateArchive.files(gzip(entry("a/../b/", ByteArray(0), '5') + end)) }
         // A POSIX path is prefix/name: an unrelated prefix never stands in for the path the job looks up.
         assertEquals(
             setOf("other/rustls-webpki-9.9.9/src/verify_cert.rs", "plain/name"),

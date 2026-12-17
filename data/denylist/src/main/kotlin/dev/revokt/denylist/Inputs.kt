@@ -384,17 +384,22 @@ internal object CrateArchive {
     private const val BLOCK = 512
     private const val MAX_ENTRIES = 100_000
 
-    /** Every regular file of [crate] by its path in the archive. A header that does not check out fails the job. */
+    /**
+     * Every regular file of [crate] by its path in the archive. Only regular files, directories and GNU long-name
+     * headers are allowed, as Cargo's unpacker allows (no link, device or pax header); every member's path is canonical
+     * and names one member, and no file's path is another member's directory. A header that does not check out fails.
+     */
     @Suppress("CyclomaticComplexMethod") // One loop over the tar's entry kinds.
     fun files(crate: ByteArray): Map<String, ByteArray> {
         val tar = gunzip(crate)
         val out = LinkedHashMap<String, ByteArray>()
+        val directories = HashSet<String>()
         var pos = 0
         var longName: String? = null
         var entries = 0
         while (true) {
             if (pos + BLOCK > tar.size) fail("the .crate's tar ends without its end blocks")
-            if ((pos until pos + BLOCK).all { tar[it] == 0.toByte() }) return out
+            if ((pos until pos + BLOCK).all { tar[it] == 0.toByte() }) break
             if (++entries > MAX_ENTRIES) fail("the .crate holds more than $MAX_ENTRIES entries")
             val header = tar.copyOfRange(pos, pos + BLOCK)
             val posix = checkHeader(header)
@@ -406,16 +411,43 @@ internal object CrateArchive {
             // A POSIX ustar path is its prefix field, a slash and its name field; GNU's header has no prefix field.
             val prefix = if (posix) cString(header, 345, 155) else ""
             val name = longName ?: cString(header, 0, 100).let { if (prefix.isEmpty()) it else "$prefix/$it" }
-            val type = header[156].toInt().toChar()
-            if ((type == '0' || type == '\u0000') && !canonical(name)) fail("a .crate member's path is not canonical")
             longName = null
-            when (type) {
-                '0', '\u0000' -> if (out.put(name, data) != null) fail("the .crate holds two entries named alike")
-                'L' -> longName = cString(data, 0, data.size)
-                'x', 'g' -> fail("the .crate holds a pax header, which Cargo does not write")
-                else -> Unit // Directories and links: not files the job reads.
+            when (header[156].toInt().toChar()) {
+                '0', '\u0000' -> {
+                    if (!canonical(name)) fail("a .crate member's path is not canonical")
+                    if (name in directories ||
+                        out.put(name, data) != null
+                    ) {
+                        fail("the .crate holds two entries named alike")
+                    }
+                }
+
+                '5' -> {
+                    val directory = name.removeSuffix("/")
+                    if (!canonical(directory)) fail("a .crate member's path is not canonical")
+                    if (directory in out ||
+                        !directories.add(directory)
+                    ) {
+                        fail("the .crate holds two entries named alike")
+                    }
+                }
+
+                'L' -> {
+                    longName = cString(data, 0, data.size)
+                }
+
+                else -> {
+                    fail("the .crate holds a member that is no file or directory, which Cargo does not unpack")
+                }
             }
         }
+        // A file's path may not be another file's directory: Cargo could not unpack both.
+        val clash =
+            out.keys.firstOrNull { path ->
+                path.indices.any { path[it] == '/' && path.substring(0, it) in out }
+            }
+        if (clash != null) fail("the .crate holds a file inside another file's path")
+        return out
     }
 
     /**

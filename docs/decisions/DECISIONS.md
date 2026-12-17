@@ -2385,8 +2385,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   takes the pinned hashes; any difference fails the run, naming the new version and the changed files, so the
   maintainer reviews the upstream diff and re-pins. Parsing Rust cannot be made complete (each review round found
   another construct with a different meaning to rustc: raw strings, splices, cfg and macro tricks, shadowing), while
-  drift is rare and a human reviews it. A legitimate upstream reshaping then fails the weekly run
-  loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
+  drift is rare and a human reviews it. What the pin detects is any change to those nine files; a release that
+  leaves them intact but changes elsewhere which list webpki's verifier is given (for example in `src/lib.rs` or
+  `src/end_entity.rs`) passes unnoticed, a residual the maintainer accepts because the denylist is availability-only
+  and the list's own source is unchanged. A `.crate` holds only regular files, directories and long-name headers, as
+  Cargo unpacks it: a link, device or pax member, a directory sharing a file's path, or a file inside a file's path
+  fails. A legitimate reshaping of Chromium's file then fails the
+  weekly run loudly and the maintainer updates the grammar, the intended trade for an input fetched weekly. A `.crate` member's
   path is its full ustar path and must be canonical (no empty, `.` or `..` segment, no backslash), so two members never
   name one file. A release that
   drops an entry of the previous release's, even one a new entry replaces at the same count, fails the run and names

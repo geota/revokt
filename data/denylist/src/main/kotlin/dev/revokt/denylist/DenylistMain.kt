@@ -8,12 +8,17 @@
 package dev.revokt.denylist
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.system.exitProcess
 
 /**
@@ -52,6 +57,9 @@ internal fun run(
     }
 }
 
+/** The time a whole response body may take: the largest input, the 16 MiB `.crate`, in well under a minute. */
+internal val READ_DEADLINE: Duration = Duration.ofMinutes(5)
+
 internal val STDERR: (String) -> Unit = { System.err.println("denylist: $it") }
 
 /**
@@ -88,10 +96,13 @@ internal object DenylistArgs {
 
 /**
  * GETs over HTTPS with the JDK's client: no redirect followed, a 200 or nothing, a body over its cap refused rather
- * than truncated. Every input is checked after the read (a hash, the index checksum, the parsers), so the transport is
- * not trusted for anything but availability.
+ * than truncated, and the whole body read within [READ_DEADLINE] (the request timeout bounds only the headers), so a
+ * server that stalls fails the run instead of holding it. HTTPS authenticates the responses as Gitiles' and crates.io's;
+ * the job then checks what it read (the `.crate` against the index checksum, webpki's files against their pins, both
+ * lists against their grammar), and the attestation binds the file, and the inputs it names, to the run.
  */
 internal class HttpsFetch(
+    private val readDeadline: Duration = READ_DEADLINE,
     private val client: HttpClient =
         HttpClient
             .newBuilder()
@@ -122,16 +133,36 @@ internal class HttpsFetch(
             }
         response.body().use { body ->
             if (response.statusCode() != 200) fail("GET $url answered ${response.statusCode()}")
-            val bytes =
-                try {
-                    body.readNBytes(maxBytes + 1)
-                } catch (e: IOException) {
-                    fail("GET $url failed while reading: ${e::class.java.name}", e)
-                }
-            if (bytes.size > maxBytes) fail("GET $url is over $maxBytes bytes")
-            return bytes
+            return readWithin(body, maxBytes, readDeadline, "GET $url")
         }
     }
+}
+
+/**
+ * [body] read to at most [maxBytes] + 1 bytes within [deadline], or the job fails naming [what]: a body over the cap is
+ * refused, and one not read in time is closed, which ends the blocked read.
+ */
+internal fun readWithin(
+    body: InputStream,
+    maxBytes: Int,
+    deadline: Duration,
+    what: String,
+): ByteArray {
+    val read = CompletableFuture.supplyAsync { body.readNBytes(maxBytes + 1) }
+    val bytes =
+        try {
+            read.get(deadline.toMillis(), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            body.close()
+            fail("$what did not finish within $deadline", e)
+        } catch (e: ExecutionException) {
+            fail("$what failed while reading: ${(e.cause ?: e)::class.java.name}", e)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            fail("$what was interrupted", e)
+        }
+    if (bytes.size > maxBytes) fail("$what is over $maxBytes bytes")
+    return bytes
 }
 
 private fun usage(): Nothing {
