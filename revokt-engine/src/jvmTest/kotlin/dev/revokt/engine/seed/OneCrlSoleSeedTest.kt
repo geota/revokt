@@ -85,6 +85,20 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `beside a fetching source too, the start task's store step leaves the part start() loaded`() {
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+        val runtime = runtime(seed2(), server)
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = false, soleOneCrl = true))
+        assertTrue(runtime.decodeSeed(now))
+        val one = assertNotNull(runtime.dataset(Dataset.ONECRL))
+        assertTrue(one.fromSeed)
+        var atStoreStep: dev.revokt.engine.generation.DatasetGeneration? = null
+        runtime.startTaskWithSync(loadSeed = true, { atStoreStep = runtime.dataset(Dataset.ONECRL) }) { now }
+        assertSame(one, atStoreStep, "the source's ONECRL chain does not run the part again")
+    }
+
+    @Test
     fun `with CRLite's sole seed too, start() loads both parts and one publish carries them`() {
         val runtime = runtime(seed2())
         assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
