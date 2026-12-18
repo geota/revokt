@@ -60,8 +60,9 @@ are that JDK's zlib's (spec §6.5). The `jdk` fields name that build.
   ```
 
   Without `--predicate-type`, the same command checks the provenance attestation.
-- The job's monotonic freshness check (spec §7.2) verifies the last seed release's jar this way. It requires the jar's
-  own `<ts>` to equal the attested `recordsLastModified`, and refuses a new seed whose `<ts>` is older. When that
+- The job's monotonic freshness check (spec §7.2) verifies the last seed release's jar this way, from the commit
+  that release's tag names (`--source-digest <commit>`). It requires the jar's own `<ts>` to equal the attested
+  `recordsLastModified`, and refuses a new seed whose `<ts>` is older. When that
   release is attested under version 2, it does the same for OneCRL: the `onecrl/` entries verified again, their
   `<ts>` equal to `onecrl.recordsLastModified`, and a new seed whose OneCRL `<ts>` is older refused; a release under
   version 1 sets no OneCRL floor (onecrl.md §2).

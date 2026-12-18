@@ -810,11 +810,14 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
       version not released, or, in `0.x`, a release of an older minor; a named release that does not resolve or verify
       fails it too, never falling back to the run's commit. The publish job's SHA-256 check covers the jar both loaded;
     - it refuses a seed whose signed `<ts>` is older than the last seed release's for that channel (§7.2). That
-      release's jar must verify by its attestation, as this workflow's on `main`, and again by Mozilla's content
+      release's jar, fetched by the release's id and the asset's id, must verify by its attestation, as this workflow's
+      on `main` at the commit the release's tag names (`--source-digest`, so a jar attested by another run never passes
+      under a tag at another commit), and again by Mozilla's content
       signature (`seed_verify.sh`, `:revokt-seed:seedTimestamp<Channel>`: the engine's format-independent
       `verifySeedSignature`, no network, so a seed format change never strands the job). The `<ts>` that verifies,
       its `records.json` `<ts>` and the attested one must be equal. A seed equal on every channel publishes nothing. The first seed release has no floor,
-      but a `seed-*` tag with no published seed release fails the run, so deleting releases does not reset it.
+      but the newest `seed-*` tag must have a published seed release, so deleting releases neither resets the floor
+      nor lowers it to an older release. The job exports the floor's tag and its jars' SHA-256 for the publish job.
   - **The `publish` job** runs on `main` only, in the `seed-publish` environment, and only when the repository
     variable `SEED_PUBLISH_ENABLED` is `true` and the dispatch is not a `dry-run`. It holds `contents: write`,
     `id-token: write` and `attestations: write`:
@@ -822,25 +825,83 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
       holds the changeset timestamp, the placed record ids, each attachment's size and SHA-256, and the JDK build;
     - it checks the jars and predicates against the build job's SHA-256, and refuses an existing `seed-YYYY.MM.DD`
       tag, release or draft;
+    - before signing, it resolves the last seed release again (`seed_floor.sh --resolve`) and requires the tag and jar
+      digest the build compared with (`release_publish.sh floor`), so a publish-only rerun after the floor moved fails
+      and needs a full rerun;
     - it creates that release as a draft, never "Latest", with both channels' jars and the `.sigstore.json` bundles
       (the provenance also as `.intoto.jsonl`, for Scorecard), and from then on addresses it by its id;
     - it reads the draft's assets back and requires the smoke-loaded SHA-256 and both attestations, from the API and
       from the attached bundles;
-    - only then does it publish, which is the announcement, and it checks that the new tag names the run's commit.
+    - it claims the `seed-YYYY.MM.DD` tag at the run's commit with a create-only ref (`POST /git/refs`, which fails
+      when the tag exists), so a tag made since the preflight stops the run while the release is still a draft;
+    - only then does it publish the draft by its id, which is the announcement, and it requires the tag to be exactly a
+      lightweight tag on the run's commit (`release_publish.sh publish`, tested by `test_release_publish.py`).
   - **`seed-publish`:** deployment branch `main` only; the maintainers as required reviewers ("Prevent self-review"
     off in the solo phase); no administrator bypass; no secrets. `SEED_PUBLISH_ENABLED` is set only after the
     environment exists, and unset if it is ever deleted: a job naming a missing environment creates it with no
-    protection. A `refs/tags/seed-*` tag ruleset blocks deleting or moving a seed tag. The job uses no secret at all: `GITHUB_TOKEN`, and
-    the attestations' OIDC identity.
+    protection. The job uses no secret at all: `GITHUB_TOKEN`, and the attestations' OIDC identity.
+  - **Before `SEED_PUBLISH_ENABLED` is set** (both lanes): `refs/tags/seed-*` and `refs/tags/denylist-*` tag rulesets
+    that block deleting or moving those tags but not creating them (the publish jobs create them), and GitHub
+    immutable releases on, so a published release's tag and assets cannot change. A draft stays editable between the
+    job's read-back and its publication, so only the maintainers may write releases (repository write access).
+  - **Recovery after a publish job failed at or after the claim** (`release_publish.sh publish`, whose error names the
+    tag and the release id). A failure there may leave the tag claimed, even when the claim's response was lost, and
+    every later run of that lane then fails, as the newest tag has no published release. One maintainer recovers, with
+    the tag rulesets active; no one else writes releases (creates, edits, uploads to, publishes or deletes one) until
+    the recovery is done. The freeze covers tags too: no publish job of that lane is running or queued (cancel a
+    queued run, or wait until a running one ends, before step 1), and no one creates the affected tag until the
+    decision to delete or publish the draft is made. Change nothing before the state is read:
+    1. Read, each read succeeding in full: the run and its original commit (`gh run view <run-id> --json headSha`; a
+       re-run keeps it) and the publish job's log, which names the release id; the release by that id
+       (`gh api repos/geota/revokt/releases/<id>`); the complete release listing, drafts included, with a maintainer's
+       token (`gh api --paginate 'repos/geota/revokt/releases?per_page=100'`); and the exact ref
+       (`gh api repos/geota/revokt/git/ref/tags/<tag>`). A read that fails, times out or answers other than one
+       expected result (other than the ref's 404, step 3) is a stop: change nothing, and read again later.
+    2. If that release is already public, inspect it by step 4's checks before any cleanup, and delete nothing; if it
+       fails one, handle it as a security incident (SECURITY.md).
+    3. Delete the draft only on positive identification: the release by id is a draft named the expected `<tag>` and
+       is the id the run's log names; the complete listing holds exactly one release named `<tag>`, with that id and
+       `draft: true` (if the listing and the read by id disagree, stop); and the ref
+       is confirmed absent, a 404 for the exact ref and no `refs/tags/<tag>` in
+       `gh api repos/geota/revokt/git/matching-refs/tags/<tag>`. Then delete it by id
+       (`gh api -X DELETE repos/geota/revokt/releases/<id>`) and dispatch the workflow again. Anything else is a stop.
+    4. If the ref exists and the release is still a draft, publish that release id, and only it, when every one of
+       these holds:
+       - its `tag_name` is the expected `seed-YYYY.MM.DD` or `denylist-YYYY.MM.DD`, it is the id the run's log names,
+         and no other release or draft has that name;
+       - the ref is a direct `commit` at the run's original commit: a lightweight tag, not an annotated one;
+       - its assets are exactly the set the job uploads, none missing and none extra: for a seed, both
+         `revokt-seed-<channel>-<version>.jar`, `revokt-seed-<version>.provenance.sigstore.json`,
+         `revokt-seed-<version>.intoto.jsonl` and both `revokt-seed-<channel>-<version>.jar.seed.sigstore.json`; for
+         the denylist, `revokt-denylist-<version>.jar`, `revokt-denylist-<version>.provenance.sigstore.json`,
+         `revokt-denylist-<version>.intoto.jsonl` and `revokt-denylist-<version>.jar.denylist.sigstore.json`;
+       - downloaded by asset id (note each name's id), each jar's SHA-256 is the run's (`COMPAT_SHA256` and
+         `DEFAULT_SHA256`, or `SHA256`, in the publish job's log), the `.intoto.jsonl` equals the provenance bundle,
+         and each jar verifies with `gh attestation verify <jar> --repo geota/revokt --signer-workflow
+         geota/revokt/.github/workflows/release-seed.yml --source-ref refs/heads/main --source-digest <the run's commit>
+         --deny-self-hosted-runners`, for provenance and with `--predicate-type` of its predicate, both from the API and
+         again with `--bundle` for each attached bundle.
+
+       Immediately before publishing, read the release by id and the exact ref again: still a draft, the same
+       `tag_name`, exactly the asset ids and names verified, and the ref still a direct `commit` at the run's commit.
+       Then publish it (`gh api -X PATCH repos/geota/revokt/releases/<id> -F draft=false -f make_latest=false`).
+       Afterwards check the response and read the release by id and the exact ref once more: the same id, the expected
+       `tag_name`, `draft` false, the verified asset ids, and the ref a direct `commit` at the run's commit. A
+       difference before publishing is a stop; one after it is a security incident.
+    5. Never delete a tag that is a lightweight tag on the run's commit: the run may have claimed it with its response
+       lost. Any other state (a ref at another commit or annotated, a failed or partial read, more than one release
+       with that name, an asset missing, extra, changed or not verifying) stays as it is, failing closed, while the
+       maintainer finds out how it arose; the lane stays blocked until then.
   - **The denylist** (`revokt-denylist`, onecrl.md §3) is built by the same workflow's `denylist` job, read-only, and
     released by its `denylist-publish` job under the same switch, branch and environment, as `denylist-YYYY.MM.DD`. The
     build job reads Chromium's `main` through Gitiles and rustls-webpki's newest release from crates.io (B173),
     verifies the `.crate` against the index checksum, and checks the file with the engine's own loader
     (`:revokt-denylist:verifyDenylistJar`, data/denylist/README.md); it releases only when the entries differ from the
-    last release's, whose jar must verify by both attestations first (`denylist_previous.sh`). A release that drops
+    last release's, whose jar, fetched by release and asset id, must verify by both attestations from the commit its tag
+    names first (`denylist_previous.sh`), the newest `denylist-*` tag being that release's. A release that drops
     entries fails unless a maintainer's dispatch names exactly them (`denylist-allow-removal`, B173). The publish job attests
-    the jar under SLSA provenance and `docs/attestation/denylist-v1.md`, then drafts, reads back and publishes as the
-    seed job does.
+    the jar under SLSA provenance and `docs/attestation/denylist-v1.md` after checking the previous release is still the one
+    compared with, then drafts, reads back, claims the tag and publishes as the seed job does.
 - The `0.x` promise: no compatibility promise before 1.0, but the API dumps are committed and every
   non-additive diff needs `!`, so the history shows every break on purpose.
 
