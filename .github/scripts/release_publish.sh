@@ -62,12 +62,24 @@ floor() {
   echo "release publish: the floor is still ${tag:-none}"
 }
 
+# Whether <file> holds exactly one JSON object, the whole response, for which <filter> is true: a stream of several
+# values, an array, an empty or malformed body never passes, whatever its last value says.
+#   one_object <file> <filter>
+one_object() {
+  jq -es "length == 1 and (.[0] | type == \"object\") and (.[0] | $2)" "$1" >/dev/null 2>&1
+}
+
+# Whether <file> is exactly the ref refs/tags/TAG, a lightweight tag on GITHUB_SHA, never peeled.
+is_ref() {
+  one_object "$1" '.ref == "refs/tags/" + env.TAG and .object.type == "commit" and .object.sha == env.GITHUB_SHA'
+}
+
 # Where the tag points now, in words, for an error: read only, never changed.
 ref_now() {
   local now
   now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" 2>/dev/null |
-    jq -r 'if type == "object" and (.object | type == "object") then .object.type + " " + .object.sha
-      else "unreadable" end' 2>/dev/null) || now=
+    jq -rs 'if length == 1 and (.[0] | type == "object") and (.[0].object | type == "object")
+      then .[0].object.type + " " + .[0].object.sha else "unreadable" end' 2>/dev/null) || now=
   case $now in
     "commit $GITHUB_SHA") echo "is a lightweight tag on this run's commit (this run's own claim whose response was lost, or a tag made at the same commit)" ;;
     "" | unreadable) echo "does not exist or cannot be read" ;;
@@ -89,21 +101,20 @@ publish() {
     >|"$work/claimed.json"; then
     fail "cannot claim $TAG at $GITHUB_SHA: the tag $(ref_now); $recover"
   fi
-  jq -e '.ref == "refs/tags/" + env.TAG and .object.type == "commit" and .object.sha == env.GITHUB_SHA' \
-    "$work/claimed.json" >/dev/null 2>&1 ||
+  is_ref "$work/claimed.json" ||
     fail "the claim of $TAG answered something other than that ref at commit $GITHUB_SHA: the tag $(ref_now); $recover"
 
   gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=false \
     >|"$work/published.json" ||
     fail "cannot publish release $id after claiming $TAG at $GITHUB_SHA: read the release before anything else (CONTRIBUTING §9)"
-  jq -e --argjson id "$id" '.id == $id and .draft == false and .tag_name == env.TAG' "$work/published.json" \
-    >/dev/null 2>&1 || fail "release $id is not the published $TAG: check the release by hand (CONTRIBUTING §9)"
+  RELEASE_ID=$id one_object "$work/published.json" \
+    '.id == (env.RELEASE_ID | tonumber) and .draft == false and .tag_name == env.TAG' ||
+    fail "release $id is not the published $TAG: check the release by hand (CONTRIBUTING §9)"
 
   # Exactly the claimed ref: a lightweight tag on this run's commit, never peeled.
   gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >|"$work/ref.json" ||
     fail "cannot read $TAG after publishing release $id: check the release by hand (CONTRIBUTING §9)"
-  jq -e '.ref == "refs/tags/" + env.TAG and .object.type == "commit" and .object.sha == env.GITHUB_SHA' \
-    "$work/ref.json" >/dev/null 2>&1 ||
+  is_ref "$work/ref.json" ||
     fail "$TAG $(ref_now) after publishing release $id: check the release by hand (CONTRIBUTING §9)"
   echo "release publish: $TAG (release $id) is public at $GITHUB_SHA"
 }

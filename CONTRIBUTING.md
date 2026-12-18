@@ -845,36 +845,49 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     job's read-back and its publication, so only the maintainers may write releases (repository write access).
   - **Recovery after a publish job failed at or after the claim** (`release_publish.sh publish`, whose error names the
     tag and the release id). A failure there may leave the tag claimed, even when the claim's response was lost, and
-    every later run of that lane then fails, as the newest tag has no published release. Change nothing before the
-    state is read:
-    1. Read the exact ref (`gh api repos/geota/revokt/git/ref/tags/<tag>`), the release by its id
-       (`gh api repos/geota/revokt/releases/<id>`), every release or draft named `<tag>`, and the run's original
-       commit (`gh run view <run-id> --json headSha`; a re-run keeps it).
+    every later run of that lane then fails, as the newest tag has no published release. One maintainer recovers, with
+    the tag rulesets active; no one else writes releases (creates, edits, uploads to, publishes or deletes one) until
+    the recovery is done. Change nothing before the state is read:
+    1. Read, each read succeeding in full: the run and its original commit (`gh run view <run-id> --json headSha`; a
+       re-run keeps it) and the publish job's log, which names the release id; the release by that id
+       (`gh api repos/geota/revokt/releases/<id>`); the complete release listing, drafts included, with a maintainer's
+       token (`gh api --paginate 'repos/geota/revokt/releases?per_page=100'`); and the exact ref
+       (`gh api repos/geota/revokt/git/ref/tags/<tag>`). A read that fails, times out or answers other than one
+       expected result (other than the ref's 404, step 3) is a stop: change nothing, and read again later.
     2. If that release is already public, inspect it by step 4's checks before any cleanup, and delete nothing; if it
        fails one, handle it as a security incident (SECURITY.md).
-    3. If the ref read answers 404 (no other error), nothing was claimed: delete the draft by its id and dispatch the
-       workflow again.
-    4. If it is still a draft, publish that release id, and only it
-       (`gh api -X PATCH repos/geota/revokt/releases/<id> -F draft=false -f make_latest=false`, then read the ref
-       again), only when every one of these holds:
-       - its `tag_name` is the expected `seed-YYYY.MM.DD` or `denylist-YYYY.MM.DD`, and no other release or draft has
-         that name;
+    3. Delete the draft only on positive identification: the release by id is a draft named the expected `<tag>` and
+       is the id the run's log names; the complete listing holds no other release or draft named `<tag>`; and the ref
+       is confirmed absent, a 404 for the exact ref and no `refs/tags/<tag>` in
+       `gh api repos/geota/revokt/git/matching-refs/tags/<tag>`. Then delete it by id
+       (`gh api -X DELETE repos/geota/revokt/releases/<id>`) and dispatch the workflow again. Anything else is a stop.
+    4. If the ref exists and the release is still a draft, publish that release id, and only it, when every one of
+       these holds:
+       - its `tag_name` is the expected `seed-YYYY.MM.DD` or `denylist-YYYY.MM.DD`, it is the id the run's log names,
+         and no other release or draft has that name;
        - the ref is a direct `commit` at the run's original commit: a lightweight tag, not an annotated one;
        - its assets are exactly the set the job uploads, none missing and none extra: for a seed, both
          `revokt-seed-<channel>-<version>.jar`, `revokt-seed-<version>.provenance.sigstore.json`,
          `revokt-seed-<version>.intoto.jsonl` and both `revokt-seed-<channel>-<version>.jar.seed.sigstore.json`; for
          the denylist, `revokt-denylist-<version>.jar`, `revokt-denylist-<version>.provenance.sigstore.json`,
          `revokt-denylist-<version>.intoto.jsonl` and `revokt-denylist-<version>.jar.denylist.sigstore.json`;
-       - downloaded by asset id, each jar's SHA-256 is the run's (`COMPAT_SHA256` and `DEFAULT_SHA256`, or `SHA256`, in
-         the publish job's log), the `.intoto.jsonl` equals the provenance bundle, and each jar verifies with
-         `gh attestation verify <jar> --repo geota/revokt --signer-workflow
+       - downloaded by asset id (note each name's id), each jar's SHA-256 is the run's (`COMPAT_SHA256` and
+         `DEFAULT_SHA256`, or `SHA256`, in the publish job's log), the `.intoto.jsonl` equals the provenance bundle,
+         and each jar verifies with `gh attestation verify <jar> --repo geota/revokt --signer-workflow
          geota/revokt/.github/workflows/release-seed.yml --source-ref refs/heads/main --source-digest <the run's commit>
          --deny-self-hosted-runners`, for provenance and with `--predicate-type` of its predicate, both from the API and
          again with `--bundle` for each attached bundle.
+
+       Immediately before publishing, read the release by id and the exact ref again: still a draft, the same
+       `tag_name`, exactly the asset ids and names verified, and the ref still a direct `commit` at the run's commit.
+       Then publish it (`gh api -X PATCH repos/geota/revokt/releases/<id> -F draft=false -f make_latest=false`).
+       Afterwards check the response and read the release by id and the exact ref once more: the same id, the expected
+       `tag_name`, `draft` false, the verified asset ids, and the ref a direct `commit` at the run's commit. A
+       difference before publishing is a stop; one after it is a security incident.
     5. Never delete a tag that is a lightweight tag on the run's commit: the run may have claimed it with its response
-       lost. Any other state (a ref at another commit or annotated, a ref read that fails, more than one release with
-       that name, an asset missing, extra or not verifying) stays as it is, failing closed, while the maintainer finds
-       out how it arose; the lane stays blocked until then.
+       lost. Any other state (a ref at another commit or annotated, a failed or partial read, more than one release
+       with that name, an asset missing, extra, changed or not verifying) stays as it is, failing closed, while the
+       maintainer finds out how it arose; the lane stays blocked until then.
   - **The denylist** (`revokt-denylist`, onecrl.md §3) is built by the same workflow's `denylist` job, read-only, and
     released by its `denylist-publish` job under the same switch, branch and environment, as `denylist-YYYY.MM.DD`. The
     build job reads Chromium's `main` through Gitiles and rustls-webpki's newest release from crates.io (B173),

@@ -22,12 +22,13 @@ WORKFLOW = HERE.parent / "workflows" / "release-seed.yml"
 REPO = "geota/revokt"
 SHA = "a" * 40
 OTHER = "b" * 40
+TAG_OBJECT = "e" * 40  # an annotated tag object, which points at SHA
 TAG = "seed-2026.11.30"
 ID = "4242"
 
 FAKE_GH = r"""#!/usr/bin/env bash
-# A fake gh for test_release_publish.py: the tags are $FAKE_GH_DIR/refs/<tag>, each a git object as JSON. Logs each
-# call to $FAKE_GH_DIR/calls.
+# A fake gh for test_release_publish.py: the tags are $FAKE_GH_DIR/refs/<tag>, each a git object as JSON, and the
+# annotated tag objects $FAKE_GH_DIR/tag-objects/<sha>, as GitHub serves them. Logs each call to $FAKE_GH_DIR/calls.
 set -euo pipefail
 d=${FAKE_GH_DIR:?}
 echo "$*" >>"$d/calls"
@@ -65,7 +66,12 @@ case "$method $path" in
     tag=${path#repos/$FAKE_REPO/git/ref/tags/}
     [ ! -e "$d/ref-read-fails" ] || { echo "HTTP 502" >&2; exit 1; }
     [ -f "$d/refs/$tag" ] || { echo '{"message":"Not Found"}'; echo "HTTP 404" >&2; exit 1; }
-    printf '{"ref":"refs/tags/%s","object":%s}\n' "$tag" "$(cat "$d/refs/$tag")" ;;
+    if [ -f "$d/ref-response" ]; then cat "$d/ref-response"
+    else printf '{"ref":"refs/tags/%s","object":%s}\n' "$tag" "$(cat "$d/refs/$tag")"; fi ;;
+  "GET repos/$FAKE_REPO/git/tags/"*)
+    sha=${path##*/}
+    [ -f "$d/tag-objects/$sha" ] || { echo '{"message":"Not Found"}'; echo "HTTP 404" >&2; exit 1; }
+    cat "$d/tag-objects/$sha" ;;
   *) echo "fake gh: unexpected $method $path" >&2; exit 3 ;;
 esac
 """
@@ -84,6 +90,9 @@ class Base(unittest.TestCase):
         self.gh = self.tmp / "gh"
         (self.gh / "bin").mkdir(parents=True)
         (self.gh / "refs").mkdir()
+        (self.gh / "tag-objects").mkdir()
+        (self.gh / "tag-objects" / TAG_OBJECT).write_text(json.dumps(
+            {"sha": TAG_OBJECT, "tag": TAG, "object": {"type": "commit", "sha": SHA}}))
         fake = self.gh / "bin" / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(0o755)
@@ -162,7 +171,7 @@ class PublishTest(Base):
         self.assertEqual(self.ref(), {"type": "commit", "sha": SHA})
 
     def test_a_tag_made_at_another_commit_or_annotated_stops_the_run(self):
-        for kind, sha in (("commit", OTHER), ("tag", SHA)):
+        for kind, sha in (("commit", OTHER), ("tag", TAG_OBJECT)):
             with self.subTest(kind=kind, sha=sha):
                 (self.gh / "calls").unlink(missing_ok=True)
                 self.set_ref(kind, sha)
@@ -185,11 +194,16 @@ class PublishTest(Base):
     def test_a_claim_response_other_than_the_ref_stops_the_run(self):
         responses = {
             "another commit": json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": OTHER}}),
-            "annotated": json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": SHA}}),
+            "annotated": json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": TAG_OBJECT}}),
             "another ref": json.dumps({"ref": "refs/tags/seed-2026.11.23", "object": {"type": "commit", "sha": SHA}}),
             "an array": json.dumps([{"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": SHA}}]),
             "malformed": '{"ref": ',
             "empty": "",
+            # A stream whose last object is the expected ref: the whole response must be one object.
+            "a contradictory stream": json.dumps({"ref": "refs/tags/seed-x", "object": {"type": "commit", "sha": OTHER}})
+            + "\n" + json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": SHA}}),
+            "the ref twice": "\n".join(
+                [json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": SHA}})] * 2),
         }
         for what, response in responses.items():
             with self.subTest(response=what):
@@ -204,7 +218,9 @@ class PublishTest(Base):
                  ("patch-response", json.dumps({"id": int(ID), "draft": True, "tag_name": TAG}), "is not the published"),
                  ("patch-response", json.dumps({"id": 1, "draft": False, "tag_name": TAG}), "is not the published"),
                  ("patch-response", json.dumps({"id": int(ID), "draft": False, "tag_name": "seed-x"}),
-                  "is not the published"))
+                  "is not the published"),
+                 ("patch-response", json.dumps({"id": int(ID), "draft": True, "tag_name": TAG}) + "\n"
+                  + json.dumps({"id": int(ID), "draft": False, "tag_name": TAG}), "is not the published"))
         for flag, content, says in cases:
             with self.subTest(flag=flag, content=content):
                 (self.gh / "refs" / TAG).unlink(missing_ok=True)
@@ -218,14 +234,27 @@ class PublishTest(Base):
                     (self.gh / flag).unlink()
 
     def test_the_final_check_requires_a_lightweight_tag_on_this_run_s_commit_unpeeled(self):
-        for kind, sha in (("tag", SHA), ("commit", OTHER)):
+        # An annotated tag whose object points at this run's commit, as GitHub serves it: peeling it would pass, so the
+        # check must fail without ever reading the tag object.
+        for kind, sha in (("tag", TAG_OBJECT), ("commit", OTHER)):
             with self.subTest(kind=kind, sha=sha):
+                (self.gh / "calls").unlink(missing_ok=True)
                 (self.gh / "refs" / TAG).unlink(missing_ok=True)
                 (self.gh / "swap").write_text(json.dumps({"type": kind, "sha": sha}))
                 out = self.publish()
                 self.assertEqual(out.returncode, 1, out.stdout)
                 self.assertIn(f"names {kind} {sha}, not this run's commit after publishing release {ID}", out.stderr)
+                self.assertFalse([c for c in self.calls() if "/git/tags/" in c], "the tag object was read (peeled)")
         (self.gh / "swap").unlink()
+        # A stream whose last object is the expected ref.
+        (self.gh / "refs" / TAG).unlink()
+        (self.gh / "ref-response").write_text(
+            json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": OTHER}}) + "\n"
+            + json.dumps({"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": SHA}}))
+        out = self.publish()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn(f"after publishing release {ID}", out.stderr)
+        (self.gh / "ref-response").unlink()
         (self.gh / "refs" / TAG).unlink()
         (self.gh / "ref-read-fails").write_text("")
         out = self.publish()
