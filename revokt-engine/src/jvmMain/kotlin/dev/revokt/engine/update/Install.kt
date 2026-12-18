@@ -57,7 +57,8 @@ internal class PendingGeneration(
  * own read of them does not count them again: each store fault is counted once. [counted] names the generation files
  * whose failure the caller has counted at any step (the sync's served file, the seed load's rejected candidates, the
  * start task's chain, which loads in full), so neither the install's read of the pointer's generations nor a
- * `previous` candidate counts them again.
+ * `previous` candidate counts them again. [excluded] names the generation files a rule (b) adoption of this start
+ * failed to serve: never a `previous`, whatever Load's steps 1 to 3 say (#574 review); their files are kept.
  */
 internal class Publication(
     val fromSeed: Boolean,
@@ -66,6 +67,7 @@ internal class Publication(
     val nowMillis: Long,
     val pointerCounted: Boolean = false,
     val counted: Set<String> = emptySet(),
+    val excluded: Set<String> = emptySet(),
 ) {
     init {
         require(fromSeed == (seedFormat != null)) { "seedFormat is set exactly for a seed" }
@@ -290,7 +292,8 @@ private open class PointerFlip(
      */
     protected fun previous(name: String): String? {
         val pointed = pointedBefore.keys.toList()
-        val candidates = (listOfNotNull(servedBefore) + pointed).distinct().filter { it != name }
+        val candidates =
+            (listOfNotNull(servedBefore) + pointed).distinct().filter { it != name && it !in publication.excluded }
         return candidates.filter(::qualifies).firstOrNull()
     }
 

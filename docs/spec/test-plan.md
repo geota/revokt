@@ -202,9 +202,11 @@ tests; **live checks** are informational.
   `start()` throws on both platforms; a stored generation not older than the seed beside a valid pointer
   → seed skipped, nothing written; a mutated shipped `index.bin` → `SEED_UNREADABLE`; the seed-load
   rule's (b) (§6.5): a malformed or absent pointer beside a newer generation file that loads and re-verifies →
-  served first, then `current` flipped to its `live` and `updater.json` written, no attachment read; one the engine
-  refuses → nothing written, the next candidate or the seed loads, and a late archive fault after that refusal leaves
-  the store byte-identical; one that fails
+  served first, then `current` flipped to its `live` and `updater.json` written, no attachment staging; one the
+  engine refuses → neither written, the next candidate or the seed loads, a late archive fault after that refusal
+  leaves `current` and `updater.json` as read, and the refused one is never `previous` nor retried by the chain; a
+  `close()` while its `prepare` blocks → nothing activated or written, no further candidate; a store read fault
+  after its publish → never reported as not activated; one that fails
   its signature under the seed's leaf, or is damaged → not adopted, counted once, kept, and the seed installed; one
   not newer than the seed → not adopted, not counted; two candidates of one `<ts>` → the first by name; never adopted
   below the generation the engine serves; the seed's install over its own stored blobs → reuses each that re-hashes

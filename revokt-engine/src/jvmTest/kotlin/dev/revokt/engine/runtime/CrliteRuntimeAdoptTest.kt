@@ -9,12 +9,18 @@ import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
+import dev.revokt.engine.runtime.CrliteRuntime.SeedStep
 import dev.revokt.engine.seed.SeedFixture
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -93,5 +99,62 @@ internal class CrliteRuntimeAdoptTest : SeedFixture() {
         assertEquals(newer, runtime.served())
         assertEquals(Pointer(newer, null), (store.pointer() as StoreRead.Found).value)
         assertFalse(runtime.storeReadUnresolved)
+    }
+
+    @Test
+    fun `a refused adoptee the old pointer names is not retried by the chain after a late archive fault`() {
+        // A valid pointer {live: missing, previous: A}; A, newer than the seed, is the only candidate and the engine
+        // refuses it; the seed's restaging pass then faults, so recovery falls back to the pointer, which names A.
+        val a = installedAt(ts + hour)
+        store.point(Pointer("e".repeat(64), a))
+        reset(keepStore = true)
+        val before = contents()
+        val engine = TestEngine()
+        var faulting = false
+        engine.onPrepare = {
+            faulting = true
+            error("refused")
+        }
+        val bytes = Seed().bytes()
+        val source =
+            SeedSource.of { if (faulting) throw IOException("the disk went away") else ByteArrayInputStream(bytes) }
+        val runtime = runtime(source, engine)
+        runtime.startTask(runtime.startSeed(false, now)) { now }
+        assertEquals(listOf("${ts + hour}/${delta.id}"), engine.prepared, "A once: not the chain's fallback")
+        assertNull(runtime.served())
+        assertEquals(before, contents())
+    }
+
+    @Test
+    fun `close() while a sole-seed adoptee's prepare blocks activates nothing, writes nothing and scans no further`() {
+        installedAt(ts + hour)
+        installedAt(ts + 2 * hour)
+        storage.inner.delete(pointerKey)
+        reset(keepStore = true)
+        val before = contents()
+        val engine = TestEngine()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        engine.onPrepare = {
+            entered.countDown()
+            release.await()
+        }
+        val bytes = Seed().bytes()
+        val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) }, engine)
+        assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
+        val closed = AtomicBoolean(false)
+        val decoded = AtomicReference<Result<Boolean>>()
+        val decode = thread { decoded.set(runCatching { runtime.decodeSeed(now) { closed.get() } }) }
+        assertTrue(entered.await(10, TimeUnit.SECONDS), "prepare reached")
+        // close(): the start's cancellation, seen at the commit boundary once prepare returns.
+        closed.set(true)
+        release.countDown()
+        decode.join(10_000)
+        assertFalse(decoded.get().getOrThrow(), "cancelled before activate: nothing live")
+        assertEquals(listOf("${ts + 2 * hour}/${delta.id}"), engine.prepared, "the newest alone: no further scan")
+        assertEquals(engine.prepared, engine.closed, "the prepared generation closed")
+        assertNull(engine.live)
+        assertNull(runtime.served())
+        assertEquals(before, contents(), "nothing written")
     }
 }

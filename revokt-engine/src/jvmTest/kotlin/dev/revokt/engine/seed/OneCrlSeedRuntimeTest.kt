@@ -38,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -122,6 +123,37 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         assertEquals(SyncOutcome.FAILED, end.firstSync?.outcome)
         assertTrue(assertNotNull(runtime.dataset(Dataset.ONECRL)).staleGateOpen)
         assertEquals(setOf(dev.revokt.Rule.STALE), runtime.oneCrlRules())
+    }
+
+    @Test
+    fun `a OneCRL adoptee whose handler throws a fatal error ends the start task with it, and no first sync runs`() {
+        // #574 review: the adoption now serves inside the seed load; the handler's fatal error still leaves the store
+        // step as the recovery chain's did, before any fallback, so the start task reports it and syncs nothing.
+        val part =
+            OneCrlPart(
+                ts = oneTs + day,
+                records = listOf(oneCrlRecord("o1", at = oneTs + day), oneCrlRecord("o2", "not base64!", oneTs + day)),
+            )
+        installed(loadBoth(seed2(part)).second)
+        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+        reset(keepStore = true)
+        val before = contents().filterKeys { it.startsWith("onecrl/") }
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+        val oom = OutOfMemoryError("injected: the OneCRL handler")
+        // The handler logs the record that gives no entry; the logger's fatal error is the handler's (§5.5).
+        throwOn = { if ("give no entry" in it) oom else null }
+        try {
+            val runtime = runtime(seed2(), server)
+            val end = runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }
+            assertSame(oom, end.fatal)
+            assertNull(end.firstSync, "no first sync")
+            assertTrue(server.fetcher.requests.isEmpty(), "nothing fetched")
+            assertNull(runtime.dataset(Dataset.ONECRL)?.generationId, "no fallback served")
+            assertEquals(before, contents().filterKeys { it.startsWith("onecrl/") }, "nothing of OneCRL written")
+        } finally {
+            throwOn = { null }
+        }
     }
 
     // resetState() and the OneCRL part.

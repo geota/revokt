@@ -2533,3 +2533,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     before that write. Firefox (`cac25a6`) has no stored-generation adoption; its cert_storage writes a fetched filter
     and loads it back (CS `lib.rs:513-517`), which revokt's install order already matches. Chrome: not applicable (no
     local CRLite store).
+  - (PR #589 review) Moving the serve into the seed load moved four things the recovery chain did with it, kept as the
+    chain had them: an adoptee refused at `start()` is tracked for the recovery attempt and is no `previous` of its
+    flips or installs nor its chain's fallback, its file kept (the candidate rule checks only Load's steps 1 to 3); a
+    fatal error of the serve at `start()` (a store read's, or a OneCRL handler's, directly or as a `StoreReadThrew`'s
+    cause) leaves the load and the store step before any fallback, the read unresolved and no first sync run;
+    `close()`'s cancellation is read between the adoptee's `prepare` and `activate`, as the sole-seed install reads it
+    (§5.1 outcome (i)), and seen there closes the prepared generation and ends the scan with nothing written; the flip
+    uses the generation the serve's Load read, so no store read between the publish and the flip can report a
+    published adoptee as not activated. A generation the chain itself failed to load stays a possible `previous`, as
+    before (`CrliteRuntimeStartTest` "an intact live the engine refuses once falls to the seed").

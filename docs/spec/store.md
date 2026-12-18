@@ -241,8 +241,12 @@ records the attempt, and its install prunes as a sync install does (`CrliteRunti
   the record read (an absent or malformed one replaced) with its watermark raised to max(the stored watermark, the
   adopted `<ts>`); nothing else is written, and the seed is not installed. A serve that fails counts one store failure
   and writes nothing, so the store never names a generation the engine refused: at `start()` the scan goes on to the
-  next candidate, then to the seed; at the re-check the load fails and the next re-check runs rule (b) again
-  (`SeedAdoptTest`, `CrliteRuntimeStartTest`, `CrliteRuntimeSeedSyncTest`). Each candidate that fails counts one
+  next candidate, then to the seed, and the refused generation is no `previous` of that start's flips and installs
+  nor its chain's fallback, its file kept; at the re-check the load fails and the next re-check runs rule (b) again.
+  `close()`'s cancellation is read between the adoptee's `prepare` and `activate`, as an install's is (§5.1 outcome
+  (i)): seen there, nothing is activated or written and no further candidate is tried. A fatal error of the serve at
+  `start()` ends the store step with it (`SeedAdoptTest`, `CrliteRuntimeAdoptTest`, `CrliteRuntimeSeedSyncTest`,
+  `OneCrlSeedTest`). Each candidate that fails counts one
   store failure; a file not newer than the seed is not counted. With none to adopt, a generation the engine serves
   that is newer than the seed (or, for the `previous` the chain fell back to, not older) is kept and the seed skipped. Otherwise the seed installs, reusing every stored blob that
   re-hashes, and its flip heals the pointer (`SeedAdoptTest`, `CrliteRuntimeStartTest`, `StoreModelTest`'s I10).

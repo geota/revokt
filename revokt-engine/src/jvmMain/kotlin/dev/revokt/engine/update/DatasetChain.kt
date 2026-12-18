@@ -166,9 +166,21 @@ internal class DatasetChain(
             val passes by lazy { store.generationNames().size + 2 }
             // The generation the chain fell back to, served: no seed pass adopts it again (#336).
             var served: String? = null
+            // The adoptees the handler refused this run (#574 review).
+            val refused = HashSet<String>()
             var pass = 0
             while (pass++ < passes) {
-                val load = seed.load(nowMillis, unloadable, setOfNotNull(served), faults, read = read)
+                // An adoptee the handler refuses is no previous of this run, and joins [unloadable]: no chain fallback.
+                val load =
+                    seed.load(
+                        nowMillis,
+                        unloadable,
+                        setOfNotNull(served),
+                        faults,
+                        read = read,
+                        refused = refused,
+                    )
+                unloadable += refused
                 count(load.storeFailures)
                 onSeedLoad(load)
                 when (load) {

@@ -950,9 +950,22 @@ public class CrliteRuntime internal constructor(
             val shared = read ?: seeds.read()
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
+            // The adoptees the engine refused this start (#574 review).
+            val refused = HashSet<String>()
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
             repeat(store.generationNames().size + 2) {
-                val load = seeds.load(nowMillis, failed, setOfNotNull(served), faults, cancelled, read = shared)
+                // An adoptee the engine refuses is no previous of this start, and joins [failed]: no chain fallback.
+                val load =
+                    seeds.load(
+                        nowMillis,
+                        failed,
+                        setOfNotNull(served),
+                        faults,
+                        cancelled,
+                        read = shared,
+                        refused = refused,
+                    )
+                failed += refused
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {

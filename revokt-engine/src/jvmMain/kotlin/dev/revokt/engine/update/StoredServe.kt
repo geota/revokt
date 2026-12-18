@@ -21,11 +21,15 @@ import dev.revokt.safeLog
 
 /** How [serveStored] ended: [Served], or [Failed] at a load or an engine step, which the caller counts once. */
 internal sealed interface StoredServe {
-    /** The generation file [name] is live in the engine and published as [generationId]. */
+    /**
+     * The generation file [name] is live in the engine and published as [generationId]: [generation], as Load read it,
+     * so a caller that writes after the publish reads nothing again.
+     */
     class Served(
         val name: String,
         val generationId: String,
         val timestampMillis: Long,
+        val generation: StoredGeneration,
     ) : StoredServe
 
     class Failed(
@@ -43,7 +47,9 @@ internal sealed interface StoredServe {
  * gate read from `updater.json` (open with no [fetchingSource], or once `datasetLastAttemptAtMillis ≥
  * seedInstalledAtMillis`). A failure leaves the engine and the snapshot as they were; a throw from the store's reads
  * propagates, since the caller tells a read that threw from one that found nothing (§7.1). Every other throwable from the
- * engine is caught, an `OutOfMemoryError` included, so nothing escapes the loader.
+ * engine is caught, an `OutOfMemoryError` included, so nothing escapes the loader. [cancelled] is read between `prepare`
+ * and `activate` (a rule (b) adoption's commit boundary, spec §5.1 outcome (i)): true closes the prepared generation and
+ * fails with [InstallCancelled], nothing activated.
  */
 @OptIn(RevoktInternalApi::class)
 @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable from the engine.
@@ -55,6 +61,7 @@ internal fun serveStored(
     fetchingSource: Boolean,
     nowMillis: Long,
     logger: RevoktLogger,
+    cancelled: () -> Boolean = { false },
 ): StoredServe {
     val loaded =
         when (val load = store.load(name)) {
@@ -76,6 +83,7 @@ internal fun serveStored(
     var prepared: PreparedGeneration? = null
     try {
         val p = engine.prepare(loaded.files).also { prepared = it }
+        if (cancelled()) throw InstallCancelled()
         engine.activate(p)
     } catch (t: Throwable) {
         restoreInterrupt(t)
@@ -84,6 +92,7 @@ internal fun serveStored(
         } catch (c: Throwable) {
             absorb(c)
         }
+        if (t is InstallCancelled) return StoredServe.Failed("cancelled before activating $name", t)
         if (isFatal(t)) logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t)
         return StoredServe.Failed("the engine refused $name: $t", t)
     }
@@ -109,7 +118,7 @@ internal fun serveStored(
     snapshot.publish(
         GenerationSnapshot(current.generationEpoch + 1, current.datasets + (file.dataset to served), coverageEnd),
     )
-    return StoredServe.Served(name, generation.generationId, generation.timestampMillis)
+    return StoredServe.Served(name, generation.generationId, generation.timestampMillis, generation)
 }
 
 /**
@@ -117,11 +126,13 @@ internal fun serveStored(
  * Load's steps 1 and 2 ([stored]), then [serve], the handler's steps 3 and 4 and what the snapshot publishes, then the
  * publish (`generationEpoch++`). Nothing is written to the store. A file that does not load or serve is [StoredServe.Failed]
  * and leaves the snapshot as it was; a throw from the store's reads, or from [serve], propagates to the caller.
+ * [cancelled], read just before the publish, fails it with [InstallCancelled], nothing published.
  */
 internal fun publishStored(
     name: String,
     store: StoreLayout,
     snapshot: SnapshotRef,
+    cancelled: () -> Boolean = { false },
     serve: (StoredGeneration) -> DatasetGeneration?,
 ): StoredServe {
     val stored =
@@ -130,6 +141,7 @@ internal fun publishStored(
             else -> return StoredServe.Failed("$name does not read ($read)")
         }
     val generation = serve(stored) ?: return StoredServe.Failed("$name does not serve")
+    if (cancelled()) return StoredServe.Failed("cancelled before publishing $name", InstallCancelled())
     val current = snapshot.snapshot
     snapshot.publish(
         GenerationSnapshot(
@@ -138,5 +150,5 @@ internal fun publishStored(
             current.coverageEndMillis,
         ),
     )
-    return StoredServe.Served(name, stored.generationId, stored.timestampMillis)
+    return StoredServe.Served(name, stored.generationId, stored.timestampMillis, stored)
 }

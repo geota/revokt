@@ -38,6 +38,11 @@ import kotlin.test.assertTrue
  * engine serves, that re-verifies, and the seed installs otherwise. Split from [SeedLoaderStoreTest].
  */
 internal class SeedAdoptTest : SeedFixture() {
+    private fun source(seed: Seed): SeedSource {
+        val bytes = seed.bytes()
+        return SeedSource.of { ByteArrayInputStream(bytes) }
+    }
+
     /** [name]'s generation file with [signature], under [leaf], at [ts]: another file, under another name. */
     private fun variant(
         name: String,
@@ -151,6 +156,54 @@ internal class SeedAdoptTest : SeedFixture() {
         val written = setOf(pointerKey, updaterKey)
         assertEquals(before - written, contents() - written, "only the pointer and updater.json are written")
         assertIs<StoreRead.Found<*>>(store.readGeneration(newest), "kept")
+    }
+
+    @Test
+    fun `an adoptee the engine refuses is never the adopted pointer's previous, though the old pointer names it`() {
+        // A valid pointer {live: missing, previous: A}: rule (b). A, the newest, passes Load's steps 1 to 3 and the engine
+        // refuses it; B is adopted. The candidate rule would take A as previous; a refused adoptee is no fallback.
+        val b = installedAt(ts + hour)
+        val a = installedAt(ts + 2 * hour)
+        store.point(Pointer("e".repeat(64), a))
+        reset(keepStore = true)
+        val engine = TestEngine()
+        engine.onPrepare = { check(it.generationId != "${ts + 2 * hour}/${delta.id}") { "refused" } }
+        val refused = HashSet<String>()
+        val adopted = assertIs<SeedLoad.Adopted>(loader(source(Seed()), engine).load(ts + hour, refused = refused))
+        assertEquals(b, adopted.name)
+        assertEquals(Pointer(b, null), (store.pointer() as StoreRead.Found).value)
+        assertEquals(setOf(a), refused, "reported to the recovery attempt")
+        assertIs<StoreRead.Found<*>>(store.readGeneration(a), "kept")
+    }
+
+    @Test
+    fun `a store read fault after the adoptee is published never reports it unactivated`() {
+        // Armed once the engine activates the adoptee: the flip reads nothing of it again, so a fault of its file is
+        // not met; one of the pointer fails the flip after activation, and updater.json is not written.
+        val newer = installedAt(ts + hour)
+        storage.inner.delete(pointerKey)
+        reset(keepStore = true)
+        val record = updater()
+        for (key in listOf(store.generationKey(newer), pointerKey)) {
+            val engine = TestEngine()
+            var armed = false
+            engine.onActivate = { armed = true }
+            storage.failRead = { if (armed && it == key) IOException("read after the publish") else null }
+            val load = loader(source(Seed()), engine).load(ts + hour)
+            storage.failRead = { null }
+            assertEquals(newer, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile, key)
+            if (key == pointerKey) {
+                failed(load, "read after the publish", activated = true)
+                assertEquals(StoreRead.Absent, store.pointer())
+            } else {
+                assertEquals(newer, assertIs<SeedLoad.Adopted>(load, "$load").name)
+                assertEquals(Pointer(newer, null), (store.pointer() as StoreRead.Found).value)
+                storage.inner.delete(pointerKey)
+                store.writeUpdater(record, ts)
+            }
+            assertEquals(record, updater(), key)
+            reset(keepStore = true)
+        }
     }
 
     @Test

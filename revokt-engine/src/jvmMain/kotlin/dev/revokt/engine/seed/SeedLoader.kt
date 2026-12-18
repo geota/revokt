@@ -331,6 +331,10 @@ internal class SeedLoader(
      * the start's passes add up to each fault once. [cancelled] is the install's ([install]): read between `prepare` and
      * `activate`, true ends the load as [SeedLoad.Failed], not activated and not logged (spec §5.1 outcome (i)).
      *
+     * [refused] collects each adopt candidate whose serve failed (the engine refused it, or a records-only handler did),
+     * across the passes of one recovery attempt when the caller passes one set: none becomes a `previous` of an install
+     * or a flip of that attempt, and the caller keeps them out of its chain's fallback; their files are kept.
+     *
      * [sync] is the seed re-check of `sync()` with no fetching source (spec §4 `sync`): a completed attempt, so every
      * `updater.json` it writes records `datasetLastAttemptAtMillis` = now ([attempted]), and an install is pruned to as
      * a sync install is, when the pointer read `Found` before it with every generation it named passing Load's steps 1
@@ -345,8 +349,9 @@ internal class SeedLoader(
         cancelled: () -> Boolean = this.cancelled,
         sync: Boolean = false,
         read: SeedRead = read(),
+        refused: MutableSet<String> = HashSet(),
     ): SeedLoad =
-        Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read).run().also { load ->
+        Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read, refused).run().also { load ->
             // A fatal cause any load of the read met is the logical load's: resetState() reports it (#563 review).
             val cause = (load as? SeedLoad.Failed)?.cause ?: (load as? SeedLoad.Unreadable)?.cause
             if (cause != null && isFatal(cause)) (read as? SeedRead.Read)?.noteFatal(cause)
@@ -407,6 +412,7 @@ internal class SeedLoader(
         private val cancelled: () -> Boolean,
         private val sync: Boolean,
         private val seed: SeedRead,
+        private val refused: MutableSet<String>,
     ) {
         /**
          * The files the adopt scan passes over without counting them: [excluded], and at the re-check the generation the
@@ -442,9 +448,9 @@ internal class SeedLoader(
         fun run(): SeedLoad =
             try {
                 steps()
-            } catch (thrown: Throwable) {
-                // A store read a handler's callback made that threw is the store's, with its own cause (installRecords).
-                val t = (thrown as? StoreReadThrew)?.cause ?: thrown
+            } catch (e: Escaped) {
+                throw e.thrown
+            } catch (t: Throwable) {
                 restoreInterrupt(t)
                 thrown(t)
             }
@@ -736,7 +742,9 @@ internal class SeedLoader(
          * A serve that fails is one store failure. At the re-check it is [SeedLoad.Failed] (`ENGINE_FAILED` when the
          * engine refused it, else `STORE_FAILED`), so the next re-check runs rule (b) again; at `start()` it is null, and
          * the scan goes on to the next candidate and then the seed, as the recovery chain falls past a generation that
-         * does not load.
+         * does not load, and the candidate joins [refused]. `close()`'s cancellation seen between `prepare` and `activate`
+         * ends the load as cancelled, nothing activated or written; at `start()` a fatal error of the serve leaves the
+         * load ([Escaped]), as it left the recovery chain.
          */
         private fun adopt(
             stored: Stored,
@@ -745,9 +753,29 @@ internal class SeedLoader(
         ): SeedLoad? {
             committing()?.let { return it }
             val before = snapshot.servedFile(dataset)
-            val served = stored { served(name, stored.updater) }
+            val served =
+                try {
+                    stored { served(name, stored.updater) }
+                } catch (t: Throwable) {
+                    // At start() a fatal error of the serve (a store read's, or a records-only handler's, directly or as
+                    // a StoreReadThrew's cause) leaves the load as the recovery chain's did, read unresolved (#574 review).
+                    if (!sync && isFatal((t as? StoreReadThrew)?.cause ?: t)) throw Escaped(t)
+                    throw t
+                }
             if (served is StoredServe.Failed) {
+                // close() between prepare and activate: nothing activated or written, and the scan stops (§5.1 (i)).
+                if (served.cause is InstallCancelled) {
+                    return SeedLoad.Failed(
+                        SyncFailure.INTERNAL_ERROR,
+                        "cancelled before a write",
+                        served.cause,
+                        false,
+                        storeFailures,
+                    )
+                }
                 fault(name)
+                // Never this start's `previous`, nor its chain's fallback; its file is kept (#574 review).
+                refused += name
                 logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
                 if (!sync) return null
                 val failure = if (served.cause != null) SyncFailure.ENGINE_FAILED else SyncFailure.STORE_FAILED
@@ -761,8 +789,8 @@ internal class SeedLoader(
             }
             val id = (served as StoredServe.Served).generationId
             logger.safeLog(LogLevel.INFO, "${store.root}: adopted and served $id, newer than the seed")
-            val generation =
-                stored { checkNotNull((store.stored(name) as? StoreRead.Found)?.value) { "$name is gone" } }
+            // The generation Load read for the serve: no read between the publish and the flip (#574 review).
+            val generation = served.generation
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))
             return flipped(generation, updated, before, activated = true) {
@@ -781,9 +809,11 @@ internal class SeedLoader(
             name: String,
             updater: UpdaterRecord,
         ): StoredServe {
-            val serve = serve ?: return serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger)
+            val serve =
+                serve
+                    ?: return serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger, cancelled)
             return try {
-                publishStored(name, store, snapshot) { serve(it, updater) }
+                publishStored(name, store, snapshot, cancelled) { serve(it, updater) }
             } catch (t: StoreReadThrew) {
                 throw t
             } catch (t: Throwable) {
@@ -839,7 +869,8 @@ internal class SeedLoader(
             activated: Boolean,
             done: () -> SeedLoad,
         ): SeedLoad {
-            val publication = Publication(false, null, true, now, pointerCounted = true, counted = counted + unloadable)
+            val publication =
+                Publication(false, null, true, now, true, counted + unloadable, excluded = refused)
             val result = stored { reflip(generation, store, snapshot, publication, updated, before) }
             storeFailures += result.storeFailures
             return when (result) {
@@ -1031,6 +1062,7 @@ internal class SeedLoader(
                     now,
                     pointerCounted = true,
                     counted = counted + unloadable,
+                    excluded = refused,
                 )
             installing = true
             val others = (seed as? SeedRead.Read)?.beforeActivate ?: { true }
@@ -1061,7 +1093,15 @@ internal class SeedLoader(
                 )
             val gateOpen = !policy.fetchingSource || (read.datasetLastAttemptAtMillis ?: Long.MIN_VALUE) >= now
             val publication =
-                Publication(true, file.seedFormat, gateOpen, now, pointerCounted = true, counted = counted + unloadable)
+                Publication(
+                    true,
+                    file.seedFormat,
+                    gateOpen,
+                    now,
+                    pointerCounted = true,
+                    counted = counted + unloadable,
+                    excluded = refused,
+                )
             installing = true
             val serve = checkNotNull(serve)
             val result = installRecords(file, store, snapshot, publication, updated, logger) { serve(it, updated) }
@@ -1169,6 +1209,14 @@ internal class SeedLoader(
 }
 
 private fun fail(message: String): Nothing = throw SeedFormatException(message)
+
+/**
+ * A throwable a load lets out ([thrown]) instead of ending as a [SeedLoad]: at `start()`, a fatal error of a rule (b)
+ * adoption's serve, which the recovery chain rethrows as it did when it served the adoptee itself.
+ */
+private class Escaped(
+    val thrown: Throwable,
+) : RuntimeException(null, null, false, false)
 
 /** A seed's `records.json` once [verifySignedRecords] verified it: its records, its signed `<ts>` and the x5u path. */
 internal class SignedRecords(

@@ -32,6 +32,7 @@ import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetChain
 import dev.revokt.engine.update.OneCrlDatasetSync
+import dev.revokt.engine.update.StoreReadThrew
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import kotlin.random.Random
@@ -43,6 +44,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -434,6 +436,30 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
             assertNotEquals(name, pointer.live, what)
             assertNotEquals(name, pointer.previous, what)
             assertEquals(oneTs, oneCrlUpdater().watermarkMillis, "$what: the seed's, never the adoptee's")
+        }
+    }
+
+    @Test
+    fun `the chain's seed step - an adoptee whose handler throws a fatal error rethrows it, the read unresolved`() {
+        // As when the chain served the adoptee itself: the original fatal error, directly or as a StoreReadThrew's
+        // cause, leaves recover() before any fallback, and the read stays unresolved (#574 review).
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val inner = chain()
+        for (wrapped in listOf(false, true)) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            reset(keepStore = true)
+            val before = contents()
+            val oom = OutOfMemoryError("injected: the handler")
+            val chain =
+                DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                    if (stored.name == name) throw if (wrapped) StoreReadThrew(oom) else oom
+                    inner.serve(stored, updater, live)
+                }
+            val thrown = assertFailsWith<OutOfMemoryError> { seeded(seed2(), chain).recover(now) }
+            assertSame(oom, thrown, "wrapped=$wrapped")
+            assertTrue(chain.unresolved, "wrapped=$wrapped")
+            assertNull(oneCrl()?.generationId, "wrapped=$wrapped: nothing published, no fallback")
+            assertEquals(before, contents(), "wrapped=$wrapped: nothing written")
         }
     }
 
