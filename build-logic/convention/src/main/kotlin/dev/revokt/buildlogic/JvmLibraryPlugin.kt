@@ -97,6 +97,9 @@ class JvmLibraryPlugin : Plugin<Project> {
         tasks.named("check") { dependsOn(verifyPomLicenses, verifyDependencyScopes) }
 
         configurePublishingPom()
+        // Spec §9.1 and #573: a target in src/test/kotlin gets the nightly harness's drivers.
+        registerJvmFuzzDrivers()
+        disableKoverWhileFuzzing()
 
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()

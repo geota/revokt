@@ -642,7 +642,8 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   deleted within 14 days with a maintainer's written reason.
 - Every parser or decoder that reads bytes it did not produce has a Jazzer `@FuzzTest` (JUnit ≥ 5.9) with the
   static `fuzzerTestOneInput` wrapper in the same PR (§9.1), and states its `-max_len` (the cap + 1) in its KDoc;
-  `./gradlew fuzzTargets` discovers it, so the nightly runs it with no workflow change. A target that calls the
+  `./gradlew fuzzTargets` discovers it (in a Kotlin Multiplatform module's `src/jvmTest`, or a plain-JVM module's
+  `src/test`, #573), so the nightly runs it with no workflow change. A target that calls the
   `revokt-oracle` cdylib in process lives in revokt-engine's `src/jvmOracle` (DECISIONS B112), beside its JDK-only
   target in `src/jvmTest`: `fuzzTargets` marks it `oracle`, and `fuzz.yml` builds the cdylib and runs it, and its
   replay, minimiser and merge, under `-Prevokt.native` (B115).
