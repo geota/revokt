@@ -3,8 +3,9 @@
 """Tests of the seed job's scripts (release-seed.yml): seed_predicate.sh, seed_floor.sh and seed_verify.sh.
 
 The jars are built here with zipfile in the seed jar's layout; `gh` is a fake on PATH that serves canned releases,
-assets and verified attestations from a directory, and fails unless called with the signer workflow and source ref the
-floor check must pass. SEED_VERIFY is a fake that prints the jar's records.json <ts> unless told otherwise, and
+tags, assets (by release id and asset id) and verified attestations from a directory, and fails unless called with the
+signer workflow, source ref and source digest the floor check must pass: the commit each jar was attested from is the
+attestation's, so a jar under a tag at another commit does not verify. SEED_VERIFY is a fake that prints the jar's records.json <ts> unless told otherwise, and
 seed_verify.sh runs over a fake gradlew. Nothing reaches the network and no Gradle runs.
 """
 
@@ -36,24 +37,32 @@ case "$1 ${2:-}" in
   "api --paginate")
     [ ! -e "$d/api-fails" ] || { echo "HTTP 502" >&2; exit 1; }
     case $3 in
-      *matching-refs*) if [ -f "$d/refs.json" ]; then cat "$d/refs.json"; else echo '[]'; fi ;;
+      *matching-refs*)
+        [ ! -e "$d/refs-fail" ] || { echo "HTTP 502" >&2; exit 1; }
+        if [ -f "$d/refs.json" ]; then cat "$d/refs.json"; else echo '[]'; fi ;;
+      */releases/*/assets*)
+        id=${3#repos/$FAKE_REPO/releases/}; id=${id%%/*}
+        [ -f "$d/releases/$id.json" ] || { echo "HTTP 404" >&2; exit 1; }
+        cat "$d/releases/$id.json" ;;
+      # --paginate prints each page's array in turn.
       *) cat "$d/releases.json" ;;
     esac ;;
-  "release download")
-    tag=$3; shift 3
-    pattern="" out=""
-    while [ $# -gt 0 ]; do
-      case $1 in --pattern) pattern=$2; shift 2 ;; --dir) out=$2; shift 2 ;; *) shift ;; esac
-    done
-    [ -f "$d/assets/$tag/$pattern" ] || { echo "no assets match" >&2; exit 1; }
-    cp "$d/assets/$tag/$pattern" "$out/" ;;
+  "api -H")
+    [ "$3" = "Accept: application/octet-stream" ] || { echo "fake gh: unexpected $*" >&2; exit 3; }
+    id=${4#repos/$FAKE_REPO/releases/assets/}
+    echo "$id" >>"$d/downloads"
+    [ -f "$d/blobs/$id" ] || { echo "HTTP 404" >&2; exit 1; }
+    cat "$d/blobs/$id" ;;
   "attestation verify")
     file=$3; shift 3
     args=" $* "
     [[ $args == *" --repo $FAKE_REPO "* && $args == *" --signer-workflow $FAKE_SIGNER "* &&
-       $args == *" --source-ref refs/heads/main "* && $args == *" --deny-self-hosted-runners "* ]] ||
+       $args == *" --source-ref refs/heads/main "* && $args == *" --deny-self-hosted-runners "* &&
+       $args == *" --source-digest "* ]] ||
       { echo "unexpected verify flags: $*" >&2; exit 3; }
     [ ! -e "$d/attest-fails" ] || exit 1
+    # The jar was attested from the commit its .commit file names.
+    [[ $args == *" --source-digest $(cat "$d/verified/$(basename "$file").commit") "* ]] || exit 1
     [ ! -e "$d/unattested/$(basename "$file")" ] || exit 1
     if [[ $args == *" --predicate-type "* ]]; then
       # The jar is attested under the predicate type its .type file names (seed-v1 when there is none).
@@ -66,6 +75,16 @@ case "$1 ${2:-}" in
     fi ;;
   *) echo "fake gh: unexpected $*" >&2; exit 3 ;;
 esac
+"""
+
+FAKE_SHA256SUM = r"""#!/usr/bin/env bash
+# A fake sha256sum for test_seed_scripts.py: the real one ($REAL_SHA256SUM) on standard input; on a file it fails when
+# $FAKE_GH_DIR/sha-fails exists and prints a short digest when $FAKE_GH_DIR/sha-short exists.
+set -euo pipefail
+d=${FAKE_GH_DIR:?}
+if [ $# -gt 0 ] && [ -e "$d/sha-fails" ]; then echo "read error" >&2; exit 1; fi
+if [ $# -gt 0 ] && [ -e "$d/sha-short" ]; then echo "abc  ${!#}"; exit 0; fi
+exec "${REAL_SHA256SUM:?}" "$@"
 """
 
 FAKE_VERIFY = r"""#!/usr/bin/env bash
@@ -98,6 +117,11 @@ for a in "$@"; do
 done
 [ -z "${FAKE_TS+x}" ] || printf '%b' "$FAKE_TS" >|"$out"
 """
+
+
+def commit(version):
+    """The commit a release of [version] was built at, 40 hex."""
+    return hashlib.sha1(version.encode()).hexdigest()
 
 
 def seed_zip(channel, ts, attachments, header_ts=None, header_channel=None, hash_override=None, extra_records=(),
@@ -316,17 +340,29 @@ class FloorTest(Base):
         fake = self.gh / "bin" / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(0o755)
+        sha = self.gh / "bin" / "sha256sum"
+        sha.write_text(FAKE_SHA256SUM)
+        sha.chmod(0o755)
         self.new = self.tmp / "new"
         self.new.mkdir()
         self.output = self.tmp / "github_output"
         self.output.write_text("")
+        self.ids = {}
+        self.refs = {}
         self.releases([])
         self.verify = self.tmp / "verify"
         self.verify.mkdir()
         (self.verify / "seed_verify.sh").write_text(FAKE_VERIFY)
 
-    def releases(self, entries):
-        (self.gh / "releases.json").write_text(json.dumps(entries))
+    def releases(self, *pages):
+        """The release listing, one JSON array per page, as gh api --paginate prints it; a release made with
+        prev_release gets its id."""
+        pages = [[{"id": self.ids.get(r["tag_name"], 999), **r} for r in page] for page in (pages or ([],))]
+        (self.gh / "releases.json").write_text("\n".join(json.dumps(page) for page in pages))
+
+    def tag(self, tag, sha, kind="commit"):
+        self.refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}}
+        (self.gh / "refs.json").write_text(json.dumps(list(self.refs.values())))
 
     def new_jars(self, ts, onecrl_ts=None):
         for ch in ("compat", "default"):
@@ -334,17 +370,28 @@ class FloorTest(Base):
                      seed_zip(ch, ts, default_attachments(ch), onecrl_ts=onecrl_ts))
 
     def prev_release(self, ts, attested_ts=None, skip=(), version=None, predicates=None, attested=True,
-                     onecrl_ts=None, attested_type=None):
+                     onecrl_ts=None, attested_type=None, tagged=True, rid=None):
+        """A release with both channels' jars (but those in [skip]), by id; when [tagged], its tag at the commit the
+        jars' attestations name (a draft has no tag). [rid] gives a release that is not the tag's listed one its id."""
         version = version or self.PREV
         tag = f"seed-{version}"
-        assets = self.gh / "assets" / tag
-        assets.mkdir(parents=True, exist_ok=True)
+        if rid is None:
+            rid = self.ids.setdefault(tag, 100 + len(self.ids))
+        (self.gh / "releases").mkdir(exist_ok=True)
+        (self.gh / "blobs").mkdir(exist_ok=True)
         (self.gh / "verified").mkdir(exist_ok=True)
-        for ch in ("compat", "default"):
+        listed = [{"id": 10 * rid, "name": f"revokt-seed-{version}.intoto.jsonl"}]
+        (self.gh / "blobs" / str(10 * rid)).write_text("{}")
+        if tagged:
+            self.tag(tag, commit(version))
+        for i, ch in enumerate(("compat", "default"), 1):
             if ch in skip:
                 continue
             name = f"revokt-seed-{ch}-{version}.jar"
-            seed_jar(assets / name, ch, seed_zip(ch, ts, default_attachments(ch), onecrl_ts=onecrl_ts))
+            seed_jar(self.gh / "blobs" / str(10 * rid + i), ch,
+                     seed_zip(ch, ts, default_attachments(ch), onecrl_ts=onecrl_ts))
+            listed.append({"id": 10 * rid + i, "name": name})
+            (self.gh / "verified" / f"{name}.commit").write_text(commit(version))
             (self.gh / "verified" / f"{name}.type").write_text(
                 attested_type or (PREDICATE_TYPE if onecrl_ts is None else PREDICATE_TYPE_V2))
             if not attested:
@@ -354,15 +401,17 @@ class FloorTest(Base):
                          "recordsLastModified": attested_ts if attested_ts is not None else ts}
             if onecrl_ts is not None:
                 predicate["onecrl"] = {"recordsLastModified": onecrl_ts}
-            listed = predicates(ch, version, predicate) if predicates else [predicate]
+            stated = predicates(ch, version, predicate) if predicates else [predicate]
             (self.gh / "verified" / f"{name}.json").write_text(
-                json.dumps([{"verificationResult": {"statement": {"predicate": q}}} for q in listed]))
+                json.dumps([{"verificationResult": {"statement": {"predicate": q}}} for q in stated]))
+        (self.gh / "releases" / f"{rid}.json").write_text(json.dumps(listed))
         return tag
 
-    def floor(self, **overrides):
+    def floor(self, resolve=False, **overrides):
         env = {
             "PATH": f"{self.gh / 'bin'}{os.pathsep}{os.environ['PATH']}",
             "FAKE_GH_DIR": str(self.gh),
+            "REAL_SHA256SUM": shutil.which("sha256sum"),
             "FAKE_REPO": REPO,
             "FAKE_SIGNER": SIGNER,
             "FAKE_PREDICATE_TYPE": PREDICATE_TYPE,
@@ -376,14 +425,32 @@ class FloorTest(Base):
             "FAKE_VERIFY_DIR": str(self.verify),
         }
         env.update(overrides)
-        return self.run_script(FLOOR, self.NEW, self.new, env=env, drop=[k for k, v in overrides.items() if v is None])
+        args = ("--resolve", self.NEW) if resolve else (self.NEW, self.new)
+        return self.run_script(FLOOR, *args, env=env, drop=[k for k, v in overrides.items() if v is None])
 
     def verified(self):
         calls = self.verify / "calls"
         return calls.read_text().splitlines() if calls.exists() else []
 
     def published(self):
-        return self.output.read_text()
+        """The publish decision written, "" when none."""
+        return "".join(line + "\n" for line in self.output.read_text().splitlines() if line.startswith("publish="))
+
+    def outputs(self):
+        return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+
+    def floor_sha(self, version=None):
+        """floor-sha256 of the release of [version]: the SHA-256 of `sha256sum`'s lines for its two jars."""
+        version = version or self.PREV
+        rid = self.ids[f"seed-{version}"]
+        lines = "".join(
+            f"{hashlib.sha256((self.gh / 'blobs' / str(10 * rid + i)).read_bytes()).hexdigest()}  "
+            f"revokt-seed-{ch}-{version}.jar\n" for i, ch in enumerate(("compat", "default"), 1))
+        return hashlib.sha256(lines.encode()).hexdigest()
+
+    def downloads(self):
+        log = self.gh / "downloads"
+        return log.read_text().split() if log.exists() else []
 
     def test_first_release_has_no_floor(self):
         self.new_jars(2000)
@@ -423,20 +490,150 @@ class FloorTest(Base):
         self.new_jars(1500)
         older = self.prev_release(2000, version="2026.11.16")
         newest = self.prev_release(1000)
-        draft = self.prev_release(9000, version="2026.11.29")
-        self.releases([{"tag_name": draft, "draft": True}, {"tag_name": "v0.2.0", "draft": False},
-                       {"tag_name": newest, "draft": False}, {"tag_name": older, "draft": False},
+        oldest = self.prev_release(3000, version="2026.11.09")
+        draft = self.prev_release(9000, version="2026.11.29", tagged=False)
+        # Out of order across two pages: the newest on the second, ahead of an older one, so neither a resolver that
+        # reads the first page alone nor one that takes the last entry without sorting finds it; and a draft.
+        self.releases([{"tag_name": oldest, "draft": False}, {"tag_name": draft, "draft": True},
+                       {"tag_name": "v0.2.0", "draft": False}],
+                      [{"tag_name": newest, "draft": False}, {"tag_name": older, "draft": False},
                        {"tag_name": "seed-latest", "draft": False}])
         out = self.floor()
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(self.published(), "publish=true\n")
+        self.assertEqual(self.outputs(), {"publish": "true", "floor-tag": newest, "floor-sha256": self.floor_sha()})
+        rid = self.ids[newest]
+        self.assertEqual(self.downloads(), [str(10 * rid + 1), str(10 * rid + 2)])
+
+    def test_the_floor_is_written_with_the_decision_and_none_for_the_first_release(self):
+        self.new_jars(1000)
+        self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs(), {"publish": "false", "floor-tag": f"seed-{self.PREV}",
+                                          "floor-sha256": self.floor_sha()})
+        self.output.write_text("")
+        self.refs.clear()
+        (self.gh / "refs.json").unlink()
+        self.releases([])
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs(), {"publish": "true", "floor-tag": "", "floor-sha256": ""})
+
+    # The publish job's recheck (--resolve): the same floor, by its tag and jars' digest, with nothing verified again.
+
+    def test_resolve_writes_the_floor_the_full_check_wrote(self):
+        self.new_jars(2000)
+        self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        full = self.outputs()
+        self.output.write_text("")
+        out = self.floor(resolve=True, PREDICATE_TYPE_V1=None, PREDICATE_TYPE_V2=None, SIGNER_WORKFLOW=None,
+                         SEED_VERIFY=None, FAKE_VERIFY_DIR=None)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs(), {"floor-tag": full["floor-tag"], "floor-sha256": full["floor-sha256"]})
+        self.assertEqual(len(self.verified()), 2, "--resolve verified the floor again")
+
+    def test_resolve_follows_a_floor_that_moved(self):
+        self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+        out = self.floor(resolve=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        before = self.outputs()
+        # The same tag, another jar: the digest changes.
+        self.output.write_text("")
+        self.prev_release(1001)
+        out = self.floor(resolve=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs()["floor-tag"], before["floor-tag"])
+        self.assertNotEqual(self.outputs()["floor-sha256"], before["floor-sha256"])
+        # A newer release: the tag changes.
+        self.output.write_text("")
+        newer = self.prev_release(1002, version="2026.11.27")
+        self.releases([{"tag_name": f"seed-{self.PREV}", "draft": False}, {"tag_name": newer, "draft": False}])
+        out = self.floor(resolve=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs(), {"floor-tag": newer, "floor-sha256": self.floor_sha("2026.11.27")})
+        # No release or tag: an empty floor.
+        self.output.write_text("")
+        self.refs.clear()
+        (self.gh / "refs.json").unlink()
+        self.releases([])
+        out = self.floor(resolve=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.outputs(), {"floor-tag": "", "floor-sha256": ""})
+
+    def test_resolve_fails_closed_as_the_full_check_does(self):
+        tag = self.prev_release(1000)
+        older = self.prev_release(900, version="2026.11.16")
+        self.releases([{"tag_name": older, "draft": False}])
+        out = self.floor(resolve=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"the newest seed tag {tag} has no published release (the newest published is {older})",
+                      out.stderr)
+        self.assertEqual(self.output.read_text(), "")
+
+    # The release's commit (#583): the jars must be attested from the commit its tag names.
+
+    def test_an_authentic_jar_under_a_tag_at_another_commit_fails(self):
+        # The jars and their attestations are genuine, from the commit of an abandoned run; the tag names another.
+        self.new_jars(2000)
+        tag = self.prev_release(1000)
+        self.releases([{"tag_name": tag, "draft": False}])
+        other = commit("another run")
+        self.tag(tag, other)
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"has no provenance from {SIGNER} on main at {other}, the commit its tag names", out.stderr)
+        self.assertEqual(self.output.read_text(), "")
+
+    def test_a_tag_that_is_not_a_lightweight_tag_on_a_commit_fails(self):
+        self.new_jars(2000)
+        tag = self.prev_release(1000)
+        self.releases([{"tag_name": tag, "draft": False}])
+        for kind, sha in (("tag", commit(self.PREV)), ("commit", "abc"), ("commit", commit(self.PREV).upper())):
+            for resolve in (False, True):
+                with self.subTest(kind=kind, sha=sha, resolve=resolve):
+                    self.tag(tag, sha, kind)
+                    out = self.floor(resolve=resolve)
+                    self.assertEqual(out.returncode, 1)
+                    self.assertIn(f"the tag {tag} is not a lightweight tag on a commit", out.stderr)
+                    self.assertEqual(self.downloads(), [], "a jar was downloaded")
+                    self.assertEqual(self.output.read_text(), "")
+
+    def test_the_jars_are_fetched_by_the_published_release_s_id(self):
+        # A draft under the same tag name holds other jars of the same names: never the ones read.
+        # Read, the draft's jars would fail: they hold <ts> 500, the attestations 1000.
+        self.new_jars(2000)
+        self.prev_release(500, tagged=False, rid=900)
+        tag = self.prev_release(1000)
+        rid = self.ids[tag]
+        self.releases([{"id": 900, "tag_name": tag, "draft": True}, {"tag_name": tag, "draft": False}])
+        out = self.floor()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.downloads(), [str(10 * rid + 1), str(10 * rid + 2)])
+
+    def test_jars_that_cannot_be_hashed_write_nothing(self):
+        for flag, says in (("sha-fails", "cannot hash"), ("sha-short", "is not 64 hex digits")):
+            for resolve in (False, True):
+                with self.subTest(flag=flag, resolve=resolve):
+                    self.new_jars(2000)
+                    self.output.write_text("")
+                    self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+                    (self.gh / flag).write_text("")
+                    try:
+                        out = self.floor(resolve=resolve)
+                        self.assertEqual(out.returncode, 1, out.stdout)
+                        self.assertIn(says, out.stderr)
+                        self.assertEqual(self.output.read_text(), "")
+                    finally:
+                        (self.gh / flag).unlink()
 
     def test_a_previous_release_without_a_channel_jar_fails_closed(self):
         self.new_jars(2000)
         self.releases([{"tag_name": self.prev_release(1000, skip=("default",)), "draft": False}])
         out = self.floor()
         self.assertEqual(out.returncode, 1)
-        self.assertIn("has no revokt-seed-default-2026.11.23.jar", out.stderr)
+        self.assertIn("has no single revokt-seed-default-2026.11.23.jar", out.stderr)
 
     def test_an_unverifiable_previous_release_fails_closed(self):
         self.new_jars(2000)
@@ -653,11 +850,41 @@ class FloorTest(Base):
     def test_seed_tags_without_a_published_seed_release_fail(self):
         self.new_jars(2000)
         self.releases([{"tag_name": "v0.2.0", "draft": False}])
-        (self.gh / "refs.json").write_text(json.dumps([{"ref": "refs/tags/seed-2026.11.23"}]))
+        self.tag(f"seed-{self.PREV}", commit(self.PREV))
         out = self.floor()
         self.assertEqual(out.returncode, 1)
-        self.assertIn("seed tags exist but no published seed release does", out.stderr)
-        self.assertEqual(self.published(), "")
+        self.assertIn(f"the newest seed tag seed-{self.PREV} has no published release (the newest published is none)",
+                      out.stderr)
+        self.assertEqual(self.output.read_text(), "")
+
+    def test_a_newer_orphan_tag_never_lowers_the_floor_to_an_older_release(self):
+        self.new_jars(2000)
+        older = self.prev_release(1000, version="2026.11.16")
+        self.releases([{"tag_name": older, "draft": False}])
+        self.tag(f"seed-{self.PREV}", commit(self.PREV))
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"the newest seed tag seed-{self.PREV} has no published release (the newest published is {older})",
+                      out.stderr)
+        self.assertEqual(self.downloads(), [], "the older release was downloaded")
+        self.assertEqual(self.output.read_text(), "")
+
+    def test_a_published_release_without_its_tag_fails(self):
+        self.new_jars(2000)
+        tag = self.prev_release(1000, tagged=False)
+        self.releases([{"tag_name": tag, "draft": False}])
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn(f"the seed release {tag} has no tag", out.stderr)
+
+    def test_a_tag_query_failure_fails_and_sets_nothing(self):
+        self.new_jars(2000)
+        self.releases([{"tag_name": self.prev_release(1000), "draft": False}])
+        (self.gh / "refs-fail").write_text("")
+        out = self.floor()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("cannot list the seed tags", out.stderr)
+        self.assertEqual(self.output.read_text(), "")
 
     def test_a_previous_release_not_older_than_the_version_fails(self):
         self.new_jars(2000)

@@ -54,7 +54,8 @@ are that JDK's zlib's (spec §6.5). The `jdk` fields name that build.
   ```
 
   Without `--predicate-type`, the same command checks the provenance attestation.
-- The job's monotonic freshness check (spec §7.2) verifies the last seed release's jar this way. It requires the jar's
-  own `<ts>` to equal the attested `recordsLastModified`, and refuses a new seed whose `<ts>` is older.
+- The job's monotonic freshness check (spec §7.2) verifies the last seed release's jar this way, from the commit
+  that release's tag names (`--source-digest <commit>`). It requires the jar's own `<ts>` to equal the attested
+  `recordsLastModified`, and refuses a new seed whose `<ts>` is older.
 
 A change to these fields that a reader would notice is version 2, under a new predicate type. Version 1 stays as it is.

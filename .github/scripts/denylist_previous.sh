@@ -4,13 +4,16 @@
 #
 # The denylist job's previous release (onecrl.md §3, docs/attestation/denylist-v1.md "Use"). The job releases only when
 # its spkiSha256 differs from the last release's, so it needs that release's file, verified. The last release is the
-# highest published denylist-YYYY.MM.DD release; drafts don't count. Its jar must pass `gh attestation verify` twice, as
-# this workflow's work on main: once for provenance, once for the denylist-v1 predicate, whose version, file.name and
-# file.sha256 must be that release's and its jar's file. The job (:revokt-denylist:writeDenylist) then reads the file,
-# fails unless the engine's loader loads it, and compares the entries.
+# highest published denylist-YYYY.MM.DD release; drafts don't count. Its jar is fetched by that release's id and the
+# asset's id, never by a name, and must pass `gh attestation verify` twice, as this workflow's work on main at the commit
+# the release's tag names: once for provenance, once for the denylist-v1 predicate, whose version, file.name and
+# file.sha256 must be that release's and its jar's file. So a jar attested by another run (an abandoned publish attempt,
+# say) never passes under a tag at another commit. The job (:revokt-denylist:writeDenylist) then reads the file, fails
+# unless the engine's loader loads it, and compares the entries.
 # The first release has none. The newest denylist-* tag must have a published release, so deleting releases neither
-# resets the comparison nor lowers it to an older release. A previous release that is missing its jar, or whose attestations do not
-# verify, fails the run: the maintainer repairs it by hand.
+# resets the comparison nor lowers it to an older release. A previous release that is missing its jar, whose tag is not
+# a lightweight tag on a commit (the only kind this workflow makes), or whose attestations do not verify, fails the run:
+# the maintainer repairs it by hand.
 #
 #   denylist_previous.sh <version> <dir>   downloads the previous jar into <dir>; writes previous=<its path>,
 #                                          previous-tag=<its tag> and previous-sha256=<the jar's SHA-256>, each empty
@@ -52,18 +55,35 @@ fi
 prev_version=${prev#denylist-}
 [[ "$prev_version" < "$version" ]] || fail "the newest denylist release $prev is not older than $version"
 
+# The release by its id, and the commit its tag names: the attestations must be that commit's.
+release_id=$(printf '%s\n' "$releases" | jq -rs --arg t "$prev" '
+  [.[][] | select(.tag_name == $t and (.draft | not))]
+  | if length == 1 and (.[0].id | type == "number") then .[0].id else error("not one release") end') ||
+  fail "there is not one published release $prev: ask the maintainer"
+commit=$(printf '%s\n' "$refs" | jq -rs --arg r "refs/tags/$prev" '
+  [.[][] | select(.ref == $r)]
+  | if length == 1 and .[0].object.type == "commit" and (.[0].object.sha | test("^[0-9a-f]{40}$")) then .[0].object.sha
+    else error("not a commit") end') ||
+  fail "the tag $prev is not a lightweight tag on a commit: ask the maintainer"
+
 name="revokt-denylist-$prev_version.jar"
 jar="$(cd "$dir" && pwd)/$name"
-gh release download "$prev" --repo "$repo" --pattern "$name" --dir "$dir" >/dev/null 2>&1 ||
-  fail "$prev has no $name: repair or delete that release by hand"
-[ -f "$jar" ] || fail "$prev has no $name: repair or delete that release by hand"
-verify=(--repo "$repo" --signer-workflow "$SIGNER_WORKFLOW" --source-ref refs/heads/main --deny-self-hosted-runners)
+assets=$(gh api --paginate "repos/$repo/releases/$release_id/assets?per_page=100") || fail "cannot list $prev's assets"
+asset_id=$(printf '%s\n' "$assets" | jq -rs --arg n "$name" '
+  [.[][] | select(.name == $n)]
+  | if length == 1 and (.[0].id | type == "number") then .[0].id else error("not one asset") end') ||
+  fail "$prev has no single $name: repair or delete that release by hand"
+gh api -H "Accept: application/octet-stream" "repos/$repo/releases/assets/$asset_id" >|"$jar" ||
+  fail "cannot download $prev's $name"
+verify=(--repo "$repo" --signer-workflow "$SIGNER_WORKFLOW" --source-ref refs/heads/main --source-digest "$commit"
+  --deny-self-hosted-runners)
 gh attestation verify "$jar" "${verify[@]}" >/dev/null ||
-  fail "$prev's $name has no provenance from $SIGNER_WORKFLOW on main"
+  fail "$prev's $name has no provenance from $SIGNER_WORKFLOW on main at $commit, the commit its tag names"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" --format json \
-  >|"$work/verified.json" || fail "$prev's $name has no denylist-v1 attestation from $SIGNER_WORKFLOW on main"
+  >|"$work/verified.json" ||
+  fail "$prev's $name has no denylist-v1 attestation from $SIGNER_WORKFLOW on main at $commit, the commit its tag names"
 file_sha=$(unzip -p "$jar" revokt/denylist.json | sha256sum | cut -d' ' -f1) || fail "cannot read $prev's $name"
 jq -e --arg v "$prev_version" --arg sha "$file_sha" '
   length > 0 and all(.[].verificationResult.statement.predicate;
