@@ -419,12 +419,15 @@ class PreloadIndexWiringTest {
         // end the moment B is served, before the loader goes on.
         val gated = CountDownLatch(1)
         val ungate = CountDownLatch(1)
+        var servedAtRelease: String? = null
         val hook = checkNotNull(revokt.runtime.snapshot.beforePublish)
         revokt.runtime.snapshot.beforePublish = { next, expose ->
             if (next.datasets[Dataset.INTERMEDIATES]?.generationId == "1800000003600") {
                 pause(gated, ungate)
                 hook(next) {
                     expose()
+                    // The reference serves B now, and only then is the handshake released.
+                    servedAtRelease = served(revokt)
                     resume.countDown()
                     joinUninterruptibly(handshake)
                 }
@@ -450,8 +453,12 @@ class PreloadIndexWiringTest {
         }
         closing.join(30_000)
         install.join(30_000)
+        // Only the exposure callback releases the handshake: still parked here is a failure, released so it ends.
+        val releasedByLoader = resume.count == 0L
         resume.countDown()
         handshake.join(30_000)
+        assertTrue(releasedByLoader, "the loader never served B, so the handshake was never released")
+        assertEquals("1800000003600", servedAtRelease, "B was served when the handshake was released")
         val verdict = verdicts.single()
         // B holds the chain's issuer: NOT_ENROLLED, allowed; A's index would have given ISSUER_UNKNOWN_TO_MOZILLA.
         assertEquals("1800000003600", verdict.dataStates[Dataset.INTERMEDIATES]?.generationId)
