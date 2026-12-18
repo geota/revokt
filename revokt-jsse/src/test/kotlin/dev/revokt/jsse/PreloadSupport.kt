@@ -31,13 +31,22 @@ internal fun Revokt.installPreload(
     certificates: List<X509Certificate>,
 ) {
     val pem = Base64.getMimeEncoder(64, "\n".toByteArray())
-    val bodies =
+    installPreloadBodies(
+        id,
         certificates.map {
             ("-----BEGIN CERTIFICATE-----\n" + pem.encodeToString(it.encoded) + "\n-----END CERTIFICATE-----\n")
                 .encodeToByteArray()
-        }
+        },
+    )
+}
+
+/** [installPreload] over the records' attachment [bodies] as served (each one PEM `CERTIFICATE` block). */
+internal fun Revokt.installPreloadBodies(
+    id: String,
+    bodies: List<ByteArray>,
+) {
     val set = PreloadSet.build(id, bodies, 1L shl 20)
-    check(set.certificates.size == certificates.size) { "a test certificate was left out of the preload set" }
+    check(set.certificates.size == bodies.size) { "a test certificate was left out of the preload set" }
     val generation =
         DatasetGeneration(
             generationId = id,
@@ -50,6 +59,17 @@ internal fun Revokt.installPreload(
             signedTimestampMillis = id.toLong(),
             preload = set,
         )
+    publishGeneration(Dataset.INTERMEDIATES, generation)
+}
+
+/**
+ * Publishes [generation] as [dataset]'s on [this] instance's loader, `generationEpoch++`, then the loader's state publish
+ * (which republishes a preload set to every index): an install's end, its sync being the engine's tests.
+ */
+internal fun Revokt.publishGeneration(
+    dataset: Dataset,
+    generation: DatasetGeneration,
+) {
     checkNotNull(loader)
         .submit {
             val ref = runtime.snapshot
@@ -57,7 +77,7 @@ internal fun Revokt.installPreload(
             ref.publish(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
-                    current.datasets + (Dataset.INTERMEDIATES to generation),
+                    current.datasets + (dataset to generation),
                     current.coverageEndMillis,
                 ),
             )

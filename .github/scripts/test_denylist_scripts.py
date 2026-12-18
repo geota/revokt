@@ -3,11 +3,13 @@
 """Tests of the denylist job's script (release-seed.yml): denylist_previous.sh.
 
 The jars are built here with zipfile in the denylist jar's layout; `gh` is a fake on PATH that serves canned releases,
-assets and verified attestations from a directory, and fails unless called with the signer workflow and source ref the
-script must pass. Nothing reaches the network and no Gradle runs.
+tags, assets (by release id and asset id) and verified attestations from a directory, and fails unless called with the
+signer workflow, source ref and source digest the script must pass: the commit each jar was attested from is the
+attestation's, so a jar under a tag at another commit does not verify. Nothing reaches the network and no Gradle runs.
 """
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -34,24 +36,29 @@ case "$1 ${2:-}" in
       *matching-refs*)
         [ ! -e "$d/refs-fail" ] || { echo "HTTP 502" >&2; exit 1; }
         if [ -f "$d/refs.json" ]; then cat "$d/refs.json"; else echo '[]'; fi ;;
+      */releases/*/assets*)
+        id=${3#repos/$FAKE_REPO/releases/}; id=${id%%/*}
+        [ -f "$d/releases/$id.json" ] || { echo "HTTP 404" >&2; exit 1; }
+        cat "$d/releases/$id.json" ;;
       # --paginate prints each page's array in turn.
       *) cat "$d/releases.json" ;;
     esac ;;
-  "release download")
-    tag=$3; shift 3
-    pattern="" out=""
-    while [ $# -gt 0 ]; do
-      case $1 in --pattern) pattern=$2; shift 2 ;; --dir) out=$2; shift 2 ;; *) shift ;; esac
-    done
-    [ -f "$d/assets/$tag/$pattern" ] || { echo "no assets match" >&2; exit 1; }
-    cp "$d/assets/$tag/$pattern" "$out/" ;;
+  "api -H")
+    [ "$3" = "Accept: application/octet-stream" ] || { echo "fake gh: unexpected $*" >&2; exit 3; }
+    id=${4#repos/$FAKE_REPO/releases/assets/}
+    echo "$id" >>"$d/downloads"
+    [ -f "$d/blobs/$id" ] || { echo "HTTP 404" >&2; exit 1; }
+    cat "$d/blobs/$id" ;;
   "attestation verify")
     file=$3; shift 3
     args=" $* "
     [[ $args == *" --repo $FAKE_REPO "* && $args == *" --signer-workflow $FAKE_SIGNER "* &&
-       $args == *" --source-ref refs/heads/main "* && $args == *" --deny-self-hosted-runners "* ]] ||
+       $args == *" --source-ref refs/heads/main "* && $args == *" --deny-self-hosted-runners "* &&
+       $args == *" --source-digest "* ]] ||
       { echo "unexpected verify flags: $*" >&2; exit 3; }
     [ ! -e "$d/attest-fails" ] || exit 1
+    # The jar was attested from the commit its .commit file names.
+    [[ $args == *" --source-digest $(cat "$d/verified/$(basename "$file").commit") "* ]] || exit 1
     if [[ $args == *" --predicate-type "* ]]; then
       [[ $args == *" --predicate-type $FAKE_PREDICATE_TYPE --format json "* ]] || exit 3
       [ ! -e "$d/predicate-fails" ] || exit 1
@@ -70,6 +77,11 @@ if [ $# -gt 0 ] && [ -e "$d/sha-fails" ]; then echo "read error" >&2; exit 1; fi
 if [ $# -gt 0 ] && [ -e "$d/sha-short" ]; then echo "abc  ${!#}"; exit 0; fi
 exec "${REAL_SHA256SUM:?}" "$@"
 """
+
+def commit(version):
+    """The commit a release of [version] was built at, 40 hex."""
+    return hashlib.sha1(version.encode()).hexdigest()
+
 
 FILE = b'{"denylistFormat":1,"date":"2026.12.07","inputs":[],"spkiSha256":[]}'
 
@@ -92,40 +104,64 @@ class PreviousTest(unittest.TestCase):
         self.dir.mkdir()
         self.output = self.tmp / "github_output"
         self.output.write_text("")
+        self.ids = {}
+        self.refs = {}
         self.releases([])
-        self.tagged = []
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def releases(self, *pages):
-        """The release listing, one JSON array per page, as gh api --paginate prints it."""
-        (self.gh / "releases.json").write_text("\n".join(json.dumps(page) for page in (pages or ([],))))
+        """The release listing, one JSON array per page, as gh api --paginate prints it; a release made with
+        prev_release gets its id."""
+        pages = [[{"id": self.ids.get(r["tag_name"], 999), **r} for r in page] for page in (pages or ([],))]
+        (self.gh / "releases.json").write_text("\n".join(json.dumps(page) for page in pages))
 
     def tags(self, *versions):
-        (self.gh / "refs.json").write_text(json.dumps([{"ref": f"refs/tags/denylist-{v}"} for v in versions]))
+        """Tags with no release made here, each at its own commit."""
+        for v in versions:
+            self.tag(f"denylist-{v}", commit(v))
 
-    def prev_release(self, version=None, predicate=None, jar=True, file=FILE):
+    def tag(self, tag, sha, kind="commit"):
+        self.refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}}
+        (self.gh / "refs.json").write_text(json.dumps(list(self.refs.values())))
+
+    def prev_release(self, version=None, predicate=None, jar=True, file=FILE, draft=False):
+        """A release with its jar; unless a draft, its tag at the commit the jar's attestations name."""
         version = version or self.PREV
         tag = f"denylist-{version}"
         name = f"revokt-denylist-{version}.jar"
-        assets = self.gh / "assets" / tag
-        assets.mkdir(parents=True, exist_ok=True)
+        rid = 100 + len(self.ids) + (500 if draft else 0)
+        aid = 1000 + rid
+        if not draft:
+            self.ids[tag] = rid
+        (self.gh / "releases").mkdir(exist_ok=True)
+        (self.gh / "blobs").mkdir(exist_ok=True)
+        listed = [{"id": aid + 1, "name": f"revokt-denylist-{version}.intoto.jsonl"}]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n")
+            z.writestr("revokt/denylist.json", file if not draft else file + b" ")
+        (self.gh / "blobs" / str(aid)).write_bytes(buf.getvalue())
         if jar:
-            with zipfile.ZipFile(assets / name, "w") as z:
-                z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n")
-                z.writestr("revokt/denylist.json", file)
+            listed.append({"id": aid, "name": name})
+        (self.gh / "releases" / f"{rid}.json").write_text(json.dumps(listed))
         stated = {"version": version, "denylistFormat": 1,
                   "file": {"name": "revokt/denylist.json", "sha256": hashlib.sha256(file).hexdigest()},
                   "inputs": [], "entries": 0}
         if predicate:
             stated = predicate(stated)
         (self.gh / "verified").mkdir(exist_ok=True)
-        (self.gh / "verified" / f"{name}.json").write_text(
-            json.dumps([{"verificationResult": {"statement": {"predicate": stated}}}]))
-        self.tagged.append(version)
-        self.tags(*self.tagged)
-        return tag
+        if not draft:
+            (self.gh / "verified" / f"{name}.json").write_text(
+                json.dumps([{"verificationResult": {"statement": {"predicate": stated}}}]))
+            (self.gh / "verified" / f"{name}.commit").write_text(commit(version))
+            self.tag(tag, commit(version))
+        return {"id": rid, "tag_name": tag, "draft": draft} if draft else tag
+
+    def downloads(self):
+        log = self.gh / "downloads"
+        return log.read_text().split() if log.exists() else []
 
     def outputs(self):
         return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
@@ -186,6 +222,35 @@ class PreviousTest(unittest.TestCase):
         self.assert_fails(f"the newest denylist tag denylist-{self.PREV} has no published release (the newest published is {older})")
         self.assertFalse((self.dir / "revokt-denylist-2026.11.30.jar").exists(), "the older release was downloaded")
 
+    def test_an_authentic_jar_under_a_tag_at_another_commit_fails(self):
+        # The jar and its attestations are genuine, from the commit of an abandoned run; the tag names another commit.
+        tag = self.prev_release()
+        self.releases([{"tag_name": tag, "draft": False}])
+        other = commit("another run")
+        self.tag(tag, other)
+        self.assert_fails(f"has no provenance from {SIGNER} on main at {other}, the commit its tag names")
+        self.assertEqual(self.output.read_text(), "")
+
+    def test_a_tag_that_is_not_a_lightweight_tag_on_a_commit_fails(self):
+        tag = self.prev_release()
+        self.releases([{"tag_name": tag, "draft": False}])
+        for kind, sha in (("tag", commit(self.PREV)), ("commit", "abc"), ("commit", commit(self.PREV).upper())):
+            with self.subTest(kind=kind, sha=sha):
+                self.tag(tag, sha, kind)
+                self.assert_fails(f"the tag {tag} is not a lightweight tag on a commit")
+                self.assertEqual(self.downloads(), [], "a jar was downloaded")
+
+    def test_the_jar_is_fetched_by_the_published_release_s_id_and_its_asset_s_id(self):
+        # A draft under the same tag name holds another jar of the same name: never the one read.
+        draft = self.prev_release(draft=True)
+        tag = self.prev_release()
+        self.releases([draft, {"tag_name": tag, "draft": False}])
+        out = self.run_previous()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.downloads(), [str(1000 + self.ids[tag])])
+        jar = self.dir / f"revokt-denylist-{self.PREV}.jar"
+        self.assertEqual(jar.read_bytes(), (self.gh / "blobs" / str(1000 + self.ids[tag])).read_bytes())
+
     def test_a_jar_that_cannot_be_hashed_writes_no_floor(self):
         for flag, says in (("sha-fails", "cannot hash"), ("sha-short", "is not 64 hex digits")):
             with self.subTest(flag=flag):
@@ -210,7 +275,7 @@ class PreviousTest(unittest.TestCase):
 
     def test_a_previous_release_without_its_jar_fails(self):
         self.releases([{"tag_name": self.prev_release(jar=False), "draft": False}])
-        self.assert_fails("has no revokt-denylist-")
+        self.assert_fails("has no single revokt-denylist-")
 
     def test_unattested_previous_release_fails(self):
         self.releases([{"tag_name": self.prev_release(), "draft": False}])

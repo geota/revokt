@@ -82,7 +82,8 @@ compiling against both it and this commit.
 ```
 
 The job then refuses a seed whose signed `<ts>` is older than the last seed release's for that channel. That release's
-jar must verify by its attestation, and again by Mozilla's content signature. `seedTimestamp<Channel>` checks only what
+jar, fetched by the release's id and the asset's id, must verify by its attestation, from the commit the release's tag
+names, and again by Mozilla's content signature. `seedTimestamp<Channel>` checks only what
 does not depend on the seed format, as Firefox re-verifies its local data: `seed.json`'s channel, the x5u chain inside
 the archive to Mozilla's pins, the signature over `records.json`, the canonical payload, and the x5u validity at its
 signed `<ts>`. It needs no network and writes that `<ts>`. The verified `<ts>`, the jar's `records.json` `<ts>` and the
@@ -90,7 +91,7 @@ attested one must be equal. A `seedFormat` 2 release sets a OneCRL floor the sam
 again (the second line `seedTimestamp<Channel>` writes), equal to the attested `onecrl.recordsLastModified`, and a new
 OneCRL `<ts>` older than it, or a new seed without OneCRL, fails the run; a `seedFormat` 1 release sets no OneCRL floor.
 The three-day bound applies to the CRLite `<ts>` only. When every channel's `<ts>`, and OneCRL `<ts>`, equals the last
-release's, nothing is published. A `seed-*` tag with no published seed release fails the run.
+release's, nothing is published. The newest `seed-*` tag must have a published seed release, or the run fails.
 
 To run the re-verification by hand, give the jar's absolute path. The `<ts>` lands in
 `build/seed-timestamp/revokt-seed-compat.ts`, or in `-Prevokt.seedTimestampOut=<file>`:
@@ -106,10 +107,15 @@ With publishing on (the `SEED_PUBLISH_ENABLED` repository variable and the `seed
 2. creates the `seed-YYYY.MM.DD` release as a draft, holding both jars and the `.sigstore.json` bundles (the provenance
    also as `.intoto.jsonl`);
 3. reads the assets back and checks them: their SHA-256, and the attestations from the API and from the bundles;
-4. publishes the release and checks that its tag names the run's commit.
+4. claims the `seed-YYYY.MM.DD` tag at the run's commit, failing if the tag exists, then publishes the release and checks
+   that its tag still names the run's commit.
+
+Before step 1 it requires the last seed release to be the one the build compared with (`seed_floor.sh --resolve`: its
+tag and its jars' SHA-256).
 
 The scripts it runs are `.github/scripts/seed_predicate.sh`, `seed_floor.sh` and `seed_verify.sh`, which
-`test_seed_scripts.py` tests.
+`test_seed_scripts.py` tests, and `release_publish.sh` (the floor recheck, the claim and the publication), which
+`test_release_publish.py` tests.
 
 **Using a seed.** Download the jar of your channel from the newest `seed-*` release, verify it, and bundle it. `SeedSource.bundled()`
 then finds `/revokt/seed-<channel>.zip` on the class path:

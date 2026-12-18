@@ -19,19 +19,23 @@
 #   publish job requires of the released asset;
 # - it reads the attestation facts out of each jar (seed_predicate.sh), and the predicate version from its seedFormat:
 #   seed-v1 for 1, seed-v2 (with the OneCRL <ts>) for 2;
-# - it runs the monotonic freshness check against the last seed release (seed_floor.sh), whose jars it verifies again
-#   by their attestations and by Mozilla's content signature (seed_verify.sh, the engine's seed load; no network), for
-#   the CRLite <ts> and, after a seedFormat 2 release, the OneCRL one.
+# - it runs the monotonic freshness check against the last seed release (seed_floor.sh), whose jars it fetches by
+#   release and asset id and verifies again by their attestations, from the commit its tag names, and by Mozilla's
+#   content signature (seed_verify.sh, the engine's seed load; no network), for the CRLite <ts> and, after a
+#   seedFormat 2 release, the OneCRL one.
 # The publish job runs on main only, in the seed-publish environment, and only when publishing is on, this is not a
 # dry run, and the seed is newer than the last release. It holds the only write permissions:
 # - it attests the jars: SLSA provenance and the seed predicate of their seedFormat (docs/attestation/seed-v1.md or
 #   seed-v2.md);
-# - it refuses a seed-YYYY.MM.DD tag, release or draft that already exists;
+# - it refuses a seed-YYYY.MM.DD tag, release or draft that already exists, and a last seed release other than the one
+#   the build job compared with (seed_floor.sh --resolve: its tag and its jars' SHA-256);
 # - it creates that release as a draft, never "Latest", and attaches the jars and the bundles (the provenance also as
 #   .intoto.jsonl, for Scorecard); everything after the create goes by the release id;
 # - it reads the draft's assets back, checks their SHA-256 against the smoke-loaded jars and verifies their
 #   attestations, from the API and from the attached bundles;
-# - only then does it publish, which is the announcement, and checks that the new tag names this run's commit.
+# - it claims the seed-YYYY.MM.DD tag at this run's commit by creating it, which fails when the tag exists, so no tag
+#   made meanwhile is ever published; only then does it publish, which is the announcement, and checks that the tag
+#   still names this run's commit. A tag claimed for a release that then failed to publish: CONTRIBUTING §9.
 #
 # No repository or environment secret is used. GITHUB_TOKEN reaches only the steps that call gh, as GH_TOKEN, never
 # as an argument. Both jobs block egress except to the hosts listed with each.
@@ -83,6 +87,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.floor.outputs.publish }}
+      # The last seed release the jars were compared with (empty for the first): the publish job requires it to be the
+      # floor still, so a publish-only rerun never releases against a stale comparison.
+      floor-tag: ${{ steps.floor.outputs.floor-tag }}
+      floor-sha256: ${{ steps.floor.outputs.floor-sha256 }}
       compat-sha256: ${{ steps.facts.outputs.compat-sha256 }}
       default-sha256: ${{ steps.facts.outputs.default-sha256 }}
       compat-ts: ${{ steps.facts.outputs.compat-ts }}
@@ -261,9 +269,11 @@ jobs:
         with:
           egress-policy: block
           # GitHub: the run artifact and the OIDC token (*.actions.githubusercontent.com, *.blob.core.windows.net), the
-          # release and attestation APIs (api.github.com), asset uploads (uploads.github.com), and the draft's assets
-          # read back (github.com and the asset hosts). Sigstore's public-good instance, which a public repository's
-          # attestations use: Fulcio signs, Rekor logs, and the TUF repositories hold the trust roots for the check.
+          # release, git refs and attestation APIs (api.github.com), asset uploads (uploads.github.com), the draft's
+          # assets read back and the last seed release's jars, which the floor recheck hashes (github.com and the asset
+          # hosts), and the script's checkout (github.com). Sigstore's public-good instance, which a public
+          # repository's attestations use: Fulcio signs, Rekor logs, and the TUF repositories hold the trust roots for
+          # the check.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -309,6 +319,25 @@ jobs:
             echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
             exit 1
           fi
+      # The scripts alone, at this run's commit: nothing is built from the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/seed_floor.sh
+            .github/scripts/release_publish.sh
+          sparse-checkout-cone-mode: false
+      # Before anything is signed: the newest seed release, by its tag and its jars' SHA-256, must be the one the build
+      # compared the seeds with (whose jars it verified). A publish-only rerun after a newer release, or after the floor
+      # moved, fails and needs a rebuild.
+      - name: the last seed release is still the one the build compared with
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ needs.build.outputs.floor-tag }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.floor-sha256 }}
+        run: >-
+          bash .github/scripts/release_publish.sh floor floor-tag floor-sha256 --
+          bash .github/scripts/seed_floor.sh --resolve "$VERSION"
       - name: provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -414,30 +443,23 @@ jobs:
             gh attestation verify "$jar" "${verify[@]}" --predicate-type "$PREDICATE_TYPE" \
               --bundle "$back/revokt-seed-$channel-$VERSION.jar.seed.sigstore.json" >/dev/null
           done
-      - name: publish (the announcement)
+      # The tag, claimed at this run's commit before the release is public: creating a ref fails when it exists (422),
+      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. Then the
+      # draft is published by its id, and the tag must be exactly a lightweight tag on this run's commit. From the claim
+      # on, a failure needs CONTRIBUTING §9's recovery.
+      - name: claim the tag at this run's commit, then publish (the announcement)
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
-        run: |
-          set -euo pipefail
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${ID:?}" -F draft=false -f make_latest=false >| "$RUNNER_TEMP/published.json"
-          jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
-            { echo "::error::release $ID is not the published $TAG"; exit 1; }
-          # The tag the publish created must name this run's commit (a tag made meanwhile would be used as it is).
-          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
-          if [ "${ref%% *}" = tag ]; then
-            ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"
-          fi
-          if [ "${ref#* }" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG names ${ref#* }, not this run's commit $GITHUB_SHA: check the release by hand"
-            exit 1
-          fi
+        run: bash .github/scripts/release_publish.sh publish "${ID:?}"
 
   # The bundled SPKI denylist (onecrl.md §3, B152): the revokt-denylist jar, its own release denylist-YYYY.MM.DD, under
   # the same publishing switch and environment as the seeds. The build job reads Chromium's main through Gitiles and
   # rustls-webpki's newest release from crates.io, verifies the .crate against the index checksum, checks the file with
   # the engine's loader, packs and verifies the jar, and compares the entries with the last release's, whose jar it
-  # verifies by its attestations first (denylist_previous.sh). Read permissions only.
+  # fetches by release and asset id and verifies by its attestations, from the commit its tag names, first
+  # (denylist_previous.sh). Read permissions only. The publish job checks the previous release again, and claims the
+  # tag before it publishes, as the seed publish job does.
   denylist:
     name: build and verify the denylist
     runs-on: ubuntu-24.04
@@ -590,9 +612,9 @@ jobs:
       - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
         with:
           egress-policy: block
-          # As the seed publish job: the run artifact, the release and attestation APIs, asset uploads and read-back,
-          # and Sigstore's public-good instance; github.com also serves the script's checkout and the previous
-          # release's jar, which the floor recheck verifies again.
+          # As the seed publish job: the run artifact, the release, git refs and attestation APIs, asset uploads and
+          # read-back, and Sigstore's public-good instance; github.com also serves the script's checkout and the
+          # previous release's jar, which the floor recheck verifies again.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -631,11 +653,13 @@ jobs:
             echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
             exit 1
           fi
-      # The script alone, at this run's commit: nothing is built or run from the checkout.
+      # The scripts alone, at this run's commit: nothing is built from the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/denylist_previous.sh
+          sparse-checkout: |
+            .github/scripts/denylist_previous.sh
+            .github/scripts/release_publish.sh
           sparse-checkout-cone-mode: false
       # Before anything is signed: the newest denylist release, verified again, must be the one the build compared the
       # entries with. A publish-only rerun after a newer release, or after the floor moved, fails and needs a rebuild.
@@ -647,23 +671,9 @@ jobs:
           EXPECTED_SHA256: ${{ needs.denylist.outputs.previous-sha256 }}
         run: |
           set -euo pipefail
-          floor="$RUNNER_TEMP/floor"
-          mkdir -p "$floor/jar"
-          : >| "$floor/out"
-          GITHUB_OUTPUT="$floor/out" bash .github/scripts/denylist_previous.sh "$VERSION" "$floor/jar"
-          tag=$(sed -n 's/^previous-tag=//p' "$floor/out")
-          sha=$(sed -n 's/^previous-sha256=//p' "$floor/out")
-          # A floor always comes with its jar's digest: two empty digests never match.
-          for digest in "$sha" "$EXPECTED_SHA256"; do
-            if [ -n "$tag$EXPECTED_TAG" ] && ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::a previous denylist release without a 64-hex jar digest: re-run the whole workflow"
-              exit 1
-            fi
-          done
-          if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
-            echo "::error::the previous denylist release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/floor"
+          bash .github/scripts/release_publish.sh floor previous-tag previous-sha256 -- \
+            bash .github/scripts/denylist_previous.sh "$VERSION" "$RUNNER_TEMP/floor"
       - name: provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -750,20 +760,12 @@ jobs:
           gh attestation verify "$jar" "${verify[@]}" --bundle "$back/revokt-denylist-$VERSION.provenance.sigstore.json" >/dev/null
           gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" \
             --bundle "$back/revokt-denylist-$VERSION.jar.denylist.sigstore.json" >/dev/null
-      - name: publish (the announcement)
+      # The tag, claimed at this run's commit before the release is public: creating a ref fails when it exists (422),
+      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. Then the
+      # draft is published by its id, and the tag must be exactly a lightweight tag on this run's commit. From the claim
+      # on, a failure needs CONTRIBUTING §9's recovery.
+      - name: claim the tag at this run's commit, then publish (the announcement)
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
-        run: |
-          set -euo pipefail
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${ID:?}" -F draft=false -f make_latest=false >| "$RUNNER_TEMP/published.json"
-          jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
-            { echo "::error::release $ID is not the published $TAG"; exit 1; }
-          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
-          if [ "${ref%% *}" = tag ]; then
-            ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"
-          fi
-          if [ "${ref#* }" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG names ${ref#* }, not this run's commit $GITHUB_SHA: check the release by hand"
-            exit 1
-          fi
+        run: bash .github/scripts/release_publish.sh publish "${ID:?}"
