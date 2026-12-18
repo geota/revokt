@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
  * The curve probe's form (spec §3 "Verifier contract", #588): each table curve is probed with its base point written
  * out as the SPKI a certificate carries ([JcaAlgorithms.CURVE_PROBE_KEYS]), decoded by the provider under test alone,
  * so a provider that decodes certificate keys and runs ECDSA on a curve has that curve, whatever it builds from domain
- * parameters (API 28's providers built nothing the old probe accepted).
+ * parameters (API 28's `AlgorithmParameters` refuses an `ECGenParameterSpec` naming a curve by OID).
  */
 class JcaCurveProbeTest {
     @Test

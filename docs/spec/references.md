@@ -209,8 +209,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `KeyPairGenerator` finds its components by the provider name `BC`, so making a composite key needs BC installed;
     verifying one does not (`BcChainTest`). The brainpool curves pass the probe because its test key is each curve's base
     point written out as a certificate's SPKI, which BC's `KeyFactory` decodes and its `Signature` runs over (#588; until
-    then the key was built through the installed providers' `AlgorithmParameters` and `KeyFactory`, which on Android
-    API 28 built none, so every curve was `UNSUPPORTED` there).
+    then the key was built through the installed providers' `AlgorithmParameters` and `KeyFactory`, and on Android API
+    28 `AlgorithmParameters` refuses an `ECGenParameterSpec` naming the curve by OID, so every curve was `UNSUPPORTED`).
     **Unverified:** whether BC's composite encodings match draft -19.
   - **PSS salt on the JDK** (no longer reached: §3 fixes the salt at the hash length; revision 51, a scratch `jvmTest` at `5d419cc` on 21.0.13, 2048-bit key, SHA-256 and MGF1
     with SHA-256): `RSASSA-PSS` throws `InvalidAlgorithmParameterException` for salts of 2,048 and 2,049 bytes, and

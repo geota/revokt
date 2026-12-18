@@ -11,15 +11,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.math.BigInteger
-import java.security.AlgorithmParameters
-import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
-import java.security.spec.ECParameterSpec
-import java.security.spec.ECPublicKeySpec
-import java.security.spec.X509EncodedKeySpec
 
 /**
  * The verifier's curve probe on every image of the matrix, API 28 included (#588): `JcaSignatureVerifier()` over the
@@ -52,48 +47,6 @@ class AndroidVerifierCurvesDeviceTest {
             assertEquals(curve, VerifyResult.INVALID, verifier.verify(ECDSA_SHA256, spki, flipped, signature))
         }
     }
-
-    /** Which step of the old probe (AlgorithmParameters, then a key from domain parameters) this image refuses (#588). */
-    @Test
-    fun recordTheOldProbeStepsOnThisImage() {
-        val records = ArrayList<String>()
-        for ((curve, oid) in CURVES) {
-            val steps = StringBuilder("API ${Build.VERSION.SDK_INT} $curve old probe:")
-            val spec =
-                runCatching {
-                    AlgorithmParameters
-                        .getInstance("EC")
-                        .apply { init(ECGenParameterSpec(oid)) }
-                        .getParameterSpec(ECParameterSpec::class.java)
-                }.also { steps.append(" parameters(oid) ").append(it.exceptionOrNull() ?: "ok") }
-            runCatching {
-                AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec(curve)) }
-            }.also { steps.append("; parameters(name) ").append(it.exceptionOrNull() ?: "ok") }
-            val encoded =
-                spec.getOrNull()?.let { s ->
-                    runCatching { KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(s.generator, s)).encoded }
-                        .also {
-                            steps.append("; key from parameters ").append(it.exceptionOrNull() ?: hex(it.getOrThrow()))
-                        }.getOrNull()
-                }
-            encoded?.let { der ->
-                runCatching {
-                    val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
-                    Signature.getInstance("SHA256withECDSA").run {
-                        initVerify(key)
-                        update(ByteArray(1))
-                        verify(byteArrayOf(0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01))
-                    }
-                }.also { steps.append("; decode and (1, 1) ").append(it.exceptionOrNull() ?: it.getOrThrow()) }
-            }
-            Log.i(DEVICE_TAG, steps.toString())
-            records += steps.toString()
-        }
-        // Temporary: a failing row uploads the image's results, the only place the record can be read back.
-        if (Build.VERSION.SDK_INT == 28) org.junit.Assert.fail(records.joinToString("\n"))
-    }
-
-    private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     private companion object {
         val CURVES = listOf("secp256r1" to "1.2.840.10045.3.1.7", "secp384r1" to "1.3.132.0.34")
