@@ -137,8 +137,8 @@ internal object DenylistArtifact {
                 useJUnitPlatform()
                 configureTestLogging(project, this)
             }
-            // The parsers' Jazzer targets replay their inputs in check. The inputs sit outside src/test/resources, where
-            // Jazzer would write a finding, ready for the nightly harness once it discovers plain-JVM modules.
+            // The parsers' Jazzer targets replay their inputs in check, and fuzz.yml fuzzes them nightly (#573). The inputs
+            // sit outside src/test/resources, where Jazzer would write a finding; fuzz.yml collects it from the module directory.
             extensions.getByType<SourceSetContainer>().getByName("test").resources.srcDir("src/fuzz/resources")
 
             val launcher =

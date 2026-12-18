@@ -394,6 +394,54 @@ class DataArtifactPluginFunctionalTest {
         }
 
     @Test
+    fun `the denylist project's fuzz drivers run on its test runtime classpath, compiled tests included`() =
+        withDir { dir ->
+            File(dir, "settings.gradle.kts").writeText(
+                """
+                dependencyResolutionManagement { repositories { mavenCentral() } }
+                rootProject.name = "probe"
+                include(":revokt-engine", ":revokt-denylist")
+                project(":revokt-denylist").projectDir = file("data/denylist")
+                """.trimIndent(),
+            )
+            File(dir, "detekt.yml").writeText("build:\n  maxIssues: 0\n")
+            // No stdlib: the offline probe resolves the test runtime classpath, which then holds only the build's own outputs.
+            File(dir, "gradle.properties").writeText("org.gradle.java.installations.auto-download=false\nkotlin.stdlib.default.dependency=false\n")
+            File(dir, "corpus/denylist").mkdirs()
+            File(dir, "revokt-engine").mkdirs()
+            File(dir, "revokt-engine/build.gradle.kts").writeText("plugins { `java-library` }\ngroup = \"dev.revokt\"\n")
+            File(dir, "data/denylist").mkdirs()
+            // The probe prints, for each driver, whether its classpath is exactly the test source set's runtime classpath
+            // and holds the compiled test classes (the fuzz class's), and the mark fuzzTargets reads.
+            File(dir, "data/denylist/build.gradle.kts").writeText(
+                """
+                plugins { id("revokt.data-artifact") }
+                val testSet = sourceSets["test"]
+                val runtime = testSet.runtimeClasspath
+                val testClasses = layout.buildDirectory.dir("classes/kotlin/test").get().asFile
+                val drivers = listOf("fuzzMinimize", "fuzzMerge", "fuzzReplay").map { n -> n to tasks.named<JavaExec>(n).map { it.classpath } }
+                val mark = extra["revokt.fuzzDrivers"]
+                tasks.register("probeFuzzDrivers") {
+                    doLast {
+                        val want = runtime.files
+                        for ((n, cp) in drivers) {
+                            val files = cp.get().files
+                            println("probe ${'$'}n same=${'$'}{files == want} tests=${'$'}{testClasses in files}")
+                        }
+                        println("probe mark=${'$'}mark")
+                    }
+                }
+                """.trimIndent(),
+            )
+            // --write-locks: the probe has no lockfile for the test runtime classpath it resolves.
+            val out = runner(dir, ":revokt-denylist:probeFuzzDrivers", "--write-locks").build().output
+            for (driver in listOf("fuzzMinimize", "fuzzMerge", "fuzzReplay")) {
+                assertTrue("probe $driver same=true tests=true" in out, "$driver does not run on the test runtime classpath:\n$out")
+            }
+            assertTrue("probe mark=JVM" in out, "the denylist project is not marked as registering the JVM drivers:\n$out")
+        }
+
+    @Test
     fun `the denylist jar holds exactly the manifest, the licences and the stored file the job wrote`() =
         withDir { dir ->
             val version = "2026.12.06"
