@@ -23,8 +23,6 @@ import dev.revokt.android.DevicePki.baseCa
 import dev.revokt.android.DevicePki.baseLeaf
 import dev.revokt.android.DevicePki.ownCa
 import dev.revokt.android.DevicePki.ownLeaf
-import dev.revokt.engine.parse.CertificateParse
-import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.revokt
 import okhttp3.CertificatePinner
@@ -357,60 +355,6 @@ class AndroidTrustManagerDeviceTest {
     }
 
     private fun sha256(c: X509Certificate): ByteArray = MessageDigest.getInstance("SHA-256").digest(c.encoded)
-
-    /** What each layer of revokt's verifier answers for [leaf] under [issuer] on this image (a #533 diagnostic). */
-    private fun verifierLayers(
-        leaf: X509Certificate,
-        issuer: X509Certificate,
-    ): String {
-        val raw = (CertificateParser.parse(issuer.encoded) as CertificateParse.Parsed).certificate.rawSpki()
-        val sigAlg =
-            byteArrayOf(0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x04, 0x03, 0x02)
-
-        fun jca(key: java.security.PublicKey) =
-            runCatching {
-                java.security.Signature.getInstance("SHA256withECDSA").run {
-                    initVerify(key)
-                    update(leaf.tbsCertificate)
-                    verify(leaf.signature)
-                }
-            }.toString()
-        val parsed =
-            runCatching {
-                java.security.KeyFactory
-                    .getInstance(
-                        "EC",
-                    ).generatePublic(java.security.spec.X509EncodedKeySpec(raw))
-            }
-        val order = (parsed.getOrNull() as? java.security.interfaces.ECPublicKey)?.params?.order
-        return "API ${Build.VERSION.SDK_INT}: cert key ${issuer.publicKey.javaClass.name} ${jca(issuer.publicKey)}; " +
-            "raw SPKI ${hex(listOf(raw))}; KeyFactory ${parsed.map { it.javaClass.name }} " +
-            "${parsed.getOrNull()?.let(
-                ::jca,
-            )}; inRange ${order?.let {
-                dev.revokt.verify.JcaAlgorithms
-                    .ecdsaInRange(leaf.signature, it)
-            }}; " +
-            "verifier ${dev.revokt.verify.JcaSignatureVerifier().verify(
-                sigAlg,
-                raw,
-                leaf.tbsCertificate,
-                leaf.signature,
-            )}; " +
-            "signature ${hex(listOf(leaf.signature))}"
-    }
-
-    @Test
-    fun verifierLayersOnThisImage() {
-        val root = DevicePki.root("revokt device diagnostic root")
-        val intermediate = DevicePki.intermediate("revokt device diagnostic intermediate", root)
-        val leaf = DevicePki.leaf(intermediate, dns = listOf(BASE))
-        val minted = verifierLayers(leaf.certificate, intermediate.certificate)
-        val control = verifierLayers(baseLeaf.certificate, baseCa.certificate)
-        Log.i(DEVICE_TAG, "minted: $minted")
-        Log.i(DEVICE_TAG, "control: $control")
-        assertTrue("minted: $minted\ncontrol: $control", "verifier VERIFIED" in minted)
-    }
 
     @Test
     fun plainDelegateOmittedIntermediateHeldByThePreloadIsFoundAtAnAnchor() {
