@@ -540,5 +540,32 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         val at = now + 2 * hour
         assertEquals(SyncOutcome.UNCHANGED, runtime.syncStep(at).result.outcome)
         assertEquals(at, assertNotNull(runtime.dataset(Dataset.ONECRL)).sourceTimestampMillis)
+        // A restart while that poll is recent serves the same seed generation, aged from the poll, and
+        // SEED_PAST_REJECT_THRESHOLD still measures it from the part's signed <ts> (spec §4, B174; #580 review).
+        reset(keepStore = true)
+        val restart = runtime(seed2(part), server)
+        val pastSigned =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .staleness(Dataset.ONECRL, dev.revokt.Staleness.ofMillis(hour, 2 * hour))
+                .build()
+        restart.policySource = {
+            dev.revokt.engine.runtime
+                .PolicyPair(pastSigned, 1)
+        }
+        val later = at + hour
+        restart.startTaskWithSync(restart.startSeed(false, later), skipFirst = { true }) { later }
+        val served = assertNotNull(restart.dataset(Dataset.ONECRL))
+        assertTrue(served.fromSeed)
+        assertEquals(at, served.sourceTimestampMillis, "aged from the recent poll")
+        assertEquals(
+            listOf(Dataset.ONECRL),
+            restart
+                .diagnostics()
+                .filter {
+                    it.code == dev.revokt.DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
+                }.map { it.dataset },
+            "the signed <ts> is past ONECRL's rejectStaleAfter; the poll time is not",
+        )
     }
 }

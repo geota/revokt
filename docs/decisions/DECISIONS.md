@@ -2381,11 +2381,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     and otherwise once that dataset's `updater.json` records a completed attempt after the install, a failed one
     included.
   - A `CRLITE` generation loaded from a `seedFormat` 2 seed records `seedFormat` 2, the archive's.
-  - (lead, PR #563 part-2 review) Until revokt-jsse treats a `seedFormat` 2 seed as a local `ONECRL` source (#567),
-    a published format 2 seed could not serve a required `ONECRL` under `ENFORCE`, so the job fails closed: it writes
-    `seedFormat` 1 by default and `seedFormat` 2 only with `-Prevokt.seedFormat2=true`, which no workflow sets (`B146`'s
-    rule then applies). #567 makes 2 the default when it lands. Each smoke load checks that the bundled `seed.json`
-    names the format the build wrote.
+  - (lead, PR #563 part-2 review) Until revokt-jsse treated a `seedFormat` 2 seed as a local `ONECRL` source (#567),
+    a published format 2 seed could not serve a required `ONECRL` under `ENFORCE`, so the job failed closed: it wrote
+    `seedFormat` 1 by default and `seedFormat` 2 only with a build opt-in that no workflow set. #567 removed the opt-in:
+    the job writes the `seedFormat` `B146`'s rule names, 2 from 0.4.0 on or while no minor is released (B174). Each
+    smoke load checks that the bundled `seed.json` names the format the build wrote.
   - PR #565, the weekly job: a newer OneCRL `<ts>`, or a first OneCRL part after a `seedFormat` 1 release, is
     released even when every channel's CRLite `<ts>` equals the previous release's (§7.2's "nothing new" predates
     OneCRL; onecrl.md §2 now says so); a new seed without OneCRL after a `seedFormat` 2 release fails the run, since
@@ -2464,3 +2464,50 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `kSPKIBlockList` into the binary at its own commit, and webpki compiles `DISTRUSTED_SPKIS` into each release; neither
   reads a list at run time, and each removes an entry only in a reviewed change. Firefox and upki have no SPKI
   denylist.
+
+- 2026-12-16 (lead, #567, for the maintainer to confirm): **a `seedFormat` 2 seed is `ONECRL`'s local data source, known
+  from `start()`'s header read, and its sole-seed rule is `CRLITE`'s (B174).** Readings in PR #567:
+  - `validate()` cannot know a seed's format before the header is read. Before `start()` reads it, any seed counts as
+    `ONECRL`'s local source; `start()` then evaluates `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for `ONECRL` again, right after
+    the header and before any decode, and throws on its `ERROR`. From that read on, only a header naming `seedFormat` 2
+    counts, for the life of the instance; a seed that opens no archive or whose header does not read is no `ONECRL`
+    source (fail closed: a `CRLITE` seed counts even when unreadable, but nothing says such a seed carries OneCRL). This
+    follows the bundled denylist (onecrl.md §3), whose presence is the completed read's outcome for the instance's life.
+    Only `ONECRL`'s code is re-checked there, so a denylist that vanished during `start()` still does not throw.
+  - Sole seed per dataset: under `ENFORCE` with `NO_DATA` rejecting and `ONECRL` required, a header that does not read
+    throws `SEED_UNREADABLE`; with no `ONECRL` `live` passing Load's steps 1 and 2, the part's store step runs inside
+    `start()` and throws `SEED_UNREADABLE` when it leaves no `ONECRL` generation (a stored `previous` it serves counts,
+    since the rule guards against a silent reject-all). When `CRLITE` decodes there too, the part writes between its
+    `prepare` and `activate`, as at the start task; otherwise it publishes alone and `CRLITE`'s part stays the start
+    task's, reading the same archive, whose commit gate restages for that later install.
+  - `NO_DATA_AT_FLIP`: a fault of the whole archive is reported once, as `CRLITE`'s `SEED_UNREADABLE` (B172), so for
+    `ONECRL` that warning counts as its sole local source's; without it a flip to `ENFORCE` beside a seed that faulted
+    after its header read would be accepted and reject every handshake.
+  - `SEED_PAST_REJECT_THRESHOLD` is per dataset: `ONECRL`'s seed generation against `ONECRL`'s `rejectStaleAfter`,
+    measured from the OneCRL part's signed `<ts>`, one diagnostic per dataset with `dataset` set.
+  - (PR #580 review) The header read is the `start()` attempt's: a `start()` that throws forgets it (and re-enables the
+    `ONECRL` part a failed header disabled), so a retry over a repaired seed reads it again rather than failing on a
+    cached "no OneCRL source". The header and the start's load are one read of one archive, so a seed replaced between
+    them is the whole archive's `SEED_UNREADABLE`, which `NO_DATA_AT_FLIP` then reads for `ONECRL`. Only such a fault of
+    the whole archive (absent, header, structure, identity or the commit gate) counts for `ONECRL`; a `CRLITE` part's own
+    fault never does. On the start path, `close()`'s cancellation and the read's fatal slot stop the `ONECRL` part before
+    it runs, and once set no write of it is admitted, as `resetState()`'s re-run does.
+  - (PR #580 follow-up review) One attempt object holds a `start()`'s seed state (the header's result, the archive the
+    load continues from, the decode's read, the sole-seed decisions), published whole through one reference: validation
+    reads one attempt, never one attempt's flag beside another's format, and a `start()` that throws drops it whole, so
+    a retry through the loader reads the repaired seed, never the failed attempt's read; a generation it published stays.
+    On the start path the `ONECRL` part's writes and `CRLITE`'s activation are one commit unit under one cancellation
+    boundary: cancellation seen before its first write is admitted stops all of it (outcome (i)); once one is admitted
+    the unit finishes and `start()` throws `closed` with the data committed (outcome (ii)), so a `close()` between the
+    pointer and `updater.json` can no longer split them. The loader's start task keeps its own cancellation (#579 tracks
+    the fatal interleavings). `SEED_PAST_REJECT_THRESHOLD` reads the signed `<ts>` (`signedTimestamp`), never a verified
+    poll's time, so a restart after an `UNCHANGED` poll still reports an old OneCRL seed.
+  - (PR #580 review round 3) The attempt publishes the header's result as soon as the header passes, before the store
+    probes a backend may hold, then a copy with the decode decisions, so a setter meanwhile already reads the header. A
+    retry whose seed work is done (`CRLITE` live from the failed attempt, and no `ONECRL` part left to load) reads the
+    header afresh but no archive body, so fixture (h)'s retry verifies nothing twice.
+  - The seed job writes `seedFormat` 2 by default from 0.4.0 on, or while no minor is released, and the
+    `revokt.seedFormat2` opt-in is gone: B172's reason for it is resolved.
+  - Firefox (`cac25a6`) bundles the `onecrl` collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`,
+    as onecrl.md §2 cites), so its OneCRL has local data from the first start; the sole-seed rule is how revokt makes a
+    required `ONECRL` that would start empty loud. upki-webpki and Chrome: not applicable (no OneCRL).

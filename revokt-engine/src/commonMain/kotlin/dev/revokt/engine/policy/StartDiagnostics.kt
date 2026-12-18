@@ -13,8 +13,8 @@ import dev.revokt.Severity
 /**
  * The S diagnostics of spec §4 that read the configuration (`DiagnosticCode`s), in the order §4 lists them: each a
  * `WARNING`, which `start()` returns beside `validate()`'s. They need what only `start()` knows: [probe], the verifier's
- * startup probe, and [seedTimestampMillis], the signed `<ts>` of the seed generation `start()` installed (null when it
- * installed none, or not yet), read against [nowMillis].
+ * startup probe, and [seedTimestamps], the signed `<ts>` of each dataset's seed generation `start()` served (`CRLITE`'s,
+ * and `ONECRL`'s from a `seedFormat` 2 seed; none when it served none, or not yet), read against [nowMillis].
  *
  * [currentMinor] and [flippedIn] are the growability table's (`PolicyTable`), as in `validatePolicy`; tests pass others
  * to reach a flipped row before any preset row has flipped.
@@ -22,25 +22,27 @@ import dev.revokt.Severity
 internal fun startDiagnostics(
     policy: PolicyForm,
     probe: Set<String>,
-    seedTimestampMillis: Long?,
+    seedTimestamps: Map<Dataset, Long>,
     nowMillis: Long,
     currentMinor: String = PolicyTable.CURRENT_MINOR,
     flippedIn: (Preset, Rule) -> String? = PolicyTable::flippedIn,
 ): List<PolicyDiagnostic> =
-    seedPastRejectThreshold(policy, seedTimestampMillis, nowMillis) +
+    Dataset.entries.flatMap { seedPastRejectThreshold(policy, it, seedTimestamps[it], nowMillis) } +
         unverifiedRejectsWithClassicalGap(policy, probe) +
         ruleFlippedThisMinor(policy) { rule -> flippedIn(policy.preset, rule) == currentMinor }
 
 /**
- * `STALE` rejects and the seed is already older than its dataset's `rejectStaleAfter` (spec §4): once the §8 gate opens,
- * every handshake rejects until a sync succeeds. The seed is a `CRLITE` generation.
+ * `STALE` rejects and [dataset]'s seed generation, signed at [seedTimestampMillis], is already older than the dataset's
+ * `rejectStaleAfter` at [nowMillis] (spec §4, per dataset): once the dataset's §8 gate opens, every handshake rejects
+ * until a sync of it succeeds. A seed carries `CRLITE`, and `ONECRL` in `seedFormat` 2 (onecrl.md §2).
  */
 internal fun seedPastRejectThreshold(
     policy: PolicyForm,
+    dataset: Dataset,
     seedTimestampMillis: Long?,
     nowMillis: Long,
 ): List<PolicyDiagnostic> {
-    val threshold = policy.staleness(Dataset.CRLITE)?.rejectStaleAfterMillis
+    val threshold = policy.staleness(dataset)?.rejectStaleAfterMillis
     if (policy.outcome(Rule.STALE) != Outcome.REJECT || seedTimestampMillis == null || threshold == null) {
         return emptyList()
     }
@@ -49,9 +51,9 @@ internal fun seedPastRejectThreshold(
             diagnostic(
                 DiagnosticCode.SEED_PAST_REJECT_THRESHOLD,
                 Rule.STALE,
-                Dataset.CRLITE,
-                "STALE rejects and the seed is already older than CRLITE's rejectStaleAfter, so every handshake is " +
-                    "rejected once the first sync attempt completes, until a sync succeeds",
+                dataset,
+                "STALE rejects and the seed's $dataset generation is already older than $dataset's rejectStaleAfter, " +
+                    "so every handshake is rejected once the first sync attempt completes, until a sync succeeds",
             ),
         )
     } else {

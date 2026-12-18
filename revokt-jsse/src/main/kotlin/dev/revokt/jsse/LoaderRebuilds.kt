@@ -14,6 +14,7 @@ import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.publishTestGeneration
 import dev.revokt.engine.runtime.testDataEngine
 import dev.revokt.engine.walker.AnchorSnapshots
+import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -122,8 +123,9 @@ internal class LoaderRebuilds(
     /**
      * One rebuild on the loader (spec §5.1 "Anchor snapshot"): the trust manager [get][WeakReference.get] from its
      * reference, its delegate's anchors read and indexed with the factory lock not held, then the new snapshot published
-     * as one reference, on the instance and, for [Revokt.trustManager], for [Revokt.evaluator] too, unless its `sha256` equals the
-     * current one's: then the current snapshot and its id stay. A failed build keeps the
+     * as one reference, on the instance and, for [Revokt.trustManager], for [Revokt.evaluator] too, unless its `sha256` and
+     * its `preloadGenerationId` equal the current one's: then the current snapshot and its id stay. The index holds the
+     * published preload set (spec §7.4 "The preload set"). A failed build keeps the
      * current snapshot, is logged at `WARN` and counted on the instance's status. A build that ends once [Revokt.close] has
      * flipped the lifecycle publishes nothing; one that read `STARTED` just before the flip may still publish, which
      * nothing reads: handshakes in `CLOSED` stop at flow step 1, and [Revokt.close] clears [Revokt.indexed] only after the loader
@@ -151,7 +153,13 @@ internal class LoaderRebuilds(
                     if (lifecycle != RevoktLifecycle.STARTED) {
                         null
                     } else {
-                        AnchorSnapshots.build(config.platformTrust, tm.platformDelegate, nowMillis())
+                        // The published preload set kept (spec §7.4): rebuilds and republications share the loader.
+                        AnchorSnapshots.build(
+                            config.platformTrust,
+                            tm.platformDelegate,
+                            nowMillis(),
+                            owner.preloadIndexes.publication.published,
+                        )
                     }
                 } catch (e: VirtualMachineError) {
                     throw e
@@ -174,11 +182,10 @@ internal class LoaderRebuilds(
                 }
             // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
             if (built == null || lifecycle != RevoktLifecycle.STARTED) return
-            // The same anchor set: the current snapshot and id stay.
-            if (tm.anchors
-                    ?.snapshot
-                    ?.sha256
-                    ?.contentEquals(built.snapshot.sha256) != true
+            // The same anchor set and preload set: the current snapshot and id stay (spec §7.4 "The preload set").
+            val current = tm.anchors?.snapshot
+            if (current?.sha256?.contentEquals(built.snapshot.sha256) != true ||
+                current.preloadGenerationId != built.snapshot.preloadGenerationId
             ) {
                 // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
                 tm.anchors = built

@@ -3,11 +3,13 @@
 
 package dev.revokt.engine.preload
 
+import dev.revokt.canonicalSubject
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.StrictDer
 import dev.revokt.engine.parse.X5uPem
 import dev.revokt.engine.parse.X5uPemRead
+import dev.revokt.engine.walker.PreloadCandidates
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -18,15 +20,23 @@ import okio.ByteString.Companion.toByteString
  * ([certificate]), which the loader logs once per generation at `WARN`. [generationId] is the generation's, `"<ts>"`.
  *
  * It travels on the published generation ([dev.revokt.engine.generation.DatasetGeneration.preload]), so an install
- * replacing the generation replaces the set; a trust manager's `CandidateIndex` takes [certificates] as its preload.
+ * replacing the generation replaces the set; a trust manager's `CandidateIndex` takes [candidates] as its preload.
  */
 internal class PreloadSet private constructor(
     val generationId: String,
     kept: List<Kept>,
     val leftOut: Int,
+    canonicaliser: (ByteArray) -> String?,
 ) {
     /** The kept certificates' DER, in record order; the arrays are never written after the build. */
     val certificates: List<ByteArray> = kept.map { it.der }
+
+    /**
+     * The kept certificates as candidates (spec §7.4 "The walk"), parsed under the binding's canonicaliser as every
+     * candidate index reads its anchors: built here, at Load's step 4, so a set whose candidates do not build is a
+     * failed load and nothing of it is published; shared by every index that holds the set.
+     */
+    val candidates: PreloadCandidates = PreloadCandidates(certificates, canonicaliser)
 
     /** `SHA-256(rawSpki)` of every kept certificate. */
     val keys: Set<ByteString> = kept.mapTo(LinkedHashSet()) { it.key }
@@ -47,6 +57,7 @@ internal class PreloadSet private constructor(
     class Builder(
         private val generationId: String,
         private val maxBodyBytes: Long,
+        private val canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
     ) {
         private val kept = ArrayList<Kept>()
         private var leftOut = 0
@@ -57,7 +68,7 @@ internal class PreloadSet private constructor(
                 if (one == null) leftOut++ else kept += one
             }
 
-        fun build(): PreloadSet = PreloadSet(generationId, kept, leftOut)
+        fun build(): PreloadSet = PreloadSet(generationId, kept, leftOut, canonicaliser)
     }
 
     companion object {
@@ -66,7 +77,9 @@ internal class PreloadSet private constructor(
             generationId: String,
             bodies: List<ByteArray>,
             maxBodyBytes: Long,
-        ): PreloadSet = bodies.fold(Builder(generationId, maxBodyBytes)) { b, body -> b.add(body) }.build()
+            canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
+        ): PreloadSet =
+            bodies.fold(Builder(generationId, maxBodyBytes, canonicaliser)) { b, body -> b.add(body) }.build()
 
         /**
          * The one certificate of a record's [body], or null when the record is left out (spec §7.4): the body is read

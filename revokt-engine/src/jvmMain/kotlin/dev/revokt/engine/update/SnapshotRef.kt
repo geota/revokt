@@ -19,6 +19,16 @@ internal open class SnapshotRef(
         private set
 
     /**
+     * Makes each [publish]'s snapshot visible in its stead, on the publishing thread: the preload publication (spec §7.4
+     * "The preload set"), which prepares every candidate index before anything changes, then makes the snapshot visible
+     * (the function it is given) together with the indexes, so a served `INTERMEDIATES` generation and the set every
+     * index holds change as one. A throw before it calls that function aborts the publish, nothing made visible. Null:
+     * the snapshot is made visible at once.
+     */
+    @Volatile
+    var beforePublish: ((GenerationSnapshot, () -> Unit) -> Unit)? = null
+
+    /**
      * While set, what every [publish] applies to its snapshot first: a seed's staged `ONECRL` part riding on `CRLITE`'s
      * publish, so an activation and both datasets go out at once (onecrl.md §2).
      */
@@ -26,7 +36,9 @@ internal open class SnapshotRef(
 
     /** Publishes [next]; `resetState()`'s private reference also swaps it into the published one at activation. */
     open fun publish(next: GenerationSnapshot) {
-        snapshot = carry?.invoke(next) ?: next
+        val visible = carry?.invoke(next) ?: next
+        val hook = beforePublish
+        if (hook == null) snapshot = visible else hook(visible) { snapshot = visible }
     }
 
     override fun toString(): String = "SnapshotRef($snapshot)"

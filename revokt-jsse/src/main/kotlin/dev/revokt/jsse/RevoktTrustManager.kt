@@ -75,8 +75,9 @@ public class RevoktTrustManager internal constructor(
     /**
      * The anchor snapshot and its index (spec §5.1 "Anchor snapshot"): set before this instance can be seen in
      * `STARTED` (by `start()` for an instance created in `CREATED`, at creation in `STARTED`), then replaced whole by
-     * each successful [refreshAnchors] rebuild; null for an instance that never ran in `STARTED`. Read once per
-     * handshake. Written under [Revokt.lock] (`start()` and the creation) or on the loader (the rebuild).
+     * each successful [refreshAnchors] rebuild and each preload republication (spec §7.4); null for an instance that never
+     * ran in `STARTED`. Read once per handshake. Written under [Revokt.lock] (`start()` and the creation) or on the loader
+     * (the rebuild and the republication).
      */
     @Volatile
     internal var anchors: IndexedSnapshot? = null
@@ -607,17 +608,22 @@ internal class HandshakeGate {
  * itself, read at the call. The snapshot's certificates are parsed once per snapshot.
  */
 private class CleaningAnchors {
+    /**
+     * The anchors last parsed, keyed by the snapshot's anchor list, which a preload republication shares (spec §7.4), so
+     * neither a republication parses them again nor this holds a replaced preload set.
+     */
     @Volatile
-    private var parsed: Pair<IndexedSnapshot, Array<X509Certificate>>? = null
+    private var parsed: Pair<List<Any>, Array<X509Certificate>>? = null
 
     fun delegate(
         snapshot: IndexedSnapshot?,
         delegate: X509TrustManager,
     ): X509TrustManager {
         if (snapshot == null) return delegate
+        val anchors = AnchorSnapshots.anchorMaterial(snapshot.snapshot)
         val certificates =
-            parsed?.takeIf { it.first === snapshot }?.second
-                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = snapshot to it }
+            parsed?.takeIf { it.first === anchors }?.second
+                ?: AnchorSnapshots.certificates(snapshot.snapshot).toTypedArray().also { parsed = anchors to it }
         return SnapshotAnchors(delegate, certificates)
     }
 }

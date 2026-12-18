@@ -38,6 +38,16 @@ import okio.ByteString
 import java.security.MessageDigest
 
 /**
+ * A seed header that passed `start()`'s read (#567): its [seedFormat], and the archive the same attempt's load continues
+ * from ([SeedReader.read]), so the header and the load are one read of one archive. Immutable; held by the attempt.
+ */
+internal class PassedHeader internal constructor(
+    internal val opened: SeedReader.Opened.Header,
+) {
+    val seedFormat: Int get() = opened.seedFormat
+}
+
+/**
  * One read of a seed archive, shared by both parts' loads of one logical seed load (onecrl.md §2 "The seed",
  * seed-archive.md): the start task's store step, `sync()`'s re-check, `resetState()`'s re-run, the job's self-load. Every
  * part reads this one archive, whose identity (its size and central directory) every later read of it re-checks, and
@@ -279,14 +289,15 @@ internal class SeedReader(
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]) and the channel; nothing else is inflated. Null
-     * when the header passes.
+     * when the header passes, after [passed] is given it: the caller's, for that attempt's [read] to continue from
+     * (#567). Nothing is kept here.
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    fun header(): SeedRead.Ended? =
+    fun header(passed: (PassedHeader) -> Unit = {}): SeedRead.Ended? =
         try {
             when (val opened = open()) {
                 is Opened.Ended -> opened.ended
-                is Opened.Header -> null
+                is Opened.Header -> null.also { passed(PassedHeader(opened)) }
             }
         } catch (t: Throwable) {
             restoreInterrupt(t)
@@ -297,12 +308,14 @@ internal class SeedReader(
      * The whole read: the header ([header]), then one pass over every entry in offset order, each local header checked
      * against its central-directory entry and only the fixed entries inflated, under their caps; then each part's own
      * checks ([crlite], [oneCrl]); then the `attachments/` entries against the `CRLITE` part's placed records, when they
-     * verify and place. A fault outside a part's own checks is [SeedRead.Ended].
+     * verify and place. A fault outside a part's own checks is [SeedRead.Ended]. With [from], the archive whose header
+     * passed is not opened again: the read continues from it, so every later re-open must find its size and central
+     * directory, a seed replaced in between is `SEED_UNREADABLE`, and the load reads the `seedFormat` that header named.
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    fun read(): SeedRead =
+    fun read(from: PassedHeader? = null): SeedRead =
         try {
-            when (val opened = open()) {
+            when (val opened = from?.opened ?: open()) {
                 is Opened.Ended -> opened.ended
                 is Opened.Header -> whole(opened)
             }
@@ -313,7 +326,7 @@ internal class SeedReader(
             SeedRead.Ended(SeedRead.Kind.UNREADABLE, "the read threw: $t", t)
         }
 
-    private sealed interface Opened {
+    internal sealed interface Opened {
         class Header(
             val archive: SeedArchive,
             val seedFormat: Int,

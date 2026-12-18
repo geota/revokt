@@ -127,16 +127,24 @@ internal fun awaitParked(t: Thread) {
 }
 
 /**
- * A seed archive's fixed entries with `seed.json` [header] first and the other four as placeholder bytes, all stored:
- * enough for `start()`'s synchronous header read (spec §5.1), never for a load, which fails its signature check.
+ * A seed archive's fixed entries of [seedFormat] with `seed.json` [header] first and the others as placeholder bytes,
+ * all stored: enough for `start()`'s synchronous header read (spec §5.1), never for a load, which fails its signature
+ * check.
  */
 internal fun headerSeed(
     channel: String = "COMPAT",
     filterFormat: String = "V3",
+    seedFormat: Int = 1,
 ): ByteArray {
     val header =
-        """{"seedFormat":1,"channel":"$channel","dataset":"CRLITE","filterFormat":"$filterFormat",""" +
+        """{"seedFormat":$seedFormat,"channel":"$channel","dataset":"CRLITE","filterFormat":"$filterFormat",""" +
             """"recordsLastModified":1792587631204,"engineFloor":1}"""
+    val oneCrl =
+        if (seedFormat == 2) {
+            listOf("records.json", "signature", "x5u.pem").map { "onecrl/$it" to "x".encodeToByteArray() }
+        } else {
+            emptyList()
+        }
     return storedZip(
         listOf(
             "seed.json" to header.encodeToByteArray(),
@@ -144,7 +152,7 @@ internal fun headerSeed(
             "signature" to "x".encodeToByteArray(),
             "x5u.pem" to "x".encodeToByteArray(),
             "index.bin" to ByteArray(2),
-        ),
+        ) + oneCrl,
     )
 }
 

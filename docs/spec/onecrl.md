@@ -72,7 +72,14 @@ capped at `MAX_JSON_BYTES` while inflating, the other two as `signature` and `x5
 `ONECRL` part is verified as a seed is (x5u validity at its own signed `<ts>`, §7.2) and schema-checked as above on its
 own, and a failure of either part is `SEED_UNREADABLE` for that part's dataset alone (`RevoktWarning.dataset`), the other
 part loading (`OneCrlSeedTest` "a OneCRL signature failure leaves the CRLite seed"; fixture (oc5)). The seed-load rule, the adopt scan
-and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). A seed's `ONECRL` generation keeps `freshness`
+and `sync()`'s seed re-check apply per dataset ([store.md](store.md)). **A `seedFormat` 2 seed is the local data source
+of `ONECRL`** for spec §4's configuration diagnostics and its sole-seed rule, as the seed is `CRLITE`'s: known from
+`start()`'s header read, which `start()` follows with `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for `ONECRL` again, so a
+required `ONECRL` beside a `seedFormat` 1 seed fails `start()` under `ENFORCE` with `NO_DATA` rejecting; with `ONECRL` required under `ENFORCE`
+and `NO_DATA` rejecting, the part loads inside `start()` when the `ONECRL` store holds no `live` that passes Load's steps
+1 and 2, and one that leaves no `ONECRL` generation throws `SEED_UNREADABLE`; `SEED_PAST_REJECT_THRESHOLD` reads the
+part's seed generation against `ONECRL`'s `rejectStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,
+`OneCrlSeedSourceTest`). A seed's `ONECRL` generation keeps `freshness`
 `LAST_VERIFIED_POLL`, with `fromSeed` true and `seedFormat` 2: a seed load is no poll, so the seed's install writes
 `datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries (a load that does not
 read it under store.md's rule ages the generation from that same `<ts>`, B169), and `ageMillis` runs from it until a sync verifies the `onecrl` changeset, an `UNCHANGED` at the seed's `<ts>` included, which writes the local
