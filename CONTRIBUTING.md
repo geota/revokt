@@ -825,30 +825,56 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     - it checks the jars and predicates against the build job's SHA-256, and refuses an existing `seed-YYYY.MM.DD`
       tag, release or draft;
     - before signing, it resolves the last seed release again (`seed_floor.sh --resolve`) and requires the tag and jar
-      digest the build compared with, so a publish-only rerun after the floor moved fails and needs a full rerun;
+      digest the build compared with (`release_publish.sh floor`), so a publish-only rerun after the floor moved fails
+      and needs a full rerun;
     - it creates that release as a draft, never "Latest", with both channels' jars and the `.sigstore.json` bundles
       (the provenance also as `.intoto.jsonl`, for Scorecard), and from then on addresses it by its id;
     - it reads the draft's assets back and requires the smoke-loaded SHA-256 and both attestations, from the API and
       from the attached bundles;
     - it claims the `seed-YYYY.MM.DD` tag at the run's commit with a create-only ref (`POST /git/refs`, which fails
       when the tag exists), so a tag made since the preflight stops the run while the release is still a draft;
-    - only then does it publish, which is the announcement, and it checks that the tag still names the run's commit.
+    - only then does it publish the draft by its id, which is the announcement, and it requires the tag to be exactly a
+      lightweight tag on the run's commit (`release_publish.sh publish`, tested by `test_release_publish.py`).
   - **`seed-publish`:** deployment branch `main` only; the maintainers as required reviewers ("Prevent self-review"
     off in the solo phase); no administrator bypass; no secrets. `SEED_PUBLISH_ENABLED` is set only after the
     environment exists, and unset if it is ever deleted: a job naming a missing environment creates it with no
     protection. The job uses no secret at all: `GITHUB_TOKEN`, and the attestations' OIDC identity.
   - **Before `SEED_PUBLISH_ENABLED` is set** (both lanes): `refs/tags/seed-*` and `refs/tags/denylist-*` tag rulesets
     that block deleting or moving those tags but not creating them (the publish jobs create them), and GitHub
-    immutable releases on, so a published release's tag and assets cannot change.
-  - **A claimed tag whose release is not public.** Once a publish job has claimed its tag, a failure (the publish
-    call, a cancelled or timed-out job) leaves the tag at the run's commit and the draft holding the assets the job
-    verified. Every later run of that lane then fails, as the newest tag has no published release. The maintainer
-    either publishes the draft by hand (`gh release edit <tag> --draft=false --latest=false`), after checking each jar's SHA-256 against the run's build job and its
-    attestations with `gh attestation verify <jar> --repo geota/revokt --signer-workflow
-    geota/revokt/.github/workflows/release-seed.yml --source-ref refs/heads/main --source-digest <the run's commit>`
-    (and `--predicate-type` of its predicate), or deletes the draft and then the tag (past the tag ruleset) and
-    dispatches the workflow again. When the claim itself fails, nothing is public and the tag is not the job's: delete
-    the draft and find out who made the tag before anything else.
+    immutable releases on, so a published release's tag and assets cannot change. A draft stays editable between the
+    job's read-back and its publication, so only the maintainers may write releases (repository write access).
+  - **Recovery after a publish job failed at or after the claim** (`release_publish.sh publish`, whose error names the
+    tag and the release id). A failure there may leave the tag claimed, even when the claim's response was lost, and
+    every later run of that lane then fails, as the newest tag has no published release. Change nothing before the
+    state is read:
+    1. Read the exact ref (`gh api repos/geota/revokt/git/ref/tags/<tag>`), the release by its id
+       (`gh api repos/geota/revokt/releases/<id>`), every release or draft named `<tag>`, and the run's original
+       commit (`gh run view <run-id> --json headSha`; a re-run keeps it).
+    2. If that release is already public, inspect it by step 4's checks before any cleanup, and delete nothing; if it
+       fails one, handle it as a security incident (SECURITY.md).
+    3. If the ref read answers 404 (no other error), nothing was claimed: delete the draft by its id and dispatch the
+       workflow again.
+    4. If it is still a draft, publish that release id, and only it
+       (`gh api -X PATCH repos/geota/revokt/releases/<id> -F draft=false -f make_latest=false`, then read the ref
+       again), only when every one of these holds:
+       - its `tag_name` is the expected `seed-YYYY.MM.DD` or `denylist-YYYY.MM.DD`, and no other release or draft has
+         that name;
+       - the ref is a direct `commit` at the run's original commit: a lightweight tag, not an annotated one;
+       - its assets are exactly the set the job uploads, none missing and none extra: for a seed, both
+         `revokt-seed-<channel>-<version>.jar`, `revokt-seed-<version>.provenance.sigstore.json`,
+         `revokt-seed-<version>.intoto.jsonl` and both `revokt-seed-<channel>-<version>.jar.seed.sigstore.json`; for
+         the denylist, `revokt-denylist-<version>.jar`, `revokt-denylist-<version>.provenance.sigstore.json`,
+         `revokt-denylist-<version>.intoto.jsonl` and `revokt-denylist-<version>.jar.denylist.sigstore.json`;
+       - downloaded by asset id, each jar's SHA-256 is the run's (`COMPAT_SHA256` and `DEFAULT_SHA256`, or `SHA256`, in
+         the publish job's log), the `.intoto.jsonl` equals the provenance bundle, and each jar verifies with
+         `gh attestation verify <jar> --repo geota/revokt --signer-workflow
+         geota/revokt/.github/workflows/release-seed.yml --source-ref refs/heads/main --source-digest <the run's commit>
+         --deny-self-hosted-runners`, for provenance and with `--predicate-type` of its predicate, both from the API and
+         again with `--bundle` for each attached bundle.
+    5. Never delete a tag that is a lightweight tag on the run's commit: the run may have claimed it with its response
+       lost. Any other state (a ref at another commit or annotated, a ref read that fails, more than one release with
+       that name, an asset missing, extra or not verifying) stays as it is, failing closed, while the maintainer finds
+       out how it arose; the lane stays blocked until then.
   - **The denylist** (`revokt-denylist`, onecrl.md §3) is built by the same workflow's `denylist` job, read-only, and
     released by its `denylist-publish` job under the same switch, branch and environment, as `denylist-YYYY.MM.DD`. The
     build job reads Chromium's `main` through Gitiles and rustls-webpki's newest release from crates.io (B173),

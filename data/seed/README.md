@@ -115,7 +115,8 @@ Before step 1 it requires the last seed release to be the one the build compared
 tag and its jars' SHA-256).
 
 The scripts it runs are `.github/scripts/seed_predicate.sh`, `seed_floor.sh` and `seed_verify.sh`, which
-`test_seed_scripts.py` tests.
+`test_seed_scripts.py` tests, and `release_publish.sh` (the floor recheck, the claim and the publication), which
+`test_release_publish.py` tests.
 
 **Using a seed.** Download the jar of your channel from the newest `seed-*` release, verify it, and bundle it. `SeedSource.bundled()`
 then finds `/revokt/seed-<channel>.zip` on the class path:

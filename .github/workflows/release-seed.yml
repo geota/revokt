@@ -320,11 +320,13 @@ jobs:
             echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
             exit 1
           fi
-      # The script alone, at this run's commit: nothing is built or run from the checkout.
+      # The scripts alone, at this run's commit: nothing is built from the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/seed_floor.sh
+          sparse-checkout: |
+            .github/scripts/seed_floor.sh
+            .github/scripts/release_publish.sh
           sparse-checkout-cone-mode: false
       # Before anything is signed: the newest seed release, by its tag and its jars' SHA-256, must be the one the build
       # compared the seeds with (whose jars it verified). A publish-only rerun after a newer release, or after the floor
@@ -334,25 +336,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_TAG: ${{ needs.build.outputs.floor-tag }}
           EXPECTED_SHA256: ${{ needs.build.outputs.floor-sha256 }}
-        run: |
-          set -euo pipefail
-          floor="$RUNNER_TEMP/floor"
-          mkdir -p "$floor"
-          : >| "$floor/out"
-          GITHUB_OUTPUT="$floor/out" bash .github/scripts/seed_floor.sh --resolve "$VERSION"
-          tag=$(sed -n 's/^floor-tag=//p' "$floor/out")
-          sha=$(sed -n 's/^floor-sha256=//p' "$floor/out")
-          # A floor always comes with its jars' digest: two empty digests never match.
-          for digest in "$sha" "$EXPECTED_SHA256"; do
-            if [ -n "$tag$EXPECTED_TAG" ] && ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::a last seed release without a 64-hex digest of its jars: re-run the whole workflow"
-              exit 1
-            fi
-          done
-          if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
-            echo "::error::the last seed release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
-            exit 1
-          fi
+        run: >-
+          bash .github/scripts/release_publish.sh floor floor-tag floor-sha256 --
+          bash .github/scripts/seed_floor.sh --resolve "$VERSION"
       - name: provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -459,39 +445,14 @@ jobs:
               --bundle "$back/revokt-seed-$channel-$VERSION.jar.seed.sigstore.json" >/dev/null
           done
       # The tag, claimed at this run's commit before the release is public: creating a ref fails when it exists (422),
-      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. From here
-      # on a failure leaves a claimed tag: CONTRIBUTING §9 says how to recover.
-      - name: claim the tag at this run's commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" \
-            >| "$RUNNER_TEMP/claimed.json"; then
-            echo "::error::cannot create the tag $TAG at $GITHUB_SHA (it exists, or the API failed); the release is still a draft: see CONTRIBUTING §9"
-            exit 1
-          fi
-          jq -e '.ref == "refs/tags/" + env.TAG and .object.type == "commit" and .object.sha == env.GITHUB_SHA' \
-            "$RUNNER_TEMP/claimed.json" >/dev/null ||
-            { echo "::error::the tag $TAG is not this run's commit $GITHUB_SHA: see CONTRIBUTING §9"; exit 1; }
-      - name: publish (the announcement)
+      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. Then the
+      # draft is published by its id, and the tag must be exactly a lightweight tag on this run's commit. From the claim
+      # on, a failure needs CONTRIBUTING §9's recovery.
+      - name: claim the tag at this run's commit, then publish (the announcement)
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
-        run: |
-          set -euo pipefail
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${ID:?}" -F draft=false -f make_latest=false >| "$RUNNER_TEMP/published.json"
-          jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
-            { echo "::error::release $ID is not the published $TAG"; exit 1; }
-          # The claimed tag must still name this run's commit.
-          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
-          if [ "${ref%% *}" = tag ]; then
-            ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"
-          fi
-          if [ "${ref#* }" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG names ${ref#* }, not this run's commit $GITHUB_SHA: check the release by hand"
-            exit 1
-          fi
+        run: bash .github/scripts/release_publish.sh publish "${ID:?}"
 
   # The bundled SPKI denylist (onecrl.md §3, B152): the revokt-denylist jar, its own release denylist-YYYY.MM.DD, under
   # the same publishing switch and environment as the seeds. The build job reads Chromium's main through Gitiles and
@@ -693,11 +654,13 @@ jobs:
             echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
             exit 1
           fi
-      # The script alone, at this run's commit: nothing is built or run from the checkout.
+      # The scripts alone, at this run's commit: nothing is built from the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/denylist_previous.sh
+          sparse-checkout: |
+            .github/scripts/denylist_previous.sh
+            .github/scripts/release_publish.sh
           sparse-checkout-cone-mode: false
       # Before anything is signed: the newest denylist release, verified again, must be the one the build compared the
       # entries with. A publish-only rerun after a newer release, or after the floor moved, fails and needs a rebuild.
@@ -709,23 +672,9 @@ jobs:
           EXPECTED_SHA256: ${{ needs.denylist.outputs.previous-sha256 }}
         run: |
           set -euo pipefail
-          floor="$RUNNER_TEMP/floor"
-          mkdir -p "$floor/jar"
-          : >| "$floor/out"
-          GITHUB_OUTPUT="$floor/out" bash .github/scripts/denylist_previous.sh "$VERSION" "$floor/jar"
-          tag=$(sed -n 's/^previous-tag=//p' "$floor/out")
-          sha=$(sed -n 's/^previous-sha256=//p' "$floor/out")
-          # A floor always comes with its jar's digest: two empty digests never match.
-          for digest in "$sha" "$EXPECTED_SHA256"; do
-            if [ -n "$tag$EXPECTED_TAG" ] && ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
-              echo "::error::a previous denylist release without a 64-hex jar digest: re-run the whole workflow"
-              exit 1
-            fi
-          done
-          if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
-            echo "::error::the previous denylist release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/floor"
+          bash .github/scripts/release_publish.sh floor previous-tag previous-sha256 -- \
+            bash .github/scripts/denylist_previous.sh "$VERSION" "$RUNNER_TEMP/floor"
       - name: provenance
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -813,35 +762,11 @@ jobs:
           gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" \
             --bundle "$back/revokt-denylist-$VERSION.jar.denylist.sigstore.json" >/dev/null
       # The tag, claimed at this run's commit before the release is public: creating a ref fails when it exists (422),
-      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. From here
-      # on a failure leaves a claimed tag: CONTRIBUTING §9 says how to recover.
-      - name: claim the tag at this run's commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" \
-            >| "$RUNNER_TEMP/claimed.json"; then
-            echo "::error::cannot create the tag $TAG at $GITHUB_SHA (it exists, or the API failed); the release is still a draft: see CONTRIBUTING §9"
-            exit 1
-          fi
-          jq -e '.ref == "refs/tags/" + env.TAG and .object.type == "commit" and .object.sha == env.GITHUB_SHA' \
-            "$RUNNER_TEMP/claimed.json" >/dev/null ||
-            { echo "::error::the tag $TAG is not this run's commit $GITHUB_SHA: see CONTRIBUTING §9"; exit 1; }
-      - name: publish (the announcement)
+      # so a tag made since the preflight, at any commit, stops the run while the release is still a draft. Then the
+      # draft is published by its id, and the tag must be exactly a lightweight tag on this run's commit. From the claim
+      # on, a failure needs CONTRIBUTING §9's recovery.
+      - name: claim the tag at this run's commit, then publish (the announcement)
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
-        run: |
-          set -euo pipefail
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${ID:?}" -F draft=false -f make_latest=false >| "$RUNNER_TEMP/published.json"
-          jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
-            { echo "::error::release $ID is not the published $TAG"; exit 1; }
-          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
-          if [ "${ref%% *}" = tag ]; then
-            ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"
-          fi
-          if [ "${ref#* }" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG names ${ref#* }, not this run's commit $GITHUB_SHA: check the release by hand"
-            exit 1
-          fi
+        run: bash .github/scripts/release_publish.sh publish "${ID:?}"
