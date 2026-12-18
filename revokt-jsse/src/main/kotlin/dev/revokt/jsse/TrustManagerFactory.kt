@@ -74,13 +74,15 @@ internal class TrustManagerFactory(
         val built = if (started && !(isDefault && indexed != null)) trustManagerAnchors(delegate) else null
         // Given the published set and registered under the preload lock: a republication either ran before, and the
         // set is published, or runs after and finds this instance registered (spec §7.4 "The preload set").
-        synchronized(owner.preloads.lock) {
+        synchronized(owner.preloadIndexes.publication.lock) {
             if (started) {
                 manager.anchors =
                     if (isDefault) {
-                        owner.preloads.holding(indexed ?: checkNotNull(built)).also { indexed = it }
+                        owner.preloadIndexes.publication
+                            .holding(indexed ?: checkNotNull(built))
+                            .also { indexed = it }
                     } else {
-                        owner.preloads.holding(checkNotNull(built))
+                        owner.preloadIndexes.publication.holding(checkNotNull(built))
                     }
             }
             registry.register(manager)

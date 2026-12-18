@@ -144,18 +144,8 @@ public class Revokt private constructor(
     /** The `refreshAnchors()` rebuilds and the test-data publishes on the loader (spec §5.1, testing.md). */
     internal val rebuilds = LoaderRebuilds(this)
 
-    /**
-     * The preload set every candidate index holds (spec §7.4 "The preload set"): every index's replacement prepared and
-     * committed with it ([LoaderRebuilds.prepareAll]) as the generation reference changes the set it serves; every index
-     * built takes it under its lock.
-     */
-    internal val preloads = runtime.preloadPublication().also { it.prepare = rebuilds::prepareAll }
-
-    /** A test seam: runs on [start]'s thread just before the first snapshots are given the published set; null outside tests. */
-    @Volatile
-    @get:JvmSynthetic
-    @set:JvmSynthetic
-    internal var beforeFirstSnapshots: (() -> Unit)? = null
+    /** The preload set every candidate index holds, and its republication (spec §7.4 "The preload set"). */
+    internal val preloadIndexes = PreloadIndexes(this)
 
     @Volatile
     internal var loaderThread: Thread? = null
@@ -798,15 +788,8 @@ public class Revokt private constructor(
                 loader = executor
                 schedule.firstQueuedLocked(first)
                 loaderOwnsStore = true
-                // Before the flip: a handshake that reads STARTED finds each instance's snapshot. Under the preload
-                // lock, each holding the published set: the start task may already have published one (spec §7.4).
-                beforeFirstSnapshots?.invoke()
-                synchronized(preloads.lock) {
-                    indexed = evaluatorIndex?.let(preloads::holding)
-                    for ((manager, snapshot) in snapshots) {
-                        manager.anchors = if (snapshot === evaluatorIndex) indexed else preloads.holding(snapshot)
-                    }
-                }
+                // Before the flip: a handshake that reads STARTED finds each instance's snapshot.
+                preloadIndexes.firstSnapshots(evaluatorIndex, snapshots)
                 startTaskDone = done
                 // dataDeadline before the flip (spec §5.1 "Readiness"): a handshake that reads STARTED finds it.
                 val flipped = config.timeSource.markNow()

@@ -197,8 +197,8 @@ class PreloadIndexWiringTest {
         revokt.installPreload("1800000000000", listOf(TestPki.wrongHost.certificate))
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val prepare = revokt.preloads.prepare
-        revokt.preloads.prepare = { set ->
+        val prepare = revokt.preloadIndexes.publication.prepare
+        revokt.preloadIndexes.publication.prepare = { set ->
             if (before) pause(entered, release)
             val commit = prepare(set)
             if (before) {
@@ -367,7 +367,7 @@ class PreloadIndexWiringTest {
         val revokt = restarted(store)
         val early = revokt.trustManager(TestPki.recordingTrustManager())
         // start() gated before its first snapshots until the loader serves the stored generation.
-        revokt.beforeFirstSnapshots = {
+        revokt.preloadIndexes.beforeFirstSnapshots = {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             while (served(revokt) == null) {
                 check(System.nanoTime() < deadline) { "the store step did not serve the generation" }
@@ -375,7 +375,11 @@ class PreloadIndexWiringTest {
             }
         }
         revokt.start()
-        assertEquals(generation, revokt.preloads.published?.generationId)
+        assertEquals(
+            generation,
+            revokt.preloadIndexes.publication.published
+                ?.generationId,
+        )
         assertEquals(generation, early.preloadGenerationId)
         val handshake = waitingHandshake(early)
         handshake.join(30_000)

@@ -8,7 +8,6 @@ package dev.revokt.jsse
 import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
-import dev.revokt.engine.preload.PreloadIndex
 import dev.revokt.engine.runtime.AnchorRefresh
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.TestDataEngine
@@ -17,7 +16,6 @@ import dev.revokt.engine.runtime.testDataEngine
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
 import java.lang.ref.WeakReference
-import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -160,7 +158,7 @@ internal class LoaderRebuilds(
                             config.platformTrust,
                             tm.platformDelegate,
                             nowMillis(),
-                            owner.preloads.published,
+                            owner.preloadIndexes.publication.published,
                         )
                     }
                 } catch (e: VirtualMachineError) {
@@ -266,43 +264,6 @@ internal class LoaderRebuilds(
             throw e
         } catch (t: Throwable) {
             future.completeExceptionally(t)
-        }
-    }
-
-    /**
-     * The preload set's republication (spec §7.4 "The preload set"), prepared under the publication's lock: every live
-     * trust manager's index and [Revokt.evaluator]'s that does not hold [set] (null: none) gets its replacement, under a
-     * new `AnchorSnapshot.id`, its anchors as they are, staged; the returned apply only assigns them, allocating nothing,
-     * one reference each, so a handshake reads the old index or the new one and a throw while preparing leaves every index
-     * as it was. An index
-     * two of them share (the default delegate's and the evaluator's) is replaced once and stays shared. The trust managers
-     * are read from the registry's published list, without the factory lock; one not registered yet takes the set under
-     * the same lock ([TrustManagerFactory.trustManagerLocked]), as [Revokt.start] does for the instances it gives their
-     * first snapshot. Off the loader (`close()`'s final clear, once the loader has stopped and nothing reads) there is
-     * nothing to republish: null.
-     */
-    fun prepareAll(set: PreloadIndex?): (() -> Unit)? {
-        if (!owner.onLoader()) return null
-        val replaced = IdentityHashMap<IndexedSnapshot, IndexedSnapshot>()
-        val next = { current: IndexedSnapshot ->
-            replaced.getOrPut(current) { AnchorSnapshots.withPreload(current, set) }
-        }
-        val live = owner.registry.livePublished()
-        // Staged now, so the apply only assigns: an indexed loop over arrays, with no iterator or box to allocate.
-        val managers = arrayOfNulls<RevoktTrustManager>(live.size)
-        val anchors = arrayOfNulls<IndexedSnapshot>(live.size)
-        var count = 0
-        for (tm in live) {
-            val current = tm.anchors ?: continue
-            managers[count] = tm
-            anchors[count] = next(current)
-            count++
-        }
-        val evaluator = owner.indexed?.let(next)
-        val staged = count
-        return {
-            for (i in 0 until staged) checkNotNull(managers[i]).anchors = anchors[i]
-            if (evaluator != null) owner.indexed = evaluator
         }
     }
 
