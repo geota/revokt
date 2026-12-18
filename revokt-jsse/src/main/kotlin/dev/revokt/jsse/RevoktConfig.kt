@@ -151,10 +151,16 @@ internal class RevoktConfig(
     /** This build's place in the process's sequence, from 1: the loader thread's name (spec §5.1). */
     val sequence: Long = BUILDS.incrementAndGet()
 
-    /** Whether [dataset] has a local data source: the CRLite seed or the bundled denylist. */
+    /**
+     * Whether [dataset] has a local data source (spec §4 V): the seed for `CRLITE`; for `ONECRL` a seed whose header names
+     * `seedFormat` 2 (onecrl.md §2), any seed until `start()` has read that header, which `start()` then checks again
+     * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none (a `start()` that throws forgets the read); the bundled denylist for
+     * `DENYLIST`.
+     */
     fun hasLocalSource(dataset: Dataset): Boolean =
         when (dataset) {
             Dataset.CRLITE -> seed != null
+            Dataset.ONECRL -> seed != null && runtime.seedCarriesOneCrl() != false
             Dataset.DENYLIST -> runtime.hasDenylistSource()
             else -> false
         }

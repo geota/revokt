@@ -313,12 +313,18 @@ tests; **live checks** are informational.
   `sourceTimestampMillis` the local time of the first sync whose OneCRL changeset verifies, an `UNCHANGED` included; a
   `seedFormat` 1 archive → CRLite seeded and no `ONECRL` generation; a `seedFormat` 2 header over a `seedFormat` 1
   entry set, or `seedFormat` 1 over 2's, → `SEED_UNREADABLE`; the job with `revokt.oldestSupportedVersion` `0.3.0` →
-  a `seedFormat` 1 archive that both minors' smoke loads read, and with `0.4.0` or none and the build's
-  `revokt.seedFormat2` opt-in (B172, until #567; without it `seedFormat` 1) → `seedFormat` 2, attested
+  a `seedFormat` 1 archive that both minors' smoke loads read, and with `0.4.0` or none → `seedFormat` 2, attested
   under seed predicate version 2 with `onecrl.recordsLastModified`; a previous `seedFormat` 2 release whose OneCRL
   `<ts>` is newer than the run's → the job fails, and a previous `seedFormat` 1 release sets no OneCRL floor; the archive without `onecrl/x5u.pem` → `SEED_UNREADABLE` for
   the whole archive; a OneCRL part whose signature fails → `SEED_UNREADABLE` with `dataset = ONECRL`, the CRLite part
-  loaded; **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
+  loaded; with `ONECRL` required and `NO_DATA` rejecting (#567): any seed is its local source for `validate()` before
+  `start()`, a `seedFormat` 1 seed → `start()` throws `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` under `ENFORCE` and keeps it a
+  `WARNING` under `OBSERVE`, whose flip to `ENFORCE` is refused; a `seedFormat` 2 seed under `ENFORCE` → its `ONECRL`
+  part loaded inside `start()` (with `CRLITE`'s in one publish when both decode there), a part that leaves no `ONECRL`
+  generation or a header that does not read → `start()` throws `SEED_UNREADABLE`, a stored `ONECRL` `live` → the part
+  left to the start task, which logs `NO_DATA` for `ONECRL` when it leaves none; an archive fault reported as `CRLITE`'s
+  → `NO_DATA_AT_FLIP` for `ONECRL`; a OneCRL part past `ONECRL`'s `rejectStaleAfter` under `STALE` rejecting →
+  `SEED_PAST_REJECT_THRESHOLD` with `dataset = ONECRL` (`OneCrlSoleSeedTest`, `OneCrlSeedSourceTest`); **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
   its 1,909 issuer-and-serial records hits the certificate built to match it, each of its 9 subject-and-key records hits
   its subject with the SPKI hash it lists (no SPKI can be built from a SHA-256), and after one byte of the issuer,
   serial, subject or SPKI hash is changed none hits but a record that lists the changed bytes; **(dl1)** `/revokt/denylist.json` on the classpath → `dataStates[DENYLIST]` with `generationId`

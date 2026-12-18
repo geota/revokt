@@ -12,6 +12,7 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.runtime.CrliteRuntime
+import dev.revokt.engine.runtime.seedArchiveUnreadable
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -87,13 +88,14 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
 
     @Test
     fun `a start whose archive fails after delivering one attachment writes neither part, one blob unreferenced`() {
-        // A start opens the seed twice for start()'s header check, three times for the read, and once for the gate.
+        // A start opens the seed twice for start()'s header check, once more for the read, which continues from the
+        // header's archive (#567), and once for the gate.
         val bytes = seed2().bytes()
         val scripted = Scripted(bytes)
-        scripted.fault = 5 to { cutAfterFirst(it) }
+        scripted.fault = 3 to { cutAfterFirst(it) }
         val runtime = runtime(scripted.source)
         start(runtime)
-        assertEquals(6, scripted.opens, "the gate's pass was reached, and no other pass followed")
+        assertEquals(4, scripted.opens, "the gate's pass was reached, and no other pass followed")
         assertEquals(1, store.blobNames().size, "the one attachment delivered is staged, unreferenced")
         assertEquals(emptySet(), store.generationNames(), "no CRLite generation file")
         assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL generation file")
@@ -125,15 +127,16 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     @Test
     fun `a close that throws after the gate read the archive whole is the archive's fault - neither part writes`() {
         val scripted = Scripted(seed2().bytes())
-        scripted.fault = 5 to { closeThrows(it) }
+        scripted.fault = 3 to { closeThrows(it) }
         val runtime = runtime(scripted.source)
         start(runtime)
-        assertEquals(6, scripted.opens)
+        assertEquals(4, scripted.opens)
         assertEquals(emptySet(), store.generationNames())
         assertEquals(emptySet(), oneCrlStore.generationNames())
         assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
         assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
         assertEquals(listOf(Dataset.CRLITE), runtime.seedUnreadable())
+        assertTrue(runtime.seedArchiveUnreadable(), "the commit gate's fault is the whole archive's (#567)")
     }
 
     @Test
@@ -142,20 +145,21 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) IOException("full") else null }
         val runtime = runtime(scripted.source)
         start(runtime)
-        assertEquals(6, scripted.opens, "the install read no archive")
+        assertEquals(4, scripted.opens, "the install read no archive")
         assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
         assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId)
         assertEquals(emptyList(), runtime.seedUnreadable(), "no archive fault")
+        assertFalse(runtime.seedArchiveUnreadable())
     }
 
     @Test
     fun `a blob write that fails beside a close that throws - the source's fault wins and neither part writes`() {
         val scripted = Scripted(seed2().bytes())
-        scripted.fault = 5 to { closeThrows(it) }
+        scripted.fault = 3 to { closeThrows(it) }
         storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) IOException("full") else null }
         val runtime = runtime(scripted.source)
         start(runtime)
-        assertEquals(6, scripted.opens, "the pass went on to its close after the store failed")
+        assertEquals(4, scripted.opens, "the pass went on to its close after the store failed")
         assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
         assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
         assertEquals(emptySet(), oneCrlStore.generationNames())
@@ -164,17 +168,17 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
 
     @Test
     fun `a start beside current stored generations skips the seed and never inflates an attachment`() {
-        // An install into an empty store: the header (2), the read (3) and the commit gate's pass (1), which stages
+        // An install into an empty store: the header (2), the read from its archive (1) and the commit gate's pass (1), which stages
         // the attachments its install reads. Beside the seed's own stored generations nothing is written, so no gate.
         val scripted = Scripted(seed2().bytes())
         start(runtime(scripted.source))
-        assertEquals(6, scripted.opens, "an install: the header, the read and the commit gate")
+        assertEquals(4, scripted.opens, "an install: the header, the read and the commit gate")
         val before = contents()
         reset(keepStore = true)
         scripted.opens = 0
         val again = runtime(scripted.source)
         start(again)
-        assertEquals(5, scripted.opens, "skipped: the header and the read alone, no commit gate")
+        assertEquals(3, scripted.opens, "skipped: the header and the read alone, no commit gate")
         assertNotNull(again.dataset(Dataset.CRLITE)?.generationId)
         assertNotNull(again.dataset(Dataset.ONECRL)?.generationId)
         assertEquals(before, contents(), "nothing written")
