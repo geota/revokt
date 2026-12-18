@@ -805,7 +805,7 @@ internal class SeedLoader(
             }
             val id = (served as StoredServe.Served).generationId
             logger.safeLog(LogLevel.INFO, "${store.root}: adopted and served $id, newer than the seed")
-            // The generation Load read for the serve: no read between the publish and the flip (#574 review).
+            // The generation Load read for the serve; the flip reads its file again before either write (#589 review).
             val generation = served.generation
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))

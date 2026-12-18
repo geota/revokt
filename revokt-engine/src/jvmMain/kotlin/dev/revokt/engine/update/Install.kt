@@ -335,8 +335,15 @@ private class Reflip(
             readBefore()
             // The target must read as itself before either write, whatever was read of it earlier (#589 review): a file
             // gone or malformed now is never pointed to, though the engine serves it (activated, nothing written).
-            val target = pointedBefore[served.name] ?: store.stored(served.name)
-            check(target is StoreRead.Found) { "${served.name} does not read before its flip ($target)" }
+            val pointed = pointedBefore[served.name]
+            val target = pointed ?: store.stored(served.name)
+            if (target !is StoreRead.Found) {
+                // One store failure: readBefore's, when it read the pointer naming it, or the caller's, else this one.
+                val counted = (pointed != null && !publication.pointerCounted) || served.name in publication.counted
+                if (!counted) storeFailures++
+                val refused = IllegalStateException("${served.name} does not read before its flip ($target)")
+                return InstallResult.Failed(SyncFailure.STORE_FAILED, refused, activated = true, storeFailures)
+            }
             store.point(Pointer(served.name, previous(served.name)))
             updater?.let { store.writeUpdater(it, publication.nowMillis) }
             InstallResult.Installed(

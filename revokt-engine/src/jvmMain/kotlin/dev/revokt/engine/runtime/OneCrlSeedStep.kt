@@ -245,8 +245,9 @@ internal class OneCrlSeedStep(
         private var carried = false
 
         /**
-         * Whether [run] began: it runs at most once, a throw included, so nothing it met is retried; a fatal error it
-         * threw is the start attempt's, which the read latched and the start task delivers (#589 review).
+         * Whether [run] ended: it ran the chain, or met a fatal error (the start attempt's, which the read latched and the
+         * start task delivers, #589 review). Either is terminal; a non-fatal throw before the chain started (the clock's)
+         * is not, so [finish] runs the part again.
          */
         private var ran = false
 
@@ -261,15 +262,22 @@ internal class OneCrlSeedStep(
         }
 
         /**
-         * Runs the part's chain, once, a throw included: what it publishes rides on [public]'s next publishes until
+         * Runs the part's chain, once it ends ([ran]): what it publishes rides on [public]'s next publishes until
          * [release].
          */
+        @Suppress("TooGenericExceptionCaught") // A fatal error ends the part; every throwable is rethrown.
         fun run() {
             if (ran) return
-            ran = true
             val initial = public.snapshot
             val staging = SnapshotRef(initial)
-            failures = recover(staging)
+            failures =
+                try {
+                    recover(staging)
+                } catch (t: Throwable) {
+                    if (isFatal(t)) ran = true
+                    throw t
+                }
+            ran = true
             generation =
                 staging.snapshot
                     .takeIf { it !== initial }

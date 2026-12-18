@@ -175,6 +175,39 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         }
     }
 
+    @Test
+    fun `a clock that throws once as CRLite's activation hook starts the OneCRL part leaves the part to finish()`() {
+        // #589 review: the hook's clock read throws before the OneCRL chain starts. CRLite's install catches it; the part
+        // never ran, so finish() runs it once and publishes it.
+        val part = OneCrlPart(records = listOf(oneCrlRecord("o1"), oneCrlRecord("o2", serial = "not base64!")))
+        var handlerCalls = 0
+        throwOn = {
+            if ("give no entry" in it) handlerCalls++
+            null
+        }
+        try {
+            val bytes = seed2(part).bytes()
+            val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) })
+            val engine = runtime.engine as TestEngine
+            var armed = false
+            var thrown = false
+            engine.onPrepare = { armed = true }
+            val clock = {
+                if (armed && !thrown) {
+                    thrown = true
+                    error("the clock, once")
+                }
+                now
+            }
+            runtime.startTaskWithSync(runtime.startSeed(false, now), nowMillis = clock)
+            assertTrue(thrown, "the hook read the clock")
+            assertEquals(1, handlerCalls, "the OneCRL handler ran once")
+            assertEquals("${part.ts}", runtime.dataset(Dataset.ONECRL)?.generationId, "OneCRL published")
+        } finally {
+            throwOn = { null }
+        }
+    }
+
     // resetState() and the OneCRL part.
 
     @Test
