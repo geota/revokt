@@ -84,6 +84,12 @@ internal class TrustManagerRegistry(
     /** The live instances, in creation order, for `start()`'s snapshots. */
     fun live(): List<RevoktTrustManager> = entries.mapNotNull { it.get() }
 
+    /**
+     * The live instances as last published, read without the lock: what the loader's preload republication walks
+     * (spec §7.4), which never takes the factory lock.
+     */
+    fun livePublished(): List<RevoktTrustManager> = published.mapNotNull { it.get() }
+
     /** `RevoktStatus.trustManagerCount`: the live referents, read without the lock. */
     fun liveCount(): Int = published.count { it.get() != null }
 

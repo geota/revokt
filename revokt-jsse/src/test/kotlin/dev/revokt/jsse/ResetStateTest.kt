@@ -27,6 +27,7 @@ import dev.revokt.SeedSource
 import dev.revokt.SyncOutcome
 import dev.revokt.Verdict
 import dev.revokt.engine.store.StorageBackend
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.jsse.fetch.TestPki
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Timeout
@@ -53,6 +54,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -227,10 +229,11 @@ class ResetStateTest {
         val tm = revokt.trustManager
         val first = revokt.evaluate(chain)
         revokt.evaluate(chain)
-        val anchors = assertNotNull(tm.status()).anchorSnapshotId
+        val anchors = AnchorSnapshots.anchorMaterial(assertNotNull(tm.anchors).snapshot)
         revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
         val after = revokt.evaluate(chain)
-        assertEquals(anchors, assertNotNull(tm.status()).anchorSnapshotId)
+        // The anchors are untouched; the id advances only as the reset unpublishes the preload set (spec §7.4).
+        assertSame(anchors, AnchorSnapshots.anchorMaterial(assertNotNull(tm.anchors).snapshot))
         assertEquals(seedId, revokt.crlite(after).generationId)
         assertTrue(revokt.crlite(after).fromSeed)
         assertTrue(Rule.NO_DATA !in revokt.crlite(first).rules && Rule.NO_DATA !in revokt.crlite(after).rules)

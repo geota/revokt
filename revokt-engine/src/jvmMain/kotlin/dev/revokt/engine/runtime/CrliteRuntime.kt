@@ -31,6 +31,7 @@ import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
 import dev.revokt.WarningCode
+import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.FetchLimits
@@ -1209,6 +1210,7 @@ public class CrliteRuntime internal constructor(
             caps: FetchCaps,
             random: Random,
             crlSet: ChromeCrlSet? = null,
+            canonicaliser: (ByteArray) -> String? = ::canonicalSubject,
         ): CrliteRuntime {
             val source = remoteSettings ?: MozillaRemoteSettings.DEFAULT
             val fetching = remoteSettings?.collection(Dataset.CRLITE) != null
@@ -1237,7 +1239,7 @@ public class CrliteRuntime internal constructor(
                 datasets = { c, backend, ref ->
                     listOfNotNull(
                         OneCrlDatasetSync.of(c, backend, ref, logger),
-                        IntermediatesDatasetSync.of(c, backend, ref, logger),
+                        IntermediatesDatasetSync.of(c, backend, ref, logger, canonicaliser),
                     )
                 },
                 crlSet = crlSet?.let { crlSetSyncOf(it, http, ioDispatcher, caps, verifier, logger) },

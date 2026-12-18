@@ -14,6 +14,7 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.TrustManagerStatus
+import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.jsse.fetch.TestPki
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
@@ -35,6 +36,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -162,6 +164,52 @@ class RefreshAnchorsTest {
         assertEquals(before.anchorSnapshotId, after.anchorSnapshotId)
         assertEquals(0, after.anchorRefreshFailures)
         tm.checkServerTrusted(testChain, "UNKNOWN")
+    }
+
+    @Test
+    fun `M2 a rebuild over an unchanged anchor set keeps the published preload set, the snapshot and its id`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        revokt.installPreload("1800000000000", listOf(TestPki.ca))
+        val held = assertNotNull(tm.anchors)
+        tm.refreshAnchors().await()
+        assertSame(held, tm.anchors, "the current snapshot and id stay")
+        assertEquals("1800000000000", tm.preloadGenerationId)
+    }
+
+    @Test
+    fun `M2 a rebuild over a changed anchor set keeps the published preload set under a new id`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        revokt.installPreload("1800000000000", listOf(TestPki.ca))
+        val before = tm.statusNow()
+        store = changed
+        tm.refreshAnchors().await()
+        val after = tm.statusNow()
+        assertNotEquals(before.anchorSnapshotId, after.anchorSnapshotId)
+        assertEquals(2, after.anchorCount)
+        assertEquals("1800000000000", tm.preloadGenerationId)
+        assertSame(tm.anchors, revokt.indexed, "the evaluator's index is the default trust manager's")
+    }
+
+    @Test
+    fun `M2 a rebuild keeps the id only when the preloadGenerationId is unchanged too`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        revokt.installPreload("1800000000000", listOf(TestPki.ca))
+        val before = tm.statusNow()
+        // This index made to hold no set while one is published: the anchors are unchanged, the set is not.
+        checkNotNull(revokt.loader)
+            .submit { tm.anchors = AnchorSnapshots.withPreload(checkNotNull(tm.anchors), null) }
+            .get(30, TimeUnit.SECONDS)
+        val stale = tm.statusNow()
+        assertNull(tm.preloadGenerationId)
+        tm.refreshAnchors().await()
+        val after = tm.statusNow()
+        assertNotEquals(stale.anchorSnapshotId, after.anchorSnapshotId)
+        assertNotEquals(before.anchorSnapshotId, after.anchorSnapshotId)
+        assertEquals(before.anchorCount, after.anchorCount)
+        assertEquals("1800000000000", tm.preloadGenerationId)
     }
 
     @Test

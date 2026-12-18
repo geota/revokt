@@ -140,6 +140,8 @@ internal class RevoktConfig(
             ),
             random,
             crlSet,
+            // The preload set's candidates are read as every anchor snapshot's index reads its own (spec §7.4).
+            platformTrust::canonicalSubject,
         )
 
     init {
