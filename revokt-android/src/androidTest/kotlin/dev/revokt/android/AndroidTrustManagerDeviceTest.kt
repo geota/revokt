@@ -25,7 +25,6 @@ import dev.revokt.android.DevicePki.ownCa
 import dev.revokt.android.DevicePki.ownLeaf
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.revokt
-import dev.revokt.verify.JcaSignatureVerifier
 import okhttp3.CertificatePinner
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -38,7 +37,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -358,22 +356,8 @@ class AndroidTrustManagerDeviceTest {
 
     private fun sha256(c: X509Certificate): ByteArray = MessageDigest.getInstance("SHA-256").digest(c.encoded)
 
-    /**
-     * Skips a row that needs a walked ECDSA link only where #588 bites: on API 28, when the verifier's startup probe
-     * lists P-256 as unsupported, so the walker verifies no ECDSA link there. Any other image, or a fixed probe on 28,
-     * runs the row.
-     */
-    private fun assumeWalkerVerifiesP256() {
-        val unsupported = P256 in JcaSignatureVerifier().unsupportedOids()
-        assumeFalse(
-            "#588: on API 28 the verifier's probe lists P-256 as unsupported, so the walker verifies no ECDSA link",
-            Build.VERSION.SDK_INT == 28 && unsupported,
-        )
-    }
-
     @Test
     fun plainDelegateOmittedIntermediateHeldByThePreloadIsFoundAtAnAnchor() {
-        assumeWalkerVerifiesP256()
         val root = DevicePki.root("revokt device preload root")
         val intermediate = DevicePki.intermediate("revokt device preloaded intermediate", root)
         val leaf = DevicePki.leaf(intermediate, dns = listOf(BASE))
@@ -390,7 +374,6 @@ class AndroidTrustManagerDeviceTest {
 
     @Test
     fun plainDelegateRetiredRootChainWhoseCrossCertificateThePreloadHoldsIsFound() {
-        assumeWalkerVerifiesP256()
         val retired = DevicePki.root("revokt device retired root")
         val current = DevicePki.root("revokt device current root")
         val intermediate = DevicePki.intermediate("revokt device intermediate under the retired root", retired)
@@ -425,7 +408,6 @@ class AndroidTrustManagerDeviceTest {
 
     @Test
     fun domainConfigWithItsOwnTrustAnchorsAndAPublicIntermediateIsFoundAtAPreloadTerminal() {
-        assumeWalkerVerifiesP256()
         val public = DevicePki.intermediate("revokt device public intermediate under the own CA", ownCa)
         val leaf = DevicePki.leaf(public, dns = listOf(OWN))
         // The CT-gap path at OWN ends in reconstruct against the base config's anchors, which do not hold ownCa.
@@ -467,8 +449,5 @@ class AndroidTrustManagerDeviceTest {
 
         /** The preload generation the M2 rows install. */
         const val PRELOAD_ID = "1796688000000"
-
-        /** P-256's curve OID, as the verifier's probe lists an unsupported curve. */
-        const val P256 = "1.2.840.10045.3.1.7"
     }
 }

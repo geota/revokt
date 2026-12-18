@@ -10,6 +10,7 @@ import dev.revokt.engine.parse.VerifierInput
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.lruMap
 import dev.revokt.verify.JcaAlgorithms.CURVES
+import dev.revokt.verify.JcaAlgorithms.CURVE_PROBE_KEYS
 import dev.revokt.verify.JcaAlgorithms.ECDSA_ONE_ONE
 import dev.revokt.verify.JcaAlgorithms.EC_PUBLIC_KEY
 import dev.revokt.verify.JcaAlgorithms.KEYS
@@ -19,7 +20,6 @@ import dev.revokt.verify.JcaAlgorithms.RSASSA_PSS_NAME
 import dev.revokt.verify.JcaAlgorithms.SIGNATURES
 import dev.revokt.verify.JcaAlgorithms.ecdsaInRange
 import okio.ByteString.Companion.toByteString
-import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.Provider
@@ -27,9 +27,6 @@ import java.security.ProviderException
 import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
-import java.security.spec.ECGenParameterSpec
-import java.security.spec.ECParameterSpec
-import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Collections
 
@@ -182,17 +179,13 @@ public class JcaSignatureVerifier
         }
 
         /**
-         * Whether ECDSA over [curveOid] runs: the curve's base point as an SPKI (private key 1; the domain parameters and
-         * the encoding are public data, from the installed providers) decodes through the provider's `KeyFactory` as
-         * [verify] decodes a key, and checks the signature `(r, s) = (1, 1)` to `false`. A provider without the curve
-         * throws; one that answers `true` is broken and gets no curve either.
+         * Whether ECDSA over [curveOid] runs: the curve's base point as the SPKI a certificate carries (private key 1;
+         * [JcaAlgorithms.CURVE_PROBE_KEYS]) decodes through the provider's `KeyFactory` as [verify] decodes a key, and
+         * checks the signature `(r, s) = (1, 1)` to `false`. A provider without the curve throws; one that answers `true`
+         * is broken and gets no curve either.
          */
         private fun curve(curveOid: String): Boolean {
-            val parameters = AlgorithmParameters.getInstance("EC")
-            parameters.init(ECGenParameterSpec(curveOid))
-            val spec = parameters.getParameterSpec(ECParameterSpec::class.java)
-            val spki = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(spec.generator, spec)).encoded
-            val key = keyFactory("EC").generatePublic(X509EncodedKeySpec(spki))
+            val key = keyFactory("EC").generatePublic(X509EncodedKeySpec(CURVE_PROBE_KEYS.getValue(curveOid)))
             val verifier = signature("SHA256withECDSA")
             verifier.initVerify(key)
             verifier.update(ByteArray(1))

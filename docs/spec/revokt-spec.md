@@ -167,8 +167,8 @@ decoded the key and before `Signature` is called, the verifier decodes the signa
 **From OID to JCA service** (as `JcaSignatureVerifier`'s tables do). The probe and `verify` resolve each
 signature and key OID through the same table, to one `Signature` name and one `KeyFactory` name. The probe marks an
 OID unsupported when the provider has no service under that name. A named curve is probed separately: it is
-unsupported unless a key on it decodes through the provider's EC `KeyFactory` and its ECDSA `Signature` runs over
-that key. The names are:
+unsupported unless a key on it, the curve's base point written as a certificate's SPKI (the curve named, the point
+uncompressed), decodes through the provider's EC `KeyFactory` and its ECDSA `Signature` runs over that key. The names are:
 - RSA PKCS#1 and ECDSA: their standard names, such as `SHA256withRSA` and `SHA256withECDSA`.
 - `id-RSASSA-PSS`: `RSASSA-PSS`, with the encoding's parameters set through `PSSParameterSpec`. A provider without it
   but with `SHA256withRSA/PSS`, `SHA384withRSA/PSS` and `SHA512withRSA/PSS`, as Conscrypt registers PSS, runs the one
