@@ -25,6 +25,8 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+val largeCorpus: File? = providers.gradleProperty("revokt.corpus").orNull?.let { rootProject.file(it) }
+
 // Conscrypt loads its JNI library; JDK 24+ warn and a later release blocks it without this (JDK 17+), as in revokt-engine.
 tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
@@ -37,6 +39,26 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(
         TestSeedFixture(rootProject.file("data/seed/src/test/resources/fixture"), rootProject.file("corpus/clubcard")),
     )
+    // The eMudhra suite (intermediates.md "The eMudhra suite"): the committed OneCRL list, production CRLSet and
+    // denylist inputs, and with `-Prevokt.corpus=<checkout>` the large corpus's CT seed leaves, CCADB PEMs and
+    // intermediates recording, only the files it reads being inputs. Paths reach the tests without entering the cache key.
+    jvmArgumentProviders.add(
+        EmudhraCorpus(
+            rootProject.file("corpus/onecrl"),
+            rootProject.file("corpus/crlset"),
+            rootProject.file("corpus/denylist"),
+        ),
+    )
+    largeCorpus?.let {
+        jvmArgumentProviders.add(
+            LargeCorpus(
+                it,
+                fileTree(it) {
+                    include("ct-seed/logs/*.tsv.gz", "issuer/ccadb-all/pems/*.csv", "issuer/mozilla-intermediates/**")
+                },
+            ),
+        )
+    }
 }
 
 // The tests that build that seed call the engine's internal SeedJob: friends of revokt-engine's jvm classes as they sit
@@ -58,6 +80,26 @@ class TestSeedFixture(
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> =
         listOf("-Drevokt.seedFixture=${fixture.absolutePath}", "-Drevokt.clubcardCorpus=${corpus.absolutePath}")
+}
+
+class EmudhraCorpus(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val onecrl: File,
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val crlset: File,
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val denylist: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> =
+        listOf(
+            "-Drevokt.onecrlCorpus=${onecrl.absolutePath}",
+            "-Drevokt.crlsetCorpus=${crlset.absolutePath}",
+            "-Drevokt.denylistCorpus=${denylist.absolutePath}",
+        )
+}
+
+class LargeCorpus(
+    @get:Internal val dir: File,
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val files: FileTree,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.corpus=${dir.absolutePath}")
 }
 
 animalsniffer {

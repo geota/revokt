@@ -103,6 +103,23 @@ internal object DevicePki {
     }
 
     /**
+     * A cross-certificate of [subject] under [issuer]: [subject]'s name and key, signed by [issuer], as a root that
+     * retires is cross-signed by its successor.
+     */
+    fun cross(
+        subject: Ca,
+        issuer: Ca,
+    ): X509Certificate =
+        certificate(
+            KeyPair(subject.certificate.publicKey, subject.key),
+            subject.subject,
+            issuer.key,
+            issuer.subject,
+            ca = true,
+            san = emptyList(),
+        )
+
+    /**
      * A leaf under [issuer] whose subject CN is [cn], with a subjectAltName of the [dns] names and [ips] addresses, or
      * none when both are empty; its chain is the leaf, [issuer] and [above] (the issuer's own issuers, root last).
      */

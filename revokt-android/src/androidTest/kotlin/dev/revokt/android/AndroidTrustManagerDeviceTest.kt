@@ -10,15 +10,18 @@ import android.os.Build
 import android.util.Log
 import dev.revokt.AnchorSnapshot
 import dev.revokt.ChainSource
+import dev.revokt.LogLevel
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLogger
 import dev.revokt.Verdict
 import dev.revokt.android.DevicePki.BASE
 import dev.revokt.android.DevicePki.CT
 import dev.revokt.android.DevicePki.OWN
 import dev.revokt.android.DevicePki.baseCa
 import dev.revokt.android.DevicePki.baseLeaf
+import dev.revokt.android.DevicePki.ownCa
 import dev.revokt.android.DevicePki.ownLeaf
 import dev.revokt.jsse.Revokt
 import dev.revokt.okhttp.revokt
@@ -27,6 +30,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,9 +42,11 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import java.io.IOException
 import java.net.InetAddress
+import java.security.MessageDigest
 import java.security.cert.CertPathBuilder
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Collections
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
@@ -314,6 +320,103 @@ class AndroidTrustManagerDeviceTest {
         assertEquals("revokt never calls the 5-arg overload ($record)", 0, delegate.fiveArgCalls.get())
     }
 
+    // M2: the served preload set on Android (test-plan "M2: intermediate preloading", intermediates.md "Android").
+
+    /** The evaluations' `DEBUG` lines, where the walk's terminal kind is. */
+    private val debug: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+    /** A started instance that logs its `DEBUG` lines into [debug], the preload set of [preload] installed if any. */
+    private fun preloaded(vararg preload: X509Certificate): Revokt {
+        val revokt =
+            deviceBuilder()
+                .logger(RevoktLogger { level, message, _ -> if (level == LogLevel.DEBUG) debug += message })
+                .build()
+                .also { opened += it }
+        revokt.start()
+        if (preload.isNotEmpty()) revokt.installPreload(PRELOAD_ID, preload.toList())
+        return revokt
+    }
+
+    /** The verdict of one SSLEngine-overload handshake at [host] on [revokt]'s trust manager over [delegate], and its `DEBUG` line. */
+    private fun handshake(
+        revokt: Revokt,
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String,
+    ): Pair<Verdict, String> {
+        val events = events(revokt)
+        debug.clear()
+        val engine = SSLContext.getDefault().createSSLEngine(host, PORT).apply { useClientMode = true }
+        revokt.trustManager(delegate).checkServerTrusted(chain, AUTH_TYPE, engine)
+        val verdict = events.next().verdict
+        val line = synchronized(debug) { debug.lastOrNull { "terminalKind=" in it } }
+        assertNotNull("the evaluation's DEBUG line: $debug", line)
+        return verdict to line!!
+    }
+
+    private fun sha256(c: X509Certificate): ByteArray = MessageDigest.getInstance("SHA-256").digest(c.encoded)
+
+    @Test
+    fun plainDelegateOmittedIntermediateHeldByThePreloadIsFoundAtAnAnchor() {
+        val root = DevicePki.root("revokt device preload root")
+        val intermediate = DevicePki.intermediate("revokt device preloaded intermediate", root)
+        val leaf = DevicePki.leaf(intermediate, dns = listOf(BASE))
+        val delegate = AcceptingPlainDelegate(listOf(root.certificate))
+        val (verdict, line) = handshake(preloaded(intermediate.certificate), delegate, arrayOf(leaf.certificate), BASE)
+        assertEquals(line, PathStatus.FOUND, verdict.path.status)
+        assertTrue(line, "terminalKind=ANCHOR" in line)
+        assertArrayEquals(sha256(root.certificate), verdict.path.anchorSha256)
+        // Before any install the same chain is the named residual.
+        val (before, beforeLine) = handshake(preloaded(), delegate, arrayOf(leaf.certificate), BASE)
+        assertEquals(beforeLine, PathStatus.NO_ISSUER, before.path.status)
+        assertEquals(beforeLine, PathReason.PLATFORM_ONLY, before.path.reason)
+    }
+
+    @Test
+    fun plainDelegateRetiredRootChainWhoseCrossCertificateThePreloadHoldsIsFound() {
+        val retired = DevicePki.root("revokt device retired root")
+        val current = DevicePki.root("revokt device current root")
+        val intermediate = DevicePki.intermediate("revokt device intermediate under the retired root", retired)
+        val leaf = DevicePki.leaf(intermediate, dns = listOf(BASE))
+        val cross = DevicePki.cross(retired, current)
+        val delegate = AcceptingPlainDelegate(listOf(current.certificate))
+        val chain = arrayOf(leaf.certificate, intermediate.certificate)
+        val (verdict, line) = handshake(preloaded(cross), delegate, chain, BASE)
+        assertEquals(line, PathStatus.FOUND, verdict.path.status)
+        assertTrue(line, "terminalKind=ANCHOR" in line)
+        assertArrayEquals(sha256(current.certificate), verdict.path.anchorSha256)
+        val (before, beforeLine) = handshake(preloaded(), delegate, chain, BASE)
+        assertEquals(beforeLine, PathReason.PLATFORM_ONLY, before.path.reason)
+    }
+
+    @Test
+    fun plainDelegateOmittedPrivateIntermediateIsNoIssuerPlatformOnly() {
+        val root = DevicePki.root("revokt device private root")
+        val private = DevicePki.intermediate("revokt device private intermediate", root)
+        val leaf = DevicePki.leaf(private, dns = listOf(BASE))
+        val unrelated =
+            DevicePki.intermediate(
+                "revokt device public intermediate",
+                DevicePki.root("revokt device other"),
+            )
+        val delegate = AcceptingPlainDelegate(listOf(root.certificate))
+        val (verdict, line) = handshake(preloaded(unrelated.certificate), delegate, arrayOf(leaf.certificate), BASE)
+        assertEquals(line, PathStatus.NO_ISSUER, verdict.path.status)
+        assertEquals(line, PathReason.PLATFORM_ONLY, verdict.path.reason)
+        assertNull(verdict.path.anchorSha256)
+    }
+
+    @Test
+    fun domainConfigWithItsOwnTrustAnchorsAndAPublicIntermediateIsFoundAtAPreloadTerminal() {
+        val public = DevicePki.intermediate("revokt device public intermediate under the own CA", ownCa)
+        val leaf = DevicePki.leaf(public, dns = listOf(OWN))
+        // The CT-gap path at OWN ends in reconstruct against the base config's anchors, which do not hold ownCa.
+        val (verdict, line) = handshake(preloaded(public.certificate), CtGapDelegate(app, setOf(OWN)), leaf.array, OWN)
+        assertEquals(line, PathStatus.FOUND, verdict.path.status)
+        assertTrue(line, "terminalKind=PRELOAD" in line)
+        assertNull("a PRELOAD path has no anchor", verdict.path.anchorSha256)
+    }
+
     /** Whether [type] declares the 5-arg `checkServerTrusted` publicly, non-publicly, or not at all (as reflection sees it). */
     private fun fiveArg(type: Class<*>): String {
         val parameters =
@@ -343,5 +446,8 @@ class AndroidTrustManagerDeviceTest {
         const val AUTH_TYPE = "ECDHE_ECDSA"
         const val PORT = 443
         const val SHA256_BYTES = 32
+
+        /** The preload generation the M2 rows install. */
+        const val PRELOAD_ID = "1796688000000"
     }
 }
