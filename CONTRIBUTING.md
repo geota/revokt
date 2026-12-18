@@ -847,7 +847,9 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     tag and the release id). A failure there may leave the tag claimed, even when the claim's response was lost, and
     every later run of that lane then fails, as the newest tag has no published release. One maintainer recovers, with
     the tag rulesets active; no one else writes releases (creates, edits, uploads to, publishes or deletes one) until
-    the recovery is done. Change nothing before the state is read:
+    the recovery is done. The freeze covers tags too: no publish job of that lane is running or queued (cancel a
+    queued run, or wait until a running one ends, before step 1), and no one creates the affected tag until the
+    decision to delete or publish the draft is made. Change nothing before the state is read:
     1. Read, each read succeeding in full: the run and its original commit (`gh run view <run-id> --json headSha`; a
        re-run keeps it) and the publish job's log, which names the release id; the release by that id
        (`gh api repos/geota/revokt/releases/<id>`); the complete release listing, drafts included, with a maintainer's
@@ -857,7 +859,8 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     2. If that release is already public, inspect it by step 4's checks before any cleanup, and delete nothing; if it
        fails one, handle it as a security incident (SECURITY.md).
     3. Delete the draft only on positive identification: the release by id is a draft named the expected `<tag>` and
-       is the id the run's log names; the complete listing holds no other release or draft named `<tag>`; and the ref
+       is the id the run's log names; the complete listing holds exactly one release named `<tag>`, with that id and
+       `draft: true` (if the listing and the read by id disagree, stop); and the ref
        is confirmed absent, a 404 for the exact ref and no `refs/tags/<tag>` in
        `gh api repos/geota/revokt/git/matching-refs/tags/<tag>`. Then delete it by id
        (`gh api -X DELETE repos/geota/revokt/releases/<id>`) and dispatch the workflow again. Anything else is a stop.
