@@ -9,9 +9,8 @@
 # - it pins the JDK: Temurin's exact tarball, checked against its SHA-256, is the only JDK Gradle sees, because the
 #   archive's deflated bytes are that JDK's zlib's;
 # - it fetches and verifies Mozilla's cert-revocations changeset for each channel (and, in seedFormat 2, the onecrl
-#   collection, onecrl.md §2; the job writes seedFormat 1 unless the build sets -Prevokt.seedFormat2=true, which this
-#   workflow does not until #567), builds and
-#   self-loads the archive,
+#   collection, onecrl.md §2; the job writes the newest seedFormat both this commit and the oldest supported minor
+#   read: 1 while revokt.oldestSupportedVersion names a release below 0.4.0, else 2), builds and self-loads the archive,
 #   packs the jar and smoke-loads it through the public API, with this commit (`smokeLoadSeed<Channel>`) and with the
 #   oldest supported engine minor (`smokeLoadOldestSeed<Channel>`): the release gradle.properties names
 #   (revokt.oldestSupportedVersion), from Maven Central under dependency verification. While it names none and no vX.Y.Z

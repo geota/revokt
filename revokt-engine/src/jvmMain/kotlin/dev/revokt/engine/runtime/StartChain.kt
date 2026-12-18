@@ -185,3 +185,10 @@ public fun CrliteRuntime.startDenylist(): Unit = denylist.start()
 /** A local denylist source for configuration validation, distinct from whether its file loaded. */
 @RevoktInternalApi
 public fun CrliteRuntime.hasDenylistSource(): Boolean = denylist.hasSource()
+
+/**
+ * Whether a seed load of this session ended on a fault of the whole archive, which is reported once, as `CRLITE`'s
+ * `SEED_UNREADABLE` (onecrl.md §2): V `NO_DATA_AT_FLIP` reads that warning as `ONECRL`'s too only then (#567, B174).
+ */
+@RevoktInternalApi
+public fun CrliteRuntime.seedArchiveUnreadable(): Boolean = sticky.seedArchiveFault

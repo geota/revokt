@@ -65,7 +65,7 @@ abstract class SeedTimestampExec : JavaExec() {
  * Per channel, none of them part of `check` (they reach Mozilla):
  * - `writeSeed<Channel>`: the job, on Temurin 21 ([jobLauncher]), writes `build/seed/revokt-seed-<channel>.zip` in
  *   the `seedFormat` both this commit and the oldest supported minor read ([OldestSupported.seedFormat]: 1 while that
- *   minor is below 0.4.0, else 2, which adds OneCRL, and 2 only with `-Prevokt.seedFormat2=true` until #567); it needs
+ *   minor is below 0.4.0, else 2, which adds OneCRL); it needs
  *   `-Prevokt.seedVersion=YYYY.MM.DD` and is never up to date;
  * - `seedJar<Channel>`: the jar an app bundles, holding that archive, stored, as `revokt/seed-<channel>.zip`, the
  *   data licence text as `META-INF/LICENSE-DATA` and in the manifest, and nothing else;
@@ -169,9 +169,7 @@ class DataArtifactPlugin : Plugin<Project> {
         }
 
         // The seedFormat every write job writes: the newest both this commit and the oldest supported minor read.
-        // Format 2 only when the build opts in (-Prevokt.seedFormat2=true): no workflow does until #567 (B172).
-        val format2 = providers.gradleProperty(OldestSupported.FORMAT_2_PROPERTY).getOrElse("false").trim() == "true"
-        val seedFormat = checkNotNull(OldestSupported.seedFormat(oldestVersion, format2)).toString()
+        val seedFormat = checkNotNull(OldestSupported.seedFormat(oldestVersion)).toString()
         val version: Provider<String> = providers.gradleProperty(DataArtifacts.VERSION_PROPERTY)
         val jarVersion = version.getOrElse(UNSET_VERSION)
         val launcher = jobLauncher()

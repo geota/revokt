@@ -44,17 +44,23 @@ internal object TestSeed {
             .pinnedRootSpkiSha256s(listOf(read("pin.txt").chunked(2).map { it.toInt(16).toByte() }.toByteArray()))
             .build()
 
-    /** The seed archive's bytes. */
-    val bytes: ByteArray by lazy {
+    /** The seed archive's bytes, in `seedFormat` 1. */
+    val bytes: ByteArray by lazy { build(seedFormat = 1) }
+
+    /** The seed archive's bytes in `seedFormat` 2, with the fixture's `onecrl` collection (onecrl.md §2). */
+    val bytes2: ByteArray by lazy { build(seedFormat = 2) }
+
+    private fun build(seedFormat: Int): ByteArray {
         val built =
             SeedJob(
                 remoteSettings,
                 FixtureFetcher(),
                 JcaSignatureVerifier(),
                 CrliteChannel.COMPAT,
+                seedFormat = seedFormat,
             ).build(nowMillis)
         check(built is SeedJobResult.Built) { "the test seed did not build: $built" }
-        built.build.bytes
+        return built.build.bytes
     }
 
     /**

@@ -128,12 +128,16 @@ internal sealed interface SeedLoad {
         override fun toString(): String = "ChannelMismatch($seedChannel)"
     }
 
-    /** The seed is not one this engine loads: `SEED_UNREADABLE`, and the seed is ignored. Nothing was installed. */
+    /**
+     * The seed is not one this engine loads: `SEED_UNREADABLE`, and the seed is ignored. Nothing was installed. [archive]
+     * when the fault is the whole archive's (its header, its structure or its identity), not one part's own (#567).
+     */
     class Unreadable(
         val detail: String,
         val cause: Throwable?,
         override val storeFailures: Int,
         override val warnings: List<RevoktWarning>,
+        val archive: Boolean = false,
     ) : SeedLoad {
         override fun toString(): String = "Unreadable($detail)"
     }
@@ -263,9 +267,10 @@ internal class SeedLoader(
     /**
      * The header read alone (§5.1 `start()`): the archive's end record and central directory, `seed.json` and its checks,
      * then the fixed entries of its `seedFormat` ([SeedArchive.requireFixed]); nothing else is inflated. Null when the
-     * header passes; otherwise the load's end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
+     * header passes, after [passed] is given it, for the same attempt's [read] to continue from; otherwise the load's
+     * end: [SeedLoad.Absent], [SeedLoad.Unreadable] or [SeedLoad.ChannelMismatch].
      */
-    fun checkHeader(): SeedLoad? = reader.header()?.let(::ended)
+    fun checkHeader(passed: (PassedHeader) -> Unit = {}): SeedLoad? = reader.header(passed)?.let(::ended)
 
     /** The read of this seed that both parts' loads share ([SeedReader]): one per logical seed load (onecrl.md §2). */
     private val reader: SeedReader =
@@ -281,9 +286,10 @@ internal class SeedLoader(
 
     /**
      * One read of the seed ([SeedReader.read]), for one logical seed load: the archive opened and checked whole, each
-     * part verified on its own. Pass the same read to each part's [load] so both read one archive.
+     * part verified on its own. Pass the same read to each part's [load] so both read one archive. [from], a header
+     * that passed, makes the read continue from that archive ([SeedReader.read]).
      */
-    fun read(): SeedRead = reader.read()
+    fun read(from: PassedHeader? = null): SeedRead = reader.read(from)
 
     /**
      * One load at [nowMillis] of this loader's part of [read], the read of the seed both parts of one logical load share
@@ -579,7 +585,14 @@ internal class SeedLoader(
             read: SeedRead.Read,
             detail: String,
         ): SeedLoad =
-            unreadable(detail, read.fatal, storeFailures, dataset = Dataset.CRLITE, claimed = read.claimReport())
+            unreadable(
+                detail,
+                read.fatal,
+                storeFailures,
+                dataset = Dataset.CRLITE,
+                claimed = read.claimReport(),
+                archive = true,
+            )
 
         /** This part's own fault ([SeedRead.Part.Faulted]): `SEED_UNREADABLE` for its dataset alone. */
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
@@ -1096,6 +1109,7 @@ internal class SeedLoader(
         part: Boolean = true,
         dataset: Dataset = this.dataset,
         claimed: Boolean? = null,
+        archive: Boolean = !part,
     ): SeedLoad.Unreadable {
         // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
         val reported = claimed ?: (!oneCrl || part)
@@ -1105,6 +1119,7 @@ internal class SeedLoader(
             cause,
             storeFailures,
             if (reported) listOf(warning(WarningCode.SEED_UNREADABLE, detail, dataset)) else emptyList(),
+            archive,
         )
     }
 

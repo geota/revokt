@@ -22,19 +22,22 @@ class StartDiagnosticsTest {
     private val day = 24L * 60 * 60 * 1_000
     private val now = 1_800_000_000_000L
 
+    /** A `CRLITE` seed generation signed at [at], or none. */
+    private fun seeds(at: Long?): Map<Dataset, Long> = at?.let { mapOf(Dataset.CRLITE to it) }.orEmpty()
+
     private fun codes(
         policy: RevoktPolicy,
         probe: Set<String> = emptySet(),
         seed: Long? = null,
         flipped: (Preset, Rule) -> String? = { _, _ -> null },
-    ) = startDiagnostics(policy.form, probe, seed, now, "0.2", flipped).map { it.code to it.rule }
+    ) = startDiagnostics(policy.form, probe, seeds(seed), now, "0.2", flipped).map { it.code to it.rule }
 
     @Test
     fun `the presets with a full probe and a fresh seed give none`() {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             assertEquals(listOf(), codes(policy, seed = now - day))
         }
-        assertEquals(listOf(), startDiagnostics(RevoktPolicy.STRICT.form, emptySet(), now, now))
+        assertEquals(listOf(), startDiagnostics(RevoktPolicy.STRICT.form, emptySet(), seeds(now), now))
     }
 
     @Test
@@ -48,9 +51,46 @@ class StartDiagnosticsTest {
         assertEquals(listOf(), codes(allowing, seed = now - 60 * day))
         val unbounded = strict.newBuilder().rejectStaleAfterMillis(Dataset.CRLITE, null).build()
         assertEquals(listOf(), codes(unbounded, seed = now - 60 * day))
-        val d = startDiagnostics(strict.form, emptySet(), now - 31 * day, now).single()
+        val d = startDiagnostics(strict.form, emptySet(), seeds(now - 31 * day), now).single()
         assertEquals(Severity.WARNING, d.severity)
         assertEquals(Dataset.CRLITE, d.dataset)
+    }
+
+    @Test
+    fun `SEED_PAST_REJECT_THRESHOLD is per dataset, each seed generation against its own rejectStaleAfter`() {
+        // STRICT rejects CRLITE past 30 days; ONECRL gets its own 10-day bound here.
+        val policy =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .staleness(Dataset.ONECRL, dev.revokt.Staleness.ofMillis(day, 10 * day))
+                .build()
+
+        fun past(
+            seeds: Map<Dataset, Long>,
+            form: PolicyForm = policy.form,
+        ) = startDiagnostics(form, emptySet(), seeds, now)
+            .filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
+            .map { it.dataset }
+        assertEquals(
+            listOf(Dataset.ONECRL),
+            past(
+                mapOf(
+                    Dataset.CRLITE to now - 11 * day,
+                    Dataset.ONECRL to now - 11 * day,
+                ),
+            ),
+        )
+        assertEquals(listOf(), past(mapOf(Dataset.ONECRL to now - 10 * day)), "at ONECRL's threshold it is not past")
+        assertEquals(
+            listOf(Dataset.CRLITE, Dataset.ONECRL),
+            past(mapOf(Dataset.ONECRL to now - 11 * day, Dataset.CRLITE to now - 31 * day)),
+            "in Dataset order",
+        )
+        assertEquals(listOf(), past(mapOf(Dataset.ONECRL to 0L), RevoktPolicy.STRICT.form), "ONECRL has no threshold")
+        val d = startDiagnostics(policy.form, emptySet(), mapOf(Dataset.ONECRL to now - 11 * day), now).single()
+        assertEquals(Severity.WARNING, d.severity)
+        assertEquals(Rule.STALE, d.rule)
+        assertTrue("ONECRL" in d.message, d.message)
     }
 
     @Test
@@ -59,7 +99,7 @@ class StartDiagnosticsTest {
         for (oid in CLASSICAL_OIDS) assertEquals(fired, codes(RevoktPolicy.STRICT, probe = setOf(oid)), oid)
         assertEquals(listOf(), codes(RevoktPolicy.DEFAULT, probe = CLASSICAL_OIDS.toSet()), "DEFAULT allows NO_ISSUER")
         assertEquals(listOf(), codes(RevoktPolicy.STRICT, probe = setOf("1.3.101.113", "1.3.132.0.35")))
-        val message = startDiagnostics(RevoktPolicy.STRICT.form, setOf("1.3.101.112"), null, now).single().message
+        val message = startDiagnostics(RevoktPolicy.STRICT.form, setOf("1.3.101.112"), emptyMap(), now).single().message
         assertTrue("1.3.101.112" in message, message)
     }
 
@@ -70,7 +110,7 @@ class StartDiagnosticsTest {
         val asFlipped: (Preset, Rule) -> String? = { _, rule -> PolicyTable.CURRENT_MINOR.takeIf { rule in m2 } }
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             fun flips(table: (Preset, Rule) -> String?) =
-                startDiagnostics(policy.form, emptySet(), null, now, PolicyTable.CURRENT_MINOR, table)
+                startDiagnostics(policy.form, emptySet(), emptyMap(), now, PolicyTable.CURRENT_MINOR, table)
                     .filter { it.code == DiagnosticCode.RULE_FLIPPED_THIS_MINOR }
                     .map { it.rule }
             assertEquals(m2.filter { policy.outcome(it) == Outcome.REJECT }, flips(asFlipped), "${policy.form.preset}")
@@ -101,7 +141,7 @@ class StartDiagnosticsTest {
                 .build()
         assertEquals(listOf(), codes(lowered, flipped = table), "the policy does not inherit the REJECT")
         assertEquals(listOf(), codes(RevoktPolicy.STRICT), "the shipped table has flipped nothing")
-        assertEquals(listOf(), startDiagnostics(RevoktPolicy.STRICT.form, emptySet(), null, now))
+        assertEquals(listOf(), startDiagnostics(RevoktPolicy.STRICT.form, emptySet(), emptyMap(), now))
     }
 
     @Test

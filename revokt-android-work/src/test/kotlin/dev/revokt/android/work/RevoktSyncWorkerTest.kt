@@ -447,7 +447,7 @@ class RevoktSyncWorkerTest {
     }
 
     @Test
-    fun `a start waiting on the app's whose decode meets another channel's seed fails the run and cancels the work`() {
+    fun `a start waiting on the app's whose decode meets a replaced seed is a retry, and the work stays`() {
         val held = HeldDecode(seedFor("DEFAULT"))
         // The sole-seed ENFORCE configuration (spec §4 S bullet): start() decodes the seed with the lock released.
         val revokt =
@@ -469,12 +469,15 @@ class RevoktSyncWorkerTest {
         app.join(30_000)
         running.join(30_000)
         assertFalse(app.isAlive || running.isAlive)
-        assertTrue("${appFailure.get()}", appFailure.get()?.message?.startsWith("SEED_CHANNEL_MISMATCH:") == true)
+        // The decode continues from the archive whose header passed (#567), so another channel's seed opened in its
+        // place is a different archive: SEED_UNREADABLE, never a load of it, and a later run may start (a retry).
+        assertTrue("${appFailure.get()}", appFailure.get()?.message?.startsWith("SEED_UNREADABLE:") == true)
         assertEquals("the worker's start() waited on the app's and decoded nothing", setOf("app-start"), held.decoders)
-        assertEquals("its throw carries the app's as its cause", failure, result.get())
+        assertEquals("its throw carries the app's as its cause", retry, result.get())
         assertEquals(RevoktLifecycle.CREATED, revokt.state.value.lifecycle)
-        assertEquals(WorkInfo.State.CANCELLED, state("waiting"))
-        assertEquals(1, lines(Log.ERROR).size)
+        assertEquals(WorkInfo.State.ENQUEUED, state("waiting"))
+        assertEquals(1, lines(Log.WARN).size)
+        assertEquals(emptyList<String>(), lines(Log.ERROR))
     }
 
     @Test
