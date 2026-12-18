@@ -430,6 +430,12 @@ internal class SeedLoader(
 
         private var storeFailures = 0
 
+        /**
+         * Whether this load stops before its next commit point (an install's activation, an adoption's): `close()`'s
+         * cancellation, or a fatal error the read has met, the start attempt's latch (#589 review).
+         */
+        private val stopped: () -> Boolean = { cancelled() || seed.fatalSeen() != null }
+
         /** Whether the current step reads or writes the store, so a throw there is a store failure. */
         private var inStore = false
 
@@ -449,8 +455,12 @@ internal class SeedLoader(
             try {
                 steps()
             } catch (e: Escaped) {
+                // The start attempt's latch: every later load, fallback and write of this read stops on it (#589).
+                (seed as? SeedRead.Read)?.noteFatal((e.thrown as? StoreReadThrew)?.cause ?: e.thrown)
                 throw e.thrown
-            } catch (t: Throwable) {
+            } catch (caught: Throwable) {
+                // A store read a handler's callback made that threw is the store's, with its own cause (installRecords).
+                val t = (caught as? StoreReadThrew)?.cause ?: caught
                 restoreInterrupt(t)
                 thrown(t)
             }
@@ -568,6 +578,11 @@ internal class SeedLoader(
          * the whole seed's fault, and nothing is written.
          */
         private fun committing(stage: Boolean = false): SeedLoad? {
+            // A fatal error this read already met (the start attempt's latch) stops the load before its first write; the
+            // start's boundary delivers that error (#589 review).
+            seed.fatalSeen()?.let {
+                return SeedLoad.Failed(SyncFailure.INTERNAL_ERROR, "stopped by a fatal error", it, false, storeFailures)
+            }
             // close()'s cancellation stops the load before its first write, as an install's does (spec §5.1 (i)).
             if (cancelled()) {
                 return SeedLoad.Failed(
@@ -746,6 +761,7 @@ internal class SeedLoader(
          * ends the load as cancelled, nothing activated or written; at `start()` a fatal error of the serve leaves the
          * load ([Escaped]), as it left the recovery chain.
          */
+        @Suppress("TooGenericExceptionCaught") // A serve's fatal error at start() leaves the load (Escaped).
         private fun adopt(
             stored: Stored,
             name: String,
@@ -811,9 +827,9 @@ internal class SeedLoader(
         ): StoredServe {
             val serve =
                 serve
-                    ?: return serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger, cancelled)
+                    ?: return serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger, stopped)
             return try {
-                publishStored(name, store, snapshot, cancelled) { serve(it, updater) }
+                publishStored(name, store, snapshot, stopped) { serve(it, updater) }
             } catch (t: StoreReadThrew) {
                 throw t
             } catch (t: Throwable) {
@@ -1066,7 +1082,7 @@ internal class SeedLoader(
                 )
             installing = true
             val others = (seed as? SeedRead.Read)?.beforeActivate ?: { true }
-            val result = install(pending, engine, store, snapshot, publication, updated, logger, cancelled, others)
+            val result = install(pending, engine, store, snapshot, publication, updated, logger, stopped, others)
             return ended(result, ts, updated)
         }
 

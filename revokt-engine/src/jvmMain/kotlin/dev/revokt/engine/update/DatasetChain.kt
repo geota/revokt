@@ -11,6 +11,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedRead
+import dev.revokt.engine.seed.fatalSeen
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
@@ -181,6 +182,8 @@ internal class DatasetChain(
                         refused = refused,
                     )
                 unloadable += refused
+                // The start attempt's latch: a fatal error a load of this read met leaves before any fallback (#589).
+                read.fatalSeen()?.let { throw it }
                 count(load.storeFailures)
                 onSeedLoad(load)
                 when (load) {

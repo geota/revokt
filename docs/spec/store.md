@@ -244,8 +244,9 @@ records the attempt, and its install prunes as a sync install does (`CrliteRunti
   next candidate, then to the seed, and the refused generation is no `previous` of that start's flips and installs
   nor its chain's fallback, its file kept; at the re-check the load fails and the next re-check runs rule (b) again.
   `close()`'s cancellation is read between the adoptee's `prepare` and `activate`, as an install's is (§5.1 outcome
-  (i)): seen there, nothing is activated or written and no further candidate is tried. A fatal error of the serve at
-  `start()` ends the store step with it (`SeedAdoptTest`, `CrliteRuntimeAdoptTest`, `CrliteRuntimeSeedSyncTest`,
+  (i)): seen there, nothing is activated or written and no further candidate is tried. The flip refuses a target that
+  no longer reads through Load's steps 1 and 2, before either write. A fatal error of the serve at `start()` ends the
+  store step and the start attempt with it (`SeedAdoptTest`, `CrliteRuntimeAdoptTest`, `CrliteRuntimeSeedSyncTest`,
   `OneCrlSeedTest`). Each candidate that fails counts one
   store failure; a file not newer than the seed is not counted. With none to adopt, a generation the engine serves
   that is newer than the seed (or, for the `previous` the chain fell back to, not older) is kept and the seed skipped. Otherwise the seed installs, reusing every stored blob that

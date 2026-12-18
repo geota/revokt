@@ -13,6 +13,7 @@ import dev.revokt.engine.runtime.CrliteRuntime.SeedStep
 import dev.revokt.engine.seed.SeedFixture
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.update.UpdateFixtures
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -25,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -156,5 +158,37 @@ internal class CrliteRuntimeAdoptTest : SeedFixture() {
         assertNull(engine.live)
         assertNull(runtime.served())
         assertEquals(before, contents(), "nothing written")
+    }
+
+    @Test
+    fun `a fatal error the start read latched ends the CRLite step before the chain falls back, and the task`() {
+        // #589 review: the start attempt's latch. The seed's commit gate stages a new blob, whose write throws a fatal
+        // error: the read latches it and the load ends. Without the latch the chain would fall back to the older live;
+        // with it nothing more is loaded or served, and the start task ends with that same error and no first sync.
+        val extra =
+            Rec(
+                "d2",
+                true,
+                delta.effectiveTimestamp + 1,
+                "d2.filter.delta",
+                UpdateFixtures.v4(listOf(UpdateFixtures.log(2) to (1L to 2L))),
+                parent = full.id,
+            )
+        installedAt(ts - hour)
+        reset(keepStore = true)
+        val oom = OutOfMemoryError("injected: a staging write")
+        storage.failWrite = { if (it.startsWith("$root/blobs/")) oom else null }
+        try {
+            val engine = TestEngine()
+            val bytes = Seed(records = listOf(full, delta, extra)).bytes()
+            val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) }, engine)
+            val end = runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }
+            assertSame(oom, end.fatal)
+            assertNull(end.firstSync)
+            assertEquals(emptyList(), engine.prepared, "no fallback to the older live")
+            assertNull(runtime.served())
+        } finally {
+            storage.failWrite = { null }
+        }
     }
 }

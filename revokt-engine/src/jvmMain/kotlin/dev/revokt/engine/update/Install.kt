@@ -232,7 +232,8 @@ internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? 
  * name it as `live`, and its file and blobs pass Load's steps 1 to 3 ([served]). `current` is flipped to `{live:
  * served, previous: per the candidate rule}` and [updater] written, with no fetch, no `prepare` and no publish: the
  * engine already serves it. It is a heal flip, never pruned after ([InstallResult.Installed.prunable] is false). A store
- * failure is `STORE_FAILED`, counted. [servedBefore] is the first `previous` candidate: by default the generation the
+ * failure is `STORE_FAILED`, counted; so is a target that no longer reads through Load's steps 1 and 2 when the flip
+ * reads it, before either write. [servedBefore] is the first `previous` candidate: by default the generation the
  * engine serves now; the seed re-check's adoption, which serves [served] first, passes the one served before it.
  */
 @OptIn(RevoktInternalApi::class)
@@ -332,6 +333,10 @@ private class Reflip(
     fun run(): InstallResult =
         try {
             readBefore()
+            // The target must read as itself before either write, whatever was read of it earlier (#589 review): a file
+            // gone or malformed now is never pointed to, though the engine serves it (activated, nothing written).
+            val target = pointedBefore[served.name] ?: store.stored(served.name)
+            check(target is StoreRead.Found) { "${served.name} does not read before its flip ($target)" }
             store.point(Pointer(served.name, previous(served.name)))
             updater?.let { store.writeUpdater(it, publication.nowMillis) }
             InstallResult.Installed(

@@ -448,9 +448,9 @@ public class CrliteRuntime internal constructor(
             if (a.decodeCrlite) {
                 val load = loader.load(nowMillis, cancelled = boundary::stopped, read = read)
                 counters.storeFailures(load.storeFailures)
-                if (!soleSeedLive(load)) return false
-                (load as? SeedLoad.Installed)?.let { seedAges.note(Dataset.CRLITE, it.timestampMillis, nowMillis) }
-                if (load is SeedLoad.Adopted) seedAges.noteServed(Dataset.CRLITE, snapshot) { nowMillis }
+                if (!soleSeedLive(load, read)) return false
+                // The seed's <ts>, or an adopted seed generation's, from what the decode left served.
+                seedAges.noteServed(Dataset.CRLITE, snapshot) { nowMillis }
                 seededSynchronously = true
                 // The sole-seed install read the store and left the seed live: the read is resolved, as the chain's.
                 storeReadUnresolved = false
@@ -519,6 +519,9 @@ public class CrliteRuntime internal constructor(
         } finally {
             staged?.release()
         }
+        // The start attempt's latch: a fatal error a load of the shared read met, wherever it was caught (an install's
+        // activation hook included), ends the task with that error, before any other part, retry or sync (#589 review).
+        fatal = read.fatalSeen() ?: fatal
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
         fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged)) }
@@ -946,26 +949,14 @@ public class CrliteRuntime internal constructor(
             val seeds =
                 seedLoader.takeIf { withSeed }
                     ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
-            // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2).
-            val shared = read ?: seeds.read()
+            // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2); the
+            // passes track the adoptees the engine refused and stop on the read's latched fatal error (#589 review).
+            val passes = StartPasses(seeds, read ?: seeds.read(), failed)
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
-            // The adoptees the engine refused this start (#574 review).
-            val refused = HashSet<String>()
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
             repeat(store.generationNames().size + 2) {
-                // An adoptee the engine refuses is no previous of this start, and joins [failed]: no chain fallback.
-                val load =
-                    seeds.load(
-                        nowMillis,
-                        failed,
-                        setOfNotNull(served),
-                        faults,
-                        cancelled,
-                        read = shared,
-                        refused = refused,
-                    )
-                failed += refused
+                val load = passes.load(nowMillis, served, faults, cancelled)
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {
@@ -1301,8 +1292,14 @@ private fun report(
  * cancelled it before `activate`, nothing live. Any other end throws
  * `IllegalStateException` (`SEED_UNREADABLE`, or `SEED_CHANNEL_MISMATCH`).
  */
-private fun soleSeedLive(load: SeedLoad): Boolean =
-    when (load) {
+private fun soleSeedLive(
+    load: SeedLoad,
+    read: SeedRead,
+): Boolean {
+    // The start attempt's latch: a fatal error the decode met (the ONECRL part's in CRLite's activation hook included)
+    // leaves start() as itself, never as SEED_UNREADABLE (#589 review).
+    read.fatalSeen()?.let { throw it }
+    return when (load) {
         is SeedLoad.Installed, is SeedLoad.Adopted -> {
             true
         }
@@ -1318,6 +1315,7 @@ private fun soleSeedLive(load: SeedLoad): Boolean =
             error(if (load is SeedLoad.ChannelMismatch) CHANNEL_MISMATCH else unreadable(load))
         }
     }
+}
 
 /** The start task's read when `start()` left no part to load: no part reads the archive again (#580 review). */
 private val NOTHING_LEFT = SeedRead.Ended(SeedRead.Kind.ABSENT, "start() left no part of the seed to load")

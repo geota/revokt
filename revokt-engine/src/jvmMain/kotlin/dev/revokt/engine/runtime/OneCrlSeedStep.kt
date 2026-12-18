@@ -244,6 +244,12 @@ internal class OneCrlSeedStep(
         private var generation: DatasetGeneration? = null
         private var carried = false
 
+        /**
+         * Whether [run] began: it runs at most once, a throw included, so nothing it met is retried; a fatal error it
+         * threw is the start attempt's, which the read latched and the start task delivers (#589 review).
+         */
+        private var ran = false
+
         private fun with(next: GenerationSnapshot): GenerationSnapshot {
             val g = generation ?: return next
             carried = true
@@ -254,9 +260,13 @@ internal class OneCrlSeedStep(
             )
         }
 
-        /** Runs the part's chain, once: what it publishes rides on [public]'s next publishes until [release]. */
+        /**
+         * Runs the part's chain, once, a throw included: what it publishes rides on [public]'s next publishes until
+         * [release].
+         */
         fun run() {
-            if (failures != null) return
+            if (ran) return
+            ran = true
             val initial = public.snapshot
             val staging = SnapshotRef(initial)
             failures = recover(staging)

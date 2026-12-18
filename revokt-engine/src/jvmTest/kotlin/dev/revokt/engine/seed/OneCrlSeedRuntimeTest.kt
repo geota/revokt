@@ -126,33 +126,52 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a OneCRL adoptee whose handler throws a fatal error ends the start task with it, and no first sync runs`() {
-        // #574 review: the adoption now serves inside the seed load; the handler's fatal error still leaves the store
-        // step as the recovery chain's did, before any fallback, so the start task reports it and syncs nothing.
+    fun `a OneCRL adoptee whose handler throws a fatal error once ends the start task with it, and nothing retries`() {
+        // #574, #589 reviews: the adoption serves inside the seed load. A one-shot fatal error of its handler is the start
+        // attempt's latch: whether CRLite skips its seed or installs it (the part then runs in CRLite's activation hook,
+        // whose install catches it), the handler runs once, nothing falls back or retries, OneCRL stays unresolved, and
+        // the start task ends with that same error and no first sync.
         val part =
             OneCrlPart(
                 ts = oneTs + day,
                 records = listOf(oneCrlRecord("o1", at = oneTs + day), oneCrlRecord("o2", "not base64!", oneTs + day)),
             )
-        installed(loadBoth(seed2(part)).second)
-        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
-        reset(keepStore = true)
-        val before = contents().filterKeys { it.startsWith("onecrl/") }
-        val server = Server()
-        serveOneCrl(server, OneCrlPart())
-        val oom = OutOfMemoryError("injected: the OneCRL handler")
-        // The handler logs the record that gives no entry; the logger's fatal error is the handler's (§5.5).
-        throwOn = { if ("give no entry" in it) oom else null }
-        try {
-            val runtime = runtime(seed2(), server)
-            val end = runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }
-            assertSame(oom, end.fatal)
-            assertNull(end.firstSync, "no first sync")
-            assertTrue(server.fetcher.requests.isEmpty(), "nothing fetched")
-            assertNull(runtime.dataset(Dataset.ONECRL)?.generationId, "no fallback served")
-            assertEquals(before, contents().filterKeys { it.startsWith("onecrl/") }, "nothing of OneCRL written")
-        } finally {
-            throwOn = { null }
+        for (crliteInstalls in listOf(false, true)) {
+            storage.inner.names().forEach(storage.inner::delete)
+            reset()
+            installed(loadBoth(seed2(part)).second)
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            // With no CRLite store CRLite installs its seed, so the OneCRL part runs inside that install's hook.
+            if (crliteInstalls) {
+                storage.inner
+                    .names()
+                    .filter { it.startsWith("crlite/") }
+                    .forEach(storage.inner::delete)
+            }
+            reset(keepStore = true)
+            val before = contents().filterKeys { it.startsWith("onecrl/") }
+            val server = Server()
+            serveOneCrl(server, OneCrlPart())
+            val oom = OutOfMemoryError("injected: the OneCRL handler")
+            // The handler logs the record that gives no entry; the logger's fatal error is the handler's (§5.5).
+            var calls = 0
+            throwOn = { if ("give no entry" in it && calls++ == 0) oom else null }
+            try {
+                val built = ArrayList<dev.revokt.engine.update.DatasetSync>()
+                val bytes = seed2().bytes()
+                val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) }, server, built = built)
+                val end = runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }
+                val what = "crliteInstalls=$crliteInstalls"
+                assertEquals(1, calls, "$what: the handler ran once")
+                assertSame(oom, end.fatal, what)
+                assertNull(end.firstSync, "$what: no first sync")
+                assertTrue(server.fetcher.requests.isEmpty(), "$what: nothing fetched")
+                assertTrue(built.single { it.dataset == Dataset.ONECRL }.unresolved, "$what: OneCRL unresolved")
+                assertNull(runtime.dataset(Dataset.ONECRL)?.generationId, "$what: no fallback served")
+                assertEquals(before, contents().filterKeys { it.startsWith("onecrl/") }, "$what: no OneCRL write")
+            } finally {
+                throwOn = { null }
+            }
         }
     }
 

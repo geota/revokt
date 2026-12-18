@@ -52,7 +52,7 @@ internal sealed interface StoredServe {
  * fails with [InstallCancelled], nothing activated.
  */
 @OptIn(RevoktInternalApi::class)
-@Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable from the engine.
+@Suppress("LongParameterList", "TooGenericExceptionCaught") // Its inputs; an engine getter that throws (§3.2).
 internal fun serveStored(
     name: String,
     engine: RevocationEngine,
@@ -80,22 +80,9 @@ internal fun serveStored(
     val gateOpen =
         !fromSeed || !fetchingSource ||
             (record?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE) >= (record?.seedInstalledAtMillis ?: Long.MAX_VALUE)
-    var prepared: PreparedGeneration? = null
-    try {
-        val p = engine.prepare(loaded.files).also { prepared = it }
-        if (cancelled()) throw InstallCancelled()
-        engine.activate(p)
-    } catch (t: Throwable) {
-        restoreInterrupt(t)
-        try {
-            prepared?.close()
-        } catch (c: Throwable) {
-            absorb(c)
-        }
-        if (t is InstallCancelled) return StoredServe.Failed("cancelled before activating $name", t)
+    activate(name, loaded, engine, cancelled) { t ->
         if (isFatal(t)) logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t)
-        return StoredServe.Failed("the engine refused $name: $t", t)
-    }
+    }?.let { return it }
     val current = snapshot.snapshot
     val served =
         DatasetGeneration(
@@ -119,6 +106,44 @@ internal fun serveStored(
         GenerationSnapshot(current.generationEpoch + 1, current.datasets + (file.dataset to served), coverageEnd),
     )
     return StoredServe.Served(name, generation.generationId, generation.timestampMillis, generation)
+}
+
+/**
+ * [loaded] prepared and activated as [name] in [engine], or how that failed, the engine left as it was: a throw of
+ * either step ([failed] is told it first), or [cancelled] true between them ([InstallCancelled]). A prepared generation
+ * that is not activated is closed.
+ */
+@OptIn(RevoktInternalApi::class)
+@Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable from the engine.
+private inline fun activate(
+    name: String,
+    loaded: LoadedGeneration,
+    engine: RevocationEngine,
+    cancelled: () -> Boolean,
+    failed: (Throwable) -> Unit,
+): StoredServe.Failed? {
+    var prepared: PreparedGeneration? = null
+    val failure =
+        try {
+            val p = engine.prepare(loaded.files).also { prepared = it }
+            if (cancelled()) {
+                InstallCancelled()
+            } else {
+                engine.activate(p)
+                return null
+            }
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+            failed(t)
+            t
+        }
+    try {
+        prepared?.close()
+    } catch (c: Throwable) {
+        absorb(c)
+    }
+    if (failure is InstallCancelled) return StoredServe.Failed("cancelled before activating $name", failure)
+    return StoredServe.Failed("the engine refused $name: $failure", failure)
 }
 
 /**

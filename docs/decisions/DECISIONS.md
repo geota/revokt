@@ -2543,3 +2543,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     uses the generation the serve's Load read, so no store read between the publish and the flip can report a
     published adoptee as not activated. A generation the chain itself failed to load stays a possible `previous`, as
     before (`CrliteRuntimeStartTest` "an intact live the engine refuses once falls to the seed").
+  - (PR #589 follow-up review) One latch per start attempt: the shared seed read's fatal slot, which already stopped
+    `resetState()`. The first fatal error any load of the read meets is noted there (a moved serve's as it leaves the
+    load); every later load stops before its first write and before an adoptee's or an install's activation, the
+    recovery loops stop before any fallback, the `ONECRL` part runs at most once, and the start task, and `start()`'s
+    own decode, deliver that same error before any other part, retry or sync, whatever caught it on the way (an
+    install's activation hook included). A re-flip refuses a target that no longer reads through Load's steps 1 and 2
+    before either write; the engine still serves it (`activated`), as after any failed flip. The seed load reports a
+    `StoreReadThrew`'s own cause, so a fatal one stays fatal at the re-check too.

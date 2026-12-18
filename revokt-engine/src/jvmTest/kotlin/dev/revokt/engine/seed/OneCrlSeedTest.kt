@@ -464,6 +464,34 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `at the re-check a store read the adoptee's handler wraps reports its own cause, a fatal one as fatal`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val inner = chain()
+        for (cause in listOf<Throwable>(java.io.IOException("the disk went away"), OutOfMemoryError("injected"))) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            reset(keepStore = true)
+            val chain =
+                DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                    if (stored.name == name) throw StoreReadThrew(cause)
+                    inner.serve(stored, updater, live)
+                }
+            val bytes = seed2().bytes()
+            val source = SeedSource.of { ByteArrayInputStream(bytes) }
+            val loader = oneCrlLoader(source, chain = chain)
+            val read = loader.read()
+            val load = loader.load(now, sync = true, read = read)
+            if (cause is OutOfMemoryError) {
+                assertSame(cause, assertIs<SeedLoad.Unreadable>(load, "$load").cause, "the fatal cause, unwrapped")
+                assertSame(cause, (read as SeedRead.Read).fatal, "classified fatal: noted on the read")
+            } else {
+                val failed = assertIs<SeedLoad.Failed>(load, "$load")
+                assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+                assertSame(cause, failed.cause, "the inner cause, not the wrapper")
+            }
+        }
+    }
+
+    @Test
     fun `the chain's seed step - a live that does not serve falls to a previous not older than the seed, kept`() {
         val previous = installed(loadBoth(seed2(partAt(oneTs + hour))).second).name
         val live = installed(loadBoth(seed2(partAt(oneTs + day))).second).name

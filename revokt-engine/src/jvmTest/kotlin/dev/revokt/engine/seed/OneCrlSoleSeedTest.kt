@@ -156,6 +156,43 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a OneCRL adoptee's fatal error in CRLite's activation hook leaves start()'s decode as itself, run once`() {
+        // #589 review: with no CRLite store the sole-seed decode installs CRLite's seed, and the ONECRL part runs in its
+        // activation hook, whose install catches the part's fatal error. The read latched it: the decode throws that same
+        // error, never SEED_UNREADABLE, the handler runs once, and nothing of OneCRL is written.
+        val part =
+            OneCrlPart(
+                ts = oneTs + day,
+                records = listOf(oneCrlRecord("o1", at = oneTs + day), oneCrlRecord("o2", "not base64!", oneTs + day)),
+            )
+        installed(loadBoth(seed2(part)).second)
+        storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+        storage.inner
+            .names()
+            .filter { it.startsWith("crlite/") }
+            .forEach(storage.inner::delete)
+        reset(keepStore = true)
+        val before = contents()
+        val oom = OutOfMemoryError("injected: the OneCRL handler")
+        var calls = 0
+        throwOn = { if ("give no entry" in it && calls++ == 0) oom else null }
+        try {
+            val runtime = runtime(seed2())
+            assertEquals(SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true, soleOneCrl = true))
+            assertSame(oom, assertFailsWith<OutOfMemoryError> { runtime.decodeSeed(now) })
+            assertEquals(1, calls, "the handler ran once")
+            assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
+            assertNull(runtime.dataset(Dataset.CRLITE)?.generationId, "CRLite never activated")
+            assertEquals(
+                before.filterKeys { it.startsWith("onecrl/") },
+                contents().filterKeys { it.startsWith("onecrl/") },
+            )
+        } finally {
+            throwOn = { null }
+        }
+    }
+
+    @Test
     fun `close() during CRLite's prepare stops the ONECRL part before any write`() {
         var cancelled = false
         val runtime = runtime(seed2())

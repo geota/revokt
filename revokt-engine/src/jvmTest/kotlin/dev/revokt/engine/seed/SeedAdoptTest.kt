@@ -177,32 +177,36 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `a store read fault after the adoptee is published never reports it unactivated`() {
-        // Armed once the engine activates the adoptee: the flip reads nothing of it again, so a fault of its file is
-        // not met; one of the pointer fails the flip after activation, and updater.json is not written.
-        val newer = installedAt(ts + hour)
-        storage.inner.delete(pointerKey)
-        reset(keepStore = true)
-        val record = updater()
-        for (key in listOf(store.generationKey(newer), pointerKey)) {
+    fun `a target that no longer reads at its flip is never pointed to, though published, and nothing is written`() {
+        // A valid pointer {live: missing, previous: A}: A serves, then its file goes, is damaged, or its read or the
+        // pointer's throws before the flip. The engine serves A (activated), and neither current nor updater.json is
+        // written: the flip refuses a target that does not read as itself (#589 review).
+        val a = installedAt(ts + hour)
+        val key = store.generationKey(a)
+        val bytes = checkNotNull(storage.inner.read(key))
+        val faults: List<Pair<String, () -> Unit>> =
+            listOf(
+                "absent" to { storage.inner.delete(key) },
+                "malformed" to { storage.inner.write(key, bytes.copyOf(bytes.size - 1)) },
+                "a throwing read" to
+                    { storage.failRead = { if (it == key) IOException("read after the publish") else null } },
+                "a throwing pointer read" to {
+                    storage.failRead = { if (it == pointerKey) IOException("read after the publish") else null }
+                },
+            )
+        for ((what, fault) in faults) {
+            storage.inner.write(key, bytes)
+            store.point(Pointer("e".repeat(64), a))
+            reset(keepStore = true)
+            val before = contents()
             val engine = TestEngine()
-            var armed = false
-            engine.onActivate = { armed = true }
-            storage.failRead = { if (armed && it == key) IOException("read after the publish") else null }
+            engine.onActivate = fault
             val load = loader(source(Seed()), engine).load(ts + hour)
             storage.failRead = { null }
-            assertEquals(newer, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile, key)
-            if (key == pointerKey) {
-                failed(load, "read after the publish", activated = true)
-                assertEquals(StoreRead.Absent, store.pointer())
-            } else {
-                assertEquals(newer, assertIs<SeedLoad.Adopted>(load, "$load").name)
-                assertEquals(Pointer(newer, null), (store.pointer() as StoreRead.Found).value)
-                storage.inner.delete(pointerKey)
-                store.writeUpdater(record, ts)
-            }
-            assertEquals(record, updater(), key)
-            reset(keepStore = true)
+            failed(load, "", activated = true)
+            assertEquals(a, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile, "$what: served")
+            assertEquals(before[pointerKey], contents()[pointerKey], "$what: current unchanged")
+            assertEquals(before[updaterKey], contents()[updaterKey], "$what: updater.json unchanged")
         }
     }
 
