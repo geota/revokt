@@ -11,9 +11,11 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.text.SimpleDateFormat
@@ -199,13 +201,35 @@ internal object DevicePki {
                 issuer,
                 Der.seq(Der.utcTime(Date(now - DAY_MILLIS)), Der.utcTime(Date(now + DAY_MILLIS))),
                 subject,
-                subjectKeys.public.encoded,
+                namedCurveSpki(subjectKeys.public),
                 Der.tlv(0xA3, Der.seq(*extensions.toTypedArray())),
             )
         val signature = Signature.getInstance("SHA256withECDSA").apply { initSign(issuerKey) }
         signature.update(tbs)
         return x509(Der.seq(tbs, ecdsaSha256, Der.tlv(0x03, byteArrayOf(0) + signature.sign())))
     }
+
+    /**
+     * [key] as a P-256 SubjectPublicKeyInfo naming its curve, with the point uncompressed, as every public certificate
+     * carries it, whatever the image's provider writes for a key it generated: on the API 28 image revokt's verifier
+     * verified no link under a key minted there with its own encoding (#533's first emulator run).
+     */
+    private fun namedCurveSpki(key: PublicKey): ByteArray {
+        val w = (key as ECPublicKey).w
+        val point = byteArrayOf(4) + coordinate(w.affineX) + coordinate(w.affineY)
+        return Der.seq(
+            Der.seq(Der.oid("1.2.840.10045.2.1"), Der.oid("1.2.840.10045.3.1.7")),
+            Der.tlv(0x03, byteArrayOf(0) + point),
+        )
+    }
+
+    /** [v] as P-256's 32-byte big-endian field element. */
+    private fun coordinate(v: BigInteger): ByteArray {
+        val bytes = v.toByteArray().takeLast(P256_BYTES).toByteArray()
+        return ByteArray(P256_BYTES - bytes.size) + bytes
+    }
+
+    private const val P256_BYTES = 32
 
     /** Just enough DER for the certificates above. */
     private object Der {
