@@ -330,15 +330,13 @@ internal object StandIns {
         return Ca(keys, certificate(keys.public.encoded, name, keys.private, name, serial(), ca = true, dns = null))
     }
 
-    /** An intermediate named [name] with the serial INTEGER content [serial], issued by [issuer]. */
+    /** An intermediate named [name] with the serial INTEGER content [serial] and [keys], issued by [issuer]. */
     fun intermediate(
         name: ByteArray,
         issuer: Ca,
         serial: ByteArray = serial(),
-    ): Ca {
-        val keys = ecKeys()
-        return Ca(keys, certificate(keys.public.encoded, name, issuer.keys.private, issuer.subject, serial, true, null))
-    }
+        keys: KeyPair = ecKeys(),
+    ): Ca = Ca(keys, certificate(keys.public.encoded, name, issuer.keys.private, issuer.subject, serial, true, null))
 
     /** A keyable leaf for [dns] issued by [issuer] (§9.2: v3, a dNSName, not a CA, digitalSignature, serverAuth). */
     fun leaf(

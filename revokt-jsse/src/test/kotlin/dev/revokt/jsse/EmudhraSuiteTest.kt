@@ -27,7 +27,9 @@ import dev.revokt.jsse.Emudhra.G3B_SPKI
 import dev.revokt.jsse.Emudhra.NOW
 import dev.revokt.jsse.Emudhra.hex
 import dev.revokt.jsse.Emudhra.sha256
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import java.io.File
 import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
@@ -178,7 +180,7 @@ class EmudhraSuiteTest {
     // The recorded data.
 
     @Test
-    fun `the recorded data lists every eMudhra intermediate, and the preload holds none`() {
+    fun `the recorded data lists every eMudhra intermediate`() {
         val list = Emudhra.oneCrl
         assertEquals(12, list.emudhra.size, "the bug-2083382 records")
         val byKey = list.emudhra.filter { it["pubKeyHash"] != null }
@@ -203,7 +205,20 @@ class EmudhraSuiteTest {
         // The bundled denylist (kSPKIBlockList) holds every listed key; the CRLSet's hits are the K8 replay's.
         val denied = String(Emudhra.denylist)
         assertTrue(keys.all { "\"$it\"" in denied }, "kSPKIBlockList")
-        val corpus = Emudhra.large ?: return println("eMudhra suite: no large corpus on this run (-Prevokt.corpus)")
+    }
+
+    /** The large corpus, or the test skipped as a JUnit assumption when no `-Prevokt.corpus` is given. */
+    private fun corpus(): File {
+        val corpus = Emudhra.large
+        assumeTrue(corpus != null, "eMudhra suite: no large corpus on this run (-Prevokt.corpus)")
+        return checkNotNull(corpus)
+    }
+
+    @Test
+    fun `the CCADB certificates are the stand-ins' models, and the 2026-10-23 recording holds none of them`() {
+        val corpus = corpus()
+        val list = Emudhra.oneCrl
+        val byKey = list.emudhra.filter { it["pubKeyHash"] != null }
         // Each listed intermediate's CCADB certificate under emSign Root TLS CA - G3 is the stand-in's model: its
         // subject, issuer and serial are the records', its key the record's.
         val ccadb = Emudhra.ccadb(corpus, Emudhra.LISTED.map { it.ccadbSha256 })
@@ -233,8 +248,8 @@ class EmudhraSuiteTest {
         val roots: List<X509Certificate>,
     )
 
-    private fun recorded(): Recorded? {
-        val corpus = Emudhra.large ?: return null
+    private fun recorded(): Recorded {
+        val corpus = corpus()
         val ccadb = Emudhra.ccadb(corpus, listOf(G3B_EMSIGN, G3B_AAA, Emudhra.EMSIGN_ROOT, Emudhra.AAA_ROOT))
         val recorded =
             Recorded(
@@ -249,8 +264,8 @@ class EmudhraSuiteTest {
 
     @Test
     fun `the six leaves that are not strict DER are NOT_DER at TIME in both presets, unwalked`() {
-        val g3b = recorded() ?: return println("eMudhra suite: no large corpus on this run (-Prevokt.corpus)")
-        val corpus = checkNotNull(Emudhra.large)
+        val g3b = recorded()
+        val corpus = corpus()
         val leaves = Emudhra.NOT_DER_LEAVES.map { Emudhra.leaf(corpus, it) }
         for (leaf in leaves) leaf.verify(g3b.emsign.publicKey)
         for (policy in presets) {
@@ -272,8 +287,8 @@ class EmudhraSuiteTest {
 
     @Test
     fun `the two leaves that fail K8 are walked and rejected by the denylist, with ONECRL and CRLSET once installed`() {
-        val g3b = recorded() ?: return println("eMudhra suite: no large corpus on this run (-Prevokt.corpus)")
-        val corpus = checkNotNull(Emudhra.large)
+        val g3b = recorded()
+        val corpus = corpus()
         val leaves = Emudhra.K8_LEAVES.map { Emudhra.leaf(corpus, it) }
         for (leaf in leaves) leaf.verify(g3b.emsign.publicKey)
         val list = Emudhra.oneCrl
@@ -336,8 +351,17 @@ class EmudhraSuiteTest {
                 what,
             )
         }
-        val crlSet = hits.filter { it.rule == Rule.CRLSET }
-        assertTrue(crlSet.all { it.recordId == CrlSetFile.BLOCKED_SPKIS }, "$what: $crlSet")
+        // The CRLSet blocks G3B's key, so it hits both G3B certificates, one on each path.
+        if (Rule.CRLSET in evidence) {
+            assertEquals(
+                setOf(
+                    Triple(G3B_EMSIGN, CrlSetFile.BLOCKED_SPKIS, Dataset.CRLSET),
+                    Triple(G3B_AAA, CrlSetFile.BLOCKED_SPKIS, Dataset.CRLSET),
+                ),
+                hits.filter { it.rule == Rule.CRLSET }.map { Triple(it.cert(), it.recordId, it.dataset) }.toSet(),
+                what,
+            )
+        }
     }
 
     // The stand-ins.
@@ -412,6 +436,7 @@ class EmudhraSuiteTest {
             assertEquals(PathReason.PLATFORM_ONLY, verdict.path.reason, what)
             assertEquals(setOf(Rule.NO_ISSUER), verdict.rules, what)
             assertNull(verdict.path.anchorSha256, "$what: an empty reported path")
+            assertTrue("reportedPathSha256s=[]" in line, "$what: an empty reported path")
             assertEquals(emptyList(), verdict.hits, "$what: L1/L2 test nothing")
             assertEquals(0, engine.queries.get(), "$what: no CRLite query")
             val crlite = assertNotNull(verdict.dataStates[Dataset.CRLITE], what)
@@ -459,6 +484,62 @@ class EmudhraSuiteTest {
             } else {
                 assertIs<Verdict.Accepted>(verdict, what)
             }
+            // The same query once the served preload holds the issuer: NOT_ENROLLED alone.
+            val servedId = "${NOW - HOUR}"
+            val holding =
+                started(
+                    policy,
+                    listOf(s.root.certificate),
+                    AnsweringEngine(CrliteQueryResult.NOT_ENROLLED),
+                    served = servedId to listOf(pemOf(s.intermediate.certificate)),
+                    oneCrl = false,
+                )
+            val (enrolled, enrolledLine) = holding.verdict(listOf(s.leaf, s.intermediate.certificate))
+            val held = "${policy.label()} (issuer preloaded): $enrolledLine"
+            assertEquals(PathStatus.FOUND, enrolled.path.status, held)
+            assertEquals(setOf(Rule.NOT_ENROLLED), enrolled.rules, held)
+            assertEquals(servedId, enrolled.dataStates[Dataset.INTERMEDIATES]?.generationId, held)
+            if (policy == RevoktPolicy.STRICT) {
+                assertEquals(Rule.NOT_ENROLLED, assertIs<Verdict.Rejected>(enrolled, held).rule)
+            } else {
+                assertIs<Verdict.Accepted>(enrolled, held)
+            }
+        }
+    }
+
+    @Test
+    fun `a keyable stand-in with two listed issuers fires ONECRL on both paths in one verdict, in both presets`() {
+        val list = Emudhra.oneCrl
+        val (first, second) = Emudhra.LISTED.take(2)
+        val records =
+            listOf(first, second).map { listed ->
+                list.emudhra.single { list.hex(it, "serialNumber") == listed.serialHex }
+            }
+        val subject = list.bytes(list.emudhra.single { list.hex(it, "pubKeyHash") == G3B_SPKI }, "subject")!!
+        // Two certificates of one stand-in key, named like G3B, each with a listed issuer name and serial.
+        val root = StandIns.root(list.bytes(records[0], "issuerName")!!)
+        val a = StandIns.intermediate(subject, root, Emudhra.unhex(first.serialHex))
+        val b = StandIns.intermediate(subject, root, Emudhra.unhex(second.serialHex), keys = a.keys)
+        val leaf = StandIns.leaf(a, "two-paths.emudhra.revokt.test")
+        for (policy in presets) {
+            val engine = AnsweringEngine()
+            val revokt = started(policy, listOf(root.certificate), engine)
+            val (verdict, line) = revokt.verdict(listOf(leaf, a.certificate, b.certificate))
+            val what = "${policy.label()}: $line"
+            assertEquals(PathStatus.FOUND, verdict.path.status, what)
+            assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict, what).rule)
+            assertEquals(setOf(Rule.ONECRL), verdict.rules, what)
+            assertTrue("pathsFound=2" in line, what)
+            assertEquals(
+                setOf(
+                    sha256(a.certificate.encoded) to list.id(records[0]),
+                    sha256(b.certificate.encoded) to list.id(records[1]),
+                ),
+                verdict.hits.map { it.cert() to it.recordId }.toSet(),
+                what,
+            )
+            assertEquals(listOf(true, false), verdict.hits.map { it.onReportedPath }.sortedDescending(), what)
+            assertTrue(engine.queries.get() > 0, "$what: a keyable leaf is queried")
         }
     }
 
