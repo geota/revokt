@@ -47,6 +47,10 @@ on:
         description: "Build, verify and smoke-load only; never attest or release, even with publishing on"
         type: boolean
         default: false
+      denylist-allow-removal:
+        description: "Denylist only: the entries a release may drop, exactly, as comma-separated SHA-256 hex (onecrl.md §3, B173); empty otherwise"
+        type: string
+        default: ""
 
 permissions: read-all
 
@@ -420,6 +424,341 @@ jobs:
           jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
             { echo "::error::release $ID is not the published $TAG"; exit 1; }
           # The tag the publish created must name this run's commit (a tag made meanwhile would be used as it is).
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "${ref%% *}" = tag ]; then
+            ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"
+          fi
+          if [ "${ref#* }" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG names ${ref#* }, not this run's commit $GITHUB_SHA: check the release by hand"
+            exit 1
+          fi
+
+  # The bundled SPKI denylist (onecrl.md §3, B152): the revokt-denylist jar, its own release denylist-YYYY.MM.DD, under
+  # the same publishing switch and environment as the seeds. The build job reads Chromium's main through Gitiles and
+  # rustls-webpki's newest release from crates.io, verifies the .crate against the index checksum, checks the file with
+  # the engine's loader, packs and verifies the jar, and compares the entries with the last release's, whose jar it
+  # verifies by its attestations first (denylist_previous.sh). Read permissions only.
+  denylist:
+    name: build and verify the denylist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read       # the checkout and the published releases (the previous denylist)
+      attestations: read   # gh attestation verify of the previous denylist release
+    env:
+      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v1.md
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.facts.outputs.publish }}
+      sha256: ${{ steps.facts.outputs.sha256 }}
+      predicate-sha256: ${{ steps.facts.outputs.predicate-sha256 }}
+      entries: ${{ steps.facts.outputs.entries }}
+      # The release the entries were compared with (empty for the first): the publish job requires it to be the floor
+      # still, so a publish-only rerun never releases against a stale comparison.
+      previous-tag: ${{ steps.previous.outputs.previous-tag }}
+      previous-sha256: ${{ steps.previous.outputs.previous-sha256 }}
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: block
+          # The inputs (data/denylist/README.md): Chromium's Gitiles, crates.io's sparse index and its .crate host.
+          # GitHub: Temurin through setup-java (api.adoptium.net, github.com and the asset hosts), the previous release
+          # and its attestations (api.github.com), and the run artifact (*.actions.githubusercontent.com,
+          # *.blob.core.windows.net). Sigstore's TUF repositories: the trust roots of gh attestation verify. Gradle:
+          # the wrapper's distribution, the plugin portal, Maven Central, and Google's Maven (configuring the build).
+          allowed-endpoints: >
+            chromium.googlesource.com:443
+            index.crates.io:443
+            static.crates.io:443
+            api.adoptium.net:443
+            github.com:443
+            api.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+            services.gradle.org:443
+            downloads.gradle.org:443
+            plugins.gradle.org:443
+            plugins-artifacts.gradle.org:443
+            repo.maven.apache.org:443
+            repo1.maven.org:443
+            dl.google.com:443
+            maven.google.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: version (the run's UTC date)
+        id: version
+        run: echo "version=$(date -u +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
+      - name: no denylist release for this version yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/denylist-$VERSION" \
+            --jq 'map(select(.ref == "refs/tags/denylist-" + env.VERSION)) | length')
+          if [ "$n" != 0 ]; then echo "::error::the tag denylist-$VERSION exists: one denylist release per UTC day"; exit 1; fi
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-disabled: true   # never a cache in release or reproducibility jobs (CONTRIBUTING §3)
+          validate-wrappers: true
+      - name: the previous denylist release, verified
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release-seed.yml
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/previous-denylist"
+          bash .github/scripts/denylist_previous.sh "$VERSION" "$RUNNER_TEMP/previous-denylist"
+      # The build reads no token. writeDenylist fails closed: an input that does not verify, a list it cannot read, a
+      # file the loader would refuse or a previous release it would refuse writes nothing. The previous jar is passed
+      # only when there is one (writeDenylist refuses a blank path), and a release that drops entries needs the
+      # maintainer's dispatch input naming exactly them (B173); a scheduled run passes none.
+      - name: fetch, verify, build and pack the denylist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.previous.outputs.previous }}
+          ALLOW_REMOVAL: ${{ inputs.denylist-allow-removal }}
+        run: |
+          set -euo pipefail
+          args=(-Prevokt.denylistVersion="$VERSION")
+          if [ -n "$PREVIOUS" ]; then args+=(-Prevokt.previousDenylistJar="$PREVIOUS"); fi
+          if [ -n "$ALLOW_REMOVAL" ]; then
+            [[ $ALLOW_REMOVAL =~ ^[0-9a-f]{64}(,[0-9a-f]{64})*$ ]] ||
+              { echo "::error::denylist-allow-removal is not comma-separated 64-hex SHA-256 values"; exit 1; }
+            args+=(-Prevokt.denylistAllowRemoval="$ALLOW_REMOVAL")
+          fi
+          ./gradlew :revokt-denylist:verifyDenylistJar "${args[@]}" \
+            --dependency-verification=strict --no-daemon --no-build-cache --no-configuration-cache
+      - name: the attestation facts of the jar
+        id: facts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          OUT: ${{ runner.temp }}/denylist
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          jar="revokt-denylist-$VERSION.jar"
+          cp -- "data/denylist/build/denylist-jar/$jar" "$OUT/$jar"
+          cp -- data/denylist/build/denylist/predicate.json "$OUT/$jar.denylist.json"
+          publish=$(cat data/denylist/build/denylist/publish)
+          case $publish in true|false) ;; *) echo "::error::the job wrote no publish decision"; exit 1 ;; esac
+          {
+            echo "publish=$publish"
+            echo "sha256=$(sha256sum "$OUT/$jar" | cut -d' ' -f1)"
+            echo "predicate-sha256=$(sha256sum "$OUT/$jar.denylist.json" | cut -d' ' -f1)"
+            echo "entries=$(jq -r .entries "$OUT/$jar.denylist.json")"
+          } >> "$GITHUB_OUTPUT"
+          jq -c '{version, entries, inputs}' "$OUT/$jar.denylist.json"
+          [ "$publish" = true ] || echo "::notice::the denylist's entries equal the last release's; nothing new to publish"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: denylist
+          path: ${{ runner.temp }}/denylist/
+          if-no-files-found: error
+          retention-days: 30   # an approval can wait 30 days
+
+  denylist-publish:
+    name: attest and release the denylist (seed-publish)
+    needs: denylist
+    if: >-
+      vars.SEED_PUBLISH_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.dry-run != true
+      && needs.denylist.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: seed-publish
+    permissions:
+      contents: write       # the release and its tag
+      id-token: write       # Sigstore signing of the attestations
+      attestations: write   # storing them
+    env:
+      VERSION: ${{ needs.denylist.outputs.version }}
+      TAG: denylist-${{ needs.denylist.outputs.version }}
+      SHA256: ${{ needs.denylist.outputs.sha256 }}
+      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v1.md
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: block
+          # As the seed publish job: the run artifact, the release and attestation APIs, asset uploads and read-back,
+          # and Sigstore's public-good instance; github.com also serves the script's checkout and the previous
+          # release's jar, which the floor recheck verifies again.
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            uploads.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            fulcio.sigstore.dev:443
+            rekor.sigstore.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: denylist
+          path: ${{ runner.temp }}/denylist
+      - name: the jar and predicate are the build job's
+        env:
+          PREDICATE_SHA256: ${{ needs.denylist.outputs.predicate-sha256 }}
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' \
+            "${SHA256:?}" "$RUNNER_TEMP/denylist/revokt-denylist-$VERSION.jar" \
+            "${PREDICATE_SHA256:?}" "$RUNNER_TEMP/denylist/revokt-denylist-$VERSION.jar.denylist.json" | sha256sum -c --strict -
+      - name: no tag, release or draft for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq 'map(select(.ref == "refs/tags/" + env.TAG)) | length')
+          if [ "$tags" != 0 ]; then echo "::error::the tag $TAG exists"; exit 1; fi
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .id' | wc -l | tr -d ' ')
+          if [ "$releases" != 0 ]; then
+            echo "::error::a release or draft named $TAG exists; delete the leftover draft and re-run"
+            exit 1
+          fi
+      # The script alone, at this run's commit: nothing is built or run from the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/denylist_previous.sh
+          sparse-checkout-cone-mode: false
+      # Before anything is signed: the newest denylist release, verified again, must be the one the build compared the
+      # entries with. A publish-only rerun after a newer release, or after the floor moved, fails and needs a rebuild.
+      - name: the previous release is still the one the build compared with
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release-seed.yml
+          EXPECTED_TAG: ${{ needs.denylist.outputs.previous-tag }}
+          EXPECTED_SHA256: ${{ needs.denylist.outputs.previous-sha256 }}
+        run: |
+          set -euo pipefail
+          floor="$RUNNER_TEMP/floor"
+          mkdir -p "$floor/jar"
+          : >| "$floor/out"
+          GITHUB_OUTPUT="$floor/out" bash .github/scripts/denylist_previous.sh "$VERSION" "$floor/jar"
+          tag=$(sed -n 's/^previous-tag=//p' "$floor/out")
+          sha=$(sed -n 's/^previous-sha256=//p' "$floor/out")
+          # A floor always comes with its jar's digest: two empty digests never match.
+          for digest in "$sha" "$EXPECTED_SHA256"; do
+            if [ -n "$tag$EXPECTED_TAG" ] && ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::a previous denylist release without a 64-hex jar digest: re-run the whole workflow"
+              exit 1
+            fi
+          done
+          if [ "$tag" != "$EXPECTED_TAG" ] || [ "$sha" != "$EXPECTED_SHA256" ]; then
+            echo "::error::the previous denylist release is now ${tag:-none}, not the ${EXPECTED_TAG:-none} the build compared with: re-run the whole workflow"
+            exit 1
+          fi
+      - name: provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/denylist/revokt-denylist-${{ needs.denylist.outputs.version }}.jar
+      - name: denylist-v1
+        id: predicate
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/denylist/revokt-denylist-${{ needs.denylist.outputs.version }}.jar
+          predicate-type: ${{ env.DENYLIST_PREDICATE_TYPE }}
+          predicate-path: ${{ runner.temp }}/denylist/revokt-denylist-${{ needs.denylist.outputs.version }}.jar.denylist.json
+      - name: the assets
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          PREDICATE: ${{ steps.predicate.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+          cp -- "$RUNNER_TEMP/denylist/revokt-denylist-$VERSION.jar" "$assets/"
+          cp -- "${PROVENANCE:?}" "$assets/revokt-denylist-$VERSION.provenance.sigstore.json"
+          cp -- "${PROVENANCE:?}" "$assets/revokt-denylist-$VERSION.intoto.jsonl"
+          cp -- "${PREDICATE:?}" "$assets/revokt-denylist-$VERSION.jar.denylist.sigstore.json"
+          ls -l "$assets"
+      - name: the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENTRIES: ${{ needs.denylist.outputs.entries }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "The \`revokt-denylist\` jar of $VERSION: $ENTRIES SHA-256 hashes of the SPKIs Chromium's kSPKIBlockList and"
+            echo "rustls-webpki's DISTRUSTED_SPKIS list, built and checked by this repository's weekly job (onecrl.md §3)."
+            echo "Its SHA-256 is \`$SHA256\`; the inputs it was built from are in its revokt/denylist.json."
+            echo
+            echo "Verify the jar before bundling it (data/denylist/README.md):"
+            echo
+            echo '```'
+            echo "gh attestation verify revokt-denylist-$VERSION.jar --repo $GITHUB_REPOSITORY \\"
+            echo "  --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release-seed.yml --source-ref refs/heads/main \\"
+            echo "  --predicate-type $DENYLIST_PREDICATE_TYPE"
+            echo '```'
+          } >| "$notes"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="revokt-denylist $VERSION" -F body=@"$notes" \
+            -F draft=true -F prerelease=false -f make_latest=false >| "$RUNNER_TEMP/release.json"
+          id=$(jq -r 'if .draft == true and .tag_name == env.TAG and (.id | type == "number") then .id
+            else error("not the draft asked for") end' "$RUNNER_TEMP/release.json")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          for file in "$RUNNER_TEMP"/assets/*; do
+            name=$(basename "$file")
+            gh api -X POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name" \
+              -H "Content-Type: application/octet-stream" --input "$file" --jq '.name' >/dev/null
+          done
+      - name: the draft's assets are the built, attested jar and its bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.draft.outputs.id }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release-seed.yml
+        run: |
+          set -euo pipefail
+          back="$RUNNER_TEMP/readback"
+          mkdir -p "$back"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/${ID:?}/assets?per_page=100" \
+            --jq '.[] | {id, name}' | jq -s '.' >| "$RUNNER_TEMP/assets.json"
+          # The complete names, compared as JSON with the uploaded set; each asset is then fetched by its numeric id
+          # into a path named from that set, never from the API's name.
+          expected=$(cd "$RUNNER_TEMP/assets" && printf '%s\n' * | jq -R . | jq -s 'sort')
+          jq -e --argjson want "$expected" '(map(.name) | sort) == $want and all(.[]; .id | type == "number")' \
+            "$RUNNER_TEMP/assets.json" >/dev/null || { echo "::error::the draft's assets are not the ones uploaded"; exit 1; }
+          for name in $(jq -r '.[]' <<< "$expected"); do
+            asset=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .id' "$RUNNER_TEMP/assets.json")
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" >| "$back/$name"
+          done
+          jar="$back/revokt-denylist-$VERSION.jar"
+          printf '%s  %s\n' "${SHA256:?}" "$jar" | sha256sum -c --strict -
+          cmp -- "$back/revokt-denylist-$VERSION.provenance.sigstore.json" "$back/revokt-denylist-$VERSION.intoto.jsonl"
+          verify=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER_WORKFLOW" --source-ref refs/heads/main --deny-self-hosted-runners)
+          gh attestation verify "$jar" "${verify[@]}" >/dev/null
+          gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" >/dev/null
+          gh attestation verify "$jar" "${verify[@]}" --bundle "$back/revokt-denylist-$VERSION.provenance.sigstore.json" >/dev/null
+          gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" \
+            --bundle "$back/revokt-denylist-$VERSION.jar.denylist.sigstore.json" >/dev/null
+      - name: publish (the announcement)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${ID:?}" -F draft=false -f make_latest=false >| "$RUNNER_TEMP/published.json"
+          jq -e '.draft == false and .tag_name == env.TAG' "$RUNNER_TEMP/published.json" >/dev/null ||
+            { echo "::error::release $ID is not the published $TAG"; exit 1; }
           ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
           if [ "${ref%% *}" = tag ]; then
             ref="commit $(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq '.object.sha')"

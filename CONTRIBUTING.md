@@ -155,6 +155,7 @@ revokt/
   native/                      Cargo workspace (revokt-upki-shim, revokt-oracle) and the Go producer and zlint CLIs; NOT Gradle modules; the Rust crates built by the native CI job, the Go CLIs by their golden recorder
   consumers/                   maven-consumer, java-consumer, kotlin-consumer, android-consumer (the §3.1/§9 consumer builds; run under -Prevokt.ci), android-minified (MinifiedConsumerTest's app, a root-build module under -Prevokt.ci)
   data/seed/                   the weekly seed job (builds the revokt-seed-<channel> jars, GitHub release assets in 0.2; section 9)
+  data/denylist/               the weekly denylist job (builds the revokt-denylist jar, a GitHub release asset; section 9)
   corpus/                      committed fixture corpora (small) with their SHA-256 manifest; the large corpus is the public revokt-corpus repository, pinned by tag + manifest
   docs/spec/ docs/adr/ docs/dev/
   LICENSE LICENSES/ NOTICE SECURITY.md MAINTAINERS.md GOVERNANCE.md CODEOWNERS CODE_OF_CONDUCT.md CONTRIBUTING.md AGENTS.md CLAUDE.md -> AGENTS.md REUSE.toml
@@ -690,6 +691,7 @@ ADR-0006). Done means merged.
 | Device benchmarks | the private `revokt-bench` repository's scheduled job on the ephemeral device runner | nightly | release (regression threshold) | planned |
 | Reproducible builds, SBOM (CycloneDX, `jvmRuntimeClasspath` for KMP modules, attested), provenance (`actions/attest-build-provenance`, SLSA Build L2; L3 if the publish step moves to a reusable workflow), PGP signatures, release environment with a second maintainer's approval, tag ruleset | release workflow (section 9) | release | yes | planned: `release.yml` exists and is disabled in the solo phase |
 | Seed data artifacts: the pinned JDK build, Mozilla's signature verified, smoke load, monotonic `<ts>`, provenance and seed attestations, draft-then-publish, `seed-publish` environment | `release-seed.yml` (section 9) | weekly | the seed release | built (#149); publishing off until `SEED_PUBLISH_ENABLED` and `seed-publish` exist |
+| Denylist data artifact: inputs pinned by commit and index checksum, the loader's own check, change-only release, provenance and denylist attestations, draft-then-publish, `seed-publish` environment | `release-seed.yml` (section 9) | weekly | the denylist release | built (#525); publishing off with the seeds' |
 | Project health | OpenSSF Scorecard weekly + badge; per-check targets in `docs/dev/scorecard.md` (the maximum the default token allows on a personal account, with the measured score recorded; `Packaging` and `Signed-Releases` need the jars, `.asc`, `.sigstore.json` and `.intoto.jsonl` attached to the GitHub release, since Scorecard reads release assets, not Maven Central) | scheduled | informational | live |
 | Owner-power audit trail | a weekly job (`housekeeping`'s `rulesets-audit`) compares the live rulesets, environment reviewers and repository merge settings with `docs/dev/rulesets/` (written by `.github/scripts/rulesets_export.sh`) and opens or updates one issue holding the diff, closing it when they match again; only the members that need an admin read (the bypass list, seven merge settings) are ever left out, and only when they come back unreadable without `RULESETS_AUDIT_TOKEN`; any other absent or null member, a removed protection included, is a difference (on a personal account every control reduces to the owner's good faith plus this public trail and the key custody split of section 9) | scheduled | issue on diff | live (#241); until `RULESETS_AUDIT_TOKEN` (Administration: read, in the `audit` environment, `main` only) is set, github.token cannot read the rulesets' bypass list or seven of the nine merge settings (`allow_auto_merge`, `allow_merge_commit`, `allow_rebase_merge`, `allow_squash_merge`, `delete_branch_on_merge`, `squash_merge_commit_message`, `squash_merge_commit_title`), so those go unchecked; `has_issues` and `web_commit_signoff_required` are checked |
 | Labels, size, stale, claim | labeler, `size/XL` from PR-lint (above 1000 production lines), stale (exempts `blocked`), `/claim` workflow | PR / scheduled | PR-lint yes | live |
@@ -829,6 +831,15 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
     environment exists, and unset if it is ever deleted: a job naming a missing environment creates it with no
     protection. A `refs/tags/seed-*` tag ruleset blocks deleting or moving a seed tag. The job uses no secret at all: `GITHUB_TOKEN`, and
     the attestations' OIDC identity.
+  - **The denylist** (`revokt-denylist`, onecrl.md §3) is built by the same workflow's `denylist` job, read-only, and
+    released by its `denylist-publish` job under the same switch, branch and environment, as `denylist-YYYY.MM.DD`. The
+    build job reads Chromium's `main` through Gitiles and rustls-webpki's newest release from crates.io (B173),
+    verifies the `.crate` against the index checksum, and checks the file with the engine's own loader
+    (`:revokt-denylist:verifyDenylistJar`, data/denylist/README.md); it releases only when the entries differ from the
+    last release's, whose jar must verify by both attestations first (`denylist_previous.sh`). A release that drops
+    entries fails unless a maintainer's dispatch names exactly them (`denylist-allow-removal`, B173). The publish job attests
+    the jar under SLSA provenance and `docs/attestation/denylist-v1.md`, then drafts, reads back and publishes as the
+    seed job does.
 - The `0.x` promise: no compatibility promise before 1.0, but the API dumps are committed and every
   non-additive diff needs `!`, so the history shows every break on purpose.
 
