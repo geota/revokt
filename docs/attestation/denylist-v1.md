@@ -44,6 +44,7 @@ The job fails rather than attest a denylist when any of these is untrue:
   Without `--predicate-type`, the same command checks the provenance attestation.
 - The job reads the previous release's file from its jar, verified this way, to decide whether anything changed
   (`.github/scripts/denylist_previous.sh`): the release `denylist-YYYY.MM.DD`, its jar's predicate naming that version
-  and the SHA-256 of the file in it.
+  and the SHA-256 of the file in it, and both attestations from the commit the release's tag names
+  (`--source-digest <commit>`).
 
 A change to these fields that a reader would notice is version 2, under a new predicate type. Version 1 stays as it is.
