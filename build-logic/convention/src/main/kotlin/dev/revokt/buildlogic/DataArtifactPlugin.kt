@@ -100,6 +100,8 @@ class DataArtifactPlugin : Plugin<Project> {
             jvmToolchain(Conventions.JDK_BUILD)
             compilerOptions { allWarningsAsErrors.set(true) }
         }
+        // Spec §9.1 and #573: a target in src/test/kotlin (the denylist job's parsers) gets the nightly harness's drivers.
+        registerJvmFuzzDrivers()
         // The denylist job (onecrl.md §3, #525) has its own tasks and none of the seed's.
         if (path == DataArtifacts.DENYLIST_PROJECT) return@with DenylistArtifact.apply(this)
         val sourceSets = extensions.getByType<SourceSetContainer>()
