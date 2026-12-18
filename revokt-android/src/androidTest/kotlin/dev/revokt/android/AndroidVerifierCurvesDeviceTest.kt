@@ -56,6 +56,7 @@ class AndroidVerifierCurvesDeviceTest {
     /** Which step of the old probe (AlgorithmParameters, then a key from domain parameters) this image refuses (#588). */
     @Test
     fun recordTheOldProbeStepsOnThisImage() {
+        val records = ArrayList<String>()
         for ((curve, oid) in CURVES) {
             val steps = StringBuilder("API ${Build.VERSION.SDK_INT} $curve old probe:")
             val spec =
@@ -86,7 +87,10 @@ class AndroidVerifierCurvesDeviceTest {
                 }.also { steps.append("; decode and (1, 1) ").append(it.exceptionOrNull() ?: it.getOrThrow()) }
             }
             Log.i(DEVICE_TAG, steps.toString())
+            records += steps.toString()
         }
+        // Temporary: a failing row uploads the image's results, the only place the record can be read back.
+        if (Build.VERSION.SDK_INT == 28) org.junit.Assert.fail(records.joinToString("\n"))
     }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
