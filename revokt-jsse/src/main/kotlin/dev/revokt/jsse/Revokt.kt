@@ -150,9 +150,11 @@ public class Revokt private constructor(
      */
     internal val preloads = runtime.preloadPublication().also { it.prepare = rebuilds::prepareAll }
 
-    /** A test seam: runs on [start]'s thread just before the first snapshots are given the published set. */
+    /** A test seam: runs on [start]'s thread just before the first snapshots are given the published set; null outside tests. */
     @Volatile
-    internal var beforeFirstSnapshots: () -> Unit = {}
+    @get:JvmSynthetic
+    @set:JvmSynthetic
+    internal var beforeFirstSnapshots: (() -> Unit)? = null
 
     @Volatile
     internal var loaderThread: Thread? = null
@@ -778,7 +780,7 @@ public class Revokt private constructor(
                 loaderOwnsStore = true
                 // Before the flip: a handshake that reads STARTED finds each instance's snapshot. Under the preload
                 // lock, each holding the published set: the start task may already have published one (spec §7.4).
-                beforeFirstSnapshots()
+                beforeFirstSnapshots?.invoke()
                 synchronized(preloads.lock) {
                     indexed = evaluatorIndex?.let(preloads::holding)
                     for ((manager, snapshot) in snapshots) {

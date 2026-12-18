@@ -272,8 +272,9 @@ internal class LoaderRebuilds(
     /**
      * The preload set's republication (spec §7.4 "The preload set"), prepared under the publication's lock: every live
      * trust manager's index and [Revokt.evaluator]'s that does not hold [set] (null: none) gets its replacement, under a
-     * new `AnchorSnapshot.id`, its anchors as they are; the returned commit only assigns them, one reference each, so a
-     * handshake reads the old index or the new one and a throw while preparing leaves every index as it was. An index
+     * new `AnchorSnapshot.id`, its anchors as they are, staged; the returned apply only assigns them, allocating nothing,
+     * one reference each, so a handshake reads the old index or the new one and a throw while preparing leaves every index
+     * as it was. An index
      * two of them share (the default delegate's and the evaluator's) is replaced once and stays shared. The trust managers
      * are read from the registry's published list, without the factory lock; one not registered yet takes the set under
      * the same lock ([TrustManagerFactory.trustManagerLocked]), as [Revokt.start] does for the instances it gives their
@@ -286,10 +287,21 @@ internal class LoaderRebuilds(
         val next = { current: IndexedSnapshot ->
             replaced.getOrPut(current) { AnchorSnapshots.withPreload(current, set) }
         }
-        val managers = owner.registry.livePublished().mapNotNull { tm -> tm.anchors?.let { tm to next(it) } }
+        val live = owner.registry.livePublished()
+        // Staged now, so the apply only assigns: an indexed loop over arrays, with no iterator or box to allocate.
+        val managers = arrayOfNulls<RevoktTrustManager>(live.size)
+        val anchors = arrayOfNulls<IndexedSnapshot>(live.size)
+        var count = 0
+        for (tm in live) {
+            val current = tm.anchors ?: continue
+            managers[count] = tm
+            anchors[count] = next(current)
+            count++
+        }
         val evaluator = owner.indexed?.let(next)
+        val staged = count
         return {
-            for ((tm, anchors) in managers) tm.anchors = anchors
+            for (i in 0 until staged) checkNotNull(managers[i]).anchors = anchors[i]
             if (evaluator != null) owner.indexed = evaluator
         }
     }

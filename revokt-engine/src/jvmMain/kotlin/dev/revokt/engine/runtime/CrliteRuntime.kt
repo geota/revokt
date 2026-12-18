@@ -108,7 +108,7 @@ public class CrliteRuntime internal constructor(
     policy: RevoktPolicy,
     pinnedRootSpkis: Set<ByteString>,
     private val storage: StorageBackend,
-    internal val logger: RevoktLogger,
+    private val logger: RevoktLogger,
     client: RemoteSettingsClient? = null,
     private val random: Random = Random.Default,
     datasets: (RemoteSettingsClient, StorageBackend, SnapshotRef) -> List<DatasetSync> = { _, _, _ -> emptyList() },

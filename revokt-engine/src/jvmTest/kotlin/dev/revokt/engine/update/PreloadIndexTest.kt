@@ -25,6 +25,7 @@ import dev.revokt.testing.Honest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -45,7 +46,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(RevoktTestingApi::class)
 internal class PreloadIndexTest : PreloadFixture() {
-    private val publication = PreloadPublication { _, _, _ -> }
+    private val publication = PreloadPublication()
 
     private val h = Honest()
     private val honest =
@@ -58,22 +59,27 @@ internal class PreloadIndexTest : PreloadFixture() {
     /** The indexes the binding would hold, republished by the publication as the binding's are. */
     private var indexes: List<IndexedSnapshot> = listOf(indexed(41), indexed(42))
 
-    /** What the generation reference served when each republication ran, and the set it was given. */
+    /** What the generation reference served when each republication was applied, and the set it was given. */
     private val republications = ArrayList<Pair<String?, String?>>()
 
     /** When set, preparing throws after it has prepared the first replacement: a failure mid-preparation. */
     private var failAfterFirst = false
 
     init {
-        snapshot.beforePublish = { publication.beforePublish(it) }
+        snapshot.beforePublish = publication::beforePublish
         publication.prepare = { set ->
-            republications += snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId to set?.generationId
             val prepared =
                 indexes.mapIndexed { i, index ->
                     check(!(failAfterFirst && i == 1)) { "preparing failed" }
                     AnchorSnapshots.withPreload(index, set)
                 }
-            ({ indexes = prepared })
+            (
+                {
+                    republications +=
+                        snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId to set?.generationId
+                    indexes = prepared
+                }
+            )
         }
     }
 
@@ -195,6 +201,30 @@ internal class PreloadIndexTest : PreloadFixture() {
         assertEquals("$next", publication.published?.generationId)
         assertEquals(listOf("$next"), indexes.map { it.snapshot.preloadGenerationId }.distinct())
         assertEquals("$next", generation(Dataset.INTERMEDIATES).generationId)
+    }
+
+    @Test
+    fun `a removal failing after one prepared index changes nothing, A still served, and a retry removes`() {
+        install(ts, pres)
+        val held = indexes
+        val served = snapshot.snapshot
+        val none =
+            GenerationSnapshot(
+                served.generationEpoch + 1,
+                served.datasets + (Dataset.INTERMEDIATES to noGeneration()),
+                null,
+            )
+        failAfterFirst = true
+        assertFailsWith<IllegalStateException> { snapshot.publish(none) }
+        // No split: the reference still serves A, every index and the published set still hold it.
+        assertSame(served, snapshot.snapshot)
+        assertSame(held, indexes)
+        assertEquals("$ts", publication.published?.generationId)
+        failAfterFirst = false
+        snapshot.publish(none)
+        assertNull(snapshot.snapshot.datasets[Dataset.INTERMEDIATES]?.generationId)
+        assertNull(publication.published)
+        assertEquals(listOf(null), indexes.map { it.snapshot.preloadGenerationId }.distinct())
     }
 
     @Test

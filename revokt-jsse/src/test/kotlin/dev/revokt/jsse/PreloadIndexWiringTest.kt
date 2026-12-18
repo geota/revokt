@@ -14,8 +14,10 @@ import dev.revokt.HttpFetcher
 import dev.revokt.JvmStorage
 import dev.revokt.LogLevel
 import dev.revokt.Outcome
+import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktListener
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
@@ -335,9 +337,9 @@ class PreloadIndexWiringTest {
         val release = CountDownLatch(1)
         // The loader gated as it is about to serve the stored generation, so start() gives its snapshots first.
         val hook = checkNotNull(revokt.runtime.snapshot.beforePublish)
-        revokt.runtime.snapshot.beforePublish = { next ->
+        revokt.runtime.snapshot.beforePublish = { next, expose ->
             if (next.datasets[Dataset.INTERMEDIATES]?.generationId != null && release.count > 0) pause(entered, release)
-            hook(next)
+            hook(next, expose)
         }
         val starting = thread(name = "start") { revokt.start() }
         val handshake: Thread
@@ -383,23 +385,58 @@ class PreloadIndexWiringTest {
     }
 
     @Test
-    fun `an install finishing while close() runs still republishes every index before it is served`() {
-        val revokt = built()
+    fun `a handshake draining through close() reads the set an install finishing during close() was served with`() {
+        val builder =
+            bare()
+                .enforcement(Enforcement.OBSERVE)
+                .policy(splitting)
+                .revocationEngine(NotEnrolledEngine())
+        builder.platformTrust = trust
+        val revokt = builder.build().also { opened += it }
         revokt.start()
         val tm = revokt.trustManager
+        revokt.publishCrlite()
         revokt.installPreload("1800000000000", listOf(TestPki.wrongHost.certificate))
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
+        val verdicts = Collections.synchronizedList(ArrayList<Verdict>())
+        revokt.addListener(
+            object : RevoktListener {
+                override fun onVerdict(event: RevoktEvent) {
+                    verdicts += event.verdict
+                }
+            },
+        ) { it.run() }
+        // The handshake passes its lifecycle check in STARTED, then parks.
+        val parked = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        revokt.handshakeGate.probe = { point ->
+            if (point == HandshakeGate.Point.AFTER_STEP_0 && Thread.currentThread().name == "draining") {
+                pause(parked, resume)
+            }
+        }
+        val handshake = thread(name = "draining") { tm.checkServerTrusted(testChain, "UNKNOWN") }
+        assertTrue(parked.await(30, TimeUnit.SECONDS))
+        // The loader gated as it is about to serve B, until close() has flipped to CLOSED; the handshake runs to its
+        // end the moment B is served, before the loader goes on.
+        val gated = CountDownLatch(1)
+        val ungate = CountDownLatch(1)
         val hook = checkNotNull(revokt.runtime.snapshot.beforePublish)
-        revokt.runtime.snapshot.beforePublish = { next ->
-            if (next.datasets[Dataset.INTERMEDIATES]?.generationId == "1800000003600") pause(entered, release)
-            hook(next)
+        revokt.runtime.snapshot.beforePublish = { next, expose ->
+            if (next.datasets[Dataset.INTERMEDIATES]?.generationId == "1800000003600") {
+                pause(gated, ungate)
+                hook(next) {
+                    expose()
+                    resume.countDown()
+                    joinUninterruptibly(handshake)
+                }
+            } else {
+                hook(next, expose)
+            }
         }
         val install =
             thread(name = "install-b") {
                 runCatching { revokt.installPreload("1800000003600", listOf(TestPki.ca)) }
             }
-        assertTrue(entered.await(30, TimeUnit.SECONDS))
+        assertTrue(gated.await(30, TimeUnit.SECONDS))
         val closing = thread(name = "close") { revokt.close() }
         try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
@@ -408,12 +445,32 @@ class PreloadIndexWiringTest {
                 Thread.onSpinWait()
             }
         } finally {
-            release.countDown()
+            // The handshake is resumed by the loader, once B is served.
+            ungate.countDown()
         }
         closing.join(30_000)
         install.join(30_000)
-        // A handshake that passed flow step 1 before the flip reads this index: it holds the set B was served with.
+        resume.countDown()
+        handshake.join(30_000)
+        val verdict = verdicts.single()
+        // B holds the chain's issuer: NOT_ENROLLED, allowed; A's index would have given ISSUER_UNKNOWN_TO_MOZILLA.
+        assertEquals("1800000003600", verdict.dataStates[Dataset.INTERMEDIATES]?.generationId)
+        assertEquals(setOf(Rule.NOT_ENROLLED), verdict.rules)
+        assertIs<Verdict.Accepted>(verdict)
         assertEquals("1800000003600", tm.preloadGenerationId)
+    }
+
+    /** Joins [t], an interrupt (`close()`'s, on the loader) deferred until it has ended. */
+    private fun joinUninterruptibly(t: Thread) {
+        var interrupted = false
+        while (t.isAlive) {
+            try {
+                t.join(30_000)
+            } catch (e: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     /** The recorded exchange, or every request failing while [failing]. */

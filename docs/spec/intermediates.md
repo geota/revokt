@@ -84,8 +84,9 @@ certificates kept. One immutable preload set per generation is shared by every t
 `Evaluator.evaluate`: publishing it republishes each index with its anchors as they are and the new set, under a new
 `AnchorSnapshot.id` whose `preloadGenerationId` names the generation, so the next evaluation reads the new index, and no
 anchor is read again. The set and its candidates are built at Load's step 4, so a set that does not build is a
-failed load; republishing prepares every index's replacement and then assigns them all, and a failure while preparing
-publishes nothing and fails the install before its pointer flip, every reader keeping the previous set. A new set is
+failed load; republishing prepares every index's replacement before anything changes, then assigns them all with the
+generation's publication, and a failure while preparing publishes nothing (an install fails before its pointer flip, a
+load or a reset serves what it served), every reader keeping the previous set. A new set is
 republished before its generation is published, so the state, readiness and a handshake that read the generation find
 every index holding its set; a publication that serves no `INTERMEDIATES` generation (a reset that left none)
 unpublishes the set once the generation is no longer served, every index republished with none, so until then every

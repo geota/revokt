@@ -4,40 +4,35 @@
 package dev.revokt.engine.runtime
 
 import dev.revokt.Dataset
-import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
-import dev.revokt.RevoktLogger
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.preload.PreloadIndex
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
-import dev.revokt.engine.walker.absorb
-import dev.revokt.safeLog
 
 /**
  * Which preload set the candidate indexes hold (spec §7.4 "The preload set"): [published], the publication of the
  * `INTERMEDIATES` generation the generation reference serves. One per `Revokt`. `@RevoktInternalApi`: the binding's
  * plumbing.
  *
- * - **Prepare, then commit.** [beforePublish] runs before each publish of the generation reference
- *   (`SnapshotRef.beforePublish`). The binding's [prepare] builds every index's replacement and returns the commit,
- *   which only assigns them; [published] and the indexes change together under [lock], or not at all. A throw while
- *   preparing changes nothing and aborts the publish, so an install fails before its pointer flip and a load serves
- *   nothing: every reader keeps the previous set, and a retry prepares again. The candidates were built at load
- *   (Load's step 4), so preparing parses nothing.
- * - **A new set** is committed before the generation is served: the state, readiness and a handshake that read the
- *   generation find every index holding its set, and an evaluation that read its index before holds the previous set,
- *   which it reports.
- * - **No set served** (a reset that left none) is committed after the generation reference stops serving the previous
- *   generation: until then every index still holds it, as the reference still serves it.
- * - **The same generation again** (an `UNCHANGED` poll, a reload) commits nothing: its metadata becomes the held
+ * - **Prepare, then apply.** [beforePublish] makes each publish of the generation reference visible
+ *   (`SnapshotRef.beforePublish`). When the set served changes, the binding's [prepare] first builds every index's
+ *   replacement, staged, and returns the apply, which only assigns them; then, under [lock], the indexes, [published]
+ *   last, and the snapshot change together, with no allocation once anything changed. A throw while preparing changes
+ *   nothing and aborts the publish: an install fails before its pointer flip, a load or a reset serves what it served,
+ *   every reader keeps the previous set, and a retry prepares again. The candidates were built at load (Load's step 4).
+ * - **A new set** is applied to the indexes, then [published], then the generation is made visible: the state,
+ *   readiness and a handshake that read the generation find every index holding its set, and an evaluation that read
+ *   its index before reports the previous set it holds.
+ * - **No set served** (a reset that left none): the generation reference stops serving the previous generation, then
+ *   every index and [published] drop the set, all prepared before and applied under [lock], so a new index cannot
+ *   take the retired set in between, and an evaluation that read its index before reports the set it holds.
+ * - **The same generation again** (an `UNCHANGED` poll, a reload) changes no index: its metadata becomes the held
  *   publication's latest ([PreloadIndex.latest]).
  * - **An index built meanwhile** takes [holding] under [lock], so none is left holding a replaced set.
  */
 @RevoktInternalApi
-public class PreloadPublication internal constructor(
-    private val logger: RevoktLogger,
-) {
+public class PreloadPublication internal constructor() {
     /** Guards [published] and every index's commit, so a commit and a new index never interleave. */
     public val lock: Any = Any()
 
@@ -47,50 +42,41 @@ public class PreloadPublication internal constructor(
         private set
 
     /**
-     * Prepares every index's replacement holding the set given and returns the commit that assigns them, allocating
-     * nothing; called under [lock]. Null: no index to republish (the binding off its loader: `close()`'s final clear).
-     * The binding's, set before any publish.
+     * Prepares every index's replacement holding the set given, staged, and returns the apply that assigns them,
+     * allocating nothing; called under [lock]. Null: no index to republish (the binding off its loader: `close()`'s final
+     * clear). The binding's, set before any publish.
      */
     @Volatile
     public var prepare: (PreloadIndex?) -> (() -> Unit)? = { null }
 
     /**
-     * Before [next] is published: commits its `INTERMEDIATES` set when it is another than [published], or returns the
-     * unpublication to run once [next] is visible when it serves none; carries a same-generation republication's
-     * metadata to the held publication. A throw while preparing aborts the publish with nothing changed.
+     * Makes [next] visible through [expose], changing the set every index holds with it when [next] serves another
+     * `INTERMEDIATES` set than [published]; a same-generation republication's metadata becomes the held publication's.
+     * A throw while preparing aborts the publish with nothing changed.
      */
-    internal fun beforePublish(next: GenerationSnapshot): (() -> Unit)? {
+    internal fun beforePublish(
+        next: GenerationSnapshot,
+        expose: () -> Unit,
+    ) {
         val served = next.datasets[Dataset.INTERMEDIATES]?.takeIf { it.generationId != null }
         val current = published
         if (current != null && served?.generationId == current.generationId) {
             current.latest = served
-            return null
+            return expose()
         }
-        if (served == null) return if (current == null) null else ::unpublish
-        commit(PreloadIndex.of(served))
-        return null
-    }
-
-    /** [set] published and every index committed with it, under [lock]; a throw while preparing changes nothing. */
-    private fun commit(set: PreloadIndex?) {
+        if (served == null && current == null) return expose()
+        val set = served?.let { PreloadIndex.of(it) }
         synchronized(lock) {
             val apply = prepare(set)
-            published = set
-            apply?.invoke()
-        }
-    }
-
-    /**
-     * The set unpublished once the generation reference serves none. A throw here leaves every index holding the
-     * previous set, which an evaluation then reports as held: the safe side of a removal.
-     */
-    @Suppress("TooGenericExceptionCaught") // The publish already landed; a failed removal is logged, never thrown.
-    private fun unpublish() {
-        try {
-            commit(null)
-        } catch (t: Throwable) {
-            absorb(t)
-            logger.safeLog(LogLevel.ERROR, "unpublishing the preload set threw; the indexes keep it (spec §7.4)", t)
+            if (set != null) {
+                apply?.invoke()
+                published = set
+                expose()
+            } else {
+                expose()
+                apply?.invoke()
+                published = null
+            }
         }
     }
 
@@ -106,5 +92,5 @@ public class PreloadPublication internal constructor(
 @RevoktInternalApi
 public fun CrliteRuntime.preloadPublication(): PreloadPublication {
     check(snapshot.beforePublish == null) { "one preload publication per runtime" }
-    return PreloadPublication(logger).also { snapshot.beforePublish = it::beforePublish }
+    return PreloadPublication().also { snapshot.beforePublish = it::beforePublish }
 }
