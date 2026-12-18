@@ -96,14 +96,17 @@ class TestSeedFixture(
 
 // The test seed is built by the engine's internal SeedJob: the unit tests are friends of revokt-engine's classes as they
 // sit on the test compile classpath, as revokt-jsse's tests are. The emulator suite is too, for the internal
-// AnchorSnapshot builder its PKIX fallback row hands PkixPathBuilderFallback, as revokt-engine's own test does (#385).
-fun engineFriend(classpath: String) =
-    configurations.named(classpath).map { c ->
-        c.incoming
-            .artifactView {
-                componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":revokt-engine" }
-            }.files
-    }
+// AnchorSnapshot builder its PKIX fallback row hands PkixPathBuilderFallback, as revokt-engine's own test does (#385),
+// and of revokt-jsse's, for the M2 rows that publish a preload set on an instance's loader as an install does (#533).
+fun engineFriend(
+    classpath: String,
+    projects: Set<String> = setOf(":revokt-engine"),
+) = configurations.named(classpath).map { c ->
+    c.incoming
+        .artifactView {
+            componentFilter { it is ProjectComponentIdentifier && it.projectPath in projects }
+        }.files
+}
 
 tasks
     .withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
@@ -118,7 +121,7 @@ tasks
     .matching {
         it.name == "compileDebugAndroidTestKotlin"
     }.configureEach {
-        friendPaths.from(engineFriend("debugAndroidTestCompileClasspath"))
+        friendPaths.from(engineFriend("debugAndroidTestCompileClasspath", setOf(":revokt-engine", ":revokt-jsse")))
     }
 
 // The default `http` with revokt-okhttp on the class path (spec §4 `http`, AndroidHttpDefaultTest): the debug unit tests

@@ -190,3 +190,25 @@ internal class ScriptedDelegate(
 
     override fun getAcceptedIssuers(): Array<X509Certificate>? = anchors()
 }
+
+/**
+ * A plain delegate whose platform accepts every chain, its accepted issuers [anchors]: the platform completing what
+ * revokt's walker may not, as Conscrypt's intermediate index completes an omitted intermediate or a retired root's
+ * cross-certificate (android.md "The named residual"). A minted chain cannot fill that index on demand, so the rows
+ * that need it stand in for it with this delegate.
+ */
+internal class AcceptingPlainDelegate(
+    private val anchors: List<X509Certificate>,
+) : X509TrustManager {
+    override fun checkServerTrusted(
+        chain: Array<X509Certificate>,
+        authType: String,
+    ) = Unit
+
+    override fun checkClientTrusted(
+        chain: Array<X509Certificate>,
+        authType: String,
+    ) = Unit
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = anchors.toTypedArray()
+}

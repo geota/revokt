@@ -1054,9 +1054,10 @@ tests; **live checks** are informational.
     handshake uses the new snapshot; a set whose build throws → the published set kept and a failed
     load counted; `Verdict.dataStates[INTERMEDIATES].generationId` equals the decision index's `preloadGenerationId`
     while an install races the handshake.
-  - `AndroidTrustManagerDeviceTest` [emulator] (§7.4 "Android"): on the plain delegate, a chain whose intermediate is
-    omitted and held by the preload → `Found` with terminal `ANCHOR`; a retired-root chain whose cross-certificate the
-    preload holds → `Found`; an omitted private intermediate → `NO_ISSUER(PLATFORM_ONLY)`; a `<domain-config>` host
+  - `AndroidTrustManagerDeviceTest` [emulator] (§7.4 "Android"): on a plain delegate whose platform accepts (standing in
+    for Conscrypt's intermediate index), a chain whose intermediate is omitted and held by the preload → `Found` with
+    terminal `ANCHOR`, and before any install `NO_ISSUER(PLATFORM_ONLY)`; a retired-root chain whose cross-certificate
+    the preload holds → `Found`; an omitted private intermediate → `NO_ISSUER(PLATFORM_ONLY)`; a `<domain-config>` host
     with its own `<trust-anchors>` and a public intermediate → `Found` with terminal `PRELOAD`.
   - `EmudhraSuiteTest` (§7.4 "The eMudhra suite"), under `DEFAULT` and `STRICT`, with G3B's two CCADB certificates
     (`42C4ACCD…` under "emSign Root TLS CA - G3", `45A883F3…` under "AAA Certificate Services") presented after each
@@ -1065,15 +1066,17 @@ tests; **live checks** are informational.
     `eb473e31…`) → `Rejected(NOT_DER)` with `derClause = TIME` in both presets; the two that fail K8, `2c8fa089…`
     (nameConstraints in the leaf) and `b6d56ade…` (a URI-only subjectAltName) → walked, status
     `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `Rejected(DENYLIST)` in both presets (G3B's SPKI `ebed6475…` is in
-    `kSPKIBlockList`), and `ONECRL` fired beside it once the recorded OneCRL changeset is installed; stand-in leaves under a stand-in for each OneCRL-listed
-    eMudhra intermediate → the OneCRL rule (§7.5) on every path through it with the intermediate presented; on the
+    `kSPKIBlockList`), and `ONECRL` fired beside it once the recorded OneCRL list (`corpus/onecrl`) is installed; stand-in leaves under a stand-in for each OneCRL-listed
+    eMudhra intermediate, with its recorded issuer name and serial under a stand-in root, → the OneCRL rule (§7.5) on
+    every path through it with the intermediate presented; on the
     Android plain delegate, with a keyable stand-in leaf, the intermediate omitted and absent from the preload, the
     platform accepting, the fallback not completing a path and CRLite data present with no data rule firing →
     `NO_ISSUER(PLATFORM_ONLY)`, allowed in `DEFAULT` and rejected in `STRICT`, with an empty reported path, no
     `Finding.PathHit` and no CRLite query (§10 residual 19);
     a stand-in leaf whose issuer key is in no preload, with the engine answering
     `NOT_ENROLLED` → `ISSUER_UNKNOWN_TO_MOZILLA`; the denylist and CRLSet rules (§7.5) once those datasets list the
-    keys. No fixture holds a key recovered from the incident.
+    keys (`CRLSET` from `corpus/crlset`'s `BlockedSPKIs`). No fixture holds a key recovered from the incident. The CT
+    seed leaves, the CCADB certificates and the 2026-10-23 recording are the large corpus's (`-Prevokt.corpus`).
 - **M2 CRLSet rows** (0.4 gates; each group is one test class; crlset.md; fixtures are CRX files signed by test keys
   standing in for the two pins through `ChromeCrlSet.Builder`, plus the low-memory production CRX of `Sequence` 10970, fetched 2026-12-07 (references.md "#531 sources", 38,544
   bytes, BSD-3-Clause), committed as `corpus/crlset/android-low-memory-10970.crx3`, which verifies under the default
