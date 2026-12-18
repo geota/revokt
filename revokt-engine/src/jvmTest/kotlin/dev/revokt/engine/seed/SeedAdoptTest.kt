@@ -8,6 +8,7 @@ package dev.revokt.engine.seed
 import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.RevoktInternalApi
+import dev.revokt.SeedSource
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.GenerationFile
@@ -18,11 +19,14 @@ import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.FilterRecord
 import dev.revokt.engine.update.GenerationLoad
 import dev.revokt.engine.update.UpdateFixtures
+import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.update.UpdateFixtures.log
 import dev.revokt.engine.update.load
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -112,15 +116,88 @@ internal class SeedAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `data-path (f) adopt writes updater_json before the flip, so a failed flip is a failure and adopts again`() {
+    fun `data-path (f) adopt serves before it writes, so a failed flip leaves it served, updater_json unwritten`() {
         val newer = installedAt(ts + hour)
         storage.inner.delete(pointerKey)
         reset(keepStore = true)
+        val record = updater()
+        val engine = TestEngine()
         storage.failWrite = { if (it == pointerKey) IOException("flip") else null }
-        failed(load(Seed()), "flip")
-        assertEquals(ts + hour, updater().watermarkMillis)
+        failed(load(Seed(), engine = engine), "flip", activated = true)
+        assertEquals(listOf("${ts + hour}/${delta.id}"), engine.prepared, "served before the flip")
+        assertEquals(newer, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile)
+        assertEquals(StoreRead.Absent, store.pointer())
+        assertEquals(record, updater(), "updater.json is written after the pointer, and only once it flips")
         storage.failWrite = { null }
         assertEquals(newer, assertIs<SeedLoad.Adopted>(load(Seed())).name)
+        assertEquals(Pointer(newer, null), (store.pointer() as StoreRead.Found).value)
+    }
+
+    @Test
+    fun `an adopted generation the engine refuses writes nothing, and the scan adopts the next candidate`() {
+        val newer = installedAt(ts + hour)
+        val newest = installedAt(ts + 2 * hour)
+        storage.inner.delete(pointerKey)
+        reset(keepStore = true)
+        val before = contents()
+        val engine = TestEngine()
+        val refused = "${ts + 2 * hour}/${delta.id}"
+        engine.onPrepare = { check(it.generationId != refused) { "refused" } }
+        val adopted = assertIs<SeedLoad.Adopted>(load(Seed(), engine = engine))
+        assertEquals(newer, adopted.name)
+        assertEquals(1, adopted.storeFailures, "the refused candidate, once")
+        assertEquals(listOf(refused, "${ts + hour}/${delta.id}"), engine.prepared)
+        assertEquals(Pointer(newer, null), (store.pointer() as StoreRead.Found).value)
+        val written = setOf(pointerKey, updaterKey)
+        assertEquals(before - written, contents() - written, "only the pointer and updater.json are written")
+        assertIs<StoreRead.Found<*>>(store.readGeneration(newest), "kept")
+    }
+
+    @Test
+    fun `data-path (f) an adoptee the engine refuses, then a late archive fault, leaves the store as read`() {
+        // Rule (b) adopts the newer generation, the engine refuses it, and the seed's install restages the archive's
+        // attachments: that pass faults. Nothing may name the refused generation, and updater.json stays as read.
+        val newer = installedAt(ts + hour)
+        storage.inner.write(pointerKey, "garbage".encodeToByteArray())
+        store.writeUpdater(UpdaterRecord(watermarkMillis = ts - day), ts)
+        reset(keepStore = true)
+        val bytes = Seed().bytes()
+        val faults: List<Pair<String, () -> InputStream>> =
+            listOf(
+                "a read fault" to {
+                    object : InputStream() {
+                        override fun read(): Int = throw IOException("the disk went away")
+                    }
+                },
+                "a close fault" to {
+                    object : ByteArrayInputStream(bytes) {
+                        override fun close(): Unit = throw IOException("the close failed")
+                    }
+                },
+            )
+        for ((what, late) in faults) {
+            val before = contents()
+            val engine = TestEngine()
+            var refused = false
+            engine.onPrepare = {
+                refused = true
+                error("refused")
+            }
+            var opens = 0
+            val source =
+                SeedSource.of {
+                    opens++
+                    if (refused) late() else ByteArrayInputStream(bytes)
+                }
+            val load = loader(source, engine).load(ts + hour)
+            assertIs<SeedLoad.Unreadable>(load, "$what: $load")
+            // The read's three opens, the adopt's commit gate, then the install's restaging pass, which faulted.
+            assertEquals(5, opens, what)
+            assertEquals(listOf("${ts + hour}/${delta.id}"), engine.prepared, what)
+            assertEquals(before, contents(), "$what: the store as read, every key and byte")
+            assertEquals(null, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationId, what)
+            assertIs<StoreRead.Found<*>>(store.readGeneration(newer), "$what: kept")
+        }
     }
 
     @Test

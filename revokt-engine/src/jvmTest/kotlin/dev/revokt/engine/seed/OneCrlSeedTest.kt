@@ -27,6 +27,7 @@ import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.TestZip
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetChain
@@ -39,6 +40,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -409,6 +411,30 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         assertFalse(chain.unresolved)
         assertFalse(chain.servedNoLive, "the adopted generation is the pointer's live")
         assertEquals(name, oneCrl()?.generationFile)
+    }
+
+    @Test
+    fun `the chain's seed step - an adoptee that does not serve, or whose handler throws, is never pointed to`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val updaterBefore = oneCrlUpdater()
+        val inner = chain()
+        val throwing =
+            DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                check(stored.name != name) { "the handler threw" }
+                inner.serve(stored, updater, live)
+            }
+        for ((what, chain) in listOf("null" to chain(refused = setOf(name)), "a throw" to throwing)) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            oneCrlStore.writeUpdater(updaterBefore, now)
+            reset(keepStore = true)
+            // #574: nothing is written for the adoptee before it serves, so the seed installs over the malformed pointer.
+            assertEquals(2, seeded(seed2(), chain).recover(now), "$what: the malformed pointer and the adoptee")
+            assertEquals("$oneTs", oneCrl()?.generationId, what)
+            val pointer = assertIs<StoreRead.Found<Pointer>>(oneCrlStore.pointer(), what).value
+            assertNotEquals(name, pointer.live, what)
+            assertNotEquals(name, pointer.previous, what)
+            assertEquals(oneTs, oneCrlUpdater().watermarkMillis, "$what: the seed's, never the adoptee's")
+        }
     }
 
     @Test

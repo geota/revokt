@@ -140,10 +140,11 @@ internal class DatasetChain(
         /**
          * The step with the seed part [seed] read as [read] (store.md "Seed-load rule", crash recovery `live` →
          * `previous` → seed → nothing), as the runtime's `CRLITE` step runs it: the seed load decides first, on Load's
-         * step 1 alone, then only the generation that wins is loaded ([chain]); one that fails falls down the chain, and
-         * the seed load runs again with it as `unloadable`, so rule (b) applies to it. [count] adds each load's store
-         * failures; a chain candidate that does not load is counted unless a seed pass counted it first. A seed install
-         * that failed before it published leaves the read unresolved, as `CRLITE`'s does.
+         * step 1 alone, then only the generation that wins is loaded ([chain]), unless the load adopted it, serving it
+         * itself; one that fails falls down the chain, and the seed load runs again with it as `unloadable`, so rule (b)
+         * applies to it. [count] adds each load's store failures; a chain candidate that does not load is counted unless
+         * a seed pass counted it first. A seed install that failed before it published leaves the read unresolved, as
+         * `CRLITE`'s does.
          */
         fun seeded(
             seed: SeedLoader,
@@ -194,8 +195,8 @@ internal class DatasetChain(
                     }
 
                     is SeedLoad.Adopted -> {
-                        val chained = chain(unloadable, null, chainFailed)
-                        if (chained != Served.NONE) return done(noLive = chained != Served.LIVE)
+                        // Served before the pointer named it (#574): the pointer's live, and live in the engine.
+                        return done(noLive = false)
                     }
                 }
             }

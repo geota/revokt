@@ -56,6 +56,7 @@ import dev.revokt.engine.update.PlacedFilter
 import dev.revokt.engine.update.Placement
 import dev.revokt.engine.update.Publication
 import dev.revokt.engine.update.SnapshotRef
+import dev.revokt.engine.update.StoreReadThrew
 import dev.revokt.engine.update.StoredGeneration
 import dev.revokt.engine.update.StoredServe
 import dev.revokt.engine.update.blobsMatch
@@ -160,16 +161,15 @@ internal sealed interface SeedLoad {
 
     /**
      * Rule (b) of the seed-load rule (spec §6.5): no pointer could be trusted, and a stored generation newer than the
-     * seed, which re-verifies, was adopted instead: the pointer now names the generation file [name] (at
-     * [timestampMillis]) alone and the seed was not installed. The loader loads that generation, as it loads a pointed
-     * one. Nothing was deleted. At `sync()`'s re-check the load serves it first and only then flips the pointer
-     * ([SeedLoader.load]'s `sync`): [generationId] is then the id it published, else null.
+     * seed, which re-verifies, was adopted instead: the load served it, published as [generationId], and only then
+     * flipped the pointer's `live` to the generation file [name] (at [timestampMillis]) and wrote `updater.json`
+     * ([written] at `sync()`'s re-check, else null). The seed was not installed and nothing was deleted.
      */
     class Adopted(
         val name: String,
         val timestampMillis: Long,
         override val storeFailures: Int,
-        val generationId: String? = null,
+        val generationId: String,
         override val written: UpdaterRecord? = null,
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
@@ -442,7 +442,9 @@ internal class SeedLoader(
         fun run(): SeedLoad =
             try {
                 steps()
-            } catch (t: Throwable) {
+            } catch (thrown: Throwable) {
+                // A store read a handler's callback made that threw is the store's, with its own cause (installRecords).
+                val t = (thrown as? StoreReadThrew)?.cause ?: thrown
                 restoreInterrupt(t)
                 thrown(t)
             }
@@ -673,10 +675,11 @@ internal class SeedLoader(
          * - (b) Anything else (no pointer, a malformed one, or a `live` that does not read): the adopt scan. Every
          *   generation file through Load's step 1 (one that fails counts a store failure); the candidates newer than the
          *   seed and not older than the generation the engine serves, newest first and ties by name, each through steps 2
-         *   to 4 and the signature check ([adoptable]); the first that passes is [SeedLoad.Adopted]: `updater.json` is
-         *   written from the record read with the watermark raised to its `<ts>`, then the pointer is flipped to it alone.
-         *   With none, a generation the engine holds live that is newer than the seed is [SeedLoad.Skipped] (never rolled
-         *   back); otherwise the seed installs.
+         *   to 4 and the signature check ([adoptable]); the first that passes is served, and once the engine accepts it
+         *   the load is [SeedLoad.Adopted]: the pointer flipped to it and `updater.json` written with the watermark raised
+         *   to its `<ts>` ([adopt]). At `start()` one the engine refuses is passed over, nothing written. With none, a
+         *   generation the engine holds live that is newer than the seed is [SeedLoad.Skipped] (never rolled back);
+         *   otherwise the seed installs.
          */
         private fun decide(
             stored: Stored,
@@ -690,10 +693,7 @@ internal class SeedLoader(
                 return notOlder?.let { skipped(stored, ts, it) }
             }
             // Never adopt below the generation the engine serves: that would roll it back (#235's review).
-            val floor = maxOf(ts + 1, engineLive ?: Long.MIN_VALUE)
-            val candidates = stored { scan(floor) }
-            val adopted = candidates.firstOrNull { (name, file) -> stored { adoptable(name, file, seed) } }
-            if (adopted != null) return adopt(stored, adopted.first, adopted.second, ts)
+            adoptScan(stored, maxOf(ts + 1, engineLive ?: Long.MIN_VALUE), seed)?.let { return it }
             // A served generation newer than the seed is kept; so is the previous the chain fell back to ([excluded])
             // when not older, as rule (a) keeps it (#336). An equal one otherwise is the seed's own, whose flip failed:
             // the seed installs again and heals the pointer.
@@ -709,64 +709,47 @@ internal class SeedLoader(
         }
 
         /**
-         * Rule (b)'s adoption of the stored generation [name] ([file]), newer than the seed at [ts], once the commit gate
-         * passed: at the re-check, served first ([servedAdoption]); at `start()`, `updater.json` written from the record
-         * read with its watermark raised to the adopted `<ts>`, then the pointer flipped to it alone.
+         * Rule (b)'s adopt scan over the candidates at or above [floor] ([scan]): the first that re-verifies under the
+         * seed's leaf [seed] ([adoptable]) and that the engine accepts is adopted ([adopt]); null when none is. At `start()`
+         * a candidate the engine refuses is passed over with nothing written (#574).
+         */
+        private fun adoptScan(
+            stored: Stored,
+            floor: Long,
+            seed: X5uPath,
+        ): SeedLoad? {
+            for ((name, file) in stored { scan(floor) }) {
+                if (!stored { adoptable(name, file, seed) }) continue
+                adopt(stored, name, file)?.let { return it }
+            }
+            return null
+        }
+
+        /**
+         * Rule (b)'s adoption of the stored generation [name] ([file]), newer than the seed, once the commit gate passed,
+         * in the install's order (spec §6.5) at `start()` and at the re-check alike: the generation served first ([served]:
+         * Load, `prepare`, `activate`, publish), and only then the pointer flipped to `{live: it, previous: per the
+         * candidate rule, the generation served before first}` and `updater.json` written with the watermark raised to its
+         * `<ts>`, at the re-check with the attempt too ([reflip]). Nothing is written before the engine accepts it, so a
+         * refusal leaves the store as it read, whatever the load does next (#574).
+         *
+         * A serve that fails is one store failure. At the re-check it is [SeedLoad.Failed] (`ENGINE_FAILED` when the
+         * engine refused it, else `STORE_FAILED`), so the next re-check runs rule (b) again; at `start()` it is null, and
+         * the scan goes on to the next candidate and then the seed, as the recovery chain falls past a generation that
+         * does not load.
          */
         private fun adopt(
             stored: Stored,
             name: String,
             file: GenerationFile,
-            ts: Long,
-        ): SeedLoad {
+        ): SeedLoad? {
             committing()?.let { return it }
-            if (sync) return servedAdoption(stored, name, file)
-            stored {
-                // The record read (an absent or malformed one replaced), its watermark raised to the adopted <ts>,
-                // before the flip: a failed flip then leaves an honest failure, and the next load adopts again.
-                val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
-                store.writeUpdater(attempted(stored.updater.copy(watermarkMillis = watermark)), now)
-                store.point(Pointer(name, null))
-            }
-            logger.safeLog(LogLevel.INFO, "${store.root}: adopted $name, newer than the seed's $ts")
-            return SeedLoad.Adopted(name, file.lastModified, storeFailures)
-        }
-
-        /**
-         * The signed `<ts>` of the generation of this dataset the engine serves, or null: a `LAST_VERIFIED_POLL`
-         * generation's age is its last verified poll, so its signed `<ts>` is [DatasetGeneration.signedTimestampMillis].
-         */
-        private fun servedTimestamp(): Long? =
-            snapshot.snapshot.datasets[dataset]
-                ?.takeIf { it.generationId != null }
-                ?.let { it.signedTimestampMillis ?: it.sourceTimestampMillis }
-
-        /**
-         * The re-check's rule (b) adoption of [name] ([file]), in the install's order (spec §6.5): the generation served
-         * first ([serveStored]: Load, `prepare`, `activate`, publish), and only then the pointer flipped to `{live: it,
-         * previous: per the candidate rule, the generation served before first}` and `updater.json` written with the
-         * attempt and the watermark raised to its `<ts>` ([reflip]). A serve that fails is one store failure and
-         * [SeedLoad.Failed] (`ENGINE_FAILED` when the engine refused it, else `STORE_FAILED`), the store untouched, so the
-         * next re-check runs rule (b) again.
-         */
-        private fun servedAdoption(
-            stored: Stored,
-            name: String,
-            file: GenerationFile,
-        ): SeedLoad {
             val before = snapshot.servedFile(dataset)
-            val served =
-                stored {
-                    val serve = serve
-                    if (serve == null) {
-                        serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger)
-                    } else {
-                        publishStored(name, store, snapshot) { serve(it, stored.updater) }
-                    }
-                }
+            val served = stored { served(name, stored.updater) }
             if (served is StoredServe.Failed) {
                 fault(name)
                 logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
+                if (!sync) return null
                 val failure = if (served.cause != null) SyncFailure.ENGINE_FAILED else SyncFailure.STORE_FAILED
                 return SeedLoad.Failed(
                     failure,
@@ -786,6 +769,38 @@ internal class SeedLoader(
                 SeedLoad.Adopted(name, file.lastModified, storeFailures, id, updated.takeIf { sync })
             }
         }
+
+        /**
+         * The stored generation [name] served, nothing written: `CRLITE`'s through [serveStored], which catches the
+         * engine's throwables; a records-only part's through [publishStored] and the handler's [serve], whose non-fatal
+         * throw is a failed load, as the recovery chain counts it. A store read that throws, the handler's included,
+         * propagates.
+         */
+        @Suppress("TooGenericExceptionCaught") // store.md: any failure of a load is a failed load, counted once.
+        private fun served(
+            name: String,
+            updater: UpdaterRecord,
+        ): StoredServe {
+            val serve = serve ?: return serveStored(name, engine, store, snapshot, policy.fetchingSource, now, logger)
+            return try {
+                publishStored(name, store, snapshot) { serve(it, updater) }
+            } catch (t: StoreReadThrew) {
+                throw t
+            } catch (t: Throwable) {
+                restoreInterrupt(t)
+                if (isFatal(t)) throw t
+                StoredServe.Failed("loading $name threw: $t")
+            }
+        }
+
+        /**
+         * The signed `<ts>` of the generation of this dataset the engine serves, or null: a `LAST_VERIFIED_POLL`
+         * generation's age is its last verified poll, so its signed `<ts>` is [DatasetGeneration.signedTimestampMillis].
+         */
+        private fun servedTimestamp(): Long? =
+            snapshot.snapshot.datasets[dataset]
+                ?.takeIf { it.generationId != null }
+                ?.let { it.signedTimestampMillis ?: it.sourceTimestampMillis }
 
         /**
          * The re-check's pointer heal beside a pointer that cannot be trusted (spec §6.5, as the sync's re-flip): the

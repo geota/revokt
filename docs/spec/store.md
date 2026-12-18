@@ -235,16 +235,18 @@ records the attempt, and its install prunes as a sync install does (`CrliteRunti
   coverage alone, so no generation `prepare` would refuse is adopted (`SeedAdoptTest`), and,
   when its `signerLeafSha256` is the SHA-256 of the seed's verified leaf, its `signature` must verify over the
   canonical serialisation of its `records` (a generation signed by another leaf is trusted at the OS level, as every
-  stored generation is). The first that passes is adopted: `updater.json` is written from the record read (an absent or
-  malformed one replaced) with its watermark raised to max(the stored watermark, the adopted `<ts>`), then `current` is
-  flipped to `{live: <it>}`; nothing else is written, and the seed is not installed. Each candidate that fails counts
-  one store failure; a file not newer than the seed is not counted. With none to adopt, a generation the engine serves
+  stored generation is). The first that passes is adopted in the install's order, at `start()` and at `sync()`'s
+  re-check alike: it is served first (Load, `prepare`, `activate`, publish), and only then is `current` flipped to
+  `{live: <it>, previous: per the candidate rule, the generation served before first}` and `updater.json` written from
+  the record read (an absent or malformed one replaced) with its watermark raised to max(the stored watermark, the
+  adopted `<ts>`); nothing else is written, and the seed is not installed. A serve that fails counts one store failure
+  and writes nothing, so the store never names a generation the engine refused: at `start()` the scan goes on to the
+  next candidate, then to the seed; at the re-check the load fails and the next re-check runs rule (b) again
+  (`SeedAdoptTest`, `CrliteRuntimeStartTest`, `CrliteRuntimeSeedSyncTest`). Each candidate that fails counts one
+  store failure; a file not newer than the seed is not counted. With none to adopt, a generation the engine serves
   that is newer than the seed (or, for the `previous` the chain fell back to, not older) is kept and the seed skipped. Otherwise the seed installs, reusing every stored blob that
   re-hashes, and its flip heals the pointer (`SeedAdoptTest`, `CrliteRuntimeStartTest`, `StoreModelTest`'s I10).
-  At `sync()`'s re-check the adoption follows the install's order: the adopted generation is served first (Load,
-  `prepare`, `activate`, publish), and only then is `current` flipped to `{live: <it>, previous: per the candidate
-  rule, the generation served before first}` and `updater.json` written; a serve that fails leaves the store untouched,
-  so the next re-check runs rule (b) again (`CrliteRuntimeSeedSyncTest`). There the generation the engine serves is no
+  At the re-check the generation the engine serves is no
   candidate: when it is not older than the seed and passes Load's steps 1 to 3, `current` is re-flipped to it as the
   sync's re-flip does, with no `prepare`, `UNCHANGED`; an equal one that fails them is installed over by the seed
   (`CrliteRuntimeSeedSyncTest`).
