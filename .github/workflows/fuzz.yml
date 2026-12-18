@@ -111,6 +111,12 @@ jobs:
             echo "::error::a target's name or source has a character outside [A-Za-z0-9._/-]; nothing is fuzzed"
             exit 1
           fi
+          # The fuzz job runs each target in its module's test task (#573): a KMP module's jvmTest, jvmOracleTest for an
+          # oracle target, or a plain-JVM module's test.
+          if ! jq -e 'all(.[]; (.task == "jvmTest" and .oracle == false) or (.task == "jvmOracleTest" and .oracle == true) or (.task == "test" and .oracle == false))' <<< "$targets" > /dev/null; then
+            echo "::error::a target names a test task other than jvmTest, jvmOracleTest (oracle) or test; nothing is fuzzed"
+            exit 1
+          fi
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
@@ -315,9 +321,9 @@ jobs:
           mkdir -p "$dest"
           cp -R -- "$src/." "$dest/"
           echo "$NAME: seeded with $(find "$dest" -type f | wc -l) units from the corpus repository"
-      # The §9.1 harness: -Xmx256m (the module's jvmTest, or jvmOracleTest for an oracle target, sets it when JAZZER_FUZZ
-      # is set, and build-logic then leaves Kover's coverage agent out), -rss_limit_mb=2560, the target's -timeout and
-      # -max_len. Jazzer's JUnit mode reads
+      # The §9.1 harness: -Xmx256m (the target's test task, matrix.target.task, sets it when JAZZER_FUZZ is set: a KMP
+      # module's jvmTest, jvmOracleTest for an oracle target, or a plain-JVM module's test, #573; build-logic then leaves
+      # Kover's coverage agent out), -rss_limit_mb=2560, the target's -timeout and -max_len. Jazzer's JUnit mode reads
       # libFuzzer flags from the jazzer.internal.arg.<n> configuration parameters, which reach the test JVM as system
       # properties; they come after Jazzer's own (-rss_limit_mb=0, -max_total_time from maxDuration), and libFuzzer
       # keeps the last.
@@ -337,12 +343,15 @@ jobs:
           MAX_LEN: ${{ matrix.target.maxLen }}
           TIMEOUT: ${{ matrix.target.timeout }}
           ORACLE: ${{ matrix.target.oracle }}
+          TASK: ${{ matrix.target.task }}
         run: |
           set -euo pipefail
-          # As the targets job checks: only [A-Za-z0-9._/-] in the name and source, before either is echoed.
+          # As the targets job checks: only [A-Za-z0-9._/-] in the name and source, before either is echoed, and one of
+          # the three test tasks, before it names a directory.
           for value in "$NAME" "$SOURCE"; do
             case $value in ''|*[!A-Za-z0-9._/-]*) echo "::error::the target's name or source has a character outside [A-Za-z0-9._/-]"; exit 1 ;; esac
           done
+          case $TASK in jvmTest|jvmOracleTest|test) ;; *) echo "::error::the target's test task is not jvmTest, jvmOracleTest or test"; exit 1 ;; esac
           # Empty only without a dispatch (the nightly schedule); a dispatched 0 is rejected below.
           FUZZ_SECONDS=${FUZZ_SECONDS:-300}
           case $FUZZ_SECONDS in ''|*[!0-9]*) echo "::error::seconds must be a whole number"; exit 1 ;; esac
@@ -358,18 +367,18 @@ jobs:
           echo "$NAME: ${args[*]:1}"
           out=$RUNNER_TEMP/fuzz-out
           mkdir -m 700 "$out"
-          # An oracle target runs in jvmOracleTest under -Prevokt.native (B115); every other in jvmTest.
-          task=jvmTest
+          # The target's test task, TASK (#573); an oracle target's, jvmOracleTest, runs under -Prevokt.native (B115).
           native=()
-          if [ "$ORACLE" = true ]; then task=jvmOracleTest; native=(-Prevokt.native); fi
+          if [ "$ORACLE" = true ]; then native=(-Prevokt.native); fi
           # Stale results would read as a test run that never happened.
-          rm -rf "$MODULE/build/test-results/$task"
+          rm -rf "$MODULE/build/test-results/$TASK"
           status=0
-          JAZZER_FUZZ=1 JAVA_TOOL_OPTIONS="${opts# }" ./gradlew "$PROJECT:$task" --tests "$CLASS.$METHOD" --rerun \
+          JAZZER_FUZZ=1 JAVA_TOOL_OPTIONS="${opts# }" ./gradlew "$PROJECT:$TASK" --tests "$CLASS.$METHOD" --rerun \
             "${native[@]}" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon \
             < /dev/null > "$out/gradle.log" 2>&1 || status=$?
-          # Jazzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into the module directory, as these
-          # targets keep their inputs under src/jvmTest/resources and not src/test/resources. libFuzzer names it by the
+          # Jazzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into the module directory, as no target
+          # keeps its inputs under src/test/resources (a KMP module's sit in src/jvmTest/resources, a plain-JVM module's in
+          # src/fuzz/resources). libFuzzer names it by the
           # input's SHA-1, which gives a short input away, and harden-runner records process arguments. So each one is
           # copied to a numbered name, input-<n>-<kind>, through a redirection (no command sees the old name), and the
           # originals are removed by find, whose arguments hold only the patterns, with any Java reproducer
@@ -385,10 +394,10 @@ jobs:
           done
           find "$MODULE" -maxdepth 1 -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \
             -o -name 'slow-unit-*' -o -name 'Crash_*.java' \) -delete
-          cp "$MODULE/build/test-results/$task/"*.xml "$out/" 2> /dev/null || true
+          cp "$MODULE/build/test-results/$TASK/"*.xml "$out/" 2> /dev/null || true
           # The test task may have started (and with it the fuzzer) once its header is printed or its XML exists.
           started=0
-          awk -v t="> Task $PROJECT:$task" '$0 == t || index($0, t " ") == 1 { exit } { print }' "$out/gradle.log" > "$out/before-test.log"
+          awk -v t="> Task $PROJECT:$TASK" '$0 == t || index($0, t " ") == 1 { exit } { print }' "$out/gradle.log" > "$out/before-test.log"
           if [ "$(wc -l < "$out/before-test.log")" -lt "$(wc -l < "$out/gradle.log")" ] || ls "$out"/*.xml > /dev/null 2>&1; then started=1; fi
           if ls "$out"/*.xml > /dev/null 2>&1 || grep -qE 'Base64:|INFO: Seed:|^#[0-9]+[[:space:]]|==[0-9]+==' "$out/before-test.log"; then
             echo "(the Gradle log is withheld: the test task ran, and its output may hold a fuzz input)"

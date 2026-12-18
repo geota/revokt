@@ -49,8 +49,8 @@ version and its index checksum. Anyone can read those, extract both lists by the
 with the released file byte for byte; `DenylistJobTest` does that over the inputs in `corpus/denylist` (fixture (dl3)).
 
 **In `check`, with no network:** `writeTestDenylist`, `testDenylistJar` and `verifyTestDenylistJar` run the same job
-over the recorded inputs, and the Jazzer targets of the two parsers (`ChromiumListFuzzTest`, `CrateArchiveFuzzTest`) replay their inputs in `src/fuzz/resources`. The nightly fuzz job does not yet discover a
-plain-JVM module's targets (#573).
+over the recorded inputs, and the Jazzer targets of the two parsers (`ChromiumListFuzzTest`, `CrateArchiveFuzzTest`) replay their inputs in `src/fuzz/resources`. The nightly fuzz job (`fuzz.yml`) fuzzes both, as it does every
+module's targets (#573).
 
 **Verifying a jar before bundling it:**
 
