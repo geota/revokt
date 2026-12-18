@@ -11,6 +11,8 @@ import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.lruMap
 import dev.revokt.verify.JcaAlgorithms.CURVES
 import dev.revokt.verify.JcaAlgorithms.CURVE_PROBE_KEYS
+import dev.revokt.verify.JcaAlgorithms.CURVE_PROBE_MESSAGE
+import dev.revokt.verify.JcaAlgorithms.CURVE_PROBE_SIGNATURES
 import dev.revokt.verify.JcaAlgorithms.ECDSA_ONE_ONE
 import dev.revokt.verify.JcaAlgorithms.EC_PUBLIC_KEY
 import dev.revokt.verify.JcaAlgorithms.KEYS
@@ -180,16 +182,21 @@ public class JcaSignatureVerifier
 
         /**
          * Whether ECDSA over [curveOid] runs: the curve's base point as the SPKI a certificate carries (private key 1;
-         * [JcaAlgorithms.CURVE_PROBE_KEYS]) decodes through the provider's `KeyFactory` as [verify] decodes a key, and
-         * checks the signature `(r, s) = (1, 1)` to `false`. A provider without the curve throws; one that answers `true`
-         * is broken and gets no curve either.
+         * [JcaAlgorithms.CURVE_PROBE_KEYS]) decodes through the provider's `KeyFactory` as [verify] decodes a key, a
+         * known-valid SHA256withECDSA signature under it ([JcaAlgorithms.CURVE_PROBE_SIGNATURES]) verifies to `true`,
+         * and the signature `(r, s) = (1, 1)` to `false`. A provider without the curve throws; one that verifies nothing,
+         * or answers `true` for `(1, 1)`, is broken and gets no curve either.
          */
         private fun curve(curveOid: String): Boolean {
             val key = keyFactory("EC").generatePublic(X509EncodedKeySpec(CURVE_PROBE_KEYS.getValue(curveOid)))
-            val verifier = signature("SHA256withECDSA")
-            verifier.initVerify(key)
-            verifier.update(ByteArray(1))
-            return !verifier.verify(ECDSA_ONE_ONE)
+
+            fun verifies(probe: ByteArray): Boolean =
+                signature("SHA256withECDSA").run {
+                    initVerify(key)
+                    update(CURVE_PROBE_MESSAGE)
+                    verify(probe)
+                }
+            return verifies(CURVE_PROBE_SIGNATURES.getValue(curveOid)) && !verifies(ECDSA_ONE_ONE)
         }
 
         @Suppress("TooGenericExceptionCaught") // §5.5's rule: a provider's LinkageError is "unsupported", not a crash

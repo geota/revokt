@@ -190,6 +190,11 @@ internal class TestProvider(
         make: () -> KeyFactorySpi,
     ): TestProvider = also { putService(Factory(this, "KeyFactory", algorithm, make)) }
 
+    fun algorithmParameters(
+        algorithm: String,
+        make: () -> java.security.AlgorithmParametersSpi,
+    ): TestProvider = also { putService(Factory(this, "AlgorithmParameters", algorithm, make)) }
+
     private class Factory(
         provider: Provider,
         type: String,

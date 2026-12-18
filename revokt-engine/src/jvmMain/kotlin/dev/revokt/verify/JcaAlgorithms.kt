@@ -155,7 +155,50 @@ internal object JcaAlgorithms {
                 "9f70b5d916c1b43b62eef4d0098eff3b1f78e2d0d48d50d1687b93b97d5f7c6d5047406a5e688b352209bcb9f8227dde" +
                 "385d566332ecc0eabfa9cf7822fdf209f70024a57b1aa000c55b881f8111b2dcde494a5f485e5bca4bd88a2763aed1ca" +
                 "2b2fa8f0540678cd1e0f3ad80892",
-        ).mapValues { (_, hex) -> ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() } }
+        ).mapValues { (_, hex) -> unhex(hex) }
+
+    /** The message every curve probe signature is over: one zero byte. */
+    val CURVE_PROBE_MESSAGE: ByteArray = ByteArray(1)
+
+    /**
+     * For each [CURVE_PROBE_KEYS] key, one valid SHA256withECDSA signature over [CURVE_PROBE_MESSAGE] under private key 1,
+     * which a provider must verify before the curve is supported (#588). Made once, offline, with pyca/cryptography:
+     * `ec.derive_private_key(1, curve).sign(b"\x00", ec.ECDSA(hashes.SHA256()))`, any nonce; `JcaCurveProbeTest` and
+     * `BcSignatureVerifierTest` verify each one.
+     */
+    val CURVE_PROBE_SIGNATURES: Map<String, ByteArray> =
+        mapOf(
+            "1.3.132.0.33" to
+                "303e021d00ac09c7376bb3c45d99eabf2dc65073434fb6fcb096b8ef0db5734863021d00fd67b1715f929deff12934ac" +
+                "d51587ac147df6c8abffb39bfb1e36eb",
+            "1.2.840.10045.3.1.7" to
+                "304502203184cd1027a2c91c4c784d1e5e08607d97f4ea78f811e98b29ec209afa68dc9e02210087b10b421c71e2d35b" +
+                "32011b1e8510800206864d927c4fabf6a617d556d71aa5",
+            "1.3.132.0.34" to
+                "3065023100cf40d2dc4745e2e154aa0600ee327b82be8f2a15e8da56d2c2d9a96fa2ab516aee1a72e7698e4a79ec860a" +
+                "bdb86be3a702302dca07d37551803372f6116d680e34f9e2cf93b080a375901db8a593ca86a6f67ca58c9e07d6cb6766" +
+                "e40f498c616da0",
+            "1.3.132.0.35" to
+                "3081870242008e94a7aa5983542c98dc7e991372c0ccbf2d5c92eb94e6253081a6ab9b2c209c601046ce68fc54dfc9d5" +
+                "d75f5c18c860c63026084b5be7ea86216283cdcb29f45e02413935f6672d79325eff197788ba82f4989b6b08488fc311" +
+                "f1402d92afe171cadb9cb4fe6b8097e96b997525ba447bc2ce0ef32ad675ca95cef6a171476850867429",
+            "1.3.36.3.3.2.8.1.1.7" to
+                "304402206e6924737c4f4733fdd8e667fa4be397081dbe4f4880e1f1ff0bdc946952d3fa0220607ca14574994267650e" +
+                "8f32e99f85d1848965c323c337b08fa6bc6abbd59742",
+            "1.3.36.3.3.2.8.1.1.11" to
+                "30640230765a185b1f1f418159a94ea1678d4d0e6eaed3448e5d32f8a174b30e94ac465bd563496de4d9c4c2a8af9c3c" +
+                "3192704502303dda34de761a2247cdb95f295354ce8afb848d88f910e9a47f03ded482457c489c04f4c75d751e00eb92" +
+                "55cbade3a31c",
+            "1.3.36.3.3.2.8.1.1.13" to
+                "3081850241009fb2312abda6fa8a209c20fc51438ddec49cb5286b99160be8bf0e1655b2c5ab5a827dc4fc99563b46a0" +
+                "b64e7498f94980af6a4656cde897217ac6698a17140a024001cb3b07c66360d629b3309e1ad49a753b990cbe2d269932" +
+                "550d885537f162d3cf5c4e66af0d8ea869a5b02526202040a040069e15e65a17254a65624be699d0",
+        ).mapValues { (_, hex) -> unhex(hex) }
+
+    private fun unhex(hex: String): ByteArray =
+        ByteArray(hex.length / 2) {
+            hex.substring(2 * it, 2 * it + 2).toInt(16).toByte()
+        }
 
     /**
      * Whether [signature] is a DER `Ecdsa-Sig-Value` with `1 ≤ r ≤ n − 1` and `1 ≤ s ≤ n − 1` for the curve order [n]:
