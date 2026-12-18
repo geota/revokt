@@ -12,7 +12,6 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Provider
-import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -63,11 +62,23 @@ internal data class FuzzTarget(
 }
 
 /**
- * A source directory whose `@FuzzTest` methods are targets ([dir], under a module's directory), the test task that runs
- * them, whether they are oracle targets, and whether the directory belongs to a plain-JVM module (the Kotlin JVM plugin)
- * rather than a Kotlin Multiplatform one.
+ * The fuzz drivers a module registers (`fuzzMinimize`, `fuzzMerge`, `fuzzReplay`): [KMP] through `revokt.kmp-library`
+ * ([registerFuzzDrivers]), [JVM] through `revokt.jvm-library` and `revokt.data-artifact` ([registerJvmFuzzDrivers]).
+ * The registration marks the module, and `fuzzTargets` reads the mark, so discovery and the drivers share one criterion.
  */
-internal data class FuzzSources(val dir: String, val task: String, val oracle: Boolean, val plainJvm: Boolean)
+internal enum class FuzzDrivers { KMP, JVM }
+
+/** The extra property holding a module's [FuzzDrivers] name. */
+internal const val FUZZ_DRIVERS_PROPERTY = "revokt.fuzzDrivers"
+
+/** Marks this module as registering [drivers]. */
+internal fun Project.markFuzzDrivers(drivers: FuzzDrivers) = extensions.extraProperties.set(FUZZ_DRIVERS_PROPERTY, drivers.name)
+
+/**
+ * A source directory whose `@FuzzTest` methods are targets ([dir], under a module's directory), the test task that runs
+ * them, whether they are oracle targets, and the drivers its module must register.
+ */
+internal data class FuzzSources(val dir: String, val task: String, val oracle: Boolean, val drivers: FuzzDrivers)
 
 /** The discovery behind fuzz.yml's matrix (#115) and the nightly tier's (#119). */
 internal object FuzzTargets {
@@ -88,28 +99,33 @@ internal object FuzzTargets {
     private val maxLenFlag = Regex("""-max_len=(\d+)""")
     private val timeoutFlag = Regex("""-timeout=(\d+)""")
 
+    /** The flags' bounds, which fuzz.yml checks again before they reach the JVM's options. */
+    internal const val MAX_TIMEOUT = 3600
+    internal const val MAX_MAX_LEN = Int.MAX_VALUE.toLong()
+
     /**
      * The source sets whose `@FuzzTest` methods are targets: a Kotlin Multiplatform module's jvm tests and oracle tests
      * (B112, #100), and a plain-JVM module's tests (#573).
      */
     internal val SOURCES =
         listOf(
-            FuzzSources("src/jvmTest/kotlin", "jvmTest", oracle = false, plainJvm = false),
-            FuzzSources("src/jvmOracle/kotlin", "jvmOracleTest", oracle = true, plainJvm = false),
-            FuzzSources("src/test/kotlin", "test", oracle = false, plainJvm = true),
+            FuzzSources("src/jvmTest/kotlin", "jvmTest", oracle = false, drivers = FuzzDrivers.KMP),
+            FuzzSources("src/jvmOracle/kotlin", "jvmOracleTest", oracle = true, drivers = FuzzDrivers.KMP),
+            FuzzSources("src/test/kotlin", "test", oracle = false, drivers = FuzzDrivers.JVM),
         )
 
     /**
      * The targets in one Kotlin source: each method annotated `@FuzzTest` (at the start of a line, so a KDoc mention is
      * not one) of the top-level class declared above it. The flags are read from the whole file, comments included, as
-     * the targets state them in their KDoc. A target's `Class.method` must be plain (`[A-Za-z0-9_.]`, no backticked
-     * name): it is a Gradle test filter, a workflow input and an artifact name.
+     * the targets state them in their KDoc, and only from a file that has a target: an ordinary test file is never
+     * checked. A target's `Class.method` must be plain (`[A-Za-z0-9_.]`, no backticked name): it is a Gradle test filter,
+     * a workflow input and an artifact name. `-timeout` must be 1 to [MAX_TIMEOUT] and `-max_len` 1 to [MAX_MAX_LEN].
      */
     fun read(module: String, project: String, task: String, source: String, text: String, oracle: Boolean = false): List<FuzzTarget> {
         val lines = text.lines()
         val pkg = lines.firstNotNullOfOrNull { packageLine.find(it)?.groupValues?.get(1) }
-        val maxLen = single(source, "-max_len", maxLenFlag, text)?.toLong()
-        val timeout = single(source, "-timeout", timeoutFlag, text)?.toInt() ?: DEFAULT_TIMEOUT
+        val maxLen by lazy { single(source, "-max_len", maxLenFlag, text)?.let { bounded(source, "-max_len", it, MAX_MAX_LEN) } }
+        val timeout by lazy { single(source, "-timeout", timeoutFlag, text)?.let { bounded(source, "-timeout", it, MAX_TIMEOUT.toLong()).toInt() } ?: DEFAULT_TIMEOUT }
         val out = ArrayList<FuzzTarget>()
         var cls: String? = null
         var pending = false
@@ -134,12 +150,13 @@ internal object FuzzTargets {
 
     /**
      * Every target under [sources] (files inside one of [SOURCES]' directories of a module of [rootDir]), sorted by name.
-     * [projects] maps each module's directory under the root to its Gradle path, and [plainJvm] holds the directories of
-     * the plain-JVM modules: a source of a directory no module owns, or in a module of the other kind than its source set
-     * (`src/test/kotlin` outside a plain-JVM module, `src/jvmTest/kotlin` inside one), fails rather than giving a target
-     * whose task does not run it.
+     * [projects] maps each module's directory under the root to its Gradle path, and [drivers] to the [FuzzDrivers] name
+     * the module registers, if any. A file without a target is skipped whatever its module (an Android module's unit
+     * tests, say). A target in a directory no module owns, or in a module without the drivers its source set needs
+     * (`src/test/kotlin` needs [FuzzDrivers.JVM], `src/jvmTest/kotlin` and `src/jvmOracle/kotlin` [FuzzDrivers.KMP]),
+     * fails rather than giving a matrix entry whose task does not run it or whose finding cannot be replayed.
      */
-    fun scan(rootDir: File, sources: Iterable<File>, projects: Map<String, String>, plainJvm: Set<String>): List<FuzzTarget> {
+    fun scan(rootDir: File, sources: Iterable<File>, projects: Map<String, String>, drivers: Map<String, String>): List<FuzzTarget> {
         val root = rootDir.canonicalFile
         val targets = sources.asSequence()
             .filter { it.isFile && it.name.endsWith(".kt") }
@@ -149,12 +166,19 @@ internal object FuzzTargets {
                     SOURCES.firstNotNullOfOrNull { set ->
                         source.substringBefore("/${set.dir}/", missingDelimiterValue = "").takeIf { it.isNotEmpty() }?.let { it to set }
                     } ?: throw GradleException("fuzzTargets: $source is not under <module>/${SOURCES.joinToString(" or <module>/") { it.dir }}.")
-                val project = projects[module] ?: throw GradleException("fuzzTargets: $source is not in a module's directory ($module is none).")
-                if (set.plainJvm != (module in plainJvm)) {
-                    val kind = if (set.plainJvm) "a plain-JVM" else "a Kotlin Multiplatform"
-                    throw GradleException("fuzzTargets: $source is a target source of $kind module, and $project is not one; move the target.")
+                val found = read(module, projects[module].orEmpty(), set.task, source, file.readText(), set.oracle)
+                if (found.isNotEmpty()) {
+                    val project = projects[module] ?: throw GradleException("fuzzTargets: $source has a target but is not in a module's directory ($module is none).")
+                    val has = drivers[module]
+                    if (has != set.drivers.name) {
+                        val plugins = if (set.drivers == FuzzDrivers.JVM) "revokt.jvm-library or revokt.data-artifact" else "revokt.kmp-library"
+                        throw GradleException(
+                            "fuzzTargets: $source has a target, but $project registers ${has?.let { "the $it fuzz drivers" } ?: "no fuzz drivers"}; " +
+                                "a target in ${set.dir} needs a module on $plugins, which register its ${set.task} run's drivers.",
+                        )
+                    }
                 }
-                read(module, project, set.task, source, file.readText(), set.oracle)
+                found
             }
             .sortedBy { it.name }
             .toList()
@@ -184,6 +208,12 @@ internal object FuzzTargets {
             ).joinToString(", ", "  {", "}") { (k, v) -> "\"$k\": $v" }
         }
 
+    private fun bounded(source: String, flag: String, value: String, max: Long): Long {
+        val n = value.toLongOrNull()
+        if (n == null || n !in 1..max) throw GradleException("fuzzTargets: $source names $flag=$value: give 1 to $max.")
+        return n
+    }
+
     private fun single(source: String, flag: String, pattern: Regex, text: String): String? {
         val values = pattern.findAll(text).map { it.groupValues[1] }.toSet()
         if (values.size > 1) throw GradleException("fuzzTargets: $source names $flag ${values.sorted()}: one value per file (split the targets).")
@@ -209,16 +239,16 @@ abstract class FuzzTargetsTask : DefaultTask() {
     @get:Input
     abstract val projects: MapProperty<String, String>
 
-    /** The directories of the plain-JVM modules (the Kotlin JVM plugin), whose `src/test/kotlin` holds their targets. */
+    /** Each module's directory under the root, to the [FuzzDrivers] it registers (none: not in the map). */
     @get:Input
-    abstract val plainJvm: SetProperty<String>
+    abstract val drivers: MapProperty<String, String>
 
     @get:OutputFile
     abstract val output: RegularFileProperty
 
     @TaskAction
     fun write() {
-        val targets = FuzzTargets.scan(rootDir.get().asFile, sources.files, projects.get(), plainJvm.get())
+        val targets = FuzzTargets.scan(rootDir.get().asFile, sources.files, projects.get(), drivers.get())
         for (t in targets) {
             logger.lifecycle("${t.name} (${t.project}:${t.task}, -max_len=${t.maxLen ?: "unset"}, -timeout=${t.timeout}${if (t.oracle) ", oracle" else ""})")
             if (t.maxLen == null) logger.warn("fuzzTargets: ${t.source} names no -max_len; spec §9.1 runs each target at its cap + 1.")
@@ -241,13 +271,14 @@ internal fun Project.registerFuzzTargets(): TaskProvider<FuzzTargetsTask> =
             },
         )
         projects.set(modules.associate { dirOf(it) to it.path })
-        // Read once every module is configured: the plugins are applied by the modules' build scripts.
-        plainJvm.set(providers.provider { modules.filter { it.pluginManager.hasPlugin(KOTLIN_JVM) }.map(dirOf).toSet() })
+        // Read once every module is configured: the convention plugins mark the modules as they register the drivers.
+        drivers.set(
+            providers.provider {
+                modules.mapNotNull { p -> p.extensions.extraProperties.properties[FUZZ_DRIVERS_PROPERTY]?.let { dirOf(p) to it.toString() } }.toMap()
+            },
+        )
         output.set(layout.buildDirectory.file("fuzz/targets.json"))
     }
-
-/** The Kotlin JVM plugin, a plain-JVM module's. */
-private const val KOTLIN_JVM = "org.jetbrains.kotlin.jvm"
 
 /**
  * `fuzzMinimize` (fuzz.yml, #115): libFuzzer's `-minimize_crash=1` over one crash, timeout or oom input (it treats any
@@ -282,6 +313,7 @@ private const val KOTLIN_JVM = "org.jetbrains.kotlin.jvm"
  * uploads.
  */
 internal fun Project.registerFuzzDrivers() {
+    markFuzzDrivers(FuzzDrivers.KMP)
     val launcher = fuzzLauncher()
     // Only for a module with a `jvm` target, selected lazily: a KMP module without one gets no task.
     extensions.getByType<KotlinMultiplatformExtension>().targets.withType<KotlinJvmTarget>().matching { it.name == "jvm" }.configureEach {
@@ -299,6 +331,7 @@ internal fun Project.registerFuzzDrivers() {
  * pinned JDK of at least 22.
  */
 internal fun Project.registerJvmFuzzDrivers() {
+    markFuzzDrivers(FuzzDrivers.JVM)
     val launcher = fuzzLauncher()
     registerFuzzDriverTasks(launcher) {
         classpath = project.extensions.getByType<SourceSetContainer>().getByName("test").runtimeClasspath

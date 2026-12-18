@@ -28,12 +28,22 @@ class FuzzTargetsTest {
         }
     }
 
-    /** A root with [kmp] modules and [plainJvm] ones (the Kotlin JVM plugin), each `path` to its directory. */
-    private fun root(dir: File, kmp: Map<String, String>, plainJvm: Map<String, String> = emptyMap()): Project {
+    /**
+     * A root with [kmp] modules and [plainJvm] ones, marked as their convention plugins mark them when they register the
+     * drivers, and [other] modules that register none (an Android module, or one on the Kotlin JVM plugin alone such as
+     * revokt-engine-upki), each `path` to its directory.
+     */
+    private fun root(
+        dir: File,
+        kmp: Map<String, String>,
+        plainJvm: Map<String, String> = emptyMap(),
+        other: Map<String, String> = emptyMap(),
+    ): Project {
         val root = ProjectBuilder.builder().withProjectDir(dir).build()
-        for ((path, module) in kmp + plainJvm) {
+        for ((path, module) in kmp + plainJvm + other) {
             val p = ProjectBuilder.builder().withParent(root).withName(path.removePrefix(":")).withProjectDir(dir.resolve(module)).build()
-            if (path in plainJvm) p.pluginManager.apply("org.jetbrains.kotlin.jvm")
+            if (path in kmp) p.markFuzzDrivers(FuzzDrivers.KMP)
+            if (path in plainJvm) p.markFuzzDrivers(FuzzDrivers.JVM)
         }
         return root
     }
@@ -111,9 +121,26 @@ class FuzzTargetsTest {
                     fun notInTest(data: ByteArray) = Unit
                 }
             """,
+            // An ordinary unit test of a module without fuzz drivers (as revokt-android-work's FixtureFeed under
+            // -Prevokt.ci), naming two values of a flag: not a target source, so neither aborts discovery.
+            "android/src/test/kotlin/e/FixtureFeed.kt" to """
+                package e
+
+                /** Feeds -max_len=1 and -max_len=2 worth of fixtures. */
+                class FixtureFeed {
+                    @Test
+                    fun feeds() = Unit
+                }
+            """,
         )
         tree(files) { dir ->
-            val root = root(dir, kmp = mapOf(":mod-a" to "mod-a", ":mod-b" to "mod-b"), plainJvm = mapOf(":revokt-plain" to "data/plain"))
+            val root =
+                root(
+                    dir,
+                    kmp = mapOf(":mod-a" to "mod-a", ":mod-b" to "mod-b"),
+                    plainJvm = mapOf(":revokt-plain" to "data/plain"),
+                    other = mapOf(":android" to "android"),
+                )
             root.registerFuzzTargets().get().write()
             assertEquals(
                 """
@@ -132,25 +159,27 @@ class FuzzTargetsTest {
     }
 
     @Test
-    fun `a target source in a module of the other kind, or in no module, fails`() {
+    fun `a target in a module without its source set's drivers, or in no module, fails`() {
         val target = "class T {\n    @FuzzTest\n    fun a(data: ByteArray) = Unit\n}\n"
         val cases =
             listOf(
                 // A Kotlin Multiplatform module's src/test/kotlin, which its jvmTest never runs.
-                "kmp/src/test/kotlin/T.kt" to "a plain-JVM module",
+                "kmp/src/test/kotlin/T.kt" to ":kmp registers the KMP fuzz drivers",
                 // A plain-JVM module's src/jvmTest/kotlin, which the Kotlin JVM plugin never compiles.
-                "plain/src/jvmTest/kotlin/T.kt" to "a Kotlin Multiplatform module",
+                "plain/src/jvmTest/kotlin/T.kt" to ":plain registers the JVM fuzz drivers",
+                // A module on the Kotlin JVM plugin alone (revokt-engine-upki), whose finding nothing could replay.
+                "upki/src/test/kotlin/T.kt" to ":upki registers no fuzz drivers",
             )
         for ((source, message) in cases) {
             tree(mapOf(source to target)) { dir ->
-                val root = root(dir, kmp = mapOf(":kmp" to "kmp"), plainJvm = mapOf(":plain" to "plain"))
+                val root = root(dir, kmp = mapOf(":kmp" to "kmp"), plainJvm = mapOf(":plain" to "plain"), other = mapOf(":upki" to "upki"))
                 val failure = assertFailsWith<GradleException>(source) { root.registerFuzzTargets().get().write() }
                 assertContains(failure.message.orEmpty(), message, message = source)
             }
         }
         // A directory no module owns (the task reads only the modules' directories; scan checks it all the same).
         tree(mapOf("stray/src/jvmTest/kotlin/T.kt" to target)) { dir ->
-            val failure = assertFailsWith<GradleException> { FuzzTargets.scan(dir, listOf(dir.resolve("stray/src/jvmTest/kotlin/T.kt")), emptyMap(), emptySet()) }
+            val failure = assertFailsWith<GradleException> { FuzzTargets.scan(dir, listOf(dir.resolve("stray/src/jvmTest/kotlin/T.kt")), emptyMap(), emptyMap()) }
             assertContains(failure.message.orEmpty(), "not in a module's directory")
         }
     }
@@ -158,9 +187,11 @@ class FuzzTargetsTest {
     @Test
     fun `a plain-JVM module gets the drivers, run like its test task`() {
         tree(emptyMap()) { dir ->
-            val module = root(dir, kmp = emptyMap(), plainJvm = mapOf(":plain" to "plain")).project(":plain")
+            val module = root(dir, kmp = emptyMap(), other = mapOf(":plain" to "plain")).project(":plain")
+            module.pluginManager.apply("org.jetbrains.kotlin.jvm")
             module.tasks.named<org.gradle.api.tasks.testing.Test>("test") { systemProperty("revokt.example", "x") }
             module.registerJvmFuzzDrivers()
+            assertEquals("JVM", module.extensions.extraProperties[FUZZ_DRIVERS_PROPERTY])
             for (name in listOf("fuzzMinimize", "fuzzMerge", "fuzzReplay")) {
                 val driver = module.tasks.named<JavaExec>(name).get()
                 assertEquals("com.code_intelligence.jazzer.Jazzer", driver.mainClass.get(), name)
@@ -168,6 +199,15 @@ class FuzzTargetsTest {
                 assertEquals("256m", driver.maxHeapSize, name)
             }
         }
+    }
+
+    @Test
+    fun `a flag outside its bounds fails`() {
+        val target = "class T {\n    @FuzzTest\n    fun a(data: ByteArray) = Unit\n}\n"
+        for (flags in listOf("-timeout=0", "-timeout=3601", "-max_len=0", "-max_len=2147483648", "-max_len=99999999999999999999")) {
+            assertFailsWith<GradleException>(flags) { read("$target// $flags\n") }
+        }
+        assertEquals(listOf(3600 to 2147483647L), read("$target// -timeout=3600 -max_len=2147483647\n").map { it.timeout to it.maxLen })
     }
 
     @Test
@@ -201,7 +241,7 @@ class FuzzTargetsTest {
             "m/src/jvmTest/kotlin/q/T.kt" to "package q\nclass T {\n    @FuzzTest\n    fun a(data: ByteArray) = Unit\n}\n",
         )
         tree(files) { dir ->
-            assertFailsWith<GradleException> { FuzzTargets.scan(dir, dir.walk().filter { it.isFile }.toList(), mapOf("m" to ":m"), emptySet()) }
+            assertFailsWith<GradleException> { FuzzTargets.scan(dir, dir.walk().filter { it.isFile }.toList(), mapOf("m" to ":m"), mapOf("m" to "KMP")) }
         }
     }
 }

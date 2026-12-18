@@ -117,6 +117,12 @@ jobs:
             echo "::error::a target names a test task other than jvmTest, jvmOracleTest (oracle) or test; nothing is fuzzed"
             exit 1
           fi
+          # The fuzz job puts -timeout and -max_len into JAVA_TOOL_OPTIONS, which splits on whitespace: whole numbers only,
+          # within FuzzTargets' bounds (-timeout 1 to 3600, -max_len 1 to 2147483647 or null).
+          if ! jq -e 'all(.[]; (.timeout | type == "number" and . == floor and . >= 1 and . <= 3600) and (.maxLen == null or (.maxLen | type == "number" and . == floor and . >= 1 and . <= 2147483647)))' <<< "$targets" > /dev/null; then
+            echo "::error::a target's timeout or maxLen is not a whole number within its bounds; nothing is fuzzed"
+            exit 1
+          fi
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
@@ -325,8 +331,8 @@ jobs:
       # module's jvmTest, jvmOracleTest for an oracle target, or a plain-JVM module's test, #573; build-logic then leaves
       # Kover's coverage agent out), -rss_limit_mb=2560, the target's -timeout and -max_len. Jazzer's JUnit mode reads
       # libFuzzer flags from the jazzer.internal.arg.<n> configuration parameters, which reach the test JVM as system
-      # properties; they come after Jazzer's own (-rss_limit_mb=0, -max_total_time from maxDuration), and libFuzzer
-      # keeps the last.
+      # properties; they come after Jazzer's own (-rss_limit_mb=0, -max_total_time from maxDuration, -artifact_prefix),
+      # and libFuzzer keeps the last.
       # Job logs are public and libFuzzer prints a crashing input, so the Gradle output stays in $RUNNER_TEMP/fuzz-out and
       # the public log fails closed: only the lines before `> Task <project>:<test task>` are printed, with workflow commands
       # stopped, nothing once the test-results XML exists or if those lines hold a fuzzer line, and the run counts.
@@ -352,11 +358,26 @@ jobs:
             case $value in ''|*[!A-Za-z0-9._/-]*) echo "::error::the target's name or source has a character outside [A-Za-z0-9._/-]"; exit 1 ;; esac
           done
           case $TASK in jvmTest|jvmOracleTest|test) ;; *) echo "::error::the target's test task is not jvmTest, jvmOracleTest or test"; exit 1 ;; esac
+          # As the targets job checks, before they reach JAVA_TOOL_OPTIONS: -timeout 1 to 3600, -max_len empty or 1 to
+          # 2147483647, digits only and no leading zero.
+          case $TIMEOUT in ''|0*|*[!0-9]*) echo "::error::the target's timeout is not a whole number"; exit 1 ;; esac
+          if [ "${#TIMEOUT}" -gt 4 ] || [ "$TIMEOUT" -gt 3600 ]; then echo "::error::the target's timeout is above 3600"; exit 1; fi
+          if [ -n "$MAX_LEN" ]; then
+            case $MAX_LEN in 0*|*[!0-9]*) echo "::error::the target's maxLen is not a whole number"; exit 1 ;; esac
+            if [ "${#MAX_LEN}" -gt 10 ] || [ "$MAX_LEN" -gt 2147483647 ]; then echo "::error::the target's maxLen is above 2147483647"; exit 1; fi
+          fi
           # Empty only without a dispatch (the nightly schedule); a dispatched 0 is rejected below.
           FUZZ_SECONDS=${FUZZ_SECONDS:-300}
           case $FUZZ_SECONDS in ''|*[!0-9]*) echo "::error::seconds must be a whole number"; exit 1 ;; esac
           if [ "$FUZZ_SECONDS" -lt 1 ] || [ "$FUZZ_SECONDS" -gt 3600 ]; then echo "::error::seconds must be 1 to 3600"; exit 1; fi
-          args=(fake_argv0 "-max_total_time=$FUZZ_SECONDS" -rss_limit_mb=2560 "-timeout=$TIMEOUT")
+          out=$RUNNER_TEMP/fuzz-out
+          # The prefix below goes into JAVA_TOOL_OPTIONS too, which splits on whitespace.
+          case $out in *[[:space:]]*) echo "::error::RUNNER_TEMP holds whitespace"; exit 1 ;; esac
+          mkdir -m 700 "$out" "$out/findings"
+          # libFuzzer writes each finding under -artifact_prefix, which overrides Jazzer's choice (its inputs directory
+          # under the module's src/test/resources if that exists, else the module directory), so the collector below
+          # reads one known directory whatever a module's layout (#573).
+          args=(fake_argv0 "-max_total_time=$FUZZ_SECONDS" -rss_limit_mb=2560 "-timeout=$TIMEOUT" "-artifact_prefix=$out/findings/")
           if [ -n "$MAX_LEN" ]; then
             args+=("-max_len=$MAX_LEN")
           else
@@ -365,8 +386,6 @@ jobs:
           opts=""
           for i in "${!args[@]}"; do opts+=" -Djazzer.internal.arg.$i=${args[$i]}"; done
           echo "$NAME: ${args[*]:1}"
-          out=$RUNNER_TEMP/fuzz-out
-          mkdir -m 700 "$out"
           # The target's test task, TASK (#573); an oracle target's, jvmOracleTest, runs under -Prevokt.native (B115).
           native=()
           if [ "$ORACLE" = true ]; then native=(-Prevokt.native); fi
@@ -376,23 +395,22 @@ jobs:
           JAZZER_FUZZ=1 JAVA_TOOL_OPTIONS="${opts# }" ./gradlew "$PROJECT:$TASK" --tests "$CLASS.$METHOD" --rerun \
             "${native[@]}" -Prevokt.testJdk=25 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64 --no-daemon \
             < /dev/null > "$out/gradle.log" 2>&1 || status=$?
-          # Jazzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into the module directory, as no target
-          # keeps its inputs under src/test/resources (a KMP module's sit in src/jvmTest/resources, a plain-JVM module's in
-          # src/fuzz/resources). libFuzzer names it by the
-          # input's SHA-1, which gives a short input away, and harden-runner records process arguments. So each one is
-          # copied to a numbered name, input-<n>-<kind>, through a redirection (no command sees the old name), and the
-          # originals are removed by find, whose arguments hold only the patterns, with any Java reproducer
-          # (Crash_<sha1>.java, which holds the input). The standalone driver runs below write theirs into fuzz-out
-          # (revokt.fuzzReproducers). From here on, no argument, log or file name outside fuzz-out holds the hash.
+          # libFuzzer writes a finding (crash-, timeout-, oom-, leak-, slow-unit-) into fuzz-out/findings, the
+          # -artifact_prefix above, and names it by the input's SHA-1, which gives a short input away, and harden-runner
+          # records process arguments. So each one is copied to a numbered name, input-<n>-<kind>, through a redirection
+          # (no command sees the old name), and the originals are removed by find, whose arguments hold only the patterns.
+          # Jazzer's Java reproducer (Crash_<sha1>.java, which holds the input) lands in the module directory and is
+          # removed the same way, with any finding outside the prefix. The standalone driver runs below write theirs into
+          # fuzz-out (revokt.fuzzReproducers). From here on, no argument, log or file name outside fuzz-out holds the hash.
           n=0
-          for f in "$MODULE"/crash-* "$MODULE"/timeout-* "$MODULE"/oom-* "$MODULE"/leak-* "$MODULE"/slow-unit-*; do
+          for f in "$out"/findings/crash-* "$out"/findings/timeout-* "$out"/findings/oom-* "$out"/findings/leak-* "$out"/findings/slow-unit-*; do
             [ -f "$f" ] || continue
             base=${f##*/}
             case $base in slow-unit-*) kind=slow-unit ;; *) kind=${base%%-*} ;; esac
             n=$((n + 1))
             cat < "$f" > "$out/input-$n-$kind"
           done
-          find "$MODULE" -maxdepth 1 -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \
+          find "$out/findings" "$MODULE" -maxdepth 1 -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \
             -o -name 'slow-unit-*' -o -name 'Crash_*.java' \) -delete
           cp "$MODULE/build/test-results/$TASK/"*.xml "$out/" 2> /dev/null || true
           # The test task may have started (and with it the fuzzer) once its header is printed or its XML exists.
