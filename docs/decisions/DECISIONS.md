@@ -2511,3 +2511,43 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Firefox (`cac25a6`) bundles the `onecrl` collection and loads it at startup (`RemoteSecuritySettings.sys.mjs:262-275`,
     as onecrl.md §2 cites), so its OneCRL has local data from the first start; the sole-seed rule is how revokt makes a
     required `ONECRL` that would start empty loud. upki-webpki and Chrome: not applicable (no OneCRL).
+
+- 2026-12-18 (lead, #574, for the maintainer to confirm): **rule (b)'s adoption writes nothing until the engine has
+  accepted the adopted generation, at `start()` as at `sync()`'s re-check (B175).** Found in the fourth follow-up review
+  of PR #563, pre-existing on `main`. At `start()` the load wrote `updater.json` and flipped `current` before the
+  recovery chain served the generation; when the engine refused it, the seed's install restaged the archive, and a late
+  read or close fault there left `current` naming the refused generation and `updater.json` raised to its `<ts>`.
+  - Of the review's two options (decide the candidate can be served before persisting it, or keep the first gate's
+    staging so the fallback needs no source read), the first: the adoption now runs in the install's order on both
+    paths, the re-check's code shared, so the store write is one step after `activate` and needs no rollback. The second
+    would still leave the refused generation pointed to on any fault after the flip; #575's isolated staging can follow
+    on its own.
+  - At `start()` a refusal (the engine's, a `prepare` or `activate` that throws, or a records-only handler that returns
+    nothing or throws non-fatally) counts one store failure and the scan goes on to the next candidate, then the seed, as
+    the chain fell past it before; at the re-check it still fails the load (`ENGINE_FAILED` or `STORE_FAILED`), so the
+    next re-check runs rule (b) again. The adopted pointer's `previous` is the candidate rule's, as at the re-check, not
+    `{live: <it>}` alone. A sole-seed `start()` that adopts serves the adopted generation and no longer throws
+    `SEED_UNREADABLE`.
+  - upki (`9821cce`) writes `manifest.json` last, after every file it names is downloaded and hashed
+    (`upki/src/revocation/fetch.rs`: downloads, then `index.bin`, then the manifest, then deletes); it loads nothing
+    before that write. Firefox (`cac25a6`) has no stored-generation adoption; its cert_storage writes a fetched filter
+    and loads it back (CS `lib.rs:513-517`), which revokt's install order already matches. Chrome: not applicable (no
+    local CRLite store).
+  - (PR #589 review) Moving the serve into the seed load moved four things the recovery chain did with it, kept as the
+    chain had them: an adoptee refused at `start()` is tracked for the recovery attempt and is no `previous` of its
+    flips or installs nor its chain's fallback, its file kept (the candidate rule checks only Load's steps 1 to 3); a
+    fatal error of the serve at `start()` (a store read's, or a OneCRL handler's, directly or as a `StoreReadThrew`'s
+    cause) leaves the load and the store step before any fallback, the read unresolved and no first sync run;
+    `close()`'s cancellation is read between the adoptee's `prepare` and `activate`, as the sole-seed install reads it
+    (§5.1 outcome (i)), and seen there closes the prepared generation and ends the scan with nothing written; the flip
+    uses the generation the serve's Load read, so no store read between the publish and the flip can report a
+    published adoptee as not activated. A generation the chain itself failed to load stays a possible `previous`, as
+    before (`CrliteRuntimeStartTest` "an intact live the engine refuses once falls to the seed").
+  - (PR #589 follow-up review) One latch per start attempt: the shared seed read's fatal slot, which already stopped
+    `resetState()`. The first fatal error any load of the read meets is noted there (a moved serve's as it leaves the
+    load); every later load stops before its first write and before an adoptee's or an install's activation, the
+    recovery loops stop before any fallback, the `ONECRL` part runs at most once, and the start task, and `start()`'s
+    own decode, deliver that same error before any other part, retry or sync, whatever caught it on the way (an
+    install's activation hook included). A re-flip refuses a target that no longer reads through Load's steps 1 and 2
+    before either write; the engine still serves it (`activated`), as after any failed flip. The seed load reports a
+    `StoreReadThrew`'s own cause, so a fatal one stays fatal at the re-check too.

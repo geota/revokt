@@ -27,10 +27,12 @@ import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.TestZip
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetChain
 import dev.revokt.engine.update.OneCrlDatasetSync
+import dev.revokt.engine.update.StoreReadThrew
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import kotlin.random.Random
@@ -39,8 +41,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -409,6 +413,82 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         assertFalse(chain.unresolved)
         assertFalse(chain.servedNoLive, "the adopted generation is the pointer's live")
         assertEquals(name, oneCrl()?.generationFile)
+    }
+
+    @Test
+    fun `the chain's seed step - an adoptee that does not serve, or whose handler throws, is never pointed to`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val updaterBefore = oneCrlUpdater()
+        val inner = chain()
+        val throwing =
+            DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                check(stored.name != name) { "the handler threw" }
+                inner.serve(stored, updater, live)
+            }
+        for ((what, chain) in listOf("null" to chain(refused = setOf(name)), "a throw" to throwing)) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            oneCrlStore.writeUpdater(updaterBefore, now)
+            reset(keepStore = true)
+            // #574: nothing is written for the adoptee before it serves, so the seed installs over the malformed pointer.
+            assertEquals(2, seeded(seed2(), chain).recover(now), "$what: the malformed pointer and the adoptee")
+            assertEquals("$oneTs", oneCrl()?.generationId, what)
+            val pointer = assertIs<StoreRead.Found<Pointer>>(oneCrlStore.pointer(), what).value
+            assertNotEquals(name, pointer.live, what)
+            assertNotEquals(name, pointer.previous, what)
+            assertEquals(oneTs, oneCrlUpdater().watermarkMillis, "$what: the seed's, never the adoptee's")
+        }
+    }
+
+    @Test
+    fun `the chain's seed step - an adoptee whose handler throws a fatal error rethrows it, the read unresolved`() {
+        // As when the chain served the adoptee itself: the original fatal error, directly or as a StoreReadThrew's
+        // cause, leaves recover() before any fallback, and the read stays unresolved (#574 review).
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val inner = chain()
+        for (wrapped in listOf(false, true)) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            reset(keepStore = true)
+            val before = contents()
+            val oom = OutOfMemoryError("injected: the handler")
+            val chain =
+                DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                    if (stored.name == name) throw if (wrapped) StoreReadThrew(oom) else oom
+                    inner.serve(stored, updater, live)
+                }
+            val thrown = assertFailsWith<OutOfMemoryError> { seeded(seed2(), chain).recover(now) }
+            assertSame(oom, thrown, "wrapped=$wrapped")
+            assertTrue(chain.unresolved, "wrapped=$wrapped")
+            assertNull(oneCrl()?.generationId, "wrapped=$wrapped: nothing published, no fallback")
+            assertEquals(before, contents(), "wrapped=$wrapped: nothing written")
+        }
+    }
+
+    @Test
+    fun `at the re-check a store read the adoptee's handler wraps reports its own cause, a fatal one as fatal`() {
+        val name = installed(loadBoth(seed2(partAt(oneTs + day))).second).name
+        val inner = chain()
+        for (cause in listOf<Throwable>(java.io.IOException("the disk went away"), OutOfMemoryError("injected"))) {
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            reset(keepStore = true)
+            val chain =
+                DatasetChain(oneCrlStore, snapshot, logger) { stored, updater, live ->
+                    if (stored.name == name) throw StoreReadThrew(cause)
+                    inner.serve(stored, updater, live)
+                }
+            val bytes = seed2().bytes()
+            val source = SeedSource.of { ByteArrayInputStream(bytes) }
+            val loader = oneCrlLoader(source, chain = chain)
+            val read = loader.read()
+            val load = loader.load(now, sync = true, read = read)
+            if (cause is OutOfMemoryError) {
+                assertSame(cause, assertIs<SeedLoad.Unreadable>(load, "$load").cause, "the fatal cause, unwrapped")
+                assertSame(cause, (read as SeedRead.Read).fatal, "classified fatal: noted on the read")
+            } else {
+                val failed = assertIs<SeedLoad.Failed>(load, "$load")
+                assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+                assertSame(cause, failed.cause, "the inner cause, not the wrapper")
+            }
+        }
     }
 
     @Test

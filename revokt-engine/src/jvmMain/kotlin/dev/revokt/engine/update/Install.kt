@@ -57,7 +57,8 @@ internal class PendingGeneration(
  * own read of them does not count them again: each store fault is counted once. [counted] names the generation files
  * whose failure the caller has counted at any step (the sync's served file, the seed load's rejected candidates, the
  * start task's chain, which loads in full), so neither the install's read of the pointer's generations nor a
- * `previous` candidate counts them again.
+ * `previous` candidate counts them again. [excluded] names the generation files a rule (b) adoption of this start
+ * failed to serve: never a `previous`, whatever Load's steps 1 to 3 say (#574 review); their files are kept.
  */
 internal class Publication(
     val fromSeed: Boolean,
@@ -66,6 +67,7 @@ internal class Publication(
     val nowMillis: Long,
     val pointerCounted: Boolean = false,
     val counted: Set<String> = emptySet(),
+    val excluded: Set<String> = emptySet(),
 ) {
     init {
         require(fromSeed == (seedFormat != null)) { "seedFormat is set exactly for a seed" }
@@ -230,7 +232,8 @@ internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? 
  * name it as `live`, and its file and blobs pass Load's steps 1 to 3 ([served]). `current` is flipped to `{live:
  * served, previous: per the candidate rule}` and [updater] written, with no fetch, no `prepare` and no publish: the
  * engine already serves it. It is a heal flip, never pruned after ([InstallResult.Installed.prunable] is false). A store
- * failure is `STORE_FAILED`, counted. [servedBefore] is the first `previous` candidate: by default the generation the
+ * failure is `STORE_FAILED`, counted; so is a target that no longer reads through Load's steps 1 and 2 when the flip
+ * reads it, before either write. [servedBefore] is the first `previous` candidate: by default the generation the
  * engine serves now; the seed re-check's adoption, which serves [served] first, passes the one served before it.
  */
 @OptIn(RevoktInternalApi::class)
@@ -290,7 +293,8 @@ private open class PointerFlip(
      */
     protected fun previous(name: String): String? {
         val pointed = pointedBefore.keys.toList()
-        val candidates = (listOfNotNull(servedBefore) + pointed).distinct().filter { it != name }
+        val candidates =
+            (listOfNotNull(servedBefore) + pointed).distinct().filter { it != name && it !in publication.excluded }
         return candidates.filter(::qualifies).firstOrNull()
     }
 
@@ -329,6 +333,17 @@ private class Reflip(
     fun run(): InstallResult =
         try {
             readBefore()
+            // The target must read as itself before either write, whatever was read of it earlier (#589 review): a file
+            // gone or malformed now is never pointed to, though the engine serves it (activated, nothing written).
+            val pointed = pointedBefore[served.name]
+            val target = pointed ?: store.stored(served.name)
+            if (target !is StoreRead.Found) {
+                // One store failure: readBefore's, when it read the pointer naming it, or the caller's, else this one.
+                val counted = (pointed != null && !publication.pointerCounted) || served.name in publication.counted
+                if (!counted) storeFailures++
+                val refused = IllegalStateException("${served.name} does not read before its flip ($target)")
+                return InstallResult.Failed(SyncFailure.STORE_FAILED, refused, activated = true, storeFailures)
+            }
             store.point(Pointer(served.name, previous(served.name)))
             updater?.let { store.writeUpdater(it, publication.nowMillis) }
             InstallResult.Installed(

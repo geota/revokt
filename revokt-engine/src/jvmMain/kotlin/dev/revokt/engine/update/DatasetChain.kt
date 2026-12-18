@@ -11,6 +11,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedRead
+import dev.revokt.engine.seed.fatalSeen
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
@@ -140,10 +141,11 @@ internal class DatasetChain(
         /**
          * The step with the seed part [seed] read as [read] (store.md "Seed-load rule", crash recovery `live` →
          * `previous` → seed → nothing), as the runtime's `CRLITE` step runs it: the seed load decides first, on Load's
-         * step 1 alone, then only the generation that wins is loaded ([chain]); one that fails falls down the chain, and
-         * the seed load runs again with it as `unloadable`, so rule (b) applies to it. [count] adds each load's store
-         * failures; a chain candidate that does not load is counted unless a seed pass counted it first. A seed install
-         * that failed before it published leaves the read unresolved, as `CRLITE`'s does.
+         * step 1 alone, then only the generation that wins is loaded ([chain]), unless the load adopted it, serving it
+         * itself; one that fails falls down the chain, and the seed load runs again with it as `unloadable`, so rule (b)
+         * applies to it. [count] adds each load's store failures; a chain candidate that does not load is counted unless
+         * a seed pass counted it first. A seed install that failed before it published leaves the read unresolved, as
+         * `CRLITE`'s does.
          */
         fun seeded(
             seed: SeedLoader,
@@ -165,9 +167,23 @@ internal class DatasetChain(
             val passes by lazy { store.generationNames().size + 2 }
             // The generation the chain fell back to, served: no seed pass adopts it again (#336).
             var served: String? = null
+            // The adoptees the handler refused this run (#574 review).
+            val refused = HashSet<String>()
             var pass = 0
             while (pass++ < passes) {
-                val load = seed.load(nowMillis, unloadable, setOfNotNull(served), faults, read = read)
+                // An adoptee the handler refuses is no previous of this run, and joins [unloadable]: no chain fallback.
+                val load =
+                    seed.load(
+                        nowMillis,
+                        unloadable,
+                        setOfNotNull(served),
+                        faults,
+                        read = read,
+                        refused = refused,
+                    )
+                unloadable += refused
+                // The start attempt's latch: a fatal error a load of this read met leaves before any fallback (#589).
+                read.fatalSeen()?.let { throw it }
                 count(load.storeFailures)
                 onSeedLoad(load)
                 when (load) {
@@ -194,8 +210,8 @@ internal class DatasetChain(
                     }
 
                     is SeedLoad.Adopted -> {
-                        val chained = chain(unloadable, null, chainFailed)
-                        if (chained != Served.NONE) return done(noLive = chained != Served.LIVE)
+                        // Served before the pointer named it (#574): the pointer's live, and live in the engine.
+                        return done(noLive = false)
                     }
                 }
             }

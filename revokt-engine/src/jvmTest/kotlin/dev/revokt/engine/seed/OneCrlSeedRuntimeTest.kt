@@ -38,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -122,6 +123,89 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         assertEquals(SyncOutcome.FAILED, end.firstSync?.outcome)
         assertTrue(assertNotNull(runtime.dataset(Dataset.ONECRL)).staleGateOpen)
         assertEquals(setOf(dev.revokt.Rule.STALE), runtime.oneCrlRules())
+    }
+
+    @Test
+    fun `a OneCRL adoptee whose handler throws a fatal error once ends the start task with it, and nothing retries`() {
+        // #574, #589 reviews: the adoption serves inside the seed load. A one-shot fatal error of its handler is the start
+        // attempt's latch: whether CRLite skips its seed or installs it (the part then runs in CRLite's activation hook,
+        // whose install catches it), the handler runs once, nothing falls back or retries, OneCRL stays unresolved, and
+        // the start task ends with that same error and no first sync.
+        val part =
+            OneCrlPart(
+                ts = oneTs + day,
+                records = listOf(oneCrlRecord("o1", at = oneTs + day), oneCrlRecord("o2", "not base64!", oneTs + day)),
+            )
+        for (crliteInstalls in listOf(false, true)) {
+            storage.inner.names().forEach(storage.inner::delete)
+            reset()
+            installed(loadBoth(seed2(part)).second)
+            storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())
+            // With no CRLite store CRLite installs its seed, so the OneCRL part runs inside that install's hook.
+            if (crliteInstalls) {
+                storage.inner
+                    .names()
+                    .filter { it.startsWith("crlite/") }
+                    .forEach(storage.inner::delete)
+            }
+            reset(keepStore = true)
+            val before = contents().filterKeys { it.startsWith("onecrl/") }
+            val server = Server()
+            serveOneCrl(server, OneCrlPart())
+            val oom = OutOfMemoryError("injected: the OneCRL handler")
+            // The handler logs the record that gives no entry; the logger's fatal error is the handler's (§5.5).
+            var calls = 0
+            throwOn = { if ("give no entry" in it && calls++ == 0) oom else null }
+            try {
+                val built = ArrayList<dev.revokt.engine.update.DatasetSync>()
+                val bytes = seed2().bytes()
+                val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) }, server, built = built)
+                val end = runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }
+                val what = "crliteInstalls=$crliteInstalls"
+                assertEquals(1, calls, "$what: the handler ran once")
+                assertSame(oom, end.fatal, what)
+                assertNull(end.firstSync, "$what: no first sync")
+                assertTrue(server.fetcher.requests.isEmpty(), "$what: nothing fetched")
+                assertTrue(built.single { it.dataset == Dataset.ONECRL }.unresolved, "$what: OneCRL unresolved")
+                assertNull(runtime.dataset(Dataset.ONECRL)?.generationId, "$what: no fallback served")
+                assertEquals(before, contents().filterKeys { it.startsWith("onecrl/") }, "$what: no OneCRL write")
+            } finally {
+                throwOn = { null }
+            }
+        }
+    }
+
+    @Test
+    fun `a clock that throws once as CRLite's activation hook starts the OneCRL part leaves the part to finish()`() {
+        // #589 review: the hook's clock read throws before the OneCRL chain starts. CRLite's install catches it; the part
+        // never ran, so finish() runs it once and publishes it.
+        val part = OneCrlPart(records = listOf(oneCrlRecord("o1"), oneCrlRecord("o2", serial = "not base64!")))
+        var handlerCalls = 0
+        throwOn = {
+            if ("give no entry" in it) handlerCalls++
+            null
+        }
+        try {
+            val bytes = seed2(part).bytes()
+            val runtime = runtime(SeedSource.of { ByteArrayInputStream(bytes) })
+            val engine = runtime.engine as TestEngine
+            var armed = false
+            var thrown = false
+            engine.onPrepare = { armed = true }
+            val clock = {
+                if (armed && !thrown) {
+                    thrown = true
+                    error("the clock, once")
+                }
+                now
+            }
+            runtime.startTaskWithSync(runtime.startSeed(false, now), nowMillis = clock)
+            assertTrue(thrown, "the hook read the clock")
+            assertEquals(1, handlerCalls, "the OneCRL handler ran once")
+            assertEquals("${part.ts}", runtime.dataset(Dataset.ONECRL)?.generationId, "OneCRL published")
+        } finally {
+            throwOn = { null }
+        }
     }
 
     // resetState() and the OneCRL part.

@@ -284,7 +284,8 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         val runtime = runtime(source(Seed()), engine)
         start(runtime)
         assertTrue(runtime.crlite().fromSeed)
-        // The adopt healed the pointer before the second pass: its fault counts from the first pass.
+        // The malformed pointer, counted where the seed load found it, and the refused adoptee; nothing was written for
+        // it, so the seed's install heals the pointer.
         assertEquals(2, runtime.startStoreFailures)
         assertEquals(2, runtime.counters.storeFailureCount)
         assertTrue(adoptee in store.generationNames())

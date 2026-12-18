@@ -10,11 +10,16 @@ import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
+import dev.revokt.SyncFailure
 import dev.revokt.WarningCode
 import dev.revokt.engine.denylist.DenylistLoad
 import dev.revokt.engine.denylist.DenylistLoader
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.seed.SeedLoad
+import dev.revokt.engine.seed.SeedLoader
+import dev.revokt.engine.seed.SeedRead
+import dev.revokt.engine.seed.fatalSeen
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.SnapshotRef
@@ -83,6 +88,51 @@ internal fun serveChain(
         }
     }
     return StartChain.NONE
+}
+
+/**
+ * The seed passes of one start attempt's recovery over [read] ([SeedLoader.load]): an adoptee the engine refused joins
+ * [failed], so no pass makes it a `previous` and the chain never falls back to it; once the read has latched a fatal
+ * error (the start attempt's latch), a pass ends as [SeedLoad.Failed] with that error, so the step stops before any
+ * fallback or retry and the start task delivers it (#589 review).
+ */
+internal class StartPasses(
+    private val loader: SeedLoader,
+    private val read: SeedRead,
+    private val failed: MutableSet<String>,
+) {
+    /** The adoptees the engine refused during this attempt. */
+    private val refused = HashSet<String>()
+
+    /** One pass at [nowMillis], the generation the chain fell back to [served] passed over. */
+    fun load(
+        nowMillis: Long,
+        served: String?,
+        faults: MutableSet<String>,
+        cancelled: () -> Boolean,
+    ): SeedLoad {
+        val load =
+            loader.load(
+                nowMillis,
+                failed,
+                setOfNotNull(served),
+                faults,
+                cancelled,
+                read = read,
+                refused = refused,
+            )
+        failed += refused
+        val fatal = read.fatalSeen() ?: return load
+        val activated =
+            load is SeedLoad.Installed || load is SeedLoad.Adopted || (load as? SeedLoad.Failed)?.activated == true
+        return SeedLoad.Failed(
+            SyncFailure.INTERNAL_ERROR,
+            "stopped by a fatal error",
+            fatal,
+            activated,
+            load.storeFailures,
+        )
+    }
 }
 
 /**

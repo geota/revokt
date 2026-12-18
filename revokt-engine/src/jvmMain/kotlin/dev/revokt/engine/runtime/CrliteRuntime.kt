@@ -448,8 +448,9 @@ public class CrliteRuntime internal constructor(
             if (a.decodeCrlite) {
                 val load = loader.load(nowMillis, cancelled = boundary::stopped, read = read)
                 counters.storeFailures(load.storeFailures)
-                if (!soleSeedLive(load)) return false
-                (load as? SeedLoad.Installed)?.let { seedAges.note(Dataset.CRLITE, it.timestampMillis, nowMillis) }
+                if (!soleSeedLive(load, read)) return false
+                // The seed's <ts>, or an adopted seed generation's, from what the decode left served.
+                seedAges.noteServed(Dataset.CRLITE, snapshot) { nowMillis }
                 seededSynchronously = true
                 // The sole-seed install read the store and left the seed live: the read is resolved, as the chain's.
                 storeReadUnresolved = false
@@ -518,6 +519,9 @@ public class CrliteRuntime internal constructor(
         } finally {
             staged?.release()
         }
+        // The start attempt's latch: a fatal error a load of the shared read met, wherever it was caught (an install's
+        // activation hook included), ends the task with that error, before any other part, retry or sync (#589 review).
+        fatal = read.fatalSeen() ?: fatal
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
         fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged)) }
@@ -886,9 +890,10 @@ public class CrliteRuntime internal constructor(
      * The start task's store step (spec §5.1 "one loader task", §6.5 crash recovery): `live` → `previous` → seed →
      * nothing, each failure logged and counted once. The seed load decides first, on Load's step 1 alone (each stored
      * candidate's `<ts>` against the seed's): it skips the seed beside a trustworthy `live` that is not older, adopts a
-     * newer stored generation under rule (b), or installs the seed. Only the generation that wins is then loaded in full
-     * ([serveStored]); one that fails falls down the chain, and the seed load runs again with it [SeedLoader.load]'s
-     * `unloadable`, so rule (b) applies to it. A stored generation older than the seed is not decoded here (B4).
+     * newer stored generation under rule (b), serving it before it writes anything (#574), or installs the seed. A
+     * skipped seed's winner is then loaded in full ([serveStored]); one that fails falls down the chain, and the seed load
+     * runs again with it [SeedLoader.load]'s `unloadable`, so rule (b) applies to it. A stored generation older than the
+     * seed is not decoded here (B4).
      * Without a seed ([withSeed] false, or none configured), the chain is the pointer's `live`, then its `previous`.
      *
      * Returns whether the store read stays unresolved (a store read that threw, or a seed install that failed before
@@ -944,13 +949,14 @@ public class CrliteRuntime internal constructor(
             val seeds =
                 seedLoader.takeIf { withSeed }
                     ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
-            // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2).
-            val shared = read ?: seeds.read()
+            // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2); the
+            // passes track the adoptees the engine refused and stop on the read's latched fatal error (#589 review).
+            val passes = StartPasses(seeds, read ?: seeds.read(), failed)
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
             repeat(store.generationNames().size + 2) {
-                val load = seeds.load(nowMillis, failed, setOfNotNull(served), faults, cancelled, read = shared)
+                val load = passes.load(nowMillis, served, faults, cancelled)
                 counted += load.storeFailures
                 when (load) {
                     is SeedLoad.Installed, is SeedLoad.Failed -> {
@@ -977,9 +983,8 @@ public class CrliteRuntime internal constructor(
                     }
 
                     is SeedLoad.Adopted -> {
-                        // The pointer now names the adopted generation: served as its live, it is the live one.
-                        val chained = chain()
-                        if (chained != StartChain.NONE) return done(unresolved = false, chained == StartChain.LIVE)
+                        // Served before the pointer named it (#574): the pointer's live, and live in the engine.
+                        return done(unresolved = false, live = true)
                     }
                 }
             }
@@ -1004,8 +1009,8 @@ public class CrliteRuntime internal constructor(
     /**
      * What the loader does with a seed load's end: the warning for a load that did not install. Returns whether the
      * store read stays unresolved: after an install that failed before `activate`. The live seed's `<ts>` is
-     * [SeedAges.noteServed]'s, from the generation [recover] leaves served. `Skipped` and `Adopted` are [recover]'s, which
-     * then loads the stored generation.
+     * [SeedAges.noteServed]'s, from the generation [recover] leaves served. `Skipped` is [recover]'s, which then loads the
+     * stored generation; `Adopted` served its generation already.
      */
     private fun loaded(load: SeedLoad): Boolean {
         noteSeed(load)
@@ -1281,14 +1286,21 @@ private fun report(
 }
 
 /**
- * Whether the sole-seed decode's `CRLITE` [load] (spec §4 S bullet) left the seed live: true when it installed, or when
- * its install failed after `activate` (the engine holds the seed; the snapshot was published unless a fatal error
- * interrupted it, §6.5); false when `close()` cancelled it before `activate`, nothing live. Any other end throws
+ * Whether the sole-seed decode's `CRLITE` [load] (spec §4 S bullet) left the seed live: true when it installed, adopted
+ * a stored generation (served before it was pointed to, #574), or failed after `activate` (the engine holds the seed or
+ * the adopted generation; the snapshot was published unless a fatal error interrupted it, §6.5); false when `close()`
+ * cancelled it before `activate`, nothing live. Any other end throws
  * `IllegalStateException` (`SEED_UNREADABLE`, or `SEED_CHANNEL_MISMATCH`).
  */
-private fun soleSeedLive(load: SeedLoad): Boolean =
-    when (load) {
-        is SeedLoad.Installed -> {
+private fun soleSeedLive(
+    load: SeedLoad,
+    read: SeedRead,
+): Boolean {
+    // The start attempt's latch: a fatal error the decode met (the ONECRL part's in CRLite's activation hook included)
+    // leaves start() as itself, never as SEED_UNREADABLE (#589 review).
+    read.fatalSeen()?.let { throw it }
+    return when (load) {
+        is SeedLoad.Installed, is SeedLoad.Adopted -> {
             true
         }
 
@@ -1303,6 +1315,7 @@ private fun soleSeedLive(load: SeedLoad): Boolean =
             error(if (load is SeedLoad.ChannelMismatch) CHANNEL_MISMATCH else unreadable(load))
         }
     }
+}
 
 /** The start task's read when `start()` left no part to load: no part reads the archive again (#580 review). */
 private val NOTHING_LEFT = SeedRead.Ended(SeedRead.Kind.ABSENT, "start() left no part of the seed to load")

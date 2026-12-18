@@ -344,6 +344,35 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     }
 
     @Test
+    fun `a re-flip target gone after the sync's checks is refused, counted once, and current is unchanged`() {
+        // #589 review: the engine serves A while current names it as previous. A passes the sync's own checks, then is
+        // gone when the re-flip reads the pointer and the generations it names: the flip refuses it, one store failure.
+        val server = Server()
+        sync(server).assert(SyncOutcome.INSTALLED)
+        val old = assertNotNull(liveName())
+        server.ts = ts + day
+        storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
+        sync(server, now = ts + day + hour).assert(SyncFailure.STORE_FAILED)
+        storage.failWrite = { null }
+        val a = assertNotNull(live().generationFile)
+        store.point(Pointer(old, a))
+        val blobs = assertNotNull((store.stored(a) as StoreRead.Found).value.blobNames).map { "/blobs/$it" }
+        // Armed once the re-flip's check reads A's blobs: from then on A's generation file reads as absent.
+        var armed = false
+        storage.hidden = { key ->
+            if (blobs.any { key.endsWith(it) }) armed = true
+            armed && key == store.generationKey(a)
+        }
+        try {
+            val run = sync(server, now = ts + day + 2 * hour).assert(SyncFailure.STORE_FAILED)
+            assertEquals(1, run.storeFailures, "the refused target, once")
+            assertEquals(StoreRead.Found(Pointer(old, a)), store.pointer(), "current unchanged")
+        } finally {
+            storage.hidden = { false }
+        }
+    }
+
+    @Test
     fun `data-path (e) a served file that does not re-hash is not re-flipped to, so the collection reinstalls it`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
