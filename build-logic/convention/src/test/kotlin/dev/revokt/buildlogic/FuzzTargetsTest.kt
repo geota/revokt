@@ -202,12 +202,23 @@ class FuzzTargetsTest {
     }
 
     @Test
-    fun `a flag outside its bounds fails`() {
+    fun `a flag outside its bounds or not a whole decimal number fails`() {
         val target = "class T {\n    @FuzzTest\n    fun a(data: ByteArray) = Unit\n}\n"
-        for (flags in listOf("-timeout=0", "-timeout=3601", "-max_len=0", "-max_len=2147483648", "-max_len=99999999999999999999")) {
-            assertFailsWith<GradleException>(flags) { read("$target// $flags\n") }
+        val bad =
+            listOf(
+                "-timeout=0", "-timeout=3601", "-max_len=0", "-max_len=2147483648", "-max_len=99999999999999999999",
+                // Read leniently before #587: -1 as the default timeout, 1.5 as 1, +5 and 010 as 5 and 10.
+                "-timeout=-1", "-max_len=1.5", "-timeout=", "-max_len=+5", "-timeout=010", "-max_len=4097.", "-timeout=1e3",
+                "-max_len=\u0663",
+            )
+        for (flags in bad) {
+            val e = assertFailsWith<GradleException>(flags) { read("$target// $flags\n") }
+            assertContains(e.message.orEmpty(), flags)
         }
         assertEquals(listOf(3600 to 2147483647L), read("$target// -timeout=3600 -max_len=2147483647\n").map { it.timeout to it.maxLen })
+        // The value ends at the space, backtick, comma or parenthesis after it.
+        assertEquals(listOf(5 to 4097L), read("$target/** Runs with `-max_len=4097`, (-timeout=5) */\n").map { it.timeout to it.maxLen })
+        assertEquals(listOf(5 to 65537L), read("$target// -max_len=65537, -timeout=5\n").map { it.timeout to it.maxLen })
     }
 
     @Test
