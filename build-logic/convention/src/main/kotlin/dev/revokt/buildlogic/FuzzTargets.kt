@@ -96,8 +96,11 @@ internal object FuzzTargets {
     private val annotation = Regex("""^\s*@FuzzTest\b""")
     private val function = Regex("""\bfun\s+(`[^`]*`|[A-Za-z_][A-Za-z0-9_]*)\s*\(""")
     private val plainName = Regex("""[A-Za-z0-9_.]+""")
-    private val maxLenFlag = Regex("""-max_len=(\d+)""")
-    private val timeoutFlag = Regex("""-timeout=(\d+)""")
+    // The whole declared value, up to the space, backtick, comma or parenthesis that ends it in prose, so `-timeout=-1`
+    // or `-max_len=1.5` is read as written and refused rather than as the default or `1` (#587).
+    private val maxLenFlag = Regex("""-max_len=([^\s`,)]*)""")
+    private val timeoutFlag = Regex("""-timeout=([^\s`,)]*)""")
+    private val decimal = Regex("[1-9][0-9]*")
 
     /** The flags' bounds, which fuzz.yml checks again before they reach the JVM's options. */
     internal const val MAX_TIMEOUT = 3600
@@ -119,7 +122,9 @@ internal object FuzzTargets {
      * not one) of the top-level class declared above it. The flags are read from the whole file, comments included, as
      * the targets state them in their KDoc, and only from a file that has a target: an ordinary test file is never
      * checked. A target's `Class.method` must be plain (`[A-Za-z0-9_.]`, no backticked name): it is a Gradle test filter,
-     * a workflow input and an artifact name. `-timeout` must be 1 to [MAX_TIMEOUT] and `-max_len` 1 to [MAX_MAX_LEN].
+     * a workflow input and an artifact name. Each flag's value is everything up to the space, backtick, comma or `)`
+     * after it, and must be a decimal integer without a sign or leading zero (as fuzz.yml checks it): `-timeout` 1 to
+     * [MAX_TIMEOUT] and `-max_len` 1 to [MAX_MAX_LEN].
      */
     fun read(module: String, project: String, task: String, source: String, text: String, oracle: Boolean = false): List<FuzzTarget> {
         val lines = text.lines()
@@ -209,8 +214,9 @@ internal object FuzzTargets {
         }
 
     private fun bounded(source: String, flag: String, value: String, max: Long): Long {
-        val n = value.toLongOrNull()
-        if (n == null || n !in 1..max) throw GradleException("fuzzTargets: $source names $flag=$value: give 1 to $max.")
+        // Digits first: toLongOrNull alone takes a sign and any Unicode digit.
+        val n = value.takeIf { decimal.matches(it) }?.toLongOrNull()
+        if (n == null || n !in 1..max) throw GradleException("fuzzTargets: $source names $flag=$value: give a whole number, 1 to $max.")
         return n
     }
 
