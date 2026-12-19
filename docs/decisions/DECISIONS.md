@@ -2512,7 +2512,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     as onecrl.md §2 cites), so its OneCRL has local data from the first start; the sole-seed rule is how revokt makes a
     required `ONECRL` that would start empty loud. upki-webpki and Chrome: not applicable (no OneCRL).
 
-- 2026-12-18 (lead, #574, for the maintainer to confirm): **rule (b)'s adoption writes nothing until the engine has
+- 2026-12-18 (lead, #574, confirmed by the maintainer 2026-12-19): **rule (b)'s adoption writes nothing until the engine has
   accepted the adopted generation, at `start()` as at `sync()`'s re-check (B175).** Found in the fourth follow-up review
   of PR #563, pre-existing on `main`. At `start()` the load wrote `updater.json` and flipped `current` before the
   recovery chain served the generation; when the engine refused it, the seed's install restaged the archive, and a late
@@ -2552,7 +2552,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     before either write; the engine still serves it (`activated`), as after any failed flip. The seed load reports a
     `StoreReadThrew`'s own cause, so a fatal one stays fatal at the re-check too.
 
-- 2026-12-19 (lead, #575, for the maintainer to confirm): **a seed's install writes each verified blob before the archive
+- 2026-12-19 (lead, #575, confirmed by the maintainer 2026-12-19): **a seed's install writes each verified blob before the archive
   has closed, and a late archive fault leaves it stored (B176).** Found in the fourth follow-up review of PR #563,
   pre-existing on `main`; the issue left open whether to record this as safe or to stage the blobs until the close.
   - Recorded as safe (store.md "A late archive fault"): the commit gate checks a body's signed size and SHA-256 before
