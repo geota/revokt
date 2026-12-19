@@ -152,6 +152,7 @@ internal open class OneCrlSeedFixture : SeedFixture() {
         fetchingSource: Server? = null,
         intermediates: Boolean = false,
         verifier: dev.revokt.SignatureVerifier = this.verifier,
+        built: MutableList<dev.revokt.engine.update.DatasetSync>? = null,
     ): CrliteRuntime {
         val withPreload = sources.newBuilder().collection(Dataset.INTERMEDIATES, "intermediates").build()
         val client = fetchingSource?.let { client(it.fetcher, if (intermediates) withPreload else sources) }
@@ -174,7 +175,7 @@ internal open class OneCrlSeedFixture : SeedFixture() {
                     dev.revokt.engine.update.IntermediatesDatasetSync
                         .of(c, backend, ref, logger)
                         .takeIf { intermediates },
-                )
+                ).also { built?.addAll(it) }
             },
         )
     }

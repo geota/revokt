@@ -96,8 +96,8 @@ internal class SeedRecheck(
             }
 
             is SeedLoad.Adopted -> {
-                // The re-check serves the adopted generation before it flips the pointer (§6.5), so it is live.
-                installed[dataset] = checkNotNull(load.generationId) { "the re-check serves what it adopts" }
+                // The load serves the adopted generation before it flips the pointer (§6.5), so it is live.
+                installed[dataset] = load.generationId
                 null
             }
 
