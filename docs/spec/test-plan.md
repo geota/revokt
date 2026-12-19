@@ -204,7 +204,12 @@ tests; **live checks** are informational.
   rule's (b) (§6.5): a malformed or absent pointer beside a newer generation file that loads and re-verifies →
   served first, then `current` flipped to its `live` and `updater.json` written, no attachment staging; one the
   engine refuses → neither written, the next candidate or the seed loads, a late archive fault after that refusal
-  leaves `current` and `updater.json` as read, and the refused one is never `previous` nor retried by the chain; a
+  leaves `current` and `updater.json` as read, and the refused one is never `previous` nor retried by the chain; a late
+  archive fault (a read or the close, once the install's pass wrote its blobs) → `SEED_UNREADABLE`, the store
+  byte-identical when it holds every blob of the seed intact; otherwise only the missing or malformed ones differ, each
+  now matching its name, with no generation file, `current` or `updater.json` written, a malformed one counted once
+  (after a refused adoptee, beside a blob write that fails, and not again when its generation was already counted as
+  rejected), an older `live` that names it loading again, and a second such load writing nothing (`SeedLateFaultTest`); a
   `close()` while its `prepare` blocks → nothing activated or written, no further candidate; a store read fault
   after its publish → never reported as not activated; one that fails
   its signature under the seed's leaf, or is damaged → not adopted, counted once, kept, and the seed installed; one

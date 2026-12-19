@@ -140,6 +140,16 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `a malformed blob the CRLite install repairs is CRLite's one store failure, never OneCRL's too`() {
+        val scripted = Scripted(seed2().bytes())
+        storage.inner.write("crlite/compat/blobs/${full.hash}", byteArrayOf(1))
+        val runtime = runtime(scripted.source)
+        start(runtime)
+        assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId, "both parts installed from one read")
+        assertEquals(1L, runtime.counters.status(trustManagerCount = 0).storeFailures)
+    }
+
+    @Test
     fun `a blob write that fails is the store's - the archive passed whole, so OneCRL installs`() {
         val scripted = Scripted(seed2().bytes())
         storage.failWrite = { if (it.startsWith("crlite/compat/blobs/")) IOException("full") else null }

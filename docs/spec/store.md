@@ -151,7 +151,18 @@ each engine's answers in CI instead) → `engine.activate(prepared)` → publish
 in it carries the new answer under the old epoch during that evaluation) → flip the pointer → write
 `updater.json` → prune (below) (`InstallTest`, its order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
 are named by no pointer, so the next attempt reuses them by name (a changeset retried under backoff is the common
-case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). The loader keeps the name of
+case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). **A late archive fault**: a
+seed's install writes each body as its blob once it matches its signed size and SHA-256, before the archive has been
+read to its end and closed. This is safe, since a blob's name is the hash of its bytes and only the pointer makes a
+generation live. An archive that then faults is `SEED_UNREADABLE` and writes no generation file, `current` or
+`updater.json`; the blobs already written stay. Each is either one no generation file names, or one a stored generation
+names that was missing or malformed, now holding the bytes its name promises. So a late fault may make a stored signed
+generation loadable again, an older one `current` names or a newer one a later load may adopt under rule (b)'s own
+checks (below), but it never makes a new generation live. A malformed blob rewritten this way is one store failure,
+counted once by that load whether or not the archive then faults, since the repair leaves no later load a fault to
+find; writing a missing one counts nothing of its own. Blobs no generation file names go at the next prune, which `start()` never runs,
+so a seed-only instance keeps them until a re-check installs; the same archive faulting again reuses them and writes
+nothing (`SeedLateFaultTest`, `CrliteRuntimeAdoptTest`; B176). The loader keeps the name of
 the generation the engine serves beside the snapshot. **The re-flip**: a sync whose verified `<ts>` is the served
 generation's (`UNCHANGED`) while `current` does not name that generation as `live` (a flip that failed after
 activation, or a pointer that does not read) flips `current` to `{live: the served file, previous: per the candidate

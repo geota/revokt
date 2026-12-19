@@ -85,7 +85,10 @@ internal sealed interface SeedRead {
         /** The `CRLITE` store the commit gate stages each verified attachment into as its blob; null stages nothing. */
         private val blobs: StoreLayout? = null,
     ) : SeedRead {
-        /** A fault of the archive found by [commitGate]: neither part writes once it is set. */
+        /**
+         * A fault of the archive found by [commitGate]: once it is set neither part writes; the blobs the pass staged
+         * before it stay.
+         */
         @Volatile
         var archiveFault: String? = null
             private set
@@ -98,7 +101,10 @@ internal sealed interface SeedRead {
         var stagingFault: Throwable? = null
             private set
 
-        /** The SHA-256s of staged blobs that replaced a stored blob that did not re-hash: store faults to count once. */
+        /**
+         * The SHA-256s of staged blobs that replaced a stored blob that did not re-hash: store faults to count once, an
+         * [archiveFault] after them included, since the repair stays.
+         */
         val rewritten: MutableSet<ByteString> = LinkedHashSet()
 
         /** Whether the archive's fault has been reported (once, as the seed's, `CRLITE`'s), so no other part repeats it. */
@@ -135,7 +141,7 @@ internal sealed interface SeedRead {
             crliteActivated = true
         }
 
-        /** Whether [commitGate] has run; it runs at most once. */
+        /** Whether [commitGate] has passed over the archive: once, and once more to stage ([commitGate]). */
         private var gated = false
 
         /** Whether [commitGate] staged the `CRLITE` part's attachments as blobs: only for that part's install. */
@@ -151,17 +157,20 @@ internal sealed interface SeedRead {
         var beforeActivate: () -> Boolean = { true }
 
         /**
-         * The check that precedes every write of either part (verify all, then commit; onecrl.md §2): one pass over the
-         * whole archive that inflates every attachment of the `CRLITE` part's placed records under its cap, checks it
-         * against its signed size and SHA-256, and stages it into [blobs] as its content-addressed blob, unreferenced
-         * (not live) until a generation file names it and its pointer flips, when [stage] (the first writer is that part's
-         * install); every local header again; and the archive's identity at its end and its close. The `CRLITE` install
-         * reads the staged blobs, never the archive; when an earlier write of the load ran the pass without staging, the
-         * install's call runs it once more, staging. A blob write that fails stops further writes but not the pass, so the
-         * pass always reaches its end and its close, and a fault of the source there still wins ([archiveFault]); the
-         * store's fault is [stagingFault]. It runs before the first write (at most twice, as above), so a load that writes
-         * nothing inflates no attachment (the fixed entries were inflated by the read). Returns [archiveFault], null when the archive passed. With the `CRLITE` part
-         * faulted, no signed record binds the bodies: the pass checks the structure and identity alone.
+         * The check that precedes every write of either part but the blobs it stages itself (verify all, then commit;
+         * onecrl.md §2): one pass over the whole archive that inflates every attachment of the `CRLITE` part's placed
+         * records under its cap, checks it against its signed size and SHA-256, and stages it into [blobs] as its
+         * content-addressed blob, when [stage] (the first writer is that part's install); every local header again; and
+         * the archive's identity at its end and its close. A staged blob makes nothing live: it is new and unnamed
+         * until this install's pointer flips, or it restores one a stored generation names, missing or damaged, with
+         * the bytes that name promises. So it is written before the archive's end, and an [archiveFault] after it
+         * leaves it stored (store.md, B176). The `CRLITE` install reads the staged blobs, never the archive; when an
+         * earlier write of the load ran the pass without staging, the install's call runs it once more, staging. A blob
+         * write that fails stops further writes but not the pass, so the pass always reaches its end and its close, and
+         * a fault of the source there still wins ([archiveFault]); the store's fault is [stagingFault]. It runs before
+         * the load's first other write (at most twice, as above), so a load that writes nothing inflates no attachment
+         * (the fixed entries were inflated by the read). Returns [archiveFault], null when the archive passed. With the
+         * `CRLITE` part faulted, no signed record binds the bodies: the pass checks the structure and identity alone.
          */
         @Synchronized
         @Suppress("TooGenericExceptionCaught") // §6.5: any throwable of the source is the archive's fault.
