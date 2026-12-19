@@ -505,6 +505,11 @@ each, rewrite it while the news holds, close it once the pins are current, and s
   a target), on GitHub-hosted runners, one job per target that `./gradlew fuzzTargets` lists. The fuzz job holds no
   secret. GitHub disables a public repository's scheduled workflows after 60 days with no repository activity; a
   maintainer re-enables the nightly from the Actions tab if that happens.
+  - `build-logic`'s target (`StrictJsonFuzzTest`) is not in the nightly matrix: its committed inputs replay in
+    build-logic's `check`, and that is enough (#587). Its parser never ships, and reads only the denylist jar the same
+    build just wrote (`VerifyDenylistJarTask`); the denylist job's parsers of external bytes are in the matrix
+    (`ChromiumListFuzzTest`, `CrateArchiveFuzzTest`). An included build would also need its own copy of the fuzz
+    drivers. Revisit this if build-logic comes to parse bytes it did not produce.
   - When the target fails once fuzzing has started, the job replays a control, the empty input, then each saved crash,
     timeout or oom input alone under the same harness (the module's `fuzzReplay`, §9.1). The failure is a **finding**
     only if an input fails again and the control passes (#321); ClusterFuzz likewise re-runs a crash to check that it
