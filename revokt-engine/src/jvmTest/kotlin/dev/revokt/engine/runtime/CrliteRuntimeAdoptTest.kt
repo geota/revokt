@@ -104,6 +104,36 @@ internal class CrliteRuntimeAdoptTest : SeedFixture() {
     }
 
     @Test
+    fun `an older live whose malformed blob a late archive fault leaves repaired is served, the fault counted once`() {
+        val older = installedAt(ts - hour)
+        storage.inner.write("$root/blobs/${delta.hash}", byteArrayOf(1))
+        reset(keepStore = true)
+        val pointer = contents()[pointerKey]
+        val updater = contents()[updaterKey]
+        val bytes = Seed().bytes()
+        var opens = 0
+        // start()'s header check and the read take three opens; the commit gate's pass, the fourth, fails at its close.
+        val source =
+            SeedSource.of {
+                if (opens++ < 3) {
+                    ByteArrayInputStream(bytes)
+                } else {
+                    object : ByteArrayInputStream(bytes) {
+                        override fun close(): Unit = throw IOException("the close failed")
+                    }
+                }
+            }
+        val runtime = runtime(source, TestEngine())
+        runtime.startTask(runtime.startSeed(false, now)) { now }
+        assertEquals(4, opens, "the commit gate's pass, and no other")
+        assertEquals(older, runtime.served(), "the chain loads the generation the pointer already named")
+        assertEquals(1, runtime.startStoreFailures, "the malformed blob, once")
+        assertEquals(pointer, contents()[pointerKey])
+        assertEquals(updater, contents()[updaterKey])
+        assertEquals(setOf(older), store.generationNames())
+    }
+
+    @Test
     fun `a refused adoptee the old pointer names is not retried by the chain after a late archive fault`() {
         // A valid pointer {live: missing, previous: A}; A, newer than the seed, is the only candidate and the engine
         // refuses it; the seed's restaging pass then faults, so recovery falls back to the pointer, which names A.

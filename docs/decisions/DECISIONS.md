@@ -2512,7 +2512,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     as onecrl.md §2 cites), so its OneCRL has local data from the first start; the sole-seed rule is how revokt makes a
     required `ONECRL` that would start empty loud. upki-webpki and Chrome: not applicable (no OneCRL).
 
-- 2026-12-18 (lead, #574, for the maintainer to confirm): **rule (b)'s adoption writes nothing until the engine has
+- 2026-12-18 (lead, #574, confirmed by the maintainer 2026-12-19): **rule (b)'s adoption writes nothing until the engine has
   accepted the adopted generation, at `start()` as at `sync()`'s re-check (B175).** Found in the fourth follow-up review
   of PR #563, pre-existing on `main`. At `start()` the load wrote `updater.json` and flipped `current` before the
   recovery chain served the generation; when the engine refused it, the seed's install restaged the archive, and a late
@@ -2551,3 +2551,27 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     install's activation hook included). A re-flip refuses a target that no longer reads through Load's steps 1 and 2
     before either write; the engine still serves it (`activated`), as after any failed flip. The seed load reports a
     `StoreReadThrew`'s own cause, so a fatal one stays fatal at the re-check too.
+
+- 2026-12-19 (lead, #575, confirmed by the maintainer 2026-12-19): **a seed's install writes each verified blob before the archive
+  has closed, and a late archive fault leaves it stored (B176).** Found in the fourth follow-up review of PR #563,
+  pre-existing on `main`; the issue left open whether to record this as safe or to stage the blobs until the close.
+  - Recorded as safe (store.md "A late archive fault"): the commit gate checks a body's signed size and SHA-256 before
+    it writes the blob, the blob's name is that hash, every load re-hashes it, and only `current` makes a generation
+    live. A fault after the write changes no generation file, `current` or `updater.json`.
+  - This corrects B172's "An archive fault in the pass leaves only unreferenced blobs": a blob that was missing or
+    malformed may be one a stored generation names, and writing it repairs that generation, which then loads again. It
+    was signed and stored before; a newer one still has to pass rule (b)'s checks to be adopted.
+  - Not staged until the close: in memory that is up to the archive's 256 MiB cap, against store.md's install peak of one
+    body beside the filters; on disk the storage seam has no rename, so it takes a second write of every body or a new
+    backend operation, and a staging key family for prune, reset and crash recovery. Moving several blobs into place is
+    not atomic either, and an install that fails after the close leaves its blobs anyway.
+  - The fix that comes with it: a malformed blob the pass rewrote was counted as a store failure only when the install
+    went on, so a late archive fault, or a later blob write that failed, lost the count with the evidence already
+    repaired. It is now counted where the pass ends, once, under the same rule as before for a generation the load
+    already counted as rejected. A fatal error that ends the pass is #579's.
+  - upki (`9821cce`) writes each downloaded filter under its final name and hashes it there, then writes `index.bin` and
+    `manifest.json` (`upki/src/revocation/fetch.rs:150-152, 312-320`): a later failure leaves the earlier files, which
+    the next run re-hashes and reuses. revokt hashes before it writes. Firefox (`cac25a6`) holds the bodies in memory,
+    then cert_storage deletes the old filters and writes the full and each delta straight to its name
+    (`RemoteSecuritySettings.sys.mjs` `onObservePollEnd`; `cert_storage/src/lib.rs:485-549`), not atomic across files.
+    Neither stages the set. webpki and Chrome: not applicable (no local CRLite store).

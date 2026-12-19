@@ -562,12 +562,19 @@ internal class SeedLoader(
 
         /**
          * The commit gate staged every attachment of [read]'s `CRLITE` part as its blob, verified; the install reads those,
-         * never the archive. A staging write that failed is this install's store failure; a re-written blob of a
-         * generation this load counted as rejected is that fault, counted once (#235).
+         * never the archive. A staging write that failed is this install's store failure.
          */
         private fun staged(read: SeedRead.Read) {
             read.stagingFault?.let { stored { throw it } }
             if (!read.staged) stored { error("the commit gate staged no blob for this install") }
+        }
+
+        /**
+         * Counts each stored blob [read]'s commit gate repaired (one that did not re-hash, rewritten with the bytes its name
+         * promises), once, by its key: the repair leaves no later load a fault to find, so it is counted whether the
+         * archive then passes or faults (#575). A blob of a generation this load counted as rejected is that fault (#235).
+         */
+        private fun countRepairs(read: SeedRead.Read) {
             if (!rejected) read.rewritten.forEach { fault(it.hex()) }
         }
 
@@ -575,7 +582,8 @@ internal class SeedLoader(
          * The commit gate (verify all, then commit; onecrl.md §2): before this part's first write, the read's
          * [SeedRead.Read.commitGate] passes the archive whole, every attachment body checked against its signed record,
          * staging the `CRLITE` part's bodies when [stage] (its install). Null when it passed; otherwise the load ends as
-         * the whole seed's fault, and nothing is written.
+         * the whole seed's fault, and neither part writes a generation file, `current` or `updater.json`. The blobs the
+         * pass staged before the fault stay, each verified against its signed record (store.md, B176).
          */
         private fun committing(stage: Boolean = false): SeedLoad? {
             // A fatal error this read already met (the start attempt's latch) stops the load before its first write; the
@@ -594,7 +602,9 @@ internal class SeedLoader(
                 )
             }
             val read = seed as? SeedRead.Read ?: return null
-            val fault = read.commitGate(stage) ?: return null
+            val fault = read.commitGate(stage)
+            if (stage) countRepairs(read)
+            if (fault == null) return null
             // A staging write that failed before the archive faulted is still this install's store failure (§6.5).
             if (stage && read.stagingFault != null) storeFailures++
             return archiveFaulted(read, fault)
