@@ -13,7 +13,7 @@ import java.nio.charset.CharacterCodingException
  * value; an object never holds a key twice, and every number is an exact integer. With `JAZZER_FUZZ` unset JUnit
  * replays `StrictJsonFuzzTestInputs/` in `check` (duplicate, escaped-duplicate and fractional members, an exponent, a
  * large integer, nesting, trailing text). It states `-max_len=4194305`, `RevoktLimits.MAX_JSON_BYTES` + 1, the cap on
- * the file it reads; the nightly harness does not yet discover build-logic's targets (#587).
+ * the file it reads; build-logic's targets are not in the nightly matrix (CONTRIBUTING §6, #587).
  */
 class StrictJsonFuzzTest {
     @FuzzTest(maxDuration = "60s")
