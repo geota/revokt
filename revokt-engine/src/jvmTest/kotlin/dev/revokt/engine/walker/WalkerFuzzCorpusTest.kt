@@ -84,6 +84,8 @@ class WalkerFuzzCorpusTest {
         assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
         assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
         assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
+        assertEquals(WalkerFuzzRun.P3.BRIDGED, outcome("issue566-certified-bridge").p3)
+        assertEquals(WalkerFuzzRun.P3.CHECKED, outcome("issue566-certified-no-bridge").p3)
         // Negative controls: the exemption needs both a listing and a certified recovery.
         assertEquals(
             WalkerFuzzRun.P3.CHECKED,
@@ -318,6 +320,17 @@ class WalkerFuzzCorpusTest {
                 // P3's certified bridge over an honest PRELOAD-only walk that is NOT_DER, not over a walk NotFound.
                 "issue566-certified-bridge" to
                     input(16_777_215, 5, 1, Recover(2, certifiedBy = 1), AlgMismatch(-1), Preload(0)),
+                // The honest second walk ends at a preload certificate too, so B171 keeps the path and nothing is bridged.
+                "issue566-certified-no-bridge" to
+                    input(
+                        11,
+                        3,
+                        1,
+                        Recover(1, certifiedBy = 0),
+                        AlgMismatch(2),
+                        Preload(0),
+                        Preload(2, retired = true),
+                    ),
                 "issue566-second-walk-spent-anchor-throws" to
                     input(
                         11,
