@@ -822,44 +822,28 @@ public class CrliteRuntime internal constructor(
         // Fatal first: once the read has seen a fatal error, or a swap threw, nothing more is written or published,
         // exactly as once close() cancelled.
         val stop = { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }
-        // Each part's clock reading, kept for its seed age: noted off the published reference once the swap committed,
-        // never off the private one, which can hold a generation nobody is served.
-        val readAt = LinkedHashMap<Dataset, Long>()
-
-        fun clock(dataset: Dataset) = { nowMillis().also { readAt[dataset] = it } }
+        val clocks = PartClocks(nowMillis)
         val fatal =
             guarded("resetState()'s store step threw") {
                 val part =
-                    oneCrlSeed.reseeding(clock(Dataset.ONECRL), reloaded, read, counters::storeFailures, stop)
+                    oneCrlSeed.reseeding(clocks.of(Dataset.ONECRL), reloaded, read, counters::storeFailures, stop)
                         ?: return@guarded
-                recovery =
-                    recover(
-                        clock(Dataset.CRLITE),
-                        !attempt.headerFailed,
-                        reloaded,
-                        seedLoader(reloaded),
-                        read,
-                        stop,
-                    )
+                val clock = clocks.of(Dataset.CRLITE)
+                recovery = recover(clock, !attempt.headerFailed, reloaded, seedLoader(reloaded), read, stop)
                 oneCrlUnresolved = part.finish()
             }
         // Once the swap committed, the reset is complete whatever followed. Before that, any dataset's unresolved read,
         // close()'s cancellation, a fatal error or a swap that threw swaps nothing: the old generation stays. A fatal
         // error met anywhere (the store step, a load's installer, store or coverage getter, the recovery) fails the
         // call once the state is consistent, and so does any swap that threw: never a success (#563 review).
-        // In the order they can be met: a swap runs only while none was, and the read latches one before it escapes.
-        val seen =
-            listOf(reloaded.swapFailure, read.fatalSeen(), fatal, recovery?.cause).firstOrNull {
-                it != null && isFatal(it)
-            }
+        val seen = reloaded.firstMet(read.fatalSeen(), fatal, recovery?.cause)
         val settled = reloaded.settled(recovery, oneCrlUnresolved || seen != null, syncsCancelled())
         if (settled != null) reloaded.swapRest()
         if (settled == null || reloaded.committed == null) return keptLive(reloaded.end(logger, recovery?.cause, seen))
         val first =
             firstFatal(seen ?: reloaded.swapFailure) {
                 settle(settled)
-                // At each step's own clock reading: no extra read that could throw after the swap committed.
-                for ((dataset, at) in readAt) seedAges.noteServed(dataset, snapshot) { at }
+                clocks.note(seedAges, snapshot)
                 reportNoData()
             }
         return reloaded.end(logger, recovery?.cause, first)

@@ -156,6 +156,15 @@ internal class ResetRef(
     }
 
     /**
+     * The first fatal error the reset met, null for none: [swapFailure]'s, since a swap runs only while none was met,
+     * then [read]'s, latched before it escapes, then the first of [later].
+     */
+    fun firstMet(
+        read: Throwable?,
+        vararg later: Throwable?,
+    ): Throwable? = listOfNotNull(swapFailure, read, *later).firstOrNull(::isFatal)
+
+    /**
      * What the reset settles ([CrliteRuntime.reset]): after the commit, whatever the cancellation, the re-run's
      * [recovery], or, when a fatal error in later bookkeeping left none, the store read unresolved; before it,
      * [recovery] only when no swap threw and it resolved, with the `ONECRL` part's read resolved too (not

@@ -67,6 +67,26 @@ internal class SeedAges(
 }
 
 /**
+ * `resetState()`'s clock, [nowMillis], with each part's last reading kept for its seed age, so that noting one reads no
+ * clock that could throw once the swap committed.
+ */
+internal class PartClocks(
+    private val nowMillis: () -> Long,
+) {
+    private val readAt = LinkedHashMap<Dataset, Long>()
+
+    fun of(dataset: Dataset): () -> Long = { nowMillis().also { readAt[dataset] = it } }
+
+    /** Notes in [ages] the age of each part read, off [published], never off the reset's private reference. */
+    fun note(
+        ages: SeedAges,
+        published: SnapshotRef,
+    ) {
+        for ((dataset, at) in readAt) ages.noteServed(dataset, published) { at }
+    }
+}
+
+/**
  * In the sole-seed configuration, after the start task's store step: each of [sole], a dataset whose seed is its only
  * local source and whose part the start task loaded, that [snapshot] holds no generation of (spec §4 S bullet: a stored
  * `live` that passes Load's steps 1 and 2 but not 3 or 4 beside a seed that does not install, or a store read that threw

@@ -33,7 +33,7 @@ internal fun absorb(t: Throwable) {
  * throw of [step] that is not fatal propagates when no fatal error came before it.
  */
 @Suppress("TooGenericExceptionCaught") // Whatever the step throws, the first fatal error decides.
-internal inline fun firstFatal(
+internal fun firstFatal(
     earlier: Throwable?,
     step: () -> Unit,
 ): Throwable? {
@@ -51,7 +51,7 @@ internal inline fun firstFatal(
 }
 
 /** [step] after [earlier], which the caller delivers itself: throws only a fatal error that is the first ([firstFatal]). */
-internal inline fun afterThrow(
+internal fun afterThrow(
     earlier: Throwable?,
     step: () -> Unit,
 ) {
