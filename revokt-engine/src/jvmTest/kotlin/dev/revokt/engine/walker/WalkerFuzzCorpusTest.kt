@@ -4,6 +4,8 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.PathStatus
+import dev.revokt.TerminalKind
+import dev.revokt.WalkStats
 import dev.revokt.engine.walker.WalkerFuzzInput.ThrowKind
 import dev.revokt.testing.AlgMismatch
 import dev.revokt.testing.CrossCertToNonAnchor
@@ -22,6 +24,7 @@ import dev.revokt.testing.SameKeyDecoy
 import dev.revokt.testing.SelfSignedNonAnchor
 import dev.revokt.testing.Stuff
 import dev.revokt.testing.UnsupportedOwnSig
+import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -82,6 +85,23 @@ class WalkerFuzzCorpusTest {
     }
 
     @Test
+    fun `walker fuzz P3 bridges only over the exit step 6 must take`() {
+        fun found(terminal: TerminalKind) =
+            Walk.Found(WalkPath(emptyList(), terminal), ByteString.EMPTY, emptySet(), emptyList(), WalkStats(0, 0))
+        val anchored = found(TerminalKind.ANCHOR)
+        val preload = found(TerminalKind.PRELOAD)
+        val spent = Walk.Budget(emptySet(), emptyList(), WalkStats(0, 0))
+        assertTrue(stepSixExit(PathStatus.NOT_DER, anchored) { true })
+        assertTrue(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, spent) { false })
+        // A decision that is wrong for its second walk is no bridge, so P3 still compares the verdicts.
+        assertFalse(stepSixExit(PathStatus.NOT_DER, preload) { true })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, anchored) { false })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, spent) { true })
+        assertFalse(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, anchored) { true })
+        assertFalse(stepSixExit(PathStatus.FOUND, anchored) { true })
+    }
+
+    @Test
     fun `walker fuzz corpus the round-5 listed inputs reach what they are named for`() {
         fun outcome(name: String): WalkerFuzzRun.Outcome = WalkerFuzzRun(CORPUS.getValue(name)).check()
         val clean = outcome("round5-listed-clean-alternative")
@@ -91,6 +111,8 @@ class WalkerFuzzCorpusTest {
         assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
         assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
         assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
+        assertEquals(WalkerFuzzRun.P3.BRIDGED, outcome("issue566-certified-bridge").p3)
+        assertEquals(WalkerFuzzRun.P3.CHECKED, outcome("issue566-certified-no-bridge").p3)
         // Negative controls: the exemption needs both a listing and a certified recovery.
         assertEquals(
             WalkerFuzzRun.P3.CHECKED,
@@ -353,6 +375,17 @@ class WalkerFuzzCorpusTest {
                 // P3's certified bridge over an honest PRELOAD-only walk that is NOT_DER, not over a walk NotFound.
                 "issue566-certified-bridge" to
                     input(16_777_215, 5, 1, Recover(2, certifiedBy = 1), AlgMismatch(-1), Preload(0)),
+                // The honest second walk ends at a preload certificate too, so B171 keeps the path and nothing is bridged.
+                "issue566-certified-no-bridge" to
+                    input(
+                        11,
+                        3,
+                        1,
+                        Recover(1, certifiedBy = 0),
+                        AlgMismatch(2),
+                        Preload(0),
+                        Preload(2, retired = true),
+                    ),
                 "issue566-second-walk-spent-anchor-throws" to
                     input(
                         11,

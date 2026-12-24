@@ -2576,15 +2576,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     (`RemoteSecuritySettings.sys.mjs` `onObservePollEnd`; `cert_storage/src/lib.rs:485-549`), not atomic across files.
     Neither stages the set. webpki and Chrome: not applicable (no local CRLite store).
 
-- 2026-12-24 (maintainer, #600): **a clean `PRELOAD` path is `NOT_DER` when, with the certificates that are not strict DER
-  as candidates, no path is clean and one has an L1/L2 hit (B177).** Found by the walker fuzzer's P3 after #597. B171
-  counts only an `ANCHOR` path through such a certificate, so on a chain whose every path ends at a preload certificate
-  re-encoding one below a listed certificate still turned `Rejected(ONECRL)` into `Accepted`.
+- 2026-12-24 (maintainer, #600): **a `PRELOAD` path is `NOT_DER` when, with the certificates that are not strict DER as
+  candidates, every path carries an L1/L2 rule beyond those already fired (B177).** Found by the walker fuzzer's P3
+  after #597. B171 counts only an `ANCHOR` path through such a certificate, so on a chain whose every path ends at a
+  preload certificate re-encoding one below a listed certificate still turned `Rejected(ONECRL)` into `Accepted`.
   - The test is the honest chain's own: the re-encoded certificates' signed parts are what they were, so the paths found
     with them in are the honest chain's, aggregated as onecrl.md §4 does. This keeps B171's reason for its narrow rule:
-    a copy beside an honest certificate leaves a clean path, so nothing the honest chain accepts is rejected.
+    a copy beside an honest certificate leaves the honest path, so it rejects nothing. A re-encoding that replaces a
+    certificate rejects where the policy allows or exempts the hidden hit's rule, as B171's does.
   - It runs at step 8, where L1 and L2 are, over the candidates step 6's second walk explored. The status is `NOT_DER`,
     not `ONECRL`, since `Verdict.path` never holds a certificate that is not strict DER; the hits are findings.
+  - It adds to the decision and takes nothing away: the leaf-issuer keys are still queried and the fired rules stay, so
+    under a policy that allows `NOT_DER` re-encoding does not hide `REVOKED`. A rule already fired does not end the
+    test, since a policy may allow it while the hidden hit's rule (`DENYLIST`) rejects. (Lead, from the independent
+    review.)
+  - Not covered: an issuer the parser cannot read, which is dropped and which neither this nor B171 sees.
   - It matters only where the platform trusts the chain through an anchor revokt does not see.
   - Firefox (`cac25a6`): rejects the chain in either form (B171). upki and webpki: no preload set or OneCRL.
   - Declined: documenting it as a residual and lifting P3 for it; and firing on any `PRELOAD` path through such a

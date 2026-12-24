@@ -8,7 +8,9 @@ package dev.revokt.engine.walker
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Finding
+import dev.revokt.Outcome
 import dev.revokt.PathStatus
+import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.TerminalKind
 import dev.revokt.Verdict
@@ -61,10 +63,14 @@ class WalkerPreloadHiddenHitTest {
         }
     }
 
+    @Suppress("LongParameterList") // The evaluation's inputs, each with a default.
     private fun evaluate(
         presented: List<FixtureCert>,
         evidence: PathEvidence,
         preload: List<FixtureCert> = listOf(x, p),
+        denylist: PathEvidence = listing(),
+        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        engine: StubEngine = this.engine,
     ): Evaluated {
         val f =
             WalkerFixture(
@@ -79,10 +85,14 @@ class WalkerPreloadHiddenHitTest {
         val generations =
             GenerationSnapshot(
                 EPOCH,
-                mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
+                mapOf(
+                    Dataset.CRLITE to generation(),
+                    Dataset.ONECRL to generation().copy(pathEvidence = evidence),
+                    Dataset.DENYLIST to generation().copy(pathEvidence = denylist),
+                ),
                 StubEngine.COVERAGE_END,
             )
-        return Run(f.presented, snapshot = generations, engine = engine) { WalkerHarness.decide(f, null) }.evaluate()
+        return Run(f.presented, policy, generations, engine) { WalkerHarness.decide(f, null) }.evaluate()
     }
 
     private fun assertHidden(
@@ -95,8 +105,8 @@ class WalkerPreloadHiddenHitTest {
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertNull(v.path.reason)
         assertNull(v.path.anchorSha256)
-        assertTrue(v.path.issuerSpkiSha256s.isEmpty(), "no key, as step 6's NOT_DER")
-        assertEquals(0, engine.queries.size, "nothing is queried")
+        assertEquals(listOf(x.keyHash), v.path.issuerSpkiSha256s.map { it.toByteString() })
+        assertEquals(1, engine.queries.size, "the leaf issuer's key is still queried")
         val detail = checkNotNull(e.decision).detail
         assertNotNull(detail.derClause)
         assertEquals(emptyList(), detail.reportedPathSha256s)
@@ -166,5 +176,54 @@ class WalkerPreloadHiddenHitTest {
             }
         val v = evaluate(listOf(leaf, copy), evidence).verdict
         assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
+    }
+
+    @Test
+    fun `walker (au) a matcher failure on the reported path does not hide the hit`() {
+        val copy = reEncoded(y)
+        val hit = listing(y)
+        val evidence =
+            PathEvidence { path, i ->
+                check(checkNotNull(path[i]).bytesHash != x.bytesHash) { "matcher" }
+                hit.hits(path, i)
+            }
+        for ((presented, rule) in listOf(y to Rule.ONECRL, copy to Rule.NOT_DER)) {
+            val v = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, presented), evidence).verdict)
+            assertTrue(rule in v.rules && Rule.ENGINE_ERROR in v.rules, "$v")
+        }
+    }
+
+    @Test
+    fun `walker (au) under a policy that allows NOT_DER the hidden hit's exit still queries the leaf`() {
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.NOT_DER, Outcome.ALLOW)
+                .build()
+        val revoked = StubEngine.always(CrliteQueryResult.REVOKED)
+        val v = evaluate(listOf(leaf, reEncoded(y)), listing(y), policy = policy, engine = revoked).verdict
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.REVOKED, Rule.NOT_DER), v.rules)
+    }
+
+    @Test
+    fun `walker (au) an allowed hit on the reported path does not hide another rule's`() {
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.ONECRL, Outcome.ALLOW)
+                .build()
+
+        fun decide(
+            presented: List<FixtureCert>,
+            denylist: PathEvidence,
+            onecrl: PathEvidence = listing(x),
+        ) = evaluate(presented, onecrl, denylist = denylist, policy = policy).verdict
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(decide(listOf(leaf, y), listing(y))).rule)
+        val v = assertIs<Verdict.Rejected>(decide(listOf(leaf, reEncoded(y)), listing(y)))
+        assertEquals(setOf(Rule.ONECRL, Rule.NOT_DER), v.rules, "the fired rule stays beside it")
+        // With only the allowed rule on every path, a copy beside Y, or Y re-encoded, changes nothing.
+        assertIs<Verdict.Accepted>(decide(listOf(leaf, reEncoded(y), y), listing(), listing(x, y)))
+        assertIs<Verdict.Accepted>(decide(listOf(leaf, reEncoded(y)), listing(), listing(x, y)))
     }
 }

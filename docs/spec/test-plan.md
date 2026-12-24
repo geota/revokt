@@ -560,7 +560,9 @@ tests; **live checks** are informational.
   decided `NOT_DER` (B144); leaf → X (preload) → Y → R with Y re-encoded → walk `Found` (leaf→X), `PRELOAD`, decided
   `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`);
   leaf → X → Y → P with X and P preload-only, no anchor, Y re-encoded and Y or P listed → `PRELOAD` from decide, `NOT_DER`
-  after step 8; with nothing listed there, or a clean certificate beside Y → accepted (`WalkerPreloadHiddenHitTest`, B177).
+  after step 8; with nothing listed there, or a clean certificate beside Y → accepted; Y listed and the leaf `REVOKED`
+  under a policy that allows `NOT_DER` → `Rejected(REVOKED)`; X with an allowed `ONECRL` hit and Y on the denylist →
+  `NOT_DER` (`WalkerPreloadHiddenHitTest`, B177).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
