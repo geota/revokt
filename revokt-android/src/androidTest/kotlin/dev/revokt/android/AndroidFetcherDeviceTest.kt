@@ -256,6 +256,8 @@ class AndroidFetcherDeviceTest {
         val cnOnly = DevicePki.leaf(baseCa, cn = "localhost")
         val server = TlsServer(cnOnly.chain, cnOnly.keys.private).closed()
         firstSync(server.port, host = "localhost").assertFailed(null)
+        // The client refuses the host, and can end the sync, before the server's own side of the handshake ends.
+        await { server.handshakes.get() > 0 }
         assertTrue("the handshake completed", server.handshakes.get() > 0)
         assertEquals("no CN fallback", 0, server.requests.size)
     }
@@ -271,8 +273,7 @@ class AndroidFetcherDeviceTest {
         firstSync(server.port).assertFailed(null)
         // The server records a session once its own side of the handshake ends, which in TLS 1.2's abbreviated
         // handshake is after the client's Finished: the client may already have refused the host and ended the sync.
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (server.sessionIds.size < 2 && System.nanoTime() < deadline) Thread.sleep(POLL_MILLIS)
+        await { server.sessionIds.size >= 2 }
         val ids = server.sessionIds.toList()
         assertTrue("the fetcher's connection resumed the session: $ids", ids.size >= 2 && ids[1] == ids[0])
         assertEquals("the verifier is asked on resumption", 0, server.requests.size)
@@ -285,6 +286,12 @@ class AndroidFetcherDeviceTest {
         val server = TlsServer(baseLeaf.chain, baseLeaf.keys.private) { head(503, "Retry-After: 60") }.closed()
         firstSync(server.port).assertFailed(503)
         assertTrue(server.requests.single().startsWith("GET /v1/buckets/monitor/collections/changes/changeset"))
+    }
+
+    /** Waits until [condition] holds, at most [WAIT_SECONDS]; the caller asserts what it waited for. */
+    private fun await(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (!condition() && System.nanoTime() < deadline) Thread.sleep(POLL_MILLIS)
     }
 
     private companion object {
