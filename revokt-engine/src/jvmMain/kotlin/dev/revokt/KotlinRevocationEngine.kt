@@ -5,6 +5,8 @@ package dev.revokt
 
 import dev.revokt.engine.crlite.CrliteGeneration
 import dev.revokt.engine.crlite.awaitDrain
+import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.isFatal
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.Volatile
@@ -20,7 +22,7 @@ import kotlin.concurrent.Volatile
  * another engine, and [IllegalStateException] after [close] or for one already activated or discarded.
  *
  * The internal constructor is the tests' seam (a drain limit, and a hook run before evaluation). It is public in
- * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so an exception of it is an answer too.
+ * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so only a fatal error of it leaves a query.
  *
  * Internal to revokt with the seam it implements: `Revokt` defaults to it.
  */
@@ -166,9 +168,9 @@ public class KotlinRevocationEngine internal constructor(
 
         /**
          * The aggregate, mapped so a throw from a filter (or from the test seam's [hook]) is
-         * [CrliteQueryResult.ENGINE_ERROR]; an [Error] propagates.
+         * [CrliteQueryResult.ENGINE_ERROR]; only a fatal error ([isFatal]) propagates.
          */
-        @Suppress("TooGenericExceptionCaught") // Any exception is an engine error (§3.2).
+        @Suppress("TooGenericExceptionCaught") // §3.2: any throw but a fatal error is an engine error.
         fun evaluate(
             generation: CrliteGeneration,
             q: CrliteQuery,
@@ -177,7 +179,8 @@ public class KotlinRevocationEngine internal constructor(
             try {
                 hook?.invoke()
                 generation.query(q)
-            } catch (ignored: RuntimeException) {
+            } catch (t: Throwable) {
+                absorb(t)
                 CrliteQueryResult.ENGINE_ERROR
             }
     }
