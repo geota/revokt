@@ -75,6 +75,13 @@ class WalkerFuzzCorpusTest {
     }
 
     @Test
+    fun `walker fuzz corpus a second walk that spends its budget is PATH_BUDGET_EXCEEDED`() {
+        for (name in listOf("issue566-second-walk-spent", "issue566-second-walk-spent-anchor-throws")) {
+            assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
+        }
+    }
+
+    @Test
     fun `walker fuzz corpus the round-5 listed inputs reach what they are named for`() {
         fun outcome(name: String): WalkerFuzzRun.Outcome = WalkerFuzzRun(CORPUS.getValue(name)).check()
         val clean = outcome("round5-listed-clean-alternative")
@@ -126,6 +133,9 @@ class WalkerFuzzCorpusTest {
 
         /** The same world's leaf issuer, the lower intermediate. */
         private const val LEAF_ISSUER_KEY = 7
+
+        private val SECOND_WALK_SPENT =
+            input(11, 3, 1, Preload(0), ReEncode(1, replace = true), Stuff(255, related = true, at = 2))
 
         val CORPUS: Map<String, WalkerFuzzInput> =
             linkedMapOf(
@@ -336,6 +346,22 @@ class WalkerFuzzCorpusTest {
                         throwSelector = -1_465_999_617,
                         permuteSeed = -98,
                         listed = 2,
+                    ),
+                // The second walk spends its budget on junk before the anchor the reference reaches, and before one whose
+                // key the verifier throws on, which it does not.
+                "issue566-second-walk-spent" to SECOND_WALK_SPENT,
+                // P3's certified bridge over an honest PRELOAD-only walk that is NOT_DER, not over a walk NotFound.
+                "issue566-certified-bridge" to
+                    input(16_777_215, 5, 1, Recover(2, certifiedBy = 1), AlgMismatch(-1), Preload(0)),
+                "issue566-second-walk-spent-anchor-throws" to
+                    input(
+                        11,
+                        3,
+                        1,
+                        Preload(0),
+                        ReEncode(1, replace = true),
+                        Stuff(255, related = true, at = 2),
+                        throwKind = ThrowKind.RUNTIME,
                     ),
             )
     }

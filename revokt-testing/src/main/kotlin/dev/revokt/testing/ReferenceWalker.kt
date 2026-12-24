@@ -79,9 +79,10 @@ import javax.security.auth.x500.X500Principal
  * leaf → I is no clean path. A listed leaf has none.
  *
  * [walkAnyDer] and [walkAnyDerByName] are [walk] and [walkByName] with the presented certificates that are not strict
- * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171). [walkCleanAnyDer] and
- * [walkCleanAnyDerByName] are [walkClean] and [walkCleanByName] likewise, for step 8's test of a clean `PRELOAD` path
- * beside such certificates (B177).
+ * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171), with no budget. The anchors stay
+ * the strict ones, as every generated world's are; step 6 also ends at an anchor that is not strict DER.
+ * [walkCleanAnyDer] and [walkCleanAnyDerByName] are [walkClean] and [walkCleanByName] likewise, for step 8's test of a
+ * clean `PRELOAD` path beside such certificates (B177).
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
