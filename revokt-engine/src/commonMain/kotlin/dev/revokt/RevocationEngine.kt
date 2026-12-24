@@ -46,10 +46,10 @@ public interface PreparedGeneration : AutoCloseable {
 
     /**
      * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Called
-     * concurrently from connection threads; never throws. It goes through the owning engine's close gate. Precedence,
-     * fixed for every engine: [CrliteQueryResult.ENGINE_ERROR] once the engine is closing, when the query is still
-     * running after [RevoktLimits.ENGINE_CLOSE_DRAIN], and once discarded; with no SCTs, [CrliteQueryResult.NO_SCTS];
-     * else the §6.2 aggregate.
+     * concurrently from connection threads; throws nothing but a fatal error (§5.5). It goes through the owning engine's
+     * close gate. Precedence, fixed for every engine: [CrliteQueryResult.ENGINE_ERROR] once the engine is closing, when
+     * the query is still running after [RevoktLimits.ENGINE_CLOSE_DRAIN], and once discarded; with no SCTs,
+     * [CrliteQueryResult.NO_SCTS]; else the §6.2 aggregate.
      */
     public fun query(q: CrliteQuery): CrliteQueryResult
 }

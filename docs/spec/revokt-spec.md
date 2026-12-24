@@ -220,7 +220,7 @@ Project rules, kept with their item numbers in [CONTRIBUTING §10.1](../../CONTR
 }
 @RevoktInternalApi interface PreparedGeneration : AutoCloseable {   // one immutable generation, queryable from prepare() on; RevocationEngine.close() is idempotent; an engine instance may be injected into one Revokt only, ever (R: build() throws on a second; a weak identity registry, so an engine's own equals is not consulted; a build() that throws registers nothing)
     val generationId: String; val coverageEndMillis: Long?           // its own; null when the engine cannot tell; the loader reads coverageEndMillis once, right after prepare() (§6.5)
-    fun query(q: CrliteQuery): CrliteQueryResult                     // the only engine input, extracted by revokt's parser from the path-verified leaf and issuer (§5.1) for every engine, so an engine swap cannot change what is looked up; answers against this generation alone; called concurrently from connection threads; never throws; precedence, fixed for every engine: after the engine's close(), or once discarded → ENGINE_ERROR; q.scts empty → NO_SCTS; else the §6.2 aggregate
+    fun query(q: CrliteQuery): CrliteQueryResult                     // the only engine input, extracted by revokt's parser from the path-verified leaf and issuer (§5.1) for every engine, so an engine swap cannot change what is looked up; answers against this generation alone; called concurrently from connection threads; throws nothing but a fatal error (§5.5); precedence, fixed for every engine: after the engine's close(), or once discarded → ENGINE_ERROR; q.scts empty → NO_SCTS; else the §6.2 aggregate
     fun close()                                                      // discards it: the loader's, for a generation no evaluation could read; never called on a published one, which the engine's close() ends; idempotent
 }
 @RevoktInternalApi enum class FilterFormat { V3, V4 }                                          // growable; with the seam's other data types (GenerationFiles, CrliteQuery, CrliteSct), @RevoktInternalApi, since only the seam uses them (#221)
@@ -265,7 +265,9 @@ own evaluators and never crosses this interface, so `GenerationFiles.dataset` is
 value an engine receives and `formats` is a CRLite-format set; a later pluggable evaluator for
 another layer is a separate interface with its own builder method, never a widening of
 `RevocationEngine`. The engine's
-`close()` waits for its generations' in-flight `query` calls, at most `ENGINE_CLOSE_DRAIN` (5 s), then proceeds; a query that returns later sees `ENGINE_ERROR`. **Ownership**:
+`close()` waits for its generations' in-flight `query` calls, at most `ENGINE_CLOSE_DRAIN` (5 s), then proceeds; a query still running after that answers `ENGINE_ERROR`, short of a fatal error, which propagates. A query
+is complete at its last read of the engine's closed flag: one that read it unset may still return its answer after
+`close()` has given up on the drain. **Ownership**:
 `Revokt` owns the engine whether defaulted or injected and closes it last (§5.1 lifecycle). The published generation
 snapshot's `CRLITE` entry holds the prepared generation itself, present exactly when the entry has a generation id and
 with that id, and its coverage end (`GenerationSnapshotTest`). **One evaluation uses one `CRLITE` generation**: the one

@@ -333,6 +333,48 @@ class UpkiEngineLifecycleTest {
     }
 
     @Test
+    fun `a query whose generation is discarded meanwhile keeps its answer when the deferred free throws`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        engine().use { engine ->
+            try {
+                val prepared = engine.prepare(generation())
+                val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+                assertTrue(parked.await(10, TimeUnit.SECONDS))
+                prepared.close()
+                assertEquals(emptyList(), shim.freed, "left to the query")
+                shim.onFree = { error("free") }
+                release.countDown()
+                assertEquals(CrliteQueryResult.REVOKED, inFlight.get(10, TimeUnit.SECONDS))
+                assertEquals(shim.handles, shim.freed)
+                assertEquals(emptyList(), dirs())
+            } finally {
+                release.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `deleteTree leaves behind what it cannot read, without throwing`() {
+        val locked = Files.createDirectories(work.resolve("tree/locked"))
+        Files.writeString(locked.resolve("f"), "f")
+        val open = Files.getPosixFilePermissions(locked)
+        Files.setPosixFilePermissions(locked, emptySet())
+        try {
+            UpkiRevocationEngine.deleteTree(work.resolve("tree"))
+        } finally {
+            if (Files.exists(locked)) Files.setPosixFilePermissions(locked, open)
+        }
+    }
+
+    @Test
     fun `a refused config fails prepare and leaves no directory`() {
         shim.openCode = 32
         engine().use { engine ->

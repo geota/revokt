@@ -18,6 +18,7 @@ import dev.revokt.engine.c2sp.IndexFormatException
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
@@ -43,7 +44,8 @@ import kotlin.concurrent.Volatile
  *   most [RevoktLimits.ENGINE_CLOSE_DRAIN], then releases every one; a release that throws does not keep the others
  *   from theirs, and a handle a query is still on is freed when that query leaves.
  * - A query passes the extracted triple to upki unchanged and maps upki's result by the fixed table ([toCrlite]): an
- *   empty SCT list reaches upki, which answers `NOT_COVERED` (spec §3.2, one class with `NO_SCTS`). It never throws.
+ *   empty SCT list reaches upki, which answers `NOT_COVERED` (spec §3.2, one class with `NO_SCTS`). It throws nothing
+ *   but a fatal error.
  * - A generation's coverage end is read from `index.bin` by revokt's own reader.
  *
  * [prepare] throws [IllegalArgumentException] for a format outside [formats] or a malformed `index.bin`, and
@@ -194,7 +196,7 @@ public class UpkiRevocationEngine internal constructor(
         var primary: Throwable? = null
             private set
 
-        @Suppress("TooGenericExceptionCaught") // Kept, so that the later steps still run; the caller rethrows it.
+        @Suppress("TooGenericExceptionCaught") // Kept, so that later steps still run; the caller decides.
         inline fun run(step: () -> Unit) {
             try {
                 step()
@@ -234,18 +236,24 @@ public class UpkiRevocationEngine internal constructor(
         private val releasing = AtomicBoolean(false)
         private val freed = AtomicBoolean(false)
 
+        /** [free]'s, allocated with the handle: an allocation that failed there would strand it. */
+        private val freeing = Failures()
+
         /**
-         * upki's answer mapped by the fixed table, or null after [release]. ENGINE_ERROR when the native call throws, or
-         * the free a [release] left to this query as the last one out; only a fatal error of either propagates.
+         * upki's answer mapped by the fixed table, or null after [release]; ENGINE_ERROR when the native call throws. The
+         * free a [release] left to this query as the last one out never changes the answer: a throw of it is dropped. A
+         * fatal error of either propagates.
          */
         fun query(q: CrliteQuery): CrliteQueryResult? {
             val failures = Failures()
             var result: CrliteQueryResult? = null
-            if (gate.incrementAndGet() and RELEASED == 0) failures.run { result = check(q) }
+            if (gate.incrementAndGet() and RELEASED == 0) {
+                failures.run { result = check(q) }
+                if (failures.primary != null) result = CrliteQueryResult.ENGINE_ERROR
+            }
             failures.run { leave() }
-            val failure = failures.primary ?: return result
-            if (isFatal(failure)) throw failure
-            return CrliteQueryResult.ENGINE_ERROR
+            failures.primary?.let { if (isFatal(it)) throw it }
+            return result
         }
 
         private fun check(q: CrliteQuery): CrliteQueryResult {
@@ -263,10 +271,9 @@ public class UpkiRevocationEngine internal constructor(
 
         private fun free() {
             if (!freed.compareAndSet(false, true)) return
-            val failures = Failures()
-            failures.run { shim.configFree(address) }
-            failures.run { deleteTree(dir) }
-            failures.primary?.let { throw it }
+            freeing.run { shim.configFree(address) }
+            freeing.run { deleteTree(dir) }
+            freeing.primary?.let { throw it }
         }
     }
 
@@ -337,6 +344,8 @@ public class UpkiRevocationEngine internal constructor(
                 Files.walk(dir).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
             } catch (ignored: IOException) {
                 // Left behind under the caller's work directory.
+            } catch (ignored: UncheckedIOException) {
+                // The same, from the walk's own stream.
             }
         }
     }
