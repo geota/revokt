@@ -491,6 +491,7 @@ internal class WalkerFuzzRun(
      *
      * - **Trigger:** with something listed, a decision whose path the walk found (no fallback path) re-walks exactly when
      *   that path carries a listed certificate and the leaf is not listed (onecrl.md §4); with nothing listed, never.
+     *   A `PRELOAD`-only walk's strict-DER exit ([notStrictExit]) keeps no path, so it re-walks nothing.
      * - **Replay:** the evaluation's re-walk is replayed from the state it started in: a first walk of its own over a
      *   fresh memo, then [enumerate] over that memo with this stub's clean test and the stop rule written out here (the
      *   first clean `ANCHOR` path, or the first clean `PRELOAD` one after a `PRELOAD` first walk). Every path it completes
@@ -508,7 +509,8 @@ internal class WalkerFuzzRun(
             ensure(d.decision.path.status != PathStatus.PATH_BUDGET_EXCEEDED) { "P5: a spent re-walk demoted the walk" }
         }
         val leaf = certs(world.presented)[0]
-        val found = (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback }
+        val found =
+            (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback && !notStrictExit(it, d.decision) }
         val hit = found != null && found.path.certs.any(::listedCert) && !listedCert(leaf)
         ensure((detail.rewalkEnd != null) == hit) { "P9: re-walk ${detail.rewalkEnd}, expected one: $hit" }
         if (detail.rewalkEnd == null) {
