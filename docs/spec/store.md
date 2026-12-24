@@ -156,10 +156,11 @@ of the publish or the flip leaves the pointer as it was, one of the `updater.jso
 (`InstallTest`). The install's result keeps the first fatal error it met: a later one, or a throw of discarding
 `prepared` or of logging that, does not replace it, and one met while discarding `prepared` is the install's failure
 (`INTERNAL_ERROR`; `InstallFatalTest`) → flip the pointer → write `updater.json` → prune (below) (`InstallTest`, its
-order trace). **A failed install deletes nothing**: its blobs, and its generation file when written, are named by no
-pointer unless only the `updater.json` write failed, after the flip, so the next attempt reuses them by name (a changeset
-retried under backoff is the common case) and the next prune deletes what stays unnamed (`InstallTest`,
-`StoreCrashTest`). **A late archive fault**: a
+order trace). **A failed install deletes nothing**, and the next attempt reuses its blobs and generation file by name
+(a changeset retried under backoff is the common case). What it wrote new, and no stored generation named before, is
+named by no pointer unless only the `updater.json` write failed, after the flip; the next prune deletes what stays
+unnamed. A blob it shares with the live generation stays named by that one (`InstallTest`, `StoreCrashTest`).
+**A late archive fault**: a
 seed's install writes each body as its blob once it matches its signed size and SHA-256, before the archive has been
 read to its end and closed. This is safe, since a blob's name is the hash of its bytes and only the pointer makes a
 generation live. An archive that then faults is `SEED_UNREADABLE` and writes no generation file, `current` or
