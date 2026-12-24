@@ -210,12 +210,12 @@ tests; **live checks** are informational.
   now matching its name, with no generation file, `current` or `updater.json` written, a malformed one counted once
   (after a refused adoptee, beside a blob write that fails, and not again when its generation was already counted as
   rejected), an older `live` that names it loading again, and a second such load writing nothing (`SeedLateFaultTest`); a
-  `close()` while its `prepare` blocks → nothing activated or written, no further candidate; a store read fault
-  after its publish → never reported as not activated; one that fails
-  its signature under the seed's leaf, or is damaged → not adopted, counted once, kept, and the seed installed; one
-  not newer than the seed → not adopted, not counted; two candidates of one `<ts>` → the first by name; never adopted
-  below the generation the engine serves; the seed's install over its own stored blobs → reuses each that re-hashes
-  and rewrites a rotted one (`storeFailures++`); no seed load prunes; a throwing `updater.json` or pointer read → `STORE_FAILED`, nothing written;
+  `close()` while its `prepare` blocks → nothing published or written, no further candidate; a store read fault
+  after its publish → never reported as not served; one that fails its signature under the seed's leaf, or is damaged →
+  not adopted, counted once, kept, and the seed installed; one not newer than the seed → not adopted, not counted; two
+  candidates of one `<ts>` → the first by name; never adopted below the served generation; the seed's install over its
+  own stored blobs → reuses each that re-hashes and rewrites a rotted one (`storeFailures++`); no seed load prunes; a
+  throwing `updater.json` or pointer read → `STORE_FAILED`, nothing written;
   a seed archive over 256 MiB, or a source that never ends → `SEED_UNREADABLE`, no store failure; (g) fetcher: [0.3] the feed host's own
   chain revoked in the stored generation → the fetch proceeds over the platform's trust manager and installs (the
   install `FeedHostRevokedSyncTest`, the JDK fetcher's handshake beside a revokt trust manager that rejects the host
@@ -247,7 +247,7 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never activated, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after `activate`, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never published, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after the publish, the stored generation is complete, and the retry keeps serving the activated generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
   manager and the next handshake evaluates against the new snapshot; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake evaluates against the new generation; Android instrumented,
   wired on the main thread under `StrictMode.detectDiskReads()` → no violation on a
@@ -259,10 +259,12 @@ tests; **live checks** are informational.
   synced generation → the seed served at `generationEpoch` + 1, every key but `store.version` gone (`.lock` kept), the
   watermark at the seed's `<ts>`, no store failure counted; during the reset the old generation stays published and
   served, and a handshake is never `NO_DATA`; no local source yielding a generation → the empty snapshot published,
-  then `engine.clear()`; a delete that throws → nothing re-run, the live generation kept, one store failure, the call
-  failed, and the first sync still queued and due; a delete that throws at a generation file → the pointer already
-  gone; a re-run whose seed write throws, one `close()` interrupts and one that throws a fatal error → nothing swapped,
-  the engine never cleared, the call failed (the fatal error itself); a reset over a stored synced generation → a
+  while an evaluation that read the old one finishes on its generation (`OneGenerationTest`); a delete that throws →
+  nothing re-run, the live generation kept, one store failure, the call failed, and the first sync still queued and due;
+  a delete that throws at a generation file → the pointer already gone; a re-run whose seed write throws, one `close()`
+  interrupts and one that throws a fatal error → nothing swapped, the old generation still answering, the call failed
+  (the fatal error itself); a swap that throws before or after the new snapshot is readable → the call failed, the old
+  or the new generation served; a reset over a stored synced generation → a
   handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
   recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
@@ -1830,13 +1832,13 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   `[revocation] fetch-url`, which its config requires and the shim never uses) and calls
   `revokt_upki_config_new`, a refused config failing `prepare`; the returned `PreparedGeneration`
   owns that handle and directory and its `query` runs `revokt_upki_check` against the handle, so the
-  engine probes below exercise the real native path; `activate` publishes the handle with a `@Volatile`
-  swap and frees the previous handle with `revokt_upki_config_free` once in-flight queries on it drain
-  (per-handle in-flight counter), deleting its directory; `PreparedGeneration.close()` without
-  `activate` frees the handle and deletes its directory. `Store::from_config` re-opens `index.bin` on
-  every check, so a handle has no state to invalidate. `close()` frees the live handle and every prepared one and
+  engine probes below exercise the real native path; `PreparedGeneration.close()`, the loader's for a
+  generation it never published, frees the handle with `revokt_upki_config_free` once in-flight queries on it
+  leave (per-handle in-flight counter) and deletes its directory; a published one, replaced or not, stays until
+  the engine's `close()`, so a run holds every generation it published. `Store::from_config` re-opens `index.bin` on
+  every check, so a handle has no state to invalidate. `close()` frees every handle it still holds and
   deletes the directories, each even when another's free throws; a handle a query is still on is freed when it leaves.
-  `coverageEndMillis`, the live generation's and each prepared one's, is read from `index.bin` by revokt's own reader.
+  `coverageEndMillis`, each prepared generation's, is read from `index.bin` by revokt's own reader.
 - *Query*: **not** the stock `upki_check_revocation`, which parses the leaf with webpki and
   resolves the issuer by byte-equal subject name and would make the verdict depend on webpki's
   profile. The adapter loads exactly one native artifact, `revokt-upki-shim` (§3 module table), a
@@ -1879,7 +1881,7 @@ from the live mirror's, while verdicts cannot), a third leg; every generation wh
 needs the internal `RevocationEngine` seam published (spec §3.2).
 
 **Engine probes.** On every generation of the suite, each engine is prepared and its `PreparedGeneration.query` is
-asked a fixed set of probes before any `activate`; they catch an engine that answers a constant, while the oracles
+asked a fixed set of probes; they catch an engine that answers a constant, while the oracles
 above cover decoder bugs. The loader never runs them: with one shipped engine, a per-install check would compare the
 clubcard port with itself. The Kotlin engine runs them in `check` on the committed generations. Every input is named,
 so the probes are deterministic, never probabilistic: the absent issuer hash is `SHA-256("revokt-self-check")`,

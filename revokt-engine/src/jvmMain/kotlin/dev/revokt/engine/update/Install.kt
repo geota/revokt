@@ -13,6 +13,7 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.SyncFailure
 import dev.revokt.engine.c2sp.C2spIndex
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
@@ -23,7 +24,6 @@ import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
-import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -82,7 +82,7 @@ internal sealed interface InstallResult {
     val storeFailures: Int
 
     /**
-     * [generationId] is live in the engine, published at [generationEpoch], and named by the pointer as `live`, the
+     * [generationId] is served, published at [generationEpoch], and named by the pointer as `live`, the
      * generation file [name]. [healed] when the pointer was malformed before this install, so the flip healed it.
      * [prunable] when the pointer read `Found` before the install with every generation it named passing Load's steps 1
      * and 2, which a heal never does: only then may a sync prune after it (spec §6.5 "Prune", #256).
@@ -99,19 +99,18 @@ internal sealed interface InstallResult {
     }
 
     /**
-     * The install failed with [failure]. [activated] is true when the failure came after `activate` returned: a store
-     * failure at the pointer flip or `updater.json` (`STORE_FAILED`, the snapshot published), or a fatal error such as
-     * an `OutOfMemoryError` while publishing (`INTERNAL_ERROR`, the snapshot possibly not published). The engine then
-     * holds the new generation. Otherwise the engine, the snapshot and the pointer are untouched. A failed install
+     * The install failed with [failure]. [served] is true when the generation is published all the same: a store
+     * failure at the pointer flip or `updater.json` (`STORE_FAILED`), or a throw of the publish itself after handshakes
+     * could read it (`INTERNAL_ERROR`). Otherwise the snapshot and the pointer are untouched. A failed install
      * deletes nothing either way: its blobs and generation file are named by no pointer, and the next attempt reuses them.
      */
     class Failed(
         val failure: SyncFailure,
         val cause: Throwable?,
-        val activated: Boolean,
+        val served: Boolean,
         override val storeFailures: Int,
     ) : InstallResult {
-        override fun toString(): String = "Failed($failure, activated=$activated, cause=$cause)"
+        override fun toString(): String = "Failed($failure, served=$served, cause=$cause)"
     }
 }
 
@@ -119,20 +118,22 @@ internal sealed interface InstallResult {
  * Installs [generation] in spec §6.5's order, its bodies already stored: the `index.bin` cap → the format check (a
  * format [engine] does not list is never offered to `prepare`) → the generation file's cap, then its write (not again
  * when stored and re-hashing) → the load-back (the file re-read, re-hashed and placed, every blob re-hashed, with the
- * index just built) → `engine.prepare`, the install's only decode of the filters → `engine.activate` → publish the
- * generation snapshot (`generationEpoch++`) → flip the pointer → write [updater] when given.
+ * index just built) → `engine.prepare`, the install's only decode of the filters → the generation's coverage end →
+ * publish the generation snapshot that holds it (`generationEpoch++`) → flip the pointer → write [updater] when given.
  *
- * Nothing becomes live before every check passes, and nothing is ever deleted: a failure before `activate` returns
- * leaves the engine, [snapshot] and the pointer untouched. A `prepare` or `activate` failure, and every store failure,
- * counts a store failure. A store write failure is `STORE_FAILED`, a `prepare` or `activate` throw `ENGINE_FAILED`. Every
- * throwable is caught, an `OutOfMemoryError` included, which is `ENGINE_FAILED` in the engine's steps and
- * `INTERNAL_ERROR` elsewhere, so nothing escapes the loader thread.
+ * The publish is the only commit: nothing is served before every check passes, and nothing is ever deleted. A failure
+ * before handshakes can read the new snapshot leaves [snapshot] and the pointer untouched and closes the prepared
+ * generation; one after it, a throw on the publish's own way out included, leaves the generation served and never
+ * closes it ([SnapshotRef.exposes]). A `prepare` failure, and every store failure, counts a store failure. A store
+ * write failure is `STORE_FAILED`, a `prepare` throw `ENGINE_FAILED`. Every throwable is caught, an `OutOfMemoryError`
+ * included, which is `ENGINE_FAILED` in `prepare` and `INTERNAL_ERROR` elsewhere, so nothing escapes the loader thread.
  *
- * The publish follows `activate`: a verdict in between carries the new answer under the old epoch for that evaluation (§6.5). The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never
- * two at once. [beforeActivate] runs between `prepare` and `activate` (a seed's other parts' writes, onecrl.md §2):
- * false stops the install as a cancel does. [cancelled] is read before the generation file is written and again there:
- * true fails the install with [InstallCancelled], with nothing written in the first case and the prepared generation
- * closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed decode, spec §5.1).
+ * The loader runs this on its dispatcher, or the `start()` caller in the sole-seed path, never two at once.
+ * [stageOthers] runs between the coverage read and the publish (a seed's other parts' writes, onecrl.md §2): false
+ * stops the install as a cancel does. [cancelled] is read before the generation file is written and again after
+ * [stageOthers]: true fails the install with [InstallCancelled], with nothing written in the first case and the
+ * prepared generation closed in the second, and no store failure counted (a `close()` during `start()`'s sole-seed
+ * decode, spec §5.1).
  */
 @OptIn(RevoktInternalApi::class)
 @Suppress("LongParameterList") // The install's inputs, and the cancel only the sole-seed decode passes.
@@ -145,9 +146,9 @@ internal fun install(
     updater: UpdaterRecord?,
     logger: RevoktLogger,
     cancelled: () -> Boolean = { false },
-    beforeActivate: () -> Boolean = { true },
+    stageOthers: () -> Boolean = { true },
 ): InstallResult =
-    Install(generation, engine, store, snapshot, publication, updater, logger, cancelled, beforeActivate).run()
+    Install(generation, engine, store, snapshot, publication, updater, logger, cancelled, stageOthers).run()
 
 /**
  * A [StorageBackend] whose every write and delete [admit]s first, immediately before the call: once [admit] is false it
@@ -171,8 +172,8 @@ internal class AdmittedStorage(
     }
 }
 
-/** Why an install that [install]'s `cancelled` stopped before `activate` failed (spec §5.1 outcome (i)). */
-internal class InstallCancelled : RuntimeException("cancelled before activate by close()")
+/** Why an install that [install]'s `cancelled` stopped before its publish failed (spec §5.1 outcome (i)). */
+internal class InstallCancelled : RuntimeException("cancelled before the publish by close()")
 
 /**
  * Installs [file], a generation of a dataset that places no record (onecrl.md §2, store.md: the generation file, no
@@ -188,8 +189,8 @@ internal class InstallCancelled : RuntimeException("cancelled before activate by
  * the pointer untouched. Every failure counts a store failure. A non-fatal store failure (including a store read
  * in [serve], with its own cause), a file for another dataset or with a channel, a failed load-back, or a [serve]
  * that refuses the file or returns a different id or file name is `STORE_FAILED`. Fatal errors and other throwables
- * from [serve] are `INTERNAL_ERROR`. After the publish [InstallResult.Failed.activated] is true, as after a CRLite
- * `activate`, and the next sync re-flips. Only the loader runs it, on its dispatcher.
+ * from [serve] are `INTERNAL_ERROR`. After the publish [InstallResult.Failed.served] is true, and the next sync
+ * re-flips. Only the loader runs it, on its dispatcher.
  */
 @Suppress("LongParameterList") // The install's inputs, and the handler's Load steps 3 and 4.
 internal fun installRecords(
@@ -223,7 +224,7 @@ internal fun StoreLayout.readPointer(): PointerRead {
     return PointerRead(pointer, pointed)
 }
 
-/** The name of the generation file the engine serves for [dataset], as the snapshot published it, or null. */
+/** The name of the generation file served for [dataset], as the snapshot published it, or null. */
 internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? =
     snapshot.datasets[dataset]?.takeIf { it.generationId != null }?.generationFile
 
@@ -231,10 +232,10 @@ internal fun SnapshotRef.servedFile(dataset: Dataset = Dataset.CRLITE): String? 
  * The re-flip of spec §6.5: the sync's verified `<ts>` is the served generation's (`UNCHANGED`) while `current` does not
  * name it as `live`, and its file and blobs pass Load's steps 1 to 3 ([served]). `current` is flipped to `{live:
  * served, previous: per the candidate rule}` and [updater] written, with no fetch, no `prepare` and no publish: the
- * engine already serves it. It is a heal flip, never pruned after ([InstallResult.Installed.prunable] is false). A store
- * failure is `STORE_FAILED`, counted; so is a target that no longer reads through Load's steps 1 and 2 when the flip
- * reads it, before either write. [servedBefore] is the first `previous` candidate: by default the generation the
- * engine serves now; the seed re-check's adoption, which serves [served] first, passes the one served before it.
+ * snapshot already serves it. It is a heal flip, never pruned after ([InstallResult.Installed.prunable] is false). A
+ * store failure is `STORE_FAILED`, counted; so is a target that no longer reads through Load's steps 1 and 2 when the
+ * flip reads it, before either write. [servedBefore] is the first `previous` candidate: by default the generation the
+ * snapshot serves now; the seed re-check's adoption, which serves [served] first, passes the one served before it.
  */
 @OptIn(RevoktInternalApi::class)
 @Suppress("LongParameterList") // The flip's inputs, and the adoption's served-before generation.
@@ -255,7 +256,7 @@ private open class PointerFlip(
     protected val store: StoreLayout,
     protected val snapshot: SnapshotRef,
     protected val publication: Publication,
-    /** The generation file the engine served when this flip began, before any publish. */
+    /** The generation file served when this flip began, before any publish. */
     protected val servedBefore: String? = snapshot.servedFile(store.dataset),
 ) {
     protected var storeFailures = 0
@@ -283,9 +284,9 @@ private open class PointerFlip(
     }
 
     /**
-     * The pointer's new `previous`: the first of the generation the engine served before this install, then the old
+     * The pointer's new `previous`: the first of the generation served before this install, then the old
      * `live` and `previous`, that is another generation passing Load's steps 1 to 3 ([qualifies], spec §6.5), else none.
-     * The served one comes first so that a flip that failed after activation, which left the engine serving a
+     * The served one comes first so that a flip that failed after the publish, which left the snapshot serving a
      * generation `current` does not name, never loses it to the next prune (#249: never delete what is served); so a
      * running loader keeps its fallback beside an absent or malformed pointer too (#236), while a fresh one has none.
      * Every candidate is read once, so each that does not qualify counts its store failure, even when an earlier one
@@ -334,7 +335,7 @@ private class Reflip(
         try {
             readBefore()
             // The target must read as itself before either write, whatever was read of it earlier (#589 review): a file
-            // gone or malformed now is never pointed to, though the engine serves it (activated, nothing written).
+            // gone or malformed now is never pointed to, though it is served (nothing written).
             val pointed = pointedBefore[served.name]
             val target = pointed ?: store.stored(served.name)
             if (target !is StoreRead.Found) {
@@ -342,7 +343,7 @@ private class Reflip(
                 val counted = (pointed != null && !publication.pointerCounted) || served.name in publication.counted
                 if (!counted) storeFailures++
                 val refused = IllegalStateException("${served.name} does not read before its flip ($target)")
-                return InstallResult.Failed(SyncFailure.STORE_FAILED, refused, activated = true, storeFailures)
+                return InstallResult.Failed(SyncFailure.STORE_FAILED, refused, served = true, storeFailures)
             }
             store.point(Pointer(served.name, previous(served.name)))
             updater?.let { store.writeUpdater(it, publication.nowMillis) }
@@ -358,7 +359,7 @@ private class Reflip(
             restoreInterrupt(t)
             storeFailures++
             val failure = if (isFatal(t)) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
-            InstallResult.Failed(failure, t, activated = true, storeFailures = storeFailures)
+            InstallResult.Failed(failure, t, served = true, storeFailures = storeFailures)
         }
 }
 
@@ -418,7 +419,7 @@ private class RecordsInstall(
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1
         snapshot.publish(
-            GenerationSnapshot(epoch, current.datasets + (file.dataset to generation), current.coverageEndMillis),
+            GenerationSnapshot(epoch, current.datasets + (file.dataset to generation)),
         )
         published = true
         step = SyncFailure.STORE_FAILED
@@ -436,7 +437,7 @@ private class RecordsInstall(
         counted: Boolean = true,
     ): InstallResult {
         if (counted) storeFailures++
-        return InstallResult.Failed(failure, cause, activated = published, storeFailures = storeFailures)
+        return InstallResult.Failed(failure, cause, served = published, storeFailures = storeFailures)
     }
 }
 
@@ -451,7 +452,7 @@ private class Install(
     private val updater: UpdaterRecord?,
     private val logger: RevoktLogger,
     private val cancelled: () -> Boolean,
-    private val beforeActivate: () -> Boolean,
+    private val stageOthers: () -> Boolean,
 ) : PointerFlip(store, snapshot, publication) {
     private val file = generation.file
 
@@ -460,14 +461,13 @@ private class Install(
      */
     private var step = SyncFailure.INTERNAL_ERROR
     private var prepared: PreparedGeneration? = null
-    private var activated = false
 
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError included.
     fun run(): InstallResult =
         try {
             steps()
         } catch (t: Throwable) {
-            // An injected engine's prepare or activate may have cleared the interrupt flag; a fatal error is FAILED
+            // An injected engine's prepare may have cleared the interrupt flag; a fatal error is FAILED
             // here, never rethrown, since nothing escapes the loader (§6.5).
             restoreInterrupt(t)
             fail(if (step == SyncFailure.STORE_FAILED && isFatal(t)) SyncFailure.INTERNAL_ERROR else step, t)
@@ -503,17 +503,17 @@ private class Install(
             loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
         step = SyncFailure.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
-        // A seed's other parts write here, before the one activation (onecrl.md §2); false stops it, as a cancel does.
+        check(p.generationId == generation.generationId) { "the engine prepared ${p.generationId}, not $generation" }
+        // Before any other part writes: a fatal error of the getter fails the install with nothing staged.
         step = SyncFailure.INTERNAL_ERROR
-        val proceed = beforeActivate()
-        step = SyncFailure.ENGINE_FAILED
-        // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, never
-        // activated, and nothing is published or flipped.
-        if (!proceed || cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
-        engine.activate(p)
-        activated = true
-        step = SyncFailure.INTERNAL_ERROR
-        val epoch = publish(name)
+        val handle = CrliteHandle.of(p)
+        // A seed's other parts write here, before the one publish (onecrl.md §2); false stops it, as a cancel does. A
+        // close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, and
+        // nothing is published or flipped.
+        if (!stageOthers() || cancelled()) {
+            return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
+        }
+        val epoch = publish(name, handle)
         step = SyncFailure.STORE_FAILED
         store.point(Pointer(name, previous(name)))
         updater?.let { store.writeUpdater(it, publication.nowMillis) }
@@ -534,11 +534,13 @@ private class Install(
     }
 
     /**
-     * Publishes the snapshot with this generation for its dataset, under its file [name], the engine's coverage end (null
-     * when the engine cannot tell, or throws), and the next epoch, which it returns.
+     * Publishes the snapshot with this generation for its dataset, as [handle], under its file [name], and the next
+     * epoch, which it returns.
      */
-    @Suppress("TooGenericExceptionCaught") // An injected engine's getter that throws means it cannot tell (§3.2).
-    private fun publish(name: String): Long {
+    private fun publish(
+        name: String,
+        handle: CrliteHandle,
+    ): Long {
         val current = snapshot.snapshot
         // A LAST_VERIFIED_POLL generation ages from this install's verified poll and keeps its signed <ts> (§7.2).
         val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
@@ -553,23 +555,16 @@ private class Install(
                 staleGateOpen = publication.staleGateOpen,
                 generationFile = name,
                 signedTimestampMillis = file.lastModified.takeIf { polled },
+                crlite = handle,
             )
-        val datasets = current.datasets + (file.dataset to installed)
-        val coverageEnd =
-            try {
-                engine.coverageEndMillis
-            } catch (t: Throwable) {
-                absorb(t)
-                null
-            }
         val epoch = current.generationEpoch + 1
-        snapshot.publish(GenerationSnapshot(epoch, datasets, coverageEnd))
+        snapshot.publish(GenerationSnapshot(epoch, current.datasets + (file.dataset to installed)))
         return epoch
     }
 
     /**
-     * Ends the install as [failure]: before activation, closes the prepared generation. Nothing is deleted. [counted]
-     * adds the store failure the step's failure counts.
+     * Ends the install as [failure], closing the prepared generation unless handshakes can read it
+     * ([SnapshotRef.exposes]). Nothing is deleted. [counted] adds the store failure the step's failure counts.
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
     private fun fail(
@@ -578,13 +573,15 @@ private class Install(
         counted: Boolean = true,
     ): InstallResult {
         if (counted) storeFailures++
-        if (!activated) {
+        val candidate = prepared
+        val served = candidate != null && snapshot.exposes(candidate)
+        if (!served) {
             try {
-                prepared?.close()
+                candidate?.close()
             } catch (t: Throwable) {
-                logger.safeLog(LogLevel.WARN, "closing an unactivated generation failed", t)
+                logger.safeLog(LogLevel.WARN, "closing an unpublished generation failed", t)
             }
         }
-        return InstallResult.Failed(failure, cause, activated, storeFailures)
+        return InstallResult.Failed(failure, cause, served, storeFailures)
     }
 }

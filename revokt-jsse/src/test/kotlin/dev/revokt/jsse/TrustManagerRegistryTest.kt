@@ -95,7 +95,7 @@ class TrustManagerRegistryTest {
         val reader = thread(name = "registry-read") { read.set(revokt.trustManager) }
         reader.join(10_000)
         val manager = assertNotNull(read.get(), "trustManager returned while the decode was held")
-        assertEquals(0, engine.activates.get(), "before the decode completed")
+        assertNull(revokt.servedCrlite, "before the decode completed")
         assertNull(manager.anchors, "created in CREATED: no snapshot yet")
         release.countDown()
         starter.join(30_000)
@@ -104,7 +104,7 @@ class TrustManagerRegistryTest {
         assertNotNull(manager.anchors, "start() built the gap instance's snapshot before the flip")
         assertSame(manager, revokt.trustManager)
         assertEquals(1, engine.prepares.get())
-        assertEquals(1, engine.activates.get())
+        assertNotNull(revokt.servedCrlite)
     }
 
     @Test

@@ -114,8 +114,8 @@ class ExemptionStageTest {
             val engine = StubEngine.always(result)
             val v =
                 evaluate(
-                    EvaluationInput(honest.presented, null, snapshot(), form),
-                    NamedEngine(engine),
+                    EvaluationInput(honest.presented, null, snapshot().servedBy(engine), form),
+                    engine.name,
                     { NOW },
                     { now -> Run.decideFixture(honest, null, now) },
                 ).verdict

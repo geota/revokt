@@ -212,7 +212,6 @@ internal class PreloadIndexTest : PreloadFixture() {
             GenerationSnapshot(
                 served.generationEpoch + 1,
                 served.datasets + (Dataset.INTERMEDIATES to noGeneration()),
-                null,
             )
         failAfterFirst = true
         assertFailsWith<IllegalStateException> { snapshot.publish(none) }
@@ -237,12 +236,11 @@ internal class PreloadIndexTest : PreloadFixture() {
             GenerationSnapshot(
                 served.generationEpoch + 1,
                 served.datasets + (Dataset.INTERMEDIATES to noGeneration()),
-                null,
             ),
         )
         val repolled = generation(Dataset.INTERMEDIATES, served).copy(sourceTimestampMillis = ts + 20 * hour)
         snapshot.publish(
-            GenerationSnapshot(served.generationEpoch + 2, served.datasets + (Dataset.INTERMEDIATES to repolled), null),
+            GenerationSnapshot(served.generationEpoch + 2, served.datasets + (Dataset.INTERMEDIATES to repolled)),
         )
         assertNotSame(retired, publication.published)
         val now = ts + 30 * hour
@@ -267,7 +265,6 @@ internal class PreloadIndexTest : PreloadFixture() {
             GenerationSnapshot(
                 served.generationEpoch + 1,
                 served.datasets + (Dataset.INTERMEDIATES to noGeneration()),
-                null,
             ),
         )
         assertNull(publication.published)

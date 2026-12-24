@@ -121,7 +121,16 @@ class EmudhraSuiteTest {
         )
         revokt.publishGeneration(
             Dataset.CRLITE,
-            DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, NOW - HOUR, null, false, true),
+            DatasetGeneration(
+                "crlite-1",
+                Freshness.RECORD_LAST_MODIFIED,
+                false,
+                NOW - HOUR,
+                null,
+                false,
+                true,
+                crlite = engine.handle("crlite-1"),
+            ),
         )
         revokt.installPreloadBodies(served.first, served.second)
         if (oneCrl) revokt.installOneCrl()

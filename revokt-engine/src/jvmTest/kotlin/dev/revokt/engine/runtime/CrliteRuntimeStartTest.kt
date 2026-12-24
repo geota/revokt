@@ -649,31 +649,47 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
     @Test
     fun `a sole-seed decode cancelled during prepare closes the prepared generation and installs nothing`() {
         val engine = TestEngine()
-        var activated = false
         var cancelled = false
         engine.onPrepare = { cancelled = true }
-        engine.onActivate = { activated = true }
         val runtime = runtime(source(Seed()), engine)
         assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
         runtime.decodeSeed(now) { cancelled }
         assertEquals(listOf(seedId()), engine.prepared)
         assertEquals(listOf(seedId()), engine.closed, "the prepared generation is closed")
-        assertFalse(activated, "never activated")
-        assertNull(engine.live)
         assertNull(runtime.crlite().generationId, "nothing published")
         assertNothingInstalled(written = true)
         assertTrue(recording.messages.none { "unreadable" in it.second }, "a cancel is no seed fault")
     }
 
     @Test
-    fun `a sole-seed decode whose cancel comes after activate installs the seed`() {
+    fun `a sole-seed decode cancelled during the coverage read closes the prepared generation and installs nothing`() {
         val engine = TestEngine()
         var cancelled = false
-        engine.onActivate = { cancelled = true }
+        engine.coverageEnd = {
+            cancelled = true
+            it.coverageEndMillis
+        }
         val runtime = runtime(source(Seed()), engine)
         assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
         runtime.decodeSeed(now) { cancelled }
-        assertEquals(seedId(), engine.live)
+        assertEquals(listOf(seedId()), engine.closed)
+        assertNull(runtime.crlite().generationId, "nothing published")
+        assertNothingInstalled(written = true)
+    }
+
+    @Test
+    fun `a sole-seed decode whose cancel comes after the publish installs the seed`() {
+        val engine = TestEngine()
+        var cancelled = false
+        val runtime = runtime(source(Seed()), engine)
+        runtime.snapshot.beforePublish = { _, expose ->
+            expose()
+            cancelled = true
+        }
+        assertEquals(CrliteRuntime.SeedStep.DECODE, runtime.startSeedHeader(soleSeed = true))
+        runtime.decodeSeed(now) { cancelled }
+        assertTrue(cancelled, "the publish ran")
+        assertEquals(emptyList(), engine.closed)
         assertEquals(seedId(), runtime.crlite().generationId)
         assertIs<StoreRead.Found<*>>(store.pointer())
     }

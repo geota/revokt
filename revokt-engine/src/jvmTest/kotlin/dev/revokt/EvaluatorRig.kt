@@ -7,6 +7,7 @@ package dev.revokt
 
 import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.evaluate.servedBy
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.Handshakes
@@ -38,13 +39,19 @@ import java.util.IdentityHashMap
 internal class EvaluatorRig(
     f: WalkerFixture,
     var policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-    var generation: GenerationSnapshot = snapshot(),
-    engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
+    generation: GenerationSnapshot = snapshot(),
+    private val engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     fallback: PathBuilderFallback? = null,
     clock: () -> Long = { NOW },
     verifier: (SignatureVerifier) -> SignatureVerifier = { it },
     decidePresented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
 ) {
+    /** What the next evaluation reads, its `CRLITE` generation the rig's engine's ([servedBy]). */
+    var generation: GenerationSnapshot = generation.servedBy(engine)
+        set(value) {
+            field = value.servedBy(engine)
+        }
+
     var lifecycle: RevoktLifecycle = RevoktLifecycle.STARTED
     var indexed: IndexedSnapshot? = indexed(f.snapshot, WalkerHarness.SNAPSHOT_ID)
     var lifecycleReads = 0
@@ -74,7 +81,7 @@ internal class EvaluatorRig(
         RevoktEvaluator(
             lifecycle = { lifecycle.also { lifecycleReads++ } },
             anchors = { indexed.also { anchorReads++ } },
-            generation = { generation.also { generationReads++ } },
+            generation = { this.generation.also { generationReads++ } },
             policy = { policy.form.also { policyReads++ } },
             engine = engine,
             walk =

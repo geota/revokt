@@ -140,16 +140,20 @@ format check (on every placed filter, the full and each delta, each in its own e
 engine does not list fails the install, `FAILED` with `FORMAT_UNSUPPORTED`, §3.2, the previous generation stays live,
 and nothing is offered to `prepare`) → write the generation file (the cap first; not written again when its key holds a
 file that re-hashes) → load it back (Load's steps 1 and 3, keeping the `index.bin` just built, which derives from the
-same records and the same re-hashed bytes) → `prepared = engine.prepare(files)` (validates and decodes into an
-inactive state, the install's only decode of the filters, while the `index.bin` build before it decodes each for its
-coverage; the live generation is untouched; a throw is `SyncOutcome.FAILED` with `ENGINE_FAILED`, `prepared` is never
-activated, `storeFailures++`, and the engine and the published snapshot are untouched; the same holds for every
+same records and the same re-hashed bytes) → `prepared = engine.prepare(files)` (validates and decodes into a
+generation no evaluation can read yet, the install's only decode of the filters, while the `index.bin` build before it
+decodes each for its coverage; a throw, or a generation of another id, is `SyncOutcome.FAILED` with `ENGINE_FAILED`,
+`storeFailures++`, and the published snapshot is untouched; the same holds for every
 `prepare`, the seed's and the `start()` recovery chain's included, where a failure is the corresponding load failure,
 `SEED_UNREADABLE` for the seed; the loader never queries the prepared state: test-plan.md §9.3's engine probes check
-each engine's answers in CI instead) → `engine.activate(prepared)` → publish the generation snapshot with that id
-(`generationEpoch++`; the window between `activate` and publish, i.e. between install and publish is stated: a verdict
-in it carries the new answer under the old epoch during that evaluation) → flip the pointer → write
-`updater.json` → prune (below) (`InstallTest`, its order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
+each engine's answers in CI instead) → read `prepared.coverageEndMillis` (a non-fatal throw is null; a fatal one fails
+the install, stays fatal and is never a refused candidate) → a seed's `ONECRL` writes (onecrl.md §2) → publish the
+generation snapshot that holds `prepared` under its id (`generationEpoch++`; this one write is the install's commit: an
+evaluation reads the old generation, coverage and epoch or the new ones, never a mix, `OneGenerationTest`). A failure
+before evaluations can read that snapshot closes `prepared` and leaves the old snapshot served; one after it, a throw
+on the publish's own way out included, leaves the new one served and never closes it, and the pointer is not flipped
+(spec §3.2 "Ownership", `InstallTest`) → flip the pointer → write `updater.json` → prune (below) (`InstallTest`, its
+order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
 are named by no pointer, so the next attempt reuses them by name (a changeset retried under backoff is the common
 case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). **A late archive fault**: a
 seed's install writes each body as its blob once it matches its signed size and SHA-256, before the archive has been
@@ -163,9 +167,9 @@ counted once by that load whether or not the archive then faults, since the repa
 find; writing a missing one counts nothing of its own. Blobs no generation file names go at the next prune, which `start()` never runs,
 so a seed-only instance keeps them until a re-check installs; the same archive faulting again reuses them and writes
 nothing (`SeedLateFaultTest`, `CrliteRuntimeAdoptTest`; B176). The loader keeps the name of
-the generation the engine serves beside the snapshot. **The re-flip**: a sync whose verified `<ts>` is the served
+the served generation beside the snapshot. **The re-flip**: a sync whose verified `<ts>` is the served
 generation's (`UNCHANGED`) while `current` does not name that generation as `live` (a flip that failed after
-activation, or a pointer that does not read) flips `current` to `{live: the served file, previous: per the candidate
+the publish, or a pointer that does not read) flips `current` to `{live: the served file, previous: per the candidate
 rule above}`, once the served file and its blobs pass Load's steps 1 to 3, with no fetch, no `prepare` and no publish;
 a `current` whose `live` is newer than the served generation and passes Load's steps 1 and 2 (one the start task fell
 back from) is left as it is, so a re-flip never moves the pointer back (`CrliteSyncFailureTest`).
@@ -174,12 +178,12 @@ Else the **heal-install** installs the collection as served, reusing every store
 repairs that stay `UNCHANGED` (the served generation does not change) and write `updater.json` as the install of that
 `<ts>` does (cursor, `lastVerified*` and watermark at `<ts>`), and heal flips: no prune follows
 (`CrliteSyncFailureTest`'s re-flip cases assert `UNCHANGED`; `CrliteDeltaBaseTest`, `StoreModelTest`'s I2). A repair
-that fails is `FAILED` with its failure, as an install's is. A sync-time `prepare()`/`activate()` throw increments `storeFailures` and is `SyncOutcome.FAILED`
-with `ENGINE_FAILED` (cursor and watermark do not advance, so the same changeset is retried under backoff); a store
-write or pointer-flip failure during an install is `FAILED` with `STORE_FAILED` (`storeFailures++`). Decision step 7
-never queries an engine for a dataset whose snapshot has no generation; `CrliteQueryResult.NO_DATA` from an engine
-while the snapshot holds a generation for that dataset is reported as `ENGINE_ERROR(ENGINE)`, never as nothing, so an
-injected engine's install failure is visible, not silent (in `DEFAULT` it allows, loudly). **Every loader task catches
+that fails is `FAILED` with its failure, as an install's is. A sync-time `prepare()` throw increments `storeFailures`
+and is `SyncOutcome.FAILED` with `ENGINE_FAILED` (cursor and watermark do not advance, so the same changeset is retried
+under backoff); a store write or pointer-flip failure during an install is `FAILED` with `STORE_FAILED`
+(`storeFailures++`). Decision step 7 queries only the generation its snapshot holds, and nothing when it holds none;
+`CrliteQueryResult.NO_DATA` from that generation is reported as `ENGINE_ERROR(ENGINE)`, never as nothing, so an
+injected engine's fault is visible, not silent (in `DEFAULT` it allows, loudly). **Every loader task catches
 `Throwable`**: an `OutOfMemoryError` during an install is `SyncOutcome.FAILED` for that sync, `storeFailures++`;
 nothing escapes the loader thread.
 **Prune** keeps the generation files the pointer names, every generation file newer than its `live` that passes
@@ -209,7 +213,8 @@ than the seed is therefore not decoded at `start()`, and damage to it is counted
 it as a `previous` candidate. A blob or generation file is durable before the pointer names it, and only prune
 deletes, so a `current` that reads names a generation whose file and blobs are on disk; only damage breaks that, and
 the load then falls down the chain. Install-time memory peak
-≤ 3× resident + one body; decoded immutable filters are shared across generations by
+≤ 3× resident + one body, and beside it each replaced generation an evaluation still running has read, which stays in
+memory until the last such evaluation ends; decoded immutable filters are shared across generations by
 `GenerationFiles.sha256(name)`; decoding uses bulk
 `ByteBuffer.asLongBuffer().get(LongArray)`. Allocation budgets per decoder: filter ≤ len + 1 MiB +
 entries × 128 B; JSON ≤ 20·len + 64 KiB on any input, asserted on every fuzz and replay input, and ≤ 4·len + 64 KiB on
@@ -234,28 +239,28 @@ malformed `updater.json` reads as absent. Each store fault is counted once, wher
 `start()` never prunes and never deletes. At `sync()`'s seed re-check (§4) every `updater.json` the load writes
 records the attempt, and its install prunes as a sync install does (`CrliteRuntimeSeedSyncTest`).
 - **(a) A trustworthy pointer**: `current` reads, its `live` passes Load's steps 1 and 2, and, when it is not older
-  than the seed's `<ts>`, it loads. When the generation the engine serves is not older than the seed, the seed is
+  than the seed's `<ts>`, it loads. When the served generation is not older than the seed, the seed is
   skipped and nothing is written; at `sync()`'s re-check, only the attempt and the success (`CrliteRuntimeSeedSyncTest`, `SyncGateTest`). Otherwise
   the seed installs.
 - **(b) Anything else** (no pointer, a malformed one, or a `live` that does not load): **the adopt scan**. Every key
   under `generations/` whose last segment is 64 lowercase hex characters goes through Load's step 1, and a file that
   fails it counts one store failure, unless the same start already counted it (a `live` or `previous` the chain failed
   to load is passed over, never counted twice). The candidates are the files whose `<ts>` is newer than the seed's and not older
-  than the generation the engine serves, the `previous` the chain fell back to apart (it stays
+  than the served generation, the `previous` the chain fell back to apart (it stays
   served, and the scan passes over it without counting it); from the newest down, ties broken by name, each runs Load's steps 2 to 4, every filter decoded whole rather than read for its
   coverage alone, so no generation `prepare` would refuse is adopted (`SeedAdoptTest`), and,
   when its `signerLeafSha256` is the SHA-256 of the seed's verified leaf, its `signature` must verify over the
   canonical serialisation of its `records` (a generation signed by another leaf is trusted at the OS level, as every
   stored generation is). The first that passes is adopted in the install's order, at `start()` and at `sync()`'s
-  re-check alike: it is served first (Load, `prepare`, `activate`, publish), and only then is `current` flipped to
+  re-check alike: it is served first (Load, `prepare`, publish), and only then is `current` flipped to
   `{live: <it>, previous: per the candidate rule, the generation served before first}` and `updater.json` written from
   the record read (an absent or malformed one replaced) with its watermark raised to max(the stored watermark, the
   adopted `<ts>`); nothing else is written, and the seed is not installed. A serve that fails counts one store failure
   and writes nothing, so the store never names a generation the engine refused: at `start()` the scan goes on to the
   next candidate, then to the seed, and the refused generation is no `previous` of that start's flips and installs
   nor its chain's fallback, its file kept; at the re-check the load fails and the next re-check runs rule (b) again.
-  `close()`'s cancellation is read between the adoptee's `prepare` and `activate`, as an install's is (§5.1 outcome
-  (i)): seen there, nothing is activated or written and no further candidate is tried. The flip refuses a target that
+  `close()`'s cancellation is read between the adoptee's `prepare` and its publish, as an install's is (§5.1 outcome
+  (i)): seen there, nothing is published or written and no further candidate is tried. The flip refuses a target that
   no longer reads through Load's steps 1 and 2, before either write. A fatal error of the serve at `start()` ends the
   store step and the start attempt with it (`SeedAdoptTest`, `CrliteRuntimeAdoptTest`, `CrliteRuntimeSeedSyncTest`,
   `OneCrlSeedTest`). Each candidate that fails counts one

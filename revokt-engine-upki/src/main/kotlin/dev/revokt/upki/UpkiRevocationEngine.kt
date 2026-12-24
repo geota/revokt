@@ -27,7 +27,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.Volatile
 
 /**
@@ -37,43 +36,37 @@ import kotlin.concurrent.Volatile
  * - [prepare] writes the generation's files verbatim into a fresh directory under the work directory (upki reads them
  *   from `<cache-dir>/revocation/`), writes a TOML config whose `cache-dir` is that directory, and opens a shim handle
  *   over it; the [PreparedGeneration] owns the handle and the directory, and its `query` runs `revokt_upki_check`.
- * - [activate] publishes it with an atomic swap and releases the previous generation, whose handle is freed and
- *   directory deleted once the queries in flight on it drain (a per-handle in-flight counter).
- * - [PreparedGeneration.close] without [activate] frees the handle and deletes the directory; [close] does so for the
- *   live generation and every one still prepared, after waiting for in-flight queries (a prepared generation's
- *   included) at most [RevoktLimits.ENGINE_CLOSE_DRAIN]. A release that throws does not keep the others from theirs.
- * - [query] passes the extracted triple to upki unchanged and maps upki's result by the fixed table ([toCrlite]): an
- *   empty SCT list reaches upki, which answers `NOT_COVERED` (spec §3.2, one class with `NO_SCTS`).
- * - [coverageEndMillis], the live generation's and each prepared one's, is read from `index.bin` by revokt's own reader.
+ * - [PreparedGeneration.close] discards it: its handle is freed and its directory deleted once the queries in flight on
+ *   it leave (a per-handle in-flight counter).
+ * - A generation that is not discarded is kept until [close], replaced or not, since a reader may still hold it: one
+ *   native handle and one directory each, a cost only this CI-only engine takes. [close] waits for in-flight queries at
+ *   most [RevoktLimits.ENGINE_CLOSE_DRAIN], then releases every one; a release that throws does not keep the others
+ *   from theirs, and a handle a query is still on is freed when that query leaves.
+ * - A query passes the extracted triple to upki unchanged and maps upki's result by the fixed table ([toCrlite]): an
+ *   empty SCT list reaches upki, which answers `NOT_COVERED` (spec §3.2, one class with `NO_SCTS`). It never throws.
+ * - A generation's coverage end is read from `index.bin` by revokt's own reader.
  *
  * [prepare] throws [IllegalArgumentException] for a format outside [formats] or a malformed `index.bin`, and
- * [IllegalStateException] after [close] or when the shim refuses the config; [activate] throws
- * [IllegalArgumentException] for a prepared generation from another engine and [IllegalStateException] after [close]
- * or for one already activated or discarded. [query] never throws.
+ * [IllegalStateException] after [close] or when the shim refuses the config.
  */
 @RevoktInternalApi
 public class UpkiRevocationEngine internal constructor(
     private val shim: UpkiShim,
     private val workDir: Path,
     private val drainMillis: Long,
-    /** The tests' seam: run by [query] after it reads the live generation and before it enters that generation's handle. */
-    private val afterRead: (() -> Unit)? = null,
 ) : RevocationEngine {
     /** An engine over the shim at [library] (the one native artifact it loads), with generations under [workDir]. */
     public constructor(library: Path, workDir: Path) :
         this(PanamaUpkiShim.load(library), workDir, RevoktLimits.ENGINE_CLOSE_DRAIN)
 
-    /** Swapped with getAndSet only, so activate() and clear() each release exactly the generation they replaced. */
-    private val live = AtomicReference<Prepared?>(null)
-
-    /** Queries and activations in flight, with [CLOSING] set once close() starts (as the Kotlin engine counts them). */
+    /** Queries in flight, with [CLOSING] set once close() starts (as the Kotlin engine counts them). */
     private val gate = AtomicInteger(0)
     private val closeOnce = AtomicBoolean(false)
 
     @Volatile private var closed = false
     private val drained = CountDownLatch(1)
 
-    /** Every generation whose handle is not yet released, prepared or live: close() releases them all. */
+    /** Every generation prepared here and not discarded: close() releases them all. */
     private val held: MutableSet<Prepared> = ConcurrentHashMap.newKeySet()
 
     override val formats: Set<FilterFormat> =
@@ -84,8 +77,6 @@ public class UpkiRevocationEngine internal constructor(
 
     /** `"upki"`, the `engineName` of its `ENGINE_ERROR` findings (test-plan.md §9.3). */
     override val name: String get() = "upki"
-
-    override val coverageEndMillis: Long? get() = live.get()?.coverageEndMillis
 
     private val closing: Boolean get() = gate.get() and CLOSING != 0
 
@@ -122,31 +113,7 @@ public class UpkiRevocationEngine internal constructor(
         }
     }
 
-    /** Admitted through the gate like a query, so a concurrent close() waits for the swap and then releases it. */
-    override fun activate(prepared: PreparedGeneration) {
-        require(prepared is Prepared && prepared.engine === this) { "$prepared was not prepared by this engine" }
-        val entered = gate.incrementAndGet()
-        try {
-            check(entered and CLOSING == 0) { "the engine is closed" }
-            check(prepared.state.compareAndSet(Prepared.READY, Prepared.ACTIVE)) {
-                val why = if (prepared.state.get() == Prepared.ACTIVE) "has already been activated" else "was discarded"
-                "${prepared.generationId} $why"
-            }
-            live.getAndSet(prepared)?.release()
-            // Admitted before close() but stalled past its drain limit: close() has already released every generation.
-            if (closed) live.getAndSet(null)?.release()
-        } finally {
-            leave()
-        }
-    }
-
-    override fun clear() {
-        live.getAndSet(null)?.release()
-    }
-
-    override fun query(q: CrliteQuery): CrliteQueryResult = gated { answer(q) }
-
-    /** [answer] through the close gate, for the live generation's queries and every prepared one's. */
+    /** A generation's [answer] through the close gate. */
     private inline fun gated(answer: () -> CrliteQueryResult): CrliteQueryResult {
         val entered = gate.incrementAndGet()
         try {
@@ -159,24 +126,13 @@ public class UpkiRevocationEngine internal constructor(
         }
     }
 
-    /** The live generation's answer; a generation released after it was read (swapped or cleared) is read again. */
-    private fun answer(q: CrliteQuery): CrliteQueryResult {
-        while (true) {
-            val generation = live.get() ?: return CrliteQueryResult.NO_DATA
-            afterRead?.invoke()
-            generation.handle.query(q)?.let { return it }
-            // Released while still live: nothing releases the live generation, so fail closed rather than spin.
-            if (live.get() === generation) return CrliteQueryResult.ENGINE_ERROR
-        }
-    }
-
     private fun leave() {
         if (gate.decrementAndGet() == CLOSING) drained.countDown()
     }
 
     /**
-     * Idempotent. Refuses new queries at once, waits for in-flight ones at most the drain limit, then releases the live
-     * generation and every prepared one. An interrupt ends the wait early and stays set; close() never throws for it.
+     * Idempotent. Refuses new queries at once, waits for in-flight ones at most the drain limit, then releases every
+     * generation held. An interrupt ends the wait early and stays set; close() never throws for it.
      * Every generation is released even when one's release throws: the first fatal throw, else the first throw, leaves
      * close() at the end, with the others suppressed ([Failures]).
      */
@@ -189,7 +145,6 @@ public class UpkiRevocationEngine internal constructor(
             Thread.currentThread().interrupt()
         } finally {
             closed = true
-            live.set(null)
             releaseHeld()
         }
     }
@@ -200,19 +155,17 @@ public class UpkiRevocationEngine internal constructor(
         failures.primary?.let { throw it }
     }
 
-    override fun toString(): String = "UpkiRevocationEngine(live=${live.get()?.generationId})"
-
     private class Prepared(
         val engine: UpkiRevocationEngine,
         override val generationId: String,
         val handle: Handle,
         override val coverageEndMillis: Long?,
     ) : PreparedGeneration {
-        val state = AtomicInteger(READY)
+        @Volatile private var discarded = false
 
         override fun query(q: CrliteQuery): CrliteQueryResult =
             engine.gated {
-                if (state.get() == DISCARDED) {
+                if (discarded) {
                     CrliteQueryResult.ENGINE_ERROR
                 } else {
                     handle.query(q) ?: CrliteQueryResult.ENGINE_ERROR
@@ -225,18 +178,12 @@ public class UpkiRevocationEngine internal constructor(
             handle.release()
         }
 
-        /** Discards an unactivated generation; a no-op once it is active. */
         override fun close() {
-            if (state.compareAndSet(READY, DISCARDED)) release()
+            discarded = true
+            release()
         }
 
         override fun toString(): String = "PreparedGeneration($generationId)"
-
-        companion object {
-            const val READY = 0
-            const val ACTIVE = 1
-            const val DISCARDED = 2
-        }
     }
 
     /**

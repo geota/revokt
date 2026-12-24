@@ -479,7 +479,7 @@ class RevoktLifecycleTest {
      */
     private fun heldDecode(
         at: CountDownLatch,
-        afterActivate: Boolean = false,
+        afterPublish: Boolean = false,
         store: RevoktStorage = RevoktStorage.inMemory(),
         seed: ScriptedSeed = ScriptedSeed({ TestSeed.bytes }),
         trust: ScriptedTrust? = null,
@@ -493,15 +493,16 @@ class RevoktLifecycleTest {
         val counting =
             CountingEngine(
                 onPrepare = {
-                    if (!afterActivate) hold()
+                    if (!afterPublish) hold()
                     prepare()
                 },
-                onActivate = { if (afterActivate) hold() },
             )
         val builder = TestSeed.soleSeed(seed, counting).storage(store)
         trust?.let { builder.platformTrust = it }
         verifier?.let { builder.signatureVerifier(it) }
-        return builder.build().also { opened += it } to counting
+        val revokt = builder.build().also { opened += it }
+        if (afterPublish) revokt.afterPublish { if (revokt.servedCrlite != null) hold() }
+        return revokt to counting
     }
 
     /** Whether [store] is free again: another instance on it starts, which a held identity or lock would refuse. */
@@ -553,7 +554,8 @@ class RevoktLifecycleTest {
                 assertNull(first.failure.get())
                 assertNull(second.failure.get())
                 assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
-                assertEquals(1, counting.activates.get())
+                assertNotNull(revokt.servedCrlite)
+                assertEquals(0, counting.discards.get())
             }
         }
     }
@@ -576,7 +578,7 @@ class RevoktLifecycleTest {
         assertTrue(e is IllegalStateException && e.message == "closed", "$e")
         assertNull(closer.failure.get())
         assertEquals(1, counting.prepares.get())
-        assertEquals(0, counting.activates.get(), "outcome (i): never activated")
+        assertNull(revokt.servedCrlite, "outcome (i): never published")
         assertEquals(1, counting.discards.get(), "the prepared generation is closed")
         assertEquals(1, counting.closes.get())
         assertEquals(1, counting.discardsAtClose, "engine.close() ran once the decode thread had closed its generation")
@@ -586,19 +588,19 @@ class RevoktLifecycleTest {
     }
 
     @Test
-    fun `fixture h close after the decode activated leaves the written generation, and start throws closed`() {
-        val activated = CountDownLatch(1)
+    fun `fixture h close after the decode published leaves the written generation, and start throws closed`() {
+        val published = CountDownLatch(1)
         val store = RevoktStorage.inMemory()
-        val (revokt, counting) = heldDecode(activated, afterActivate = true, store = store)
+        val (revokt, counting) = heldDecode(published, afterPublish = true, store = store)
         val starter = Call("decoding-start") { revokt.start() }
-        assertTrue(activated.await(30, TimeUnit.SECONDS))
+        assertTrue(published.await(30, TimeUnit.SECONDS))
+        assertNotNull(revokt.servedCrlite, "outcome (ii): the decoder missed the flag")
         val closer = Call("closer") { revokt.close() }
         awaitParked(closer.thread)
         released.countDown()
         assertTrue(starter.ended() && closer.ended())
         val e = starter.failure.get()
         assertTrue(e is IllegalStateException && e.message == "closed", "$e")
-        assertEquals(1, counting.activates.get(), "outcome (ii): the decoder missed the flag")
         assertEquals(0, counting.discards.get())
         assertEquals(1, counting.closes.get())
         val names = store.backend.names()
@@ -607,7 +609,7 @@ class RevoktLifecycleTest {
     }
 
     @Test
-    fun `fixture h a gap trust manager whose snapshot fails throws after activate, and the retry decodes nothing`() {
+    fun `fixture h a gap trust manager whose snapshot fails throws after the publish, and the retry decodes nothing`() {
         val decoding = CountDownLatch(1)
         val reads =
             java.util.concurrent.atomic
@@ -645,7 +647,7 @@ class RevoktLifecycleTest {
         val e = starter.failure.get()
         assertTrue(e is IllegalStateException && "unavailable" in e.stackTraceToString(), "$e")
         assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
-        assertEquals(1, counting.activates.get(), "outcome (iii): thrown after activate")
+        assertNotNull(revokt.servedCrlite, "outcome (iii): thrown after the publish")
         assertTrue(store.backend.names().any { it.endsWith("/current") }, "the stored generation is complete")
         assertNull(manager.anchors)
         val verified = verifications.get()

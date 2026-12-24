@@ -9,6 +9,7 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.GenerationFile
@@ -61,9 +62,16 @@ internal class SeedAdoptTest : SeedFixture() {
                 1,
                 mapOf(
                     Dataset.CRLITE to
-                        DatasetGeneration("$at/x", Freshness.RECORD_LAST_MODIFIED, false, at, null, false, true),
+                        DatasetGeneration(
+                            "$at/x",
+                            Freshness.RECORD_LAST_MODIFIED,
+                            false,
+                            at,
+                            null,
+                            false,
+                            true,
+                        ).served(),
                 ),
-                null,
             ),
         )
     }
@@ -128,7 +136,7 @@ internal class SeedAdoptTest : SeedFixture() {
         val record = updater()
         val engine = TestEngine()
         storage.failWrite = { if (it == pointerKey) IOException("flip") else null }
-        failed(load(Seed(), engine = engine), "flip", activated = true)
+        failed(load(Seed(), engine = engine), "flip", served = true)
         assertEquals(listOf("${ts + hour}/${delta.id}"), engine.prepared, "served before the flip")
         assertEquals(newer, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile)
         assertEquals(StoreRead.Absent, store.pointer())
@@ -179,7 +187,7 @@ internal class SeedAdoptTest : SeedFixture() {
     @Test
     fun `a target that no longer reads at its flip is never pointed to, though published, and nothing is written`() {
         // A valid pointer {live: missing, previous: A}: A serves, then its file goes, is damaged, or its read or the
-        // pointer's throws before the flip. The engine serves A (activated), and neither current nor updater.json is
+        // pointer's throws before the flip. A is served, and neither current nor updater.json is
         // written: the flip refuses a target that does not read as itself (#589 review).
         val a = installedAt(ts + hour)
         val key = store.generationKey(a)
@@ -200,10 +208,14 @@ internal class SeedAdoptTest : SeedFixture() {
             reset(keepStore = true)
             val before = contents()
             val engine = TestEngine()
-            engine.onActivate = fault
+            // Before the publish: serving a stored generation reads the store no more, so the flip is what meets it.
+            engine.coverageEnd = {
+                fault()
+                it.coverageEndMillis
+            }
             val load = loader(source(Seed()), engine).load(ts + hour)
             storage.failRead = { null }
-            failed(load, "", activated = true)
+            failed(load, "", served = true)
             assertEquals(a, snapshot.snapshot.datasets[Dataset.CRLITE]?.generationFile, "$what: served")
             assertEquals(before[pointerKey], contents()[pointerKey], "$what: current unchanged")
             assertEquals(before[updaterKey], contents()[updaterKey], "$what: updater.json unchanged")

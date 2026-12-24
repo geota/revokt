@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.LogLevel
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.engine.runtime.AnchorRefresh
@@ -214,7 +215,7 @@ internal class LoaderRebuilds(
      * it for the contract.
      */
     @Suppress("ForbiddenVoid") // The loader task's future: CompletableFuture<Void>, as a rebuild's.
-    fun publishTestGeneration(install: (TestDataEngine) -> String) {
+    fun publishTestGeneration(install: (TestDataEngine) -> PreparedGeneration) {
         runtime.testDataEngine(config.engineFormats)
         check(Thread.currentThread() !== loaderThread) {
             "publishTestGeneration() on the revokt loader thread, which it would wait for (spec testing.md)"
@@ -251,7 +252,7 @@ internal class LoaderRebuilds(
      */
     @Suppress("ForbiddenVoid", "TooGenericExceptionCaught") // Any throwable goes to the caller through [future].
     private fun testGenerationTask(
-        install: (TestDataEngine) -> String,
+        install: (TestDataEngine) -> PreparedGeneration,
         future: CompletableFuture<Void>,
     ) {
         try {

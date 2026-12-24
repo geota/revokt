@@ -11,8 +11,10 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.seedArchiveUnreadable
+import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -23,13 +25,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * onecrl.md §2's write everything, then activate once (B172): the commit gate passes the archive whole before either
- * part writes, staging `CRLITE`'s verified attachments as unreferenced blobs that its install reads (the archive is never
- * read again), and the `ONECRL` part writes between `CRLITE`'s `prepare` and its `activate`, so that activation and one
- * publish carry both datasets, at `start()` and at `resetState()`.
+ * onecrl.md §2's write everything, then publish once (B172, B178): the commit gate passes the archive whole before
+ * either part writes, staging `CRLITE`'s verified attachments as unreferenced blobs that its install reads (the archive
+ * is never read again), and the `ONECRL` part writes between `CRLITE`'s `prepare` and its publish, so that one publish
+ * carries both datasets, at `start()` and at `resetState()`.
  */
 internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     /** A runtime over [scripted] started at [now], with its opens reset to 0. */
@@ -80,6 +83,9 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             override fun close(): Unit = throw IOException("the close failed")
         }
 
+    /** The `CRLITE` generation handshakes query. */
+    private fun CrliteRuntime.handle(): CrliteHandle? = snapshot.snapshot.crlite
+
     private fun CrliteRuntime.seedUnreadable(): List<Dataset?> =
         state(RevoktLifecycle.STARTED, Enforcement.ENFORCE, emptyList(), null, now)
             .warnings
@@ -108,7 +114,6 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     fun `resetState() over an archive that fails after one attachment writes neither part, one blob unreferenced`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
         scripted.bytes = newer()
         // The reset's read takes 3 opens, the commit gate the 4th.
         scripted.fault = 3 to { cutAfterFirst(it) }
@@ -117,11 +122,10 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         assertEquals(1, store.blobNames().size, "the one attachment delivered is staged, unreferenced")
         assertEquals(emptySet(), store.generationNames())
         assertEquals(emptySet(), oneCrlStore.generationNames())
-        // A seed that does not load is a re-run that resolved with no generation: the empty snapshot, then the engine
-        // cleared (spec §4 resetState()), never a part of the faulted archive.
+        // A seed that does not load is a re-run that resolved with no generation: the empty snapshot (spec §4
+        // resetState()), never a part of the faulted archive.
         assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
         assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
-        assertNull(engine.live)
     }
 
     @Test
@@ -195,48 +199,45 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a handshake during a blocked OneCRL write sees the old engine under the old snapshot, at start and reset`() {
+    fun `a handshake during a blocked OneCRL write sees the old generation, at start and at a reset`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = runtime(scripted.source)
-        val engine = runtime.engine as TestEngine
-        val seen = ArrayList<Pair<String?, String?>>()
+        val seen = ArrayList<CrliteHandle?>()
         val atFlip = ArrayList<String?>()
         // The OneCRL generation write, paused: what a handshake reads then. CRLite's pointer flip follows its publish:
-        // what was published with the activation.
+        // what that publish carried.
         storage.failWrite = {
             if (it.startsWith("onecrl/all/generations/")) {
-                seen += engine.live to runtime.dataset(Dataset.CRLITE)?.generationId
+                seen += runtime.handle()
                 assertEquals(1, store.generationNames().size, "CRLite's generation file is written before")
             }
             if (it == pointerKey) atFlip += runtime.dataset(Dataset.ONECRL)?.generationId
             null
         }
         start(runtime)
-        assertEquals(listOf<Pair<String?, String?>>(null to null), seen, "no engine generation, none published")
-        assertEquals(listOf<String?>("$oneTs"), atFlip, "CRLite's activation published OneCRL with it")
-        val first = runtime.dataset(Dataset.CRLITE)?.generationId
-        assertEquals(first, engine.live)
+        assertEquals(listOf<CrliteHandle?>(null), seen, "none published")
+        assertEquals(listOf<String?>("$oneTs"), atFlip, "CRLite's publish carried OneCRL")
+        val first = assertNotNull(runtime.handle())
         assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId, "one publish carried both")
         seen.clear()
         atFlip.clear()
         scripted.bytes = newer()
         runtime.reset { now + hour }
-        assertEquals(listOf(first to first), seen, "the old engine under the old snapshot")
-        assertEquals(listOf<String?>("${oneTs + hour}"), atFlip, "the reset's activation published OneCRL with it")
-        assertEquals("${ts + hour}/${delta.id}", engine.live)
-        assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId)
+        assertEquals(listOf<CrliteHandle?>(first), seen, "the old generation under the old snapshot")
+        assertEquals(listOf<String?>("${oneTs + hour}"), atFlip, "the reset's publish carried OneCRL")
+        assertEquals("${ts + hour}/${delta.id}", runtime.handle()?.generationId)
         assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId)
     }
 
     @Test
-    fun `an interrupt before CRLite's reset activation swaps nothing - both old generations stay`() {
+    fun `an interrupt before CRLite's reset publish swaps nothing - both old generations stay`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
-        // close()'s interrupt lands during the OneCRL write, after CRLite's prepare and before its activate.
+        // close()'s interrupt lands during the OneCRL write, after CRLite's prepare and before its publish.
         storage.failWrite = {
             if (it.startsWith("onecrl/all/generations/")) Thread.currentThread().interrupt()
             null
@@ -244,7 +245,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         try {
             runtime.reset { now + hour }
             assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -254,20 +255,21 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a OneCRL read unresolved after CRLite's prepare stops the activation - both old generations stay`() {
+    fun `a OneCRL read unresolved after CRLite's prepare stops the publish - both old generations stay`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
-        // The reset's probe reads the OneCRL pointer; the part's own read, between CRLite's prepare and activate, throws.
+        // The reset's probe reads the OneCRL pointer; the part's own read, between CRLite's prepare and publish,
+        // throws.
         var reads = 0
         storage.failRead = { if (it == "onecrl/all/current" && reads++ > 0) IOException("disk") else null }
         try {
             runtime.reset { now + hour }
             assertTrue(reads > 1, "the part's read ran")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -280,6 +282,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
         val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -288,7 +291,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             runtime.reset { now + hour }
             assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
             assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL write once the cancel is visible")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -300,7 +303,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     fun `close()'s signal without an interrupt stops the reset before OneCRL writes - both old generations stay`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -309,16 +312,16 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         assertFalse(Thread.currentThread().isInterrupted)
         assertNotNull(end.failure, "the reset fails")
         assertEquals(emptySet(), oneCrlStore.generationNames(), "no OneCRL write")
-        assertEquals(crlite, engine.live, "never activated")
+        assertSame(held, runtime.handle(), "never published")
         assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
         assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
     }
 
     @Test
-    fun `a fatal error in OneCRL's pointer write stops CRLite's activation and fails the reset`() {
+    fun `a fatal error in OneCRL's pointer write stops CRLite's publish and fails the reset`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -326,7 +329,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         try {
             val end = runtime.reset { now + hour }
             assertIs<OutOfMemoryError>(end.fatal, "the reset fails with the fatal error")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -335,8 +338,9 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a fatal coverage getter after CRLite's reset activation clears CRLite, publishes OneCRL, fails the reset`() {
-        // The getter alone, beside close()'s latched signal, and beside the thread's interrupt flag.
+    fun `a fatal coverage getter in a reset keeps both old generations, writes no OneCRL and fails the call`() {
+        // The getter alone, beside close()'s latched signal, and beside the thread's interrupt flag. It runs before the
+        // one publish, so nothing it does can part the datasets (#576).
         val latches: List<Pair<String, (CrliteRuntime) -> Unit>> =
             listOf(
                 "alone" to { _ -> },
@@ -348,6 +352,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             val scripted = Scripted(seed2().bytes())
             val runtime = started(scripted)
             val engine = runtime.engine as TestEngine
+            val before = runtime.snapshot.snapshot
             scripted.bytes = newer()
             var ran = 0
             engine.coverageEnd = {
@@ -357,18 +362,14 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             }
             try {
                 val end = runtime.reset { now + hour }
-                assertTrue(ran > 0, "$name: the getter ran")
+                assertEquals(1, ran, "$name: the getter ran")
                 assertIs<OutOfMemoryError>(end.fatal, "$name: the fatal error reaches the caller")
-                assertNull(engine.live, "$name: CRLite cleared")
-                assertNull(runtime.dataset(Dataset.CRLITE)?.generationId, "$name: no CRLite published")
-                assertEquals(
-                    "${oneTs + hour}",
-                    runtime.dataset(Dataset.ONECRL)?.generationId,
-                    "$name: OneCRL published",
-                )
+                assertSame(before, runtime.snapshot.snapshot, "$name: both old generations stay")
+                assertEquals(listOf("${ts + hour}/${delta.id}"), engine.closed, "$name: the candidate is discarded")
+                assertEquals(emptySet(), oneCrlStore.generationNames(), "$name: no OneCRL write")
+                assertIs<StoreRead.Absent>(store.pointer(), "$name: no flip")
             } finally {
                 Thread.interrupted()
-                engine.coverageEnd = { null }
             }
         }
     }
@@ -396,12 +397,11 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
 
     /**
      * A reset with a fatal error injected at one source ([name]): [arm] installs it, calling `fire` the moment it
-     * throws. Fatal first: it reaches the caller, no OneCRL write follows it, and, before activation, both old
-     * generations stay live; a staging write's counts its store failure.
+     * throws. Fatal first: it reaches the caller, no OneCRL write follows it, and both old
+     * generations stay published; a staging write's counts its store failure.
      */
     private class FatalSource(
         val name: String,
-        val beforeActivation: Boolean = true,
         val countsStore: Boolean = false,
         val arm: OneCrlSeedCommitTest.(Scripted, TestEngine, OneCrlFatal, () -> Unit) -> Unit,
     )
@@ -444,7 +444,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
                 FatalSource("CRLite's prepare") { _, engine, _, fire ->
                     engine.onPrepare = { oom(fire, "prepare") }
                 },
-                FatalSource("the coverage getter", beforeActivation = false) { _, engine, _, fire ->
+                FatalSource("the coverage getter") { _, engine, _, fire ->
                     engine.coverageEnd = { oom(fire, "coverage") }
                 },
             )
@@ -454,6 +454,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             val scripted = Scripted(seed2().bytes())
             val runtime = started(scripted, verifier)
             val engine = runtime.engine as TestEngine
+            val held = runtime.handle()
             val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
             val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
             val failures = runtime.counters.storeFailureCount
@@ -472,13 +473,9 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
                 assertIs<OutOfMemoryError>(end.fatal, "${source.name}: the fatal error reaches the caller")
                 assertEquals(end.fatal, end.failure, "${source.name}: never a success")
                 assertEquals(emptyList(), after, "${source.name}: no OneCRL write after it")
-                if (source.beforeActivation) {
-                    assertEquals(crlite, engine.live, "${source.name}: never activated")
-                    assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId, source.name)
-                    assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId, source.name)
-                } else {
-                    assertEquals(engine.live, runtime.dataset(Dataset.CRLITE)?.generationId, source.name)
-                }
+                assertSame(held, runtime.handle(), "${source.name}: never published")
+                assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId, source.name)
+                assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId, source.name)
                 if (source.countsStore) {
                     assertTrue(runtime.counters.storeFailureCount > failures, "${source.name}: a store failure")
                 }
@@ -505,7 +502,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
 
     /**
      * A reset in which close() latches during the first OneCRL store [read] or [write] that matches (the call itself
-     * returns normally): no OneCRL write follows it, CRLite never activates, the reset fails and both old generations
+     * returns normally): no OneCRL write follows it, CRLite never publishes, the reset fails and both old generations
      * stay published.
      */
     private fun assertNoOneCrlWriteAfter(
@@ -514,7 +511,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     ) {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -540,7 +537,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             assertTrue(latched, "the latch ran")
             assertNotNull(end.failure, "the reset fails")
             assertEquals(emptyList(), after, "no OneCRL write after the cancellation")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -550,10 +547,10 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a fatal error in OneCRL's generation write stops CRLite's activation and fails the reset`() {
+    fun `a fatal error in OneCRL's generation write stops CRLite's publish and fails the reset`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -561,7 +558,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         try {
             val end = runtime.reset { now + hour }
             assertIs<OutOfMemoryError>(end.fatal, "the reset fails with the fatal error")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -573,7 +570,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     fun `a cancellation latched during OneCRL's store read stops its writes - both old generations stay`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
+        val held = runtime.handle()
         val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
         val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
         scripted.bytes = newer()
@@ -594,7 +591,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
             assertTrue(reads > 1, "the part's read ran")
             assertNotNull(end.failure, "the reset fails")
             assertEquals(emptyList(), writes, "no OneCRL write after the cancellation")
-            assertEquals(crlite, engine.live, "never activated")
+            assertSame(held, runtime.handle(), "never published")
             assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
             assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
         } finally {
@@ -621,19 +618,16 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `an interrupt after CRLite's reset install activated completes the swap, never splits it`() {
+    fun `an interrupt after CRLite's reset install published completes the swap, never splits it`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
-        val engine = runtime.engine as TestEngine
         scripted.bytes = newer()
-        // The pointer write after activate is interrupted.
+        // The pointer write after the publish is interrupted.
         storage.failWrite = { if (it == pointerKey) InterruptedException("interrupted") else null }
         try {
             runtime.reset { now + hour }
             assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
-            val published = runtime.dataset(Dataset.CRLITE)?.generationId
-            assertEquals("${ts + hour}/${delta.id}", engine.live, "the engine holds the new generation")
-            assertEquals(engine.live, published, "the snapshot publishes the generation the engine holds")
+            assertEquals("${ts + hour}/${delta.id}", runtime.handle()?.generationId, "the new generation is served")
             assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId, "with OneCRL's")
         } finally {
             Thread.interrupted()

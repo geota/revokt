@@ -71,7 +71,6 @@ internal open class InstallFixture {
         GenerationSnapshot(
             0,
             mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, true, false)),
-            null,
         )
     protected val snapshot = SnapshotRef(empty)
     protected val now = 1_792_600_000_000
@@ -98,12 +97,15 @@ internal open class InstallFixture {
 
     protected fun installed(result: InstallResult): InstallResult.Installed = assertIs<InstallResult.Installed>(result)
 
-    /** The engine, the snapshot and the pointer are as they were, and nothing was deleted. */
+    /** The id of the generation handshakes query. */
+    protected fun servedId(): String? = snapshot.snapshot.crlite?.generationId
+
+    /** The snapshot and the pointer are as they were, and nothing was deleted. */
     protected fun assertUntouched(
         live: String? = null,
         published: GenerationSnapshot = empty,
     ) {
-        assertEquals(live, engine.live)
+        assertEquals(live, servedId())
         assertSame(published, snapshot.snapshot)
         assertEquals(emptyList(), storage.deletes)
         if (live == null) assertEquals(StoreRead.Absent, store.pointer())

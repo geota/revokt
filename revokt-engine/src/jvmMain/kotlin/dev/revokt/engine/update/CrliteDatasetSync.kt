@@ -35,7 +35,8 @@ import okio.ByteString.Companion.toByteString
  * The CRLite dataset of a Remote Settings source (spec §11's 0.2 row: "CRLite updater and the updater record over
  * `RevoktStorage.inMemory()`"), the first dataset of every sync (§7.1 "Datasets in one sync"): one generation per sync,
  * from the cursor when the store holds one (#141) and the whole collection otherwise (#137), its filters prepared and
- * activated in [engine]. [DatasetSync] holds the steps every dataset shares; these are CRLite's steps 4 to 9:
+ * prepared by [engine] and published. [DatasetSync] holds the steps every dataset shares; these are CRLite's steps 4 to
+ * 9:
  * 4. The schema check and the channel filter ([RemoteSettingsClient.checkRecords]): `SCHEMA_REJECTED`.
  * 5. The generation's records and names ([placeFilters]): not exactly one full, or two attachments that map to one
  *    name, is `INDEX_INCONSISTENT` before any body is fetched.

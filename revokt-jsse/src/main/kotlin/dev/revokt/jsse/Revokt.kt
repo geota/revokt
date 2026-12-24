@@ -17,6 +17,7 @@ import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
 import dev.revokt.PlatformTrust
 import dev.revokt.PolicyDiagnostic
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
@@ -807,8 +808,8 @@ public class Revokt private constructor(
      * The sole-seed decode (spec §4 S bullet, §5.1 lifecycle), on [start]'s thread with the factory lock released, so a
      * [trustManager] read meanwhile blocks only for the lock's short holds, then the lock taken again. `STARTING` stays
      * set throughout. A [close] that ran meanwhile flipped the lifecycle to `CLOSED` and set the cancel flag, which the
-     * install reads between `prepare` and `activate`: whether the decode stopped there (outcome (i), the prepared
-     * generation closed) or had activated (outcome (ii), the generation published and left on disk), this throws
+     * install reads between `prepare` and the publish: whether the decode stopped there (outcome (i), the prepared
+     * generation closed) or had published (outcome (ii), the generation left on disk), this throws
      * `IllegalStateException("closed")` once the lock is taken again, with any throw of the decode suppressed in it.
      */
     private fun decodeUnlocked(): Boolean {
@@ -841,7 +842,7 @@ public class Revokt private constructor(
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
      * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
      * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
-     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation
+     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
      * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data meeting `NO_DATA`, and a
      * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
@@ -872,7 +873,7 @@ public class Revokt private constructor(
             }
             // STARTING (spec §5.1 lifecycle): start() has released the lock around its seed decode. Cancel it and wait,
             // unconditionally, until the decoding thread has taken the lock again and left, so that no store lock this
-            // close() did not take is released and engine.close() never runs while prepare or activate does.
+            // close() did not take is released and engine.close() never runs while prepare does.
             if (first) starting.cancel()
             executor = loader
             loader = null
@@ -1066,7 +1067,7 @@ public class Revokt private constructor(
      */
     @RevoktInternalApi
     @Throws(InterruptedException::class)
-    public fun publishTestGeneration(install: (TestDataEngine) -> String) {
+    public fun publishTestGeneration(install: (TestDataEngine) -> PreparedGeneration) {
         rebuilds.publishTestGeneration(install)
     }
 
@@ -1759,7 +1760,7 @@ internal class Starting(
 
     private var current: Attempt? = null
 
-    /** The cancel flag: set by a `close()` during `STARTING`; the decoding thread reads it between `prepare` and `activate`. */
+    /** The cancel flag: set by a `close()` during `STARTING`; the decode reads it between `prepare` and the publish. */
     @Volatile
     var cancelled = false
         private set

@@ -2575,3 +2575,28 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     then cert_storage deletes the old filters and writes the full and each delta straight to its name
     (`RemoteSecuritySettings.sys.mjs` `onObservePollEnd`; `cert_storage/src/lib.rs:485-549`), not atomic across files.
     Neither stages the set. webpki and Chrome: not applicable (no local CRLite store).
+
+- 2026-12-24 (lead, #576, for the maintainer to confirm): **one evaluation uses one immutable `CRLITE` generation, the
+  one its single snapshot read holds, for every issuer key (B178).** Before, each key's query reached the engine's live
+  generation on its own, so an install or a reset between two queries could mix answers within one verdict, and store.md
+  allowed a new answer under the old epoch.
+  - The snapshot's `CRLITE` entry holds the prepared generation and its coverage end, as `INTERMEDIATES` holds its
+    preload set. The engine keeps `formats`, `name`, `prepare()` and `close()`; publishing the snapshot is an install's
+    only commit. Ownership passes from the loader to the engine's `close()` when the published reference holds the
+    generation, decided by its identity.
+  - Considered and not taken: re-reading the snapshot after the queries and retrying (a second engine pass, and no bound
+    under repeated installs), and a read/write lock around an evaluation (an install would wait for every handshake,
+    and handshakes for it).
+  - Supersedes in part, their other rules kept: B172's "write everything, then activate once" is now write everything,
+    then publish once, its post-activation swap and clear are the one swap, and a swap that throws fails the reset;
+    B174's commit unit ends at `CRLITE`'s publish, no longer at its activation; B175's adoption order is Load,
+    `prepare`, publish, then the store write, and its "before activation" points are before that publish. The admission
+    boundary, first-fatal precedence, the durable-write order and the adopt rules are unchanged, and so is B176.
+  - Behaviour that changes: a fatal error of the coverage read stops an install before any `ONECRL` write, with the old
+    generation served, where it came after activation. The cost is memory: a replaced generation stays until the last
+    evaluation that read it ends.
+  - upki (`9821cce`) opens its store anew in each revocation check (`rustls-upki/src/lib.rs`), so no check uses
+    a generation held from an earlier one. Firefox (`cac25a6`) takes cert_storage's lock per lookup
+    (`get_security_state!`), and its OneCRL and
+    CRLite lookups are two, so an update can fall between them; revokt is stricter there. webpki and Chrome: not
+    applicable (no local CRLite store).

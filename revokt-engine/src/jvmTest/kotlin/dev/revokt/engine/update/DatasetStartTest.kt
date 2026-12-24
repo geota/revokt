@@ -466,7 +466,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
     @Test
     fun `B169 a LAST_VERIFIED_POLL OneCRL generation ages from its poll only while the configured source owns it`() {
         val empty = DatasetGeneration(null, null, false, null, null, false, false)
-        snapshot.publish(GenerationSnapshot(0, mapOf(Dataset.ONECRL to empty), null))
+        snapshot.publish(GenerationSnapshot(0, mapOf(Dataset.ONECRL to empty)))
         val server = server()
         oneCrl.serve(server)
         val layout = StoreLayout(storage, Dataset.ONECRL, null)
@@ -482,7 +482,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
 
         fun restart(): DatasetGeneration {
             snapshot.publish(
-                GenerationSnapshot(snapshot.snapshot.generationEpoch + 1, mapOf(Dataset.ONECRL to empty), null),
+                GenerationSnapshot(snapshot.snapshot.generationEpoch + 1, mapOf(Dataset.ONECRL to empty)),
             )
             onecrl().recover(t0 + day)
             return assertNotNull(snapshot.snapshot.datasets[Dataset.ONECRL])

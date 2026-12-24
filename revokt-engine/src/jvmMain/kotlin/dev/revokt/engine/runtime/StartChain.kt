@@ -123,13 +123,13 @@ internal class StartPasses(
             )
         failed += refused
         val fatal = read.fatalSeen() ?: return load
-        val activated =
-            load is SeedLoad.Installed || load is SeedLoad.Adopted || (load as? SeedLoad.Failed)?.activated == true
+        val serves =
+            load is SeedLoad.Installed || load is SeedLoad.Adopted || (load as? SeedLoad.Failed)?.served == true
         return SeedLoad.Failed(
             SyncFailure.INTERNAL_ERROR,
             "stopped by a fatal error",
             fatal,
-            activated,
+            serves,
             load.storeFailures,
         )
     }
@@ -150,7 +150,6 @@ private fun publishDenylist(
         GenerationSnapshot(
             current.generationEpoch + 1,
             current.datasets + (Dataset.DENYLIST to generation),
-            current.coverageEndMillis,
         ),
     )
     return generation
@@ -221,7 +220,7 @@ internal class DenylistStep(
     fun clear() {
         val next = empty(snapshot.snapshot.generationEpoch + 1)
         val kept = generation ?: return snapshot.publish(next)
-        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept), null))
+        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept)))
     }
 }
 

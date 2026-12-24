@@ -62,7 +62,7 @@ import kotlin.test.assertTrue
  * (h)): `STARTED` only, a loader task that keeps `store.version` and `.lock`, re-serves the seed with the anchor
  * snapshots untouched, is never `NO_DATA` while the previous generation is
  * published, queues the first sync before it completes, completes on the I/O executor and is failed by `close()`. The
- * data side's rules (the delete, the swap, the empty snapshot before `engine.clear()`) are `CrliteRuntimeResetTest`'s.
+ * data side's rules (the delete, the swap, the empty snapshot) are `CrliteRuntimeResetTest`'s.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ResetStateTest {
@@ -373,18 +373,6 @@ class ResetStateTest {
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the first sync is queued all the same")
     }
 
-    /** An engine whose `clear()` calls are counted. */
-    private class ClearCounting(
-        val inner: CountingEngine = CountingEngine(),
-    ) : RevocationEngine by inner {
-        val clears = AtomicInteger()
-
-        override fun clear() {
-            clears.incrementAndGet()
-            inner.clear()
-        }
-    }
-
     @Test
     fun `a reset swaps a synced generation for the seed, and a handshake during it still sees the synced one`() {
         val root = dir.resolve("synced")
@@ -412,10 +400,11 @@ class ResetStateTest {
     }
 
     @Test
-    fun `close() interrupting the re-run swaps nothing, so the engine is never cleared before close() drains`() {
+    fun `close() interrupting the re-run swaps nothing, so the old generation stays until close() drains`() {
         val held = HeldSeed()
-        val engine = ClearCounting()
+        val engine = CountingEngine()
         val revokt = seeded(held.seed, engine = engine).started()
+        val before = revokt.runtime.snapshot.snapshot.generationEpoch
         held.armed = true
         val reset = revokt.resetStateAsync()
         held.awaitEntered()
@@ -423,8 +412,10 @@ class ResetStateTest {
         revokt.close()
         val e = assertFailsWith<ExecutionException> { reset.get(30, TimeUnit.SECONDS) }
         assertEquals("closed", assertIs<IllegalStateException>(e.cause).message)
-        assertEquals(0, engine.clears.get(), "the interrupted re-run did not clear the engine")
-        assertEquals(1, engine.inner.closes.get())
+        val after = revokt.runtime.snapshot.snapshot.generationEpoch
+        assertEquals(before + 1, after, "the interrupted re-run published nothing: the one publish is close()'s own")
+        assertEquals(0, engine.discards.get())
+        assertEquals(1, engine.closes.get())
     }
 
     @Test

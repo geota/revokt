@@ -290,13 +290,13 @@ class CrlSetEvaluateTest {
 
         fun state(pending: Boolean): Finding.DataState {
             val empty = DatasetGeneration(null, null, false, null, null, pending, false)
-            val snapshot = GenerationSnapshot(1, mapOf(Dataset.CRLSET to empty), null)
+            val snapshot = GenerationSnapshot(1, mapOf(Dataset.CRLSET to empty))
             return assertNotNull(dataStates(snapshot, required.form, CrlSetFixture.NOW)[Dataset.CRLSET])
         }
         assertEquals(emptySet(), state(pending = true).rules)
         assertEquals(setOf(Rule.NO_DATA), state(pending = false).rules)
         // Not required: no CRLSET entry at all without a generation.
-        val unrequired = GenerationSnapshot(1, emptyMap(), null)
+        val unrequired = GenerationSnapshot(1, emptyMap())
         assertNull(dataStates(unrequired, RevoktPolicy.DEFAULT.form, CrlSetFixture.NOW)[Dataset.CRLSET])
     }
 }

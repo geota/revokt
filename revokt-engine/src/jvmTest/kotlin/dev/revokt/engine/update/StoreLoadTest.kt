@@ -207,7 +207,7 @@ internal class StoreLoadTest : InstallFixture() {
         val chain = serveChain(store, { now }, failed, engine, snapshot, false, logger)
         assertEquals(StartChain.PREVIOUS, chain)
         assertEquals(setOf(live), failed, "counted once, by the caller")
-        assertEquals(p.generationId, engine.live)
+        assertEquals(p.generationId, servedId())
         assertEquals(
             previous,
             snapshot.snapshot.datasets

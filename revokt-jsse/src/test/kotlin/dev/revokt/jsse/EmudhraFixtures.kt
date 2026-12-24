@@ -20,6 +20,7 @@ import dev.revokt.engine.crlset.CrlSetGeneration
 import dev.revokt.engine.crlset.CrlSetRead
 import dev.revokt.engine.crlset.CrlSetStore
 import dev.revokt.engine.crlset.CrxArchive
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.json.CanonicalJson
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
@@ -540,6 +541,23 @@ internal class AcceptingPlainTrust(
     }
 }
 
+/** A generation [id] answering [answer] to every query, with no coverage end. */
+internal fun answeringHandle(
+    id: String,
+    answer: () -> CrliteQueryResult,
+): CrliteHandle =
+    CrliteHandle.of(
+        object : PreparedGeneration {
+            override val generationId: String = id
+
+            override val coverageEndMillis: Long? = null
+
+            override fun query(q: CrliteQuery): CrliteQueryResult = answer()
+
+            override fun close() = Unit
+        },
+    )
+
 /** An engine answering [answer] for every key, counting its queries: CRLite data with no data rule firing. */
 internal class AnsweringEngine(
     @Volatile var answer: CrliteQueryResult = CrliteQueryResult.NOT_REVOKED,
@@ -550,14 +568,12 @@ internal class AnsweringEngine(
 
     override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
 
-    override fun activate(prepared: PreparedGeneration): Unit = error("not used")
-
-    override fun query(q: CrliteQuery): CrliteQueryResult {
-        queries.incrementAndGet()
-        return answer
-    }
-
-    override val coverageEndMillis: Long? get() = null
+    /** A generation [id] of this engine, as the `CRLITE` entry of a snapshot holds it. */
+    fun handle(id: String): CrliteHandle =
+        answeringHandle(id) {
+            queries.incrementAndGet()
+            answer
+        }
 
     override fun close() = Unit
 }

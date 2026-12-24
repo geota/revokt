@@ -7,10 +7,10 @@ package dev.revokt
  * The seam a CRLite engine plugs into (spec §3.2), internal to revokt: revokt ships one engine
  * ([KotlinRevocationEngine]), and the CI-only upki engine implements it as the differential test (test-plan.md §9.3).
  * `Revokt` owns the engine, whether defaulted or injected, and closes it last; an instance may be injected into one
- * `Revokt` only. The seam carries [Dataset.CRLITE] only. [prepare] and [activate] are serialised by the caller and throw after [close]; [query] is
- * called concurrently from connection threads and observes either the previous or the new generation, never a mix.
- * [close] is idempotent and waits for in-flight queries at most [RevoktLimits.ENGINE_CLOSE_DRAIN]; a query that
- * returns later answers [CrliteQueryResult.ENGINE_ERROR].
+ * `Revokt` only. The seam carries [Dataset.CRLITE] only. The engine only builds generations: what an evaluation queries
+ * is the [PreparedGeneration] its snapshot holds, so there is no live generation here to disagree with it. [prepare] is
+ * serialised by the caller and throws after [close]. [close] is idempotent, waits for the in-flight queries of every
+ * generation it prepared at most [RevoktLimits.ENGINE_CLOSE_DRAIN], and ends them all.
  */
 @RevoktInternalApi
 public interface RevocationEngine : AutoCloseable {
@@ -25,57 +25,31 @@ public interface RevocationEngine : AutoCloseable {
      */
     public val name: String get() = this::class.simpleName ?: "anonymous"
 
-    /**
-     * Builds an inactive state from [generation] (decode, validate). Throws on a corrupt generation; the engine's live
-     * generation is untouched.
-     */
+    /** Builds a queryable generation from [generation] (decode, validate). Throws on a corrupt one. */
     public fun prepare(generation: GenerationFiles): PreparedGeneration
-
-    /**
-     * Makes [prepared] the live generation: an atomic swap with respect to concurrent [query] calls. The previous
-     * generation is released once its in-flight queries drain. A throw leaves the live generation in place.
-     */
-    public fun activate(prepared: PreparedGeneration)
-
-    /**
-     * [prepare] then [activate], returning the generation id. A convenience: the loader never calls it, since it calls
-     * the two as separate §6.5 stages, so a failure names its stage. An [activate] throw closes the prepared state.
-     */
-    public fun install(generation: GenerationFiles): String =
-        prepare(generation).use {
-            activate(it)
-            it.generationId
-        }
-
-    /** Drops the live generation, after which [query] answers [CrliteQueryResult.NO_DATA]. A no-op by default. */
-    public fun clear() {}
-
-    /**
-     * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Never
-     * throws. Precedence, fixed for every engine: after [close], [CrliteQueryResult.ENGINE_ERROR]; with no generation,
-     * [CrliteQueryResult.NO_DATA]; with no SCTs, [CrliteQueryResult.NO_SCTS]; else the §6.2 aggregate.
-     */
-    public fun query(q: CrliteQuery): CrliteQueryResult
-
-    /** The end of the live generation's coverage in epoch milliseconds, or null when the engine cannot tell. */
-    public val coverageEndMillis: Long?
 }
 
 /**
- * An inactive generation built by [RevocationEngine.prepare] (spec §3.2). [query] answers against it alone, before
- * activation; the cross-engine suite's engine probes use it (test-plan.md §9.3). [close] without
- * [RevocationEngine.activate] discards it; after activation the engine owns it and [close] is a no-op.
+ * One immutable generation built by [RevocationEngine.prepare] (spec §3.2), queried on its own: the published snapshot
+ * holds it, and the cross-engine suite's engine probes use it directly (test-plan.md §9.3).
  *
- * [query] never throws and goes through the owning engine's close gate, as [RevocationEngine.query] does: the engine's
- * `close()` waits for it at most [RevoktLimits.ENGINE_CLOSE_DRAIN], and it answers [CrliteQueryResult.ENGINE_ERROR]
- * once the engine is closing, when it is still running after that wait, and once the generation is discarded.
+ * **Ownership.** [close] discards it. Only the loader that prepared it calls [close], and only while the published
+ * reference has never held it; once it has, a reader may hold it, so nothing ends it but [RevocationEngine.close], and
+ * replacing it in the snapshot closes nothing.
  */
 @RevoktInternalApi
 public interface PreparedGeneration : AutoCloseable {
     public val generationId: String
 
-    /** The end of this generation's own coverage in epoch milliseconds, or null when the engine cannot tell. */
+    /** The end of this generation's coverage in epoch milliseconds, or null when the engine cannot tell. */
     public val coverageEndMillis: Long?
 
+    /**
+     * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Called
+     * concurrently from connection threads; never throws. It goes through the owning engine's close gate. Precedence,
+     * fixed for every engine: [CrliteQueryResult.ENGINE_ERROR] once the engine is closing, when the query is still
+     * running after [RevoktLimits.ENGINE_CLOSE_DRAIN], and once discarded; with no SCTs, [CrliteQueryResult.NO_SCTS];
+     * else the §6.2 aggregate.
+     */
     public fun query(q: CrliteQuery): CrliteQueryResult
 }

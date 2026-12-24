@@ -9,19 +9,16 @@ import dev.revokt.ChainSource
 import dev.revokt.CrliteQuery
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
-import dev.revokt.FilterFormat
 import dev.revokt.Finding
 import dev.revokt.Freshness
-import dev.revokt.GenerationFiles
 import dev.revokt.PathStatus
 import dev.revokt.PreparedGeneration
-import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.engine.evaluate.EvaluationInput
-import dev.revokt.engine.evaluate.NamedEngine
 import dev.revokt.engine.evaluate.evaluate
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.preload.PreloadIndex
@@ -69,11 +66,22 @@ class UpkiEnrolmentSplitTest {
             )
         }
 
-    private val snapshot =
+    private fun snapshot(prepared: PreparedGeneration): GenerationSnapshot =
         GenerationSnapshot(
             1,
-            mapOf(Dataset.CRLITE to DatasetGeneration("g", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true)),
-            null,
+            mapOf(
+                Dataset.CRLITE to
+                    DatasetGeneration(
+                        prepared.generationId,
+                        Freshness.RECORD_LAST_MODIFIED,
+                        false,
+                        now,
+                        null,
+                        false,
+                        true,
+                        crlite = CrliteHandle.of(prepared),
+                    ),
+            ),
         )
 
     /** A found path whose one leaf-issuer key is the query fixture's. */
@@ -95,12 +103,12 @@ class UpkiEnrolmentSplitTest {
         )
 
     private fun rules(
-        engine: RevocationEngine,
+        prepared: PreparedGeneration,
         policy: RevoktPolicy,
     ): Set<Rule> =
         evaluate(
-            EvaluationInput(listOf(ByteArray(1)), null, snapshot, policy.form, preload = held),
-            NamedEngine(engine),
+            EvaluationInput(listOf(ByteArray(1)), null, snapshot(prepared), policy.form, preload = held),
+            "engine",
             { now },
             { decision },
         ).verdict.rules
@@ -110,26 +118,22 @@ class UpkiEnrolmentSplitTest {
         // UPKI_REVOCATION_NOT_COVERED, upki's answer for an issuer CRLite does not enroll.
         val shim = StubShim().also { shims += it }.apply { answer = { 1 } }
         UpkiRevocationEngine(shim, work, 1_000).use { engine ->
-            engine.activate(engine.prepare(generation()))
+            val prepared = engine.prepare(generation())
             for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
-                assertEquals(setOf(Rule.NOT_COVERED), rules(engine, policy), "$policy")
+                assertEquals(setOf(Rule.NOT_COVERED), rules(prepared, policy), "$policy")
             }
             assertEquals(2, shim.checks.size)
         }
         assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), rules(NotEnrolled, RevoktPolicy.DEFAULT))
     }
 
-    /** An engine answering `NOT_ENROLLED` for every key: the control. */
-    private object NotEnrolled : RevocationEngine {
-        override val formats: Set<FilterFormat> = setOf(FilterFormat.V3)
-
-        override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
-
-        override fun activate(prepared: PreparedGeneration): Unit = error("not used")
-
-        override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
+    /** A generation answering `NOT_ENROLLED` for every key: the control. */
+    private object NotEnrolled : PreparedGeneration {
+        override val generationId: String = "g"
 
         override val coverageEndMillis: Long? = null
+
+        override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
 
         override fun close() = Unit
     }

@@ -178,7 +178,7 @@ internal sealed interface SeedLoad {
     }
 
     /**
-     * The seed is live: activated, published at [generationEpoch] as [generationId], pointed to, and `updater.json`
+     * The seed is live: published at [generationEpoch] as [generationId], pointed to, and `updater.json`
      * written with `seedInstalledAtMillis` and the watermark at `max(watermark, `[timestampMillis]`)` beside a loaded
      * generation, or at [timestampMillis] when none loaded (§7.1, as Firefox's floor after a dump import is the dump's
      * timestamp). A signed
@@ -198,20 +198,20 @@ internal sealed interface SeedLoad {
     }
 
     /**
-     * A store read or write failed ([failure] `STORE_FAILED`), or the install failed after `activate` ([activated]: the
-     * engine holds the seed, as [InstallResult.Failed] says). A store read that throws fails
+     * A store read or write failed ([failure] `STORE_FAILED`), or the install failed once the generation was published
+     * ([served]: handshakes read it, as [InstallResult.Failed] says). A store read that throws fails
      * the load before anything is written, so `updater.json` is never written from a record that was not read (#209).
      */
     class Failed(
         val failure: SyncFailure,
         val detail: String,
         val cause: Throwable?,
-        val activated: Boolean,
+        val served: Boolean,
         override val storeFailures: Int,
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
-        override fun toString(): String = "Failed($failure: $detail, activated=$activated)"
+        override fun toString(): String = "Failed($failure: $detail, served=$served)"
     }
 }
 
@@ -318,18 +318,18 @@ internal class SeedLoader(
      *    watermark at `max(watermark, <ts>)`, or at `<ts>` when no generation loaded (§7.1). A seed load at `start()`
      *    never prunes and never deletes (§6.5).
      *
-     * Any seed fault is [SeedLoad.Unreadable]; a failed `prepare` or `activate` is too (§6.5: "the corresponding load
+     * Any seed fault is [SeedLoad.Unreadable]; a failed `prepare` is too (§6.5: "the corresponding load
      * failure, `SEED_UNREADABLE` for the seed"). A read interrupted by the thread's interrupt (okio's `InterruptedIOException`) is `SEED_UNREADABLE` as
      * well, with the interrupt kept.
      *
      * [unloadable] names stored generation files the start task's recovery chain failed to load in full (spec §6.5:
      * rule (b) applies to "a `live` that does not load"): such a `live` is no trustworthy pointer, and the adopt scan
      * passes over them. Their failure is the chain's to count, not this load's. [excluded] names files the adopt scan
-     * passes over without counting them (the generation the engine already serves, #336). [faults] is the start's one
+     * passes over without counting them (the generation already served, #336). [faults] is the start's one
      * set of the store faults already counted, by key (`current`, `updater.json`, a generation file or blob name),
      * shared across the start's passes: this load counts in [SeedLoad.storeFailures] only the faults it adds to it, so
      * the start's passes add up to each fault once. [cancelled] is the install's ([install]): read between `prepare` and
-     * `activate`, true ends the load as [SeedLoad.Failed], not activated and not logged (spec §5.1 outcome (i)).
+     * its publish, true ends the load as [SeedLoad.Failed], not served and not logged (spec §5.1 outcome (i)).
      *
      * [refused] collects each adopt candidate whose serve failed (the engine refused it, or a records-only handler did),
      * across the passes of one recovery attempt when the caller passes one set: none becomes a `previous` of an install
@@ -416,7 +416,7 @@ internal class SeedLoader(
     ) {
         /**
          * The files the adopt scan passes over without counting them: [excluded], and at the re-check the generation the
-         * engine serves, which a pointer that cannot be trusted is re-flipped to instead ([healed]), never re-served.
+         * snapshot serves, which a pointer that cannot be trusted is re-flipped to instead ([healed]), never re-served.
          */
         private val passedOver: Set<String> =
             if (sync) excluded + setOfNotNull(snapshot.servedFile(dataset)) else excluded
@@ -431,7 +431,7 @@ internal class SeedLoader(
         private var storeFailures = 0
 
         /**
-         * Whether this load stops before its next commit point (an install's activation, an adoption's): `close()`'s
+         * Whether this load stops before its next commit point (an install's publish, an adoption's): `close()`'s
          * cancellation, or a fatal error the read has met, the start attempt's latch (#589 review).
          */
         private val stopped: () -> Boolean = { cancelled() || seed.fatalSeen() != null }
@@ -631,7 +631,7 @@ internal class SeedLoader(
         private fun faulted(part: SeedRead.Part.Faulted): SeedLoad =
             unreadable(if (oneCrl) "the OneCRL part: ${part.detail}" else part.detail, part.cause, storeFailures)
 
-        /** Whether no generation of this dataset loaded: no trustworthy pointer and nothing live in the engine (§7.1). */
+        /** Whether no generation of this dataset loaded: no trustworthy pointer and none served (§7.1). */
         private fun noneLoaded(stored: Stored): Boolean =
             !stored.trusted && snapshot.snapshot.datasets[dataset]?.generationId == null
 
@@ -702,14 +702,14 @@ internal class SeedLoader(
          * The seed-load rule (spec §6.5), or null to install the seed. Every generation is Mozilla-signed (#218), so no
          * trust class is compared.
          * - (a) A trustworthy pointer: its `live` reads. The seed is [SeedLoad.Skipped] when that generation, or the one
-         *   the engine holds live, is not older than it; the loader loads it.
+         *   the snapshot serves, is not older than it; the loader loads it.
          * - (b) Anything else (no pointer, a malformed one, or a `live` that does not read): the adopt scan. Every
          *   generation file through Load's step 1 (one that fails counts a store failure); the candidates newer than the
-         *   seed and not older than the generation the engine serves, newest first and ties by name, each through steps 2
+         *   seed and not older than the generation served, newest first and ties by name, each through steps 2
          *   to 4 and the signature check ([adoptable]); the first that passes is served, and once the engine accepts it
          *   the load is [SeedLoad.Adopted]: the pointer flipped to it and `updater.json` written with the watermark raised
          *   to its `<ts>` ([adopt]). At `start()` one the engine refuses is passed over, nothing written. With none, a
-         *   generation the engine holds live that is newer than the seed is [SeedLoad.Skipped] (never rolled back);
+         *   generation served that is newer than the seed is [SeedLoad.Skipped] (never rolled back);
          *   otherwise the seed installs.
          */
         private fun decide(
@@ -723,7 +723,7 @@ internal class SeedLoader(
                 val notOlder = listOfNotNull(engineLive, liveTs).maxOrNull()?.takeIf { it >= ts }
                 return notOlder?.let { skipped(stored, ts, it) }
             }
-            // Never adopt below the generation the engine serves: that would roll it back (#235's review).
+            // Never adopt below the generation served: that would roll it back (#235's review).
             adoptScan(stored, maxOf(ts + 1, engineLive ?: Long.MIN_VALUE), seed)?.let { return it }
             // A served generation newer than the seed is kept; so is the previous the chain fell back to ([excluded])
             // when not older, as rule (a) keeps it (#336). An equal one otherwise is the seed's own, whose flip failed:
@@ -759,7 +759,7 @@ internal class SeedLoader(
         /**
          * Rule (b)'s adoption of the stored generation [name] ([file]), newer than the seed, once the commit gate passed,
          * in the install's order (spec §6.5) at `start()` and at the re-check alike: the generation served first ([served]:
-         * Load, `prepare`, `activate`, publish), and only then the pointer flipped to `{live: it, previous: per the
+         * Load, `prepare`, publish), and only then the pointer flipped to `{live: it, previous: per the
          * candidate rule, the generation served before first}` and `updater.json` written with the watermark raised to its
          * `<ts>`, at the re-check with the attempt too ([reflip]). Nothing is written before the engine accepts it, so a
          * refusal leaves the store as it read, whatever the load does next (#574).
@@ -767,9 +767,9 @@ internal class SeedLoader(
          * A serve that fails is one store failure. At the re-check it is [SeedLoad.Failed] (`ENGINE_FAILED` when the
          * engine refused it, else `STORE_FAILED`), so the next re-check runs rule (b) again; at `start()` it is null, and
          * the scan goes on to the next candidate and then the seed, as the recovery chain falls past a generation that
-         * does not load, and the candidate joins [refused]. `close()`'s cancellation seen between `prepare` and `activate`
-         * ends the load as cancelled, nothing activated or written; at `start()` a fatal error of the serve leaves the
-         * load ([Escaped]), as it left the recovery chain.
+         * does not load, and the candidate joins [refused]. `close()`'s cancellation seen between `prepare` and the
+         * publish ends the load as cancelled, nothing published or written; at `start()` a fatal error of the serve
+         * leaves the load ([Escaped]), as it left the recovery chain.
          */
         @Suppress("TooGenericExceptionCaught") // A serve's fatal error at start() leaves the load (Escaped).
         private fun adopt(
@@ -789,7 +789,7 @@ internal class SeedLoader(
                     throw t
                 }
             if (served is StoredServe.Failed) {
-                // close() between prepare and activate: nothing activated or written, and the scan stops (§5.1 (i)).
+                // close() between prepare and the publish: nothing published or written, and the scan stops (§5.1 (i)).
                 if (served.cause is InstallCancelled) {
                     return SeedLoad.Failed(
                         SyncFailure.INTERNAL_ERROR,
@@ -819,7 +819,7 @@ internal class SeedLoader(
             val generation = served.generation
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, file.lastModified)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))
-            return flipped(generation, updated, before, activated = true) {
+            return flipped(generation, updated, before, served = true) {
                 SeedLoad.Adopted(name, file.lastModified, storeFailures, id, updated.takeIf { sync })
             }
         }
@@ -850,7 +850,7 @@ internal class SeedLoader(
         }
 
         /**
-         * The signed `<ts>` of the generation of this dataset the engine serves, or null: a `LAST_VERIFIED_POLL`
+         * The signed `<ts>` of the generation of this dataset served, or null: a `LAST_VERIFIED_POLL`
          * generation's age is its last verified poll, so its signed `<ts>` is [DatasetGeneration.signedTimestampMillis].
          */
         private fun servedTimestamp(): Long? =
@@ -860,7 +860,7 @@ internal class SeedLoader(
 
         /**
          * The re-check's pointer heal beside a pointer that cannot be trusted (spec §6.5, as the sync's re-flip): the
-         * generation the engine serves, at [kept], not older than the seed at [ts], is what rule (b) would keep, so
+         * generation served, at [kept], not older than the seed at [ts], is what rule (b) would keep, so
          * `current` is re-flipped to it ([reflip]) with no `prepare`, and `updater.json` written with the attempt and the
          * watermark raised to its `<ts>`: [SeedLoad.Skipped], `UNCHANGED`. Null when nothing is served or the served file
          * fails Load's steps 1 to 3 (counted once).
@@ -878,13 +878,13 @@ internal class SeedLoader(
             }
             val watermark = maxOf(stored.updater.watermarkMillis ?: Long.MIN_VALUE, generation.timestampMillis)
             val updated = attempted(stored.updater.copy(watermarkMillis = watermark))
-            return flipped(generation, updated, served, activated = false) {
+            return flipped(generation, updated, served, served = false) {
                 SeedLoad.Skipped(ts, kept, storeFailures, updated.takeIf { sync })
             }
         }
 
         /**
-         * The pointer flipped to [generation], which the engine serves, and [updated] written ([reflip], the generation
+         * The pointer flipped to [generation], the one served, and [updated] written ([reflip], the generation
          * served [before] the first `previous` candidate): [done] when it flips, else [SeedLoad.Failed] with the flip's
          * failure. A heal flip, never pruned after.
          */
@@ -892,7 +892,7 @@ internal class SeedLoader(
             generation: StoredGeneration,
             updated: UpdaterRecord,
             before: String?,
-            activated: Boolean,
+            served: Boolean,
             done: () -> SeedLoad,
         ): SeedLoad {
             val publication =
@@ -909,7 +909,7 @@ internal class SeedLoader(
                         result.failure,
                         "the flip failed: $result",
                         result.cause,
-                        activated,
+                        served,
                         storeFailures,
                     )
                 }
@@ -1091,7 +1091,7 @@ internal class SeedLoader(
                     excluded = refused,
                 )
             installing = true
-            val others = (seed as? SeedRead.Read)?.beforeActivate ?: { true }
+            val others = (seed as? SeedRead.Read)?.stageOthers ?: { true }
             val result = install(pending, engine, store, snapshot, publication, updated, logger, stopped, others)
             return ended(result, ts, updated)
         }
@@ -1143,7 +1143,6 @@ internal class SeedLoader(
             storeFailures += result.storeFailures
             return when (result) {
                 is InstallResult.Installed -> {
-                    if (!oneCrl) (seed as? SeedRead.Read)?.noteActivated()
                     // Only over a pointer that read with every generation it named reading, never after a heal (§6.5).
                     if (sync && result.prunable) store.pruneAfter(result.name, logger) { storeFailures++ }
                     SeedLoad.Installed(
@@ -1158,19 +1157,18 @@ internal class SeedLoader(
 
                 is InstallResult.Failed -> {
                     val detail = "the install failed: $result"
-                    // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not activated, not logged.
+                    // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not served, not logged.
                     // Nor, for the ONECRL part, is a fatal error: it stays Failed with its cause, never an unreadable seed,
-                    // so it stops resetState()'s activation (#563 review). CRLite's keeps store.md's reading.
+                    // so it stops resetState()'s publish (#563 review). CRLite's keeps store.md's reading.
                     val kept = result.cause is InstallCancelled || (oneCrl && result.cause?.let(::isFatal) == true)
-                    if (result.activated && !oneCrl) (seed as? SeedRead.Read)?.noteActivated()
-                    if (!result.activated && result.failure != SyncFailure.STORE_FAILED && !kept) {
+                    if (!result.served && result.failure != SyncFailure.STORE_FAILED && !kept) {
                         unreadable(detail, result.cause, storeFailures)
                     } else {
                         SeedLoad.Failed(
                             result.failure,
                             detail,
                             result.cause,
-                            result.activated,
+                            result.served,
                             storeFailures,
                         )
                     }

@@ -11,16 +11,15 @@ import dev.revokt.engine.preload.PreloadSet
  * What the loader publishes for handshakes to read (spec §3 "Purity gate", §5.1 flow step 2): one immutable value
  * behind one `@Volatile` reference, whose only writers are the loader dispatcher and, in the sole-seed synchronous path
  * of §4 S, the `start()` caller before any loader task exists. A handshake reads it once and threads it through the
- * walk, the engine query and the data rules, so the store is never read on the handshake path.
+ * walk, the CRLite queries and the data rules, so the store is never read on the handshake path and every answer of one
+ * evaluation is one generation's.
  *
  * [generationEpoch] is the diagnostic generation epoch (spec §6.5 install order, §8): it advances on every install and when
- * a dataset leaves `pending` without a generation. Process-local, never persisted. [coverageEndMillis] is the engine's
- * `RevocationEngine.coverageEndMillis` for the generation it holds, null when the engine cannot tell.
+ * a dataset leaves `pending` without a generation. Process-local, never persisted.
  */
 internal class GenerationSnapshot(
     val generationEpoch: Long,
     datasets: Map<Dataset, DatasetGeneration>,
-    val coverageEndMillis: Long?,
 ) {
     /** One entry per configured dataset. */
     val datasets: Map<Dataset, DatasetGeneration> = buildMap { putAll(datasets) }
@@ -53,8 +52,23 @@ internal class GenerationSnapshot(
             require(generation.preload == null || generation.preload.generationId == generation.generationId) {
                 "$dataset: the preload set is another generation's"
             }
+            // Two-way (spec §3.2 "Ownership"): a CRLITE generation is the handle its queries go to, and nothing else
+            // carries one. One published without it could only be answered by some other generation.
+            val queried = dataset == Dataset.CRLITE && live
+            require(queried == (generation.crlite != null)) {
+                "$dataset: a queryable generation is set exactly on a live CRLITE generation"
+            }
+            require(generation.crlite == null || generation.crlite.generationId == generation.generationId) {
+                "$dataset: the queryable generation is another generation's"
+            }
         }
     }
+
+    /** The `CRLITE` generation this snapshot's evaluations query, null when it holds none. */
+    val crlite: CrliteHandle? get() = datasets[Dataset.CRLITE]?.crlite
+
+    /** [crlite]'s coverage end, null with no `CRLITE` generation or when the engine cannot tell. */
+    val coverageEndMillis: Long? get() = crlite?.coverageEndMillis
 
     /**
      * The L1/L2 datasets the path layer tests (onecrl.md §4 "Where it runs"): each one with a generation, with its
@@ -68,13 +82,11 @@ internal class GenerationSnapshot(
     override fun equals(other: Any?): Boolean =
         other is GenerationSnapshot &&
             generationEpoch == other.generationEpoch &&
-            datasets == other.datasets &&
-            coverageEndMillis == other.coverageEndMillis
+            datasets == other.datasets
 
-    override fun hashCode(): Int = listOf(generationEpoch, datasets, coverageEndMillis).hashCode()
+    override fun hashCode(): Int = listOf(generationEpoch, datasets).hashCode()
 
-    override fun toString(): String =
-        "GenerationSnapshot(generationEpoch=$generationEpoch, datasets=$datasets, coverageEndMillis=$coverageEndMillis)"
+    override fun toString(): String = "GenerationSnapshot(generationEpoch=$generationEpoch, datasets=$datasets)"
 }
 
 /**
@@ -96,6 +108,9 @@ internal class GenerationSnapshot(
  *   republication carrying the generation carries its evidence, and an install replacing it replaces both.
  * - [preload]: an `INTERMEDIATES` generation's preload set (intermediates.md "The preload set"), built by Load's step
  *   4: set exactly when the dataset is `INTERMEDIATES` and [generationId] is set, which [GenerationSnapshot] checks.
+ * - [crlite]: a `CRLITE` generation's queryable handle and coverage end (spec §3.2): set exactly when the dataset is
+ *   `CRLITE` and [generationId] is set, with the same id, which [GenerationSnapshot] checks. A republication carrying
+ *   the generation carries its handle, so it prepares nothing and reads no coverage again.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -109,6 +124,7 @@ internal data class DatasetGeneration(
     val signedTimestampMillis: Long? = null,
     val pathEvidence: PathEvidence? = null,
     val preload: PreloadSet? = null,
+    val crlite: CrliteHandle? = null,
 ) {
     /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
     val signedTimestamp: Long?

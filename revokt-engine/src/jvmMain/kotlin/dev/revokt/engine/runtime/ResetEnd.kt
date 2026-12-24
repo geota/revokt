@@ -7,7 +7,7 @@ package dev.revokt.engine.runtime
 
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
-import dev.revokt.RevocationEngine
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -68,82 +68,129 @@ internal fun reloadFailed(
     return ResetEnd(fatal ?: failure, fatal)
 }
 
-/** Whether `resetState()`'s re-run, published on this private reference, activated a `CRLITE` generation. */
-internal fun SnapshotRef.servesCrlite(): Boolean = snapshot.datasets[Dataset.CRLITE]?.generationId != null
+/**
+ * `resetState()`'s end when a swap into the published reference threw ([ResetRef.swapFailure]): logged at `WARN`, and
+ * the call failed with [fatal], else with an `IllegalStateException` over [cause], whether or not handshakes read the
+ * new snapshot by then.
+ */
+private fun swapFailed(
+    logger: RevoktLogger,
+    cause: Throwable,
+    fatal: Throwable?,
+): ResetEnd {
+    logger.safeLog(LogLevel.WARN, "resetState(): publishing the reloaded store threw", cause)
+    val failure =
+        IllegalStateException("resetState() could not publish the reloaded store (the cause is logged)", cause)
+    return ResetEnd(fatal ?: failure, fatal)
+}
 
 /**
- * The end of `resetState()`'s re-run (spec §4) onto this, the published reference: when [reloaded] holds a generation,
- * every dataset is published as it holds it, in one write, `generationEpoch++`, and each of [owned] (the datasets the
- * store holds, whose files the reset deleted) that [reloaded] does not hold is dropped, and [engine] is cleared after
- * the publish when no `CRLITE` generation is among them; when it holds none, [clear]
- * publishes the empty snapshot (`generationEpoch++`), and only then is [engine] cleared, so a handshake holding the old
- * snapshot still finds data.
+ * The end of `resetState()`'s re-run (spec §4) onto this, the published reference, in one write, `generationEpoch++`:
+ * when [reloaded] holds a generation, every dataset as it holds it, and each of [owned] (the datasets the store holds,
+ * whose files the reset deleted) that it does not hold dropped; when it holds none, the empty snapshot, which [clear]
+ * publishes. A handshake that read the old snapshot finishes on the `CRLITE` generation it holds.
  */
-@OptIn(RevoktInternalApi::class)
 internal fun SnapshotRef.swapIn(
     reloaded: GenerationSnapshot,
-    engine: RevocationEngine,
     owned: Set<Dataset>,
     clear: () -> Unit,
 ) {
     val current = snapshot
-    val yielded = reloaded.datasets.filterValues { it.generationId != null }
-    if (yielded.isNotEmpty()) {
-        // Every dataset as the re-run left it: one that yielded nothing has no generation, its files gone; a stored
-        // dataset the re-run did not publish (a seed's ONECRL part gone) is no dataset of the snapshot any more.
-        val datasets = current.datasets - owned + reloaded.datasets
-        publish(GenerationSnapshot(current.generationEpoch + 1, datasets, reloaded.coverageEndMillis))
-        // No CRLite generation published (its part did not load, or its activation's publish was lost): the engine's,
-        // whose files are gone, is cleared after the publish, as for a re-run that yielded nothing.
-        if (yielded[Dataset.CRLITE] == null) engine.clear()
-        return
-    }
-    clear()
-    engine.clear()
+    if (reloaded.datasets.values.none { it.generationId != null }) return clear()
+    // Every dataset as the re-run left it: one that yielded nothing has no generation, its files gone; a stored
+    // dataset the re-run did not publish (a seed's ONECRL part gone) is no dataset of the snapshot any more.
+    publish(GenerationSnapshot(current.generationEpoch + 1, current.datasets - owned + reloaded.datasets))
 }
 
 /**
- * `resetState()`'s private generation reference ([CrliteRuntime.reset]), which the re-run publishes to. The first
- * publish that carries a `CRLITE` generation, `CRLITE`'s install's right after its `activate`, with every other part
- * already written into this reference (onecrl.md §2), is the reset's commit: [swap]ped into the published reference at
- * once ([committed]), so no handshake reads the new engine under the old snapshot, whatever follows.
+ * `resetState()`'s private generation reference ([CrliteRuntime.reset]), which the re-run publishes to: a staging area,
+ * so what only it holds is served to nobody. A publish that brings a new `CRLITE` generation (`CRLITE`'s install's,
+ * before its pointer flip, with every other part already written into this reference, onecrl.md §2) is [swap]ped into
+ * [public], the published reference, at once: that swap is the reset's commit ([committed]).
  */
 internal class ResetRef(
     initial: GenerationSnapshot,
+    private val public: SnapshotRef,
     private val swap: (GenerationSnapshot) -> Unit,
 ) : SnapshotRef(initial) {
-    /** The snapshot the commit swapped in; null before it. */
+    /** The staged snapshot whose swap handshakes can read, even when that swap then threw; null before one. */
     var committed: GenerationSnapshot? = null
         private set
 
+    /** What the first swap that threw threw, before or after handshakes could read it: the reset's failure. */
+    var swapFailure: Throwable? = null
+        private set
+
+    @OptIn(RevoktInternalApi::class)
+    override fun exposes(prepared: PreparedGeneration): Boolean = public.exposes(prepared)
+
     override fun publish(next: GenerationSnapshot) {
         super.publish(next)
-        if (committed != null || next.datasets[Dataset.CRLITE]?.generationId == null) return
-        swap(next)
-        committed = next
+        // What this reference now holds, [carry] applied, not [next].
+        val staged = snapshot
+        if (staged.crlite != null && staged.crlite !== committed?.crlite) commit(staged)
+    }
+
+    /** Swaps [staged] into [public]; a throw is recorded, and propagates to the install, which fails with it. */
+    @Suppress("TooGenericExceptionCaught") // Recorded and rethrown.
+    private fun commit(staged: GenerationSnapshot) {
+        val before = public.snapshot
+        try {
+            swap(staged)
+        } catch (t: Throwable) {
+            if (swapFailure == null) swapFailure = t
+            throw t
+        } finally {
+            // Read off the reference: the swap can throw on either side of its write.
+            if (public.snapshot !== before) committed = staged
+        }
     }
 
     /**
-     * What the reset settles ([CrliteRuntime.reset]): after the commit, or once `CRLITE` [activated] even when its publish
-     * was lost (a fatal coverage getter), whatever the cancellation, the re-run's [recovery], or, when a fatal error in
-     * later bookkeeping left none, the store read unresolved; before it, [recovery] only when it resolved, with the
-     * `ONECRL` part's read resolved too (not [oneCrlUnresolved]) and not [cancelled] (`close()`'s signal or interrupt),
-     * else null: nothing swaps.
+     * What the reset settles ([CrliteRuntime.reset]): after the commit, whatever the cancellation, the re-run's
+     * [recovery], or, when a fatal error in later bookkeeping left none, the store read unresolved; before it,
+     * [recovery] only when no swap threw and it resolved, with the `ONECRL` part's read resolved too (not
+     * [oneCrlUnresolved]) and not [cancelled] (`close()`'s signal or interrupt), else null: nothing swaps.
      */
     fun settled(
         recovery: Recovery?,
         oneCrlUnresolved: Boolean,
         cancelled: Boolean,
-        activated: Boolean,
     ): Recovery? =
-        if (committed != null || activated) {
+        if (committed != null) {
             recovery ?: Recovery(unresolved = true, storeFailures = 0, servedLive = true)
         } else {
-            recovery?.takeIf { !it.unresolved && !oneCrlUnresolved && !cancelled }
+            recovery?.takeIf { swapFailure == null && !it.unresolved && !oneCrlUnresolved && !cancelled }
         }
 
-    /** Swaps in what the re-run published: with no commit, all of it; after one, a later step's own publish, if any. */
+    /**
+     * The reset's end once [settled] decided and [swapRest] ran: failed with a swap's throw whenever one threw, or with
+     * [cause] when nothing committed; else [seen] alone, the first fatal error the re-run met, null for a success.
+     */
+    fun end(
+        logger: RevoktLogger,
+        cause: Throwable?,
+        seen: Throwable?,
+    ): ResetEnd {
+        val broken = swapFailure
+        return when {
+            broken != null -> swapFailed(logger, broken, seen ?: broken.takeIf(::isFatal))
+            committed == null -> reloadFailed(logger, cause, seen)
+            else -> ResetEnd(seen, seen)
+        }
+    }
+
+    /**
+     * Swaps in what the re-run published: with no commit, all of it; after one, a later step's own publish, if any. A
+     * throw is left in [swapFailure].
+     */
+    @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
     fun swapRest() {
-        if (snapshot !== committed) swap(snapshot)
+        if (snapshot === committed) return
+        try {
+            commit(snapshot)
+        } catch (t: Throwable) {
+            restoreInterrupt(t)
+        }
     }
 }

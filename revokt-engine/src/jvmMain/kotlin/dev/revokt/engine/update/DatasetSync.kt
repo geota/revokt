@@ -146,7 +146,7 @@ internal abstract class DatasetSync(
      * goes on.
      *
      * `UNCHANGED`-by-timestamp against a generation the snapshot holds live but the pointer does not name as `live` (an
-     * install whose flip or `updater.json` failed after `activate`, #184, or a pointer that does not read) is not the
+     * install whose flip or `updater.json` failed after the publish, #184, or a pointer that does not read) is not the
      * end: spec §6.5's re-flip points `current` at the served file, once it and its blobs pass Load's steps 1 to 3, and
      * writes `updater.json` as the install of that `<ts>` would, with no fetch, no `prepare` and no prune ([reflip]).
      * When the served file does not pass, the heal-install installs the collection as served, every stored blob that
@@ -309,7 +309,7 @@ internal abstract class DatasetSync(
         /** Set once the first body fetch starts: from there on the sync is an *install* (§6.5's order). */
         protected var installing: Boolean = false
 
-        /** The result once the install activated, flipped and wrote `updater.json`: nothing after may undo it. */
+        /** The result once the install published, flipped and wrote `updater.json`: nothing after may undo it. */
         private var done: SyncResult? = null
 
         /** The `updater.json` record this sync ends with ([DatasetRun.record]); [wrote] when the install wrote it. */
@@ -484,7 +484,7 @@ internal abstract class DatasetSync(
         protected fun decide(ts: Long): Decision {
             val live = reads.liveTimestamp()
             val decision = SyncRules.decide(ts, record.watermarkMillis, live)
-            // The live generation's install activated but its flip did not land: retry it, never stop (#190).
+            // The live generation's install published but its flip did not land: retry it, never stop (#190).
             // Never back: a pointer whose live is newer than the served generation and reads is left alone (#335 review).
             // The pointer is read once here, for the re-flip and for whether the UNCHANGED persists its poll (B169).
             val pointed = decision == SyncDecision.UNCHANGED && reads.pointed()
@@ -674,8 +674,8 @@ internal abstract class DatasetSync(
              * `_since` changeset is merged over the served generation's `records`") and whose `<ts>` is the `_since`
              * (§7.1), or null when there is none to merge with: no
              * generation served, or its file does not load through Load's steps 1 and 2. The served file is the one the
-             * engine holds, which may not be the pointer's `live` after a flip that failed after activation, so the merge is
-             * always over what is served, as Firefox merges over its local data.
+             * snapshot serves, which may not be the pointer's `live` after a flip that failed after the publish, so the
+             * merge is always over what is served, as Firefox merges over its local data.
              *
              * A served file that does not read means the sync fetches the whole collection. It counts a store failure
              * here, whatever the sync then does, and is noted in [counted] so the install's reads of the pointer's
@@ -745,7 +745,6 @@ internal abstract class DatasetSync(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
                     current.datasets + (dataset to polled),
-                    current.coverageEndMillis,
                 ),
             )
         }
@@ -962,7 +961,6 @@ internal fun SnapshotRef.openSeedGate(
         GenerationSnapshot(
             current.generationEpoch + 1,
             current.datasets + (dataset to live.copy(staleGateOpen = true)),
-            current.coverageEndMillis,
         ),
     )
 }
