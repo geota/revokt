@@ -34,8 +34,8 @@ public class KotlinRevocationEngine internal constructor(
     @Volatile private var live: CrliteGeneration? = null
 
     /**
-     * The number of queries and activations in flight, with [CLOSING] set once close() starts: one word, so nothing
-     * slips between the flag and the count.
+     * The number of queries (the engine's and its prepared generations') and activations in flight, with [CLOSING] set
+     * once close() starts: one word, so nothing slips between the flag and the count.
      */
     private val gate = AtomicInteger(0)
 
@@ -88,25 +88,20 @@ public class KotlinRevocationEngine internal constructor(
         live = null
     }
 
-    override fun query(q: CrliteQuery): CrliteQueryResult {
-        val entered = gate.incrementAndGet()
-        val result =
-            try {
-                answer(entered, q)
-            } finally {
-                leave()
-            }
-        return result
-    }
+    override fun query(q: CrliteQuery): CrliteQueryResult =
+        gated { live?.let { evaluate(it, q, beforeEvaluate) } ?: CrliteQueryResult.NO_DATA }
 
-    private fun answer(
-        entered: Int,
-        q: CrliteQuery,
-    ): CrliteQueryResult {
-        if (entered and CLOSING != 0) return CrliteQueryResult.ENGINE_ERROR
-        val result = live?.let { evaluate(it, q, beforeEvaluate) } ?: CrliteQueryResult.NO_DATA
-        // A query still running when close() stopped waiting answers ENGINE_ERROR, whatever it found (spec §3.2).
-        return if (closed) CrliteQueryResult.ENGINE_ERROR else result
+    /** [answer] through the close gate, for the live generation's queries and every prepared one's. */
+    private inline fun gated(answer: () -> CrliteQueryResult): CrliteQueryResult {
+        val entered = gate.incrementAndGet()
+        try {
+            if (entered and CLOSING != 0) return CrliteQueryResult.ENGINE_ERROR
+            val result = answer()
+            // A query still running when close() stopped waiting answers ENGINE_ERROR, whatever it found (spec §3.2).
+            return if (closed) CrliteQueryResult.ENGINE_ERROR else result
+        } finally {
+            leave()
+        }
     }
 
     /** Leaves the gate; exactly CLOSING left means close() has started and nothing is in flight. */
@@ -140,8 +135,16 @@ public class KotlinRevocationEngine internal constructor(
 
         override val generationId: String get() = generation.generationId
 
+        override val coverageEndMillis: Long? get() = generation.coverageEndMillis
+
         override fun query(q: CrliteQuery): CrliteQueryResult =
-            if (state.get() == DISCARDED) CrliteQueryResult.ENGINE_ERROR else evaluate(generation, q, null)
+            engine.gated {
+                if (state.get() == DISCARDED) {
+                    CrliteQueryResult.ENGINE_ERROR
+                } else {
+                    evaluate(generation, q, engine.beforeEvaluate)
+                }
+            }
 
         /** Discards an unactivated generation; a no-op once it is active. */
         override fun close() {
