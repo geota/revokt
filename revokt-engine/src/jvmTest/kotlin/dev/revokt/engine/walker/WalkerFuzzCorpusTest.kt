@@ -68,6 +68,13 @@ class WalkerFuzzCorpusTest {
     }
 
     @Test
+    fun `walker fuzz corpus the b177 inputs are decided NOT_DER`() {
+        for (name in listOf("b177-reencode-hides-listed", "b177-reencode-hides-two-listed")) {
+            assertEquals(PathStatus.NOT_DER, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
+        }
+    }
+
+    @Test
     fun `walker fuzz corpus the round-5 listed inputs reach what they are named for`() {
         fun outcome(name: String): WalkerFuzzRun.Outcome = WalkerFuzzRun(CORPUS.getValue(name)).check()
         val clean = outcome("round5-listed-clean-alternative")
@@ -301,6 +308,34 @@ class WalkerFuzzCorpusTest {
                         throwSelector = 97_050_132,
                         permuteSeed = -7_448_779_193_034_111_136,
                         listed = 1,
+                    ),
+                // B177: a re-encoded certificate hid the listed one above a preloaded one with no path to an anchor
+                // (P3), shrunk from the soak's finds.
+                "b177-reencode-hides-listed" to
+                    input(
+                        4_092_103_366_233_761_192,
+                        6,
+                        127,
+                        ReEncode(234_881_023, replace = true),
+                        Preload(-1, retired = true),
+                        Preload(161_934_091),
+                        revoked = false,
+                        throwSelector = 2_122_236_169,
+                        permuteSeed = 217_801_013_151_178_910,
+                        listed = 1,
+                    ),
+                "b177-reencode-hides-two-listed" to
+                    input(
+                        -7_285_922_841_546_450_399,
+                        4,
+                        174,
+                        ReEncode(-1_633_771_874, replace = true),
+                        Preload(-1_474_362_837, retired = true),
+                        Preload(52_538_368),
+                        revoked = false,
+                        throwSelector = -1_465_999_617,
+                        permuteSeed = -98,
+                        listed = 2,
                     ),
             )
     }

@@ -558,7 +558,9 @@ tests; **live checks** are informational.
   before their link, as any candidate (`ALL_CANDIDATES_INVALID`, or the path stopping below the refused one); a
   presented issuer that is not strict DER whose only path ends at a preload certificate → walk `NotFound(NO_CANDIDATE)`,
   decided `NOT_DER` (B144); leaf → X (preload) → Y → R with Y re-encoded → walk `Found` (leaf→X), `PRELOAD`, decided
-  `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`).
+  `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`);
+  leaf → X → Y → P with X and P preload-only, no anchor, Y re-encoded and Y or P listed → `PRELOAD` from decide, `NOT_DER`
+  after step 8; with nothing listed there, or a clean certificate beside Y → accepted (`WalkerPreloadHiddenHitTest`, B177).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
@@ -1256,7 +1258,9 @@ anchor). Properties:
   no re-walk and `ONECRL` fires; otherwise `ONECRL` firing after a re-walk that spent no budget ⇒ `refCleanByName ==
   ∅`, and `ONECRL` not firing ⇒ `Verdict.path` holds no listed certificate and is of the kind aggregated, an
   `ANCHOR` one whenever `refKeysByName ≠ ∅`; `issuerSpkiSha256s` are distinct and each in `refKeys ∪ refPreloadKeys`;
-  `pathsFound` is the number of distinct paths the first walk and the re-walk found.
+  `pathsFound` is the number of distinct paths the first walk and the re-walk found. A `PRELOAD` first walk decided
+  `NOT_DER` ⇒ the reference, with certificates that are not strict DER as candidates, has an anchor path or no clean path
+  by name; decided `FOUND` without `ONECRL` ⇒ it has no anchor path by name and, for a leaf not listed, a clean path (B177).
 Rounds 1–2 are `Recover` + P3; round 2's OID case is `UnsupportedOwnSig` + P1; round 3 is
 `SameKeyDecoy`/`CrossCertToNonAnchor` + `Permute` + P4; round 4 is `Recover(CertifiedBy)` + `Stuff` +
 P3; round 5 (0.4) is `Preload` + `listed` + P1, P2, P5 and P9. Run under Jazzer with the mutation list as the

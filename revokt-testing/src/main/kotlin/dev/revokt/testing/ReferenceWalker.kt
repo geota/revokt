@@ -79,7 +79,9 @@ import javax.security.auth.x500.X500Principal
  * leaf → I is no clean path. A listed leaf has none.
  *
  * [walkAnyDer] and [walkAnyDerByName] are [walk] and [walkByName] with the presented certificates that are not strict
- * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171).
+ * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171). [walkCleanAnyDer] and
+ * [walkCleanAnyDerByName] are [walkClean] and [walkCleanByName] likewise, for step 8's test of a clean `PRELOAD` path
+ * beside such certificates (B177).
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
@@ -124,17 +126,24 @@ public class ReferenceWalker(
 
     public fun walkCleanByName(presented: List<ByteArray>): Set<String> = walkClean(presented, byName = true)
 
+    public fun walkCleanAnyDer(presented: List<ByteArray>): Set<String> =
+        walkClean(presented, byName = false, anyDer = true)
+
+    public fun walkCleanAnyDerByName(presented: List<ByteArray>): Set<String> =
+        walkClean(presented, byName = true, anyDer = true)
+
     /** The clean keys of the aggregated kind: to an anchor when [walk] (by [byName]) has a key, else to a preload one. */
     private fun walkClean(
         presented: List<ByteArray>,
         byName: Boolean,
+        anyDer: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.listed) return emptySet()
-        if (walk(presented, byName).isEmpty()) return cleanPreload(presented, leaf, byName)
+        if (walk(presented, byName, anyDer).isEmpty()) return cleanPreload(presented, leaf, byName, anyDer)
         if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
-        return Search(presented, leaf, byName, clean = true).issuers.map { it.spkiHash }.toSet()
+        return Search(presented, leaf, byName, clean = true, anyDer = anyDer).issuers.map { it.spkiHash }.toSet()
     }
 
     /**
@@ -145,10 +154,11 @@ public class ReferenceWalker(
         presented: List<ByteArray>,
         leaf: Node,
         byName: Boolean,
+        anyDer: Boolean,
     ): Set<String> {
         if (preload.isEmpty()) return emptySet()
-        val whole = Search(presented, leaf, byName)
-        val clean = Search(presented, leaf, byName, clean = true)
+        val whole = Search(presented, leaf, byName, anyDer = anyDer)
+        val clean = Search(presented, leaf, byName, clean = true, anyDer = anyDer)
         val maxDistance = MAX_DEPTH - 1
         val keys = LinkedHashSet<String>()
         for (issuer in clean.verified) {

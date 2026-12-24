@@ -7,7 +7,9 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.ChainSource
 import dev.revokt.Dataset
+import dev.revokt.DerClause
 import dev.revokt.Finding
+import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Rule
@@ -217,7 +219,8 @@ internal class Layered(
  * The re-walk's paths are tested as they complete; a path already found, compared by its certificates' DER leaf to
  * terminal, is tested and counted once, so the first walk's path, which the re-walk yields again, counts once in
  * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk never
- * demotes the first walk's `Found`; `PATH_BUDGET_EXCEEDED` never fires from it. The decision then reports the
+ * demotes the first walk's `Found`; `PATH_BUDGET_EXCEEDED` never fires from it. A clean `PRELOAD` path is then held
+ * against the certificates that are not strict DER ([besideNotStrict]). The decision then reports the
  * aggregation's path, its terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each
  * other path's in the order found, each distinct key once (none for a leaf outside the keyability profile, which is
  * never queried); `rewalkEnd` says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a
@@ -234,10 +237,11 @@ internal fun layerPaths(
     val tester = PathTester(evidence)
     first.forEach(tester::add)
     val rewalk = decision.rewalk
+    val settle = { layered: Layered -> besideNotStrict(layered, evidence).also(publish) }
     // The first path is the one path so far: a hit on it means no found path is clean. An incomplete first path with
     // no hit runs none either: the trigger is a hit, and its ENGINE_ERROR stands (B170).
     if (rewalk == null || !tester.anyHit() || tester.leafHit) {
-        return Layered(decision, tester.result()).also(publish)
+        return settle(Layered(decision, tester.result()))
     }
     // The first path's evidence is the evaluation's before the re-walk starts, whatever the re-walk then does.
     publish(Layered(decision, tester.result()))
@@ -259,8 +263,91 @@ internal fun layerPaths(
         }
     val tested = tester.result()
     val result = PathLayerResult(tested.hits, tested.reported, tested.rules, tested.failure ?: failure)
-    return Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.reads()), result).also(publish)
+    return settle(Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.reads()), result))
 }
+
+/**
+ * [layered], unless its clean `PRELOAD` path stands only because the walker skips certificates that are not strict DER
+ * (onecrl.md §4 "Certificates that are not strict DER", B177). Re-encoding a certificate's unsigned envelope takes no
+ * key and cuts the path at a preload certificate below it, and with it a hit above. So the paths are found again with
+ * those certificates in ([dev.revokt.engine.walker.Rewalk.anyDer]): when one is clean, as it is for a copy presented
+ * beside the honest certificate, [layered] stands; when none is and one has a hit, the decision is `NOT_DER`, as step 6
+ * decides when such a path ends at an anchor (B171), with those hits as findings; and a spent budget is
+ * `PATH_BUDGET_EXCEEDED`, as step 6's second walk is. A throw is an incomplete check over the evidence so far.
+ */
+@Suppress("TooGenericExceptionCaught") // §5.5: a throw short of a fatal one keeps the evidence completed.
+private fun besideNotStrict(
+    layered: Layered,
+    evidence: Map<Dataset, PathEvidence>,
+): Layered {
+    val rewalk = layered.decision.rewalk ?: return layered
+    if (layered.result.rules.isNotEmpty() || layered.result.failure != null) return layered
+    val tester = PathTester(evidence)
+    var clean = false
+    var clause: DerClause? = null
+    val end =
+        try {
+            rewalk
+                .anyDer { path ->
+                    if (clause == null) clause = path.certs.firstNotNullOfOrNull { it.derClause }
+                    tester.add(FoundPath(path.certs, path.terminal)).also { clean = clean || it }
+                }?.end
+        } catch (t: Throwable) {
+            absorb(t)
+            return failed(layered, t)
+        }
+    val tested = tester.result()
+    val status =
+        when {
+            end == null || clean -> {
+                return layered
+            }
+
+            end == RewalkEnd.BUDGET -> {
+                PathStatus.PATH_BUDGET_EXCEEDED
+            }
+
+            tester.anyHit() -> {
+                PathStatus.NOT_DER
+            }
+
+            // Nothing tested clean and nothing hit: the check is incomplete, or no path of the kind was yielded.
+            else -> {
+                return failed(layered, tested.failure)
+            }
+        }
+    // No path is reported, so no hit is on it and no path rule fires: the status's own rule does.
+    val hits = tested.hits.map { it.newBuilder().onReportedPath(false).build() }
+    return Layered(pathless(layered.decision, status, clause), PathLayerResult(hits, 0, emptySet(), tested.failure))
+}
+
+/** [layered] with [failure] for the catch boundary (§5.5), its evidence kept. */
+private fun failed(
+    layered: Layered,
+    failure: Throwable?,
+): Layered = Layered(layered.decision, layered.result.let { PathLayerResult(it.hits, it.reported, it.rules, failure) })
+
+/** [decision] with [status] in place of its path: no key, so nothing is queried, and no reported path, as step 6's exits. */
+private fun pathless(
+    decision: PathDecision,
+    status: PathStatus,
+    clause: DerClause?,
+): PathDecision =
+    PathDecision(
+        decision.path
+            .newBuilder()
+            .status(status)
+            .reason(PathReason.EXPLORATION_BUDGET.takeIf { status == PathStatus.PATH_BUDGET_EXCEEDED })
+            .issuerSpkiSha256s(emptyList())
+            .anchorSha256(null)
+            .build(),
+        decision.detail.notStrict(clause.takeIf { status == PathStatus.NOT_DER }),
+        emptyList(),
+        decision.serial,
+        decision.scts,
+        decision.findings,
+        decision.parses,
+    )
 
 /**
  * [decision] after a re-walk that ended [end] (null when it threw), with [paths] found, [reported] the index of the

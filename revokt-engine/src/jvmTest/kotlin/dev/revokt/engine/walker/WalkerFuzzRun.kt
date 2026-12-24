@@ -198,7 +198,7 @@ internal class WalkerFuzzRun(
         decisionProperties(walk, evaluated, refKeys)
         rewalk(walk, evaluated)
         p9(walk, evaluated, refKeys + reference.walkPreload(presented), byName)
-        production(evaluated.decision)
+        production(evaluated.decision, stepEight = walk is Walk.Found && stepEight(walk, evaluated))
         p4(walk)
         var p3 = P3.NONE
         if (input.throwKind == ThrowKind.NONE) {
@@ -396,7 +396,7 @@ internal class WalkerFuzzRun(
             return
         }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
-        if (walk is Walk.Found && !notStrictExit(walk, decision)) {
+        if (walk is Walk.Found && !notStrictExit(walk, d)) {
             // A PRELOAD walk runs the fallback first; the reference's, anchors only, has no path where the walk had none.
             ensure(status == PathStatus.FOUND && !decision.detail.usedFallback) { "P1: Found walk decided $status" }
             // A re-walk may report another path it found and add keys (P9 checks them); the walk's key leads otherwise.
@@ -439,8 +439,10 @@ internal class WalkerFuzzRun(
      */
     private fun notStrictExit(
         walk: Walk.Found,
-        decision: PathDecision,
+        d: Decided,
     ): Boolean {
+        val decision = d.decision
+        val verdict = d.verdict
         val status = decision.path.status
         val exit =
             walk.path.terminal == TerminalKind.PRELOAD &&
@@ -453,17 +455,36 @@ internal class WalkerFuzzRun(
                 "P1: a PRELOAD walk decided $status keeps a path or a key"
             }
             if (status == PathStatus.NOT_DER) {
-                val hidden = reference.walkAnyDer(world.presented)
-                ensure(hidden.isNotEmpty()) { "P1: NOT_DER with no anchor path of any DER" }
+                // Step 8's exit (B177) needs that no path is clean, by name, where the reference is exact.
+                val cleanLeft = reference.walkCleanAnyDerByName(world.presented)
+                ensure(anchorOfAnyDer() || (listedIds.isNotEmpty() && cleanLeft.isEmpty())) {
+                    "P1: NOT_DER with no anchor path of any DER, beside clean keys $cleanLeft"
+                }
             } else {
                 ensure(secondWalk() is Walk.Budget) { "P1: a PRELOAD walk decided $status, its second walk in budget" }
             }
         } else if (walk.path.terminal == TerminalKind.PRELOAD) {
             val hidden = reference.walkAnyDerByName(world.presented)
             ensure(hidden.isEmpty()) { "P1: a PRELOAD walk decided $status beside an anchor path of any DER: $hidden" }
+            if (listedIds.isNotEmpty() && Rule.ONECRL !in verdict.rules && !isListed(world.presented[0])) {
+                ensure(reference.walkCleanAnyDer(world.presented).isNotEmpty()) {
+                    "P9: a PRELOAD walk decided $verdict with no clean path of any DER"
+                }
+            }
         }
         return exit
     }
+
+    /** Whether the reference has an anchor path through certificates not strict DER, step 6's `NOT_DER` (B171). */
+    private fun anchorOfAnyDer(): Boolean = reference.walkAnyDer(world.presented).isNotEmpty()
+
+    /** Whether the decision is step 8's `NOT_DER` (B177), not step 6's, whose second walk found no anchor. */
+    private fun stepEight(
+        walk: Walk.Found,
+        d: Decided,
+    ): Boolean =
+        leafStrict && walk.path.terminal == TerminalKind.PRELOAD &&
+            d.decision.path.status == PathStatus.NOT_DER && !anchorOfAnyDer()
 
     /** Step 6's second walk, which does not skip certificates that are not strict DER. */
     private fun secondWalk(): Walk =
@@ -480,7 +501,10 @@ internal class WalkerFuzzRun(
         }
 
     /** The production `decide` agrees with the harness within step 3's cut, and cuts above it with no walk. */
-    private fun production(harness: PathDecision) {
+    private fun production(
+        harness: PathDecision,
+        stepEight: Boolean,
+    ) {
         val fallback = FakeFallback { reference.path(it) }
         val context =
             DecideContext(verifier, verifier.unsupportedOids(), memo(), fallback, WalkerHarness.NOW, false)
@@ -492,6 +516,11 @@ internal class WalkerFuzzRun(
             // Step 3's leaf checks precede its cut: a leaf that is not strict DER is NOT_DER however long the chain.
             ensure(prod.path.status == PathStatus.NOT_DER && fallback.calls == 0) {
                 "decide ${prod.path.status} for a leaf that is not strict DER, fallback ${fallback.calls}"
+            }
+        } else if (within && stepEight) {
+            // The harness decision is the one step 8 left (B177); decide's own is the PRELOAD path it took away.
+            ensure(prod.path.status == PathStatus.FOUND && prod.detail.terminalKind == TerminalKind.PRELOAD) {
+                "decide ${prod.path.status}(${prod.path.reason}) before step 8's NOT_DER"
             }
         } else if (within) {
             ensure(prod.path.status == harness.path.status && prod.path.reason == harness.path.reason) {
@@ -535,7 +564,10 @@ internal class WalkerFuzzRun(
         }
         val leaf = certs(world.presented)[0]
         val found =
-            (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback && !notStrictExit(it, d.decision) }
+            (walk as? Walk.Found)?.takeIf {
+                // Step 6's exit re-walks nothing; step 8's comes after any re-walk.
+                leafStrict && !detail.usedFallback && (!notStrictExit(it, d) || stepEight(it, d))
+            }
         val hit = found != null && found.path.certs.any(::listedCert) && !listedCert(leaf)
         ensure((detail.rewalkEnd != null) == hit) { "P9: re-walk ${detail.rewalkEnd}, expected one: $hit" }
         if (detail.rewalkEnd == null) {
@@ -580,7 +612,8 @@ internal class WalkerFuzzRun(
             ensure(s.candidatesExplored == RevoktLimits.MAX_EXPLORED) { "P5 (re-walk): BUDGET with the budget unspent" }
         }
         ensure(run.end == end) { "P5 (re-walk): it ended ${run.end} here and $end in the evaluation" }
-        chosen(paths.values.toList(), d.decision, d.verdict)
+        // Step 8's exit (B177) keeps none of the paths found.
+        if (!stepEight(checkNotNull(found), d)) chosen(paths.values.toList(), d.decision, d.verdict)
     }
 
     /** P9 on a re-walked decision: [paths] (distinct, in the order found) are counted, chosen from and keyed. */
