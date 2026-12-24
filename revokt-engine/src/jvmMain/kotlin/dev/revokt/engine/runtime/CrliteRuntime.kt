@@ -746,13 +746,14 @@ public class CrliteRuntime internal constructor(
      * The start task's store step again (#147), for [sync] while [storeReadUnresolved]: no sync while it does not
      * resolve, rather than one that ignores the watermark beside a generation the store may hold (fail closed). Returns
      * null once it resolves, else when to try again: each re-read decodes again what failed, so the next waits the
-     * failure backoff of the consecutive re-reads (spec §5.1 "The sync schedule").
+     * failure backoff of the consecutive re-reads (spec §5.1 "The sync schedule"). A fatal error that ended it, a seed
+     * install's included, is thrown, for the sync to fail with.
      */
     private fun reRead(
         nowMillis: Long,
         read: SeedRead? = null,
     ): Long? {
-        settle(recover({ nowMillis }, withSeed = loader != null && !attempt.headerFailed, read = read))
+        recover({ nowMillis }, loader != null && !attempt.headerFailed, read = read).also(::settle).throwFatal()
         if (!storeReadUnresolved) return null
         if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
         logger.safeLog(LogLevel.WARN, "the store read is still unresolved: no sync until it resolves (spec §7.1)")

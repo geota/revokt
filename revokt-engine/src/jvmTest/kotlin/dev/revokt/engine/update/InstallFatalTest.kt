@@ -45,7 +45,7 @@ internal class InstallFatalTest : InstallFixture() {
     }
 
     @Test
-    fun `a fatal discard of a stored serve's candidate propagates, unless an earlier fatal error does`() {
+    fun `a fatal discard of a stored serve's candidate propagates, or is suppressed in an earlier fatal error`() {
         val name = installed(install(pending())).name
         val discard = OutOfMemoryError("discard")
         val e = TestEngine().apply { onDiscard = { raise(discard) } }
@@ -56,6 +56,7 @@ internal class InstallFatalTest : InstallFixture() {
         val fatalHook = OutOfMemoryError("hook")
         snapshot.beforePublish = { _, _ -> raise(fatalHook) }
         assertSame(fatalHook, serve())
+        assertEquals(listOf<Throwable>(discard), fatalHook.suppressed.toList())
         snapshot.beforePublish = null
         e.id = { "another" }
         assertSame(discard, serve())

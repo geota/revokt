@@ -104,7 +104,8 @@ internal sealed interface InstallResult {
      * The install failed with [failure]. [served] is true when the generation is published all the same: a store
      * failure at the pointer flip or `updater.json` (`STORE_FAILED`), or a throw of the publish itself after handshakes
      * could read it (`INTERNAL_ERROR`). Otherwise the snapshot and the pointer are untouched. A failed install
-     * deletes nothing either way: its blobs and generation file are named by no pointer, and the next attempt reuses them.
+     * deletes nothing either way, and the next attempt reuses its blobs and generation file: no pointer names them, unless
+     * only the `updater.json` write failed, after the flip.
      * [prepared] is true when the engine had returned a prepared generation, so the failure came after `prepare`.
      */
     class Failed(

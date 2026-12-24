@@ -39,6 +39,7 @@ import dev.revokt.engine.walker.fixture
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.Honest
 import java.io.ByteArrayInputStream
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -301,6 +302,27 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         assertEquals(emptyList(), reported(), "nobody was served the reset's candidate")
         assertNull(runtime.reset { past }.failure)
         assertTrue(Dataset.CRLITE in reported(), "${reported()}")
+    }
+
+    @Test
+    fun `a reset notes both seeds' ages before a fatal logger can end it`() {
+        val strict = RevoktPolicy.STRICT.newBuilder()
+        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL)) strict.rejectStaleAfter(d, Duration.ofDays(30))
+        val reported = OutOfMemoryError("logger")
+        val failing =
+            RevoktLogger { _, message, _ -> if ("SEED_PAST_REJECT_THRESHOLD" in message) throw reported }
+        val seed = SeedSource.of { ByteArrayInputStream(seed2Bytes) }
+        val runtime = runtime(seed, policy = strict.build(), logger = failing)
+        start(runtime)
+        assertSame(reported, runtime.reset { now + 400L * 24 * hour }.fatal)
+        assertEquals(
+            setOf<Dataset?>(Dataset.CRLITE, Dataset.ONECRL),
+            runtime
+                .diagnostics()
+                .filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
+                .map { it.dataset }
+                .toSet(),
+        )
     }
 
     /** The reset failed with [thrown]: itself when fatal, else as the cause. */

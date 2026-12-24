@@ -151,13 +151,15 @@ the install, stays fatal and is never a refused candidate) → a seed's `ONECRL`
 generation snapshot that holds `prepared` under its id (`generationEpoch++`; this one write is the install's commit: an
 evaluation reads the old generation, coverage and epoch or the new ones, never a mix, `OneGenerationTest`). A failure
 before evaluations can read that snapshot closes `prepared` and leaves the old snapshot served; one after it, a throw
-on the publish's own way out included, leaves the new one served and never closes it (spec §3.2 "Ownership"): a throw of the publish or the flip leaves
-the pointer as it was, one of the `updater.json` write leaves it flipped (`InstallTest`). A fatal error is never
-replaced by a later one, nor by a throw of the cleanup or logging after it, and one met while discarding `prepared` is
-the install's failure (`INTERNAL_ERROR`) → flip the pointer → write `updater.json` → prune (below) (`InstallTest`, its
-order trace). **A failed install deletes nothing**: its blobs, and its generation file when written,
-are named by no pointer, so the next attempt reuses them by name (a changeset retried under backoff is the common
-case) and the next prune deletes what stays unnamed (`InstallTest`, `StoreCrashTest`). **A late archive fault**: a
+on the publish's own way out included, leaves the new one served and never closes it (spec §3.2 "Ownership"): a throw
+of the publish or the flip leaves the pointer as it was, one of the `updater.json` write leaves it flipped
+(`InstallTest`). The install's result keeps the first fatal error it met: a later one, or a throw of discarding
+`prepared` or of logging that, does not replace it, and one met while discarding `prepared` is the install's failure
+(`INTERNAL_ERROR`; `InstallFatalTest`) → flip the pointer → write `updater.json` → prune (below) (`InstallTest`, its
+order trace). **A failed install deletes nothing**: its blobs, and its generation file when written, are named by no
+pointer unless only the `updater.json` write failed, after the flip, so the next attempt reuses them by name (a changeset
+retried under backoff is the common case) and the next prune deletes what stays unnamed (`InstallTest`,
+`StoreCrashTest`). **A late archive fault**: a
 seed's install writes each body as its blob once it matches its signed size and SHA-256, before the archive has been
 read to its end and closed. This is safe, since a blob's name is the hash of its bytes and only the pointer makes a
 generation live. An archive that then faults is `SEED_UNREADABLE` and writes no generation file, `current` or

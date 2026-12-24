@@ -2594,9 +2594,10 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     boundary, first-fatal precedence, the durable-write order and the adopt rules are unchanged, and so is B176.
   - A prepared generation with another id than the one asked for fails the install with `ENGINE_FAILED`, as a `prepare`
     that throws does: it is the engine's fault, and nothing was published.
-  - The first fatal error of an install or a reset is the one delivered: a later throw of a discard, a log line or a swap
-    is suppressed in it, and a fatal discard takes over from a failure that was not fatal. A fatal coverage read of a seed
-    is `INTERNAL_ERROR` at `sync()`, never `SEED_UNREADABLE`.
+  - An install's result and a reset's end keep the first fatal error met: a later throw of a discard, a swap or the log
+    line about it is suppressed in it, and a fatal discard takes over from a failure that was not fatal. What a sync then
+    logs about a failed install is not covered (#579). A fatal coverage read of a seed is `INTERNAL_ERROR` at `sync()`,
+    never `SEED_UNREADABLE`, nor `STORE_FAILED` when an unresolved store read is retried.
   - Behaviour that changes: a fatal error of the coverage read stops an install before any `ONECRL` write, with the old
     generation served, where it came after activation. The cost is memory: a replaced generation stays until the last
     evaluation that read it ends.
