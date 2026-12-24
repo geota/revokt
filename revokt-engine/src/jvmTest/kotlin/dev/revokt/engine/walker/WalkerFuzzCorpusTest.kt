@@ -113,6 +113,7 @@ class WalkerFuzzCorpusTest {
         assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
         assertEquals(WalkerFuzzRun.P3.BRIDGED, outcome("issue566-certified-bridge").p3)
         assertEquals(WalkerFuzzRun.P3.CHECKED, outcome("issue566-certified-no-bridge").p3)
+        assertEquals(WalkerFuzzRun.P3.BRIDGED, outcome("issue566-certified-not-der").p3)
         // Negative controls: the exemption needs both a listing and a certified recovery.
         assertEquals(
             WalkerFuzzRun.P3.CHECKED,
@@ -375,6 +376,18 @@ class WalkerFuzzCorpusTest {
                 // P3's certified bridge over an honest PRELOAD-only walk that is NOT_DER, not over a walk NotFound.
                 "issue566-certified-bridge" to
                     input(16_777_215, 5, 1, Recover(2, certifiedBy = 1), AlgMismatch(-1), Preload(0)),
+                // The certified CA's only path runs through a re-encoded copy: NOT_DER, where the honest world has no path.
+                "issue566-certified-not-der" to
+                    input(
+                        0,
+                        3,
+                        1,
+                        AlgMismatch(-65_537),
+                        Preload(-65_233),
+                        AlgMismatch(-908_996_911),
+                        Recover(774_975_022, certifiedBy = 825_110_835),
+                        ReEncode(1),
+                    ),
                 // The honest second walk ends at a preload certificate too, so B171 keeps the path and nothing is bridged.
                 "issue566-certified-no-bridge" to
                     input(
