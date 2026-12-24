@@ -174,7 +174,9 @@ commands or boundaries differ (`revokt-clubcard/AGENTS.md` for the MPL port rule
 **Toolchain (pinned; the scaffold facts).** Gradle 9.9.2 wrapper with `distributionSha256Sum` (ahead of KGP 2.4.21's tested range, whose newest is 9.7.0; no compatibility warning; revisit at Kotlin 2.5); Kotlin 2.4.21;
 AGP 9.5.3 with its built-in Kotlin (no AGP 8.x runs on Gradle 9.6 or later, which removed an internal API AGP 8 uses;
 newer than the AGP 9.3 that Kotlin 2.4 states support for, verified on this build; DECISIONS.md B46), applied only by the
-Android modules, which settings include only under `-Prevokt.ci`; JDKs from `actions/setup-java`, never
+Android modules, which settings include only under `-Prevokt.ci`; JDKs from `actions/setup-java`, each
+`distribution: temurin` step with `verify-signature: true` so that a download whose GPG check fails also fails the job
+(`test_setup_java.py`; the seed build's own archive is checked against a pinned SHA-256 instead), never
 auto-provisioned (`org.gradle.java.installations.auto-download=false`, no foojay resolver); `jvmToolchain(21)`
 to build, `-Xjdk-release=17` and `jvmTarget = 17` on every jvm module (spec revision 38; Android consumers dex it with
 AGP 8.10.0+, the floor `consumers/android-consumer` measures), `jvmToolchain(22)` only inside
