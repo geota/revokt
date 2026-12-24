@@ -52,8 +52,9 @@ public interface RevocationEngine : AutoCloseable {
 
     /**
      * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Throws
-     * nothing but a fatal error (§5.5). Precedence, fixed for every engine: after [close], [CrliteQueryResult.ENGINE_ERROR]; with no generation,
-     * [CrliteQueryResult.NO_DATA]; with no SCTs, [CrliteQueryResult.NO_SCTS]; else the §6.2 aggregate.
+     * nothing but a fatal error (§5.5). Precedence, fixed for every engine: after [close],
+     * [CrliteQueryResult.ENGINE_ERROR]; with no generation, [CrliteQueryResult.NO_DATA]; with no SCTs,
+     * [CrliteQueryResult.NO_SCTS]; else the §6.2 aggregate.
      */
     public fun query(q: CrliteQuery): CrliteQueryResult
 
