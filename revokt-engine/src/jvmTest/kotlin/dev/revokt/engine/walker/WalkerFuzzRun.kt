@@ -434,35 +434,36 @@ internal class WalkerFuzzRun(
     /**
      * §5.1 step 6 (#566, B171): whether [decision] is a `PRELOAD`-only walk's strict-DER exit, `NOT_DER` or a spent second
      * walk's `PATH_BUDGET_EXCEEDED`; if so, a presented certificate is not strict DER and the decision keeps no path or key.
-     * The exit is checked, not trusted: `NOT_DER` needs an anchor path of the reference's through such a certificate, a
-     * spent budget a second walk that spends it, and a kept `PRELOAD` path no such anchor path by name.
+     * The exit is checked, not trusted: the second walk, replayed, gives the status step 6 must have left, and where it
+     * spends no budget the reference, which has none, agrees with it on whether an anchor is reached (by name exactly).
      */
     private fun notStrictExit(
         walk: Walk.Found,
         decision: PathDecision,
     ): Boolean {
+        if (walk.path.terminal != TerminalKind.PRELOAD || decision.detail.usedFallback) return false
         val status = decision.path.status
-        val exit =
-            walk.path.terminal == TerminalKind.PRELOAD &&
-                (status == PathStatus.NOT_DER || status == PathStatus.PATH_BUDGET_EXCEEDED)
-        if (exit) {
-            ensure(
-                certs(world.presented).any { !it.strictDer },
-            ) { "P1: a PRELOAD walk decided $status with all strict" }
-            ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
-                "P1: a PRELOAD walk decided $status keeps a path or a key"
+        val second = secondWalk()
+        val anchored = second is Walk.Found && second.path.terminal == TerminalKind.ANCHOR
+        val want =
+            when {
+                second is Walk.Budget -> PathStatus.PATH_BUDGET_EXCEEDED
+                anchored -> PathStatus.NOT_DER
+                else -> PathStatus.FOUND
             }
-            if (status == PathStatus.NOT_DER) {
-                val hidden = reference.walkAnyDer(world.presented)
-                ensure(hidden.isNotEmpty()) { "P1: NOT_DER with no anchor path of any DER" }
-            } else {
-                ensure(secondWalk() is Walk.Budget) { "P1: a PRELOAD walk decided $status, its second walk in budget" }
-            }
-        } else if (walk.path.terminal == TerminalKind.PRELOAD) {
+        ensure(status == want) { "P1: a PRELOAD walk decided $status, its second walk $second gives $want" }
+        if (anchored) {
+            ensure(reference.walkAnyDer(world.presented).isNotEmpty()) { "P1: NOT_DER with no anchor path of any DER" }
+        } else if (second !is Walk.Budget) {
             val hidden = reference.walkAnyDerByName(world.presented)
             ensure(hidden.isEmpty()) { "P1: a PRELOAD walk decided $status beside an anchor path of any DER: $hidden" }
         }
-        return exit
+        if (want == PathStatus.FOUND) return false
+        ensure(certs(world.presented).any { !it.strictDer }) { "P1: a PRELOAD walk decided $status with all strict" }
+        ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
+            "P1: a PRELOAD walk decided $status keeps a path or a key"
+        }
+        return true
     }
 
     /** Step 6's second walk, which does not skip certificates that are not strict DER. */
@@ -865,7 +866,13 @@ internal class WalkerFuzzRun(
         // A1: an anchor-certified CA supplied the path a world mutation removed. The walk found the honest key (P2), so
         // the verdict follows its CRLite answer, whatever the honest world's was.
         // A leaf that is not strict DER stops at decision step 3 (NOT_DER) before any walk: no bridge decides it.
-        val bridged = certified.isNotEmpty() && honestWalk is Walk.NotFound && walk is Walk.Found
+        // So does an honest PRELOAD-only walk that step 6's strict-DER exit (B171) left without a path.
+        val honestRef = ReferenceWalker(honest.anchors, honestSym, preload = honest.preload, listed = ::isListed)
+        val h = evaluate(honest, honestSym, honestRef)
+        val pathless =
+            honestWalk is Walk.NotFound ||
+                (honestWalk is Walk.Found && h.decision.path.status != PathStatus.FOUND)
+        val bridged = certified.isNotEmpty() && pathless && d.decision.path.status == PathStatus.FOUND
         if (leafStrict && bridged) {
             val bv = d.verdict
             ensure((bv is Verdict.Rejected) == input.revoked && (bv !is Verdict.Rejected || bv.rule == Rule.REVOKED)) {
@@ -873,8 +880,7 @@ internal class WalkerFuzzRun(
             }
             return P3.BRIDGED
         }
-        val honestRef = ReferenceWalker(honest.anchors, honestSym, preload = honest.preload, listed = ::isListed)
-        neverImproved(walk, evaluate(honest, honestSym, honestRef), d)
+        neverImproved(walk, h, d)
         return P3.CHECKED
     }
 
