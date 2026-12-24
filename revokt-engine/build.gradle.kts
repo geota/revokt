@@ -368,8 +368,8 @@ val pitestJvm =
         group = "verification"
         val test = tasks.named<Test>("jvmTest")
         dependsOn("jvmTestClasses")
-        // The runtime classpath's own tasks too: compiling the tests builds no jar of the modules they use.
-        dependsOn(test.map { it.classpath })
+        // The runtime classpath's jars too, which compiling the tests does not build; not jvmTest, whose run would gate this.
+        dependsOn(configurations.named("jvmTestRuntimeClasspath"))
         val tool = pitest
         val runner = rootProject.file("tools/pitest/PitestRunner.java")
         val reportDir = layout.buildDirectory.dir("reports/pitest")
