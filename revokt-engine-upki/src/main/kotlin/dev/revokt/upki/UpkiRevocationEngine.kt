@@ -15,6 +15,8 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.c2sp.IndexFormatException
+import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.restoreInterrupt
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -175,8 +177,8 @@ public class UpkiRevocationEngine internal constructor(
     /**
      * Idempotent. Refuses new queries at once, waits for in-flight ones at most the drain limit, then releases the live
      * generation and every prepared one. An interrupt ends the wait early and stays set; close() never throws for it.
-     * Every generation is released even when one's release throws: the first throw leaves close() at the end, with the
-     * later ones suppressed.
+     * Every generation is released even when one's release throws: the first fatal throw, else the first throw, leaves
+     * close() at the end, with the others suppressed ([Failures]).
      */
     override fun close() {
         if (!closeOnce.compareAndSet(false, true)) return
@@ -192,22 +194,10 @@ public class UpkiRevocationEngine internal constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Whatever one release throws, the others' memory is still freed.
     private fun releaseHeld() {
-        var first: Throwable? = null
-        for (generation in held.toList()) {
-            try {
-                generation.release()
-            } catch (t: Throwable) {
-                val earlier = first
-                if (earlier == null) {
-                    first = t
-                } else if (earlier !== t) {
-                    earlier.addSuppressed(t)
-                }
-            }
-        }
-        first?.let { throw it }
+        val failures = Failures()
+        for (generation in held.toList()) failures.run { generation.release() }
+        failures.primary?.let { throw it }
     }
 
     override fun toString(): String = "UpkiRevocationEngine(live=${live.get()?.generationId})"
@@ -250,6 +240,39 @@ public class UpkiRevocationEngine internal constructor(
     }
 
     /**
+     * What a series of steps that must all run threw: [primary] is the first fatal error ([isFatal]), else the first
+     * throw, with the others suppressed in it.
+     */
+    private class Failures {
+        var primary: Throwable? = null
+            private set
+
+        @Suppress("TooGenericExceptionCaught") // Kept, so that the later steps still run; the caller rethrows it.
+        inline fun run(step: () -> Unit) {
+            try {
+                step()
+            } catch (t: Throwable) {
+                add(t)
+            }
+        }
+
+        fun add(t: Throwable) {
+            restoreInterrupt(t)
+            val earlier = primary
+            if (earlier === t) return
+            val replaces = earlier == null || (isFatal(t) && !isFatal(earlier))
+            if (replaces) primary = t
+            if (earlier != null) {
+                if (replaces) {
+                    t.addSuppressed(earlier)
+                } else {
+                    earlier.addSuppressed(t)
+                }
+            }
+        }
+    }
+
+    /**
      * One shim handle and its directory, with the queries in flight on it: [release] frees the handle and deletes the
      * directory at once when none is in flight, else when the last one leaves. A query that arrives after [release]
      * is refused (null).
@@ -264,27 +287,23 @@ public class UpkiRevocationEngine internal constructor(
         private val releasing = AtomicBoolean(false)
         private val freed = AtomicBoolean(false)
 
-        /** upki's answer mapped by the fixed table, ENGINE_ERROR for a throw, or null after [release]. */
-        @Suppress("TooGenericExceptionCaught") // query never throws: any failure of the native call is an engine error.
+        /**
+         * upki's answer mapped by the fixed table, or null after [release]. ENGINE_ERROR when the native call throws, or
+         * the free a [release] left to this query as the last one out; only a fatal error of either propagates.
+         */
         fun query(q: CrliteQuery): CrliteQueryResult? {
-            if (gate.incrementAndGet() and RELEASED != 0) {
-                leave()
-                return null
-            }
-            return try {
-                toCrlite(
-                    shim.check(
-                        address,
-                        q.serial,
-                        q.issuerSpkiHash,
-                        q.scts.map { UpkiShim.Sct(it.logId, it.timestampMillis) },
-                    ),
-                )
-            } catch (ignored: RuntimeException) {
-                CrliteQueryResult.ENGINE_ERROR
-            } finally {
-                leave()
-            }
+            val failures = Failures()
+            var result: CrliteQueryResult? = null
+            if (gate.incrementAndGet() and RELEASED == 0) failures.run { result = check(q) }
+            failures.run { leave() }
+            val failure = failures.primary ?: return result
+            if (isFatal(failure)) throw failure
+            return CrliteQueryResult.ENGINE_ERROR
+        }
+
+        private fun check(q: CrliteQuery): CrliteQueryResult {
+            val scts = q.scts.map { UpkiShim.Sct(it.logId, it.timestampMillis) }
+            return toCrlite(shim.check(address, q.serial, q.issuerSpkiHash, scts))
         }
 
         private fun leave() {
@@ -297,11 +316,10 @@ public class UpkiRevocationEngine internal constructor(
 
         private fun free() {
             if (!freed.compareAndSet(false, true)) return
-            try {
-                shim.configFree(address)
-            } finally {
-                deleteTree(dir)
-            }
+            val failures = Failures()
+            failures.run { shim.configFree(address) }
+            failures.run { deleteTree(dir) }
+            failures.primary?.let { throw it }
         }
     }
 

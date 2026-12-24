@@ -20,6 +20,7 @@ import org.junit.jupiter.api.TestFactory
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -460,6 +461,13 @@ class KotlinRevocationEngineTest {
         assertEquals(List(threads) { CrliteQueryResult.ENGINE_ERROR }, afterClose.toList())
     }
 
+    /** Closes [engine] on a thread of its own, so that a close() that never returns fails the test, not hangs it. */
+    private fun closeInTime(engine: KotlinRevocationEngine) {
+        val closing = FutureTask<Unit> { engine.close() }
+        Thread(closing).apply { isDaemon = true }.start()
+        closing.get(10, TimeUnit.SECONDS)
+    }
+
     /** An engine whose queries block in [hook] once [armed] is set, with a [drainMillis] drain limit. */
     private class Blocking(
         drainMillis: Long,
@@ -509,7 +517,7 @@ class KotlinRevocationEngineTest {
             val inFlight = pool.submit<CrliteQueryResult> { b.engine.query(anyQuery) }
             assertTrue(b.entered.await(5, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            b.engine.close()
+            closeInTime(b.engine)
             val waitedMillis = (System.nanoTime() - started) / 1_000_000
             assertTrue(waitedMillis in 150..4_000, "close() waited about the drain limit: $waitedMillis ms")
             assertNull(b.engine.coverageEndMillis)
@@ -555,7 +563,7 @@ class KotlinRevocationEngineTest {
             b.armed.set(true)
             val inFlight = pool.submit<CrliteQueryResult> { prepared.query(anyQuery) }
             assertTrue(b.entered.await(5, TimeUnit.SECONDS))
-            b.engine.close()
+            closeInTime(b.engine)
             b.release.countDown()
             assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(5, TimeUnit.SECONDS))
         } finally {

@@ -33,6 +33,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** test-plan.md §9.3's lifecycle and the §3.2 query precedence, over a stub shim (#132). */
@@ -350,6 +351,64 @@ class UpkiEngineLifecycleTest {
         assertEquals(emptyList(), dirs())
         engine.close()
         assertEquals(3, shim.freed.size)
+    }
+
+    @Test
+    fun `close() releases every generation and throws the first fatal error, whatever threw before it`() {
+        val engine = engine()
+        repeat(4) { engine.prepare(generation("g$it")) }
+        val thrown = mutableListOf<Throwable>()
+        shim.onFree = {
+            // Nonfatal, fatal, fatal, nonfatal, in the order the frees run.
+            val t = if (thrown.size in 1..2) OutOfMemoryError("free of $it") else IllegalStateException("free of $it")
+            thrown += t
+            throw t
+        }
+        val e = assertFailsWith<OutOfMemoryError> { engine.close() }
+        assertSame(thrown[1], e)
+        assertEquals(listOf(thrown[0], thrown[2], thrown[3]), e.suppressed.toList())
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(emptyList(), dirs())
+    }
+
+    /** What a query parked in upki's check across the engine's close() ends with, once the drain gave up on it. */
+    private fun lateQuery(answer: () -> Int): Result<CrliteQueryResult> {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 50)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            answer()
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val inFlight = pool.submit<Result<CrliteQueryResult>> { runCatching { prepared.query(query(sct(1, 1))) } }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            engine.close()
+            assertFalse(shim.handles.last() in shim.freed, "left to the query")
+            release.countDown()
+            return inFlight.get(10, TimeUnit.SECONDS).also {
+                assertEquals(shim.handles, shim.freed)
+                assertEquals(emptyList(), dirs())
+            }
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a late query whose deferred free throws answers ENGINE_ERROR, and only a fatal error leaves it`() {
+        shim.onFree = { error("free") }
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, lateQuery { UpkiResult.REVOCATION_REVOKED }.getOrThrow())
+        val fatalCheck = OutOfMemoryError("check")
+        assertSame(fatalCheck, lateQuery { throw fatalCheck }.exceptionOrNull(), "never masked by the free's throw")
+        val fatalFree = OutOfMemoryError("free")
+        shim.onFree = { throw fatalFree }
+        assertSame(fatalFree, lateQuery { UpkiResult.REVOCATION_REVOKED }.exceptionOrNull())
+        assertSame(fatalFree, lateQuery { error("check") }.exceptionOrNull())
     }
 
     @Test
