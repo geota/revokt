@@ -183,8 +183,8 @@ internal class WalkerFuzzRun(
         val p3: P3,
     )
 
-    /** How P3 applied: not at all, lifted (and why), the certified bridge's clause, or both clauses checked. */
-    enum class P3 { NONE, LEAF_CERTIFIED, LISTED_CERTIFIED, BRIDGED, CHECKED }
+    /** How P3 applied: not at all, lifted (and why), one of the certified bridge's clauses, or both clauses checked. */
+    enum class P3 { NONE, LEAF_CERTIFIED, LISTED_CERTIFIED, BRIDGED, NOT_DER_BRIDGED, CHECKED }
 
     fun check(): Outcome {
         val presented = world.presented
@@ -931,7 +931,7 @@ internal class WalkerFuzzRun(
             }
             return P3.BRIDGED
         }
-        if (leafStrict && notDerBridge(d, honest, honestRef)) return P3.BRIDGED
+        if (leafStrict && notDerBridge(d, honest, honestRef)) return P3.NOT_DER_BRIDGED
         neverImproved(walk, h, d)
         return P3.CHECKED
     }
@@ -956,6 +956,7 @@ internal class WalkerFuzzRun(
     /**
      * Whether an anchor-certified CA gave the mutated world an anchor path that runs through a certificate not strict DER
      * where the honest world has none of any DER: step 6 rejects it with `NOT_DER` (§5.1), whatever the honest verdict.
+     * Its second walk must reach the anchor too: one that spends its budget is `PATH_BUDGET_EXCEEDED`, not `NOT_DER`.
      */
     private fun notDerBridge(
         d: Decided,
@@ -966,7 +967,7 @@ internal class WalkerFuzzRun(
             d.decision.path.status == PathStatus.NOT_DER &&
             d.verdict is Verdict.Rejected &&
             d.verdict.rule == Rule.NOT_DER &&
-            reference.walkAnyDer(world.presented).isNotEmpty() &&
+            stepSixExit(PathStatus.NOT_DER, secondWalk()) { reference.walkAnyDer(world.presented).isNotEmpty() } &&
             honestRef.walkAnyDerByName(honest.presented).isEmpty()
 
     /** P3's two clauses on the honest world's decision [h] and the mutated world's [d]. */
