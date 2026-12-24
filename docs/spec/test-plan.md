@@ -1848,7 +1848,9 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   `upki_check_revocation` does, so the table below is unchanged; upstreaming the check function to
   rustls/upki is attempted but not required. The shim enables upki's `capi` feature and returns
   `ffi.rs`'s own `upki_result`, errors through its `From<Error>`. upki takes no time. Panics surface as
-  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim; a throw from the native call is `ENGINE_ERROR`.
+  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim; a throw from the native call is `ENGINE_ERROR`,
+  and a throw of the free a query runs as the last one out of a discarded generation leaves its answer as it was; a fatal
+  error of either propagates (`UpkiEngineLifecycleTest`).
 - *Result mapping* (fixed; the suite asserts the table):
 
 | upki result | `CrliteQueryResult` | Suite treatment |

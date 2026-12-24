@@ -468,6 +468,18 @@ class KotlinRevocationEngineTest {
         closing.get(10, TimeUnit.SECONDS)
     }
 
+    /** Spins until [condition] holds, failing after 5 s instead of hanging on an engine that never gets there. */
+    private fun spinUntil(
+        what: String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < deadline, "not reached in time: $what")
+            Thread.onSpinWait()
+        }
+    }
+
     /** An engine whose queries block in [hook] once [armed] is set, with a [drainMillis] drain limit. */
     private class Blocking(
         drainMillis: Long,
@@ -541,8 +553,8 @@ class KotlinRevocationEngineTest {
             assertTrue(b.entered.await(5, TimeUnit.SECONDS))
             closer.start()
             // Refused from the moment close() starts; the wait for the parked query is what keeps the closer alive.
-            while (prepared.query(anyQuery) != CrliteQueryResult.ENGINE_ERROR) Thread.onSpinWait()
-            while (closer.state != Thread.State.TIMED_WAITING && closer.isAlive) Thread.onSpinWait()
+            spinUntil("queries are refused") { prepared.query(anyQuery) == CrliteQueryResult.ENGINE_ERROR }
+            spinUntil("a timed wait") { closer.state == Thread.State.TIMED_WAITING || !closer.isAlive }
             assertTrue(closer.isAlive, "close() waits while a prepared generation's query is in flight")
             b.release.countDown()
             assertEquals(CrliteQueryResult.REVOKED, inFlight.get(5, TimeUnit.SECONDS))

@@ -20,7 +20,7 @@ import kotlin.concurrent.Volatile
  * another engine, and [IllegalStateException] after [close] or for one already activated or discarded.
  *
  * The internal constructor is the tests' seam (a drain limit, and a hook run before evaluation). It is public in
- * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so even then [query] never throws.
+ * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so an exception of it is an answer too.
  *
  * Internal to revokt with the seam it implements: `Revokt` defaults to it.
  */
@@ -166,9 +166,9 @@ public class KotlinRevocationEngine internal constructor(
 
         /**
          * The aggregate, mapped so a throw from a filter (or from the test seam's [hook]) is
-         * [CrliteQueryResult.ENGINE_ERROR]: query never throws.
+         * [CrliteQueryResult.ENGINE_ERROR]; an [Error] propagates.
          */
-        @Suppress("TooGenericExceptionCaught") // The contract is "never throws"; any failure is an engine error.
+        @Suppress("TooGenericExceptionCaught") // Any exception is an engine error (§3.2).
         fun evaluate(
             generation: CrliteGeneration,
             q: CrliteQuery,

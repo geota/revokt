@@ -51,8 +51,8 @@ public interface RevocationEngine : AutoCloseable {
     public fun clear() {}
 
     /**
-     * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Never
-     * throws. Precedence, fixed for every engine: after [close], [CrliteQueryResult.ENGINE_ERROR]; with no generation,
+     * The only engine input, extracted by revokt's parser from the path-verified leaf and issuer (spec §5.1). Throws
+     * nothing but a fatal error (§5.5). Precedence, fixed for every engine: after [close], [CrliteQueryResult.ENGINE_ERROR]; with no generation,
      * [CrliteQueryResult.NO_DATA]; with no SCTs, [CrliteQueryResult.NO_SCTS]; else the §6.2 aggregate.
      */
     public fun query(q: CrliteQuery): CrliteQueryResult
@@ -66,9 +66,10 @@ public interface RevocationEngine : AutoCloseable {
  * activation; the cross-engine suite's engine probes use it (test-plan.md §9.3). [close] without
  * [RevocationEngine.activate] discards it; after activation the engine owns it and [close] is a no-op.
  *
- * [query] never throws and goes through the owning engine's close gate, as [RevocationEngine.query] does: the engine's
- * `close()` waits for it at most [RevoktLimits.ENGINE_CLOSE_DRAIN], and it answers [CrliteQueryResult.ENGINE_ERROR]
- * once the engine is closing, when it is still running after that wait, and once the generation is discarded.
+ * [query] throws nothing but a fatal error (§5.5) and goes through the owning engine's close gate, as
+ * [RevocationEngine.query] does: the engine's `close()` waits for it at most [RevoktLimits.ENGINE_CLOSE_DRAIN], and it
+ * answers [CrliteQueryResult.ENGINE_ERROR] once the engine is closing, when it is still running after that wait, and
+ * once the generation is discarded.
  */
 @RevoktInternalApi
 public interface PreparedGeneration : AutoCloseable {
