@@ -434,6 +434,8 @@ internal class WalkerFuzzRun(
     /**
      * §5.1 step 6 (#566, B171): whether [decision] is a `PRELOAD`-only walk's strict-DER exit, `NOT_DER` or a spent second
      * walk's `PATH_BUDGET_EXCEEDED`; if so, a presented certificate is not strict DER and the decision keeps no path or key.
+     * The exit is checked, not trusted: `NOT_DER` needs an anchor path of the reference's through such a certificate, a
+     * spent budget a second walk that spends it, and a kept `PRELOAD` path no such anchor path by name.
      */
     private fun notStrictExit(
         walk: Walk.Found,
@@ -450,9 +452,32 @@ internal class WalkerFuzzRun(
             ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
                 "P1: a PRELOAD walk decided $status keeps a path or a key"
             }
+            if (status == PathStatus.NOT_DER) {
+                val hidden = reference.walkAnyDer(world.presented)
+                ensure(hidden.isNotEmpty()) { "P1: NOT_DER with no anchor path of any DER" }
+            } else {
+                ensure(secondWalk() is Walk.Budget) { "P1: a PRELOAD walk decided $status, its second walk in budget" }
+            }
+        } else if (walk.path.terminal == TerminalKind.PRELOAD) {
+            val hidden = reference.walkAnyDerByName(world.presented)
+            ensure(hidden.isEmpty()) { "P1: a PRELOAD walk decided $status beside an anchor path of any DER: $hidden" }
         }
         return exit
     }
+
+    /** Step 6's second walk, which does not skip certificates that are not strict DER. */
+    private fun secondWalk(): Walk =
+        interruptChecked("the second walk") {
+            reconstruct(
+                certs(world.presented),
+                index,
+                verifier,
+                verifier.unsupportedOids(),
+                memo(),
+                RequiredEku.SERVER_AUTH,
+                strictDer = false,
+            )
+        }
 
     /** The production `decide` agrees with the harness within step 3's cut, and cuts above it with no walk. */
     private fun production(harness: PathDecision) {
