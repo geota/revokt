@@ -17,6 +17,7 @@ import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -86,7 +87,9 @@ internal fun serveStored(
             engine.prepare(loaded.files)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            if (isFatal(t)) logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t)
+            if (isFatal(t)) {
+                afterThrow(t) { logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t) }
+            }
             return StoredServe.Failed("the engine refused $name: $t", t)
         }
 
@@ -139,10 +142,12 @@ internal fun PreparedGeneration.discardUnlessExposed(
     after: Throwable? = null,
 ) {
     if (snapshot.exposes(this)) return
-    try {
-        close()
-    } catch (t: Throwable) {
-        if (after == null || !isFatal(after)) absorb(t)
+    afterThrow(after) {
+        try {
+            close()
+        } catch (t: Throwable) {
+            absorb(t)
+        }
     }
 }
 

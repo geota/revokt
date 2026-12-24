@@ -2592,6 +2592,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     B174's commit unit ends at `CRLITE`'s publish, no longer at its activation; B175's adoption order is Load,
     `prepare`, publish, then the store write, and its "before activation" points are before that publish. The admission
     boundary, first-fatal precedence, the durable-write order and the adopt rules are unchanged, and so is B176.
+  - A prepared generation with another id than the one asked for fails the install with `ENGINE_FAILED`, as a `prepare`
+    that throws does: it is the engine's fault, and nothing was published.
+  - The first fatal error of an install or a reset is the one delivered: a later throw of a discard, a log line or a swap
+    is suppressed in it, and a fatal discard takes over from a failure that was not fatal. A fatal coverage read of a seed
+    is `INTERNAL_ERROR` at `sync()`, never `SEED_UNREADABLE`.
   - Behaviour that changes: a fatal error of the coverage read stops an install before any `ONECRL` write, with the old
     generation served, where it came after activation. The cost is memory: a replaced generation stays until the last
     evaluation that read it ends.

@@ -51,6 +51,8 @@ internal const val DAY: Long = 24L * 60 * 60 * 1_000
  */
 internal open class StubEngine(
     private val fixedName: String? = null,
+    /** The coverage end of every generation [handle] makes. */
+    private val coverageEnd: Long = COVERAGE_END,
     private val answer: (ByteString) -> CrliteQueryResult,
 ) : RevocationEngine {
     val queries = ArrayList<CrliteQuery>()
@@ -73,7 +75,7 @@ internal open class StubEngine(
             object : PreparedGeneration {
                 override val generationId: String = id
 
-                override val coverageEndMillis: Long = COVERAGE_END
+                override val coverageEndMillis: Long = coverageEnd
 
                 override fun query(q: CrliteQuery): CrliteQueryResult {
                     queries += q
@@ -90,7 +92,10 @@ internal open class StubEngine(
         const val COVERAGE_END: Long = NOW + DAY
 
         /** Answers [result] for every key. */
-        fun always(result: CrliteQueryResult): StubEngine = StubEngine { result }
+        fun always(
+            result: CrliteQueryResult,
+            coverageEnd: Long = COVERAGE_END,
+        ): StubEngine = StubEngine(coverageEnd = coverageEnd) { result }
     }
 }
 

@@ -81,6 +81,7 @@ import dev.revokt.engine.verify.X5uPath
 import dev.revokt.engine.verify.X5uValidity
 import dev.revokt.engine.verify.checkValidity
 import dev.revokt.engine.verify.validateX5uChain
+import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -1158,9 +1159,10 @@ internal class SeedLoader(
                 is InstallResult.Failed -> {
                     val detail = "the install failed: $result"
                     // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not served, not logged.
-                    // Nor, for the ONECRL part, is a fatal error: it stays Failed with its cause, never an unreadable seed,
-                    // so it stops resetState()'s publish (#563 review). CRLite's keeps store.md's reading.
-                    val kept = result.cause is InstallCancelled || (oneCrl && result.cause?.let(::isFatal) == true)
+                    // Nor is a fatal error: it stays Failed with its cause, never an unreadable seed, so it stops
+                    // resetState()'s publish (#563 review). CRLite's up to and in prepare keeps store.md's reading.
+                    val fatal = result.cause?.let(::isFatal) == true
+                    val kept = result.cause is InstallCancelled || (fatal && (oneCrl || result.prepared))
                     if (!result.served && result.failure != SyncFailure.STORE_FAILED && !kept) {
                         unreadable(detail, result.cause, storeFailures)
                     } else {
@@ -1192,7 +1194,9 @@ internal class SeedLoader(
     ): SeedLoad.Unreadable {
         // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
         val reported = claimed ?: (!oneCrl || part)
-        if (reported) logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
+        if (reported) {
+            afterThrow(cause) { logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause) }
+        }
         return SeedLoad.Unreadable(
             detail,
             cause,

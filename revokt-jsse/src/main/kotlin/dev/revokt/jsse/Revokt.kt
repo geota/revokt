@@ -1005,16 +1005,17 @@ public class Revokt private constructor(
      * Resets the local state (spec §4 `resetState`): in `STARTED` only, on the loader after any in-flight install. Every
      * key the store lists but `store.version` is deleted (never `.lock`), `updater.json` included, so the rollback
      * watermark restarts from the seed's timestamp, or from nothing without a seed (§10). While the published generation
-     * and the engine's stay live, the loader's start task runs again (the seed), then the new generation replaces the
-     * old in one write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot
-     * published and the engine then cleared, in that order. A handshake during the reset is never `NO_DATA` while the
+     * stays served, the loader's start task runs again (the seed), then the new generation replaces the old in one
+     * write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot published. An
+     * evaluation that read the old generation finishes on it. A handshake during the reset is never `NO_DATA` while the
      * previous generation is published. With a fetching source the first sync is queued before the call completes, as
      * the start task's: an automatic trigger, which the due-time gate finds due since the success it reads was deleted,
      * and which a `sync()` from then on joins. Anchor snapshots are untouched; the next evaluation sees the new generation. A call that arrives while a reset is queued or running gets that
      * reset's end and queues none of its own.
      *
-     * Throws [IllegalStateException] in `CREATED`, after [close], when [close] runs before the reset ends, and when a
-     * delete threw (nothing is then re-run and the live generation is kept). Cancelling the caller's coroutine stops
+     * Throws [IllegalStateException] in `CREATED`, after [close], when [close] runs before the reset ends, when a
+     * delete threw (nothing is then re-run and the live generation is kept), and when publishing the new generation
+     * threw. Cancelling the caller's coroutine stops
      * its wait, never the reset.
      */
     @JvmSynthetic
@@ -1053,7 +1054,7 @@ public class Revokt private constructor(
 
     /**
      * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
-     * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
+     * returns a new prepared generation of the engine's, which is then published as the `CRLITE` generation
      * at the clock's reading with `generationEpoch++` (the runtime's `publishTestGeneration`), and [state] is published
      * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
      * `SyncResult` and no event. No production path calls it.

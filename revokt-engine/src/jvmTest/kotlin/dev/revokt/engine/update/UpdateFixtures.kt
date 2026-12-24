@@ -180,6 +180,9 @@ internal object UpdateFixtures {
         val prepared = mutableListOf<String>()
         val closed = mutableListOf<String>()
 
+        /** Run by a prepared generation's `close()` once it is counted in [closed]; may throw. */
+        var onDiscard: () -> Unit = {}
+
         /** The generation the last [prepare] returned. */
         var last: PreparedGeneration? = null
 
@@ -204,6 +207,7 @@ internal object UpdateFixtures {
             override fun close() {
                 engine.closed += generationId
                 real.close()
+                engine.onDiscard()
             }
         }
     }

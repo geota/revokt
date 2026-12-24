@@ -24,6 +24,8 @@ import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.firstFatal
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -103,12 +105,14 @@ internal sealed interface InstallResult {
      * failure at the pointer flip or `updater.json` (`STORE_FAILED`), or a throw of the publish itself after handshakes
      * could read it (`INTERNAL_ERROR`). Otherwise the snapshot and the pointer are untouched. A failed install
      * deletes nothing either way: its blobs and generation file are named by no pointer, and the next attempt reuses them.
+     * [prepared] is true when the engine had returned a prepared generation, so the failure came after `prepare`.
      */
     class Failed(
         val failure: SyncFailure,
         val cause: Throwable?,
         val served: Boolean,
         override val storeFailures: Int,
+        val prepared: Boolean = false,
     ) : InstallResult {
         override fun toString(): String = "Failed($failure, served=$served, cause=$cause)"
     }
@@ -564,7 +568,8 @@ private class Install(
 
     /**
      * Ends the install as [failure], closing the prepared generation unless handshakes can read it
-     * ([SnapshotRef.exposes]). Nothing is deleted. [counted] adds the store failure the step's failure counts.
+     * ([SnapshotRef.exposes]). Nothing is deleted. [counted] adds the store failure the step's failure counts. A fatal
+     * error of that close is the install's failure, `INTERNAL_ERROR`, unless [cause] is an earlier one ([firstFatal]).
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
     private fun fail(
@@ -575,13 +580,18 @@ private class Install(
         if (counted) storeFailures++
         val candidate = prepared
         val served = candidate != null && snapshot.exposes(candidate)
-        if (!served) {
-            try {
-                candidate?.close()
-            } catch (t: Throwable) {
-                logger.safeLog(LogLevel.WARN, "closing an unpublished generation failed", t)
+        val fatal =
+            firstFatal(cause) {
+                try {
+                    if (!served) candidate?.close()
+                } catch (t: Throwable) {
+                    absorb(t)
+                    logger.safeLog(LogLevel.WARN, "closing an unpublished generation failed", t)
+                }
             }
+        if (fatal != null && fatal !== cause) {
+            return InstallResult.Failed(SyncFailure.INTERNAL_ERROR, fatal, served, storeFailures, prepared = true)
         }
-        return InstallResult.Failed(failure, cause, served, storeFailures)
+        return InstallResult.Failed(failure, cause, served, storeFailures, prepared = candidate != null)
     }
 }

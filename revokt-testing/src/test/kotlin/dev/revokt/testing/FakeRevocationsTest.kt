@@ -23,15 +23,19 @@ import dev.revokt.RevoktStorage
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SeedSource
+import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
+import dev.revokt.VerifyResult
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.Revokt
+import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -155,6 +159,37 @@ class FakeRevocationsTest {
                 .getValue(Dataset.CRLITE)
                 .generationId,
         )
+    }
+
+    @Test
+    fun `an evaluation under way when the set is replaced finishes on the set it read`() {
+        val leaf = FakePki.leaf()
+        lateinit var revokt: Revokt
+        val replace = AtomicBoolean(false)
+        val jca = JcaSignatureVerifier()
+        // The walk verifies signatures after the evaluation read its snapshot and before it queries.
+        val replacing =
+            object : SignatureVerifier by jca {
+                override fun verify(
+                    sigAlg: ByteArray,
+                    spki: ByteArray,
+                    message: ByteArray,
+                    signature: ByteArray,
+                ): VerifyResult {
+                    if (replace.getAndSet(false)) FakeRevokt.setRevoked(revokt, emptyList())
+                    return jca.verify(sigAlg, spki, message, signature)
+                }
+            }
+        revokt = started { signatureVerifier(replacing) }
+        val events = revokt.listen()
+        FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
+        replace.set(true)
+        val during = assertIs<Verdict.Rejected>(verdictOf(revokt, events, leaf))
+        assertFalse(replace.get(), "the set was replaced during the walk")
+        assertEquals(CrliteQueryResult.REVOKED, during.crlite?.result)
+        assertEquals("fake/1", during.dataStates.getValue(Dataset.CRLITE).generationId)
+        val after = assertIs<Verdict.Accepted>(verdictOf(revokt, events, leaf))
+        assertEquals("fake/2", after.dataStates.getValue(Dataset.CRLITE).generationId)
     }
 
     @Test

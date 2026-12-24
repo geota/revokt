@@ -112,9 +112,11 @@ class GenerationSnapshotTest {
                 .single()
                 .signedTimestamp,
         )
-        assertFailsWith<IllegalArgumentException> {
-            GenerationSnapshot(1, mapOf(Dataset.CRLITE to seed.copy(signedTimestampMillis = 1)))
-        }
+        val unpolled =
+            assertFailsWith<IllegalArgumentException> {
+                GenerationSnapshot(1, mapOf(Dataset.CRLITE to crlite.copy(signedTimestampMillis = 1)))
+            }
+        assertTrue("a signed <ts>" in unpolled.message!!, unpolled.message)
         // No generation: no signed <ts>, whatever its freshness.
         val none = signed.copy(generationId = null, preload = null)
         assertFailsWith<IllegalArgumentException> { GenerationSnapshot(1, mapOf(Dataset.INTERMEDIATES to none)) }
@@ -133,11 +135,18 @@ class GenerationSnapshotTest {
                 )
             }
         assertTrue("preload set" in missing.message!!, missing.message)
-        for (dataset in listOf(Dataset.CRLITE, Dataset.ONECRL)) {
-            val evidence = PathEvidence { _, _ -> emptyList() }.takeIf { dataset == Dataset.ONECRL }
-            assertFailsWith<IllegalArgumentException>("$dataset") {
-                GenerationSnapshot(1, mapOf(dataset to onecrl.copy(preload = set, pathEvidence = evidence)))
-            }
+        val seedSet = PreloadSet.build("seed-2026-11-01", emptyList(), 0)
+        val others =
+            mapOf(
+                Dataset.CRLITE to crlite.copy(preload = seedSet),
+                Dataset.ONECRL to onecrl.copy(preload = set, pathEvidence = PathEvidence { _, _ -> emptyList() }),
+            )
+        for ((dataset, generation) in others) {
+            val thrown =
+                assertFailsWith<IllegalArgumentException>("$dataset") {
+                    GenerationSnapshot(1, mapOf(dataset to generation))
+                }
+            assertTrue("a preload set is set exactly" in thrown.message!!, thrown.message)
         }
         // No generation, no set; and a set built for another generation is refused.
         val pending = onecrl.copy(generationId = null, pending = true)
@@ -223,10 +232,13 @@ class GenerationSnapshotTest {
     @Test
     fun `an L1 or L2 dataset carries evidence exactly when it has a generation, and no other dataset does`() {
         val evidence = PathEvidence { _, _ -> emptyList() }
-        for (dataset in listOf(Dataset.CRLITE, Dataset.INTERMEDIATES)) {
-            assertFailsWith<IllegalArgumentException>("$dataset") {
-                GenerationSnapshot(1, mapOf(dataset to onecrl.copy(pathEvidence = evidence)))
-            }
+        val preloaded = onecrl.copy(preload = PreloadSet.build("1700000000000", emptyList(), 0))
+        for ((dataset, generation) in mapOf(Dataset.CRLITE to crlite, Dataset.INTERMEDIATES to preloaded)) {
+            val thrown =
+                assertFailsWith<IllegalArgumentException>("$dataset") {
+                    GenerationSnapshot(1, mapOf(dataset to generation.copy(pathEvidence = evidence)))
+                }
+            assertTrue("is not an L1/L2 dataset" in thrown.message!!, thrown.message)
         }
         // The other way: an L1/L2 generation without evidence would test nothing, so it is refused.
         for (dataset in PATH_LAYER_RULES.keys) {

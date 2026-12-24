@@ -42,6 +42,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.X509TrustManager
@@ -371,6 +372,40 @@ class ResetStateTest {
         assertTrue(backend.names().none { it.endsWith("/current") }, "the pointer went before the blobs")
         assertTrue(backend.names().contains("store.version"))
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the first sync is queued all the same")
+    }
+
+    @Test
+    fun `a reset whose publish throws fails its future, before handshakes read the new generation and after`() {
+        for (thrown in listOf(IllegalStateException("hook"), OutOfMemoryError("hook"))) {
+            for (exposed in listOf(false, true)) {
+                val what = "$thrown, exposed=$exposed"
+                lateinit var revokt: Revokt
+                val armed = AtomicBoolean(false)
+                val fail = AtomicBoolean(false)
+                // Armed from the reset's own seed open, on the loader, so that no sync's publish is the one that throws.
+                val seed = ScriptedSeed({ TestSeed.bytes }) { if (armed.getAndSet(false)) fail.set(true) }
+                val engine = CountingEngine()
+                val noFeed = HttpFetcher { throw IOException("no feed") }
+                val root = dir.resolve("publish-${thrown is Error}-$exposed")
+                revokt = seeded(seed, noFeed, root, engine).started()
+                val ref = revokt.runtime.snapshot
+                val before = assertNotNull(ref.snapshot.crlite)
+                ref.beforePublish = { _, expose ->
+                    val failing = fail.getAndSet(false)
+                    if (!failing || exposed) expose()
+                    if (failing) throw thrown
+                }
+                armed.set(true)
+                val e = assertFailsWith<ExecutionException>(what) { revokt.resetStateAsync().get(30, TimeUnit.SECONDS) }
+                val cause = if (thrown is Error) e.cause else assertIs<IllegalStateException>(e.cause).cause
+                assertSame(thrown, cause, what)
+                assertEquals(exposed, ref.snapshot.crlite !== before, what)
+                assertEquals(if (exposed) 0 else 1, engine.discards.get(), what)
+                val rules = revokt.evaluate(chain).rules
+                assertTrue(Rule.NO_DATA !in rules && Rule.ENGINE_ERROR !in rules, "$what: $rules")
+                revokt.close()
+            }
+        }
     }
 
     @Test

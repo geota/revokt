@@ -14,6 +14,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreReset
 import dev.revokt.engine.update.SnapshotRef
+import dev.revokt.engine.walker.firstFatal
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -63,9 +64,16 @@ internal fun reloadFailed(
     cause: Throwable?,
     fatal: Throwable?,
 ): ResetEnd {
-    logger.safeLog(LogLevel.WARN, "resetState(): the reload did not resolve; the live generation is kept", cause)
+    val first =
+        firstFatal(fatal) {
+            logger.safeLog(
+                LogLevel.WARN,
+                "resetState(): the reload did not resolve; the live generation is kept",
+                cause,
+            )
+        }
     val failure = IllegalStateException("resetState() could not reload the store (the cause is logged)", cause)
-    return ResetEnd(fatal ?: failure, fatal)
+    return ResetEnd(first ?: failure, first)
 }
 
 /**
@@ -78,10 +86,11 @@ private fun swapFailed(
     cause: Throwable,
     fatal: Throwable?,
 ): ResetEnd {
-    logger.safeLog(LogLevel.WARN, "resetState(): publishing the reloaded store threw", cause)
+    val first =
+        firstFatal(fatal) { logger.safeLog(LogLevel.WARN, "resetState(): publishing the reloaded store threw", cause) }
     val failure =
         IllegalStateException("resetState() could not publish the reloaded store (the cause is logged)", cause)
-    return ResetEnd(fatal ?: failure, fatal)
+    return ResetEnd(first ?: failure, first)
 }
 
 /**

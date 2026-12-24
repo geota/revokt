@@ -25,3 +25,36 @@ internal fun absorb(t: Throwable) {
     if (isFatal(t)) throw t
     restoreInterrupt(t)
 }
+
+/**
+ * Runs [step], the cleanup or reporting that follows [earlier] (null when nothing threw), and returns the first fatal
+ * error ([isFatal]) of the two, null for none: a throw of [step] never takes the place of an earlier fatal error, which
+ * keeps it as a suppressed one, while a fatal error of [step] does take over from an earlier throw that is not fatal. A
+ * throw of [step] that is not fatal propagates when no fatal error came before it.
+ */
+@Suppress("TooGenericExceptionCaught") // Whatever the step throws, the first fatal error decides.
+internal inline fun firstFatal(
+    earlier: Throwable?,
+    step: () -> Unit,
+): Throwable? {
+    val first = earlier?.takeIf(::isFatal)
+    try {
+        step()
+    } catch (t: Throwable) {
+        if (first == null && !isFatal(t)) throw t
+        val (kept, other) = if (first == null) t to earlier else first to t
+        restoreInterrupt(t)
+        if (other != null && other !== kept) kept.addSuppressed(other)
+        return kept
+    }
+    return first
+}
+
+/** [step] after [earlier], which the caller delivers itself: throws only a fatal error that is the first ([firstFatal]). */
+internal inline fun afterThrow(
+    earlier: Throwable?,
+    step: () -> Unit,
+) {
+    val first = firstFatal(earlier, step)
+    if (first != null && first !== earlier) throw first
+}

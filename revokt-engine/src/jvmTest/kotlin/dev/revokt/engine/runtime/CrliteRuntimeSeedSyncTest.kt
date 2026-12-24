@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -347,6 +348,21 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         assertEquals(seedId(ts), crlite().generationId)
         assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
         assertEquals(listOf(seedId(ts)), engine.prepared, "never prepared")
+    }
+
+    @Test
+    fun `a fatal coverage read of a replaced seed is FAILED with INTERNAL_ERROR, the live kept, no seed warning`() {
+        start()
+        val live = crlite()
+        val oom = OutOfMemoryError("coverage")
+        engine.coverageEnd = { throw oom }
+        artifact = Seed(ts = ts + hour).bytes()
+        val result = runtime.syncStep(now + hour).result
+        result.assert(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR)
+        assertSame(oom, result.cause)
+        assertSame(live, crlite())
+        assertEquals(listOf(seedId(ts + hour)), engine.closed)
+        assertTrue(recording.messages.none { (_, m) -> "the seed is unreadable" in m }, "${recording.messages}")
     }
 
     @Test

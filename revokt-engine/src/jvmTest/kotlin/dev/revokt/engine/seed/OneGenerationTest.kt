@@ -7,11 +7,13 @@ package dev.revokt.engine.seed
 
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
+import dev.revokt.DiagnosticCode
 import dev.revokt.EvaluationRequest
 import dev.revokt.Evaluator
 import dev.revokt.EvaluatorRig
 import dev.revokt.PathStatus
 import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -23,6 +25,7 @@ import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.key
 import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.CrliteHandle
+import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.StoreRead
@@ -53,44 +56,74 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
 
     // Evaluations across a publish.
 
-    /** A snapshot at [epoch] whose `CRLITE` generation is [engine]'s, [age] ms old. */
+    /** A snapshot at [epoch] whose `CRLITE` generation is [engine]'s, [age] ms old, beside [oneCrl]. */
     private fun holding(
         engine: StubEngine,
         epoch: Long,
         age: Long,
-    ) = GenerationSnapshot(epoch, mapOf(Dataset.CRLITE to generation(ageMillis = age).served(engine)))
+        oneCrl: DatasetGeneration? = null,
+    ) = GenerationSnapshot(
+        epoch,
+        listOfNotNull(
+            Dataset.CRLITE to generation(ageMillis = age).served(engine),
+            oneCrl?.let { Dataset.ONECRL to it },
+        ).toMap(),
+    )
+
+    /** A `ONECRL` generation [id] that revokes every certificate it is asked about, or none. */
+    private fun oneCrl(
+        id: String,
+        revokes: Boolean,
+    ) = generation().copy(generationId = id, pathEvidence = { _, _ -> if (revokes) listOf(id) else emptyList() })
 
     @Test
     fun `an install between an evaluation's snapshot read and its first query changes nothing of its verdict`() {
-        val old = StubEngine.always(CrliteQueryResult.REVOKED)
-        val new = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
-        val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = walk())
+        val old = StubEngine.always(CrliteQueryResult.REVOKED, coverageEnd = 1)
+        val new = StubEngine.always(CrliteQueryResult.NOT_REVOKED, coverageEnd = 2)
+        val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
         lateinit var rig: EvaluatorRig
         // The rig's own engine is no stub, so it leaves the handles these snapshots hold.
         rig =
             EvaluatorRig(
                 honest,
                 RevoktPolicy.DEFAULT,
-                holding(old, EPOCH, 1_000),
+                holding(old, EPOCH, 1_000, oneCrl("old", revokes = true)),
                 TestEngine(),
                 decidePresented = { chain, index, snapshot, context ->
-                    rig.generation = holding(new, EPOCH + 1, 2_000)
+                    rig.generation = holding(new, EPOCH + 1, 2_000, oneCrl("new", revokes = false))
                     decide(chain, index, snapshot, context)
                 },
             )
-        val first = rig.presented(honest.presented)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(first).rule)
-        assertEquals(1_000, first.dataStates.getValue(Dataset.CRLITE).ageMillis)
+
+        /** Every part of [verdict] that comes from the snapshot. */
+        fun tuple(verdict: Verdict) =
+            listOf(
+                verdict.rules,
+                when (verdict) {
+                    is Verdict.Accepted -> verdict.generationEpoch
+                    is Verdict.Rejected -> verdict.generationEpoch
+                },
+                verdict.crlite?.result,
+                verdict.crlite?.coverageEndMillis,
+                verdict.dataStates.getValue(Dataset.CRLITE).ageMillis,
+                verdict.dataStates.getValue(Dataset.ONECRL).generationId,
+            )
+        val revoked = setOf(Rule.ONECRL, Rule.REVOKED)
+        assertEquals(
+            listOf(revoked, EPOCH, CrliteQueryResult.REVOKED, 1L, 1_000L, "old"),
+            tuple(rig.presented(honest.presented)),
+        )
         assertEquals(1 to 0, old.queries.size to new.queries.size)
-        val second = rig.presented(honest.presented)
-        assertIs<Verdict.Accepted>(second)
-        assertEquals(2_000, second.dataStates.getValue(Dataset.CRLITE).ageMillis)
+        assertEquals(
+            listOf(emptySet<Rule>(), EPOCH + 1, CrliteQueryResult.NOT_REVOKED, 2L, 2_000L, "new"),
+            tuple(rig.presented(honest.presented)),
+        )
         assertEquals(1 to 1, old.queries.size to new.queries.size)
     }
 
     @Test
     fun `an install between two issuer keys of one evaluation - both answers are the generation it read`() {
-        val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = walk())
+        val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
         val new = StubEngine.always(CrliteQueryResult.REVOKED)
         lateinit var rig: EvaluatorRig
         val old =
@@ -110,8 +143,6 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         assertEquals(2 to 0, old.queries.size to new.queries.size)
         assertEquals(setOf(Rule.REVOKED), rig.presented(honest.presented).rules)
     }
-
-    private fun walk() = ExpectedWalk.found(h.path)
 
     // resetState().
 
@@ -216,6 +247,53 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         }
     }
 
+    @Test
+    fun `a failed reset delivers its first fatal error, whatever the logger throws while it is reported`() {
+        val reported = OutOfMemoryError("logger")
+        val failing = RevoktLogger { _, message, _ -> if (message.startsWith("resetState()")) throw reported }
+        val first = OutOfMemoryError("first")
+        val arms =
+            listOf<Pair<String, (CrliteRuntime) -> Unit>>(
+                "a swap that throws unread" to { it.failPublish(first, exposed = false) },
+                "a swap that throws once readable" to { it.failPublish(first, exposed = true) },
+                "a coverage read" to { (it.engine as TestEngine).coverageEnd = { throw first } },
+            )
+        for ((what, arm) in arms) {
+            storage.inner.names().forEach(storage.inner::delete)
+            reset()
+            val runtime = runtime(SeedSource.of { ByteArrayInputStream(seed2Bytes) }, logger = failing)
+            start(runtime)
+            arm(runtime)
+            val end = runtime.reset { now + hour }
+            assertSame(first, end.fatal, what)
+            assertSame(first, end.failure, what)
+        }
+        // With no fatal error before it, the logger's is the first.
+        val runtime = runtime(SeedSource.of { ByteArrayInputStream(seed2Bytes) }, logger = failing)
+        start(runtime)
+        runtime.failPublish(IllegalStateException("hook"), exposed = false)
+        assertSame(reported, runtime.reset { now + hour }.fatal)
+    }
+
+    @Test
+    fun `a reset notes a seed's age only once its generation is published`() {
+        val runtime = runtime(SeedSource.of { ByteArrayInputStream(seed2Bytes) }, policy = RevoktPolicy.STRICT)
+        val past = now + 400L * 24 * hour
+
+        fun reported() =
+            runtime
+                .diagnostics()
+                .filter { it.code == DiagnosticCode.SEED_PAST_REJECT_THRESHOLD }
+                .map { it.dataset }
+        start(runtime)
+        assertEquals(emptyList(), reported(), "fresh at start()")
+        runtime.failPublish(IllegalStateException("hook"), exposed = false)
+        assertNotNull(runtime.reset { past }.failure)
+        assertEquals(emptyList(), reported(), "nobody was served the reset's candidate")
+        assertNull(runtime.reset { past }.failure)
+        assertTrue(Dataset.CRLITE in reported(), "${reported()}")
+    }
+
     /** The reset failed with [thrown]: itself when fatal, else as the cause. */
     private fun assertFailure(
         failure: Throwable?,
@@ -248,8 +326,9 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
     @Test
     fun `a start whose CRLite publish throws a fatal error publishes nothing after it`() {
         val runtime = runtime(SeedSource.of { ByteArrayInputStream(seed2Bytes) })
-        runtime.failPublish(OutOfMemoryError("hook"), exposed = false)
-        runCatching { start(runtime) }
+        val hook = OutOfMemoryError("hook")
+        runtime.failPublish(hook, exposed = false)
+        assertSame(hook, runtime.startTaskWithSync(runtime.startSeed(false, now)) { now }.fatal)
         assertNull(runtime.handle())
         assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
         val engine = runtime.engine as TestEngine
