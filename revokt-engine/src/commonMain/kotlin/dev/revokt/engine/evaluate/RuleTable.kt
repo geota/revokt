@@ -25,7 +25,8 @@ import okio.ByteString
  * - [dataStates], whose `rules` the data-rule rows have already filled;
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
  * - [pathRules], the path-level evidence rules (L1/L2) with a hit on `Verdict.path` once the path aggregation found no
- *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation.
+ *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
+ *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the `PARSE_FAILED` it replaced;
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
  *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4).
  */
@@ -113,7 +114,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.PATH_BUDGET_EXCEEDED) { it.pathRule == Rule.PATH_BUDGET_EXCEEDED },
         RuleRow(Rule.NO_DATA) { it.dataRule(Rule.NO_DATA) },
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
-        RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED },
+        RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED || Rule.PARSE_FAILED in it.pathRules },
         RuleRow(Rule.NO_ISSUER) { it.pathRule == Rule.NO_ISSUER },
         RuleRow(Rule.NOT_DER) { it.pathRule == Rule.NOT_DER },
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },

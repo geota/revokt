@@ -36,6 +36,8 @@ internal class FoundPath(
  * The L1/L2 layer's outcome (onecrl.md §4 "Hits", "Aggregation"): every [hits] finding, ordered by path in the order
  * found, then leaf to terminal, then by rule precedence; [reported], the index of the path that is `Verdict.path`; and
  * [rules], the path-level evidence rules that fire, those with a hit on that path once no aggregated path is clean.
+ * [besideNotStrict]'s exit reports no path: it keeps the rules fired before it, and `PARSE_FAILED` where its status
+ * replaces that one's.
  */
 internal class PathLayerResult(
     val hits: List<Finding.PathHit>,
@@ -280,8 +282,8 @@ internal fun layerPaths(
  * beyond those [layered] fires (none, on a clean path), as a copy presented beside the honest certificate leaves one,
  * [layered] stands. When none is and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path
  * ends at an anchor (B171); a spent budget is `PATH_BUDGET_EXCEEDED`, as step 6's second walk is. Either only adds to
- * what [layered] decided: its keys, which step 7 queries, and its fired rules and failure stay, so no policy that allows
- * the status allows more than before. A throw is an incomplete check over the evidence so far.
+ * what [layered] decided: its keys, which step 7 queries, and its fired rules, an unkeyable leaf's `PARSE_FAILED`
+ * among them, and its failure stay, so a policy that allows `NOT_DER` allows no more than before. A throw is an incomplete check over the evidence so far.
  */
 @Suppress("TooGenericExceptionCaught") // §5.5: a throw short of a fatal one keeps the evidence completed.
 private fun besideNotStrict(
@@ -322,7 +324,12 @@ private fun besideNotStrict(
     }
     // No path is reported, so no hit is on it.
     val hits = (before.hits + tested.hits).map { it.newBuilder().onReportedPath(false).build() }.distinct()
-    return Layered(pathless(layered.decision, status, clause), PathLayerResult(hits, 0, before.rules, problem))
+    // The new status fires its own rule only, so the one it replaces is kept beside it (step 3's unkeyable leaf).
+    val replaced = setOfNotNull(Rule.PARSE_FAILED.takeIf { layered.decision.path.status == PathStatus.PARSE_FAILED })
+    return Layered(
+        pathless(layered.decision, status, clause),
+        PathLayerResult(hits, 0, before.rules + replaced, problem),
+    )
 }
 
 /** [decision] with [status] in place of its path: no reported path, as step 6's exits, its leaf-issuer keys kept. */

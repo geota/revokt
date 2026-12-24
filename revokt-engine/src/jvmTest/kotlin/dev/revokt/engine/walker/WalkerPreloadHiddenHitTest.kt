@@ -24,6 +24,7 @@ import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.WalkerRowsAs
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -204,6 +205,38 @@ class WalkerPreloadHiddenHitTest {
         val v = evaluate(listOf(leaf, reEncoded(y)), listing(y), policy = policy, engine = revoked).verdict
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
         assertEquals(setOf(Rule.REVOKED, Rule.NOT_DER), v.rules)
+    }
+
+    @Test
+    fun `walker (au) the hidden hit's exit keeps an unkeyable leaf's PARSE_FAILED`() {
+        val san = TestDer.tlv(0x86, TestDer.ascii("https://leaf.example/"))
+        val unkeyable =
+            w.cert(
+                "U",
+                w.name("leaf.example"),
+                x.subject,
+                w.leafKey(),
+                x.key,
+                extensions = listOf(WalkerRowsAs.san(san)),
+            )
+        assertNotNull(WalkerCerts.cert(unkeyable.der).keyabilityClause)
+        val policy =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .rule(Rule.NOT_DER, Outcome.ALLOW)
+                .build()
+
+        fun decide(
+            presented: FixtureCert,
+            onecrl: PathEvidence,
+        ) = assertIs<Verdict.Rejected>(evaluate(listOf(unkeyable, presented), onecrl, policy = policy).verdict)
+        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), decide(y, listing(y)).rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), decide(reEncoded(y), listing()).rules)
+        val v = decide(reEncoded(y), listing(y))
+        assertEquals(Rule.PARSE_FAILED, v.rule)
+        assertEquals(setOf(Rule.PARSE_FAILED, Rule.NOT_DER), v.rules)
+        assertEquals(PathStatus.NOT_DER, v.path.status)
+        assertEquals(0, engine.queries.size, "such a leaf has no key")
     }
 
     @Test

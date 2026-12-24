@@ -222,8 +222,9 @@ certificates as candidates, and each is tested with L1 and L2. When one carries 
 fired, a clean one where none fired, the decision stands, so a copy presented beside the honest certificate rejects
 nothing. When none does and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path ends at
 an anchor: no reported path, `pathsFound` 0, and each hit a `PathHit` with `onReportedPath` false. Unlike step 6's exit
-it keeps the leaf-issuer keys, which step 7 queries, and the rules already fired, so a policy that allows `NOT_DER` still
-rejects a revoked leaf. A spent budget is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for step 6's search. A hidden
+it keeps the leaf-issuer keys, which step 7 queries, and the rules already fired, an unkeyable leaf's
+`PARSE_FAILED` among them, so a policy that allows `NOT_DER` still rejects what it rejected without the hidden hit; the
+hit itself is then a finding only. A spent budget is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for step 6's search. A hidden
 hit is `NOT_DER` whatever the policy says of its own rule: where `ONECRL` is allowed or exempt, the re-encoded chain is
 still rejected, as at step 6. An issuer the parser cannot read is dropped (§5.1), so this does not see it. Firefox counts no
 path that ends at a preloaded intermediate and drops a certificate that is not DER, so it rejects such a chain in either
