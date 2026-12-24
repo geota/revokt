@@ -98,11 +98,13 @@ public class UpkiRevocationEngine internal constructor(
             val config = dir.resolve(CONFIG)
             val toml = "cache-dir = ${tomlString(dir.toString())}\n\n[revocation]\nfetch-url = \"$FETCH_URL\"\n"
             Files.writeString(config, toml, CREATE_NEW, WRITE)
+            // Before the native handle exists: a failed allocation of it afterwards would strand the handle.
+            val freeing = Failures()
             val opened = shim.configNew(config)
             check(opened.code == UpkiResult.OK && opened.handle != 0L) {
                 "revokt_upki_config_new answered ${opened.code} for ${generation.generationId}"
             }
-            prepared = Prepared(this, generation.generationId, Handle(shim, opened.handle, dir), coverageEnd)
+            prepared = Prepared(this, generation.generationId, Handle(shim, opened.handle, dir, freeing), coverageEnd)
             held += prepared
             // A close() that started meanwhile may have released the generations it saw: release this one too.
             if (closing) {
@@ -230,14 +232,13 @@ public class UpkiRevocationEngine internal constructor(
         private val shim: UpkiShim,
         private val address: Long,
         private val dir: Path,
+        /** [free]'s, allocated before the native handle: an allocation that failed in [free] would strand it. */
+        private val freeing: Failures,
     ) {
         /** In-flight queries, with [RELEASED] set once release() runs. */
         private val gate = AtomicInteger(0)
         private val releasing = AtomicBoolean(false)
         private val freed = AtomicBoolean(false)
-
-        /** [free]'s, allocated with the handle: an allocation that failed there would strand it. */
-        private val freeing = Failures()
 
         /**
          * upki's answer mapped by the fixed table, or null after [release]; ENGINE_ERROR when the native call throws. The
