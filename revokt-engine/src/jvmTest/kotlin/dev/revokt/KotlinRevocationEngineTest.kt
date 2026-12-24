@@ -30,6 +30,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** `KotlinRevocationEngine` (spec §3.2, §6, #90) over the committed `corpus/clubcard` generations. */
@@ -400,6 +401,22 @@ class KotlinRevocationEngineTest {
                     release.await()
                 }
             }
+    }
+
+    @Test
+    fun `any throw of an evaluation answers ENGINE_ERROR, and only a fatal error leaves the query`() {
+        lateinit var thrown: Throwable
+        val engine = KotlinRevocationEngine(1_000) { throw thrown }
+        val prepared = engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        for (t in listOf(IllegalStateException("hook"), StackOverflowError("hook"), InterruptedException("hook"))) {
+            thrown = t
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(anyQuery), "$t")
+            assertEquals(t is InterruptedException, Thread.interrupted(), "the interrupt is kept: $t")
+        }
+        val oom = OutOfMemoryError("hook")
+        thrown = oom
+        assertSame(oom, assertFailsWith<OutOfMemoryError> { prepared.query(anyQuery) })
+        engine.close()
     }
 
     @Test
