@@ -4,6 +4,8 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.PathStatus
+import dev.revokt.TerminalKind
+import dev.revokt.WalkStats
 import dev.revokt.engine.walker.WalkerFuzzInput.ThrowKind
 import dev.revokt.testing.AlgMismatch
 import dev.revokt.testing.CrossCertToNonAnchor
@@ -22,6 +24,7 @@ import dev.revokt.testing.SameKeyDecoy
 import dev.revokt.testing.SelfSignedNonAnchor
 import dev.revokt.testing.Stuff
 import dev.revokt.testing.UnsupportedOwnSig
+import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -72,6 +75,23 @@ class WalkerFuzzCorpusTest {
         for (name in listOf("issue566-second-walk-spent", "issue566-second-walk-spent-anchor-throws")) {
             assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
         }
+    }
+
+    @Test
+    fun `walker fuzz P3 bridges only over the exit step 6 must take`() {
+        fun found(terminal: TerminalKind) =
+            Walk.Found(WalkPath(emptyList(), terminal), ByteString.EMPTY, emptySet(), emptyList(), WalkStats(0, 0))
+        val anchored = found(TerminalKind.ANCHOR)
+        val preload = found(TerminalKind.PRELOAD)
+        val spent = Walk.Budget(emptySet(), emptyList(), WalkStats(0, 0))
+        assertTrue(stepSixExit(PathStatus.NOT_DER, anchored) { true })
+        assertTrue(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, spent) { false })
+        // A decision that is wrong for its second walk is no bridge, so P3 still compares the verdicts.
+        assertFalse(stepSixExit(PathStatus.NOT_DER, preload) { true })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, anchored) { false })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, spent) { true })
+        assertFalse(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, anchored) { true })
+        assertFalse(stepSixExit(PathStatus.FOUND, anchored) { true })
     }
 
     @Test

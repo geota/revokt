@@ -902,20 +902,7 @@ internal class WalkerFuzzRun(
     ): Boolean {
         if (walk.path.terminal != TerminalKind.PRELOAD) return false
         val second = secondWalk(honest.presented, sym)
-        return when (status) {
-            PathStatus.PATH_BUDGET_EXCEEDED -> {
-                second is Walk.Budget
-            }
-
-            PathStatus.NOT_DER -> {
-                (second as? Walk.Found)?.path?.terminal == TerminalKind.ANCHOR &&
-                    ref.walkAnyDer(honest.presented).isNotEmpty()
-            }
-
-            else -> {
-                false
-            }
-        }
+        return stepSixExit(status, second) { ref.walkAnyDer(honest.presented).isNotEmpty() }
     }
 
     /** P3's two clauses on the honest world's decision [h] and the mutated world's [d]. */
@@ -951,6 +938,26 @@ internal class WalkerFuzzRun(
     private fun rewrittenNotDer(mv: Verdict): Boolean =
         world.mutations.any { it is ReEncode && it.replace } && mv is Verdict.Rejected && mv.rule == Rule.NOT_DER
 }
+
+/** Whether [status] is the exit step 6 must take after a `PRELOAD` walk whose [second] walk ended so (B171). */
+internal fun stepSixExit(
+    status: PathStatus,
+    second: Walk,
+    referenceAnchored: () -> Boolean,
+): Boolean =
+    when (status) {
+        PathStatus.PATH_BUDGET_EXCEEDED -> {
+            second is Walk.Budget
+        }
+
+        PathStatus.NOT_DER -> {
+            (second as? Walk.Found)?.path?.terminal == TerminalKind.ANCHOR && referenceAnchored()
+        }
+
+        else -> {
+            false
+        }
+    }
 
 /** The rules a mutated `Rejected` may carry when the honest world rejects (P3); `ONECRL` from 0.4. */
 private val P3_REJECTIONS = setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED, Rule.NOT_DER, Rule.ONECRL)
