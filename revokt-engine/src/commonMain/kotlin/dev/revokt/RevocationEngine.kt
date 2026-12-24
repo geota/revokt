@@ -65,10 +65,17 @@ public interface RevocationEngine : AutoCloseable {
  * An inactive generation built by [RevocationEngine.prepare] (spec §3.2). [query] answers against it alone, before
  * activation; the cross-engine suite's engine probes use it (test-plan.md §9.3). [close] without
  * [RevocationEngine.activate] discards it; after activation the engine owns it and [close] is a no-op.
+ *
+ * [query] never throws and goes through the owning engine's close gate, as [RevocationEngine.query] does: the engine's
+ * `close()` waits for it at most [RevoktLimits.ENGINE_CLOSE_DRAIN], and it answers [CrliteQueryResult.ENGINE_ERROR]
+ * once the engine is closing, when it is still running after that wait, and once the generation is discarded.
  */
 @RevoktInternalApi
 public interface PreparedGeneration : AutoCloseable {
     public val generationId: String
+
+    /** The end of this generation's own coverage in epoch milliseconds, or null when the engine cannot tell. */
+    public val coverageEndMillis: Long?
 
     public fun query(q: CrliteQuery): CrliteQueryResult
 }

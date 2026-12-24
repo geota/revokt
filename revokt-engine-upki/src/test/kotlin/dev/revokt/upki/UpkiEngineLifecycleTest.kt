@@ -276,6 +276,83 @@ class UpkiEngineLifecycleTest {
     }
 
     @Test
+    fun `close() waits for a prepared generation's in-flight query, which keeps its answer and then frees`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 10_000)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        val closer = Thread { engine.close() }
+        try {
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            closer.start()
+            while (closer.state != Thread.State.TIMED_WAITING && closer.isAlive) Thread.onSpinWait()
+            assertTrue(closer.isAlive, "close() waits while a prepared generation's query is in flight")
+            // Refused once close() has started, without reaching the shim.
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(query(sct(1, 1))))
+            assertEquals(1, shim.checkCalls.get())
+            assertEquals(emptyList(), shim.freed)
+            release.countDown()
+            assertEquals(CrliteQueryResult.REVOKED, inFlight.get(10, TimeUnit.SECONDS))
+            closer.join(10_000)
+            assertFalse(closer.isAlive)
+            assertEquals(shim.handles, shim.freed)
+            assertEquals(emptyList(), dirs())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a prepared generation's query that outlasts the drain answers ENGINE_ERROR and frees as it leaves`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 50)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_NOT_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            engine.close()
+            assertEquals(emptyList(), shim.freed)
+            release.countDown()
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(10, TimeUnit.SECONDS))
+            assertEquals(shim.handles, shim.freed)
+            assertEquals(emptyList(), dirs())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `close() releases every generation though each free throws, and throws the first, the rest suppressed`() {
+        val engine = engine()
+        engine.activate(engine.prepare(generation("a")))
+        engine.prepare(generation("b"))
+        engine.prepare(generation("c"))
+        shim.onFree = { error("free of $it") }
+        val e = assertFailsWith<IllegalStateException> { engine.close() }
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(shim.freed.map { "free of $it" }, (listOf<Throwable>(e) + e.suppressed).map { it.message })
+        assertEquals(emptyList(), dirs())
+        engine.close()
+        assertEquals(3, shim.freed.size)
+    }
+
+    @Test
     fun `a refused config fails prepare and leaves no directory`() {
         shim.openCode = 32
         engine().use { engine ->
@@ -310,7 +387,10 @@ class UpkiEngineLifecycleTest {
                 }
             engine().use { engine ->
                 assertNull(engine.coverageEndMillis)
-                engine.activate(engine.prepare(files))
+                val prepared = engine.prepare(files)
+                assertEquals(expected, prepared.coverageEndMillis, path)
+                assertNull(engine.coverageEndMillis, "not live yet")
+                engine.activate(prepared)
                 assertEquals(expected, engine.coverageEndMillis, path)
                 assertNotEquals(null, engine.coverageEndMillis)
             }

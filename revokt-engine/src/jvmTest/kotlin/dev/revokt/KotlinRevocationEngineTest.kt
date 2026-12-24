@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -256,12 +257,46 @@ class KotlinRevocationEngineTest {
         val fake =
             object : PreparedGeneration {
                 override val generationId = "fake"
+                override val coverageEndMillis: Long? = null
 
                 override fun query(q: CrliteQuery) = CrliteQueryResult.NOT_REVOKED
 
                 override fun close() = Unit
             }
         assertFailsWith<IllegalArgumentException> { engine.activate(fake) }
+    }
+
+    @Test
+    fun `a prepared generation's coverage end is its own, whatever is live`() {
+        val short = ClubcardCorpus.generation("short", FilterFormat.V3, v3Full)
+        val open = ClubcardCorpus.generation("open", FilterFormat.V4, v4Synthetic)
+        val engine = KotlinRevocationEngine()
+        val first = engine.prepare(short)
+        val shortEnd = assertNotNull(first.coverageEndMillis)
+        assertNull(engine.coverageEndMillis, "nothing is live yet")
+        engine.activate(first)
+        val second = engine.prepare(open)
+        assertEquals(Long.MAX_VALUE, second.coverageEndMillis)
+        assertEquals(shortEnd, engine.coverageEndMillis)
+        engine.activate(second)
+        assertEquals(shortEnd, first.coverageEndMillis, "a replaced generation keeps its own")
+        assertNull(engine.prepare(ClubcardCorpus.generation("e", FilterFormat.V3, emptyMap())).coverageEndMillis)
+    }
+
+    @Test
+    fun `after the engine's close a prepared generation answers ENGINE_ERROR, activated or not`() {
+        val noScts = anyQuery.newBuilder().scts(emptyList()).build()
+        val engine = KotlinRevocationEngine()
+        val generation = ClubcardCorpus.generation("g", FilterFormat.V3, v3Full)
+        val active = engine.prepare(generation).also { engine.activate(it) }
+        val pending = engine.prepare(generation)
+        assertEquals(CrliteQueryResult.REVOKED, active.query(anyQuery))
+        assertEquals(CrliteQueryResult.REVOKED, pending.query(anyQuery))
+        engine.close()
+        for (prepared in listOf(active, pending)) {
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(anyQuery))
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(noScts), "closed before no SCTs")
+        }
     }
 
     @Test
@@ -348,6 +383,7 @@ class KotlinRevocationEngineTest {
                 override fun prepare(generation: GenerationFiles): PreparedGeneration =
                     object : PreparedGeneration {
                         override val generationId = generation.generationId
+                        override val coverageEndMillis: Long? = null
 
                         override fun query(q: CrliteQuery) = CrliteQueryResult.NO_DATA
 
@@ -477,6 +513,49 @@ class KotlinRevocationEngineTest {
             val waitedMillis = (System.nanoTime() - started) / 1_000_000
             assertTrue(waitedMillis in 150..4_000, "close() waited about the drain limit: $waitedMillis ms")
             assertNull(b.engine.coverageEndMillis)
+            b.release.countDown()
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(5, TimeUnit.SECONDS))
+        } finally {
+            b.release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `close waits for an in-flight query on a prepared generation, which keeps its real answer`() {
+        val b = Blocking(drainMillis = 10_000)
+        val prepared = b.engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        val pool = Executors.newSingleThreadExecutor()
+        val closer = Thread { b.engine.close() }
+        try {
+            b.armed.set(true)
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(anyQuery) }
+            assertTrue(b.entered.await(5, TimeUnit.SECONDS))
+            closer.start()
+            // Refused from the moment close() starts; the wait for the parked query is what keeps the closer alive.
+            while (prepared.query(anyQuery) != CrliteQueryResult.ENGINE_ERROR) Thread.onSpinWait()
+            while (closer.state != Thread.State.TIMED_WAITING && closer.isAlive) Thread.onSpinWait()
+            assertTrue(closer.isAlive, "close() waits while a prepared generation's query is in flight")
+            b.release.countDown()
+            assertEquals(CrliteQueryResult.REVOKED, inFlight.get(5, TimeUnit.SECONDS))
+            closer.join(5_000)
+            assertTrue(!closer.isAlive)
+        } finally {
+            b.release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a prepared generation's query that outlasts the drain answers ENGINE_ERROR`() {
+        val b = Blocking(drainMillis = 50)
+        val prepared = b.engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            b.armed.set(true)
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(anyQuery) }
+            assertTrue(b.entered.await(5, TimeUnit.SECONDS))
+            b.engine.close()
             b.release.countDown()
             assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(5, TimeUnit.SECONDS))
         } finally {

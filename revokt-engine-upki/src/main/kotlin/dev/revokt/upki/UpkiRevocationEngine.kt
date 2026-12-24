@@ -38,11 +38,11 @@ import kotlin.concurrent.Volatile
  * - [activate] publishes it with an atomic swap and releases the previous generation, whose handle is freed and
  *   directory deleted once the queries in flight on it drain (a per-handle in-flight counter).
  * - [PreparedGeneration.close] without [activate] frees the handle and deletes the directory; [close] does so for the
- *   live generation and every one still prepared, after waiting for in-flight queries at most
- *   [RevoktLimits.ENGINE_CLOSE_DRAIN].
+ *   live generation and every one still prepared, after waiting for in-flight queries (a prepared generation's
+ *   included) at most [RevoktLimits.ENGINE_CLOSE_DRAIN]. A release that throws does not keep the others from theirs.
  * - [query] passes the extracted triple to upki unchanged and maps upki's result by the fixed table ([toCrlite]): an
  *   empty SCT list reaches upki, which answers `NOT_COVERED` (spec §3.2, one class with `NO_SCTS`).
- * - [coverageEndMillis] is read from `index.bin` by revokt's own reader.
+ * - [coverageEndMillis], the live generation's and each prepared one's, is read from `index.bin` by revokt's own reader.
  *
  * [prepare] throws [IllegalArgumentException] for a format outside [formats] or a malformed `index.bin`, and
  * [IllegalStateException] after [close] or when the shim refuses the config; [activate] throws
@@ -142,11 +142,14 @@ public class UpkiRevocationEngine internal constructor(
         live.getAndSet(null)?.release()
     }
 
-    override fun query(q: CrliteQuery): CrliteQueryResult {
+    override fun query(q: CrliteQuery): CrliteQueryResult = gated { answer(q) }
+
+    /** [answer] through the close gate, for the live generation's queries and every prepared one's. */
+    private inline fun gated(answer: () -> CrliteQueryResult): CrliteQueryResult {
         val entered = gate.incrementAndGet()
         try {
             if (entered and CLOSING != 0) return CrliteQueryResult.ENGINE_ERROR
-            val result = answer(q)
+            val result = answer()
             // A query still running when close() stopped waiting answers ENGINE_ERROR, whatever it found (spec §3.2).
             return if (closed) CrliteQueryResult.ENGINE_ERROR else result
         } finally {
@@ -172,6 +175,8 @@ public class UpkiRevocationEngine internal constructor(
     /**
      * Idempotent. Refuses new queries at once, waits for in-flight ones at most the drain limit, then releases the live
      * generation and every prepared one. An interrupt ends the wait early and stays set; close() never throws for it.
+     * Every generation is released even when one's release throws: the first throw leaves close() at the end, with the
+     * later ones suppressed.
      */
     override fun close() {
         if (!closeOnce.compareAndSet(false, true)) return
@@ -183,8 +188,26 @@ public class UpkiRevocationEngine internal constructor(
         } finally {
             closed = true
             live.set(null)
-            held.toList().forEach { it.release() }
+            releaseHeld()
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Whatever one release throws, the others' memory is still freed.
+    private fun releaseHeld() {
+        var first: Throwable? = null
+        for (generation in held.toList()) {
+            try {
+                generation.release()
+            } catch (t: Throwable) {
+                val earlier = first
+                if (earlier == null) {
+                    first = t
+                } else if (earlier !== t) {
+                    earlier.addSuppressed(t)
+                }
+            }
+        }
+        first?.let { throw it }
     }
 
     override fun toString(): String = "UpkiRevocationEngine(live=${live.get()?.generationId})"
@@ -193,17 +216,17 @@ public class UpkiRevocationEngine internal constructor(
         val engine: UpkiRevocationEngine,
         override val generationId: String,
         val handle: Handle,
-        val coverageEndMillis: Long?,
+        override val coverageEndMillis: Long?,
     ) : PreparedGeneration {
         val state = AtomicInteger(READY)
 
         override fun query(q: CrliteQuery): CrliteQueryResult =
-            if (state.get() ==
-                DISCARDED
-            ) {
-                CrliteQueryResult.ENGINE_ERROR
-            } else {
-                handle.query(q) ?: CrliteQueryResult.ENGINE_ERROR
+            engine.gated {
+                if (state.get() == DISCARDED) {
+                    CrliteQueryResult.ENGINE_ERROR
+                } else {
+                    handle.query(q) ?: CrliteQueryResult.ENGINE_ERROR
+                }
             }
 
         /** Frees the handle and deletes the directory once in-flight queries drain. Idempotent. */

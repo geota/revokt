@@ -207,6 +207,8 @@ internal object UpdateFixtures {
         ) : PreparedGeneration {
             override val generationId: String get() = real.generationId
 
+            override val coverageEndMillis: Long? get() = real.coverageEndMillis
+
             override fun query(q: CrliteQuery): CrliteQueryResult = answer?.invoke(q) ?: real.query(q)
 
             override fun close() {

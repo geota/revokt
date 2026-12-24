@@ -62,6 +62,9 @@ internal class StubShim : UpkiShim {
     /** The code configNew answers; anything but 0 refuses the config. */
     @Volatile var openCode = 0
 
+    /** Run by configFree once the handle counts as freed; may throw. */
+    @Volatile var onFree: (Long) -> Unit = {}
+
     /** What check answers (upki's code), or throws. */
     @Volatile var answer: (Check) -> Int = { UpkiResult.REVOCATION_NOT_COVERED }
 
@@ -76,6 +79,7 @@ internal class StubShim : UpkiShim {
     override fun configFree(handle: Long) {
         require(handle in handles && handle !in freed) { "free of $handle, handed out $handles, freed $freed" }
         freed += handle
+        onFree(handle)
     }
 
     override fun check(

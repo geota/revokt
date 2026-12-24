@@ -1834,8 +1834,9 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   swap and frees the previous handle with `revokt_upki_config_free` once in-flight queries on it drain
   (per-handle in-flight counter), deleting its directory; `PreparedGeneration.close()` without
   `activate` frees the handle and deletes its directory. `Store::from_config` re-opens `index.bin` on
-  every check, so a handle has no state to invalidate. `close()` frees the live handle and deletes the directories.
-  `coverageEndMillis` is read from `index.bin` by revokt's own reader.
+  every check, so a handle has no state to invalidate. `close()` frees the live handle and every prepared one and
+  deletes the directories, each even when another's free throws; a handle a query is still on is freed when it leaves.
+  `coverageEndMillis`, the live generation's and each prepared one's, is read from `index.bin` by revokt's own reader.
 - *Query*: **not** the stock `upki_check_revocation`, which parses the leaf with webpki and
   resolves the issuer by byte-equal subject name and would make the verdict depend on webpki's
   profile. The adapter loads exactly one native artifact, `revokt-upki-shim` (§3 module table), a
