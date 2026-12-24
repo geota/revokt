@@ -66,6 +66,8 @@ public final class dev/revokt/testing/ReferenceWalker {
 	public final fun path (Ljava/util/List;)Ljava/util/List;
 	public static final fun platformCanonicalSubject ([B)Ljava/lang/String;
 	public final fun walk (Ljava/util/List;)Ljava/util/Set;
+	public final fun walkAnyDer (Ljava/util/List;)Ljava/util/Set;
+	public final fun walkAnyDerByName (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkByName (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkClean (Ljava/util/List;)Ljava/util/Set;
 	public final fun walkCleanByName (Ljava/util/List;)Ljava/util/Set;

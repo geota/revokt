@@ -434,6 +434,8 @@ internal class WalkerFuzzRun(
     /**
      * §5.1 step 6 (#566, B171): whether [decision] is a `PRELOAD`-only walk's strict-DER exit, `NOT_DER` or a spent second
      * walk's `PATH_BUDGET_EXCEEDED`; if so, a presented certificate is not strict DER and the decision keeps no path or key.
+     * The exit is checked, not trusted: `NOT_DER` needs an anchor path of the reference's through such a certificate, a
+     * spent budget a second walk that spends it, and a kept `PRELOAD` path no such anchor path by name.
      */
     private fun notStrictExit(
         walk: Walk.Found,
@@ -450,9 +452,32 @@ internal class WalkerFuzzRun(
             ensure(decision.issuerKeys.isEmpty() && decision.detail.reportedPathSha256s.isEmpty()) {
                 "P1: a PRELOAD walk decided $status keeps a path or a key"
             }
+            if (status == PathStatus.NOT_DER) {
+                val hidden = reference.walkAnyDer(world.presented)
+                ensure(hidden.isNotEmpty()) { "P1: NOT_DER with no anchor path of any DER" }
+            } else {
+                ensure(secondWalk() is Walk.Budget) { "P1: a PRELOAD walk decided $status, its second walk in budget" }
+            }
+        } else if (walk.path.terminal == TerminalKind.PRELOAD) {
+            val hidden = reference.walkAnyDerByName(world.presented)
+            ensure(hidden.isEmpty()) { "P1: a PRELOAD walk decided $status beside an anchor path of any DER: $hidden" }
         }
         return exit
     }
+
+    /** Step 6's second walk, which does not skip certificates that are not strict DER. */
+    private fun secondWalk(): Walk =
+        interruptChecked("the second walk") {
+            reconstruct(
+                certs(world.presented),
+                index,
+                verifier,
+                verifier.unsupportedOids(),
+                memo(),
+                RequiredEku.SERVER_AUTH,
+                strictDer = false,
+            )
+        }
 
     /** The production `decide` agrees with the harness within step 3's cut, and cuts above it with no walk. */
     private fun production(harness: PathDecision) {
@@ -491,6 +516,7 @@ internal class WalkerFuzzRun(
      *
      * - **Trigger:** with something listed, a decision whose path the walk found (no fallback path) re-walks exactly when
      *   that path carries a listed certificate and the leaf is not listed (onecrl.md §4); with nothing listed, never.
+     *   A `PRELOAD`-only walk's strict-DER exit ([notStrictExit]) keeps no path, so it re-walks nothing.
      * - **Replay:** the evaluation's re-walk is replayed from the state it started in: a first walk of its own over a
      *   fresh memo, then [enumerate] over that memo with this stub's clean test and the stop rule written out here (the
      *   first clean `ANCHOR` path, or the first clean `PRELOAD` one after a `PRELOAD` first walk). Every path it completes
@@ -508,7 +534,8 @@ internal class WalkerFuzzRun(
             ensure(d.decision.path.status != PathStatus.PATH_BUDGET_EXCEEDED) { "P5: a spent re-walk demoted the walk" }
         }
         val leaf = certs(world.presented)[0]
-        val found = (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback }
+        val found =
+            (walk as? Walk.Found)?.takeIf { leafStrict && !detail.usedFallback && !notStrictExit(it, d.decision) }
         val hit = found != null && found.path.certs.any(::listedCert) && !listedCert(leaf)
         ensure((detail.rewalkEnd != null) == hit) { "P9: re-walk ${detail.rewalkEnd}, expected one: $hit" }
         if (detail.rewalkEnd == null) {

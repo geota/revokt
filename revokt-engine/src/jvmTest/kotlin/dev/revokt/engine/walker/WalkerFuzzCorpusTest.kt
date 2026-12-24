@@ -61,7 +61,7 @@ class WalkerFuzzCorpusTest {
             listOf(
                 "issue566-reencode-above-preload",
                 "issue566-reencode-above-preload-deep",
-            ).flatMap { listOf(it, "$it-listed") }
+            ).flatMap { listOf(it, "$it-listed") } + "issue566-reencode-listed-on-preload-path"
         for (name in names) {
             assertEquals(PathStatus.NOT_DER, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
         }
@@ -280,6 +280,22 @@ class WalkerFuzzCorpusTest {
                         DepthPad(145_770_814, 14),
                         SelfSignedNonAnchor(-1_515_787_509),
                         ReEncode(177_670_418, replace = true),
+                        Preload(-356_539_515),
+                        revoked = false,
+                        throwSelector = 97_050_132,
+                        permuteSeed = -7_448_779_193_034_111_136,
+                        listed = 1,
+                    ),
+                // The nightly's: the PRELOAD walk's own path carries the listed certificate, and the exit keeps no path, so
+                // nothing is re-walked (P9's trigger).
+                "issue566-reencode-listed-on-preload-path" to
+                    input(
+                        4_040_481_307_327_637_697,
+                        9,
+                        4,
+                        DepthPad(145_770_814, 14),
+                        SelfSignedNonAnchor(-1_515_787_509),
+                        ReEncode(177_670_482, replace = true),
                         Preload(-356_539_515),
                         revoked = false,
                         throwSelector = 97_050_132,

@@ -77,6 +77,9 @@ import javax.security.auth.x500.X500Principal
  * other preload certificate is reachable from its terminal within the depth bound, as the re-walk yields only the path
  * to the preload certificate nearest the root (B143, B170). So for leaf → I → P with I and P preloaded and P listed,
  * leaf → I is no clean path. A listed leaf has none.
+ *
+ * [walkAnyDer] and [walkAnyDerByName] are [walk] and [walkByName] with the presented certificates that are not strict
+ * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171).
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
@@ -108,6 +111,10 @@ public class ReferenceWalker(
     public fun walk(presented: List<ByteArray>): Set<String> = walk(presented, byName = false)
 
     public fun walkByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true)
+
+    public fun walkAnyDer(presented: List<ByteArray>): Set<String> = walk(presented, byName = false, anyDer = true)
+
+    public fun walkAnyDerByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true, anyDer = true)
 
     public fun walkPreload(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = false)
 
@@ -198,11 +205,12 @@ public class ReferenceWalker(
     private fun walk(
         presented: List<ByteArray>,
         byName: Boolean,
+        anyDer: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
-        return Search(presented, leaf, byName).issuers.map { it.spkiHash }.toSet()
+        return Search(presented, leaf, byName, anyDer = anyDer).issuers.map { it.spkiHash }.toSet()
     }
 
     /**
@@ -227,13 +235,14 @@ public class ReferenceWalker(
 
     /**
      * One walk of [presented] from [leaf]: its [graph], the leaf's [issuers] within the depth bound, and [distances];
-     * when [clean], over the certificates [listed] does not list.
+     * when [clean], over the certificates [listed] does not list; when [anyDer], over those not strict DER too.
      */
     private inner class Search(
         presented: List<ByteArray>,
         leaf: Node,
         byName: Boolean,
         clean: Boolean = false,
+        anyDer: Boolean = false,
     ) {
         val graph: Graph
         val distances: Map<String, Int>
@@ -246,7 +255,7 @@ public class ReferenceWalker(
             val others = LinkedHashMap<String, Node>()
             for (der in presented.drop(1)) {
                 // A candidate that is not strict DER is skipped, as the walker skips it (spec §9.2); the leaf never is.
-                val n = node(der)?.takeIf { it.strictDer } ?: continue
+                val n = node(der)?.takeIf { anyDer || it.strictDer } ?: continue
                 if (n.bytesHash != leaf.bytesHash) others.putIfAbsent(n.bytesHash, anchors[n.bytesHash] ?: n)
             }
             graph = Graph(others.values.toList(), leaf, byName, clean)

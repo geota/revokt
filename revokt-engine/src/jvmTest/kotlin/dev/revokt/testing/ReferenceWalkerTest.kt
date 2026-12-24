@@ -145,6 +145,10 @@ class ReferenceWalkerTest {
             assertEquals(setOf(honest.honestKey), keys(AlgMismatch(0)), "seed $seed: the leaf")
             assertEquals(emptySet(), keys(AlgMismatch(1)), "seed $seed: the leaf's issuer")
             assertEquals(emptySet(), keys(ReEncode(1, replace = true)), "seed $seed: the leaf's issuer rewritten")
+            val w = ChainGenerator.generate(seed, listOf(ReEncode(1, replace = true)), depth = 2, anchors = 3)
+            val any = ReferenceWalker(w.anchors, w.verifier())
+            assertEquals(setOf(honest.honestKey), any.walkAnyDer(w.presented), "seed $seed: any DER")
+            assertEquals(setOf(honest.honestKey), any.walkAnyDerByName(w.presented), "seed $seed: any DER, by name")
         }
     }
 
