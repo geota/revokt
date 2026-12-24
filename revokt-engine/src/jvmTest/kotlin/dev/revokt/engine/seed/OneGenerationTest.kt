@@ -12,6 +12,7 @@ import dev.revokt.EvaluationRequest
 import dev.revokt.Evaluator
 import dev.revokt.EvaluatorRig
 import dev.revokt.PathStatus
+import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
@@ -30,6 +31,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
+import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.decide
@@ -122,14 +124,14 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `an install between two issuer keys of one evaluation - both answers are the generation it read`() {
+    fun `an install between two issuer keys of one evaluation - both answers and the shadow keep the first`() {
         val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
         val new = StubEngine.always(CrliteQueryResult.REVOKED)
         lateinit var rig: EvaluatorRig
         val old =
             StubEngine {
                 rig.generation = holding(new, EPOCH + 1, 0)
-                CrliteQueryResult.NOT_REVOKED
+                CrliteQueryResult.NO_SCTS
             }
         rig =
             EvaluatorRig(
@@ -139,7 +141,14 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
                 TestEngine(),
                 decidePresented = { _, _, _, _ -> decision(PathStatus.FOUND, key(1), key(2)) },
             )
-        assertEquals(emptySet(), rig.presented(honest.presented).rules)
+        val chain = ByteChain(honest.presented)
+        val evaluated = (rig.evaluator as RevoktEvaluator).handshake(chain, null, rig.indexed!!, shadow = true)
+        assertEquals(CrliteQueryResult.NO_SCTS, assertIs<Verdict.Accepted>(evaluated.verdict).crlite?.result)
+        // The shadow runs after the publish, over the answers already given.
+        val shadow = assertIs<Verdict.Rejected>(evaluated.shadow(RevoktPolicy.STRICT.form))
+        assertEquals(Rule.NO_SCTS, shadow.rule)
+        assertEquals(EPOCH, shadow.generationEpoch)
+        assertEquals(evaluated.verdict.crlite, shadow.crlite)
         assertEquals(2 to 0, old.queries.size to new.queries.size)
         assertEquals(setOf(Rule.REVOKED), rig.presented(honest.presented).rules)
     }
