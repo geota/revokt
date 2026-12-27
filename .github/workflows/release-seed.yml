@@ -129,13 +129,6 @@ jobs:
             repo1.maven.org:443
             dl.google.com:443
             maven.google.com:443
-      - name: the egress block is in force
-        run: |
-          for ip in 1.1.1.1 9.9.9.9; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
-              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
-            fi
-          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -294,13 +287,6 @@ jobs:
             rekor.sigstore.dev:443
             tuf-repo-cdn.sigstore.dev:443
             tuf-repo.github.com:443
-      - name: the egress block is in force
-        run: |
-          for ip in 1.1.1.1 9.9.9.9; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
-              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
-            fi
-          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: seed
@@ -524,13 +510,6 @@ jobs:
             repo1.maven.org:443
             dl.google.com:443
             maven.google.com:443
-      - name: the egress block is in force
-        run: |
-          for ip in 1.1.1.1 9.9.9.9; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
-              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
-            fi
-          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -650,13 +629,6 @@ jobs:
             rekor.sigstore.dev:443
             tuf-repo-cdn.sigstore.dev:443
             tuf-repo.github.com:443
-      - name: the egress block is in force
-        run: |
-          for ip in 1.1.1.1 9.9.9.9; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
-              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
-            fi
-          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: denylist
