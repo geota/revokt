@@ -1,0 +1,183 @@
+<!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Path evaluation shared by the later milestones
+
+Status: a design, not normative. [policy.md](policy.md), [distrust.md](distrust.md),
+[certificate-transparency.md](certificate-transparency.md) and
+[merkle-tree-certificates.md](merkle-tree-certificates.md) build on it and must not redefine what is here. Today's rules are
+[the spec](../spec/revokt-spec.md) §4 "Path aggregation" and [onecrl.md §4](../spec/onecrl.md#4-the-l1l2-path-layer).
+
+## 1. Three kinds of rule
+
+- **Path rules** say something about one path and take part in choosing `Verdict.path`: `DENYLIST`, `ONECRL` and `CRLSET` (L1/L2)
+  today, then `DISTRUSTED_KEY` ([policy.md](policy.md)) and `DISTRUST` (M4), "the new path rules" below.
+- **CRLite**, where it applies, is asked for every distinct issuer key found on any completed path, the ineligible preload paths included, and one
+  `REVOKED` rejects whichever path is reported. This does not change.
+- **Reported-path rules** read `Verdict.path` once it is chosen and never change the choice: CT, and `MTC_UNCHECKED`.
+
+## 2. Two facts per path rule and path
+
+For each path rule in force and each path, revokt keeps two independent facts:
+
+- its **hits**, each with the certificate and what matched;
+- whether the test was **complete**: every fact the rule needs was there.
+
+A hit on an incomplete path is both, and both are reported: a P-256 intermediate below an unreadable certificate fires
+`DISTRUSTED_KEY` and `KEY_UNCHECKED`. In force means that the rule's dataset has a generation, or that the policy configures
+the rule. The rule's outcome plays no part, as today.
+
+## 3. Which paths, and which one is reported
+
+**Eligible** are the paths that end at an anchor, or those that end at a preload certificate when none ends at an anchor. A path
+is **in date** when every certificate above the leaf, an anchor excepted and a preload terminal included, has both validity dates
+and is inside them at the evaluation's clock read. A platform path and a `verifiedPath` count as in date, because someone
+validated them. A path the walker built may not be the one the platform validated, and the server chooses which
+certificates the walker sees first.
+
+**Reported** is the first eligible path in the first of these groups that is not empty:
+
+1. no hits, in date, and complete for every path rule;
+2. no hits, in date, and complete for L1/L2 (an ancestor or a key could not be seen, which only the new rules need);
+3. a hit;
+4. the rest.
+
+For a new rule, a path that is not in date is incomplete. For L1/L2 it is only a last choice: when nothing better is found it is
+reported and nothing fires, as today. So an expired certificate can no longer stand in for a listed one, and an honest chain
+whose only visible path has expired is not rejected by L1/L2.
+
+Apart from the date, groups 1, 3 and 4 are today's algorithm. Group 2 keeps an unknown answer from pushing the choice to a path that OneCRL lists.
+
+**Fired** are the path rules with a hit on the reported path, and for each new rule that is incomplete on it, that rule's own
+unchecked rule (§4). An L1/L2 test that could not be completed, on any path, is `ENGINE_ERROR` as today, whatever is reported.
+Today the search among non-strict certificates (below) drops its own failure when another candidate passes; that stays.
+
+**The re-walk** runs when the first path is not in group 1, under its existing budgets, and stops at the first eligible path that is.
+Exceptions:
+- none for a fallback path, a caller's `verifiedPath`, or a leaf that is itself an anchor (decision step 2), which are judged
+  alone;
+- none after an L1/L2 or `DISTRUSTED_KEY` hit on the leaf, which is on every path. A CRLSet serial hit there depends on the
+  parent, and ends the search on purpose. A `DISTRUST` hit is about the anchor and never ends it, also on a
+  one-certificate platform path;
+- none when an incomplete L1/L2 test, or a missing ancestor above a preload terminal, is the **only** reason to search. In the
+  second case the first walk has already found that no anchor can be reached. A hit still starts the search.
+
+**The search among certificates that are not strict DER** (onecrl.md §4) compares L1/L2 rules only. The new rules take no part in
+it. When it replaces the path by `NOT_DER` or a spent budget, the rules already fired, the failures and the issuer keys stay, as
+today; the new status is added, every hit is marked off the reported path, and `KEY_UNCHECKED` fires if a restriction is configured.
+
+**`onReportedPath`** means that this hit was made on the reported path. Today it means that the certificate is on it. The two
+differ once a rule depends on the path's anchor.
+
+## 4. Path states
+
+| State | L1/L2 | `DISTRUSTED_KEY` | `DISTRUST` |
+|---|---|---|---|
+| Ends at an anchor (walked, platform or fallback) | tested | tested | tested |
+| Caller's `verifiedPath` | tested, alone | tested, alone | tested, alone |
+| Ends at a preload certificate | tested | tested as far as visible, incomplete | incomplete |
+| A certificate on it cannot be read | incomplete | incomplete | complete if the leaf and the anchor can be read |
+| The leaf is itself the anchor | tested | the leaf only, as a leaf | tested |
+| No reported path | every presented certificate revokt can read; a hit fires its rule | incomplete | not in force: the path status speaks |
+
+| New rule | Unchecked rule |
+|---|---|
+| `DISTRUSTED_KEY` | `KEY_UNCHECKED`, which rejects by default: the policy asked for the check |
+| `DISTRUST` | `DISTRUST_UNCHECKED` ([distrust.md](distrust.md)) |
+
+- **A spent budget** keeps the first walk's status and its complete paths. A budget status that still carries a fallback path
+  is judged by that path, and its own rule fires beside it.
+- **No decision at all** (the clock or the walk threw): the path is `NOT_WALKED`, the boundary error and the data rules fire as
+  today, and `KEY_UNCHECKED` fires if a restriction is configured. No exemption and no shadow runs.
+
+## 5. Where an anchor comes from
+
+One internal answer for the certificate a path ends at. The anchor snapshot carries an index of the roots the platform ships, so
+the question can be asked of any terminal, also one that is not in the snapshot (a platform path, a `verifiedPath`):
+
+| `AnchorOrigin` | Meaning |
+|---|---|
+| `SYSTEM` | the platform ships it as a trusted root |
+| `ADDED` | the platform says which roots it ships, and this is not one |
+| `UNKNOWN` | the platform does not say |
+
+- **Source.** `PlatformTrust.systemAnchors(): List<X509Certificate>?`, a default method returning null. On the JVM it is the
+  `cacerts` entries whose alias carries the JDK's ` [jdk` mark; on Android the `system:` aliases of `AndroidCAStore`.
+- A root is matched by canonical subject (`PlatformTrust.canonicalSubject`, else the exact bytes) and exact public key, not by its
+  bytes as a whole: Android can report the server's copy of a root it ships, and a
+  byte match would call that `ADDED`.
+- An entry that cannot be read makes the index partial: a match is still `SYSTEM`, and everything else is `UNKNOWN`.
+- The index is rebuilt with the snapshot, also when only the marks changed. An unreadable terminal is `UNKNOWN`.
+- A store that cannot be read, or holds no marked entry (Linux distributions replace `cacerts`), gives `UNKNOWN` for all.
+- **It does not depend on revokt's data.** A distrust list, a preload set or a missing file never changes the answer, so
+  adding data cannot change what an unrelated rule applies to.
+- `ADDED` is about how the root came to be trusted, not about who runs it. A public CA's root that
+  the platform does not ship, bundled by an app, is `ADDED`; such an app picks a scope that does not depend on origin.
+- `UNKNOWN` counts as `SYSTEM` wherever a rule needs one or the other. An operator's private CA on such a platform needs an
+  explicit `exempt()` by anchor: `exemptAnchors` skips evidence rules.
+- A path that ends at a preload certificate has no anchor, so its origin is `UNKNOWN`.
+
+## 6. The shadow policy
+
+The shadow shares the enforced evaluation's inputs: the presented chain, the clock read, the snapshots, the first walk's
+decision **as it was before any path rule ran**, and the verified-signature memo.
+
+- When neither policy configures a key restriction and no `DISTRUST` generation is loaded, the shadow reuses the chosen path and
+  the CRLite answers, as today.
+- Otherwise the shadow chooses its own path: the path rules, the re-walk, CRLite over **its own** set of issuer keys, and the
+  reported-path rules, with its own budgets, after the enforced verdict is final. No comparison of the two policies decides this. A
+  shortcut for equal policies can come later, with a measurement.
+
+A key only one of them found counts only for that one. The re-walk must therefore be repeatable: today it re-reads the
+presented chain through state that counts dropped certificates, so a second run would count them twice.
+
+## 7. What can and cannot be promised
+
+**Not promised: "adding a path rule only adds rejections".** A leaf's issuer can be cross-signed under roots A and B. If the
+policy exempts `NO_SCTS` under B, a new hit on A's path moves the report to B, and a rejection becomes an acceptance. This is
+already true of a new OneCRL record today. An exemption by anchor says "this anchor is fine", and B's path is a real path.
+
+**A residual, already there today.** An alternative path is one the walker built: signatures, names, CA constraints and now
+the dates are checked. The platform's other rules are not repeated on it: algorithm constraints, and Android's anchors per
+domain. The platform did accept the presented chain. This goes to the spec's §10.
+
+Promised, and each a property to test on the generated chains of §9.1:
+
+- A rejection by the platform in the handshake's own check (flow step 1) is final.
+- With a key restriction configured, an accepted chain has a reported path with no `DISTRUSTED_KEY` hit and a complete key test,
+  or an outcome or exemption that names `DISTRUSTED_KEY` or `KEY_UNCHECKED`.
+- With `DISTRUST` in force, an accepted chain has no reported path, or one without a `DISTRUST` hit that no outcome or exemption
+  names.
+- With no exemptions, every rule rejecting, CT not in force and the data rules' answers held fixed, adding a path rule never turns a rejection into an acceptance.
+  CT is excluded because it reads the reported path: a new hit can move the report to an anchor where CT does not apply, or
+  to another issuer key.
+- Among the completed paths, a preload path is never reported when a path ends at an anchor.
+- An incomplete test is never reported as complete.
+- The shadow never changes the enforced verdict, its findings or its counters.
+
+## 8. Order and first outcomes
+
+New rules are appended to their class group in this order. `Verdict.rule` names the first that rejects.
+
+| Rule | Class | Ships | First outcome |
+|---|---|---|---|
+| `DISTRUSTED_KEY` | `EVIDENCE` | with the key restriction | reject in both presets; fires only when configured |
+| `KEY_UNCHECKED` | `UNEVALUABLE` | with the key restriction | reject in both presets; fires only when configured |
+| `DISTRUST` | `EVIDENCE` | M4 | distrust.md |
+| `DISTRUST_UNCHECKED` | `UNEVALUABLE` | M4 | distrust.md |
+| `MTC_UNCHECKED` | `NON_ANSWER` | M5 step A | allow in `DEFAULT`, reject in `STRICT` |
+| `CT` | `EVIDENCE` | M3 | certificate-transparency.md |
+| `CT_UNVERIFIED` | `NON_ANSWER` | M3 | certificate-transparency.md |
+| `CT_LIST_UNUSABLE` | `NON_ANSWER` | M3 | certificate-transparency.md |
+
+All ship before 1.0, so the contract allows a rejecting first outcome. No path rule ships allowing in a preset, because it
+would steer the choice of path without rejecting anything.
+
+## 9. Changes to today's code
+
+1. A path test keeps hits and completeness per rule and path, and hits stay per path until the reported path is known.
+2. Paths the walker built are checked for their dates. This changes L1/L2 too. It adds rejections, and through an exemption by
+   anchor it can also move a report to another path and accept (§7).
+3. `Answered` keeps the decision from before the path layer, and the presented chain is read once per evaluation.
+4. The path layer runs with no L1/L2 generation when the policy configures a path rule.
+5. The anchor snapshot holds the index of shipped roots.

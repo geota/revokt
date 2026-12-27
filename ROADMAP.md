@@ -3,8 +3,7 @@
 
 # Roadmap
 
-**Current focus**: 0.3, usable in apps. The durable store is in (#287, #330, #340), and #333 brings its load time
-under §6.4. 0.2 is built and waits for its first release (#309 lands first).
+**Current focus**: distrusting keys by algorithm (P-256), after M2's data sources. M3 to M5 and CEL come before 1.0.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any
@@ -24,10 +23,13 @@ follows the critical path in
 | [0.1](#01-foundations) | The engine's foundations: certificate parser, filter decoder, rule model | 5 weeks | ✅ done |
 | [0.2](#02-a-working-engine) | A minimal working `Revokt`: path walker, signed Mozilla feed, in-memory updates | 4 weeks | ✅ done, not released |
 | [0.3](#03-usable-in-apps) | Usable in apps: durable store, OkHttp and Ktor bindings, Android, WorkManager | 5 weeks | 🚧 in progress |
-| [M2: 0.4 → 1.0](#m2-04--10-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets; the 1.0 API promise | | ⏳ not started |
-| [M3](#m3-certificate-transparency) | Certificate Transparency policy | | ⏳ not started |
-| [M4](#m4-distrust) | Per-anchor distrust | | ⏳ not started |
-| [M5](#m5-merkle-tree-certificates) | Merkle Tree Certificates | | ⏳ not started |
+| [M2: 0.4](#m2-04-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets | | ✅ built, not released |
+| [Key distrust](#distrusting-keys-by-algorithm) | "No P-256": an app stops trusting a kind of key | | 🚧 designed |
+| [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 designed |
+| [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 designed |
+| [CEL](#cel) | Conditions an app writes itself | | ⏳ not started |
+| [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
+| 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
 
@@ -116,26 +118,40 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 | ✅ | Moved from 0.2 (#312) | The CI-only upki engine and the cross-engine suite, the per-handshake benchmarks, the JSON target's differential fuzzing | #132, #142, #116, #146, #100 |
 | ✅ | Follow-ups | RSASSA-PSS under Conscrypt, the JDK read fallback dropped now that non-DER is rejected, a lock-held assertion, the corpus test's heap | #158, #478, #462, #490 |
 
-## M2: 0.4 → 1.0, intermediates, OneCRL and CRLSets
+## M2: 0.4, intermediates, OneCRL and CRLSets
 
-**Goal:** the remaining browser revocation sources, and the 1.0 compatibility promise.
+**Goal:** the remaining browser revocation sources.
 
 - **Mozilla's intermediate preload set** as a second source of issuers, closing the Android gap where a server omits
   an intermediate.
 - **OneCRL**, including anchors; the bundled denylist; **Chrome CRLSets**.
-- **The 1.0 promise:** binary compatibility within a major, under the growability contract. From 1.0, a new rejecting
-  rule ships as allow for one minor before it rejects; M2's own OneCRL, CRLSet and denylist rules are the exception,
-  as the 0.4 → 1.0 transition.
 
-## M3: Certificate Transparency
+The milestones below come before 1.0, in this order. Each has a design note in [docs/design](docs/design/README.md).
 
-CT policy checking from the SCTs in the certificate, with a `CT_UNVERIFIED` rule for what cannot be checked. Both
-rules ship as allow in `STRICT` for one minor before they reject there; both stay allow in `DEFAULT`.
+## Distrusting keys by algorithm
 
-## M4: distrust
-
-Per-anchor distrust, evaluated over every path the walker finds.
+An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. Chrome and
+Firefox stop trusting P-256 CA keys in public chains on 2027-03-15.
 
 ## M5: Merkle Tree Certificates
 
-Merkle Tree Certificates through `Evaluator.evaluate`, routed by credential type and evaluated by their own seam.
+They are X.509 certificates with a new kind of signature. Step A recognises one that the platform accepted and says that no
+source can tell whether it is revoked. Checking the signature and the revoked ranges waits for the standard and for data.
+
+## M4: distrust
+
+A root is trusted only for certificates issued up to a date, from the dates Mozilla compiles into Firefox.
+
+## CEL
+
+Conditions an app writes itself, in an optional module.
+
+## M3: Certificate Transparency
+
+CT policy checking from the SCTs in the certificate, over Mozilla's log list, with separate rules for what cannot be checked and
+for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
+
+## 1.0
+
+Binary compatibility within a major, under the growability contract. From 1.0, a new rejecting rule ships as allow for one
+minor before it rejects.
