@@ -12,7 +12,7 @@
 # The Linux test jobs block egress except to the hosts their setup needs (GitHub and its Actions cache and artifact
 # storage, Adoptium, the Gradle distribution and plugin portal, Maven Central, Google's Maven, and for the
 # Kotlin/Native compile JetBrains' downloads); a test can reach loopback and those hosts, nothing else, and
-# NoHttpClientInTests is the second line. A blocked endpoint fails the job and harden-runner annotates it; add a host
+# NoHttpClientInTests is the second line. A blocked connection fails and harden-runner annotates it; add a host
 # only for a build step, never for a test (CONTRIBUTING §6). The two allow-lists below are copies: keep them equal.
 name: ci
 

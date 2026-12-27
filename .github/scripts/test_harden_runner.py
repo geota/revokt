@@ -50,6 +50,11 @@ POLICY = re.compile(r" *egress-policy: (audit|block)(?: +#.*)?")
 JOB = re.compile(r"  ([\w-]+):(?: +#.*)?")
 
 
+def code(lines: list[str]) -> list[str]:
+    """[lines] without the blank ones and the comments, which YAML allows inside a step at any indentation."""
+    return [x for x in lines if x.strip() and not x.lstrip().startswith("#")]
+
+
 def scan(name: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
     """The problems of one file, and its blocking jobs."""
     out, blocking = [], set()
@@ -67,7 +72,7 @@ def scan(name: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
             continue
         inside = m[1] + " "
         end = i + 1
-        while end < len(lines) and (lines[end].startswith(inside) or not lines[end].strip()):
+        while end < len(lines) and (lines[end].startswith(inside) or not code([lines[end]])):
             end += 1
         step = lines[i + 1 : end]
         policies = [p[1] for p in map(POLICY.fullmatch, step) if p]
@@ -76,8 +81,11 @@ def scan(name: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
         elif policies == ["block"]:
             blocking.add((name, job))
             want = JOBS.get((name, job), STOP)
-            rest = [x for x in lines[end + len(want) :] if x.strip()]
-            if any("1.1.1.1" in x or "9.9.9.9" in x for x in step):
+            rest = code(lines[end + len(want) :])
+            before = code(lines[:i])
+            if not before or before[-1] != "    steps:":
+                out.append(f"{where}: not the job's first step")
+            elif any("1.1.1.1" in x or "9.9.9.9" in x for x in step):
                 out.append(f"{where}: allows an address the check tries")
             elif lines[end : end + len(want)] != [m[1] + c for c in want]:
                 out.append(f"{where}: the next step is not the check JOBS names")
@@ -96,12 +104,14 @@ class HardenRunnerTest(unittest.TestCase):
         self.assertEqual(set().union(*(b for _, b in found)), set(JOBS), "the blocking jobs")
 
     def test_what_is_refused(self):
-        uses = "      - uses: step-security/harden-runner@" + "a" * 40 + " # v2.22.4\n"
+        steps = "    steps:\n"
+        uses = steps + "      - uses: step-security/harden-runner@" + "a" * 40 + " # v2.22.4\n"
         block = "        with:\n          egress-policy: block   # why\n          allowed-endpoints: >\n            a.b:443\n"
         stop = "".join(f"      {c}\n" for c in STOP)
         warn = "".join(f"      {c}\n" for c in WARN)
         after = "      - uses: actions/checkout@" + "b" * 40 + " # v7\n"
         self.assertEqual(scan("x.yml", uses + block + stop + after)[0], [])
+        self.assertEqual(scan("x.yml", uses + block + "      # why\n" + stop + after)[0], [])
         self.assertEqual(scan("x.yml", uses + block + "\n" + stop + "\n" + after)[0], [])
         self.assertEqual(scan("x.yml", uses + block.replace("block ", "audit ") + after), ([], set()))
         for bad in (
@@ -111,6 +121,8 @@ class HardenRunnerTest(unittest.TestCase):
             uses + block + stop.replace("exit 1", "exit 0") + after,
             uses + block + stop + "        continue-on-error: true\n" + after,
             uses + block + stop + "\n        if: false\n" + after,
+            uses + block + stop + "      # why\n        if: false\n" + after,
+            steps + after + uses.removeprefix(steps) + block + stop,
             uses + block + "            1.1.1.1:443\n" + stop + after,
             uses + block.replace("block ", "${{ inputs.policy }} ") + stop + after,
             uses + after,
