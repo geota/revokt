@@ -470,10 +470,11 @@ every required check in Appendix B passes**.
   allowed, so the project's loopback TLS fixtures run; a test that reaches any other host fails the job. A
   test could still reach an allowed host; `NoHttpClientInTests` is the second line. The seed job
   (`release-seed.yml`, section 9) blocks egress too, each job allowing only its own hosts: Mozilla's three
-  Remote Settings hosts are allowed only in its build job. The `static` job and the other workflows stay on `audit`. harden-runner does not run on macOS and Windows, so those two jobs rely on
+  Remote Settings hosts are allowed only in its build job. The fuzz corpus's read and prune jobs and the nightly's Android jobs block too; the other jobs stay on `audit`. harden-runner does not run on macOS and Windows, so those two jobs rely on
   `NoHttpClientInTests` alone; the table marks them advisory.
-  harden-runner succeeds without its block when its service is unavailable, so the next step of every blocking job
-  checks that two hosts off the list can't be reached (`test_harden_runner.py`, #604).
+  harden-runner can succeed without its block, so the next step of every blocking job tries two addresses off the
+  list: a job that holds a credential or builds what is published stops if one answers, a test job warns
+  (`test_harden_runner.py`, #604).
 - Coverage: Kover branch floor of 90 % per parser package over the committed replay (§9.1), as a hard rule.
   The path walker, the store, the updater and the fetch layer have floors a little under their measured branch
   coverage (#161: walker 98.96 %, store 94.26 % at f2c54fc; #212: `update` 90.66 % and `fetch` 95.87 % at 22b2191,

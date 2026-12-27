@@ -162,9 +162,9 @@ jobs:
             *.blob.core.windows.net:443
       - name: the egress block is in force
         run: |
-          for host in example.com 1.1.1.1; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$host/443" 2>/dev/null; then
-              echo "::error::$host is reachable: harden-runner did not start its block"; exit 1
+          for ip in 1.1.1.1 9.9.9.9; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
+              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
             fi
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -948,9 +948,9 @@ jobs:
             *.blob.core.windows.net:443
       - name: the egress block is in force
         run: |
-          for host in example.com 1.1.1.1; do
-            if timeout 5 bash -c "exec 3<>/dev/tcp/$host/443" 2>/dev/null; then
-              echo "::error::$host is reachable: harden-runner did not start its block"; exit 1
+          for ip in 1.1.1.1 9.9.9.9; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
+              echo "::error::$ip is reachable, so the egress block is not in force; rerun the job"; exit 1
             fi
           done
       # No match (every merge failed or kept nothing) succeeds with nothing to prune. Any other failure fails the job
