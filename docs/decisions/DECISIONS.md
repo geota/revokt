@@ -2607,7 +2607,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     CRLite lookups are two, so an update can fall between them; revokt is stricter there. webpki and Chrome: not
     applicable (no local CRLite store).
 
-- 2026-12-26 (lead, for the maintainer to confirm, #579): **a fatal error stops a start task, a re-check or a reset at
+- 2026-12-26 (lead, #579; confirmed by the maintainer, 2026-12-27): **a fatal error stops a start task, a re-check or a reset at
   the first one met, and `close()`'s cancellation does not stop the `ONECRL` part between two writes (B179).** Before, a
   fatal `prepare` in the start recovery counted as a refused generation, so the chain went on to `previous`, the next
   adoption candidate or the seed, decoding again after an `OutOfMemoryError`; and B174's commit unit covered `start()`'s own
