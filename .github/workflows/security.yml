@@ -13,7 +13,8 @@ on:
   schedule:
     - cron: "33 5 * * 1"
 
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   codeql:

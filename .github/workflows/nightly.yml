@@ -17,7 +17,8 @@ on:
   pull_request:
     types: [labeled]
 
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   native:
