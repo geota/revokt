@@ -474,7 +474,7 @@ every required check in Appendix B passes**.
   nightly's Android jobs block too; the other jobs stay on `audit`. harden-runner does not run on macOS and Windows,
   so those two jobs rely on `NoHttpClientInTests` alone; the table marks them advisory.
   harden-runner can succeed without its block, and no step checks that it is in force: the block is an extra layer,
-  behind least token permissions and credentials kept out of the jobs that build or fuzz (#604).
+  not what protects a credential (#604).
 - Coverage: Kover branch floor of 90 % per parser package over the committed replay (§9.1), as a hard rule.
   The path walker, the store, the updater and the fetch layer have floors a little under their measured branch
   coverage (#161: walker 98.96 %, store 94.26 % at f2c54fc; #212: `update` 90.66 % and `fetch` 95.87 % at 22b2191,
