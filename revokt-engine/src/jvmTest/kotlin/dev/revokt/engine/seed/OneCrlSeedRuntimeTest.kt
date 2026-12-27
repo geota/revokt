@@ -374,4 +374,182 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         assertFalse(chain.unresolved)
         assertEquals(name, oneCrl()?.generationFile)
     }
+
+    // The due-time gate over the part a seed alone supplies (spec §5.1): it gates by both datasets' successes.
+
+    private val updaterOne = "onecrl/all/updater.json"
+
+    /** A seed-only runtime over [seed], started at [now], whose first re-check at `now + hour` ended with no failure. */
+    private fun rechecked(seed: Scripted): CrliteRuntime {
+        val runtime = runtime(seed.source)
+        start(runtime)
+        assertNull(runtime.skipUntilMillis(now), "no success yet")
+        assertNull(runtime.syncStep(now + hour).result.failure)
+        return runtime
+    }
+
+    @Test
+    fun `a OneCRL re-check that failed beside CRLite's success leaves the next trigger due until it succeeds`() {
+        val seed = Scripted(seed2().bytes())
+        val runtime = rechecked(seed)
+        assertNotNull(runtime.skipUntilMillis(now + 2 * hour), "both parts succeeded within the interval")
+        val due = now + 7 * hour
+        assertNull(runtime.skipUntilMillis(due))
+        seed.bytes = seed2(partAt(oneTs + hour)).bytes()
+        storage.failRead = { if (it == updaterOne) java.io.IOException("disk") else null }
+        val failed = runtime.syncStep(due).result
+        assertEquals(SyncOutcome.FAILED, failed.outcome, "$failed")
+        assertEquals(Dataset.ONECRL, failed.dataset)
+        storage.failRead = { null }
+        val retry = due + 5 * 60_000L
+        assertNull(runtime.skipUntilMillis(retry), "CRLite's success does not hold OneCRL's retry off")
+        assertEquals(mapOf(Dataset.ONECRL to "${oneTs + hour}"), runtime.syncStep(retry).result.installed)
+        assertNotNull(runtime.skipUntilMillis(retry + hour), "the retry's success gates the next trigger")
+    }
+
+    @Test
+    fun `a restart within the interval gates a seedFormat 2 seed by the earlier of its parts' successes`() {
+        val seed = Scripted(seed2().bytes())
+        rechecked(seed)
+        val s = now + hour
+        val restarted = runtime(seed.source)
+        restarted.startTask(restarted.startSeed(false, s + hour)) { s + hour }
+        assertNotNull(restarted.skipUntilMillis(s + hour))
+        // An earlier process whose OneCRL part last succeeded an interval ago.
+        oneCrlStore.writeUpdater(oneCrlUpdater(s).copy(datasetLastSuccessAtMillis = s - 6 * hour), s)
+        assertNull(restarted.skipUntilMillis(s + hour))
+    }
+
+    @Test
+    fun `a OneCRL store read unresolved at start leaves every trigger due until a re-check resolves it`() {
+        val seed = Scripted(seed2().bytes())
+        rechecked(seed)
+        val at = now + 2 * hour
+        storage.failRead = { if (it == "onecrl/all/current") java.io.IOException("disk") else null }
+        val restarted = runtime(seed.source)
+        restarted.startTask(restarted.startSeed(false, at)) { at }
+        storage.failRead = { null }
+        assertNull(restarted.skipUntilMillis(at))
+        assertNull(restarted.syncStep(at).result.failure)
+        assertNotNull(restarted.skipUntilMillis(at + hour))
+    }
+
+    @Test
+    fun `a seed that carries no OneCRL part is gated by CRLite's success alone, whatever the ONECRL store holds`() {
+        val seed = Scripted(seed2().bytes())
+        val runtime = rechecked(seed)
+        // The seed is replaced by one without the part, in this process, then across a restart.
+        seed.bytes = Seed().bytes()
+        val s = now + 7 * hour
+        assertNull(runtime.syncStep(s).result.failure)
+        assertEquals(now + hour, oneCrlUpdater(s).datasetLastSuccessAtMillis, "the part was not re-checked")
+        assertNotNull(runtime.skipUntilMillis(s + hour))
+        val restarted = runtime(seed.source)
+        restarted.startTask(restarted.startSeed(false, s + hour)) { s + hour }
+        assertNotNull(restarted.skipUntilMillis(s + hour))
+        // One that carries it again takes part from the re-check that reads it.
+        seed.bytes = seed2(partAt(oneTs + hour)).bytes()
+        storage.failRead = { if (it == updaterOne) java.io.IOException("disk") else null }
+        assertEquals(SyncOutcome.FAILED, restarted.syncStep(s + 6 * hour).result.outcome)
+        storage.failRead = { null }
+        assertNull(restarted.skipUntilMillis(s + 6 * hour + 60_000))
+    }
+
+    @Test
+    fun `a OneCRL store that does not read leaves a seed without the part gated by CRLite's success alone`() {
+        val seed = Scripted(Seed().bytes())
+        rechecked(seed)
+        val at = now + 2 * hour
+        storage.failRead = { if (it == "onecrl/all/current") java.io.IOException("disk") else null }
+        val restarted = runtime(seed.source)
+        restarted.startTask(restarted.startSeed(false, at)) { at }
+        assertNotNull(restarted.skipUntilMillis(at), "nothing of this seed waits on the ONECRL store")
+    }
+
+    @Test
+    fun `a re-check whose CRLite load ends fatally still notes that the seed now carries the OneCRL part`() {
+        val seed = Scripted(Seed().bytes())
+        val runtime = rechecked(seed)
+        val at = now + 2 * hour
+        assertNotNull(runtime.skipUntilMillis(at))
+        seed.bytes = seed2().bytes()
+        var thrown = false
+        storage.failRead = { if (it == updaterKey && !thrown) InternalError("once").also { thrown = true } else null }
+        assertEquals(SyncOutcome.FAILED, runtime.syncStep(at).result.outcome)
+        assertTrue(thrown)
+        assertNull(oneCrl(), "the part's own step did not run")
+        assertNull(runtime.skipUntilMillis(at + 60_000), "the part has no success yet")
+        assertEquals(mapOf(Dataset.ONECRL to "$oneTs"), runtime.syncStep(at + 60_000).result.installed)
+    }
+
+    /** A stored `updater.json` whose source entry has [failures] and [verifiedAt]; no entry when both are null. */
+    private fun stored(
+        failures: Int?,
+        verifiedAt: Long?,
+        seedInstalledAt: Long? = null,
+    ): UpdaterRecord {
+        val entry =
+            dev.revokt.engine.store
+                .SourceRecord(lastVerifiedAtMillis = verifiedAt, consecutiveFailures = failures ?: 0)
+        return UpdaterRecord(
+            seedInstalledAtMillis = seedInstalledAt,
+            sources = if (failures == null && verifiedAt == null) emptyMap() else mapOf(source.sourceId to entry),
+        )
+    }
+
+    /** `signedSourceFailing` and its since at the store step's publish, over [crlite]'s and [oneCrl]'s stored files. */
+    private fun failingAtStart(
+        crlite: UpdaterRecord?,
+        oneCrl: UpdaterRecord,
+        at: Long = now,
+    ): Pair<Boolean, Long?> {
+        storage.inner.names().forEach(storage.inner::delete)
+        crlite?.let { store.writeUpdater(it, ts) }
+        oneCrlStore.writeUpdater(oneCrl, ts)
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+        val runtime = runtime(SeedSource.none(), server)
+        var state: dev.revokt.RevoktState? = null
+        runtime.startTaskWithSync(runtime.startSeed(false, at), {
+            state =
+                runtime.state(dev.revokt.RevoktLifecycle.STARTED, dev.revokt.Enforcement.OBSERVE, emptyList(), null, at)
+        }) { at }
+        return assertNotNull(state).let { it.signedSourceFailing to it.signedSourceFailingSinceMillis }
+    }
+
+    @Test
+    fun `at start the failing source's time is CRLite's, else the next dataset's whose file has one`() {
+        val old = ts - 1_000
+        // CRLite's file is absent, or says nothing of when the source verified: the time is OneCRL's, as the count is.
+        for (crlite in listOf(null, stored(null, null), stored(1, null))) {
+            assertEquals(true to old, failingAtStart(crlite, stored(3, old)), "$crlite")
+            val late = old + RevoktPolicy.DEFAULT.form.signedSourceFailingAfterMillis + 1
+            assertEquals(true to old, failingAtStart(crlite, stored(2, old), late), "$crlite: failing by its age")
+        }
+        // CRLite's own decides whenever it has one, as after a sync, whichever is later.
+        assertEquals(true to ts, failingAtStart(stored(0, ts), stored(3, old)))
+        assertEquals(true to old, failingAtStart(stored(0, old), stored(3, ts)))
+        assertEquals(true to ts, failingAtStart(stored(null, null, seedInstalledAt = ts), stored(3, old)))
+        // A CRLite file whose read throws leaves the time to OneCRL's too.
+        storage.failRead = { if (it == updaterKey) java.io.IOException("disk") else null }
+        assertEquals(true to old, failingAtStart(stored(0, ts), stored(3, old)))
+    }
+
+    @Test
+    fun `at start the source is failing by the highest failure count any of its datasets stored`() {
+        val server = Server()
+        serveOneCrl(server, OneCrlPart())
+
+        store.writeUpdater(stored(0, ts), ts)
+        oneCrlStore.writeUpdater(stored(3, ts), ts)
+        val runtime = runtime(seed2(), server)
+        var failing: Boolean? = null
+        runtime.startTaskWithSync(runtime.startSeed(false, now), {
+            failing =
+                runtime
+                    .state(dev.revokt.RevoktLifecycle.STARTED, dev.revokt.Enforcement.OBSERVE, emptyList(), null, now)
+                    .signedSourceFailing
+        }) { now }
+        assertEquals(true, failing, "a file a crash left behind forgives no failure")
+    }
 }

@@ -242,9 +242,18 @@ internal object UpdaterTransitions {
         require(signedSourceFailingAfterMillis >= 0) { "signedSourceFailingAfter is negative" }
         val source = record.sources[sourceId]
         if (source != null && source.consecutiveFailures >= SIGNED_SOURCE_FAILURES) return true
-        val since = source?.lastVerifiedAtMillis ?: record.seedInstalledAtMillis ?: return false
+        val since = lastVerifiedAtMillis(record, sourceId) ?: return false
         return nowMillis > saturatingAdd(since, signedSourceFailingAfterMillis)
     }
+
+    /**
+     * When [record] last had verified data from [sourceId]: the source's `lastVerifiedAtMillis`, else the seed's
+     * install; null when nothing verified (`RevoktState.signedSourceFailingSinceMillis`, B37).
+     */
+    fun lastVerifiedAtMillis(
+        record: UpdaterRecord,
+        sourceId: String?,
+    ): Long? = record.sources[sourceId]?.lastVerifiedAtMillis ?: record.seedInstalledAtMillis
 
     /** now + the server's wait when there is one, else now + [computed], else none; each wait at most `MAX_BACKOFF`. */
     private fun backoffUntil(

@@ -675,7 +675,9 @@ tests; **live checks** are informational.
     `BACKOFF`, nothing fetched; the next poll is rescheduled from the explicit sync's outcome as from a scheduled one's
     (a fixed random source); `syncAsync()`'s future is completed on the io executor, and a consumer's `cancel()`
     neither cancels the sync nor corrupts a later call; `close()` with a pending `syncAsync()` completes it
-    exceptionally (the API-28 leg is the (h) row).
+    exceptionally (the API-28 leg is the (h) row); a clock's `InterruptedException` at a sync's clock read, the start
+    task's first sync's included → a `syncBlocking()` caller gets an `IllegalStateException` with it as cause, its own
+    interrupt flag clear.
   - `RevoktStateTest` (the rows over a signed seed or feed in `CrliteRuntimeStateTest`): `ready` false in `CREATED`
     even with `requiredDatasets` empty, and true once started (fixture (h)); `ready` true once the start task
     installs; `start()` returns `Unit`, with `validate()`'s
@@ -684,7 +686,11 @@ tests; **live checks** are informational.
     false`; a restart serving a stored seed generation past `rejectStaleAfter` → `SEED_PAST_REJECT_THRESHOLD` on `diagnostics`; a second process
     on the same directory → `STORE_LOCKED` on `warnings` and `storageFallback == true`; `lastSync` and
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
-    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; a `syncBlocking()` caller
+    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; after three failed polls, a
+    restart whose first sync the due-time gate skips → both still set, from the store step's publish on, with
+    `lastSync == null`, until a sync succeeds or `resetState()` deletes the record; the count is the highest any
+    dataset's `updater.json` holds, the time `CRLITE`'s file's, else the first other dataset's that has one
+    (`OneCrlSeedRuntimeTest`), and one whose read throws leaves the start unharmed; a `syncBlocking()` caller
     reads its result on `state.value.lastSync`; a collector sees `CLOSED` after `close()`, with no warnings or
     diagnostics.
   - `RevoktTrustManagerTest` (SunJSSE over a local `SSLServerSocket` and the §9.1 chain generator; it also runs the
@@ -765,7 +771,12 @@ tests; **live checks** are informational.
     the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF` and
     `FAILED` leave it; with no fetching source, a seed re-check that ends `INSTALLED` or `UNCHANGED` writes it beside
     the attempt in one `updater.json` write, and a worker's or observer's re-check within the interval is skipped, the
-    seed archive not opened; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the
+    seed archive not opened; with a `seedFormat` 2 seed and no fetching source (`OneCrlSeedRuntimeTest`), a re-check
+    whose `ONECRL` part fails beside `CRLITE`'s success → the retry within the interval is due and installs the part,
+    and the next trigger is skipped; a restart is gated by the earlier of the two successes; an `ONECRL` store read
+    unresolved at start leaves every trigger due until a re-check resolves it; a seed without the part is gated by
+    `CRLITE`'s success alone, whatever the `ONECRL` store holds and also while it does not read; a re-check that read an
+    archive now carrying the part leaves the next trigger due even when `CRLITE`'s load ended it with a fatal error; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the
     start task runs no sync, nothing fetched or written, `pending` cleared, `lastSync == null` and `nextSyncAtMillis`
     the stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs;
     with two datasets, one success within the interval and one before it → the first sync runs, and with both within it
