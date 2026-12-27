@@ -87,6 +87,22 @@ internal class PathDetail(
             end,
         )
 
+    /** This detail once step 8 found no clean path beside certificates not strict DER, the first's [clause] (B177): no path. */
+    fun notStrict(clause: DerClause?): PathDetail =
+        PathDetail(
+            walkerReason,
+            keyabilityClause,
+            anchorSnapshotId,
+            usedFallback,
+            pathsFound = 0,
+            reportedPathSha256s = emptyList(),
+            candidatesDropped,
+            walkStats,
+            clause,
+            terminal,
+            rewalkEnd,
+        )
+
     override fun equals(other: Any?): Boolean = other is PathDetail && fields() == other.fields()
 
     override fun hashCode(): Int = fields().hashCode()

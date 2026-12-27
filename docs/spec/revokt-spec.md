@@ -220,10 +220,10 @@ Project rules, kept with their item numbers in [CONTRIBUTING §10.1](../../CONTR
     fun activate(prepared: PreparedGeneration)                        // loader only; atomic swap with respect to concurrent query(); the previous generation is released once in-flight queries drain; a throw leaves the live generation in place
     fun install(generation: GenerationFiles): String = prepare(generation).use { activate(it); it.generationId }   // convenience (use {} so an activate() throw closes the prepared generation; close() after activate() is a no-op); the loader never calls it: it calls prepare() and activate() as separate §6.5 steps, so a prepare() failure leaves the engine untouched
     fun clear() {}                                                   // default body is a no-op for an engine that holds no state; an engine holding a live generation must override: drops it, query() then returns NO_DATA
-    fun query(q: CrliteQuery): CrliteQueryResult                        // the only engine input, extracted by revokt's parser from the path-verified leaf and issuer (§5.1) for every engine, so an engine swap cannot change what is looked up; never throws; precedence, fixed for every engine: after close() → ENGINE_ERROR; no generation → NO_DATA; q.scts empty → NO_SCTS; else the §6.2 aggregate
+    fun query(q: CrliteQuery): CrliteQueryResult                        // the only engine input, extracted by revokt's parser from the path-verified leaf and issuer (§5.1) for every engine, so an engine swap cannot change what is looked up; throws nothing but a fatal error (§5.5); precedence, fixed for every engine: after close() → ENGINE_ERROR; no generation → NO_DATA; q.scts empty → NO_SCTS; else the §6.2 aggregate
     val coverageEndMillis: Long?                                     // null when the engine cannot tell
 }
-@RevoktInternalApi interface PreparedGeneration : AutoCloseable { val generationId: String; fun query(q: CrliteQuery): CrliteQueryResult }   // inactive; query() answers against it alone (the engine probes of test-plan.md §9.3 use it); close() without activate() discards it; after activate() the engine owns it and close() is a no-op. RevocationEngine.close() is idempotent; an engine instance may be injected into one Revokt only, ever (R: build() throws on a second; a weak identity registry, so an engine's own equals is not consulted; a build() that throws registers nothing)
+@RevoktInternalApi interface PreparedGeneration : AutoCloseable { val generationId: String; val coverageEndMillis: Long? /* this generation's own; null when the engine cannot tell */; fun query(q: CrliteQuery): CrliteQueryResult }   // inactive; query() answers against it alone (the engine probes of test-plan.md §9.3 use it), throws nothing but a fatal error (§5.5), and passes the owning engine's close gate as RevocationEngine.query does: ENGINE_ERROR once close() has started, when it outlasts the drain, or once discarded; close() without activate() discards it; after activate() the engine owns it and close() is a no-op. RevocationEngine.close() is idempotent; an engine instance may be injected into one Revokt only, ever (R: build() throws on a second; a weak identity registry, so an engine's own equals is not consulted; a build() that throws registers nothing)
 @RevoktInternalApi enum class FilterFormat { V3, V4 }                                          // growable; with the seam's other data types (GenerationFiles, CrliteQuery, CrliteSct), @RevoktInternalApi, since only the seam uses them (#221)
 enum class CrliteQueryResult { NOT_REVOKED, REVOKED, NOT_COVERED, NOT_ENROLLED, NO_SCTS, NO_DATA, ENGINE_ERROR }   // growable; the only CRLite status type
 @RevoktInternalApi class GenerationFiles internal constructor(…) {   // always C2SP layout: "index.bin" plus the files it names; internal Builder; jvmMain: @RevoktInternalApi object JvmGenerationFiles { @JvmStatic fun fromDirectory(dir: java.nio.file.Path, dataset: Dataset, format: FilterFormat): GenerationFiles }, so an engine is testable against the §9 corpus images from revokt-engine alone
@@ -267,7 +267,9 @@ value an engine receives and `formats` is a CRLite-format set; a later pluggable
 another layer is a separate interface with its own builder method, never a widening of
 `RevocationEngine`. `prepare`/`activate` are serialised (the loader dispatcher, or the `start()` caller in the sole-seed synchronous path, never both at once) and throw after `close()`; `query` is called concurrently
 from connection threads and must observe either the previous or the new generation, never a mix;
-`close()` waits for in-flight `query` calls at most `ENGINE_CLOSE_DRAIN` (5 s), then proceeds; a query that returns later sees `ENGINE_ERROR`. **Ownership**:
+`close()` waits for in-flight `query` calls, the engine's and its prepared generations', at most `ENGINE_CLOSE_DRAIN` (5 s), then proceeds; a query still running after that answers `ENGINE_ERROR`, short of a fatal error, which propagates. A query
+is complete at its last read of the engine's closed flag: one that read it unset may still return its answer after
+`close()` has given up on the drain. **Ownership**:
 `Revokt` owns the engine whether defaulted or injected and closes it last (§5.1 lifecycle). `NO_SCTS` means
 an empty `q.scts`, which revokt's parser passes whenever no SCT extension's list parses (`CrliteQuery.scts` above; §10 item 7); the Kotlin engine answers
 `NO_SCTS` on it, the upki engine `NOT_COVERED` (one equivalence class, test-plan.md §9.3).
@@ -732,7 +734,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
      `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`). [M2] A walk whose
      only path is `PRELOAD` and whose fallback found none is `NOT_DER` when an `ANCHOR` path through a certificate that is
      not strict DER exists, and `PATH_BUDGET_EXCEEDED` when the search for one spends its budget; a `PRELOAD` path through
-     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)).
+     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)) unless step 8 finds that it hides
+     an L1/L2 hit (onecrl.md §4 "Certificates that are not strict DER").
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
      step 1 (or step 1 did not run: the walker-only harness and `Evaluator.evaluate`) → `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` (the walk itself completed) and `FallbackNotUsed(SKIPPED)`.
    - walk `NotFound` and the fallback failed (`FallbackNotUsed(FAILED)`): on a trust-manager binding (and `Revokt.evaluate`, which always runs step 1), **any** such walk
@@ -1392,7 +1395,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139) |
-| `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6 |
+| `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6, 8 |
 | `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6 |
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |

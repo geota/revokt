@@ -77,6 +77,12 @@ import javax.security.auth.x500.X500Principal
  * other preload certificate is reachable from its terminal within the depth bound, as the re-walk yields only the path
  * to the preload certificate nearest the root (B143, B170). So for leaf → I → P with I and P preloaded and P listed,
  * leaf → I is no clean path. A listed leaf has none.
+ *
+ * [walkAnyDer] and [walkAnyDerByName] are [walk] and [walkByName] with the presented certificates that are not strict
+ * DER as candidates too: the keys of decision step 6's second walk to an anchor (B171), with no budget. The anchors stay
+ * the strict ones, as every generated world's are; step 6 also ends at an anchor that is not strict DER.
+ * [walkCleanAnyDer] and [walkCleanAnyDerByName] are [walkClean] and [walkCleanByName] likewise, for step 8's test of a
+ * clean `PRELOAD` path beside such certificates (B177).
  */
 public class ReferenceWalker(
     anchors: List<ByteArray>,
@@ -109,6 +115,10 @@ public class ReferenceWalker(
 
     public fun walkByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true)
 
+    public fun walkAnyDer(presented: List<ByteArray>): Set<String> = walk(presented, byName = false, anyDer = true)
+
+    public fun walkAnyDerByName(presented: List<ByteArray>): Set<String> = walk(presented, byName = true, anyDer = true)
+
     public fun walkPreload(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = false)
 
     public fun walkPreloadByName(presented: List<ByteArray>): Set<String> = walkPreload(presented, byName = true)
@@ -117,17 +127,24 @@ public class ReferenceWalker(
 
     public fun walkCleanByName(presented: List<ByteArray>): Set<String> = walkClean(presented, byName = true)
 
+    public fun walkCleanAnyDer(presented: List<ByteArray>): Set<String> =
+        walkClean(presented, byName = false, anyDer = true)
+
+    public fun walkCleanAnyDerByName(presented: List<ByteArray>): Set<String> =
+        walkClean(presented, byName = true, anyDer = true)
+
     /** The clean keys of the aggregated kind: to an anchor when [walk] (by [byName]) has a key, else to a preload one. */
     private fun walkClean(
         presented: List<ByteArray>,
         byName: Boolean,
+        anyDer: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.listed) return emptySet()
-        if (walk(presented, byName).isEmpty()) return cleanPreload(presented, leaf, byName)
+        if (walk(presented, byName, anyDer).isEmpty()) return cleanPreload(presented, leaf, byName, anyDer)
         if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
-        return Search(presented, leaf, byName, clean = true).issuers.map { it.spkiHash }.toSet()
+        return Search(presented, leaf, byName, clean = true, anyDer = anyDer).issuers.map { it.spkiHash }.toSet()
     }
 
     /**
@@ -138,10 +155,11 @@ public class ReferenceWalker(
         presented: List<ByteArray>,
         leaf: Node,
         byName: Boolean,
+        anyDer: Boolean,
     ): Set<String> {
         if (preload.isEmpty()) return emptySet()
-        val whole = Search(presented, leaf, byName)
-        val clean = Search(presented, leaf, byName, clean = true)
+        val whole = Search(presented, leaf, byName, anyDer = anyDer)
+        val clean = Search(presented, leaf, byName, clean = true, anyDer = anyDer)
         val maxDistance = MAX_DEPTH - 1
         val keys = LinkedHashSet<String>()
         for (issuer in clean.verified) {
@@ -198,11 +216,12 @@ public class ReferenceWalker(
     private fun walk(
         presented: List<ByteArray>,
         byName: Boolean,
+        anyDer: Boolean = false,
     ): Set<String> {
         if (presented.isEmpty()) return emptySet()
         val leaf = node(presented[0]) ?: return emptySet()
         if (leaf.bytesHash in anchors) return setOf(leaf.spkiHash)
-        return Search(presented, leaf, byName).issuers.map { it.spkiHash }.toSet()
+        return Search(presented, leaf, byName, anyDer = anyDer).issuers.map { it.spkiHash }.toSet()
     }
 
     /**
@@ -227,13 +246,14 @@ public class ReferenceWalker(
 
     /**
      * One walk of [presented] from [leaf]: its [graph], the leaf's [issuers] within the depth bound, and [distances];
-     * when [clean], over the certificates [listed] does not list.
+     * when [clean], over the certificates [listed] does not list; when [anyDer], over those not strict DER too.
      */
     private inner class Search(
         presented: List<ByteArray>,
         leaf: Node,
         byName: Boolean,
         clean: Boolean = false,
+        anyDer: Boolean = false,
     ) {
         val graph: Graph
         val distances: Map<String, Int>
@@ -246,7 +266,7 @@ public class ReferenceWalker(
             val others = LinkedHashMap<String, Node>()
             for (der in presented.drop(1)) {
                 // A candidate that is not strict DER is skipped, as the walker skips it (spec §9.2); the leaf never is.
-                val n = node(der)?.takeIf { it.strictDer } ?: continue
+                val n = node(der)?.takeIf { anyDer || it.strictDer } ?: continue
                 if (n.bytesHash != leaf.bytesHash) others.putIfAbsent(n.bytesHash, anchors[n.bytesHash] ?: n)
             }
             graph = Graph(others.values.toList(), leaf, byName, clean)

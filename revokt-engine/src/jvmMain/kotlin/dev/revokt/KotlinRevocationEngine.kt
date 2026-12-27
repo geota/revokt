@@ -5,6 +5,8 @@ package dev.revokt
 
 import dev.revokt.engine.crlite.CrliteGeneration
 import dev.revokt.engine.crlite.awaitDrain
+import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.isFatal
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.Volatile
@@ -20,7 +22,7 @@ import kotlin.concurrent.Volatile
  * another engine, and [IllegalStateException] after [close] or for one already activated or discarded.
  *
  * The internal constructor is the tests' seam (a drain limit, and a hook run before evaluation). It is public in
- * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so even then [query] never throws.
+ * bytecode, so Java can reach it; the hook runs inside evaluation's catch, so only a fatal error of it leaves a query.
  *
  * Internal to revokt with the seam it implements: `Revokt` defaults to it.
  */
@@ -34,8 +36,8 @@ public class KotlinRevocationEngine internal constructor(
     @Volatile private var live: CrliteGeneration? = null
 
     /**
-     * The number of queries and activations in flight, with [CLOSING] set once close() starts: one word, so nothing
-     * slips between the flag and the count.
+     * The number of queries (the engine's and its prepared generations') and activations in flight, with [CLOSING] set
+     * once close() starts: one word, so nothing slips between the flag and the count.
      */
     private val gate = AtomicInteger(0)
 
@@ -88,25 +90,20 @@ public class KotlinRevocationEngine internal constructor(
         live = null
     }
 
-    override fun query(q: CrliteQuery): CrliteQueryResult {
-        val entered = gate.incrementAndGet()
-        val result =
-            try {
-                answer(entered, q)
-            } finally {
-                leave()
-            }
-        return result
-    }
+    override fun query(q: CrliteQuery): CrliteQueryResult =
+        gated { live?.let { evaluate(it, q, beforeEvaluate) } ?: CrliteQueryResult.NO_DATA }
 
-    private fun answer(
-        entered: Int,
-        q: CrliteQuery,
-    ): CrliteQueryResult {
-        if (entered and CLOSING != 0) return CrliteQueryResult.ENGINE_ERROR
-        val result = live?.let { evaluate(it, q, beforeEvaluate) } ?: CrliteQueryResult.NO_DATA
-        // A query still running when close() stopped waiting answers ENGINE_ERROR, whatever it found (spec §3.2).
-        return if (closed) CrliteQueryResult.ENGINE_ERROR else result
+    /** [answer] through the close gate, for the live generation's queries and every prepared one's. */
+    private inline fun gated(answer: () -> CrliteQueryResult): CrliteQueryResult {
+        val entered = gate.incrementAndGet()
+        try {
+            if (entered and CLOSING != 0) return CrliteQueryResult.ENGINE_ERROR
+            val result = answer()
+            // A query still running when close() stopped waiting answers ENGINE_ERROR, whatever it found (spec §3.2).
+            return if (closed) CrliteQueryResult.ENGINE_ERROR else result
+        } finally {
+            leave()
+        }
     }
 
     /** Leaves the gate; exactly CLOSING left means close() has started and nothing is in flight. */
@@ -140,8 +137,16 @@ public class KotlinRevocationEngine internal constructor(
 
         override val generationId: String get() = generation.generationId
 
+        override val coverageEndMillis: Long? get() = generation.coverageEndMillis
+
         override fun query(q: CrliteQuery): CrliteQueryResult =
-            if (state.get() == DISCARDED) CrliteQueryResult.ENGINE_ERROR else evaluate(generation, q, null)
+            engine.gated {
+                if (state.get() == DISCARDED) {
+                    CrliteQueryResult.ENGINE_ERROR
+                } else {
+                    evaluate(generation, q, engine.beforeEvaluate)
+                }
+            }
 
         /** Discards an unactivated generation; a no-op once it is active. */
         override fun close() {
@@ -163,9 +168,9 @@ public class KotlinRevocationEngine internal constructor(
 
         /**
          * The aggregate, mapped so a throw from a filter (or from the test seam's [hook]) is
-         * [CrliteQueryResult.ENGINE_ERROR]: query never throws.
+         * [CrliteQueryResult.ENGINE_ERROR]; only a fatal error ([isFatal]) propagates.
          */
-        @Suppress("TooGenericExceptionCaught") // The contract is "never throws"; any failure is an engine error.
+        @Suppress("TooGenericExceptionCaught") // §3.2: any throw but a fatal error is an engine error.
         fun evaluate(
             generation: CrliteGeneration,
             q: CrliteQuery,
@@ -174,7 +179,8 @@ public class KotlinRevocationEngine internal constructor(
             try {
                 hook?.invoke()
                 generation.query(q)
-            } catch (ignored: RuntimeException) {
+            } catch (t: Throwable) {
+                absorb(t)
                 CrliteQueryResult.ENGINE_ERROR
             }
     }
