@@ -621,7 +621,9 @@ remaining a subsequence.
   are one commit unit: `close()`'s cancellation or the read's fatal slot, seen before the unit's first write is
   admitted, stops all of it, leaving the `ONECRL` pointer and `updater.json` as they were and `CRLITE` unpublished
   (§5.1 outcome (i)), and once a write is admitted the unit finishes, and `start()` throws `closed` with the data
-  committed (outcome (ii)), never a pointer beside an older `updater.json`; the header's result, the archive the load
+  committed (outcome (ii)), never a pointer beside an older `updater.json`; the start task's store step and
+  `resetState()`'s re-run have the same unit, ended there by the reset's swap (`FirstFatalStepTest`,
+  `OneCrlSeedCommitTest`); the header's result, the archive the load
   continues from and the decode's read belong to that `start()` attempt alone, and a `start()` that throws drops them
   whole, keeping any generation it published; when `CRLITE`'s seed decodes there too, the part writes between its `prepare` and its publish,
   which carries both, else it publishes alone and `CRLITE`'s part stays the start task's; a start task that leaves

@@ -51,8 +51,8 @@ internal fun storedLive(store: StoreLayout?): Boolean =
 
 /**
  * Serves the pointer's `live`, else its `previous`, skipping any in [failed] and adding each that fails to it, logged
- * once ([serveStored]); which one it served. A pointer that does not read serves nothing. With [notBefore], the seed's
- * `<ts>`, a generation whose Load step 1 `<ts>` is older is not decoded (spec §6.5 crash recovery): it is left to the
+ * once ([serveStored]); which one it served. A fatal error of the engine propagates, nothing tried after it. A pointer
+ * that does not read serves nothing. With [notBefore], the seed's `<ts>`, a generation whose Load step 1 `<ts>` is older is not decoded (spec §6.5 crash recovery): it is left to the
  * seed, whose next pass installs over it.
  */
 @Suppress("LongParameterList") // The chain's store, clock and failures, and the runtime's engine side.
@@ -83,6 +83,8 @@ internal fun serveChain(
 
             is StoredServe.Failed -> {
                 failed += name
+                // A fatal error of the engine ([serveStored] logged it) ends the step: no fallback after it.
+                served.throwFatal()
                 logger.safeLog(LogLevel.WARN, "${store.root}: the stored generation $name does not load: $served")
             }
         }

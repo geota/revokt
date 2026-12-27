@@ -16,6 +16,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.c2sp.IndexFormatException
 import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.keepFirst
 import dev.revokt.engine.walker.restoreInterrupt
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -56,6 +57,8 @@ public class UpkiRevocationEngine internal constructor(
     private val shim: UpkiShim,
     private val workDir: Path,
     private val drainMillis: Long,
+    /** What [close] keeps its releases' throws in. */
+    private val failures: () -> Failures = ::Failures,
 ) : RevocationEngine {
     /** An engine over the shim at [library] (the one native artifact it loads), with generations under [workDir]. */
     public constructor(library: Path, workDir: Path) :
@@ -141,6 +144,8 @@ public class UpkiRevocationEngine internal constructor(
      * close() at the end, with the others suppressed ([Failures]).
      */
     override fun close() {
+        // Before close() commits: a failed allocation of it afterwards would strand every handle.
+        val failures = failures()
         if (!closeOnce.compareAndSet(false, true)) return
         val inFlight = gate.addAndGet(CLOSING) - CLOSING
         try {
@@ -149,13 +154,12 @@ public class UpkiRevocationEngine internal constructor(
             Thread.currentThread().interrupt()
         } finally {
             closed = true
-            releaseHeld()
+            releaseHeld(failures)
         }
     }
 
-    private fun releaseHeld() {
-        val failures = Failures()
-        for (generation in held.toList()) failures.run { generation.release() }
+    private fun releaseHeld(failures: Failures) {
+        for (generation in held) failures.run { generation.release() }
         failures.primary?.let { throw it }
     }
 
@@ -192,9 +196,12 @@ public class UpkiRevocationEngine internal constructor(
 
     /**
      * What a series of steps that must all run threw: [primary] is the first fatal error ([isFatal]), else the first
-     * throw, with the others suppressed in it.
+     * throw, with the others suppressed in it ([record]). Running out of memory while recording is a throw too: it never
+     * replaces a fatal error, nor keeps a later step from running.
      */
-    private class Failures {
+    internal class Failures(
+        private val record: (Throwable, Throwable) -> Unit = Throwable::addSuppressed,
+    ) {
         var primary: Throwable? = null
             private set
 
@@ -210,16 +217,8 @@ public class UpkiRevocationEngine internal constructor(
         fun add(t: Throwable) {
             restoreInterrupt(t)
             val earlier = primary
-            if (earlier === t) return
             val replaces = earlier == null || (isFatal(t) && !isFatal(earlier))
-            if (replaces) primary = t
-            if (earlier != null) {
-                if (replaces) {
-                    t.addSuppressed(earlier)
-                } else {
-                    earlier.addSuppressed(t)
-                }
-            }
+            primary = if (replaces) keepFirst(t, earlier, record) else keepFirst(earlier, t, record)
         }
     }
 
