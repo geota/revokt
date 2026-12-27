@@ -4,6 +4,8 @@
 package dev.revokt.engine.walker
 
 import dev.revokt.PathStatus
+import dev.revokt.TerminalKind
+import dev.revokt.WalkStats
 import dev.revokt.engine.walker.WalkerFuzzInput.ThrowKind
 import dev.revokt.testing.AlgMismatch
 import dev.revokt.testing.CrossCertToNonAnchor
@@ -22,6 +24,7 @@ import dev.revokt.testing.SameKeyDecoy
 import dev.revokt.testing.SelfSignedNonAnchor
 import dev.revokt.testing.Stuff
 import dev.revokt.testing.UnsupportedOwnSig
+import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -61,10 +64,34 @@ class WalkerFuzzCorpusTest {
             listOf(
                 "issue566-reencode-above-preload",
                 "issue566-reencode-above-preload-deep",
-            ).flatMap { listOf(it, "$it-listed") }
+            ).flatMap { listOf(it, "$it-listed") } + "issue566-reencode-listed-on-preload-path"
         for (name in names) {
             assertEquals(PathStatus.NOT_DER, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
         }
+    }
+
+    @Test
+    fun `walker fuzz corpus a second walk that spends its budget is PATH_BUDGET_EXCEEDED`() {
+        for (name in listOf("issue566-second-walk-spent", "issue566-second-walk-spent-anchor-throws")) {
+            assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, WalkerFuzzRun(CORPUS.getValue(name)).status(), name)
+        }
+    }
+
+    @Test
+    fun `walker fuzz P3 bridges only over the exit step 6 must take`() {
+        fun found(terminal: TerminalKind) =
+            Walk.Found(WalkPath(emptyList(), terminal), ByteString.EMPTY, emptySet(), emptyList(), WalkStats(0, 0))
+        val anchored = found(TerminalKind.ANCHOR)
+        val preload = found(TerminalKind.PRELOAD)
+        val spent = Walk.Budget(emptySet(), emptyList(), WalkStats(0, 0))
+        assertTrue(stepSixExit(PathStatus.NOT_DER, anchored) { true })
+        assertTrue(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, spent) { false })
+        // A decision that is wrong for its second walk is no bridge, so P3 still compares the verdicts.
+        assertFalse(stepSixExit(PathStatus.NOT_DER, preload) { true })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, anchored) { false })
+        assertFalse(stepSixExit(PathStatus.NOT_DER, spent) { true })
+        assertFalse(stepSixExit(PathStatus.PATH_BUDGET_EXCEEDED, anchored) { true })
+        assertFalse(stepSixExit(PathStatus.FOUND, anchored) { true })
     }
 
     @Test
@@ -77,6 +104,9 @@ class WalkerFuzzCorpusTest {
         assertEquals(RewalkEnd.BUDGET, outcome("round5-listed-rewalk-budget").rewalkEnd)
         assertEquals(WalkerFuzzRun.P3.LEAF_CERTIFIED, outcome("round5-listed-certified-recover").p3)
         assertEquals(WalkerFuzzRun.P3.LISTED_CERTIFIED, outcome("round5-listed-certified-deeper").p3)
+        assertEquals(WalkerFuzzRun.P3.BRIDGED, outcome("issue566-certified-bridge").p3)
+        assertEquals(WalkerFuzzRun.P3.CHECKED, outcome("issue566-certified-no-bridge").p3)
+        assertEquals(WalkerFuzzRun.P3.NOT_DER_BRIDGED, outcome("issue566-certified-not-der").p3)
         // Negative controls: the exemption needs both a listing and a certified recovery.
         assertEquals(
             WalkerFuzzRun.P3.CHECKED,
@@ -119,6 +149,9 @@ class WalkerFuzzCorpusTest {
 
         /** The same world's leaf issuer, the lower intermediate. */
         private const val LEAF_ISSUER_KEY = 7
+
+        private val SECOND_WALK_SPENT =
+            input(11, 3, 1, Preload(0), ReEncode(1, replace = true), Stuff(255, related = true, at = 2))
 
         val CORPUS: Map<String, WalkerFuzzInput> =
             linkedMapOf(
@@ -285,6 +318,62 @@ class WalkerFuzzCorpusTest {
                         throwSelector = 97_050_132,
                         permuteSeed = -7_448_779_193_034_111_136,
                         listed = 1,
+                    ),
+                // The nightly's: the PRELOAD walk's own path carries the listed certificate, and the exit keeps no path, so
+                // nothing is re-walked (P9's trigger).
+                "issue566-reencode-listed-on-preload-path" to
+                    input(
+                        4_040_481_307_327_637_697,
+                        9,
+                        4,
+                        DepthPad(145_770_814, 14),
+                        SelfSignedNonAnchor(-1_515_787_509),
+                        ReEncode(177_670_482, replace = true),
+                        Preload(-356_539_515),
+                        revoked = false,
+                        throwSelector = 97_050_132,
+                        permuteSeed = -7_448_779_193_034_111_136,
+                        listed = 1,
+                    ),
+                // The second walk spends its budget on junk before the anchor the reference reaches, and before one whose
+                // key the verifier throws on, which it does not.
+                "issue566-second-walk-spent" to SECOND_WALK_SPENT,
+                // P3's certified bridge over an honest PRELOAD-only walk that is NOT_DER, not over a walk NotFound.
+                "issue566-certified-bridge" to
+                    input(16_777_215, 5, 1, Recover(2, certifiedBy = 1), AlgMismatch(-1), Preload(0)),
+                // The certified CA's only path runs through a leaf issuer that is not strict DER: NOT_DER, where the
+                // honest world has no path.
+                "issue566-certified-not-der" to
+                    input(
+                        0,
+                        3,
+                        1,
+                        AlgMismatch(-65_537),
+                        Preload(-65_233),
+                        AlgMismatch(-908_996_911),
+                        Recover(774_975_022, certifiedBy = 825_110_835),
+                        ReEncode(1),
+                    ),
+                // The honest second walk ends at a preload certificate too, so B171 keeps the path and nothing is bridged.
+                "issue566-certified-no-bridge" to
+                    input(
+                        11,
+                        3,
+                        1,
+                        Recover(1, certifiedBy = 0),
+                        AlgMismatch(2),
+                        Preload(0),
+                        Preload(2, retired = true),
+                    ),
+                "issue566-second-walk-spent-anchor-throws" to
+                    input(
+                        11,
+                        3,
+                        1,
+                        Preload(0),
+                        ReEncode(1, replace = true),
+                        Stuff(255, related = true, at = 2),
+                        throwKind = ThrowKind.RUNTIME,
                     ),
             )
     }
