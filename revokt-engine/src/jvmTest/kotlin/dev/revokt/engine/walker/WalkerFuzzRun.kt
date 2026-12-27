@@ -925,16 +925,19 @@ internal class WalkerFuzzRun(
                 (honestWalk is Walk.Found && honestExit(honestWalk, honest, honestSym, honestRef, status))
         val bridged = certified.isNotEmpty() && pathless && d.decision.path.status == PathStatus.FOUND
         if (leafStrict && bridged) {
-            val bv = d.verdict
-            ensure((bv is Verdict.Rejected) == input.revoked && (bv !is Verdict.Rejected || bv.rule == Rule.REVOKED)) {
-                "P3: the certified bridge decided $bv"
-            }
+            bridgedVerdict(d.verdict)
             return P3.BRIDGED
         }
         if (leafStrict && notDerBridge(d, honest, honestRef)) return P3.NOT_DER_BRIDGED
         neverImproved(walk, h, d)
         return P3.CHECKED
     }
+
+    /** Over the certified bridge the verdict is the honest key's CRLite answer. */
+    private fun bridgedVerdict(v: Verdict) =
+        ensure((v is Verdict.Rejected) == input.revoked && (v !is Verdict.Rejected || v.rule == Rule.REVOKED)) {
+            "P3: the certified bridge decided $v"
+        }
 
     /**
      * Whether the honest world's `PRELOAD` walk is one step 6's strict-DER exit (B171) must leave without a path, and did
