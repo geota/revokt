@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * A stand-in for the native shim: records every call and answers [answer]'s code. A free of a handle it did not hand
  * out or already freed, and a check on such a handle (a use-after-free over the real shim), is recorded in
- * [violations] and thrown as an [AssertionError], which the engine's `RuntimeException` catch cannot turn into
- * `ENGINE_ERROR`; [assertNoViolations] runs after every test.
+ * [violations] and thrown as an [AssertionError]. The engine may turn that into `ENGINE_ERROR`, so
+ * [assertNoViolations] runs after every test.
  */
 internal class StubShim : UpkiShim {
     class Check(
@@ -62,6 +62,9 @@ internal class StubShim : UpkiShim {
     /** The code configNew answers; anything but 0 refuses the config. */
     @Volatile var openCode = 0
 
+    /** Run by configFree once the handle counts as freed; may throw. */
+    @Volatile var onFree: (Long) -> Unit = {}
+
     /** What check answers (upki's code), or throws. */
     @Volatile var answer: (Check) -> Int = { UpkiResult.REVOCATION_NOT_COVERED }
 
@@ -76,6 +79,7 @@ internal class StubShim : UpkiShim {
     override fun configFree(handle: Long) {
         require(handle in handles && handle !in freed) { "free of $handle, handed out $handles, freed $freed" }
         freed += handle
+        onFree(handle)
     }
 
     override fun check(
