@@ -2622,9 +2622,12 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - The unit is not atomic on disk. `close()` also interrupts the loader, and an interrupt fails the next file write
     (`ClosedByInterruptException`). Once a write of the unit fails, the cancellation wins again: nothing more is written,
     `CRLITE` is not published, and a reset keeps its old generations and fails; a start task may still publish the
-    `ONECRL` part alone, in the instance that is closing. Left on disk: the `ONECRL` generation file, perhaps with its
-    pointer flipped, `updater.json` and `CRLITE`'s pointer as they were (absent after a reset's delete). The next start
-    recovers per dataset: the generation the pointer names, or the seed's when none is named or the seed is newer.
+    `ONECRL` part alone, in the instance that is closing. What is left on disk is some leading part of the unit's
+    writes, the last of which may be visible although it was reported failed (a directory fsync that throws after the
+    rename). The next start recovers from it by the existing start rules, for each dataset: the pointer's generation
+    (store.md "Crash recovery at `start()`"), else the adoption of an unpointed generation newer than the seed (rule
+    (b)), else the seed. It may serve a generation whose `updater.json` is absent or older, until a sync writes it: a
+    pointed generation not older than the seed is served with nothing written (rule (a)).
   - Considered and not taken: shielding the writes from the interrupt. It adds machinery to a path a restart repairs.
   - Supersedes in part: B174's "the loader's start task keeps its own cancellation", and its claim that a `close()`
     between the pointer and `updater.json` can no longer split them, which a failed write still can.

@@ -219,12 +219,13 @@ step and the start attempt with it instead: no later candidate, seed or part is 
 than the seed is therefore not decoded at `start()`, and damage to it is counted only when the seed's install reads
 it as a `previous` candidate. A blob or generation file is durable before the pointer names it, and only prune
 deletes, so a `current` that reads names a generation whose file and blobs are on disk; only damage breaks that, and
-the load then falls down the chain. A seed's `ONECRL` writes (spec §4) are not atomic together on disk: a write that
-fails, as a file write does under `close()`'s interrupt, or a crash between two of them can leave the generation file
-with the pointer as it was, or the flipped pointer with `updater.json` as it was, both absent after a reset's delete,
-and `CRLITE`'s pointer as it was. The generation a pointer names is whole in every case, so the next start recovers by
-the chain above, per dataset: the pointed generation, or the seed's when none is pointed to or the seed is newer
-(`OneCrlSeedInterruptTest`). Install-time memory peak
+the load then falls down the chain. A seed's `ONECRL` writes (spec §4) are not atomic together on disk: after a write
+that fails, as a file write does under `close()`'s interrupt, or a crash, what is left is some leading part of them, the
+last of which may be visible although it was reported failed. The next start recovers from it by the rules of this
+section, for each dataset: the chain above from the pointer, rule (b)'s adoption of an unpointed generation newer than
+the seed, or the seed's install. A pointed generation not older than the seed is served with nothing written (rule
+(a)), so its `updater.json` may be absent or older until a sync writes it (`OneCrlSeedInterruptTest`). Install-time
+memory peak
 ≤ 3× resident + one body, and beside it each replaced generation an evaluation still running has read, which stays in
 memory until the last such evaluation ends; decoded immutable filters are shared across generations by
 `GenerationFiles.sha256(name)`; decoding uses bulk

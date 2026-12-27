@@ -622,8 +622,8 @@ remaining a subsequence.
   admitted, stops all of it, leaving the `ONECRL` pointer and `updater.json` as they were and `CRLITE` unpublished
   (§5.1 outcome (i)), and once a write is admitted the cancellation stops no later one, and `start()` throws `closed`
   with the data committed (outcome (ii)); after a write of the unit that fails, the cancellation wins again: nothing more
-  is written and `CRLITE` stays unpublished, the files already written left for the next start (store.md "Crash
-  recovery"); the start task's store step and `resetState()`'s re-run have the same unit, ended there by the reset's
+  is written and `CRLITE` stays unpublished, and the next start recovers from the leading part of the unit's writes that
+  is left on disk (store.md "Crash recovery at `start()`" and "Seed-load rule"); the start task's store step and `resetState()`'s re-run have the same unit, ended there by the reset's
   swap, so a reset whose unit `close()`'s interrupt broke keeps the old generations and fails (`FirstFatalStepTest`,
   `OneCrlSeedCommitTest`, `OneCrlSeedInterruptTest`); the header's result, the archive the load
   continues from and the decode's read belong to that `start()` attempt alone, and a `start()` that throws drops them

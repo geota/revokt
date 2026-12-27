@@ -11,10 +11,12 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
+import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.seedArchiveUnreadable
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -256,6 +258,66 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
                 storage.failWrite = { null }
             }
         }
+    }
+
+    /**
+     * A reset whose OneCRL write of [key] throws an [IOException], close() signalled by the test before the throw, or
+     * ([late]) once the part's load ended with it, no thread interrupted: the old snapshot stays and the candidate is
+     * closed. The source's sync never succeeds; it is there for its chain, whose load hook runs before the publish check.
+     */
+    private fun assertFailedWriteUnderClose(
+        key: String,
+        late: Boolean,
+    ) {
+        val name = "$key late=$late"
+        storage.inner.names().forEach(storage.inner::delete)
+        val scripted = Scripted(seed2().bytes())
+        val built = ArrayList<DatasetSync>()
+        val server = Server().also { it.overrides[monitor] = { response(503) } }
+        val runtime = runtime(scripted.source, server, built = built)
+        start(runtime)
+        val engine = runtime.engine as TestEngine
+        val before = runtime.snapshot.snapshot
+        scripted.bytes = newer()
+        val chain = built.single { it.dataset == Dataset.ONECRL }.chain
+        val keep = chain.onSeedLoad
+        val events = ArrayList<String>()
+        val signal = {
+            events += "signal"
+            runtime.cancelSyncs()
+        }
+        storage.failWrite = {
+            if (it == key) {
+                if (!late) signal()
+                events += "throw"
+                IOException("disk full")
+            } else {
+                null
+            }
+        }
+        chain.onSeedLoad = {
+            keep(it)
+            if (late) signal()
+        }
+        try {
+            assertIs<IllegalStateException>(runtime.reset { now + hour }.failure, name)
+            assertEquals(if (late) listOf("throw", "signal") else listOf("signal", "throw"), events, name)
+            assertSame(before, runtime.snapshot.snapshot, "$name: both old generations stay")
+            assertEquals(listOf("${ts + hour}/${delta.id}"), engine.closed, "$name: only the candidate is discarded")
+            assertIs<StoreRead.Absent>(store.pointer(), "$name: CRLite's pointer is not written")
+        } finally {
+            storage.failWrite = { null }
+        }
+    }
+
+    @Test
+    fun `a OneCRL write that fails with close() already signalled keeps the reset's old generations`() {
+        for (key in listOf("onecrl/all/current", "onecrl/all/updater.json")) assertFailedWriteUnderClose(key, false)
+    }
+
+    @Test
+    fun `close() signalled after a OneCRL write failed and before the publish keeps the reset's old generations`() {
+        for (key in listOf("onecrl/all/current", "onecrl/all/updater.json")) assertFailedWriteUnderClose(key, true)
     }
 
     @Test
