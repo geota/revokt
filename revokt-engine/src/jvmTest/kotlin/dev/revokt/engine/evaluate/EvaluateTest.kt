@@ -3,10 +3,13 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.ClubcardCorpus
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.EngineErrorProducer
+import dev.revokt.EvaluatorRig
 import dev.revokt.Exemption
+import dev.revokt.FilterFormat
 import dev.revokt.Finding
 import dev.revokt.KeyabilityClause
 import dev.revokt.KotlinRevocationEngine
@@ -20,7 +23,9 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.update.UpdateFixtures
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerFixturesAr
@@ -269,33 +274,33 @@ class EvaluateTest {
     }
 
     @Test
-    fun `the Kotlin engine with no generation while one is published is ENGINE_ERROR named kotlin`() {
-        KotlinRevocationEngine().use { engine ->
-            val v = Run.of(honest, engine = engine).evaluate().verdict
-            assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
-            assertEquals(CrliteQueryResult.NO_DATA, v.crlite?.result)
-            val error = engineErrors(v).single()
-            assertEquals(EngineErrorProducer.ENGINE, error.producer)
-            assertEquals("kotlin", error.engineName)
-            assertIs<Verdict.Accepted>(v, "ENGINE_ERROR allows in DEFAULT")
-            assertEquals(
-                Rule.ENGINE_ERROR,
-                assertIs<Verdict.Rejected>(
-                    Run.of(honest, RevoktPolicy.STRICT, engine = engine).evaluate().verdict,
-                ).rule,
-            )
-        }
+    fun `a generation whose Kotlin engine is closed answers ENGINE_ERROR named kotlin`() {
+        val engine = KotlinRevocationEngine()
+        val files = ClubcardCorpus.generation("1700000000000/rec-1", FilterFormat.V3, UpdateFixtures.FULL_PATH)
+        val held = snapshot(generation().copy(crlite = CrliteHandle.of(engine.prepare(files))))
+        engine.close()
+        val v = Run.of(honest, snapshot = held, engine = engine).evaluate().verdict
+        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, v.crlite?.result)
+        val error = engineErrors(v).single()
+        assertEquals(EngineErrorProducer.ENGINE, error.producer)
+        assertEquals("kotlin", error.engineName)
+        assertIs<Verdict.Accepted>(v, "ENGINE_ERROR allows in DEFAULT")
+        val strict = Run.of(honest, RevoktPolicy.STRICT, held, engine).evaluate().verdict
+        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rule)
     }
 
     @Test
     fun `the engine name is read once per engine instance, however many queries run`() {
         val engine = StubEngine(fixedName = "stub") { CrliteQueryResult.ENGINE_ERROR }
-        val named = NamedEngine(engine)
+        val rig =
+            EvaluatorRig(
+                honest,
+                engine = engine,
+                decidePresented = { _, _, _, _ -> decision(PathStatus.FOUND, key(1), key(2), key(3)) },
+            )
         repeat(5) {
-            val v =
-                Run(listOf(h.leaf.der), engine = engine) {
-                    decision(PathStatus.FOUND, key(1), key(2), key(3))
-                }.evaluate(named).verdict
+            val v = rig.presented(honest.presented)
             assertEquals(listOf("stub", "stub", "stub"), engineErrors(v).map { it.engineName })
         }
         assertEquals(15, engine.queries.size)

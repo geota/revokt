@@ -67,7 +67,6 @@ class FakeRevoktTest {
         val engine = FakeEngine()
         assertEquals("fake", engine.name)
         assertEquals(emptySet<FilterFormat>(), engine.formats)
-        assertNull(engine.coverageEndMillis)
     }
 
     @Test

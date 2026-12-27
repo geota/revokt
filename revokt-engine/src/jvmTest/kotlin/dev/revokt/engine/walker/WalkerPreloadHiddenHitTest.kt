@@ -19,6 +19,7 @@ import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.Run
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
@@ -88,11 +89,10 @@ class WalkerPreloadHiddenHitTest {
             GenerationSnapshot(
                 EPOCH,
                 mapOf(
-                    Dataset.CRLITE to generation(),
+                    Dataset.CRLITE to generation().served(),
                     Dataset.ONECRL to generation().copy(pathEvidence = evidence),
                     Dataset.DENYLIST to generation().copy(pathEvidence = denylist),
                 ),
-                StubEngine.COVERAGE_END,
             )
         return Run(f.presented, policy, generations, engine) { WalkerHarness.decide(f, null) }.evaluate()
     }

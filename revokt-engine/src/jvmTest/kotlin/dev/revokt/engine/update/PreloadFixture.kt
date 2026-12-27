@@ -49,7 +49,6 @@ internal open class PreloadFixture : MultiDatasetFixture() {
                     Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false),
                     Dataset.INTERMEDIATES to DatasetGeneration(null, null, false, null, null, false, false),
                 ),
-                null,
             ),
         )
     }

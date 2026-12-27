@@ -150,7 +150,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         val served = { stored: StoredGeneration -> dataset().serve(stored, null) }
         // The serve refuses it: STORE_FAILED, nothing published.
         val refused = assertIs<InstallResult.Failed>(install(file) { null })
-        assertEquals(SyncFailure.STORE_FAILED to false, refused.failure to refused.activated)
+        assertEquals(SyncFailure.STORE_FAILED to false, refused.failure to refused.served)
         assertEquals(epoch, snapshot.snapshot.generationEpoch)
         // A serve that throws a fatal error: INTERNAL_ERROR, nothing published.
         val fatal = assertIs<InstallResult.Failed>(install(file) { throw OutOfMemoryError("test") })
@@ -176,7 +176,7 @@ internal class PreloadInstallTest : PreloadFixture() {
             assertIs<InstallResult.Failed>(
                 install(file) { assertNotNull(dataset().serve(it, null)).copy(generationFile = "0".repeat(64)) },
             )
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.activated)
+        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
         assertEquals(1, failed.storeFailures)
         assertSame(published, snapshot.snapshot)
         assertEquals(emptyList(), writes)

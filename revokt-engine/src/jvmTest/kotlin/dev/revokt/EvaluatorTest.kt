@@ -8,6 +8,7 @@ import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.engineErrors
 import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
@@ -147,7 +148,7 @@ class EvaluatorTest {
         assertEquals(1, rig.policyReads)
         // Every input replaced between two evaluations: the second sees each new one.
         rig.indexed = EvaluatorRig.indexed(listOf(h.root.der), WalkerHarness.SNAPSHOT_ID + 1)
-        rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to generation()), StubEngine.COVERAGE_END)
+        rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to generation().served()))
         rig.policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -444,7 +445,7 @@ class EvaluatorTest {
         val rig =
             EvaluatorRig(
                 honest,
-                generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to generation(0)), null),
+                generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to generation(0).served())),
                 clock = { (NOW + 2 * DAY_MILLIS).also { clockReads++ } },
             )
         val pinned = rig.evaluate(request(presented = listOf(h.leaf, h.intermediate), nowMillis = NOW))

@@ -7,7 +7,6 @@ package dev.revokt
 
 import dev.revokt.engine.evaluate.Evaluated
 import dev.revokt.engine.evaluate.EvaluationInput
-import dev.revokt.engine.evaluate.NamedEngine
 import dev.revokt.engine.evaluate.evaluate
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.policy.PolicyForm
@@ -62,7 +61,8 @@ internal class RevoktEvaluator(
     private val logger: RevoktLogger = RevoktLogger { _, _, _ -> },
     private val deciders: Deciders = Deciders(),
 ) : Evaluator {
-    private val engine = NamedEngine(engine)
+    /** Read once per instance (spec §3.2): the `engineName` of every `ENGINE_ERROR` whose producer is the engine. */
+    private val engineName: String = engine.name
 
     override fun evaluate(request: EvaluationRequest): Verdict {
         val state = lifecycle()
@@ -138,7 +138,7 @@ internal class RevoktEvaluator(
         val evaluated =
             evaluate(
                 input,
-                engine,
+                engineName,
                 clock = if (nowMillis != null) ({ nowMillis }) else clock,
                 decide = { now ->
                     if (verified) {

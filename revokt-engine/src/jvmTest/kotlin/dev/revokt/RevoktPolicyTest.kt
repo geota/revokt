@@ -6,6 +6,7 @@ package dev.revokt
 import dev.revokt.engine.evaluate.EPOCH
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestCert
@@ -238,8 +239,10 @@ class RevoktPolicyTest {
         val generation =
             GenerationSnapshot(
                 EPOCH,
-                mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to generation().copy(pathEvidence = onecrl)),
-                StubEngine.COVERAGE_END,
+                mapOf(
+                    Dataset.CRLITE to generation().served(),
+                    Dataset.ONECRL to generation().copy(pathEvidence = onecrl),
+                ),
             )
         val hostOnly =
             RevoktPolicy.DEFAULT

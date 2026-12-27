@@ -196,7 +196,6 @@ class FreshEvaluationTest {
             GenerationSnapshot(
                 EPOCH + 1,
                 snapshot().datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
-                snapshot().coverageEndMillis,
             )
         val after = r.handshake()
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(after).rule, "the path is tested under the install")
@@ -242,7 +241,6 @@ class FreshEvaluationTest {
                 GenerationSnapshot(
                     old.generationEpoch + 1,
                     old.datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
-                    old.coverageEndMillis,
                 )
             val verdict = r.handshake(presented = leaf)
             assertIs<Verdict.Accepted>(verdict)
@@ -296,14 +294,14 @@ class FreshEvaluationTest {
                 .rule(Rule.NO_DATA, Outcome.REJECT)
                 .build()
         val r = Manager(policy = requiring)
-        r.rig.generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to noGeneration(pending = true)), null)
+        r.rig.generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to noGeneration(pending = true)))
         val pending = r.handshake()
         assertIs<Verdict.Accepted>(pending, "a pending dataset allows")
         assertEquals(1, status().pendingAllows.getValue(Dataset.CRLITE))
         assertIs<Verdict.Accepted>(r.handshake())
         assertEquals(2, status().pendingAllows.getValue(Dataset.CRLITE))
         // The start task ends with no generation: pending clears and generationEpoch advances (CrliteRuntime).
-        r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)), null)
+        r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)))
         assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rule)
     }
 
@@ -594,8 +592,7 @@ class FreshEvaluationTest {
         assertEquals(1, s.rejects.getValue(Rule.REVOKED))
     }
 
-    private fun snapshotOf(epoch: Long): GenerationSnapshot =
-        GenerationSnapshot(epoch, snapshot().datasets, snapshot().coverageEndMillis)
+    private fun snapshotOf(epoch: Long): GenerationSnapshot = GenerationSnapshot(epoch, snapshot().datasets)
 
     @Test
     fun `a generation publish reports its new epoch`() {

@@ -67,7 +67,7 @@ internal sealed interface ProbeResult {
 
 /**
  * The engine probes of test-plan.md §9.3, part of the cross-engine suite, run against any [RevocationEngine] on
- * `prepared.query` before `activate`: deterministic, with every input named, so they catch an engine that answers a
+ * `prepared.query` before any publish: deterministic, with every input named, so they catch an engine that answers a
  * constant (their purpose) while the §9 oracle covers decoder bugs. They ran on every install as the §6.5 self-check
  * until #220 moved them here: with one in-tree engine, a per-install check compared the clubcard port with itself.
  *

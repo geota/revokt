@@ -115,14 +115,6 @@ internal sealed interface SeedRead {
         fun claimReport(): Boolean = !reported.also { reported = true }
 
         /**
-         * Whether the `CRLITE` part's install activated its generation on the engine (whatever followed): `resetState()`
-         * then completes its swap, never leaving the engine beside the old snapshot.
-         */
-        @Volatile
-        var crliteActivated = false
-            private set
-
-        /**
          * The first fatal error a load of this read met (a staging write's or the archive's, noted when it happens; an
          * installer's, a store's, a coverage getter's, noted as its load ends); null if none. A later fault never
          * replaces it.
@@ -136,11 +128,6 @@ internal sealed interface SeedRead {
             if (fatal == null) fatal = t
         }
 
-        /** Notes that the `CRLITE` install activated ([crliteActivated]). */
-        fun noteActivated() {
-            crliteActivated = true
-        }
-
         /** Whether [commitGate] has passed over the archive: once, and once more to stage ([commitGate]). */
         private var gated = false
 
@@ -149,12 +136,12 @@ internal sealed interface SeedRead {
             private set
 
         /**
-         * The rest of the logical load, run by the `CRLITE` install between its `prepare` and its `activate` (write
-         * everything, then activate once; onecrl.md §2): the other parts' writes, so the activation and its publish carry
-         * every dataset. False stops the activation. Set by the runtime before the load; none by default.
+         * The rest of the logical load, run by the `CRLITE` install between its `prepare` and its publish (write
+         * everything, then publish once; onecrl.md §2): the other parts' writes, so that publish carries every dataset.
+         * False stops the publish. Set by the runtime before the load; none by default.
          */
         @Volatile
-        var beforeActivate: () -> Boolean = { true }
+        var stageOthers: () -> Boolean = { true }
 
         /**
          * The check that precedes every write of either part but the blobs it stages itself (verify all, then commit;
@@ -226,7 +213,7 @@ internal sealed interface SeedRead {
             } catch (t: Throwable) {
                 // A fatal one too is the store's: the install throws it as its store step, counted as main counts a
                 // blob write's (§6.5); the pass goes on to its end, writing nothing more. A fatal one is noted at once
-                // ([fatal]): nothing after it writes or activates (resetState()).
+                // ([fatal]): nothing after it writes or publishes (resetState()).
                 restoreInterrupt(t)
                 stagingFault = t
                 if (isFatal(t)) noteFatal(t)

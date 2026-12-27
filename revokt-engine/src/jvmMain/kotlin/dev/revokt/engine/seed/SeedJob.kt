@@ -247,7 +247,6 @@ internal class SeedJob(
                 GenerationSnapshot(
                     0,
                     mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false)),
-                    null,
                 ),
             )
         val seed = SeedSource.of { ByteArrayInputStream(bytes) }

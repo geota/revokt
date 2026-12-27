@@ -22,6 +22,7 @@ import dev.revokt.SeedSource
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.seed.SeedFixture
+import dev.revokt.engine.update.UpdateFixtures
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.testing.FixtureCert
@@ -249,17 +250,13 @@ internal class CrliteRuntimeTest : SeedFixture() {
     }
 
     @Test
-    fun `end to end the installed seed's engine answer decides the verdict through the published generation`() {
+    fun `end to end the installed seed's answer decides the verdict through the published generation`() {
         val h = Honest()
         val indexed = EvaluatorRig.indexed(listOf(h.root.der), WalkerHarness.SNAPSHOT_ID)
         for ((answer, revoked) in listOf(CrliteQueryResult.REVOKED to true, CrliteQueryResult.NOT_REVOKED to false)) {
             storage.inner.names().forEach(storage.inner::delete)
-            // The live answer: the Kotlin engine holds the seed's generation, this one answers every query with [answer].
-            val engine =
-                object : RevocationEngine by TestEngine() {
-                    override fun query(q: CrliteQuery): CrliteQueryResult = answer
-                }
-            val runtime = runtime(source(Seed()), engine = engine)
+            // The seed's own generation, answering every query with [answer].
+            val runtime = runtime(source(Seed()), engine = UpdateFixtures.answering(answer))
             var lifecycle = RevoktLifecycle.CREATED
             val evaluator = runtime.evaluator({ lifecycle }, { indexed }, null) { now }
             val request = EvaluationRequest.Builder().verifiedPath(h.path.map(FixtureCert::der)).build()

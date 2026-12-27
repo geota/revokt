@@ -108,17 +108,15 @@ internal object TestSeed {
 }
 
 /**
- * A [KotlinRevocationEngine] that counts its `prepare`, `activate`, prepared-generation closes ([discards]) and `close`
- * calls, runs [onPrepare] on the preparing thread before it prepares and [onActivate] once it has activated, and
- * records at `close()` how many prepared generations had been closed by then.
+ * A [KotlinRevocationEngine] that counts its `prepare`, prepared-generation closes ([discards]) and `close` calls, runs
+ * [onPrepare] on the preparing thread before it prepares, and records at `close()` how many prepared generations had
+ * been closed by then.
  */
 internal class CountingEngine(
     private val onPrepare: () -> Unit = {},
-    private val onActivate: () -> Unit = {},
     private val inner: RevocationEngine = KotlinRevocationEngine(),
 ) : RevocationEngine by inner {
     val prepares = AtomicInteger()
-    val activates = AtomicInteger()
     val discards = AtomicInteger()
     val closes = AtomicInteger()
 
@@ -130,13 +128,6 @@ internal class CountingEngine(
         prepares.incrementAndGet()
         onPrepare()
         return Counted(inner.prepare(generation))
-    }
-
-    override fun activate(prepared: PreparedGeneration) {
-        activates.incrementAndGet()
-        // The inner engine activates only its own generation.
-        inner.activate((prepared as Counted).prepared)
-        onActivate()
     }
 
     /** [prepared], its `close()` counted in [discards]. */
@@ -153,5 +144,20 @@ internal class CountingEngine(
         discardsAtClose = discards.get()
         closes.incrementAndGet()
         inner.close()
+    }
+}
+
+/** The id of the `CRLITE` generation this instance's handshakes query, null with none. */
+internal val Revokt.servedCrlite: String? get() =
+    runtime.snapshot.snapshot.crlite
+        ?.generationId
+
+/** Runs [after] on the loading thread once each publish on this instance is readable, before the publish returns. */
+internal fun Revokt.afterPublish(after: () -> Unit) {
+    val ref = runtime.snapshot
+    val hook = ref.beforePublish
+    ref.beforePublish = { next, expose ->
+        if (hook == null) expose() else hook(next, expose)
+        after()
     }
 }

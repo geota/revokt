@@ -24,5 +24,4 @@ internal fun emptySnapshot(
         (listOf(Dataset.CRLITE).filter { crlite } + others).associateWith {
             DatasetGeneration(null, null, false, null, null, pending, false)
         },
-        null,
     )

@@ -153,8 +153,13 @@ class ShadowEvaluateTest {
         var chains = 0
         val evaluated =
             evaluate(
-                EvaluationInput(honest.presented, null, snapshot(), RevoktPolicy.DEFAULT.form),
-                NamedEngine(StubEngine.always(CrliteQueryResult.NO_SCTS)),
+                EvaluationInput(
+                    honest.presented,
+                    null,
+                    snapshot().servedBy(StubEngine.always(CrliteQueryResult.NO_SCTS)),
+                    RevoktPolicy.DEFAULT.form,
+                ),
+                "StubEngine",
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
                 chainOf = { _, _ ->
@@ -188,10 +193,10 @@ class ShadowEvaluateTest {
                 EvaluationInput(
                     honest.presented,
                     null,
-                    snapshot(),
+                    snapshot().servedBy(StubEngine.always(CrliteQueryResult.NO_SCTS)),
                     strictExempting(Rule.NO_SCTS) { true }.form,
                 ),
-                NamedEngine(StubEngine.always(CrliteQueryResult.NO_SCTS)),
+                "StubEngine",
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
                 chainOf = { _, _ -> error("chain build") },
@@ -243,8 +248,13 @@ class ShadowEvaluateTest {
             // §5.5: a StackOverflowError is not fatal; the shadow's first act, its time mark, throws it.
             val evaluated =
                 evaluate(
-                    EvaluationInput(honest.presented, null, snapshot(), RevoktPolicy.DEFAULT.form),
-                    NamedEngine(StubEngine.always(CrliteQueryResult.REVOKED)),
+                    EvaluationInput(
+                        honest.presented,
+                        null,
+                        snapshot().servedBy(StubEngine.always(CrliteQueryResult.REVOKED)),
+                        RevoktPolicy.DEFAULT.form,
+                    ),
+                    "StubEngine",
                     { NOW },
                     { now -> Run.decideFixture(honest, null, now) },
                     timeSource = FailingAfter(1, StackOverflowError("deep")),
@@ -275,8 +285,13 @@ class ShadowEvaluateTest {
     fun `a fatal error in the shadow propagates`() {
         val evaluated =
             evaluate(
-                EvaluationInput(honest.presented, null, snapshot(), RevoktPolicy.DEFAULT.form),
-                NamedEngine(StubEngine.always(CrliteQueryResult.NOT_REVOKED)),
+                EvaluationInput(
+                    honest.presented,
+                    null,
+                    snapshot().servedBy(StubEngine.always(CrliteQueryResult.NOT_REVOKED)),
+                    RevoktPolicy.DEFAULT.form,
+                ),
+                "StubEngine",
                 { NOW },
                 { now -> Run.decideFixture(honest, null, now) },
                 timeSource = FailingAfter(1, OutOfMemoryError("fatal")),

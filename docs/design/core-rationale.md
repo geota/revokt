@@ -226,8 +226,8 @@ previous Load on a loaded host (load average 10 to 13), emulator lower bounds.
 
 ## 6.5 Store, persistence and seeds
 
-- **The `previous` candidates, served first:** so a flip that failed after activation, which left the engine
-  serving a generation `current` does not name, never loses it to the next prune.
+- **The `previous` candidates, served first:** so a flip that failed after the publish, which left a
+  generation served that `current` does not name, never loses it to the next prune.
 - **Load's steps 1 and 3** make what a load returns (the `GenerationFiles` handed to `prepare`, the `records` used as
   a delta base) byte-equal to a generation file and blobs written from verified data: without step 1, a flipped byte
   inside `records` that still parses could drop a delta, and its revocations, silently.

@@ -211,7 +211,6 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
                         GenerationSnapshot(
                             current.generationEpoch + 1,
                             current.datasets + (dataset to published),
-                            null,
                         ),
                     )
                     reflip(stored, store, snapshot, publication, updated, before)

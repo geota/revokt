@@ -111,7 +111,6 @@ internal class PreloadFreshnessTest : PreloadFixture() {
             GenerationSnapshot(
                 snapshot.snapshot.generationEpoch + 1,
                 mapOf(Dataset.INTERMEDIATES to DatasetGeneration(null, null, false, null, null, false, false)),
-                null,
             ),
         )
         IntermediatesDatasetSync(

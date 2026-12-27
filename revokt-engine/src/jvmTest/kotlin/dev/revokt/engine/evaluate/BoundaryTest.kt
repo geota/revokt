@@ -199,7 +199,7 @@ class BoundaryTest {
         val v =
             evaluate(
                 EvaluationInput(run.presented, null, run.snapshot, run.policy.form),
-                NamedEngine(run.engine),
+                run.engine.name,
                 run.clock,
                 run.decide,
                 chainOf = { _, _ ->

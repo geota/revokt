@@ -38,22 +38,41 @@ internal class SeedAges(
         ref: SnapshotRef,
         nowMillis: () -> Long,
     ) {
-        val served = ref.snapshot.datasets[dataset]
-        if (served?.generationId == null) return
-        // The signed <ts>: a LAST_VERIFIED_POLL generation's sourceTimestampMillis is its last verified poll (#567).
-        val at = served.signedTimestamp?.takeIf { served.fromSeed } ?: return
-        note(dataset, at, nowMillis())
+        val at = seedTimestamp(dataset, ref) ?: return
+        note(mapOf(dataset to longArrayOf(at, nowMillis())))
     }
 
-    /** Decides `SEED_PAST_REJECT_THRESHOLD` for [dataset]'s seed generation signed at [at], at [nowMillis]: kept and logged. */
-    fun note(
-        dataset: Dataset,
-        at: Long,
-        nowMillis: Long,
+    /** [noteServed] for each dataset of [readAt] at its clock reading there. */
+    fun noteServed(
+        ref: SnapshotRef,
+        readAt: Map<Dataset, Long>,
     ) {
-        ages = ages + (dataset to longArrayOf(at, nowMillis))
-        seedPastRejectThreshold(policy(), dataset, at, nowMillis).forEach {
-            logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}")
+        val noted = LinkedHashMap<Dataset, LongArray>()
+        for ((dataset, now) in readAt) seedTimestamp(dataset, ref)?.let { noted[dataset] = longArrayOf(it, now) }
+        note(noted)
+    }
+
+    /** The signed `<ts>` of [dataset]'s seed generation on [ref]; null when [ref] serves none. */
+    private fun seedTimestamp(
+        dataset: Dataset,
+        ref: SnapshotRef,
+    ): Long? {
+        val served = ref.snapshot.datasets[dataset]
+        if (served?.generationId == null) return null
+        // The signed <ts>: a LAST_VERIFIED_POLL generation's sourceTimestampMillis is its last verified poll (#567).
+        return served.signedTimestamp?.takeIf { served.fromSeed }
+    }
+
+    /**
+     * Decides `SEED_PAST_REJECT_THRESHOLD` for each of [noted], a seed generation's signed `<ts>` and the clock reading:
+     * every one kept before any is logged, so a logger that throws loses none.
+     */
+    private fun note(noted: Map<Dataset, LongArray>) {
+        ages = ages + noted
+        for ((dataset, age) in noted) {
+            seedPastRejectThreshold(policy(), dataset, age[0], age[1]).forEach {
+                logger.safeLog(LogLevel.WARN, "${it.code}: ${it.message}")
+            }
         }
     }
 
@@ -64,6 +83,24 @@ internal class SeedAges(
             now[d]?.let { seedPastRejectThreshold(policy, d, it[0], it[1]) }.orEmpty()
         }
     }
+}
+
+/**
+ * `resetState()`'s clock, [nowMillis], with each part's last reading kept for its seed age, so that noting one reads no
+ * clock that could throw once the swap committed.
+ */
+internal class PartClocks(
+    private val nowMillis: () -> Long,
+) {
+    private val readAt = LinkedHashMap<Dataset, Long>()
+
+    fun of(dataset: Dataset): () -> Long = { nowMillis().also { readAt[dataset] = it } }
+
+    /** Notes in [ages] the age of each part read, off [published], never off the reset's private reference. */
+    fun note(
+        ages: SeedAges,
+        published: SnapshotRef,
+    ) = ages.noteServed(published, readAt)
 }
 
 /**

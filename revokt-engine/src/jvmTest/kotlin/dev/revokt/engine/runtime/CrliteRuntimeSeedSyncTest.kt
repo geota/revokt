@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -289,6 +290,35 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     }
 
     @Test
+    fun `a fatal coverage read in the re-read of an unresolved store is INTERNAL_ERROR with it, and is returned`() {
+        storage.failRead = { if (it == pointerKey) IOException("disk") else null }
+        start()
+        assertTrue(runtime.storeReadUnresolved)
+        storage.failRead = { null }
+        val oom = OutOfMemoryError("coverage")
+        engine.coverageEnd = { throw oom }
+        artifact = Seed(ts = ts + hour).bytes()
+        val step = runtime.syncStep(now + hour)
+        step.result.assert(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR)
+        assertSame(oom, step.result.cause)
+        assertSame(oom, step.fatal)
+        assertTrue(runtime.storeReadUnresolved)
+        assertNull(crlite().generationId)
+        engine.coverageEnd = { it.coverageEndMillis }
+        refresh(Seed(ts = ts + hour), now + 2 * hour)
+        assertEquals(seedId(ts + hour), crlite().generationId, "the next sync recovers")
+    }
+
+    @Test
+    fun `a fatal coverage read of the start task's seed ends the task with it`() {
+        val oom = OutOfMemoryError("coverage")
+        engine.coverageEnd = { throw oom }
+        artifact = Seed(ts = ts).bytes()
+        assertSame(oom, runtime.startTaskWithSync(runtime.startSeed(soleSeed = false, nowMillis = now)) { now }.fatal)
+        assertNull(crlite().generationId)
+    }
+
+    @Test
     fun `a failure after activate keeps the install's own code`() {
         start()
         storage.failWrite = { if (it == pointerKey) IOException("disk") else null }
@@ -347,6 +377,21 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         assertEquals(seedId(ts), crlite().generationId)
         assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
         assertEquals(listOf(seedId(ts)), engine.prepared, "never prepared")
+    }
+
+    @Test
+    fun `a fatal coverage read of a replaced seed is FAILED with INTERNAL_ERROR, the live kept, no seed warning`() {
+        start()
+        val live = crlite()
+        val oom = OutOfMemoryError("coverage")
+        engine.coverageEnd = { throw oom }
+        artifact = Seed(ts = ts + hour).bytes()
+        val result = runtime.syncStep(now + hour).result
+        result.assert(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR)
+        assertSame(oom, result.cause)
+        assertSame(live, crlite())
+        assertEquals(listOf(seedId(ts + hour)), engine.closed)
+        assertTrue(recording.messages.none { (_, m) -> "the seed is unreadable" in m }, "${recording.messages}")
     }
 
     @Test

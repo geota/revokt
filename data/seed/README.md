@@ -28,7 +28,8 @@ same `monitor/changes`, and verifies it the same way, with the OneCRL schema (on
 `build/seed/revokt-seed-<channel>.zip`, through a temporary file. `seedJar<Channel>` packs it stored as
 `/revokt/seed-<channel>.zip` in `build/seed/revokt-seed-<channel>-<version>.jar`, and `verifySeedJar<Channel>` checks
 the jar's layout. `smokeLoadSeed<Channel>` then starts
-a `Revokt` on the jar alone, through the public builder (plus the engine seam that records the generation it activates), in the sole-seed `ENFORCE` configuration.
+a `Revokt` on the jar alone, through the public builder, in the sole-seed `ENFORCE` configuration, and waits for its
+state to name the seed's `CRLITE` generation.
 
 ```
 ./gradlew :revokt-seed:smokeLoadSeedCompat -Prevokt.seedVersion=YYYY.MM.DD   # the run's UTC date; needs the network

@@ -17,6 +17,7 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
@@ -93,10 +94,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
     fun `the start task installs the seed then the first sync's newer generation, which the next evaluation sees`() {
         val h = Honest()
         val indexed = EvaluatorRig.indexed(listOf(h.root.der), WalkerHarness.SNAPSHOT_ID)
-        val engine =
-            object : RevocationEngine by TestEngine() {
-                override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_REVOKED
-            }
+        val engine = UpdateFixtures.answering(CrliteQueryResult.NOT_REVOKED)
         val server = Server(ts = ts + 2 * hour)
         val runtime = runtime(source(Seed()), server, engine)
         val now = ts + 3 * hour
@@ -489,8 +487,7 @@ internal class CrliteRuntimePollTest : SeedFixture() {
         runtime.snapshot.publish(
             GenerationSnapshot(
                 runtime.epoch() + 1,
-                mapOf(Dataset.CRLITE to live.copy(generationId = "older", sourceTimestampMillis = snapshotTs)),
-                null,
+                mapOf(Dataset.CRLITE to live.copy(generationId = "older", sourceTimestampMillis = snapshotTs).served()),
             ),
         )
         server.fetcher.requests.clear()

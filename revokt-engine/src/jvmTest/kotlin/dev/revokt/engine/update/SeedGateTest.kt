@@ -5,11 +5,13 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.store.UpdaterRecord
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -20,7 +22,7 @@ internal class SeedGateTest {
     private val installedAt = 1_000L
 
     private fun ref(generation: DatasetGeneration?): SnapshotRef =
-        SnapshotRef(GenerationSnapshot(7, listOfNotNull(generation?.let { Dataset.CRLITE to it }).toMap(), null))
+        SnapshotRef(GenerationSnapshot(7, listOfNotNull(generation?.let { Dataset.CRLITE to it.served() }).toMap()))
 
     private fun seedGeneration(
         fromSeed: Boolean = true,
@@ -34,7 +36,9 @@ internal class SeedGateTest {
     fun `a completed attempt at or after the seed's install opens the gate, generationEpoch++`() {
         for (at in listOf(installedAt, installedAt + 1)) {
             val ref = ref(seedGeneration())
+            val handle = ref.snapshot.crlite
             ref.openSeedGate(Dataset.CRLITE, attempt(at))
+            assertSame(handle, ref.snapshot.crlite, "republished, not prepared again")
             assertEquals(8, ref.snapshot.generationEpoch)
             assertTrue(
                 ref.snapshot.datasets

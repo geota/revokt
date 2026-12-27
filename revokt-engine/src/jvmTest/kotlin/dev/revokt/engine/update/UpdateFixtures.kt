@@ -163,60 +163,57 @@ internal object UpdateFixtures {
     }
 
     /**
-     * The Kotlin engine with hooks each test sets: [onPrepare] and [onActivate] run first (and may throw),
-     * [preparedAnswer] replaces the prepared state's answers (a constant-answer engine), [formats] what it lists. Every
-     * prepared generation it closes is logged in [closed].
+     * The Kotlin engine with hooks each test sets: [onPrepare] runs first (and may throw), [coverageEnd] replaces the
+     * coverage read, [preparedAnswer] the answers of the generations prepared from then on (null: the real one),
+     * [formats] what it lists. Every prepared generation that is closed is logged in [closed].
      */
     class TestEngine(
         override val formats: Set<FilterFormat> = setOf(FilterFormat.V3, FilterFormat.V4),
         val inner: KotlinRevocationEngine = KotlinRevocationEngine(),
     ) : RevocationEngine by inner {
         var onPrepare: (GenerationFiles) -> Unit = {}
-        var onActivate: () -> Unit = {}
-        var preparedAnswer: ((CrliteQuery) -> CrliteQueryResult)? = null
-        var coverageEnd: () -> Long? = { inner.coverageEndMillis }
+        var preparedAnswer: ((CrliteQuery) -> CrliteQueryResult?)? = null
+        var coverageEnd: (PreparedGeneration) -> Long? = { it.coverageEndMillis }
+
+        /** The id the next prepared generations answer, given the real one. */
+        var id: (String) -> String = { it }
         val prepared = mutableListOf<String>()
         val closed = mutableListOf<String>()
 
-        override val coverageEndMillis: Long? get() = coverageEnd()
+        /** Run by a prepared generation's `close()` once it is counted in [closed]; may throw. */
+        var onDiscard: () -> Unit = {}
+
+        /** The generation the last [prepare] returned. */
+        var last: PreparedGeneration? = null
 
         override fun prepare(generation: GenerationFiles): PreparedGeneration {
             prepared += generation.generationId
             onPrepare(generation)
-            val real = inner.prepare(generation)
-            val answer = preparedAnswer
-            return Prepared(real, answer, closed)
+            return Prepared(inner.prepare(generation), this).also { last = it }
         }
-
-        override fun activate(prepared: PreparedGeneration) {
-            onActivate()
-            inner.activate((prepared as Prepared).real)
-        }
-
-        /** The generation the Kotlin engine holds live, from its toString. */
-        val live: String? get() =
-            inner.toString().removePrefix("KotlinRevocationEngine(live=").removeSuffix(")").takeIf {
-                it !=
-                    "null"
-            }
 
         private class Prepared(
             val real: PreparedGeneration,
-            val answer: ((CrliteQuery) -> CrliteQueryResult)?,
-            val closed: MutableList<String>,
+            val engine: TestEngine,
         ) : PreparedGeneration {
-            override val generationId: String get() = real.generationId
+            private val answer = engine.preparedAnswer
 
-            override val coverageEndMillis: Long? get() = real.coverageEndMillis
+            override val generationId: String = engine.id(real.generationId)
+
+            override val coverageEndMillis: Long? get() = engine.coverageEnd(real)
 
             override fun query(q: CrliteQuery): CrliteQueryResult = answer?.invoke(q) ?: real.query(q)
 
             override fun close() {
-                closed += generationId
+                engine.closed += generationId
                 real.close()
+                engine.onDiscard()
             }
         }
     }
+
+    /** The Kotlin engine, every generation of which answers [answer] to every query. */
+    fun answering(answer: CrliteQueryResult): TestEngine = TestEngine().apply { preparedAnswer = { answer } }
 
     // A v4 filter written field by field (spec §6.3), for coverage and blocks the corpus does not hold.
 

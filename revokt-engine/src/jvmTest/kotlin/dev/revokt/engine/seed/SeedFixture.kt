@@ -270,11 +270,11 @@ internal open class SeedFixture : CrliteSyncFixture() {
     protected fun failed(
         load: SeedLoad,
         detail: String,
-        activated: Boolean = false,
+        served: Boolean = false,
     ): SeedLoad.Failed {
         val failed = assertIs<SeedLoad.Failed>(load, "$load")
         assertEquals(SyncFailure.STORE_FAILED, failed.failure)
-        assertEquals(activated, failed.activated)
+        assertEquals(served, failed.served)
         assertTrue(detail in failed.detail, "'${failed.detail}' does not say '$detail'")
         return failed
     }
@@ -288,6 +288,9 @@ internal open class SeedFixture : CrliteSyncFixture() {
         return contents().filterKeys { it == store.generationKey(name) || it in blobs }
     }
 
+    /** The id of the generation handshakes query. */
+    protected fun servedId(): String? = snapshot.snapshot.crlite?.generationId
+
     /** An empty snapshot again, as at a fresh `start()`, and an empty store unless [keepStore]. */
     protected fun reset(keepStore: Boolean = false) {
         if (!keepStore) storage.inner.names().forEach(storage.inner::delete)
@@ -295,7 +298,6 @@ internal open class SeedFixture : CrliteSyncFixture() {
             GenerationSnapshot(
                 snapshot.snapshot.generationEpoch,
                 mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false)),
-                null,
             ),
         )
     }

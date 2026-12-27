@@ -78,7 +78,6 @@ internal fun Revokt.publishGeneration(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
                     current.datasets + (dataset to generation),
-                    current.coverageEndMillis,
                 ),
             )
             publish()
@@ -88,18 +87,28 @@ internal fun Revokt.publishGeneration(
 /** The `preloadGenerationId` of [this] trust manager's anchor snapshot. */
 internal val RevoktTrustManager.preloadGenerationId: String? get() = anchors?.snapshot?.preloadGenerationId
 
-/** Publishes a `CRLITE` generation on [this] instance's loader, so step 7 asks the engine (the split's input). */
+/** Publishes a `CRLITE` generation answering `NOT_ENROLLED` on [this] instance's loader (the split's input). */
 internal fun Revokt.publishCrlite() {
+    val handle = answeringHandle("crlite-1") { CrliteQueryResult.NOT_ENROLLED }
     checkNotNull(loader)
         .submit {
             val ref = runtime.snapshot
             val current = ref.snapshot
-            val crlite = DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, 1, null, false, true)
+            val crlite =
+                DatasetGeneration(
+                    "crlite-1",
+                    Freshness.RECORD_LAST_MODIFIED,
+                    false,
+                    1,
+                    null,
+                    false,
+                    true,
+                    crlite = handle,
+                )
             ref.publish(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
                     current.datasets + (Dataset.CRLITE to crlite),
-                    current.coverageEndMillis,
                 ),
             )
             publish()
@@ -112,12 +121,6 @@ internal class NotEnrolledEngine : RevocationEngine {
 
     override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
 
-    override fun activate(prepared: PreparedGeneration): Unit = error("not used")
-
-    override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
-
-    override val coverageEndMillis: Long? get() = null
-
     override fun close() = Unit
 }
 
@@ -125,5 +128,10 @@ internal class NotEnrolledEngine : RevocationEngine {
 internal class NotEnrolledKotlinEngine(
     private val inner: RevocationEngine = KotlinRevocationEngine(),
 ) : RevocationEngine by inner {
-    override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
+    override fun prepare(generation: GenerationFiles): PreparedGeneration {
+        val real = inner.prepare(generation)
+        return object : PreparedGeneration by real {
+            override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NOT_ENROLLED
+        }
+    }
 }

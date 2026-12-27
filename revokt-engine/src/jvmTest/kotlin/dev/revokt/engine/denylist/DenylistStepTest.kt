@@ -22,7 +22,7 @@ class DenylistStepTest {
     private val warnings = mutableListOf<String>()
     private val step = DenylistStep(snapshot, { _, _, _ -> }, ::empty, warnings::add)
 
-    private fun empty(epoch: Long) = GenerationSnapshot(epoch, emptyMap(), null)
+    private fun empty(epoch: Long) = GenerationSnapshot(epoch, emptyMap())
 
     @Test
     fun `only a completed load outcome latches the step`() {

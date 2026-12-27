@@ -83,7 +83,6 @@ internal open class CrliteDeltaFixture : CrliteSyncFixture() {
             GenerationSnapshot(
                 0,
                 mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false)),
-                null,
             ),
         )
 }

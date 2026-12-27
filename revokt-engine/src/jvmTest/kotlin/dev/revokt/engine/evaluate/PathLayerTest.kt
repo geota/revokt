@@ -86,9 +86,8 @@ class PathLayerTest {
     private fun layers(vararg evidence: Pair<Dataset, PathEvidence>): GenerationSnapshot =
         GenerationSnapshot(
             EPOCH,
-            mapOf(Dataset.CRLITE to generation()) +
+            mapOf(Dataset.CRLITE to generation().served()) +
                 evidence.map { (dataset, e) -> dataset to generation().copy(pathEvidence = e) },
-            StubEngine.COVERAGE_END,
         )
 
     private fun hit(

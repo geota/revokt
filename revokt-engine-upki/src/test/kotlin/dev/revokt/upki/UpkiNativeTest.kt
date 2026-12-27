@@ -155,12 +155,11 @@ class UpkiNativeTest {
     }
 
     @Test
-    fun `upki's own answers - NOT_COVERED with no SCTs or none in coverage, NO_DATA with no generation`() {
+    fun `upki's own answers - NOT_COVERED with no SCTs or none in coverage`() {
         engine().use { engine ->
-            assertEquals(CrliteQueryResult.NO_DATA, engine.query(query(sct(1, 1))))
-            engine.activate(engine.prepare(generation()))
-            assertEquals(CrliteQueryResult.NOT_COVERED, engine.query(query()))
-            assertEquals(CrliteQueryResult.NOT_COVERED, engine.query(query(sct(0x7f, 1))))
+            val prepared = engine.prepare(generation())
+            assertEquals(CrliteQueryResult.NOT_COVERED, prepared.query(query()))
+            assertEquals(CrliteQueryResult.NOT_COVERED, prepared.query(query(sct(0x7f, 1))))
         }
     }
 
@@ -196,11 +195,11 @@ class UpkiNativeTest {
     @Test
     fun `close() frees the handles and deletes every directory`() {
         val engine = engine()
-        engine.activate(engine.prepare(generation("a")))
+        val prepared = engine.prepare(generation("a"))
         engine.prepare(generation("b"))
         assertEquals(2, work.listDirectoryEntries().size)
         engine.close()
         assertEquals(emptyList(), work.listDirectoryEntries())
-        assertEquals(CrliteQueryResult.ENGINE_ERROR, engine.query(query(sct(1, 1))))
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(query(sct(1, 1))))
     }
 }

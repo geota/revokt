@@ -191,7 +191,6 @@ internal fun SnapshotRef.openSeedGate(record: UpdaterRecord?) {
         GenerationSnapshot(
             current.generationEpoch + 1,
             current.datasets + (Dataset.CRLITE to live.copy(staleGateOpen = true)),
-            current.coverageEndMillis,
         ),
     )
 }

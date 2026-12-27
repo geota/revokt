@@ -27,14 +27,13 @@ class UpkiResultMappingTest {
     @AfterEach
     fun noShimMisuse() = shims.forEach { it.assertNoViolations() }
 
-    /** The live engine's answer when the shim answers [code]. */
+    /** A generation's answer when the shim answers [code]. */
     private fun answer(code: Int): CrliteQueryResult = answer { code }
 
     private fun answer(shimAnswer: (StubShim.Check) -> Int): CrliteQueryResult {
         val shim = stub().apply { answer = shimAnswer }
         return UpkiRevocationEngine(shim, work, 1_000).use { engine ->
-            engine.activate(engine.prepare(generation()))
-            engine.query(query(sct(1, 1_500))).also { assertEquals(1, shim.checks.size) }
+            engine.prepare(generation()).query(query(sct(1, 1_500))).also { assertEquals(1, shim.checks.size) }
         }
     }
 

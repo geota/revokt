@@ -6,11 +6,12 @@
 package dev.revokt.engine.runtime
 
 import dev.revokt.CrliteChannel
+import dev.revokt.CrliteQuery
+import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.EvaluationRequest
 import dev.revokt.EvaluatorRig
 import dev.revokt.Finding
-import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
@@ -33,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -41,9 +43,9 @@ import kotlin.test.assertTrue
 /**
  * `resetState()`'s data side (spec §4 `resetState`, §6.5, §10's watermark residual, §5.1's due-time gate):
  * [CrliteRuntime.reset] deletes every key but `store.version`, re-runs the start task's store step as a fresh loader
- * would while the published and engine generations stay live, then swaps with `generationEpoch++`, or, when no local
- * source yields a generation, publishes the empty snapshot and only then clears the engine. The loader task, the call
- * forms, `close()` and the first sync are `ResetStateTest`'s (revokt-jsse).
+ * would while the published generation stays served, then swaps with `generationEpoch++`, or, when no local source
+ * yields a generation, publishes the empty snapshot; an evaluation that read the old one finishes on it. The loader
+ * task, the call forms, `close()` and the first sync are `ResetStateTest`'s (revokt-jsse).
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 internal class CrliteRuntimeResetTest : SeedFixture() {
@@ -59,22 +61,9 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         opened.forEach { it.closeStore() }
     }
 
-    /** An engine over [inner] that records what the published snapshot held at each `clear()`. */
-    private class Clearing(
-        val inner: TestEngine = TestEngine(),
-    ) : RevocationEngine by inner {
-        lateinit var runtime: CrliteRuntime
-        val clears = ArrayList<DatasetGeneration?>()
-
-        override fun clear() {
-            clears += runtime.snapshot.snapshot.datasets[Dataset.CRLITE]
-            inner.clear()
-        }
-    }
-
     private fun runtime(
         seed: SeedSource?,
-        engine: Clearing = Clearing(),
+        engine: TestEngine = TestEngine(),
         server: Server = Server(ts = synced),
     ): CrliteRuntime =
         CrliteRuntime(
@@ -91,7 +80,6 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
             client = client(server.fetcher, source),
             random = Random(7),
         ).also {
-            engine.runtime = it
             it.openStore()
             opened += it
         }
@@ -99,12 +87,19 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     /** [runtime] started: the seed when [seed] is set, then the first sync's generation at [synced]. */
     private fun started(
         seed: SeedSource?,
-        engine: Clearing = Clearing(),
+        engine: TestEngine = TestEngine(),
     ): CrliteRuntime =
         runtime(seed, engine).also {
             it.startTask(it.startSeed(soleSeed = false, nowMillis = now)) { now }
             assertEquals(syncedId, it.crlite().generationId, "the first sync installed")
         }
+
+    private val anyQuery =
+        CrliteQuery
+            .Builder()
+            .issuerSpkiHash(ByteArray(32) { 3 })
+            .serial(byteArrayOf(1, 2, 3))
+            .build()
 
     private fun CrliteRuntime.crlite(): DatasetGeneration = assertNotNull(snapshot.snapshot.datasets[Dataset.CRLITE])
 
@@ -126,7 +121,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     @Test
     fun `a reset over a synced generation reinstalls the seed, keeps store version and swaps once with epoch++`() {
         val seed = seedSource()
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(seed.source, engine)
         storage.inner.write("crlite/default/updater.json", "{}".encodeToByteArray())
         val before = runtime.epoch()
@@ -139,8 +134,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertTrue(runtime.crlite().fromSeed)
         assertFalse(runtime.crlite().pending)
         assertEquals(before + 1, runtime.epoch(), "one swap, generationEpoch++")
-        assertEquals(seedId, engine.inner.live)
-        assertEquals(emptyList<DatasetGeneration?>(), engine.clears, "a seeded reset never clears the engine")
+        assertEquals(emptyList(), engine.closed, "the replaced generation is not ended under its readers")
         // Every key but store.version went, the other channel's included; what is left is the seed's install.
         assertEquals(StoreVersion.encode(StoreVersion.CURRENT).toList(), storage.inner.read(StoreVersion.KEY)?.toList())
         assertNull(storage.inner.read("crlite/default/updater.json"))
@@ -160,19 +154,19 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     @Test
     fun `during the reset the old generation stays published and served, and no evaluation is NO_DATA`() {
         val seed = seedSource()
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(seed.source, engine)
         val before = runtime.epoch()
         val seen = ArrayList<Pair<String?, Long>>()
         val states = ArrayList<Finding.DataState>()
-        engine.inner.onPrepare = {
+        engine.onPrepare = {
             seen += runtime.crlite().generationId to runtime.epoch()
-            assertEquals(syncedId, engine.inner.live, "the engine still serves the old generation")
             states += evaluate(runtime)
         }
-        engine.inner.onActivate = {
+        engine.coverageEnd = {
             seen += runtime.crlite().generationId to runtime.epoch()
             states += evaluate(runtime)
+            it.coverageEndMillis
         }
         runtime.reset { now + minute }
         states += evaluate(runtime)
@@ -182,39 +176,40 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     }
 
     @Test
-    fun `with no seed the reset publishes the empty snapshot, then clears the engine`() {
-        val engine = Clearing()
+    fun `with no seed the reset publishes the empty snapshot, the old one still answering its readers`() {
+        val engine = TestEngine()
         val runtime = started(null, engine)
         val before = runtime.epoch()
+        val old = assertNotNull(runtime.snapshot.snapshot.crlite)
+        val answer = old.prepared.query(anyQuery)
+        assertNotEquals(CrliteQueryResult.ENGINE_ERROR, answer)
         runtime.reset { now + minute }
         val cleared = runtime.crlite()
         assertNull(cleared.generationId)
         assertFalse(cleared.pending)
         assertEquals(before + 1, runtime.epoch())
-        // The empty snapshot was published first: the one clear() saw it.
-        assertEquals(listOf<String?>(null), engine.clears.map { it?.generationId })
-        assertNull(engine.inner.live)
+        assertNull(runtime.snapshot.snapshot.crlite)
+        assertEquals(answer, old.prepared.query(anyQuery), "an evaluation that read the old snapshot finishes on it")
+        assertEquals(emptyList(), engine.closed)
         assertEquals(setOf(StoreVersion.KEY), storage.inner.names())
         assertTrue(Rule.NO_DATA in evaluate(runtime).rules)
     }
 
     @Test
-    fun `a seed that no longer opens yields no generation - the empty snapshot, then the engine cleared`() {
+    fun `a seed that no longer opens yields no generation - the empty snapshot`() {
         var bytes: ByteArray? = Seed().bytes()
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(SeedSource.of { bytes?.inputStream() }, engine)
         bytes = null
         runtime.reset { now + minute }
         assertNull(runtime.crlite().generationId)
-        assertEquals(1, engine.clears.size)
-        assertNull(engine.clears.single()?.generationId)
         assertFalse(runtime.storeReadUnresolved)
     }
 
     @Test
     fun `a delete that throws stops the reset - nothing re-run, the live generation kept, one store failure`() {
         val seed = seedSource()
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(seed.source, engine)
         val before = runtime.epoch()
         val opens = seed.opens
@@ -225,8 +220,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertNull(end.fatal)
         assertEquals(syncedId, runtime.crlite().generationId)
         assertEquals(before, runtime.epoch())
-        assertEquals(syncedId, engine.inner.live)
-        assertEquals(emptyList<DatasetGeneration?>(), engine.clears)
+        assertEquals(emptyList(), engine.closed)
         assertEquals(opens, seed.opens, "the seed is not re-run")
         assertEquals(failures + 1, runtime.storeFailures())
         assertTrue(store.generationNames().isEmpty(), "generation files go before blobs")
@@ -246,16 +240,15 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertEquals(syncedId, runtime.crlite().generationId)
     }
 
-    /** [runtime]'s published generation, epoch and engine as before a reset that must keep them, after it. */
+    /** [runtime]'s published generation and epoch as before a reset that must keep them, after it. */
     private fun assertKept(
         runtime: CrliteRuntime,
-        engine: Clearing,
+        engine: TestEngine,
         epoch: Long,
     ) {
         assertEquals(syncedId, runtime.crlite().generationId)
         assertEquals(epoch, runtime.epoch())
-        assertEquals(syncedId, engine.inner.live)
-        assertEquals(emptyList<DatasetGeneration?>(), engine.clears)
+        assertEquals(emptyList(), engine.closed)
         assertTrue(Rule.NO_DATA !in evaluate(runtime).rules)
         assertFalse(runtime.storeReadUnresolved, "the live generation is loaded: a sync applies the floor beside it")
         assertNull(runtime.skipUntilMillis(now + 2 * minute), "the first sync is due, to heal the store")
@@ -263,7 +256,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
 
     @Test
     fun `a re-run whose seed write throws swaps nothing - the live generation kept, the call failed with the cause`() {
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(seedSource().source, engine)
         val before = runtime.epoch()
         storage.failWrite = { name -> if ("/blobs/" in name) IOException("disk full") else null }
@@ -274,10 +267,10 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     }
 
     @Test
-    fun `a re-run that close() interrupts swaps nothing - the engine is never cleared under in-flight handshakes`() {
+    fun `a re-run that close() interrupts swaps nothing - the old generation stays under in-flight handshakes`() {
         val bytes = Seed().bytes()
         var interrupt = false
-        val engine = Clearing()
+        val engine = TestEngine()
         // close()'s interrupt lands during the re-run's seed step, which then opens no archive.
         val seed =
             SeedSource.of {
@@ -301,7 +294,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
     @Test
     fun `a fatal error in the re-run fails the call with it and swaps nothing`() {
         var bytes: ByteArray? = Seed().bytes()
-        val engine = Clearing()
+        val engine = TestEngine()
         val runtime = started(SeedSource.of { bytes?.inputStream() }, engine)
         val before = runtime.epoch()
         // With no seed to open, the re-run's chain reads the pointer, which throws a fatal error.

@@ -80,7 +80,6 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
                     Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false),
                     Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, false, false),
                 ),
-                null,
             ),
         )
         oneCrl.records = listOf(listed("o1", byteArrayOf(0x01)))
@@ -326,7 +325,6 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
                 GenerationSnapshot(
                     0,
                     mapOf(Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, true, false)),
-                    null,
                 ),
             )
         val sync =
@@ -579,7 +577,6 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
                 snapshot.snapshot.generationEpoch + 1,
                 snapshot.snapshot.datasets +
                     (Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, true, false)),
-                null,
             ),
         )
         oneCrl.ts = ts + hour

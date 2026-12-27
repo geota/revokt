@@ -74,14 +74,13 @@ class EngineProbesTest {
     }
 
     @Test
-    fun `check probes the prepared generation, never activates it, and closes it`() {
+    fun `check probes the prepared generation, publishes nothing, and closes it`() {
         val files = ClubcardCorpus.generation("g", FilterFormat.V3, UpdateFixtures.FULL_PATH)
         val engine = TestEngine()
         assertIs<ProbeResult.Passed>(EngineProbes.check(engine, files, logger))
         assertEquals(listOf("g"), engine.prepared)
         assertEquals(listOf("g"), engine.closed)
-        assertEquals(null, engine.live)
-        // A constant answer from the prepared state fails the check: the probes query it, not the live engine.
+        // A constant answer from the prepared state fails the check: the probes query it.
         val constant = TestEngine().apply { preparedAnswer = { CrliteQueryResult.NOT_REVOKED } }
         val m = assertIs<ProbeResult.Mismatch>(EngineProbes.check(constant, files, logger))
         assertEquals(ProbeKind.ABSENT_INSIDE, m.probe.kind)

@@ -298,8 +298,8 @@ internal class SeedLoaderStoreTest : SeedFixture() {
         val updater = storage.inner.read(updaterKey)?.toList()
         storage.failWrite = { if (it == pointerKey) IOException("flip") else null }
         val engine = TestEngine()
-        failed(load(Seed(), engine = engine), "flip", activated = true)
-        assertEquals("$ts/${delta.id}", engine.live)
+        failed(load(Seed(), engine = engine), "flip", served = true)
+        assertEquals("$ts/${delta.id}", servedId())
         val name = store.generationNames().single()
         assertEquals(updater, storage.inner.read(updaterKey)?.toList())
         // The seed is live in the engine though no pointer names it: a second load finds its file and every blob, and
@@ -314,7 +314,7 @@ internal class SeedLoaderStoreTest : SeedFixture() {
     @Test
     fun `a failed updater_json write after the flip is STORE_FAILED with the seed live and pointed`() {
         storage.failWrite = { if (it == updaterKey) IOException("updater") else null }
-        failed(load(Seed()), "updater", activated = true)
+        failed(load(Seed()), "updater", served = true)
         assertEquals(live().generationFile, liveName())
         assertIs<StoreRead.Absent>(store.updater(ts))
     }
