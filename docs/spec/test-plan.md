@@ -558,7 +558,11 @@ tests; **live checks** are informational.
   before their link, as any candidate (`ALL_CANDIDATES_INVALID`, or the path stopping below the refused one); a
   presented issuer that is not strict DER whose only path ends at a preload certificate → walk `NotFound(NO_CANDIDATE)`,
   decided `NOT_DER` (B144); leaf → X (preload) → Y → R with Y re-encoded → walk `Found` (leaf→X), `PRELOAD`, decided
-  `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`).
+  `NOT_DER`, listed or not; a re-encoded copy beside a `PRELOAD`-only chain → `PRELOAD` (`WalkerPreloadNotDerTest`);
+  leaf → X → Y → P with X and P preload-only, no anchor, Y re-encoded and Y or P listed → `PRELOAD` from decide, `NOT_DER`
+  after step 8; with nothing listed there, or a clean certificate beside Y → accepted; Y listed and the leaf `REVOKED`
+  under a policy that allows `NOT_DER` → `Rejected(REVOKED)`; X with an allowed `ONECRL` hit and Y on the denylist →
+  `NOT_DER` (`WalkerPreloadHiddenHitTest`, B177).
   (av) (M2) a recorded `PRELOAD` path dropped for an `ANCHOR` one: the leaf's issuer name carried by a presented I_a
   whose issuer is only a preload certificate P under an unknown root, and by a preload I_b under snapshot root R →
   `Found` (leaf→I_b→R) alone, `pathsFound = 1`, leaf→I_a→P never reported.
@@ -625,7 +629,9 @@ tests; **live checks** are informational.
   `rules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
   once per rule and preset and rejects a second; [0.3] the parts of former [0.2] items that need 0.3
   machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
-  `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed` (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
+  `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed`, unless step 8 left it on an unkeyable leaf (onecrl.md §4, B177), whose kept `PARSE_FAILED`
+  counts as `PRODUCER_UNKEYABLE`, and whose `Verdict.rule`, so its `wouldRejects` key, is the first rejecting one
+  (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
@@ -1256,7 +1262,9 @@ anchor). Properties:
   no re-walk and `ONECRL` fires; otherwise `ONECRL` firing after a re-walk that spent no budget ⇒ `refCleanByName ==
   ∅`, and `ONECRL` not firing ⇒ `Verdict.path` holds no listed certificate and is of the kind aggregated, an
   `ANCHOR` one whenever `refKeysByName ≠ ∅`; `issuerSpkiSha256s` are distinct and each in `refKeys ∪ refPreloadKeys`;
-  `pathsFound` is the number of distinct paths the first walk and the re-walk found.
+  `pathsFound` is the number of distinct paths the first walk and the re-walk found. A `PRELOAD` first walk decided
+  `NOT_DER` ⇒ the reference, with certificates that are not strict DER as candidates, has an anchor path or no clean path
+  by name; decided `FOUND` without `ONECRL` ⇒ it has no anchor path by name and, for a leaf not listed, a clean path (B177).
 Rounds 1–2 are `Recover` + P3; round 2's OID case is `UnsupportedOwnSig` + P1; round 3 is
 `SameKeyDecoy`/`CrossCertToNonAnchor` + `Permute` + P4; round 4 is `Recover(CertifiedBy)` + `Stuff` +
 P3; round 5 (0.4) is `Preload` + `listed` + P1, P2, P5 and P9. Run under Jazzer with the mutation list as the

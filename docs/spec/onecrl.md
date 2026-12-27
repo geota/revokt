@@ -214,6 +214,22 @@ their certificates' DER leaf to terminal, so the first walk's path, which the re
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.
 
+**Certificates that are not strict DER** (`WalkerPreloadHiddenHitTest`; B177). The walker skips them (§5.1), and
+re-encoding a certificate's unsigned envelope takes no key, so on a chain whose every path ends at a preload certificate
+it can cut the path at one below a listed certificate. Therefore, when the first walk's path is `PRELOAD` and a presented
+certificate or an anchor is not strict DER, the paths are found once more, as the re-walk finds them but with those
+certificates as candidates, and each is tested with L1 and L2. When one carries no path-level rule beyond those already
+fired, a clean one where none fired, the decision stands, so a copy presented beside the honest certificate rejects
+nothing. When none does and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path ends at
+an anchor: no reported path, `pathsFound` 0, and each hit a `PathHit` with `onReportedPath` false. Unlike step 6's exit
+it keeps the leaf-issuer keys, which step 7 queries, and the rules already fired, an unkeyable leaf's
+`PARSE_FAILED` among them, so a policy that allows `NOT_DER` still rejects what it rejected without the hidden hit; the
+hit itself is then a finding only. A spent budget is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for step 6's search. A hidden
+hit is `NOT_DER` whatever the policy says of its own rule: where `ONECRL` is allowed or exempt, the re-encoded chain is
+still rejected, as at step 6. An issuer the parser cannot read is dropped (§5.1), so this does not see it. Firefox counts no
+path that ends at a preloaded intermediate and drops a certificate that is not DER, so it rejects such a chain in either
+form (B171).
+
 **Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
 `Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
 evidence rules (§4; `RevoktPolicyTest`). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
