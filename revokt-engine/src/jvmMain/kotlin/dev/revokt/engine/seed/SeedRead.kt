@@ -156,7 +156,8 @@ internal sealed interface SeedRead {
          * write that fails stops further writes but not the pass, so the pass always reaches its end and its close, and
          * a fault of the source there still wins ([archiveFault]); the store's fault is [stagingFault]. It runs before
          * the load's first other write (at most twice, as above), so a load that writes nothing inflates no attachment
-         * (the fixed entries were inflated by the read). Returns [archiveFault], null when the archive passed. With the
+         * (the fixed entries were inflated by the read). Returns [archiveFault], null when the archive passed; a fatal
+         * error is one too, noted in [fatal], so the load that ran the pass still counts what it staged. With the
          * `CRLITE` part faulted, no signed record binds the bodies: the pass checks the structure and identity alone.
          */
         @Synchronized
@@ -192,10 +193,7 @@ internal sealed interface SeedRead {
             } catch (t: Throwable) {
                 restoreInterrupt(t)
                 archiveFault = t.message ?: t.toString()
-                if (isFatal(t)) {
-                    noteFatal(t)
-                    throw t
-                }
+                if (isFatal(t)) noteFatal(t)
             }
             return archiveFault
         }

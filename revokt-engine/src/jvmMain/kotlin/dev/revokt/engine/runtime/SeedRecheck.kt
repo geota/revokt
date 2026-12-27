@@ -13,6 +13,7 @@ import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.seed.SeedLoad
+import dev.revokt.engine.walker.afterThrow
 import dev.revokt.safeLog
 
 /**
@@ -23,7 +24,14 @@ import dev.revokt.safeLog
 internal class SeedRecheck(
     private val counters: StatusCounters,
     private val logger: RevoktLogger,
+    /** The first fatal error the loads met, null for none: it stays the result's, whatever a log line throws. */
+    private val fatal: Throwable? = null,
 ) {
+    private fun log(
+        level: LogLevel,
+        message: String,
+    ) = afterThrow(fatal) { logger.safeLog(level, message) }
+
     /** [result] of the `CRLITE` part alone. */
     fun result(
         load: SeedLoad,
@@ -50,7 +58,7 @@ internal class SeedRecheck(
     ): SyncResult {
         val failures = loads.sumOf { it.second.storeFailures }
         counters.storeFailures(failures)
-        if (failures > 0) logger.safeLog(LogLevel.WARN, "the sync counted $failures store failures")
+        if (failures > 0) log(LogLevel.WARN, "the sync counted $failures store failures")
         val installed = LinkedHashMap<Dataset, String>()
         var failed: SyncResult? = null
         for ((dataset, load) in loads) {
@@ -90,7 +98,7 @@ internal class SeedRecheck(
         val crlite = dataset == Dataset.CRLITE
         return when (load) {
             is SeedLoad.Installed -> {
-                logger.safeLog(LogLevel.INFO, "seed: installed ${load.generationId}")
+                log(LogLevel.INFO, "seed: installed ${load.generationId}")
                 installed[dataset] = load.generationId
                 null
             }
@@ -114,13 +122,13 @@ internal class SeedRecheck(
             }
 
             is SeedLoad.Absent -> {
-                if (crlite) logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
+                if (crlite) log(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
                 (SyncFailure.SEED_UNREADABLE to null).takeIf { crlite }
             }
 
             is SeedLoad.ChannelMismatch -> {
                 if (crlite) {
-                    logger.safeLog(
+                    log(
                         LogLevel.WARN,
                         "${WarningCode.SEED_UNREADABLE}: ${WarningCode.SEED_CHANNEL_MISMATCH}: the seed is " +
                             "for ${load.seedChannel}, not the configured channel (spec §4, §6.5)",

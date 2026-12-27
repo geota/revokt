@@ -42,12 +42,29 @@ internal fun firstFatal(
         step()
     } catch (t: Throwable) {
         if (first == null && !isFatal(t)) throw t
-        val (kept, other) = if (first == null) t to earlier else first to t
         restoreInterrupt(t)
-        if (other != null && other !== kept) kept.addSuppressed(other)
-        return kept
+        return if (first == null) keepFirst(t, earlier) else keepFirst(first, t)
     }
     return first
+}
+
+/**
+ * [kept] with [other] (null for none) recorded in it as suppressed: the error to deliver. When recording runs out of
+ * memory itself, a [kept] that is fatal stays, and one that is not gives way to that fatal error.
+ */
+@Suppress("TooGenericExceptionCaught") // Recording never replaces a fatal error, whatever it throws.
+internal fun keepFirst(
+    kept: Throwable,
+    other: Throwable?,
+    record: (Throwable, Throwable) -> Unit = Throwable::addSuppressed,
+): Throwable {
+    if (other == null || other === kept) return kept
+    return try {
+        record(kept, other)
+        kept
+    } catch (t: Throwable) {
+        if (isFatal(kept) || !isFatal(t)) kept else t
+    }
 }
 
 /** [step] after [earlier], which the caller delivers itself: throws only a fatal error that is the first ([firstFatal]). */

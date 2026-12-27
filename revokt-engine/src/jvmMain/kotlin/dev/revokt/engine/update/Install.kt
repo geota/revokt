@@ -159,9 +159,11 @@ internal fun install(
 /**
  * A [StorageBackend] whose every write and delete [admit]s first, immediately before the call: once [admit] is false it
  * throws [InstallCancelled] and writes nothing (`resetState()`'s OneCRL part under `close()`; CRLSet's `admit`, #557).
+ * [failed] is told of an admitted write that throws, before the throw goes on.
  */
 internal class AdmittedStorage(
     private val inner: StorageBackend,
+    private val failed: () -> Unit = {},
     private val admit: () -> Boolean,
 ) : StorageBackend by inner {
     override fun write(
@@ -169,7 +171,13 @@ internal class AdmittedStorage(
         bytes: ByteArray,
     ) {
         if (!admit()) throw InstallCancelled()
-        inner.write(name, bytes)
+        var landed = false
+        try {
+            inner.write(name, bytes)
+            landed = true
+        } finally {
+            if (!landed) failed()
+        }
     }
 
     override fun delete(name: String) {

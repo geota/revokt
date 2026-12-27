@@ -11,10 +11,12 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
+import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.seedArchiveUnreadable
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -230,28 +232,92 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `an interrupt before CRLite's reset publish swaps nothing - both old generations stay`() {
+    fun `close() during the reset's first OneCRL write lets the unit finish - both new generations, one swap`() {
+        // By its interrupt and by its signal alone. The write was admitted before either, so OneCRL's other writes and
+        // CRLite's publish follow, as at start() (B179).
+        val latches: List<Pair<String, (CrliteRuntime) -> Unit>> =
+            listOf("interrupt" to { _ -> Thread.currentThread().interrupt() }, "cancelSyncs" to { it.cancelSyncs() })
+        for ((name, latch) in latches) {
+            storage.inner.names().forEach(storage.inner::delete)
+            val scripted = Scripted(seed2().bytes())
+            val runtime = started(scripted)
+            val epoch = runtime.snapshot.snapshot.generationEpoch
+            scripted.bytes = newer()
+            storage.failWrite = {
+                if (it.startsWith("onecrl/all/generations/")) latch(runtime)
+                null
+            }
+            try {
+                assertNull(runtime.reset { now + hour }.failure, name)
+                assertEquals(name == "interrupt", Thread.currentThread().isInterrupted, "$name: an interrupt is kept")
+                assertEquals("${ts + hour}/${delta.id}", runtime.handle()?.generationId, name)
+                assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId, name)
+                assertEquals(epoch + 1, runtime.snapshot.snapshot.generationEpoch, name)
+            } finally {
+                Thread.interrupted()
+                storage.failWrite = { null }
+            }
+        }
+    }
+
+    /**
+     * A reset whose OneCRL write of [key] throws an [IOException], close() signalled by the test before the throw, or
+     * ([late]) once the part's load ended with it, no thread interrupted: the old snapshot stays and the candidate is
+     * closed. The source's sync never succeeds; it is there for its chain, whose load hook runs before the publish check.
+     */
+    private fun assertFailedWriteUnderClose(
+        key: String,
+        late: Boolean,
+    ) {
+        val name = "$key late=$late"
+        storage.inner.names().forEach(storage.inner::delete)
         val scripted = Scripted(seed2().bytes())
-        val runtime = started(scripted)
-        val held = runtime.handle()
-        val crlite = runtime.dataset(Dataset.CRLITE)?.generationId
-        val oneCrl = runtime.dataset(Dataset.ONECRL)?.generationId
+        val built = ArrayList<DatasetSync>()
+        val server = Server().also { it.overrides[monitor] = { response(503) } }
+        val runtime = runtime(scripted.source, server, built = built)
+        start(runtime)
+        val engine = runtime.engine as TestEngine
+        val before = runtime.snapshot.snapshot
         scripted.bytes = newer()
-        // close()'s interrupt lands during the OneCRL write, after CRLite's prepare and before its publish.
+        val chain = built.single { it.dataset == Dataset.ONECRL }.chain
+        val keep = chain.onSeedLoad
+        val events = ArrayList<String>()
+        val signal = {
+            events += "signal"
+            runtime.cancelSyncs()
+        }
         storage.failWrite = {
-            if (it.startsWith("onecrl/all/generations/")) Thread.currentThread().interrupt()
-            null
+            if (it == key) {
+                if (!late) signal()
+                events += "throw"
+                IOException("disk full")
+            } else {
+                null
+            }
+        }
+        chain.onSeedLoad = {
+            keep(it)
+            if (late) signal()
         }
         try {
-            runtime.reset { now + hour }
-            assertTrue(Thread.currentThread().isInterrupted, "the interrupt is kept")
-            assertSame(held, runtime.handle(), "never published")
-            assertEquals(crlite, runtime.dataset(Dataset.CRLITE)?.generationId)
-            assertEquals(oneCrl, runtime.dataset(Dataset.ONECRL)?.generationId)
+            assertIs<IllegalStateException>(runtime.reset { now + hour }.failure, name)
+            assertEquals(if (late) listOf("throw", "signal") else listOf("signal", "throw"), events, name)
+            assertSame(before, runtime.snapshot.snapshot, "$name: both old generations stay")
+            assertEquals(listOf("${ts + hour}/${delta.id}"), engine.closed, "$name: only the candidate is discarded")
+            assertIs<StoreRead.Absent>(store.pointer(), "$name: CRLite's pointer is not written")
         } finally {
-            Thread.interrupted()
             storage.failWrite = { null }
         }
+    }
+
+    @Test
+    fun `a OneCRL write that fails with close() already signalled keeps the reset's old generations`() {
+        for (key in listOf("onecrl/all/current", "onecrl/all/updater.json")) assertFailedWriteUnderClose(key, false)
+    }
+
+    @Test
+    fun `close() signalled after a OneCRL write failed and before the publish keeps the reset's old generations`() {
+        for (key in listOf("onecrl/all/current", "onecrl/all/updater.json")) assertFailedWriteUnderClose(key, true)
     }
 
     @Test
@@ -496,19 +562,31 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `a cancellation latched by OneCRL's pointer write lets no updater_json write follow`() {
-        assertNoOneCrlWriteAfter(write = { it == "onecrl/all/current" })
+    fun `a cancellation latched by OneCRL's pointer write never parts it from its updater_json`() {
+        val scripted = Scripted(seed2().bytes())
+        val runtime = started(scripted)
+        scripted.bytes = newer()
+        storage.failWrite = {
+            if (it == "onecrl/all/current") runtime.cancelSyncs()
+            null
+        }
+        try {
+            assertNull(runtime.reset { now + hour }.failure, "the admitted unit finished")
+            assertIs<StoreRead.Found<*>>(oneCrlStore.pointer())
+            assertIs<StoreRead.Found<*>>(oneCrlStore.updater(now + hour), "updater.json with the pointer")
+            assertEquals("${oneTs + hour}", runtime.dataset(Dataset.ONECRL)?.generationId)
+            assertEquals("${ts + hour}/${delta.id}", runtime.handle()?.generationId)
+        } finally {
+            storage.failWrite = { null }
+        }
     }
 
     /**
-     * A reset in which close() latches during the first OneCRL store [read] or [write] that matches (the call itself
+     * A reset in which close() latches during the first OneCRL store [read] that matches (the call itself
      * returns normally): no OneCRL write follows it, CRLite never publishes, the reset fails and both old generations
      * stay published.
      */
-    private fun assertNoOneCrlWriteAfter(
-        read: (String) -> Boolean = { false },
-        write: (String) -> Boolean = { false },
-    ) {
+    private fun assertNoOneCrlWriteAfter(read: (String) -> Boolean) {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
         val held = runtime.handle()
@@ -526,10 +604,6 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         }
         storage.failWrite = {
             if (latched && it.startsWith("onecrl/")) after += it
-            if (!latched && write(it)) {
-                latched = true
-                runtime.cancelSyncs()
-            }
             null
         }
         try {

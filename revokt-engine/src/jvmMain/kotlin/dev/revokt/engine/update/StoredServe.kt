@@ -39,6 +39,11 @@ internal sealed interface StoredServe {
         val detail: String,
         val cause: Throwable? = null,
     ) : StoredServe {
+        /** Throws [cause] when it is fatal: the engine's error, never a refused generation to go on from. */
+        fun throwFatal() {
+            cause?.let { if (isFatal(it)) throw it }
+        }
+
         override fun toString(): String = "Failed($detail)"
     }
 }
@@ -50,10 +55,11 @@ internal sealed interface StoredServe {
  * `seedFormat`, and its §8 `STALE` gate read from `updater.json` (open with no [fetchingSource], or once
  * `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`). A failure leaves the snapshot as it was; a throw from the
  * store's reads propagates, since the caller tells a read that threw from one that found nothing (§7.1). Every
- * throwable of `prepare` is caught, an `OutOfMemoryError` included; a fatal error of the coverage getter, or a throw of
- * the publish, propagates as itself, never as a refused generation. [cancelled] is read just before the publish (a rule
- * (b) adoption's commit boundary, spec §5.1 outcome (i)): true fails with [InstallCancelled], nothing published. The
- * prepared generation is closed on every end but one that leaves handshakes able to read it ([SnapshotRef.exposes]).
+ * throwable of `prepare` is caught, a fatal one logged and returned as the failure's cause, for the caller to stop on; a
+ * fatal error of the coverage getter, or a throw of the publish, propagates as itself, never as a refused generation.
+ * [cancelled] is read just before the publish (a rule (b) adoption's commit boundary, spec §5.1 outcome (i)): true
+ * fails with [InstallCancelled], nothing published. The prepared generation is closed on every end but one that leaves
+ * handshakes able to read it ([SnapshotRef.exposes]).
  */
 @OptIn(RevoktInternalApi::class)
 @Suppress("LongParameterList", "TooGenericExceptionCaught") // Its inputs; a publish that throws closes the candidate.
@@ -87,9 +93,7 @@ internal fun serveStored(
             engine.prepare(loaded.files)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            if (isFatal(t)) {
-                afterThrow(t) { logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t) }
-            }
+            if (isFatal(t)) logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t)
             return StoredServe.Failed("the engine refused $name: $t", t)
         }
 

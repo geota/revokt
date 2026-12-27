@@ -27,6 +27,7 @@ import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.seed.parse.SeedArchive
 import dev.revokt.engine.seed.parse.TestZip
 import dev.revokt.engine.store.GenerationFile
+import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetChain
@@ -47,6 +48,9 @@ import kotlin.test.assertTrue
 internal open class OneCrlSeedFixture : SeedFixture() {
     protected val oneCrlStore =
         OneCrlDatasetSync.layout(storage, RevoktLimits.MAX_JSON_BYTES, RevoktLimits.MAX_CHANGESET_RECORDS)
+
+    /** The storage of the next [runtime]: [storage] unless a test sets another. */
+    protected var backend: StorageBackend = storage
 
     /** The OneCRL part's signed `<ts>`, an hour before the CRLite part's. */
     protected val oneTs = ts - hour
@@ -167,7 +171,7 @@ internal open class OneCrlSeedFixture : SeedFixture() {
             verifier = verifier,
             policy = policy,
             pinnedRootSpkis = pinned,
-            storage = storage,
+            storage = backend,
             logger = logger,
             client = client,
             random = Random(1),
