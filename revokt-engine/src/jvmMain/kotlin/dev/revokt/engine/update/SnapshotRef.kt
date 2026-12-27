@@ -3,6 +3,8 @@
 
 package dev.revokt.engine.update
 
+import dev.revokt.PreparedGeneration
+import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.generation.GenerationSnapshot
 import kotlin.concurrent.Volatile
 
@@ -30,11 +32,20 @@ internal open class SnapshotRef(
 
     /**
      * While set, what every [publish] applies to its snapshot first: a seed's staged `ONECRL` part riding on `CRLITE`'s
-     * publish, so an activation and both datasets go out at once (onecrl.md §2).
+     * publish, so both datasets go out at once (onecrl.md §2). It only builds the snapshot: whether it went out is read
+     * off the reference afterwards, since the publish can still fail.
      */
     var carry: ((GenerationSnapshot) -> GenerationSnapshot)? = null
 
-    /** Publishes [next]; `resetState()`'s private reference also swaps it into the published one at activation. */
+    /**
+     * Whether the reference handshakes read holds [prepared], by identity: from then on a reader may query it, so the
+     * loader no longer closes it, even when the publish that exposed it threw afterwards ([beforePublish] runs on both
+     * sides of the write). `resetState()`'s private reference answers for the published one.
+     */
+    @OptIn(RevoktInternalApi::class)
+    open fun exposes(prepared: PreparedGeneration): Boolean = snapshot.crlite?.prepared === prepared
+
+    /** Publishes [next]; `resetState()`'s private reference swaps a new `CRLITE` generation into the published one. */
     open fun publish(next: GenerationSnapshot) {
         val visible = carry?.invoke(next) ?: next
         val hook = beforePublish

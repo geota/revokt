@@ -138,7 +138,7 @@ class CrossEngineSuiteTest {
         return outcome to splitMismatches(g.name, queries, outcome.first.second, perFilter)
     }
 
-    /** The engine probes (test-plan.md §9.3) on [generation] against [engine], before any `activate`. */
+    /** The engine probes (test-plan.md §9.3) on [generation] against [engine]. */
     private fun probe(
         engine: RevocationEngine,
         generation: Generation,

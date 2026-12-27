@@ -59,7 +59,6 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
                     Dataset.ONECRL to DatasetGeneration(null, null, false, null, null, false, false),
                     Dataset.INTERMEDIATES to DatasetGeneration(null, null, false, null, null, false, false),
                 ),
-                null,
             ),
         )
     }

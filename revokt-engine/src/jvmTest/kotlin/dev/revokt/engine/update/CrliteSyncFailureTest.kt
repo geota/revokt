@@ -92,8 +92,11 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         sync(Server(), now = at[2], engine = prepareOom).assert(SyncFailure.ENGINE_FAILED).also {
             assertIs<OutOfMemoryError>(it.result.cause)
         }
-        val activateThrows = TestEngine().apply { onActivate = { error("activate") } }
-        sync(Server(), now = at[3], engine = activateThrows).assert(SyncFailure.ENGINE_FAILED)
+        val coverageOom = TestEngine().apply { coverageEnd = { oom("coverage") } }
+        sync(Server(), now = at[3], engine = coverageOom).assert(SyncFailure.INTERNAL_ERROR).also {
+            assertIs<OutOfMemoryError>(it.result.cause)
+        }
+        assertEquals(coverageOom.prepared, coverageOom.closed, "the candidate is discarded")
         assertNothingAdvanced(at[3], failures = 4)
     }
 

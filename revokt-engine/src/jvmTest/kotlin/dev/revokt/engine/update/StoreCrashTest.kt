@@ -61,7 +61,6 @@ internal class StoreCrashTest : SeedFixture() {
             GenerationSnapshot(
                 snapshot.snapshot.generationEpoch,
                 mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, null, null, false, false)),
-                null,
             ),
         )
     }

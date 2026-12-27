@@ -2598,3 +2598,34 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Firefox (`cac25a6`): rejects the chain in either form (B171). upki and webpki: no preload set or OneCRL.
   - Declined: documenting it as a residual and lifting P3 for it; and firing on any `PRELOAD` path through such a
     certificate, which B171 declined for its false rejects.
+
+- 2026-12-24 (lead, #576; confirmed by the maintainer, 2026-12-27): **one evaluation uses one immutable `CRLITE` generation, the
+  one its single snapshot read holds, for every issuer key (B178).** Before, each key's query reached the engine's live
+  generation on its own, so an install or a reset between two queries could mix answers within one verdict, and store.md
+  allowed a new answer under the old epoch.
+  - The snapshot's `CRLITE` entry holds the prepared generation and its coverage end, as `INTERMEDIATES` holds its
+    preload set. The engine keeps `formats`, `name`, `prepare()` and `close()`; publishing the snapshot is an install's
+    only commit. Ownership passes from the loader to the engine's `close()` when the published reference holds the
+    generation, decided by its identity.
+  - Considered and not taken: re-reading the snapshot after the queries and retrying (a second engine pass, and no bound
+    under repeated installs), and a read/write lock around an evaluation (an install would wait for every handshake,
+    and handshakes for it).
+  - Supersedes in part, their other rules kept: B172's "write everything, then activate once" is now write everything,
+    then publish once, its post-activation swap and clear are the one swap, and a swap that throws fails the reset;
+    B174's commit unit ends at `CRLITE`'s publish, no longer at its activation; B175's adoption order is Load,
+    `prepare`, publish, then the store write, and its "before activation" points are before that publish. The admission
+    boundary, first-fatal precedence, the durable-write order and the adopt rules are unchanged, and so is B176.
+  - A prepared generation with another id than the one asked for fails the install with `ENGINE_FAILED`, as a `prepare`
+    that throws does: it is the engine's fault, and nothing was published.
+  - An install's result and a reset's end keep the first fatal error met: a later throw of a discard, a swap or the log
+    line about it is suppressed in it, and a fatal discard takes over from a failure that was not fatal. What a sync then
+    logs about a failed install is not covered (#579). A fatal coverage read of a seed is `INTERNAL_ERROR` at `sync()`,
+    never `SEED_UNREADABLE`, nor `STORE_FAILED` when an unresolved store read is retried.
+  - Behaviour that changes: a fatal error of the coverage read stops an install before any `ONECRL` write, with the old
+    generation served, where it came after activation. The cost is memory: a replaced generation stays until the last
+    evaluation that read it ends.
+  - upki (`9821cce`) opens its store anew in each revocation check (`rustls-upki/src/lib.rs`), so no check uses
+    a generation held from an earlier one. Firefox (`cac25a6`) takes cert_storage's lock per lookup
+    (`get_security_state!`), and its OneCRL and
+    CRLite lookups are two, so an update can fall between them; revokt is stricter there. webpki and Chrome: not
+    applicable (no local CRLite store).

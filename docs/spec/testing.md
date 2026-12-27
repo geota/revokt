@@ -27,8 +27,8 @@ object FakeRevokt {
   `channel` is set;
 - `policy(RevoktPolicy.DEFAULT.newBuilder().requiredDatasets(emptySet()).build())`, so `NO_DATA` never fires, readiness
   never waits for data, and `ready` is true once started;
-- `revocationEngine(…)` through the §3.2 seam, a fresh revokt-testing engine per call: its `name` is `"fake"`, its
-  `formats` is empty and its `coverageEndMillis` null. An engine joins one `Revokt` only (§3.2), so a second `build()`
+- `revocationEngine(…)` through the §3.2 seam, a fresh revokt-testing engine per call: its `name` is `"fake"` and its
+  `formats` is empty. An engine joins one `Revokt` only (§3.2), so a second `build()`
   of the same builder throws. With no format listed, a seed or a `remoteSettings` source added to the preset installs
   nothing: a seed is `SEED_UNREADABLE` (§6.5), a warning under every enforcement since no dataset is required (§4 S
   bullet), and V `FORMAT_UNSUPPORTED` applies (§4);
@@ -42,23 +42,24 @@ nothing and no CRLite rule fires (§4 status-to-rule table).
 **`setRevoked`, the test data source** (`FakeRevocationsTest`):
 - It takes an instance built from a `FakeRevokt.builder()`, whose engine is the preset's, else it throws
   `IllegalArgumentException`; and it runs in `STARTED` only, else `IllegalStateException`.
-- It replaces the engine's set with a copy of `revoked` (duplicates collapse; an empty collection revokes nothing) and
-  publishes it as the `CRLITE` generation `fake/<n>`, where `n` counts the calls on that instance from 1. It does so on
-  the loader after any in-flight task, with `generationEpoch++`, as on any install, and it
-  returns once the generation is published: an evaluation that starts after the return sees the set.
+- It copies `revoked` into a new immutable generation (duplicates collapse; an empty collection revokes nothing; its
+  `coverageEndMillis` is null) and publishes it as the `CRLITE` generation `fake/<n>`, where `n` counts the calls on
+  that instance from 1. It does so on the loader after any in-flight task, with `generationEpoch++`, as on any install,
+  and it returns once the generation is published: an evaluation that starts after the return sees the set, and one that
+  read the snapshot before keeps the set it read (§3.2 "Ownership").
 - The published `DataState`: `generationId` `fake/<n>`, `fromSeed` false, `pending` false, `freshness`
   `RECORD_LAST_MODIFIED`, and `sourceTimestampMillis` the instance's clock at the publish, so `STALE` follows the
   policy's staleness as for any generation. `RevoktState` is published again with that entry.
 - Nothing else moves: no store write, seed, pin, signature check, rollback floor or `updater.json` write, no
   `SyncResult` (`lastSync` is unchanged) and no event.
-- The engine answers: after `close()`, `ENGINE_ERROR`; before the first call, `NO_DATA`; an
+- Each generation answers: after the engine's `close()`, `ENGINE_ERROR`; an
   `(issuerSpkiHash, serial)` pair in the set, `REVOKED` whatever `q.scts` holds; any other leaf as §3.2 orders it, an
   empty `q.scts` `NO_SCTS` and else `NOT_REVOKED`. So a test chain needs no SCTs to be revoked. This is a stated
   non-conformance of a test engine on that one point: §3.2 puts `NO_SCTS` before any answer for every engine, and the
   engine conformance tests (test-plan.md §9.3's engine probes and cross-engine suite) do not run against this engine.
   Key aggregation, policy, exemptions and enforcement then run as for any engine's answer.
 - It reaches the instance only through `@RevoktInternalApi` members: the §3.2 seam the preset set, and one runtime
-  hook that publishes the engine's own generation. The hook throws `IllegalArgumentException` for an instance whose
+  hook that publishes a generation of the engine's own. The hook throws `IllegalArgumentException` for an instance whose
   engine is not revokt-testing's, and no production path calls it. The production pins are untouched, and
   no key material ships.
 

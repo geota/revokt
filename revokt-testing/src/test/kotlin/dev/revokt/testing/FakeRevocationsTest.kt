@@ -23,15 +23,19 @@ import dev.revokt.RevoktStorage
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.SeedSource
+import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
+import dev.revokt.VerifyResult
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.jsse.Revokt
+import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -158,6 +162,55 @@ class FakeRevocationsTest {
     }
 
     @Test
+    fun `an evaluation under way when the set is replaced finishes on the set it read`() {
+        val leaf = FakePki.leaf()
+        lateinit var revokt: Revokt
+        val replace = AtomicBoolean(false)
+        val jca = JcaSignatureVerifier()
+        // The walk verifies signatures after the evaluation read its snapshot and before it queries.
+        val replacing =
+            object : SignatureVerifier by jca {
+                override fun verify(
+                    sigAlg: ByteArray,
+                    spki: ByteArray,
+                    message: ByteArray,
+                    signature: ByteArray,
+                ): VerifyResult {
+                    if (replace.getAndSet(false)) FakeRevokt.setRevoked(revokt, emptyList())
+                    return jca.verify(sigAlg, spki, message, signature)
+                }
+            }
+        revokt = started { signatureVerifier(replacing) }
+        val events = revokt.listen()
+        FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
+        replace.set(true)
+        val during = assertIs<Verdict.Rejected>(verdictOf(revokt, events, leaf))
+        assertFalse(replace.get(), "the set was replaced during the walk")
+        assertEquals(CrliteQueryResult.REVOKED, during.crlite?.result)
+        assertEquals("fake/1", during.dataStates.getValue(Dataset.CRLITE).generationId)
+        val after = assertIs<Verdict.Accepted>(verdictOf(revokt, events, leaf))
+        assertEquals("fake/2", after.dataStates.getValue(Dataset.CRLITE).generationId)
+    }
+
+    @Test
+    fun `a replaced generation keeps answering its revoked set until the instance closes`() {
+        val leaf = FakePki.leaf()
+        val revokt = started()
+        FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
+        lateinit var first: PreparedGeneration
+        revokt.publishTestGeneration { engine ->
+            (engine as FakeEngine).replace(listOf(leaf.revoked)).also { first = it }
+        }
+        FakeRevokt.setRevoked(revokt, emptyList())
+        val listed = query(leaf.revoked, scts = false)
+        assertEquals("fake/2", first.generationId)
+        assertEquals(CrliteQueryResult.REVOKED, first.query(listed), "publishing the next one ends nothing")
+        assertIs<Verdict.Accepted>(verdictOf(revokt, revokt.listen(), leaf), "a new evaluation reads fake/3")
+        revokt.close()
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, first.query(listed))
+    }
+
+    @Test
     fun `an empty collection is fake 1 and revokes nothing`() {
         val leaf = FakePki.leaf()
         val revokt = started()
@@ -262,7 +315,7 @@ class FakeRevocationsTest {
         assertFailsWith<IllegalArgumentException> {
             revokt.publishTestGeneration {
                 called = true
-                "fake/1"
+                FakeEngine().replace(emptyList())
             }
         }
         assertFalse(called)
@@ -282,9 +335,9 @@ class FakeRevocationsTest {
                 .build()
                 .also { opened += it }
         var called = false
-        val install: (TestDataEngine) -> String = {
+        val install: (TestDataEngine) -> PreparedGeneration = {
             called = true
-            "fake/1"
+            FakeEngine().replace(emptyList())
         }
         // Before any lifecycle check: IllegalArgumentException in CREATED too, not IllegalStateException.
         assertFailsWith<IllegalArgumentException> { revokt.publishTestGeneration(install) }
@@ -329,19 +382,22 @@ class FakeRevocationsTest {
         val listedWithScts = query(leaf.revoked, scts = true)
         val other = FakePki.leaf().revoked
         val engine = FakeEngine()
-        assertEquals(CrliteQueryResult.NO_DATA, engine.query(listed), "before the first call")
-        assertEquals("fake/1", engine.replace(listOf(leaf.revoked)))
-        assertEquals(CrliteQueryResult.REVOKED, engine.query(listed), "a listed pair, whatever the SCTs")
-        assertEquals(CrliteQueryResult.REVOKED, engine.query(listedWithScts))
-        assertEquals(CrliteQueryResult.NO_SCTS, engine.query(query(other, scts = false)))
-        assertEquals(CrliteQueryResult.NOT_REVOKED, engine.query(query(other, scts = true)))
-        assertEquals("fake/2", engine.replace(emptyList()))
-        assertEquals(CrliteQueryResult.NO_SCTS, engine.query(listed))
-        engine.clear()
-        assertEquals(CrliteQueryResult.NO_DATA, engine.query(listed), "clear() drops the set")
-        engine.replace(listOf(leaf.revoked))
+        val first = engine.replace(listOf(leaf.revoked))
+        assertEquals("fake/1", first.generationId)
+        assertNull(first.coverageEndMillis)
+        assertEquals(CrliteQueryResult.REVOKED, first.query(listed), "a listed pair, whatever the SCTs")
+        assertEquals(CrliteQueryResult.REVOKED, first.query(listedWithScts))
+        assertEquals(CrliteQueryResult.NO_SCTS, first.query(query(other, scts = false)))
+        assertEquals(CrliteQueryResult.NOT_REVOKED, first.query(query(other, scts = true)))
+        val second = engine.replace(emptyList())
+        assertEquals("fake/2", second.generationId)
+        assertEquals(CrliteQueryResult.NO_SCTS, second.query(listed))
+        assertEquals(CrliteQueryResult.REVOKED, first.query(listed), "a replaced generation keeps its own set")
+        second.close()
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, second.query(listed), "discarded")
+        assertEquals(CrliteQueryResult.REVOKED, first.query(listed), "discarding one leaves the other")
         engine.close()
-        assertEquals(CrliteQueryResult.ENGINE_ERROR, engine.query(listed), "after close()")
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, first.query(listed), "after close()")
         engine.close()
     }
 
@@ -371,13 +427,7 @@ class FakeRevocationsTest {
     private class ReadingTestEngine : TestDataEngine {
         override val formats: Set<FilterFormat> get() = setOf(FilterFormat.V3)
 
-        override val coverageEndMillis: Long? get() = null
-
         override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
-
-        override fun activate(prepared: PreparedGeneration): Unit = error("not used")
-
-        override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NO_DATA
 
         override fun close() = Unit
     }

@@ -192,7 +192,7 @@ internal class DatasetChain(
                     }
 
                     is SeedLoad.Failed -> {
-                        return done(noLive = true, unresolved = !load.activated)
+                        return done(noLive = true, unresolved = !load.served)
                     }
 
                     is SeedLoad.Absent, is SeedLoad.NoPart, is SeedLoad.Unreadable, is SeedLoad.ChannelMismatch -> {
@@ -210,7 +210,7 @@ internal class DatasetChain(
                     }
 
                     is SeedLoad.Adopted -> {
-                        // Served before the pointer named it (#574): the pointer's live, and live in the engine.
+                        // Served before the pointer named it (#574): the pointer's live, and served.
                         return done(noLive = false)
                     }
                 }
@@ -243,7 +243,6 @@ internal class DatasetChain(
                     GenerationSnapshot(
                         current.generationEpoch + 1,
                         current.datasets + (dataset to generation),
-                        current.coverageEndMillis,
                     ),
                 )
                 logger.safeLog(LogLevel.INFO, "${store.root}: loaded the stored generation ${generation.generationId}")

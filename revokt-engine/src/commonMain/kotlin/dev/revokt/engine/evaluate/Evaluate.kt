@@ -13,7 +13,6 @@ import dev.revokt.Finding
 import dev.revokt.Outcome
 import dev.revokt.PathStatus
 import dev.revokt.PresentedChain
-import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
@@ -31,17 +30,6 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-
-/**
- * A [RevocationEngine] with its [name] read once (spec §3.2: "revokt reads it once per instance"): the `engineName` of
- * every `ENGINE_ERROR` whose producer is the engine, however many queries run.
- */
-@OptIn(RevoktInternalApi::class)
-internal class NamedEngine(
-    val engine: RevocationEngine,
-) {
-    val name: String = engine.name
-}
 
 /**
  * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [certificates] presented,
@@ -234,7 +222,7 @@ internal class Answered(
 @Suppress("LongParameterList") // The evaluation's inputs, then its seams.
 internal fun evaluate(
     input: EvaluationInput,
-    engine: NamedEngine,
+    engineName: String,
     clock: () -> Long,
     decide: (nowMillis: Long) -> PathDecision,
     timeSource: TimeSource = TimeSource.Monotonic,
@@ -242,10 +230,10 @@ internal fun evaluate(
     keepAnswers: Boolean = false,
 ): Evaluated {
     val start = timeSource.markNow()
-    val acc = Accumulator(engine.name)
+    val acc = Accumulator(engineName)
     val now = guarded(acc) { clock() }
     val dataStates = dataStates(input.snapshot, input.policy, now, input.intermediates)
-    val published = input.snapshot.datasets[Dataset.CRLITE]?.generationId != null
+    val published = input.snapshot.crlite != null
     if (now != null) {
         guarded(acc) {
             val decision = decide(now)
@@ -268,7 +256,7 @@ internal fun evaluate(
         // Step 7 over the keys of the decision the layer left, every path the re-walk completed included, even when an
         // earlier stage recorded the boundary's error: that error stands beside the answers.
         acc.decision?.let { decision ->
-            guarded(acc) { queryCrlite(decision, input.snapshot, published, engine.engine, acc) }
+            guarded(acc) { queryCrlite(decision, input.snapshot, acc) }
         }
     }
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
@@ -277,7 +265,7 @@ internal fun evaluate(
     val answered =
         if (keepAnswers && now != null && !acc.boundaryError) {
             decision?.let {
-                Answered(input, now, it, acc.crlite, acc.layer, published, engine.name, timeSource, chainOf)
+                Answered(input, now, it, acc.crlite, acc.layer, published, engineName, timeSource, chainOf)
             }
         } else {
             null
@@ -329,40 +317,36 @@ private class Outcomes(
 
 /**
  * Decision step 7 (spec §5.1, §4 "Status-to-rule mappings"): one `CrliteQuery(issuerSpkiHash, the leaf's rawSerial,
- * the leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, through the injected engine, and a
- * `Finding.Crlite` per key. With no CRLite generation in the snapshot the engine is never asked: the finding is
- * synthesised as `NO_DATA`, which fires nothing. With no key nothing is queried.
+ * the leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, each asked of the one generation
+ * [snapshot] holds, whatever is published meanwhile, and a `Finding.Crlite` per key. With no CRLite generation in the
+ * snapshot nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key nothing is
+ * queried.
  */
 @OptIn(RevoktInternalApi::class)
 private fun queryCrlite(
     decision: PathDecision,
     snapshot: GenerationSnapshot,
-    published: Boolean,
-    engine: RevocationEngine,
     acc: Accumulator,
 ) {
     if (decision.issuerKeys.isEmpty()) return
     val serial = requireNotNull(decision.serial) { "a decision with leaf-issuer keys carries the leaf's serial" }
+    val generation = snapshot.crlite
     for (key in decision.issuerKeys) {
         val result =
-            if (published) {
-                engine.query(
-                    CrliteQuery
-                        .Builder()
-                        .issuerSpkiHash(key.toByteArray())
-                        .serial(serial)
-                        .scts(decision.scts)
-                        .build(),
-                )
-            } else {
-                CrliteQueryResult.NO_DATA
-            }
+            generation?.prepared?.query(
+                CrliteQuery
+                    .Builder()
+                    .issuerSpkiHash(key.toByteArray())
+                    .serial(serial)
+                    .scts(decision.scts)
+                    .build(),
+            ) ?: CrliteQueryResult.NO_DATA
         acc.crlite +=
             Finding.Crlite
                 .Builder()
                 .result(result)
                 .issuerSpkiSha256(key.toByteArray())
-                .coverageEndMillis(if (published) snapshot.coverageEndMillis else null)
+                .coverageEndMillis(generation?.coverageEndMillis)
                 .build()
     }
 }

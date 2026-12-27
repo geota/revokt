@@ -12,6 +12,7 @@ import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
+import dev.revokt.GenerationFiles
 import dev.revokt.HttpFetcher
 import dev.revokt.KotlinRevocationEngine
 import dev.revokt.Outcome
@@ -45,30 +46,23 @@ import kotlin.test.assertTrue
  * own keys, which has one state, so a later sync from it ends `UNCHANGED`: the install over a generation that revokes
  * the feed host is revokt-engine's `FeedHostRevokedSyncTest`. The fetcher is `JdkHttpFetcher` over a context that
  * trusts the test CA alone, standing for the platform default; each request goes to the loopback host with its path
- * and query kept. The leaf is revoked by an engine that answers `REVOKED` for its serial while a generation is
- * active, so the walker, the data state and the policy run as they do for a filter hit.
+ * and query kept. The leaf is revoked by an engine that answers `REVOKED` for its serial in every
+ * generation, so the walker, the data state and the policy run as they do for a filter hit.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class FeedHostRevokedTest {
-    /** The Kotlin engine, except that [revoked]'s serial is `REVOKED` while a generation is active. */
+    /** The Kotlin engine, except that [revoked]'s serial is `REVOKED` in every generation. */
     private class RevokingEngine(
         private val revoked: ByteArray,
         private val inner: RevocationEngine = KotlinRevocationEngine(),
     ) : RevocationEngine by inner {
-        @Volatile private var live = false
-
-        override fun activate(prepared: PreparedGeneration) {
-            inner.activate(prepared)
-            live = true
+        override fun prepare(generation: GenerationFiles): PreparedGeneration {
+            val real = inner.prepare(generation)
+            return object : PreparedGeneration by real {
+                override fun query(q: CrliteQuery): CrliteQueryResult =
+                    if (q.serial.contentEquals(revoked)) CrliteQueryResult.REVOKED else real.query(q)
+            }
         }
-
-        override fun clear() {
-            live = false
-            inner.clear()
-        }
-
-        override fun query(q: CrliteQuery): CrliteQueryResult =
-            if (live && q.serial.contentEquals(revoked)) CrliteQueryResult.REVOKED else inner.query(q)
     }
 
     /** The recorded exchange's routes, by path: each answers its fixture body, whatever the query. */

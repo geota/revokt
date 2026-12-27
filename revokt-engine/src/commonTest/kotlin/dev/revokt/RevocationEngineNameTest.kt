@@ -16,12 +16,6 @@ class RevocationEngineNameTest {
 
         override fun prepare(generation: GenerationFiles): PreparedGeneration = error("unused")
 
-        override fun activate(prepared: PreparedGeneration): Unit = error("unused")
-
-        override fun query(q: CrliteQuery): CrliteQueryResult = error("unused")
-
-        override val coverageEndMillis: Long? get() = error("unused")
-
         override fun close(): Unit = error("unused")
     }
 

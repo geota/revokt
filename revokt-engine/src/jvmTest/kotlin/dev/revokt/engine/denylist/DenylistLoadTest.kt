@@ -317,7 +317,7 @@ class DenylistLoadTest {
         assertNull(generation.signedTimestampMillis)
         assertSame(file, generation.pathEvidence)
         // #535's invariant: an L1/L2 dataset's generation carries its evidence.
-        val snapshot = GenerationSnapshot(1, mapOf(Dataset.DENYLIST to generation), null)
+        val snapshot = GenerationSnapshot(1, mapOf(Dataset.DENYLIST to generation))
         assertSame(file, snapshot.pathEvidence[Dataset.DENYLIST])
     }
 

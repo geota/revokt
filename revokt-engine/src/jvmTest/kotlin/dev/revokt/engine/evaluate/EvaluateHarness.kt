@@ -25,6 +25,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Verdict
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.walker.DecideContext
@@ -44,11 +45,14 @@ internal const val NOW: Long = WalkerHarness.NOW
 internal const val DAY: Long = 24L * 60 * 60 * 1_000
 
 /**
- * A stub [RevocationEngine] (spec §3.2): [answer] gives each query's result, by issuer key; [queries] records them in
- * order, and [nameReads] counts reads of [name], which is the class's simple name unless [fixedName] is given.
+ * A stub [RevocationEngine] (spec §3.2): [answer] gives each query's result over every [handle] of it, by issuer key;
+ * [queries] records them in order, and [nameReads] counts reads of [name], which is the class's simple name unless
+ * [fixedName] is given.
  */
 internal open class StubEngine(
     private val fixedName: String? = null,
+    /** The coverage end of every generation [handle] makes. */
+    private val coverageEnd: Long = COVERAGE_END,
     private val answer: (ByteString) -> CrliteQueryResult,
 ) : RevocationEngine {
     val queries = ArrayList<CrliteQuery>()
@@ -65,14 +69,22 @@ internal open class StubEngine(
 
     override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not in these tests")
 
-    override fun activate(prepared: PreparedGeneration): Unit = error("not in these tests")
+    /** A generation [id] of this engine, as a snapshot's `CRLITE` entry holds it. */
+    fun handle(id: String): CrliteHandle =
+        CrliteHandle.of(
+            object : PreparedGeneration {
+                override val generationId: String = id
 
-    override fun query(q: CrliteQuery): CrliteQueryResult {
-        queries += q
-        return answer(q.issuerSpkiHash.toByteString())
-    }
+                override val coverageEndMillis: Long = coverageEnd
 
-    override val coverageEndMillis: Long? get() = COVERAGE_END
+                override fun query(q: CrliteQuery): CrliteQueryResult {
+                    queries += q
+                    return answer(q.issuerSpkiHash.toByteString())
+                }
+
+                override fun close(): Unit = error("a published generation is never discarded")
+            },
+        )
 
     override fun close(): Unit = Unit
 
@@ -80,7 +92,10 @@ internal open class StubEngine(
         const val COVERAGE_END: Long = NOW + DAY
 
         /** Answers [result] for every key. */
-        fun always(result: CrliteQueryResult): StubEngine = StubEngine { result }
+        fun always(
+            result: CrliteQueryResult,
+            coverageEnd: Long = COVERAGE_END,
+        ): StubEngine = StubEngine(coverageEnd = coverageEnd) { result }
     }
 }
 
@@ -102,6 +117,18 @@ internal fun generation(
         staleGateOpen = gateOpen,
     )
 
+/** This `CRLITE` generation, if it is one, with [engine]'s handle: what a snapshot's `CRLITE` entry is. */
+internal fun DatasetGeneration.served(
+    engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
+): DatasetGeneration = copy(crlite = generationId?.let(engine::handle))
+
+/** This snapshot with its `CRLITE` generation, if any, [engine]'s; itself for an engine that is no [StubEngine]. */
+internal fun GenerationSnapshot.servedBy(engine: RevocationEngine): GenerationSnapshot {
+    val crlite = datasets[Dataset.CRLITE]
+    if (engine !is StubEngine || crlite?.generationId == null) return this
+    return GenerationSnapshot(generationEpoch, datasets + (Dataset.CRLITE to crlite.served(engine)))
+}
+
 /** The dataset with no generation: the start task found nothing ([pending] false), or has not finished. */
 internal fun noGeneration(pending: Boolean = false): DatasetGeneration =
     DatasetGeneration(
@@ -120,32 +147,33 @@ internal const val EPOCH: Long = 7
 internal fun snapshot(crlite: DatasetGeneration? = generation()): GenerationSnapshot =
     GenerationSnapshot(
         EPOCH,
-        listOfNotNull(crlite?.let { Dataset.CRLITE to it }).toMap(),
-        if (crlite?.generationId != null) StubEngine.COVERAGE_END else null,
+        listOfNotNull(crlite?.let { Dataset.CRLITE to if (it.crlite == null) it.served() else it }).toMap(),
     )
 
-/** One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default. */
+/**
+ * One evaluation of a walker fixture or a hand-made decision, with the stub engine and the fixed clock by default. The
+ * snapshot given is evaluated with its `CRLITE` generation [engine]'s ([servedBy]).
+ */
 @OptIn(RevoktTestingApi::class)
 internal class Run(
     val presented: List<ByteArray>,
     val policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-    val snapshot: GenerationSnapshot = snapshot(),
+    snapshot: GenerationSnapshot = snapshot(),
     val engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     val host: String? = null,
     val clock: () -> Long = { NOW },
     val decide: (Long) -> PathDecision,
 ) {
+    val snapshot: GenerationSnapshot = snapshot.servedBy(engine)
+
     var chainsBuilt = 0
         private set
 
     /** The evaluation; [keepAnswers] keeps step 7's answers for `Evaluated.shadow`, as a shadowed handshake does. */
-    fun evaluate(
-        named: NamedEngine = NamedEngine(engine),
-        keepAnswers: Boolean = false,
-    ): Evaluated =
+    fun evaluate(keepAnswers: Boolean = false): Evaluated =
         evaluate(
             EvaluationInput(presented, host, snapshot, policy.form),
-            named,
+            engine.name,
             clock,
             decide,
             chainOf = { ders, parses ->

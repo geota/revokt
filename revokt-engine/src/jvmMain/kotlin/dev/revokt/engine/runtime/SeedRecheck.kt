@@ -38,7 +38,7 @@ internal class SeedRecheck(
      * - [SeedLoad.Installed]: installed with the seed's generation id (the loader pruned as a sync install does).
      * - [SeedLoad.Adopted]: installed with the id of the adopted generation the loader served, then pointed to.
      * - [SeedLoad.Skipped]: unchanged (the loader wrote only the attempt, or re-flipped the pointer to the generation
-     *   the engine serves).
+     *   the snapshot serves).
      * - [SeedLoad.Unreadable]: `FAILED` with `SEED_UNREADABLE`; [SeedLoad.Absent] and [SeedLoad.ChannelMismatch] too,
      *   for `CRLITE`, which reports a fault of the whole seed; for another part they add nothing, nor does
      *   [SeedLoad.NoPart] (a `seedFormat` 1 seed has no `ONECRL` part).

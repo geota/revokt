@@ -251,7 +251,6 @@ internal class CrliteRollbackTest : CrliteDeltaFixture() {
             GenerationSnapshot(
                 0,
                 mapOf(Dataset.CRLITE to DatasetGeneration(null, null, false, ts, null, false, false)),
-                null,
             ),
         )
         sync(server, now = ts + 2 * hour).assert(SyncOutcome.INSTALLED)
@@ -261,7 +260,7 @@ internal class CrliteRollbackTest : CrliteDeltaFixture() {
     @Test
     fun `a snapshot with no CRLite entry is no generation, so the watermark is not read`() {
         val server = older(installedFirst())
-        snapshot.publish(GenerationSnapshot(0, emptyMap(), null))
+        snapshot.publish(GenerationSnapshot(0, emptyMap()))
         sync(server, now = ts + 2 * hour).assert(SyncOutcome.INSTALLED)
         assertEquals("$older/${delta.id}", live().generationId)
     }

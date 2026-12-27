@@ -151,11 +151,11 @@ internal class OneCrlSeedStep(
     }
 
     /**
-     * The start task's store step for the part (write everything, then activate once; onecrl.md §2), at [nowMillis],
+     * The start task's store step for the part (write everything, then publish once; onecrl.md §2), at [nowMillis],
      * over [read], the seed read the start task's parts share, publishing on [public] ([Staged]). Null with no part to
      * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step; null too once `start()`
      * loaded the part ([loadedSynchronously]). With [boundary], `start()`'s own decode: the part runs nothing once the
-     * boundary stopped, and each of its writes is admitted by it, so its durable commit and `CRLITE`'s activation are one
+     * boundary stopped, and each of its writes is admitted by it, so its durable commit and `CRLITE`'s publish are one
      * unit ([CommitBoundary]).
      */
     fun staging(
@@ -188,14 +188,14 @@ internal class OneCrlSeedStep(
                     }
                 }
             }
-        (read as? SeedRead.Read)?.beforeActivate = { staged.run().let { true } }
+        (read as? SeedRead.Read)?.stageOthers = { staged.run().let { true } }
         return staged
     }
 
     /**
      * `start()`'s own run of the part (spec §4 S bullet, the sole-seed configuration for `ONECRL`): [staged] finished
      * ([Staged.finish]: run unless `CRLITE`'s decode ran it, and published alone unless that decode's publish carried
-     * it), and [read]'s activation hook cleared so the start task's `CRLITE` install does not run it again. Its store
+     * it), and [read]'s staging hook cleared so the start task's `CRLITE` install does not run it again. Its store
      * failures.
      */
     private fun loadedNow(
@@ -203,7 +203,7 @@ internal class OneCrlSeedStep(
         read: SeedRead,
     ): Int {
         val failures = staged.finish()
-        (read as? SeedRead.Read)?.beforeActivate = { true }
+        (read as? SeedRead.Read)?.stageOthers = { true }
         return failures
     }
 
@@ -231,9 +231,9 @@ internal class OneCrlSeedStep(
 
     /**
      * The `ONECRL` part of a start task, published on [public] with `CRLITE`'s step: [run] runs its chain ([recover])
-     * once, publishing into a private reference, between `CRLITE`'s seed `prepare` and `activate` (the read's
-     * [SeedRead.Read.beforeActivate]), and sets [public]'s [SnapshotRef.carry] so `CRLITE`'s publish carries it: an
-     * activation and both datasets in one publish. [release] ends the carry after `CRLITE`'s step; [finish] runs the
+     * once, publishing into a private reference, between `CRLITE`'s seed `prepare` and its publish (the read's
+     * [SeedRead.Read.stageOthers]), and sets [public]'s [SnapshotRef.carry] so `CRLITE`'s publish carries it: both
+     * datasets in one publish. [release] ends the carry after `CRLITE`'s step; [finish] runs the
      * part when it did not run, and publishes it alone when no publish carried it.
      */
     class Staged(
@@ -242,7 +242,6 @@ internal class OneCrlSeedStep(
     ) {
         private var failures: Int? = null
         private var generation: DatasetGeneration? = null
-        private var carried = false
 
         /**
          * Whether [run] ended: it ran the chain, or met a fatal error (the start attempt's, which the read latched and the
@@ -253,11 +252,9 @@ internal class OneCrlSeedStep(
 
         private fun with(next: GenerationSnapshot): GenerationSnapshot {
             val g = generation ?: return next
-            carried = true
             return GenerationSnapshot(
                 next.generationEpoch,
                 next.datasets + (Dataset.ONECRL to g),
-                next.coverageEndMillis,
             )
         }
 
@@ -295,10 +292,12 @@ internal class OneCrlSeedStep(
         fun finish(): Int {
             run()
             release()
-            if (!carried && generation != null) {
-                val current = public.snapshot
+            val current = public.snapshot
+            // Read off the published snapshot, by identity: a publish that carried the part may have failed before
+            // handshakes could read it, and then the part still goes out here.
+            if (generation != null && current.datasets[Dataset.ONECRL] !== generation) {
                 public.publish(
-                    with(GenerationSnapshot(current.generationEpoch + 1, current.datasets, current.coverageEndMillis)),
+                    with(GenerationSnapshot(current.generationEpoch + 1, current.datasets)),
                 )
             }
             return failures ?: 0
@@ -331,7 +330,7 @@ internal class OneCrlSeedStep(
 
     /**
      * Whether the `ONECRL` store reads (its pointer and `updater.json`) at [nowMillis]: `resetState()` checks it before
-     * `CRLITE`'s re-run can activate anything, so a read that would stay unresolved ends the reset first. True with no
+     * `CRLITE`'s re-run can publish anything, so a read that would stay unresolved ends the reset first. True with no
      * `ONECRL` chain. A fatal error propagates.
      */
     @Suppress("TooGenericExceptionCaught") // Any throw of a store read is the read's: it would stay unresolved.
@@ -352,7 +351,7 @@ internal class OneCrlSeedStep(
      * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
      * unresolved, for the next sync to re-read) with a seed loader over [ref], run between `CRLITE`'s `prepare` and
-     * `activate` ([SeedRead.Read.beforeActivate]), else after `CRLITE`'s re-run ([Reseed.finish]), and never once
+     * its publish ([SeedRead.Read.stageOthers]), else after `CRLITE`'s re-run ([Reseed.finish]), and never once
      * [cancelled] (`close()`) is visible. Its store failures go to [count]. Null when the `ONECRL` store does not read
      * ([readable]): the reset ends first.
      */
@@ -369,7 +368,7 @@ internal class OneCrlSeedStep(
             Reseed(cancelled) {
                 if (chain == null) return@Reseed false
                 // A fatal error the part's install caught (its pointer write's, after its private publish) is the
-                // reset's: it stops the activation and fails the call (#563 review).
+                // reset's: it stops the publish and fails the call (#563 review).
                 var fatal: Throwable? = null
                 val keep = chain.onSeedLoad
                 chain.onSeedLoad = { load ->
@@ -385,7 +384,7 @@ internal class OneCrlSeedStep(
                 fatal?.let { throw it }
                 chain.unresolved
             }
-        (read as? SeedRead.Read)?.beforeActivate = reseed::beforeActivate
+        (read as? SeedRead.Read)?.stageOthers = reseed::stage
         return reseed
     }
 
@@ -400,8 +399,8 @@ internal class OneCrlSeedStep(
         private var unresolved: Boolean? = null
         private var fatal: Throwable? = null
 
-        /** `CRLITE`'s activation hook: true (activate) only when not [cancelled] and the part ran with its read resolved. */
-        fun beforeActivate(): Boolean = !cancelled() && !run() && !cancelled()
+        /** `CRLITE`'s staging hook: true (publish) only when not [cancelled] and the part ran, its read resolved. */
+        fun stage(): Boolean = !cancelled() && !run() && !cancelled()
 
         /**
          * After `CRLITE`'s re-run: whether the part's read stays unresolved, running it now unless it ran or the reset

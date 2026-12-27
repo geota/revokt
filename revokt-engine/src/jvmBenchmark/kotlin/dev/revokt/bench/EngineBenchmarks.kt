@@ -23,7 +23,7 @@ import org.openjdk.jmh.annotations.TearDown
 import java.util.concurrent.TimeUnit
 
 /**
- * `KotlinRevocationEngine.query` alone (#146): decision step 7's query for each honest chain, in turn, over each
+ * A prepared generation's `query` alone (#146): decision step 7's query for each honest chain, in turn, over each
  * generation size, so its share of an evaluation is visible. Sampled in nanoseconds.
  */
 @State(Scope.Benchmark)
@@ -52,7 +52,7 @@ public open class QueryBenchmark {
     public fun query(): CrliteQueryResult {
         val q = queries[next]
         next = (next + 1) % queries.size
-        return world.engine.query(q)
+        return world.prepared.query(q)
     }
 }
 

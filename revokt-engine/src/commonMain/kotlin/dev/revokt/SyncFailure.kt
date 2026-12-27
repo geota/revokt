@@ -77,7 +77,7 @@ public enum class SyncFailure(
     /** A placed filter is in an encoding the revocation engine does not list (§3.2). */
     FORMAT_UNSUPPORTED(SyncOutcome.FAILED),
 
-    /** The revocation engine's `prepare` or `activate` threw (§6.5). */
+    /** The revocation engine's `prepare` threw, or prepared another generation than the one it was given (§6.5). */
     ENGINE_FAILED(SyncOutcome.FAILED),
 
     /** A store read, write or pointer flip failed, or the store holds a directory that cannot be this generation (§6.5). */

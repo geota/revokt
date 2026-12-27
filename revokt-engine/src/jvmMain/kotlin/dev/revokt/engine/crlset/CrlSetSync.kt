@@ -209,7 +209,7 @@ internal class CrlSetSync(
             )
         val epoch = current.generationEpoch + 1
         val datasets = current.datasets + (Dataset.CRLSET to published)
-        snapshot.publish(GenerationSnapshot(epoch, datasets, current.coverageEndMillis))
+        snapshot.publish(GenerationSnapshot(epoch, datasets))
         return epoch
     }
 

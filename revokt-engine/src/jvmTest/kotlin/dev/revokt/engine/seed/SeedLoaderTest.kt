@@ -52,7 +52,7 @@ internal class SeedLoaderTest : SeedFixture() {
         assertEquals(listOf(generationId, ts), listOf(load.generationId, load.timestampMillis))
         assertEquals(load.name, live().generationFile)
         assertEquals(emptyList(), load.warnings)
-        assertEquals(generationId, engine.live)
+        assertEquals(generationId, servedId())
         val live = live()
         assertTrue(live.fromSeed)
         assertEquals(1, live.seedFormat)
@@ -197,7 +197,7 @@ internal class SeedLoaderTest : SeedFixture() {
         val now = millis("2026-11-16T00:00:00Z")
         val engine = TestEngine()
         val load = installed(load(Seed(chain = chain(leaf = expired)), now, engine))
-        assertEquals(generationId, engine.live)
+        assertEquals(generationId, servedId())
         assertEquals(generationId, load.generationId)
         val notYet = leaf(validity = window("20261101000000Z", "20261201000000Z"))
         reset()
@@ -509,15 +509,10 @@ internal class SeedLoaderTest : SeedFixture() {
     }
 
     @Test
-    fun `a failed prepare or activate is unreadable, counted, installs nothing and deletes nothing`() {
+    fun `a failed prepare is unreadable, counted, installs nothing and deletes nothing`() {
         val throwing = TestEngine().apply { onPrepare = { error("corrupt") } }
         val prepare = assertUnreadable(load(Seed(), engine = throwing), "the install failed", written = true)
         assertEquals(1, prepare.storeFailures)
-        val activate = TestEngine().apply { onActivate = { error("activate") } }
-        assertEquals(
-            1,
-            assertUnreadable(load(Seed(), engine = activate), "ENGINE_FAILED", written = true).storeFailures,
-        )
     }
 
     @Test

@@ -6,6 +6,8 @@
 package dev.revokt.engine.update
 
 import dev.revokt.CrliteChannel
+import dev.revokt.CrliteQuery
+import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.FilterFormat
 import dev.revokt.Freshness
@@ -32,8 +34,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -42,6 +46,13 @@ import kotlin.test.assertTrue
  */
 internal class InstallTest : InstallFixture() {
     private val generationId = "$TS/${deltaRecord.id}"
+
+    private val anyQuery =
+        CrliteQuery
+            .Builder()
+            .issuerSpkiHash(ByteArray(32) { 3 })
+            .serial(byteArrayOf(1, 2, 3))
+            .build()
 
     @Test
     fun `a generation installs in the 6_5 order and is published, pointed to and recorded`() {
@@ -57,12 +68,13 @@ internal class InstallTest : InstallFixture() {
         assertEquals(false, r.prunable, "an absent pointer before the install: no prune")
         // The blobs were written before the install (UpdateFixtures.pending, as the sync writes each body it fetches).
         assertEquals(listOf("generations/$name", "current", "updater.json"), storage.writes)
-        assertEquals(generationId, engine.live)
+        assertEquals(generationId, servedId())
         assertEquals(StoreRead.Found(Pointer(name, null)), store.pointer())
         assertEquals(1L, (store.updater(now) as StoreRead.Found).value.record.watermarkMillis)
         val s = snapshot.snapshot
         assertEquals(1, s.generationEpoch)
-        assertEquals(engine.inner.coverageEndMillis, s.coverageEndMillis)
+        assertSame(engine.last, s.crlite?.prepared, "the prepared generation itself is published")
+        assertEquals(engine.last?.coverageEndMillis, s.coverageEndMillis)
         assertNotNull(s.coverageEndMillis)
         assertEquals(
             DatasetGeneration(
@@ -74,6 +86,7 @@ internal class InstallTest : InstallFixture() {
                 pending = false,
                 staleGateOpen = false,
                 generationFile = name,
+                crlite = s.crlite,
             ),
             s.datasets.getValue(Dataset.CRLITE),
         )
@@ -113,14 +126,17 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `the epoch advances once per install, after activate and before the pointer flip`() {
-        val atActivate = mutableListOf<Long>()
+    fun `the epoch advances once per install, after the coverage read and before the pointer flip`() {
+        val atCoverage = mutableListOf<Long>()
         val atFlip = mutableListOf<Long>()
-        engine.onActivate = { atActivate += snapshot.snapshot.generationEpoch }
+        engine.coverageEnd = {
+            atCoverage += snapshot.snapshot.generationEpoch
+            it.coverageEndMillis
+        }
         storage.onWrite = { if (it.endsWith("/current")) atFlip += snapshot.snapshot.generationEpoch }
         installed(install(pending()))
         installed(install(pending(TS + 1)))
-        assertEquals(listOf(0L, 1L), atActivate)
+        assertEquals(listOf(0L, 1L), atCoverage)
         assertEquals(listOf(1L, 2L), atFlip)
         assertEquals(2, snapshot.snapshot.generationEpoch)
     }
@@ -130,7 +146,7 @@ internal class InstallTest : InstallFixture() {
         engine.preparedAnswer = { error("the install queried the prepared generation") }
         val r = installed(install(pending()))
         assertEquals(generationId, r.generationId)
-        assertEquals(generationId, engine.live)
+        assertEquals(generationId, servedId())
     }
 
     @Test
@@ -142,53 +158,172 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `a prepare or activate that throws is ENGINE_FAILED, deletes nothing and leaves everything as it was`() {
+    fun `a prepare that throws is ENGINE_FAILED, deletes nothing and leaves everything as it was`() {
         installed(install(pending()))
         val published = snapshot.snapshot
         val pointer = store.pointer()
-        val cases =
-            listOf(
-                true to IllegalArgumentException("corrupt"),
-                true to OutOfMemoryError("prepare"),
-                false to IllegalStateException("closed"),
-                false to OutOfMemoryError("activate"),
-            )
-        for ((inPrepare, thrown) in cases) {
-            val e = TestEngine(inner = engine.inner)
-            val fail = { throw thrown }
-            if (inPrepare) e.onPrepare = { fail() } else e.onActivate = fail
+        for (thrown in listOf(IllegalArgumentException("corrupt"), OutOfMemoryError("prepare"))) {
+            val e = TestEngine(inner = engine.inner).apply { onPrepare = { throw thrown } }
             val p = pending(TS + 1)
             val f = failed(install(p, e))
             assertEquals(SyncFailure.ENGINE_FAILED, f.failure, "$thrown")
-            assertEquals(thrown::class, assertNotNull(f.cause)::class)
+            assertSame(thrown, f.cause)
             assertEquals(1, f.storeFailures)
-            assertEquals(false, f.activated)
+            assertEquals(false, f.served)
             assertUntouched(live = generationId, published = published)
             assertEquals(pointer, store.pointer())
             // The failed generation's file stays, named by no pointer, for the retry to reuse.
             assertIs<StoreRead.Found<*>>(store.readGeneration(nameOf(p)))
-            if (!inPrepare) assertEquals(listOf("${TS + 1}/${deltaRecord.id}"), e.closed)
+        }
+    }
+
+    /** A step between a candidate's prepare and its publish, made to throw by [arm] or to run as [stage]. */
+    private class Fault(
+        val name: String,
+        val failure: SyncFailure = SyncFailure.INTERNAL_ERROR,
+        val stage: () -> Boolean = { true },
+        val arm: InstallTest.(TestEngine) -> Unit = {},
+    )
+
+    @Test
+    fun `a failure before the publish is readable discards the candidate once and leaves everything as it was`() {
+        installed(install(pending()))
+        val published = snapshot.snapshot
+        val pointer = store.pointer()
+        val faults =
+            listOf(
+                Fault("a fatal coverage read") { e -> e.coverageEnd = { throw OutOfMemoryError("coverage") } },
+                Fault("staging", stage = { error("staging") }),
+                Fault("a fatal staging error", stage = { throw OutOfMemoryError("staging") }),
+                Fault("a refused staging", stage = { false }),
+                Fault("the carry") { snapshot.carry = { error("carry") } },
+                Fault("the publish hook") { snapshot.beforePublish = { _, _ -> error("hook") } },
+                Fault("another generation's id", SyncFailure.ENGINE_FAILED) { e -> e.id = { "another" } },
+            )
+        for (fault in faults) {
+            val e = TestEngine(inner = engine.inner)
+            fault.arm(this, e)
+            val f =
+                failed(
+                    install(
+                        pending(TS + 1),
+                        e,
+                        store,
+                        snapshot,
+                        publication,
+                        UpdaterRecord(watermarkMillis = 9),
+                        logger,
+                        stageOthers = fault.stage,
+                    ),
+                )
+            snapshot.carry = null
+            snapshot.beforePublish = null
+            assertEquals(fault.failure, f.failure, fault.name)
+            assertEquals(false, f.served, fault.name)
+            assertEquals(1 to 1, e.prepared.size to e.closed.size, "${fault.name}: discarded once")
+            assertUntouched(live = generationId, published = published)
+            assertEquals(pointer, store.pointer(), fault.name)
+            assertEquals(1L, (store.updater(now) as StoreRead.Found).value.record.watermarkMillis, fault.name)
         }
     }
 
     @Test
-    fun `an InterruptedException from prepare or activate fails the install and keeps the interrupt`() {
+    fun `a publish that throws once readable leaves the generation served and never discards it`() {
+        installed(install(pending()))
+        val pointer = store.pointer()
+        for ((i, thrown) in listOf(IllegalStateException("hook"), OutOfMemoryError("hook")).withIndex()) {
+            var read: CrliteQueryResult? = null
+            snapshot.beforePublish = { _, expose ->
+                expose()
+                read =
+                    snapshot.snapshot.crlite
+                        ?.prepared
+                        ?.query(anyQuery)
+                throw thrown
+            }
+            val f = failed(install(pending(TS + 1 + i)))
+            snapshot.beforePublish = null
+            assertEquals(SyncFailure.INTERNAL_ERROR, f.failure)
+            assertSame(thrown, f.cause)
+            assertEquals(true, f.served)
+            assertEquals("${TS + 1 + i}/${deltaRecord.id}", servedId())
+            assertEquals(emptyList(), engine.closed)
+            assertNotEquals(CrliteQueryResult.ENGINE_ERROR, assertNotNull(read), "a reader in between")
+            assertEquals(read, assertNotNull(snapshot.snapshot.crlite).prepared.query(anyQuery), "and a later one")
+            assertEquals(pointer, store.pointer(), "not flipped")
+        }
+    }
+
+    @Test
+    fun `ownership is by identity - a candidate with the served id closes, the served one stays`() {
+        val p = pending()
+        val name = installed(install(p)).name
+        val served = assertNotNull(snapshot.snapshot.crlite)
+        val answer = served.prepared.query(anyQuery)
+        snapshot.beforePublish = { _, _ -> error("hook") }
+        assertFailsWith<IllegalStateException> { serveStored(name, engine, store, snapshot, false, now, logger) }
+        snapshot.beforePublish = null
+        assertEquals(listOf(generationId, generationId), engine.prepared)
+        assertEquals(listOf(generationId), engine.closed, "the candidate alone")
+        assertSame(served, snapshot.snapshot.crlite)
+        assertEquals(answer, served.prepared.query(anyQuery))
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, assertNotNull(engine.last).query(anyQuery))
+    }
+
+    @Test
+    fun `serveStored whose publish throws once readable propagates and never discards what it served`() {
+        val name = installed(install(pending())).name
+        val before = assertNotNull(snapshot.snapshot.crlite)
+        val e = TestEngine()
+        val hook = IllegalStateException("hook")
+        snapshot.beforePublish = { _, expose ->
+            expose()
+            throw hook
+        }
+        val thrown =
+            assertFailsWith<IllegalStateException> { serveStored(name, e, store, snapshot, false, now, logger) }
+        snapshot.beforePublish = null
+        assertSame(hook, thrown)
+        assertEquals(emptyList(), e.closed)
+        val served = assertNotNull(snapshot.snapshot.crlite)
+        assertSame(e.last, served.prepared)
+        assertEquals(before.prepared.query(anyQuery), served.prepared.query(anyQuery))
+    }
+
+    @Test
+    fun `serveStored discards its candidate on a fatal coverage read, a cancel and a wrong id`() {
+        val name = installed(install(pending())).name
+        val before = snapshot.snapshot
+        val oom = OutOfMemoryError("coverage")
+
+        fun serve(
+            e: TestEngine,
+            cancelled: Boolean = false,
+        ) = serveStored(name, e, store, snapshot, false, now, logger) { cancelled }
+        val fatal = TestEngine().apply { coverageEnd = { throw oom } }
+        assertSame(oom, assertFailsWith<OutOfMemoryError> { serve(fatal) })
+        val cancelled = TestEngine()
+        assertIs<InstallCancelled>(assertIs<StoredServe.Failed>(serve(cancelled, cancelled = true)).cause)
+        val wrong = TestEngine().apply { id = { "another" } }
+        assertIs<StoredServe.Failed>(serve(wrong))
+        for (e in listOf(fatal, cancelled, wrong)) assertEquals(1, e.closed.size)
+        assertSame(before, snapshot.snapshot)
+    }
+
+    @Test
+    fun `an InterruptedException from prepare fails the install and keeps the interrupt`() {
         installed(install(pending()))
         val published = snapshot.snapshot
-        for (stage in listOf("prepare", "activate")) {
-            val e = TestEngine(inner = engine.inner)
-            val interrupt = { throw InterruptedException(stage) }
-            if (stage == "prepare") e.onPrepare = { interrupt() } else e.onActivate = interrupt
-            try {
-                val f = failed(install(pending(TS + 1), e))
-                assertEquals(SyncFailure.ENGINE_FAILED, f.failure, stage)
-                assertIs<InterruptedException>(f.cause)
-                assertTrue(Thread.currentThread().isInterrupted, "the interrupt flag is restored at $stage")
-            } finally {
-                Thread.interrupted()
-            }
-            assertUntouched(live = generationId, published = published)
+        val e = TestEngine(inner = engine.inner).apply { onPrepare = { throw InterruptedException("prepare") } }
+        try {
+            val f = failed(install(pending(TS + 1), e))
+            assertEquals(SyncFailure.ENGINE_FAILED, f.failure)
+            assertIs<InterruptedException>(f.cause)
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt flag is restored")
+        } finally {
+            Thread.interrupted()
         }
+        assertUntouched(live = generationId, published = published)
     }
 
     @Test
@@ -227,7 +362,7 @@ internal class InstallTest : InstallFixture() {
             val f = failed(install(p, engine, layer, snapshot, publication, UpdaterRecord(watermarkMillis = 1), logger))
             assertEquals(SyncFailure.INTERNAL_ERROR, f.failure, "$dataset")
             assertTrue("$dataset is an L1/L2 dataset" in f.cause?.message.orEmpty(), "${f.cause}")
-            assertEquals(false, f.activated)
+            assertEquals(false, f.served)
             assertEquals(0, f.storeFailures)
             assertEquals(emptyList(), engine.prepared, "never offered to prepare")
             assertEquals(emptyList(), storage.writes, "nothing written")
@@ -355,14 +490,14 @@ internal class InstallTest : InstallFixture() {
         storage.fail = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         val f = failed(install(p))
         assertEquals(SyncFailure.STORE_FAILED, f.failure)
-        assertEquals(true, f.activated)
+        assertEquals(true, f.served)
         assertEquals(1, f.storeFailures)
-        assertEquals(generationId, engine.live)
+        assertEquals(generationId, servedId())
         assertEquals(1, snapshot.snapshot.generationEpoch)
         assertEquals(StoreRead.Absent, store.pointer())
         storage.fail = { if (it.endsWith("/updater.json")) IllegalStateException("updater") else null }
         val g2 = pending(TS + 1)
-        assertEquals(true, failed(install(g2)).activated)
+        assertEquals(true, failed(install(g2)).served)
         // g1, which the engine served although no pointer named it, is the fallback (#249).
         assertEquals(StoreRead.Found(Pointer(nameOf(g2), nameOf(p))), store.pointer())
         assertEquals(emptyList(), storage.deletes)
@@ -372,7 +507,7 @@ internal class InstallTest : InstallFixture() {
     fun `a retry after a flip that failed finds its generation file and blobs stored, so it only flips`() {
         val p = pending()
         storage.fail = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        assertEquals(true, failed(install(p)).activated)
+        assertEquals(true, failed(install(p)).served)
         storage.fail = { null }
         storage.writes.clear()
         val r = installed(install(pending()))
@@ -444,12 +579,12 @@ internal class InstallTest : InstallFixture() {
     }
 
     @Test
-    fun `a flip that failed after activation keeps the generation the engine served as the next previous (#249)`() {
+    fun `a flip that failed after the publish keeps the generation served as the next previous (#249)`() {
         val g1 = installed(install(pending()))
         val g2 = installed(install(pending(TS + 1)))
         storage.fail = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         val p3 = pending(TS + 2)
-        assertEquals(true, failed(install(p3)).activated)
+        assertEquals(true, failed(install(p3)).served)
         assertEquals(StoreRead.Found(Pointer(g2.name, g1.name)), store.pointer())
         storage.fail = { null }
         val g4 = installed(install(pending(TS + 3)))
@@ -518,16 +653,11 @@ internal class InstallTest : InstallFixture() {
         // disk-backed GenerationFiles (§4 allows one later) would have to make prune protect the served generation; this
         // test fails if the engine ever reads the store again.
         installed(install(pending()))
-        val q =
-            dev.revokt.CrliteQuery
-                .Builder()
-                .issuerSpkiHash(ByteArray(32) { 3 })
-                .serial(byteArrayOf(1, 2, 3))
-                .build()
-        val before = engine.query(q)
+        val served = assertNotNull(snapshot.snapshot.crlite).prepared
+        val before = served.query(anyQuery)
         storage.inner.names().forEach(storage.inner::delete)
-        assertEquals(before, engine.query(q))
-        assertEquals(generationId, engine.live)
+        assertEquals(before, served.query(anyQuery))
+        assertEquals(generationId, servedId())
     }
 
     @Test

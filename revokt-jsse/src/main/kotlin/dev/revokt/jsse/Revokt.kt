@@ -17,6 +17,7 @@ import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
 import dev.revokt.PlatformTrust
 import dev.revokt.PolicyDiagnostic
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
@@ -807,8 +808,8 @@ public class Revokt private constructor(
      * The sole-seed decode (spec §4 S bullet, §5.1 lifecycle), on [start]'s thread with the factory lock released, so a
      * [trustManager] read meanwhile blocks only for the lock's short holds, then the lock taken again. `STARTING` stays
      * set throughout. A [close] that ran meanwhile flipped the lifecycle to `CLOSED` and set the cancel flag, which the
-     * install reads between `prepare` and `activate`: whether the decode stopped there (outcome (i), the prepared
-     * generation closed) or had activated (outcome (ii), the generation published and left on disk), this throws
+     * install reads between `prepare` and the publish: whether the decode stopped there (outcome (i), the prepared
+     * generation closed) or had published (outcome (ii), the generation left on disk), this throws
      * `IllegalStateException("closed")` once the lock is taken again, with any throw of the decode suppressed in it.
      */
     private fun decodeUnlocked(): Boolean {
@@ -841,7 +842,7 @@ public class Revokt private constructor(
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
      * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
      * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
-     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares or activates a generation
+     * thread's exit awaited, without a deadline, so the engine is never closed while it prepares a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
      * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data meeting `NO_DATA`, and a
      * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
@@ -872,7 +873,7 @@ public class Revokt private constructor(
             }
             // STARTING (spec §5.1 lifecycle): start() has released the lock around its seed decode. Cancel it and wait,
             // unconditionally, until the decoding thread has taken the lock again and left, so that no store lock this
-            // close() did not take is released and engine.close() never runs while prepare or activate does.
+            // close() did not take is released and engine.close() never runs while prepare does.
             if (first) starting.cancel()
             executor = loader
             loader = null
@@ -1004,16 +1005,17 @@ public class Revokt private constructor(
      * Resets the local state (spec §4 `resetState`): in `STARTED` only, on the loader after any in-flight install. Every
      * key the store lists but `store.version` is deleted (never `.lock`), `updater.json` included, so the rollback
      * watermark restarts from the seed's timestamp, or from nothing without a seed (§10). While the published generation
-     * and the engine's stay live, the loader's start task runs again (the seed), then the new generation replaces the
-     * old in one write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot
-     * published and the engine then cleared, in that order. A handshake during the reset is never `NO_DATA` while the
+     * stays served, the loader's start task runs again (the seed), then the new generation replaces the old in one
+     * write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot published. An
+     * evaluation that read the old generation finishes on it. A handshake during the reset is never `NO_DATA` while the
      * previous generation is published. With a fetching source the first sync is queued before the call completes, as
      * the start task's: an automatic trigger, which the due-time gate finds due since the success it reads was deleted,
      * and which a `sync()` from then on joins. Anchor snapshots are untouched; the next evaluation sees the new generation. A call that arrives while a reset is queued or running gets that
      * reset's end and queues none of its own.
      *
-     * Throws [IllegalStateException] in `CREATED`, after [close], when [close] runs before the reset ends, and when a
-     * delete threw (nothing is then re-run and the live generation is kept). Cancelling the caller's coroutine stops
+     * Throws [IllegalStateException] in `CREATED`, after [close], when [close] runs before the reset ends, when a
+     * delete threw (nothing is then re-run and the live generation is kept), and when publishing the new generation
+     * threw. Cancelling the caller's coroutine stops
      * its wait, never the reset.
      */
     @JvmSynthetic
@@ -1052,7 +1054,7 @@ public class Revokt private constructor(
 
     /**
      * The test-data hook (spec testing.md, `FakeRevokt.setRevoked`): on the loader, after any in-flight task, [install]
-     * replaces the engine's own data and returns its generation id, which is then published as the `CRLITE` generation
+     * returns a new prepared generation of the engine's, which is then published as the `CRLITE` generation
      * at the clock's reading with `generationEpoch++` (the runtime's `publishTestGeneration`), and [state] is published
      * again; returns once both are. Nothing else moves: no store write, seed, pin, rollback floor or `updater.json`, no
      * `SyncResult` and no event. No production path calls it.
@@ -1066,7 +1068,7 @@ public class Revokt private constructor(
      */
     @RevoktInternalApi
     @Throws(InterruptedException::class)
-    public fun publishTestGeneration(install: (TestDataEngine) -> String) {
+    public fun publishTestGeneration(install: (TestDataEngine) -> PreparedGeneration) {
         rebuilds.publishTestGeneration(install)
     }
 
@@ -1759,7 +1761,7 @@ internal class Starting(
 
     private var current: Attempt? = null
 
-    /** The cancel flag: set by a `close()` during `STARTING`; the decoding thread reads it between `prepare` and `activate`. */
+    /** The cancel flag: set by a `close()` during `STARTING`; the decode reads it between `prepare` and the publish. */
     @Volatile
     var cancelled = false
         private set

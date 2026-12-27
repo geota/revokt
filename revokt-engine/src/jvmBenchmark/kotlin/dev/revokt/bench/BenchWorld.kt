@@ -12,6 +12,7 @@ import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
 import dev.revokt.Freshness
 import dev.revokt.KotlinRevocationEngine
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
@@ -20,6 +21,7 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.Handshakes
@@ -35,7 +37,7 @@ import dev.revokt.verify.JcaSignatureVerifier
 import java.security.cert.X509Certificate
 
 /**
- * One generation's evaluation world (#146): the Kotlin engine with [generation] prepared and activated, the platform's
+ * One generation's evaluation world (#146): the Kotlin engine with [generation] prepared and published, the platform's
  * anchor snapshot, the default policy, the JCA verifier and the evaluator and handshakes over them, wired as
  * `CrliteRuntime.evaluators` wires a running `Revokt`, with no PKIX fallback (an honest chain never reaches it). The
  * clock is [BenchInputs.NOW].
@@ -48,9 +50,12 @@ internal class BenchWorld(
     val engine: KotlinRevocationEngine = KotlinRevocationEngine()
     private val snapshot: GenerationSnapshot
 
+    /** The prepared generation every evaluation here queries. */
+    val prepared: PreparedGeneration
+
     init {
         val files = generation.files(honest)
-        engine.activate(engine.prepare(files))
+        prepared = engine.prepare(files)
         val crlite =
             DatasetGeneration(
                 generationId = files.generationId,
@@ -60,8 +65,9 @@ internal class BenchWorld(
                 seedFormat = null,
                 pending = false,
                 staleGateOpen = true,
+                crlite = CrliteHandle.of(prepared),
             )
-        snapshot = GenerationSnapshot(1, mapOf(Dataset.CRLITE to crlite), engine.coverageEndMillis)
+        snapshot = GenerationSnapshot(1, mapOf(Dataset.CRLITE to crlite))
     }
 
     /** Signature verifications through any evaluator of this world, since the last [take]. */

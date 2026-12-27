@@ -9,12 +9,15 @@ import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -22,7 +25,7 @@ import dev.revokt.safeLog
 /** How [serveStored] ended: [Served], or [Failed] at a load or an engine step, which the caller counts once. */
 internal sealed interface StoredServe {
     /**
-     * The generation file [name] is live in the engine and published as [generationId]: [generation], as Load read it,
+     * The generation file [name] is published as [generationId]: [generation], as Load read it,
      * so a caller that writes after the publish reads nothing again.
      */
     class Served(
@@ -42,17 +45,18 @@ internal sealed interface StoredServe {
 
 /**
  * Serves the stored generation file [name] (spec §5.1 "one loader task", §6.5 crash recovery): Load, steps 1 to 4, then
- * `engine.prepare` → `engine.activate` → publish the snapshot (`generationEpoch++`), under its file name. Nothing is
- * written to the store. A seed's generation is published `fromSeed`, with its stored `seedFormat`, and its §8 `STALE`
- * gate read from `updater.json` (open with no [fetchingSource], or once `datasetLastAttemptAtMillis ≥
- * seedInstalledAtMillis`). A failure leaves the engine and the snapshot as they were; a throw from the store's reads
- * propagates, since the caller tells a read that threw from one that found nothing (§7.1). Every other throwable from the
- * engine is caught, an `OutOfMemoryError` included, so nothing escapes the loader. [cancelled] is read between `prepare`
- * and `activate` (a rule (b) adoption's commit boundary, spec §5.1 outcome (i)): true closes the prepared generation and
- * fails with [InstallCancelled], nothing activated.
+ * `engine.prepare` → the generation's coverage end → publish the snapshot that holds it (`generationEpoch++`), under
+ * its file name. Nothing is written to the store. A seed's generation is published `fromSeed`, with its stored
+ * `seedFormat`, and its §8 `STALE` gate read from `updater.json` (open with no [fetchingSource], or once
+ * `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`). A failure leaves the snapshot as it was; a throw from the
+ * store's reads propagates, since the caller tells a read that threw from one that found nothing (§7.1). Every
+ * throwable of `prepare` is caught, an `OutOfMemoryError` included; a fatal error of the coverage getter, or a throw of
+ * the publish, propagates as itself, never as a refused generation. [cancelled] is read just before the publish (a rule
+ * (b) adoption's commit boundary, spec §5.1 outcome (i)): true fails with [InstallCancelled], nothing published. The
+ * prepared generation is closed on every end but one that leaves handshakes able to read it ([SnapshotRef.exposes]).
  */
 @OptIn(RevoktInternalApi::class)
-@Suppress("LongParameterList", "TooGenericExceptionCaught") // Its inputs; an engine getter that throws (§3.2).
+@Suppress("LongParameterList", "TooGenericExceptionCaught") // Its inputs; a publish that throws closes the candidate.
 internal fun serveStored(
     name: String,
     engine: RevocationEngine,
@@ -71,79 +75,80 @@ internal fun serveStored(
     val generation = loaded.generation
     val file = generation.file
     // An L1/L2 generation is served with the PathEvidence its own handler builds (onecrl.md §4); there is none here, so
-    // it is refused before the engine sees it, leaving the engine and the snapshot as they were.
+    // it is refused before the engine sees it, leaving the snapshot as it was.
     if (file.dataset in PATH_LAYER_RULES) {
         return StoredServe.Failed("${file.dataset} is an L1/L2 dataset: serving $name needs its path evidence")
     }
     val fromSeed = file.freshness == Freshness.SEED_SIGNED_TIME
     val record = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
-    val gateOpen =
-        !fromSeed || !fetchingSource ||
-            (record?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE) >= (record?.seedInstalledAtMillis ?: Long.MAX_VALUE)
-    activate(name, loaded, engine, cancelled) { t ->
-        if (isFatal(t)) logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t)
-    }?.let { return it }
-    val current = snapshot.snapshot
-    val served =
-        DatasetGeneration(
-            generationId = generation.generationId,
-            freshness = file.freshness,
-            fromSeed = fromSeed,
-            sourceTimestampMillis = generation.timestampMillis,
-            seedFormat = file.seedFormat,
-            pending = false,
-            staleGateOpen = gateOpen,
-            generationFile = name,
-        )
-    val coverageEnd =
+    val gateOpen = !fromSeed || !fetchingSource || attemptedSinceSeed(record)
+    val prepared =
         try {
-            engine.coverageEndMillis
-        } catch (t: Throwable) {
-            absorb(t)
-            null
-        }
-    snapshot.publish(
-        GenerationSnapshot(current.generationEpoch + 1, current.datasets + (file.dataset to served), coverageEnd),
-    )
-    return StoredServe.Served(name, generation.generationId, generation.timestampMillis, generation)
-}
-
-/**
- * [loaded] prepared and activated as [name] in [engine], or how that failed, the engine left as it was: a throw of
- * either step ([failed] is told it first), or [cancelled] true between them ([InstallCancelled]). A prepared generation
- * that is not activated is closed.
- */
-@OptIn(RevoktInternalApi::class)
-@Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable from the engine.
-private inline fun activate(
-    name: String,
-    loaded: LoadedGeneration,
-    engine: RevocationEngine,
-    cancelled: () -> Boolean,
-    failed: (Throwable) -> Unit,
-): StoredServe.Failed? {
-    var prepared: PreparedGeneration? = null
-    val failure =
-        try {
-            val p = engine.prepare(loaded.files).also { prepared = it }
-            if (cancelled()) {
-                InstallCancelled()
-            } else {
-                engine.activate(p)
-                return null
-            }
+            engine.prepare(loaded.files)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            failed(t)
-            t
+            if (isFatal(t)) {
+                afterThrow(t) { logger.safeLog(LogLevel.ERROR, "${store.root}: the engine failed on $name", t) }
+            }
+            return StoredServe.Failed("the engine refused $name: $t", t)
         }
-    try {
-        prepared?.close()
-    } catch (c: Throwable) {
-        absorb(c)
+
+    fun publish(): StoredServe {
+        if (prepared.generationId != generation.generationId) {
+            val wrong = IllegalStateException("the engine prepared ${prepared.generationId}")
+            return StoredServe.Failed("the engine refused $name: $wrong", wrong)
+        }
+        val handle = CrliteHandle.of(prepared)
+        if (cancelled()) return StoredServe.Failed("cancelled before publishing $name", InstallCancelled())
+        val current = snapshot.snapshot
+        val served =
+            DatasetGeneration(
+                generationId = generation.generationId,
+                freshness = file.freshness,
+                fromSeed = fromSeed,
+                sourceTimestampMillis = generation.timestampMillis,
+                seedFormat = file.seedFormat,
+                pending = false,
+                staleGateOpen = gateOpen,
+                generationFile = name,
+                crlite = handle,
+            )
+        snapshot.publish(GenerationSnapshot(current.generationEpoch + 1, current.datasets + (file.dataset to served)))
+        return StoredServe.Served(name, generation.generationId, generation.timestampMillis, generation)
     }
-    if (failure is InstallCancelled) return StoredServe.Failed("cancelled before activating $name", failure)
-    return StoredServe.Failed("the engine refused $name: $failure", failure)
+    val end =
+        try {
+            publish()
+        } catch (t: Throwable) {
+            prepared.discardUnlessExposed(snapshot, t)
+            throw t
+        }
+    if (end is StoredServe.Failed) prepared.discardUnlessExposed(snapshot)
+    return end
+}
+
+/** Whether [record] names an attempt at or after the seed's install, which opens a seed's §8 `STALE` gate. */
+private fun attemptedSinceSeed(record: UpdaterRecord?): Boolean =
+    (record?.datasetLastAttemptAtMillis ?: Long.MIN_VALUE) >= (record?.seedInstalledAtMillis ?: Long.MAX_VALUE)
+
+/**
+ * Closes this generation unless handshakes can read it through [snapshot] ([SnapshotRef.exposes]). A fatal error of the
+ * close propagates, except [after] an earlier fatal one, which stays the first; any other throw is dropped.
+ */
+@OptIn(RevoktInternalApi::class)
+@Suppress("TooGenericExceptionCaught") // An injected engine's close.
+internal fun PreparedGeneration.discardUnlessExposed(
+    snapshot: SnapshotRef,
+    after: Throwable? = null,
+) {
+    if (snapshot.exposes(this)) return
+    afterThrow(after) {
+        try {
+            close()
+        } catch (t: Throwable) {
+            absorb(t)
+        }
+    }
 }
 
 /**
@@ -172,7 +177,6 @@ internal fun publishStored(
         GenerationSnapshot(
             current.generationEpoch + 1,
             current.datasets + (stored.file.dataset to generation),
-            current.coverageEndMillis,
         ),
     )
     return StoredServe.Served(name, stored.generationId, stored.timestampMillis, stored)

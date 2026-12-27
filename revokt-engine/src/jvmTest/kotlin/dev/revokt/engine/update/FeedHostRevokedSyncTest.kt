@@ -8,6 +8,8 @@ package dev.revokt.engine.update
 import dev.revokt.CrliteQuery
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
+import dev.revokt.GenerationFiles
+import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.SyncOutcome
 import dev.revokt.engine.fetch.client
@@ -33,17 +35,23 @@ internal class FeedHostRevokedSyncTest : CrliteDeltaFixture() {
             .serial(byteArrayOf(0x01, 0x23, 0x45))
             .build()
 
-    /** [inner], answering `REVOKED` for [feedHost] while a generation is active, and counting every query. */
+    /** [inner], answering `REVOKED` for [feedHost] in every generation, and counting every query. */
     private class Revoking(
         private val inner: TestEngine,
         private val feedHost: CrliteQuery,
     ) : RevocationEngine by inner {
         val queries = AtomicInteger()
 
-        override fun query(q: CrliteQuery): CrliteQueryResult {
-            queries.incrementAndGet()
-            val hit = q.issuerSpkiHash.contentEquals(feedHost.issuerSpkiHash) && q.serial.contentEquals(feedHost.serial)
-            return if (hit && inner.live != null) CrliteQueryResult.REVOKED else inner.query(q)
+        override fun prepare(generation: GenerationFiles): PreparedGeneration {
+            val real = inner.prepare(generation)
+            return object : PreparedGeneration by real {
+                override fun query(q: CrliteQuery): CrliteQueryResult {
+                    queries.incrementAndGet()
+                    val issuer = q.issuerSpkiHash.contentEquals(feedHost.issuerSpkiHash)
+                    val hit = issuer && q.serial.contentEquals(feedHost.serial)
+                    return if (hit) CrliteQueryResult.REVOKED else real.query(q)
+                }
+            }
         }
     }
 
@@ -66,7 +74,7 @@ internal class FeedHostRevokedSyncTest : CrliteDeltaFixture() {
         val first = "$ts/${delta.id}"
         assertEquals(first, live().generationId)
         // The stored generation revokes the feed host.
-        assertEquals(CrliteQueryResult.REVOKED, engine.query(feedHost))
+        assertEquals(CrliteQueryResult.REVOKED, live().crlite?.prepared?.query(feedHost))
         val asked = engine.queries.get()
 
         next(server, listOf(full, delta2), listOf(tombstone))

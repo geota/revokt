@@ -108,7 +108,6 @@ class StepFourTest {
                 GenerationSnapshot(
                     old.generationEpoch + 1,
                     old.datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
-                    old.coverageEndMillis,
                 )
         }
         // The platform completes an ordinary certificate chain from its own certificate store: the intermediate is

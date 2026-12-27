@@ -370,7 +370,6 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
             dev.revokt.engine.generation.GenerationSnapshot(
                 current.generationEpoch + 1,
                 current.datasets + (Dataset.ONECRL to served.copy(sourceTimestampMillis = now)),
-                current.coverageEndMillis,
             ),
         )
         storage.inner.write("onecrl/all/current", "garbage".encodeToByteArray())

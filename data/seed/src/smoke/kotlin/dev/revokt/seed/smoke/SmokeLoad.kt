@@ -6,29 +6,28 @@
 package dev.revokt.seed.smoke
 
 import dev.revokt.CrliteChannel
+import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.HttpFetcher
-import dev.revokt.KotlinRevocationEngine
 import dev.revokt.MozillaRemoteSettings
-import dev.revokt.PreparedGeneration
-import dev.revokt.RevocationEngine
 import dev.revokt.SeedSource
 import dev.revokt.jsse.Revokt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlin.system.exitProcess
 
 /**
  * The seed jar's smoke load (#145; `smokeLoadSeed<Channel>`): `--channel compat|default`. A `Revokt` on the class path
- * of revokt-jsse and the seed jar alone, through the public builder plus the `@RevoktInternalApi` engine seam (an engine
- * that records the generation it activates), in the sole-seed `ENFORCE` configuration (the
+ * of revokt-jsse and the seed jar alone, through the public builder, in the sole-seed `ENFORCE` configuration (the
  * bundled seed, no fetching source, so `MozillaRemoteSettings.DEFAULT`'s pins and no network): `start()` throws on a seed
- * that is absent or unreadable, and the engine must then hold the seed's generation. `--format` is the `seedFormat` the
- * build wrote, which the bundled `seed.json` must name. Exit 0 on success, 1 otherwise.
+ * that is absent or unreadable, and the published state must then name the seed's generation. `--format` is the
+ * `seedFormat` the build wrote, which the bundled `seed.json` must name. Exit 0 on success, 1 otherwise.
  */
 fun main(args: Array<String>) {
     val list = args.toList()
@@ -90,14 +89,12 @@ fun smokeLoad(
         System.err.println("smoke: the bundled seed.json names seedFormat $named, not the $format the build wrote")
         return 1
     }
-    val engine = Recording(KotlinRevocationEngine())
     val revokt =
         Revokt
             .builder()
             .channel(channel)
             .seed(SeedSource.bundled())
             .enforcement(Enforcement.ENFORCE)
-            .revocationEngine(engine)
             .apply(configure)
             .build()
     return revokt.use {
@@ -107,29 +104,19 @@ fun smokeLoad(
             System.err.println("smoke: start() refused the seed: ${e.message}")
             return 1
         }
-        if (!engine.activated.await(AWAIT_SECONDS, TimeUnit.SECONDS)) {
-            System.err.println("smoke: no generation became live within $AWAIT_SECONDS s")
+        // What handshakes read: the state publishes a generation id only once the snapshot holds the generation.
+        val id =
+            runBlocking {
+                withTimeoutOrNull(AWAIT_MILLIS) {
+                    it.state.mapNotNull { state -> state.dataStates[Dataset.CRLITE]?.generationId }.first()
+                }
+            }
+        if (id == null) {
+            System.err.println("smoke: no generation became live within $AWAIT_MILLIS ms")
             return 1
         }
-        val id = engine.live
         System.err.println("smoke: the seed is live: $id")
-        if (id == null || !Regex("""\d+/.+""").matches(id)) 1 else 0
-    }
-}
-
-/** An engine that records the generation it activates, delegating everything to [inner]. */
-private class Recording(
-    private val inner: RevocationEngine,
-) : RevocationEngine by inner {
-    val activated = CountDownLatch(1)
-
-    @Volatile
-    var live: String? = null
-
-    override fun activate(prepared: PreparedGeneration) {
-        inner.activate(prepared)
-        live = prepared.generationId
-        activated.countDown()
+        if (Regex("""\d+/.+""").matches(id)) 0 else 1
     }
 }
 
@@ -164,4 +151,4 @@ private fun usage(text: String): Nothing {
     exitProcess(2)
 }
 
-private const val AWAIT_SECONDS = 60L
+private const val AWAIT_MILLIS = 60_000L

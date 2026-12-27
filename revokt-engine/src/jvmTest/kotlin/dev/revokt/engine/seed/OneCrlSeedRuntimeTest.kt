@@ -219,10 +219,9 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
             var current = seed2().bytes()
             val runtime = runtime(SeedSource.of { ByteArrayInputStream(current) })
             start(runtime)
-            val engine = runtime.engine as TestEngine
             val oldCrlite = assertNotNull(runtime.dataset(Dataset.CRLITE)?.generationId)
             val oldOneCrl = assertNotNull(runtime.dataset(Dataset.ONECRL)?.generationId)
-            assertEquals(oldCrlite, engine.live)
+            val held = assertNotNull(runtime.snapshot.snapshot.crlite)
             // A newer seed, both parts distinguishable from the served ones.
             current = Seed(ts = ts + hour, oneCrl = partAt(oneTs + hour)).bytes()
             storage.failRead = { if (it == failing) java.io.IOException("disk") else null }
@@ -230,7 +229,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
             assertNotNull(end.failure, "$failing: an unresolved reset does not succeed")
             assertEquals(oldCrlite, runtime.dataset(Dataset.CRLITE)?.generationId, failing)
             assertEquals(oldOneCrl, runtime.dataset(Dataset.ONECRL)?.generationId, failing)
-            assertEquals(oldCrlite, engine.live, "$failing: the engine keeps its generation")
+            assertSame(held, runtime.snapshot.snapshot.crlite, "$failing: the old generation still served")
         }
     }
 

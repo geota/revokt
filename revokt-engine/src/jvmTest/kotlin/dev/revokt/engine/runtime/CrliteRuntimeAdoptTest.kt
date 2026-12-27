@@ -158,7 +158,7 @@ internal class CrliteRuntimeAdoptTest : SeedFixture() {
     }
 
     @Test
-    fun `close() while a sole-seed adoptee's prepare blocks activates nothing, writes nothing and scans no further`() {
+    fun `close() while a sole-seed adoptee's prepare blocks publishes nothing, writes nothing and scans no further`() {
         installedAt(ts + hour)
         installedAt(ts + 2 * hour)
         storage.inner.delete(pointerKey)
@@ -182,10 +182,9 @@ internal class CrliteRuntimeAdoptTest : SeedFixture() {
         closed.set(true)
         release.countDown()
         decode.join(10_000)
-        assertFalse(decoded.get().getOrThrow(), "cancelled before activate: nothing live")
+        assertFalse(decoded.get().getOrThrow(), "cancelled before the publish: nothing live")
         assertEquals(listOf("${ts + 2 * hour}/${delta.id}"), engine.prepared, "the newest alone: no further scan")
         assertEquals(engine.prepared, engine.closed, "the prepared generation closed")
-        assertNull(engine.live)
         assertNull(runtime.served())
         assertEquals(before, contents(), "nothing written")
     }

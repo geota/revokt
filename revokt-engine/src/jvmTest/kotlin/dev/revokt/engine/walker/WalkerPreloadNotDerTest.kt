@@ -21,6 +21,7 @@ import dev.revokt.engine.evaluate.EPOCH
 import dev.revokt.engine.evaluate.Run
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PathEvidence
@@ -84,8 +85,10 @@ class WalkerPreloadNotDerTest {
             }
         return GenerationSnapshot(
             EPOCH,
-            mapOf(Dataset.CRLITE to generation(), Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
-            StubEngine.COVERAGE_END,
+            mapOf(
+                Dataset.CRLITE to generation().served(),
+                Dataset.ONECRL to generation().copy(pathEvidence = evidence),
+            ),
         )
     }
 

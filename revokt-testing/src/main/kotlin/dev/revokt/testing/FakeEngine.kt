@@ -15,20 +15,12 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.engine.runtime.TestDataEngine
 
 /**
- * `FakeRevokt`'s engine (spec testing.md), injected through the §3.2 seam: `name` `"fake"`, no format, so no seed or
- * fetched generation ever reaches [prepare], and no coverage end. Its only data is the revoked set [replace] installs,
- * which `FakeRevokt.setRevoked` does through `Revokt.publishTestGeneration`, on the loader.
- *
- * [query] answers, in order: after [close], `ENGINE_ERROR`; with no set (before the first [replace], or after [clear]),
- * `NO_DATA`; a listed (issuer SPKI, serial) pair, `REVOKED` whatever `q.scts` holds; an empty `q.scts`, `NO_SCTS`; else
- * `NOT_REVOKED`. The third answer is the stated non-conformance of testing.md: §3.2 puts `NO_SCTS` first for every
- * engine, so the engine conformance tests of test-plan.md §9.3 do not run against this engine.
+ * `FakeRevokt`'s engine (spec testing.md), injected through the §3.2 seam: `name` `"fake"` and no format, so no seed or
+ * fetched generation ever reaches [prepare]. Its only data is the revoked set of each generation [replace] builds,
+ * which `FakeRevokt.setRevoked` publishes through `Revokt.publishTestGeneration`, on the loader; an evaluation that
+ * read an earlier one keeps that one's set.
  */
 internal class FakeEngine : TestDataEngine {
-    /** The revoked set's lookup keys ([RevokedSerial.key]); null before the first [replace] and after [clear]. */
-    @Volatile
-    private var revoked: Set<String>? = null
-
     @Volatile
     private var closed = false
 
@@ -39,36 +31,48 @@ internal class FakeEngine : TestDataEngine {
 
     override val name: String get() = "fake"
 
-    override val coverageEndMillis: Long? get() = null
-
     override fun prepare(generation: GenerationFiles): PreparedGeneration =
         error("the fake engine reads no filter format, so no generation is ever offered to it")
 
-    override fun activate(prepared: PreparedGeneration): Unit =
-        error("the fake engine prepares no generation, so none is ever activated")
-
-    override fun clear() {
-        revoked = null
-    }
-
-    override fun query(q: CrliteQuery): CrliteQueryResult {
-        if (closed) return CrliteQueryResult.ENGINE_ERROR
-        val set = revoked ?: return CrliteQueryResult.NO_DATA
-        return when {
-            RevokedSerial.key(q.issuerSpkiHash, q.serial) in set -> CrliteQueryResult.REVOKED
-            q.scts.isEmpty() -> CrliteQueryResult.NO_SCTS
-            else -> CrliteQueryResult.NOT_REVOKED
-        }
-    }
-
-    /** Replaces the revoked set with [serials] and returns the new generation id, `fake/<n>` for the n-th call. */
-    fun replace(serials: Collection<RevokedSerial>): String {
-        revoked = serials.mapTo(HashSet()) { it.key }
+    /** The generation whose revoked set is [serials], `fake/<n>` for the n-th call; served once it is published. */
+    fun replace(serials: Collection<RevokedSerial>): PreparedGeneration {
+        val revoked = serials.mapTo(HashSet()) { it.key }
         calls++
-        return "fake/$calls"
+        return Generation("fake/$calls", revoked)
     }
 
     override fun close() {
         closed = true
+    }
+
+    /**
+     * One immutable revoked set, with no coverage end. [query] answers, in order: after the engine's [close], or once
+     * discarded, `ENGINE_ERROR`; a listed (issuer SPKI, serial) pair ([RevokedSerial.key]), `REVOKED` whatever `q.scts`
+     * holds; an empty `q.scts`, `NO_SCTS`; else `NOT_REVOKED`. The second answer is the stated non-conformance of
+     * testing.md: §3.2 puts `NO_SCTS` first for every engine, so the engine conformance tests of test-plan.md §9.3 do
+     * not run against this engine.
+     */
+    private inner class Generation(
+        override val generationId: String,
+        private val revoked: Set<String>,
+    ) : PreparedGeneration {
+        @Volatile
+        private var discarded = false
+
+        override val coverageEndMillis: Long? get() = null
+
+        override fun query(q: CrliteQuery): CrliteQueryResult =
+            when {
+                closed || discarded -> CrliteQueryResult.ENGINE_ERROR
+                RevokedSerial.key(q.issuerSpkiHash, q.serial) in revoked -> CrliteQueryResult.REVOKED
+                q.scts.isEmpty() -> CrliteQueryResult.NO_SCTS
+                else -> CrliteQueryResult.NOT_REVOKED
+            }
+
+        override fun close() {
+            discarded = true
+        }
+
+        override fun toString(): String = "PreparedGeneration($generationId)"
     }
 }

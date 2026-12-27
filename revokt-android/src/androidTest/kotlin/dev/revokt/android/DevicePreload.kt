@@ -53,7 +53,6 @@ internal fun Revokt.installPreload(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
                     current.datasets + (Dataset.INTERMEDIATES to generation),
-                    current.coverageEndMillis,
                 ),
             )
             publish()

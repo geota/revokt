@@ -493,8 +493,8 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
     }
 
     @Test
-    fun `an activate that throws is ENGINE_FAILED and counts a store failure`() {
-        val engine = TestEngine().apply { onActivate = { error("activate") } }
+    fun `a prepare that throws is ENGINE_FAILED and counts a store failure`() {
+        val engine = TestEngine().apply { onPrepare = { error("prepare") } }
         val run = sync(Server(), engine = engine)
         run.assert(SyncFailure.ENGINE_FAILED)
         assertEquals(1, run.storeFailures)

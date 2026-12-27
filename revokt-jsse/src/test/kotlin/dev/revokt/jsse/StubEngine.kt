@@ -5,8 +5,6 @@
 
 package dev.revokt.jsse
 
-import dev.revokt.CrliteQuery
-import dev.revokt.CrliteQueryResult
 import dev.revokt.FilterFormat
 import dev.revokt.GenerationFiles
 import dev.revokt.PreparedGeneration
@@ -30,12 +28,6 @@ internal class StubEngine(
     override val name: String get() = "stub"
 
     override fun prepare(generation: GenerationFiles): PreparedGeneration = error("not used")
-
-    override fun activate(prepared: PreparedGeneration): Unit = error("not used")
-
-    override fun query(q: CrliteQuery): CrliteQueryResult = CrliteQueryResult.NO_DATA
-
-    override val coverageEndMillis: Long? get() = null
 
     /** The number of close() calls. */
     var closes = 0
