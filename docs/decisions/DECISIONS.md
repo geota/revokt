@@ -2576,7 +2576,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     (`RemoteSecuritySettings.sys.mjs` `onObservePollEnd`; `cert_storage/src/lib.rs:485-549`), not atomic across files.
     Neither stages the set. webpki and Chrome: not applicable (no local CRLite store).
 
-- 2026-12-24 (lead, #576, for the maintainer to confirm): **one evaluation uses one immutable `CRLITE` generation, the
+- 2026-12-24 (lead, #576; confirmed by the maintainer, 2026-12-27): **one evaluation uses one immutable `CRLITE` generation, the
   one its single snapshot read holds, for every issuer key (B178).** Before, each key's query reached the engine's live
   generation on its own, so an install or a reset between two queries could mix answers within one verdict, and store.md
   allowed a new answer under the old epoch.
