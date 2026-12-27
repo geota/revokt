@@ -467,11 +467,15 @@ every required check in Appendix B passes**.
   `check` jobs and `ci-extras` (#211), as their first step. The allow-list in `ci.yml` names only the hosts the
   setup needs: GitHub and its Actions cache and artifact storage, Adoptium, the Gradle distribution and plugin
   portal, Maven Central, Google's Maven, and JetBrains' downloads for the Kotlin/Native compile. Loopback is
-  allowed, so the project's loopback TLS fixtures run; a test that reaches any other host fails the job. A
+  allowed, so the project's loopback TLS fixtures run; a test's connection to any other host fails. A
   test could still reach an allowed host; `NoHttpClientInTests` is the second line. The seed job
   (`release-seed.yml`, section 9) blocks egress too, each job allowing only its own hosts: Mozilla's three
-  Remote Settings hosts are allowed only in its build job. The `static` job and the other workflows stay on `audit`. harden-runner does not run on macOS and Windows, so those two jobs rely on
-  `NoHttpClientInTests` alone; the table marks them advisory.
+  Remote Settings hosts are allowed only in its build job. The fuzz corpus's read and prune jobs and the
+  nightly's Android jobs block too; the other jobs stay on `audit`. harden-runner does not run on macOS and Windows,
+  so those two jobs rely on `NoHttpClientInTests` alone; the table marks them advisory.
+  harden-runner can succeed without its block, so the next step of every blocking job tries two addresses off the
+  list: a job that holds a credential or builds what is published stops if one answers, a test job warns
+  (`test_harden_runner.py`, #604).
 - Coverage: Kover branch floor of 90 % per parser package over the committed replay (§9.1), as a hard rule.
   The path walker, the store, the updater and the fetch layer have floors a little under their measured branch
   coverage (#161: walker 98.96 %, store 94.26 % at f2c54fc; #212: `update` 90.66 % and `fetch` 95.87 % at 22b2191,
@@ -687,7 +691,7 @@ ADR-0006). Done means merged.
 | Vulnerable dependencies | OSV-Scanner (allow-list with expiry) | PR | yes | live |
 | SAST | CodeQL (own job, compile-only) | PR + weekly | yes (with the Kotlin-window exception) | live |
 | Secrets | secret scanning + push protection; `permissions: read-all`; Actions allow-list; Actions may not approve PRs; fork runs need approval | repository settings; actionlint | yes | live (secret scanning and push protection on) |
-| No network in tests | harden-runner `egress-policy: block` with the setup's hosts allowed (Linux `check`, `ci-extras`); `NoHttpClientInTests` (everywhere, and alone on macOS and Windows) | test jobs | Linux yes; macOS/Windows advisory | live (#211); the other jobs and workflows stay on `audit` |
+| No network in tests | harden-runner `egress-policy: block` with the setup's hosts allowed (Linux `check`, `ci-extras`); `NoHttpClientInTests` (everywhere, and alone on macOS and Windows) | test jobs | Linux yes; macOS/Windows advisory | live (#211); section 6 names the other blocking jobs |
 | Workflow hygiene | actionlint; SHA-pinned actions; no `pull_request_target` checkout; `cache-read-only` off `main`; no cache in release/repro jobs | PR job; review | yes | live |
 | Coverage | Kover per-package branch floors | `check` | yes | live |
 | Spec inventory and ratchets | `specStatus` (stale `docs/dev/status.md` or a decreased fixture count fails) | `check` | yes | live |

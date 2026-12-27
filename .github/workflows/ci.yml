@@ -12,7 +12,7 @@
 # The Linux test jobs block egress except to the hosts their setup needs (GitHub and its Actions cache and artifact
 # storage, Adoptium, the Gradle distribution and plugin portal, Maven Central, Google's Maven, and for the
 # Kotlin/Native compile JetBrains' downloads); a test can reach loopback and those hosts, nothing else, and
-# NoHttpClientInTests is the second line. A blocked endpoint fails the job and harden-runner annotates it; add a host
+# NoHttpClientInTests is the second line. A blocked connection fails and harden-runner annotates it; add a host
 # only for a build step, never for a test (CONTRIBUTING §6). The two allow-lists below are copies: keep them equal.
 name: ci
 
@@ -103,6 +103,13 @@ jobs:
             repo1.maven.org:443
             dl.google.com:443
             maven.google.com:443
+      - name: the egress block is in force
+        run: |
+          for ip in 1.1.1.1 9.9.9.9; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
+              echo "::warning::$ip is reachable, so the egress block is not in force"
+            fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -259,6 +266,13 @@ jobs:
             download.jetbrains.com:443
             download-cdn.jetbrains.com:443
             cache-redirector.jetbrains.com:443
+      - name: the egress block is in force
+        run: |
+          for ip in 1.1.1.1 9.9.9.9; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
+              echo "::warning::$ip is reachable, so the egress block is not in force"
+            fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
