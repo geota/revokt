@@ -241,6 +241,17 @@ class StatusCountersTest {
     }
 
     @Test
+    fun `a NOT_DER that keeps an unkeyable leaf's PARSE_FAILED counts it by that reason`() {
+        val rules = setOf(Rule.PARSE_FAILED, Rule.NOT_DER)
+        counters.apply(rejected(Rule.PARSE_FAILED, path(PathStatus.NOT_DER), rules))
+        val s = status()
+        assertEquals(1, s.parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))
+        assertEquals(s.fired.getValue(Rule.PARSE_FAILED), s.parseFailed.values.sum())
+        assertEquals(1, s.fired.getValue(Rule.NOT_DER))
+        assertEquals(1, s.rejects.getValue(Rule.PARSE_FAILED), "rejects follow Verdict.rule")
+    }
+
+    @Test
     fun `the data states, chain sources and the decision's detail are counted per verdict`() {
         val noData = mapOf(Dataset.CRLITE to dataState(setOf(Rule.NO_DATA)))
         val stale = mapOf(Dataset.CRLITE to dataState(stale = true))
