@@ -97,6 +97,8 @@ internal class Enumerated(
  *   yielded: as the first walk keeps the one nearest the root (B143), a shorter path is never yielded beside a longer one
  *   through the same preload certificate, so a listed certificate above it cannot be cut off to make a clean path (B170).
  *
+ * With [strictDer] false it does not skip candidates that are not strict DER, as decide's second walk (B177).
+ *
  * Its findings and counters are not reported: the decision keeps the first walk's.
  */
 @Suppress("LongParameterList") // reconstruct's inputs, then the memo and the visitor.
@@ -108,9 +110,10 @@ internal fun enumerate(
     crossCallMemo: LruMap<Pair<ByteString, ByteString>, VerifyResult>,
     requiredEku: RequiredEku,
     memo: VerificationMemo,
+    strictDer: Boolean = true,
     visit: (WalkPath) -> Boolean,
 ): Enumerated {
-    val walk = Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, true, memo, visit)
+    val walk = Reconstruction(presented, index, verifier, probe, crossCallMemo, requiredEku, strictDer, memo, visit)
     return walk.enumerate()
 }
 

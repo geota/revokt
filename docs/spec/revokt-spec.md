@@ -744,7 +744,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
      `PRELOAD` path as well as an `ANCHOR` one (§7.4 "The walk") → `NOT_DER` (§9.2; `DecideTest`). [M2] A walk whose
      only path is `PRELOAD` and whose fallback found none is `NOT_DER` when an `ANCHOR` path through a certificate that is
      not strict DER exists, and `PATH_BUDGET_EXCEEDED` when the search for one spends its budget; a `PRELOAD` path through
-     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)).
+     such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)) unless step 8 finds that it hides
+     an L1/L2 hit (onecrl.md §4 "Certificates that are not strict DER").
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
      step 1 (or step 1 did not run: the walker-only harness and `Evaluator.evaluate`) → `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` (the walk itself completed) and `FallbackNotUsed(SKIPPED)`.
    - walk `NotFound` and the fallback failed (`FallbackNotUsed(FAILED)`): on a trust-manager binding (and `Revokt.evaluate`, which always runs step 1), **any** such walk
@@ -1404,7 +1405,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139) |
-| `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6 |
+| `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6, 8 |
 | `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6 |
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |

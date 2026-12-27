@@ -22,8 +22,11 @@ class X5uPemFuzzTest {
     }
 
     companion object {
-        /** A BEGIN line: the label, then exactly five dashes with spaces among and after them. */
-        private val BEGIN = Regex("^-----BEGIN (.*?)-(?: *-){4} *$")
+        /**
+         * A BEGIN line: the label, then exactly five dashes with spaces among and after them. Every octet is a character:
+         * Java's `.` and `$` would take 0x85 (NEL in ISO 8859-1) for a line end, which `rustls-pki-types` does not.
+         */
+        private val BEGIN = Regex("^-----BEGIN (.*?)-(?: *-){4} *\\z", RegexOption.DOT_MATCHES_ALL)
 
         /** HT, LF, VT, FF, CR and space. */
         private val WHITESPACE = Regex("[\\t\\n\\x0B\\f\\r ]")

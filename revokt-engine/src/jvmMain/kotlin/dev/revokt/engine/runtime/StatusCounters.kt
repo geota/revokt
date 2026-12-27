@@ -10,6 +10,7 @@ import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.Finding
 import dev.revokt.PathReason
+import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktStatus
 import dev.revokt.Rule
@@ -96,6 +97,10 @@ public class StatusCounters internal constructor() {
         // noIssuer and parseFailed, by the reported reason: a path of that status always fires its rule, so each sums
         // to its fired count. One array over every PathReason; RevoktStatus keeps each map to its status's reasons.
         verdict.path.reason?.let { reasons.incrementAndGet(it.ordinal) }
+        // Step 8's exit (B177) replaces an unkeyable leaf's status and keeps its rule, so its reason is counted here.
+        if (Rule.PARSE_FAILED in verdict.rules && verdict.path.status != PathStatus.PARSE_FAILED) {
+            reasons.incrementAndGet(PathReason.PRODUCER_UNKEYABLE.ordinal)
+        }
         chainSources.incrementAndGet(verdict.path.source.ordinal)
         evaluation.detail?.let {
             if (it.usedFallback) fallbackUsed.increment()
