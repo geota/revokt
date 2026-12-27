@@ -29,6 +29,7 @@ jobs:
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
+          verify-signature: true
           java-version: "21"
       # The Gradle home cache (dependencies, wrapper) is saved from main and read elsewhere, as for check (#262), so a
       # Maven Central rate limit cannot fail this check; CodeQL still observes every compilation: --no-build-cache and
