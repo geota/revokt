@@ -135,7 +135,7 @@ internal object StoreOpen {
     ): Step {
         val bytes =
             try {
-                storage.read(StoreVersion.KEY)
+                storage.read(StoreVersion.KEY, StoreVersion.MAX_BYTES)
             } catch (e: Exception) {
                 return Step.Fallback(WarningCode.STORE_UNREADABLE, "store.version could not be read", e)
             }

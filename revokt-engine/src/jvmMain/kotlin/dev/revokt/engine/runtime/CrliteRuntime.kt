@@ -1373,7 +1373,10 @@ private const val CRLSET_THREW = "the start task's CRLSet step threw"
 private class ActiveStorage(
     @Volatile var target: StorageBackend,
 ) : StorageBackend {
-    override fun read(name: String): ByteArray? = target.read(name)
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? = target.read(name, maxBytes)
 
     override fun write(
         name: String,

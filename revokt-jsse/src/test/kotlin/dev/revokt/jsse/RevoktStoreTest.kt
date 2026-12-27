@@ -53,7 +53,10 @@ class RevoktStoreTest {
     private class MapBackend : StorageBackend {
         private val files = ConcurrentHashMap<String, ByteArray>()
 
-        override fun read(name: String): ByteArray? = files[name]?.copyOf()
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? = files[name]?.copyOf()
 
         override fun write(
             name: String,
