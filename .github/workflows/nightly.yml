@@ -303,7 +303,7 @@ jobs:
       images: ${{ steps.list.outputs.images }}
       minified: ${{ steps.list.outputs.minified }}
     steps:
-      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: block   # the checkout only
           allowed-endpoints: >
@@ -351,7 +351,7 @@ jobs:
       # The image MinifiedConsumerTest runs on (#389); every other image skips its APKs and its run.
       MINIFIED_IMAGE: ${{ needs.android-images.outputs.minified }}
     steps:
-      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           # ci.yml's ci-extras list without JetBrains (no Kotlin/Native compile here); dl.google.com serves the
           # emulator and the images. The Ubuntu archive serves the emulator's system libraries: the runner's
