@@ -2629,5 +2629,3 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     (`get_security_state!`), and its OneCRL and
     CRLite lookups are two, so an update can fall between them; revokt is stricter there. webpki and Chrome: not
     applicable (no local CRLite store).
-
-||||||| ab767a64
