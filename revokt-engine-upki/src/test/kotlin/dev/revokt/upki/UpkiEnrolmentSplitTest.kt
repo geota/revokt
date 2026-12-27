@@ -72,7 +72,10 @@ class UpkiEnrolmentSplitTest {
     private val snapshot =
         GenerationSnapshot(
             1,
-            mapOf(Dataset.CRLITE to DatasetGeneration("g", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true)),
+            mapOf(
+                Dataset.CRLITE to
+                    DatasetGeneration("g", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true),
+            ),
             null,
         )
 
