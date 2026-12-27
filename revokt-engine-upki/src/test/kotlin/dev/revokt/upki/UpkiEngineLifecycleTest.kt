@@ -298,7 +298,7 @@ class UpkiEngineLifecycleTest {
         var calls = 0
         val engine =
             UpkiRevocationEngine(shim, work, 1_000) {
-                if (calls++ == 0) throw oom
+                if (calls++ != 1) throw oom
                 UpkiRevocationEngine.Failures()
             }
         repeat(2) { engine.prepare(generation("g$it")) }
@@ -307,6 +307,8 @@ class UpkiEngineLifecycleTest {
         engine.close()
         assertEquals(shim.handles.toSet(), shim.freed.toSet())
         assertEquals(emptyList(), dirs())
+        engine.close()
+        assertEquals(2, calls, "a closed engine allocates nothing")
     }
 
     @Test

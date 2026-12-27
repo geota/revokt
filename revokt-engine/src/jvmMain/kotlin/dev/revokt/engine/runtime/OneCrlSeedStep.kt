@@ -114,12 +114,12 @@ internal class OneCrlSeedStep(
     private fun loader(
         chain: DatasetChain,
         ref: SnapshotRef,
-        cancelled: () -> Boolean = { false },
-        admit: (() -> Boolean)? = null,
+        boundary: CommitBoundary? = null,
     ): SeedLoader? {
         val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
-        val store = if (admit != null) chain.store.over { AdmittedStorage(it, admit) } else chain.store
+        val store =
+            boundary?.let { b -> chain.store.over { AdmittedStorage(it, b::failed, b::admit) } } ?: chain.store
         return SeedLoader(
             seed,
             store,
@@ -131,7 +131,7 @@ internal class OneCrlSeedStep(
             channel = channel,
             serve = { stored, updater -> chain.serve(stored, updater, true) },
             crliteStore = crlite,
-            cancelled = cancelled,
+            cancelled = { boundary?.stopped() == true },
         )
     }
 
@@ -171,8 +171,7 @@ internal class OneCrlSeedStep(
                 if (boundary.stopped()) {
                     0
                 } else {
-                    val loader = loader(chain, staging, boundary::stopped, boundary::admit)
-                    chain.recover(nowMillis(), read, staging, loader)
+                    chain.recover(nowMillis(), read, staging, loader(chain, staging, boundary))
                 }
             }
         (read as? SeedRead.Read)?.stageOthers = { staged.run().let { true } }
@@ -366,8 +365,7 @@ internal class OneCrlSeedStep(
                     cause?.takeIf(::isFatal)?.let { fatal = it }
                 }
                 try {
-                    val loader = loader(chain, ref, boundary::stopped, boundary::admit)
-                    count(chain.recover(nowMillis(), read, ref, loader))
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, boundary)))
                 } finally {
                     chain.onSeedLoad = keep
                 }

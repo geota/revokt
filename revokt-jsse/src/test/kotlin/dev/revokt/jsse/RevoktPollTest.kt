@@ -15,6 +15,7 @@ import dev.revokt.RevoktLogger
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -27,6 +28,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -320,6 +322,47 @@ class RevoktPollTest {
         assertEquals(30 * minute, timer.next(), "the second consecutive failure")
         assertEquals(2, feed.requests.get())
         assertTrue(loaderThreads(revokt).isNotEmpty())
+    }
+
+    @Test
+    fun `a sync() that joined the first sync gets the logger's fatal error over the clock's plain one`() {
+        val oom = OutOfMemoryError("logger")
+        val queued = CountDownLatch(1)
+        val clock =
+            object : Clock {
+                @Volatile var broken = true
+
+                override fun now(): Instant {
+                    if (broken && Thread.currentThread().name.startsWith("revokt-loader-")) error("clock")
+                    return this@RevoktPollTest.clock.now()
+                }
+            }
+        val revokt =
+            bare()
+                .awaitDataMillis(0)
+                .also {
+                    it.pollTimer = timer
+                    it.clock = clock
+                    it.logger =
+                        RevoktLogger { _, message, _ ->
+                            if ("the clock threw before the first sync" in message) {
+                                clock.broken = false
+                                throw oom
+                            }
+                        }
+                    it.loaderProbe = { queued.await(30, TimeUnit.SECONDS) }
+                }.remoteSettings(remoteSettings())
+                .enforcement(Enforcement.OBSERVE)
+                .ioExecutor(io)
+                .http(Feed())
+                .revocationEngine(engine)
+                .build()
+                .also { opened += it }
+        revokt.start()
+        val joined = revokt.syncAsync()
+        queued.countDown()
+        val thrown = assertFailsWith<ExecutionException> { joined.get(30, TimeUnit.SECONDS) }
+        assertSame(oom, thrown.cause)
     }
 
     @Test

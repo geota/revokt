@@ -555,7 +555,7 @@ public class CrliteRuntime internal constructor(
                 if (skipUntil != null) {
                     skipped = true
                     next = skipUntil
-                } else {
+                } else if (!cancelledByClose) {
                     val step = syncStep(now)
                     first = step.result
                     next = step.nextAtMillis
@@ -563,12 +563,13 @@ public class CrliteRuntime internal constructor(
                 }
             } catch (t: Throwable) {
                 restoreInterrupt(t)
-                notRun = t
                 // syncStep logs its own throwable and returns a fatal one; the clock's is logged here.
                 fatal =
                     firstFatal(t) {
                         if (!clockRead) logger.safeLog(LogLevel.ERROR, "the clock threw before the first sync", t)
                     }
+                // What a caller that joined the first sync gets: the fatal error, whichever of the two it was.
+                notRun = fatal ?: t
             }
         }
         val pendingFatal = logger.guarded("the start task could not clear pending", ::clearPending)
@@ -805,8 +806,8 @@ public class CrliteRuntime internal constructor(
         val read = loader?.takeIf { !attempt.headerFailed }?.let { it.read() }
         // Only a fatal error escapes recover(). Write everything, then publish once: the ONECRL store must read first;
         // CRLite's re-run writes its blobs and generation file, OneCRL's part writes between CRLite's prepare and its
-        // publish (an unresolved one stops it), and that publish's swap is the commit; close() wins only before the
-        // OneCRL part's first write, and after it the unit finishes, as at start() (B179).
+        // publish (an unresolved one stops it), and that publish's swap is the commit; close() wins before the OneCRL
+        // part's first write and once one of its writes failed, else the unit finishes, as at start() (B179).
         // Fatal first: once the read has seen a fatal error, or a swap threw, nothing more is written or published,
         // exactly as once close() cancelled.
         val boundary = CommitBoundary { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }

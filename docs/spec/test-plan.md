@@ -264,8 +264,10 @@ tests; **live checks** are informational.
   a delete that throws at a generation file → the pointer already gone; a re-run whose seed write throws, one `close()`
   interrupts and one that throws a fatal error → nothing swapped, the old generation still answering, the call failed
   (the first fatal error itself, whatever a later step throws), and an interrupt or `close()` that lands once the
-  re-run's `ONECRL` part has begun to write → the re-run finishes, both datasets swapped at once
-  (`OneCrlSeedCommitTest`); a swap that throws before or after the new snapshot is readable → the call failed, the old
+  re-run's `ONECRL` part has begun to write → the re-run finishes when its writes land, both datasets swapped at once
+  (`OneCrlSeedCommitTest`), and with the directory backend, where the interrupt fails the next write → nothing swapped,
+  the call failed, and the next start over that directory serves both parts of the seed (`OneCrlSeedInterruptTest`);
+  a swap that throws before or after the new snapshot is readable → the call failed, the old
   or the new generation served; a reset over a stored synced generation → a
   handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
   recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a

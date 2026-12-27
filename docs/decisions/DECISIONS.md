@@ -2608,21 +2608,29 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     applicable (no local CRLite store).
 
 - 2026-12-26 (lead, for the maintainer to confirm, #579): **a fatal error stops a start task, a re-check or a reset at
-  the first one met, and `close()` never splits the `ONECRL` part's writes on any path (B179).** Before, a fatal
-  `prepare` in the start recovery counted as a refused generation, so the chain went on to `previous`, the next adoption
-  candidate or the seed, decoding again after an `OutOfMemoryError`; and B174's commit unit covered `start()`'s own
-  decode only, so on the loader's start task and in a reset a `close()` could leave a flipped `ONECRL` pointer beside an
-  older `updater.json`.
+  the first one met, and `close()`'s cancellation does not stop the `ONECRL` part between two writes (B179).** Before, a
+  fatal `prepare` in the start recovery counted as a refused generation, so the chain went on to `previous`, the next
+  adoption candidate or the seed, decoding again after an `OutOfMemoryError`; and B174's commit unit covered `start()`'s own
+  decode only, so on the loader's start task and in a reset the cancellation itself could leave a flipped `ONECRL`
+  pointer beside an older `updater.json`.
   - The first fatal error (§5.5) is checked before any further store write, fallback or retry, and is the one delivered;
-    a later throw, a log line's or a failed `addSuppressed`'s included, is at most suppressed in it. The store failure
-    that came with it is still counted.
+    a later throw, a log line's or a failed `addSuppressed`'s included, is at most suppressed in it. A failed
+    `prepare` is still counted as a store failure.
   - One commit boundary for `start()`'s decode, the start task and the reset: a cancellation seen before the part's first
-    write is admitted stops all of it; after that the unit finishes, up to `CRLITE`'s publish or the reset's swap. No
-    first sync starts once `close()` has signalled.
-  - Supersedes in part: B174's "the loader's start task keeps its own cancellation".
+    write is admitted stops all of it; after that it stops no later write, up to `CRLITE`'s publish or the reset's swap.
+    No first sync starts once `close()` has signalled.
+  - The unit is not atomic on disk. `close()` also interrupts the loader, and an interrupt fails the next file write
+    (`ClosedByInterruptException`). Once a write of the unit fails, the cancellation wins again: nothing more is written,
+    `CRLITE` is not published, and a reset keeps its old generations and fails; a start task may still publish the
+    `ONECRL` part alone, in the instance that is closing. Left on disk: the `ONECRL` generation file, perhaps with its
+    pointer flipped, `updater.json` and `CRLITE`'s pointer as they were (absent after a reset's delete). The next start
+    recovers per dataset: the generation the pointer names, or the seed's when none is named or the seed is newer.
+  - Considered and not taken: shielding the writes from the interrupt. It adds machinery to a path a restart repairs.
+  - Supersedes in part: B174's "the loader's start task keeps its own cancellation", and its claim that a `close()`
+    between the pointer and `updater.json` can no longer split them, which a failed write still can.
   - Behaviour that changes: after an `OutOfMemoryError` on the stored `live`, the start attempt ends with no generation
     served, where `previous` could have been; the first sync re-reads the store. A `close()` that lands during a reset's
-    `ONECRL` writes lets that reset commit, where it kept the old generations.
+    `ONECRL` writes lets that reset commit when every one of them lands, where it kept the old generations.
   - Unchanged: a `prepare` that throws in an install is `ENGINE_FAILED`, with the fatal error as its cause, and a sync
     goes on to its other datasets (§6.5).
   - upki, webpki, Firefox and Chrome: no equivalent looked up. The rule is about `VirtualMachineError` on the JVM and

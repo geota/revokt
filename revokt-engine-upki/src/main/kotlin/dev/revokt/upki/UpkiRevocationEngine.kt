@@ -144,6 +144,7 @@ public class UpkiRevocationEngine internal constructor(
      * close() at the end, with the others suppressed ([Failures]).
      */
     override fun close() {
+        if (closeOnce.get()) return
         // Before close() commits: a failed allocation of it afterwards would strand every handle.
         val failures = failures()
         if (!closeOnce.compareAndSet(false, true)) return

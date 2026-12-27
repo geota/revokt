@@ -278,6 +278,22 @@ internal class FirstFatalStepTest : OneCrlSeedFixture() {
     }
 
     @Test
+    fun `close() signalled while the first sync's clock is read starts no sync`() {
+        val server = Server()
+        val runtime = runtime(SeedSource.none(), server)
+        var stored = false
+        val end =
+            runtime.startTaskWithSync(loadSeed = false, afterStoreStep = { stored = true }) {
+                if (stored) runtime.cancelSyncs()
+                now
+            }
+        assertTrue(stored)
+        assertNull(end.firstSync)
+        assertEquals(emptyList(), server.fetcher.requests)
+        assertEquals(emptyMap<String, Any>(), contents(), "no updater record")
+    }
+
+    @Test
     fun `close() before the start task's OneCRL part writes stops it, with nothing published`() {
         val server = Server()
         val runtime = runtime(seed2(), server)
