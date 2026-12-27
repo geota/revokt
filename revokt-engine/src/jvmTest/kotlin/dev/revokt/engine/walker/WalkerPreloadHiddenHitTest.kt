@@ -72,13 +72,14 @@ class WalkerPreloadHiddenHitTest {
         denylist: PathEvidence = listing(),
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
         engine: StubEngine = this.engine,
+        anchors: List<FixtureCert> = listOf(root),
     ): Evaluated {
         val f =
             WalkerFixture(
                 "au",
                 "hidden hit",
                 presented.map { it.der },
-                listOf(root.der),
+                anchors.map { it.der },
                 w.ok,
                 ExpectedWalk.found(listOf(leaf, x)).copy(terminal = TerminalKind.PRELOAD),
                 preload = preload.map { it.der },
@@ -138,6 +139,17 @@ class WalkerPreloadHiddenHitTest {
         assertEquals(PathStatus.FOUND, v.path.status)
         assertEquals(listOf(leaf, x).map { it.bytesHash }, checkNotNull(e.decision).detail.reportedPathSha256s)
         assertEquals(1, engine.queries.size)
+    }
+
+    @Test
+    fun `walker (au) a re-encoded anchor the chain does not reach changes nothing`() {
+        // Every presented certificate is strict DER, so the anchor alone makes step 8 look again.
+        val anchors = listOf(reEncoded(root))
+        val clean = evaluate(listOf(leaf, y), listing(), anchors = anchors).verdict
+        assertEquals(PathStatus.FOUND, assertIs<Verdict.Accepted>(clean).path.status)
+        val listed = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, y), listing(y), anchors = anchors).verdict)
+        assertEquals(setOf(Rule.ONECRL), listed.rules)
+        assertEquals(PathStatus.FOUND, listed.path.status)
     }
 
     @Test
