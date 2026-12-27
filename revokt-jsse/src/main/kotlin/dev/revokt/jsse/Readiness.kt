@@ -28,7 +28,8 @@ import kotlin.time.TimeSource
  *   wakes reads that snapshot), by the loader at `dataDeadline` ([flipped]), and by `close()` ([closed]); never
  *   exceptionally, and never handed to a caller.
  * - [ready], behind `readyFuture()`: completed once the published state is first `ready`, or exceptionally with
- *   `IllegalStateException("closed")` by `close()`. Never handed to a caller either, who gets a dependent future.
+ *   `IllegalStateException("closed")` by `close()` when no `ready` state was published by then ([closed]). Never handed to a
+ *   caller either, who gets a dependent future.
  */
 internal class Readiness(
     private val timeSource: TimeSource,
@@ -44,6 +45,10 @@ internal class Readiness(
     // The Java-facing type of spec §4 `readyFuture(): CompletableFuture<Void>`.
     @Suppress("ForbiddenVoid")
     val ready: CompletableFuture<Void> = CompletableFuture()
+
+    /** Whether a `ready` state was published and has since been replaced ([replacing]). */
+    @Volatile
+    private var wasReady = false
 
     /**
      * At the flip to `STARTED`, marked [at] (spec §5.1 lifecycle: `dataDeadline` is measured from it): the deadline set,
@@ -72,12 +77,27 @@ internal class Readiness(
     }
 
     /**
-     * At `close()`, once the loader has stopped and `pending` is cleared (spec §5.1): a waiting handshake proceeds, and a
-     * pending [ready] fails.
+     * Before each publish replaces the published state, which was ready when [isReady]. A publisher that an inline
+     * collector holds has published its state but not yet called [published]; so that [closed] still knows of it, a ready
+     * state is either the current one or noted here, never neither.
      */
-    fun closed() {
+    fun replacing(isReady: Boolean) {
+        if (isReady) wasReady = true
+    }
+
+    /**
+     * At `close()`, once the loader has stopped and `pending` is cleared (spec §5.1): a waiting handshake proceeds, and a
+     * pending [ready] fails, unless a ready state was published by now: the current one ([isReady], read before this
+     * call, so before [wasReady]) or an earlier one, whose publisher has not completed [ready] yet. One that a publisher
+     * past its lifecycle check published after the flip to `CLOSED` counts too.
+     */
+    fun closed(isReady: Boolean) {
         dataReady.complete(Unit)
-        ready.completeExceptionally(IllegalStateException("closed"))
+        if (isReady || wasReady) {
+            ready.complete(null)
+        } else {
+            ready.completeExceptionally(IllegalStateException("closed"))
+        }
     }
 
     /**
