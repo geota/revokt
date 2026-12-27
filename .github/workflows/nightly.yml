@@ -310,6 +310,13 @@ jobs:
             github.com:443
             api.github.com:443
             codeload.github.com:443
+      - name: the egress block is in force
+        run: |
+          for host in example.com 1.1.1.1; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$host/443" 2>/dev/null; then
+              echo "::error::$host is reachable: harden-runner did not start its block"; exit 1
+            fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -378,6 +385,13 @@ jobs:
             *.archive.ubuntu.com:80
             archive.ubuntu.com:443
             security.ubuntu.com:443
+      - name: the egress block is in force
+        run: |
+          for host in example.com 1.1.1.1; do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/$host/443" 2>/dev/null; then
+              echo "::error::$host is reachable: harden-runner did not start its block"; exit 1
+            fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
