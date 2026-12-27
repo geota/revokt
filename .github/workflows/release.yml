@@ -12,7 +12,8 @@ on:
         description: "SemVer to release (vX.Y.Z); the tag is created by the workflow, never by hand"
         required: true
 
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   build:

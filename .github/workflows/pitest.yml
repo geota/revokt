@@ -16,7 +16,8 @@ on:
         required: false
         default: "update,store,fetch,verify,walker"
 
-permissions: read-all
+permissions:
+  contents: read
 
 concurrency:
   group: pitest

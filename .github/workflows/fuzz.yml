@@ -45,7 +45,8 @@ on:
         type: boolean
         default: false
 
-permissions: read-all
+permissions:
+  contents: read
 
 # One run at a time, so two runs never race to record the same finding. A concurrency group holds one running and one
 # pending run: a second dispatch waits for the first, and a third replaces the pending second.

@@ -451,7 +451,9 @@ every required check in Appendix B passes**.
 - `ci-extras` on Linux/JDK 21: `-Prevokt.ci` (Android lint and Robolectric from 0.3, consumer builds, purity). The
   purity compile has no nightly job: this one runs it on every PR and push.
 - Static (the `static` job): `reuse lint`, `actionlint` (actions pinned by SHA; top-level
-  `permissions: read-all`; no `pull_request_target` with checkout), wrapper validation, labeler. As their
+  `permissions: contents: read`, and a job that needs more names it; `pr-lint`, `protected-paths` and `cooling` also
+  have `pull-requests: read` at the top, `cooling` with `checks: write`;
+  no `pull_request_target` with checkout), wrapper validation, labeler. As their
   own checks: `commitlint` on the title; `pr-lint` (template, trailers, `Spec:` rule, issue link,
   `Independent review` comment in the solo phase; runs on `opened`, `edited`, `synchronize`);
   `protected-paths` (section 5; passes at once in the solo phase); `cooling` (section 8; green at once for other paths, and
@@ -689,7 +691,7 @@ ADR-0006). Done means merged.
 | Dependency updates and licences | Renovate (maintainer-completed); `dependency-review-action` | scheduled; PR | PRs; yes | `dependency-review` live; Renovate: `renovate.json` committed, no Renovate PR yet |
 | Vulnerable dependencies | OSV-Scanner (allow-list with expiry) | PR | yes | live |
 | SAST | CodeQL (own job, compile-only) | PR + weekly | yes (with the Kotlin-window exception) | live |
-| Secrets | secret scanning + push protection; `permissions: read-all`; Actions allow-list; Actions may not approve PRs; fork runs need approval | repository settings; actionlint | yes | live (secret scanning and push protection on) |
+| Secrets | secret scanning + push protection; top-level `permissions: contents: read` (section 6 names three exceptions); Actions allow-list; Actions may not approve PRs; fork runs need approval | repository settings; actionlint | yes | live (secret scanning and push protection on) |
 | No network in tests | harden-runner `egress-policy: block` with the setup's hosts allowed (Linux `check`, `ci-extras`); `NoHttpClientInTests` (everywhere, and alone on macOS and Windows) | test jobs | Linux yes; macOS/Windows advisory | live (#211); section 6 names the other blocking jobs |
 | Workflow hygiene | actionlint; SHA-pinned actions; no `pull_request_target` checkout; `cache-read-only` off `main`; no cache in release/repro jobs | PR job; review | yes | live |
 | Coverage | Kover per-package branch floors | `check` | yes | live |

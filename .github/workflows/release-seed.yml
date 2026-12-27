@@ -56,7 +56,8 @@ on:
         type: string
         default: ""
 
-permissions: read-all
+permissions:
+  contents: read
 
 # One run at a time per ref: a run never stops mid-release, and a newer run waits while one awaits approval, so the
 # floor it reads is current. A group holds one running and one pending run; a third replaces the pending second. Only
