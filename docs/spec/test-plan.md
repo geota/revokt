@@ -1842,8 +1842,9 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   swap and frees the previous handle with `revokt_upki_config_free` once in-flight queries on it drain
   (per-handle in-flight counter), deleting its directory; `PreparedGeneration.close()` without
   `activate` frees the handle and deletes its directory. `Store::from_config` re-opens `index.bin` on
-  every check, so a handle has no state to invalidate. `close()` frees the live handle and deletes the directories.
-  `coverageEndMillis` is read from `index.bin` by revokt's own reader.
+  every check, so a handle has no state to invalidate. `close()` frees the live handle and every prepared one and
+  deletes the directories, each even when another's free throws; a handle a query is still on is freed when it leaves.
+  `coverageEndMillis`, the live generation's and each prepared one's, is read from `index.bin` by revokt's own reader.
 - *Query*: **not** the stock `upki_check_revocation`, which parses the leaf with webpki and
   resolves the issuer by byte-equal subject name and would make the verdict depend on webpki's
   profile. The adapter loads exactly one native artifact, `revokt-upki-shim` (§3 module table), a
@@ -1855,7 +1856,9 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   `upki_check_revocation` does, so the table below is unchanged; upstreaming the check function to
   rustls/upki is attempted but not required. The shim enables upki's `capi` feature and returns
   `ffi.rs`'s own `upki_result`, errors through its `From<Error>`. upki takes no time. Panics surface as
-  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim; a throw from the native call is `ENGINE_ERROR`.
+  `UPKI_ERR_PANICKED` through `catch_unwind` in the shim; a throw from the native call is `ENGINE_ERROR`,
+  and a throw of the free a query runs as the last one out of a discarded generation leaves its answer as it was; a fatal
+  error of either propagates (`UpkiEngineLifecycleTest`).
 - *Result mapping* (fixed; the suite asserts the table):
 
 | upki result | `CrliteQueryResult` | Suite treatment |

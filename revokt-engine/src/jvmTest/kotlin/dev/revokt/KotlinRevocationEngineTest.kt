@@ -20,6 +20,7 @@ import org.junit.jupiter.api.TestFactory
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -27,7 +28,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** `KotlinRevocationEngine` (spec §3.2, §6, #90) over the committed `corpus/clubcard` generations. */
@@ -256,12 +259,46 @@ class KotlinRevocationEngineTest {
         val fake =
             object : PreparedGeneration {
                 override val generationId = "fake"
+                override val coverageEndMillis: Long? = null
 
                 override fun query(q: CrliteQuery) = CrliteQueryResult.NOT_REVOKED
 
                 override fun close() = Unit
             }
         assertFailsWith<IllegalArgumentException> { engine.activate(fake) }
+    }
+
+    @Test
+    fun `a prepared generation's coverage end is its own, whatever is live`() {
+        val short = ClubcardCorpus.generation("short", FilterFormat.V3, v3Full)
+        val open = ClubcardCorpus.generation("open", FilterFormat.V4, v4Synthetic)
+        val engine = KotlinRevocationEngine()
+        val first = engine.prepare(short)
+        val shortEnd = assertNotNull(first.coverageEndMillis)
+        assertNull(engine.coverageEndMillis, "nothing is live yet")
+        engine.activate(first)
+        val second = engine.prepare(open)
+        assertEquals(Long.MAX_VALUE, second.coverageEndMillis)
+        assertEquals(shortEnd, engine.coverageEndMillis)
+        engine.activate(second)
+        assertEquals(shortEnd, first.coverageEndMillis, "a replaced generation keeps its own")
+        assertNull(engine.prepare(ClubcardCorpus.generation("e", FilterFormat.V3, emptyMap())).coverageEndMillis)
+    }
+
+    @Test
+    fun `after the engine's close a prepared generation answers ENGINE_ERROR, activated or not`() {
+        val noScts = anyQuery.newBuilder().scts(emptyList()).build()
+        val engine = KotlinRevocationEngine()
+        val generation = ClubcardCorpus.generation("g", FilterFormat.V3, v3Full)
+        val active = engine.prepare(generation).also { engine.activate(it) }
+        val pending = engine.prepare(generation)
+        assertEquals(CrliteQueryResult.REVOKED, active.query(anyQuery))
+        assertEquals(CrliteQueryResult.REVOKED, pending.query(anyQuery))
+        engine.close()
+        for (prepared in listOf(active, pending)) {
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(anyQuery))
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(noScts), "closed before no SCTs")
+        }
     }
 
     @Test
@@ -348,6 +385,7 @@ class KotlinRevocationEngineTest {
                 override fun prepare(generation: GenerationFiles): PreparedGeneration =
                     object : PreparedGeneration {
                         override val generationId = generation.generationId
+                        override val coverageEndMillis: Long? = null
 
                         override fun query(q: CrliteQuery) = CrliteQueryResult.NO_DATA
 
@@ -424,6 +462,25 @@ class KotlinRevocationEngineTest {
         assertEquals(List(threads) { CrliteQueryResult.ENGINE_ERROR }, afterClose.toList())
     }
 
+    /** Closes [engine] on a thread of its own, so that a close() that never returns fails the test, not hangs it. */
+    private fun closeInTime(engine: KotlinRevocationEngine) {
+        val closing = FutureTask<Unit> { engine.close() }
+        Thread(closing).apply { isDaemon = true }.start()
+        closing.get(10, TimeUnit.SECONDS)
+    }
+
+    /** Spins until [condition] holds, failing after 5 s instead of hanging on an engine that never gets there. */
+    private fun spinUntil(
+        what: String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < deadline, "not reached in time: $what")
+            Thread.onSpinWait()
+        }
+    }
+
     /** An engine whose queries block in [hook] once [armed] is set, with a [drainMillis] drain limit. */
     private class Blocking(
         drainMillis: Long,
@@ -464,6 +521,22 @@ class KotlinRevocationEngineTest {
     }
 
     @Test
+    fun `any throw of an evaluation answers ENGINE_ERROR, and only a fatal error leaves the query`() {
+        lateinit var thrown: Throwable
+        val engine = KotlinRevocationEngine(1_000) { throw thrown }
+        val prepared = engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        for (t in listOf(IllegalStateException("hook"), StackOverflowError("hook"), InterruptedException("hook"))) {
+            thrown = t
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(anyQuery), "$t")
+            assertEquals(t is InterruptedException, Thread.interrupted(), "the interrupt is kept: $t")
+        }
+        val oom = OutOfMemoryError("hook")
+        thrown = oom
+        assertSame(oom, assertFailsWith<OutOfMemoryError> { prepared.query(anyQuery) })
+        engine.close()
+    }
+
+    @Test
     fun `close stops waiting at the drain limit, and the late query answers ENGINE_ERROR`() {
         val b = Blocking(drainMillis = 200)
         b.engine.install(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
@@ -473,10 +546,53 @@ class KotlinRevocationEngineTest {
             val inFlight = pool.submit<CrliteQueryResult> { b.engine.query(anyQuery) }
             assertTrue(b.entered.await(5, TimeUnit.SECONDS))
             val started = System.nanoTime()
-            b.engine.close()
+            closeInTime(b.engine)
             val waitedMillis = (System.nanoTime() - started) / 1_000_000
             assertTrue(waitedMillis in 150..4_000, "close() waited about the drain limit: $waitedMillis ms")
             assertNull(b.engine.coverageEndMillis)
+            b.release.countDown()
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(5, TimeUnit.SECONDS))
+        } finally {
+            b.release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `close waits for an in-flight query on a prepared generation, which keeps its real answer`() {
+        val b = Blocking(drainMillis = 10_000)
+        val prepared = b.engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        val pool = Executors.newSingleThreadExecutor()
+        val closer = Thread { b.engine.close() }
+        try {
+            b.armed.set(true)
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(anyQuery) }
+            assertTrue(b.entered.await(5, TimeUnit.SECONDS))
+            closer.start()
+            // Refused from the moment close() starts; the wait for the parked query is what keeps the closer alive.
+            spinUntil("queries are refused") { prepared.query(anyQuery) == CrliteQueryResult.ENGINE_ERROR }
+            spinUntil("a timed wait") { closer.state == Thread.State.TIMED_WAITING || !closer.isAlive }
+            assertTrue(closer.isAlive, "close() waits while a prepared generation's query is in flight")
+            b.release.countDown()
+            assertEquals(CrliteQueryResult.REVOKED, inFlight.get(5, TimeUnit.SECONDS))
+            closer.join(5_000)
+            assertTrue(!closer.isAlive)
+        } finally {
+            b.release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a prepared generation's query that outlasts the drain answers ENGINE_ERROR`() {
+        val b = Blocking(drainMillis = 50)
+        val prepared = b.engine.prepare(ClubcardCorpus.generation("g", FilterFormat.V3, v3Full))
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            b.armed.set(true)
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(anyQuery) }
+            assertTrue(b.entered.await(5, TimeUnit.SECONDS))
+            closeInTime(b.engine)
             b.release.countDown()
             assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(5, TimeUnit.SECONDS))
         } finally {
