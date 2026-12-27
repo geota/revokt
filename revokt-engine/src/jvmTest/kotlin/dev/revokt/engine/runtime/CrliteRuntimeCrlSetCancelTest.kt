@@ -37,6 +37,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -204,7 +205,7 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         storage.failRead = { if (it == "crlset/full/current") reread else null }
         throwOn = { if ("the store re-read threw" in it) logged else null }
         val first = runtime.syncStep(now + hour)
-        assertTrue(first.fatal === logged || first.fatal === reread, "${first.fatal}")
+        assertSame(reread, first.fatal, "the first of the two")
         throwOn = { null }
         storage.failRead = { null }
         val second = runtime.syncStep(now + 2 * hour)

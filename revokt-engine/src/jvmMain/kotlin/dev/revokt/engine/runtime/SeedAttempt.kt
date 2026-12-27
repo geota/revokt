@@ -48,22 +48,33 @@ internal data class SeedAttempt(
 }
 
 /**
- * One cancellation boundary for the commits of `start()`'s decode (spec §4 S bullet, §5.1 outcome (i); #567): the
- * `ONECRL` part's durable writes (its generation file, pointer and `updater.json`) and `CRLITE`'s publish are one unit.
+ * One cancellation boundary for the commits of `start()`'s decode (spec §4 S bullet, §5.1 outcome (i); #567), of the
+ * start task's store step and of `resetState()`'s re-run (B179): the `ONECRL` part's durable writes (its generation
+ * file, pointer and `updater.json`) and `CRLITE`'s publish are one unit.
  * [cancelled] (`close()`'s signal, or the read's fatal slot) wins only before the first write of that unit is admitted;
- * once one is, the unit finishes: every later write is admitted and `CRLITE` publishes, and `start()` throws `closed`
- * with the data committed (outcome (ii)), never with a pointer beside an older `updater.json`.
+ * once one is, every later write is admitted and `CRLITE` publishes (`start()` then throws `closed` with the data
+ * committed (outcome (ii))), as long as each write lands. After one that throws ([failed]; `close()`'s interrupt fails
+ * a file write), the unit is incomplete and [cancelled] wins again: nothing more is written, and `CRLITE` does not
+ * publish.
  */
 internal class CommitBoundary(
     private val cancelled: () -> Boolean,
 ) {
     private var committed = false
+    private var incomplete = false
 
-    /** Whether the decode stops: cancelled before any write of the unit was admitted. */
+    /** Whether the step stops: cancelled before any write of the unit was admitted, or once one [failed]. */
     @Synchronized
     fun stopped(): Boolean = !committed && cancelled()
 
     /** Admits a write of the unit: false once [stopped]; otherwise the unit has begun, and every later write is admitted. */
     @Synchronized
-    fun admit(): Boolean = !stopped().also { if (!it) committed = true }
+    fun admit(): Boolean = !stopped().also { if (!it && !incomplete) committed = true }
+
+    /** An admitted write threw: the unit stays incomplete. */
+    @Synchronized
+    fun failed() {
+        incomplete = true
+        committed = false
+    }
 }

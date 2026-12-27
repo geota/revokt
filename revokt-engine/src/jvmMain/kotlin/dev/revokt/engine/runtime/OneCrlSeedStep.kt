@@ -19,6 +19,7 @@ import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.seed.SeedLoader
 import dev.revokt.engine.seed.SeedPolicy
 import dev.revokt.engine.seed.SeedRead
+import dev.revokt.engine.seed.fatalSeen
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.over
@@ -113,12 +114,12 @@ internal class OneCrlSeedStep(
     private fun loader(
         chain: DatasetChain,
         ref: SnapshotRef,
-        cancelled: () -> Boolean = { false },
-        admit: (() -> Boolean)? = null,
+        boundary: CommitBoundary? = null,
     ): SeedLoader? {
         val seed = seed ?: return null
         val channel: CrliteChannel = crlite?.crliteChannel ?: return null
-        val store = if (admit != null) chain.store.over { AdmittedStorage(it, admit) } else chain.store
+        val store =
+            boundary?.let { b -> chain.store.over { AdmittedStorage(it, b::failed, b::admit) } } ?: chain.store
         return SeedLoader(
             seed,
             store,
@@ -130,7 +131,7 @@ internal class OneCrlSeedStep(
             channel = channel,
             serve = { stored, updater -> chain.serve(stored, updater, true) },
             crliteStore = crlite,
-            cancelled = cancelled,
+            cancelled = { boundary?.stopped() == true },
         )
     }
 
@@ -154,38 +155,23 @@ internal class OneCrlSeedStep(
      * The start task's store step for the part (write everything, then publish once; onecrl.md §2), at [nowMillis],
      * over [read], the seed read the start task's parts share, publishing on [public] ([Staged]). Null with no part to
      * load (no seed, or no `CRLITE` store): a source's chain then runs in its source's step; null too once `start()`
-     * loaded the part ([loadedSynchronously]). With [boundary], `start()`'s own decode: the part runs nothing once the
-     * boundary stopped, and each of its writes is admitted by it, so its durable commit and `CRLITE`'s publish are one
-     * unit ([CommitBoundary]).
+     * loaded the part ([loadedSynchronously]). The part runs nothing once [boundary] stopped, and each of its writes is
+     * admitted by it, so its durable commit and `CRLITE`'s publish are one unit ([CommitBoundary]).
      */
     fun staging(
         nowMillis: () -> Long,
         read: SeedRead?,
         public: SnapshotRef,
-        boundary: CommitBoundary? = null,
+        boundary: CommitBoundary,
     ): Staged? {
         if (loadedSynchronously) return null
         val chain = chain?.takeIf { seed != null && crlite != null } ?: return null
         val staged =
             Staged(public) { staging ->
-                when {
-                    boundary == null -> {
-                        chain.recover(nowMillis(), read, staging, loader(chain, staging))
-                    }
-
-                    // start()'s decode: nothing once stopped, and every write admitted by the one boundary.
-                    boundary.stopped() -> {
-                        0
-                    }
-
-                    else -> {
-                        chain.recover(
-                            nowMillis(),
-                            read,
-                            staging,
-                            loader(chain, staging, boundary::stopped, boundary::admit),
-                        )
-                    }
+                if (boundary.stopped()) {
+                    0
+                } else {
+                    chain.recover(nowMillis(), read, staging, loader(chain, staging, boundary))
                 }
             }
         (read as? SeedRead.Read)?.stageOthers = { staged.run().let { true } }
@@ -220,6 +206,8 @@ internal class OneCrlSeedStep(
         nowMillis: Long,
     ): Int {
         val failures = staged?.let { loadedNow(it, read) } ?: 0
+        // The attempt's latch: a fatal error leaves start() as itself, never as SEED_UNREADABLE.
+        read.fatalSeen()?.let { throw it }
         ages.noteServed(Dataset.ONECRL, snapshot) { nowMillis }
         check(snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId != null) {
             "${WarningCode.SEED_UNREADABLE}: the seed's ONECRL part did not load, and the seed is ONECRL's only " +
@@ -352,20 +340,20 @@ internal class OneCrlSeedStep(
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
      * unresolved, for the next sync to re-read) with a seed loader over [ref], run between `CRLITE`'s `prepare` and
      * its publish ([SeedRead.Read.stageOthers]), else after `CRLITE`'s re-run ([Reseed.finish]), and never once
-     * [cancelled] (`close()`) is visible. Its store failures go to [count]. Null when the `ONECRL` store does not read
-     * ([readable]): the reset ends first.
+     * [boundary] stopped; its writes and the reset's swap are one unit of it, as at `start()`. Its store failures go to
+     * [count]. Null when the `ONECRL` store does not read ([readable]): the reset ends first.
      */
     fun reseeding(
         nowMillis: () -> Long,
         ref: SnapshotRef,
         read: SeedRead?,
         count: (Int) -> Unit,
-        cancelled: () -> Boolean,
+        boundary: CommitBoundary,
     ): Reseed? {
         if (!readable(nowMillis)) return null
         val chain = chain
         val reseed =
-            Reseed(cancelled) {
+            Reseed(boundary::stopped) {
                 if (chain == null) return@Reseed false
                 // A fatal error the part's install caught (its pointer write's, after its private publish) is the
                 // reset's: it stops the publish and fails the call (#563 review).
@@ -377,7 +365,7 @@ internal class OneCrlSeedStep(
                     cause?.takeIf(::isFatal)?.let { fatal = it }
                 }
                 try {
-                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, cancelled) { !cancelled() }))
+                    count(chain.recover(nowMillis(), read, ref, loader(chain, ref, boundary)))
                 } finally {
                     chain.onSeedLoad = keep
                 }

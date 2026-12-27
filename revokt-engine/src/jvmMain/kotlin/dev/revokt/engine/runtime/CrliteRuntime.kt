@@ -69,8 +69,10 @@ import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.absorb
+import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.firstFatal
 import dev.revokt.engine.walker.isFatal
+import dev.revokt.engine.walker.keepFirst
 import dev.revokt.engine.walker.lruMap
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -500,7 +502,6 @@ public class CrliteRuntime internal constructor(
         skipFirst: () -> Boolean = { true },
         nowMillis: () -> Long,
     ): StartTaskEnd {
-        var fatal: Throwable? = null
         // One read of the seed for every part this start task loads (onecrl.md §2): start()'s, else a fresh one.
         val a = attempt
         // The body is read only for a part still to load: not for a seed start() already left live (a retry of fixture
@@ -509,35 +510,43 @@ public class CrliteRuntime internal constructor(
         val read = a.read ?: loader?.takeIf { loadSeed }?.let { if (needed) it.read(a.header) else NOTHING_LEFT }
         attempt = a.consumed()
         // Write everything, then publish once (onecrl.md §2): the ONECRL part writes between CRLite's seed prepare and
-        // its publish, which carries both datasets.
-        val staged = oneCrlSeed.staging(nowMillis, read, snapshot)
-        try {
-            if (!seededSynchronously) settle(recover(nowMillis, withSeed = loadSeed, read = read))
-        } catch (t: Throwable) {
-            restoreInterrupt(t)
-            if (isFatal(t)) fatal = t
-            logger.safeLog(LogLevel.ERROR, "the start task's store step threw", t)
-        } finally {
-            staged?.release()
-        }
+        // its publish, which carries both datasets. close()'s cancellation wins only before the first write of that unit.
+        val boundary = CommitBoundary { syncsCancelled() || read.fatalSeen() != null }
+        val staged = oneCrlSeed.staging(nowMillis, read, snapshot, boundary)
+        // From here on, no throw leaves the task before its end, and the first fatal error is the one it ends with.
+        var fatal =
+            logger.guarded("the start task's store step threw") {
+                try {
+                    if (!seededSynchronously) {
+                        settle(recover(nowMillis, withSeed = loadSeed, read = read, cancelled = boundary::stopped))
+                    }
+                } finally {
+                    staged?.release()
+                }
+            }
         // The start attempt's latch: a fatal error a load of the shared read met, wherever it was caught (an install's
         // staging hook included), ends the task with that error, before any other part, retry or sync (#589 review).
         fatal = read.fatalSeen() ?: fatal
         // The source's other datasets, each from its own pointer (§6.5 crash recovery), whatever CRLite's step did; one
         // that does not run here stays unresolved, so its first sync re-reads it first (fail closed).
-        fatal = fatal ?: guarded(OTHERS_THREW) { counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged)) }
+        fatal =
+            fatal ?: logger.guarded(OTHERS_THREW) {
+                counters.storeFailures(oneCrlSeed.others(nowMillis, read, staged))
+            }
         // The CRLSet's own pointer (crlset.md); one that does not run here stays unresolved for its first sync.
-        fatal = fatal ?: guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
-        reportNoData()
+        fatal = fatal ?: logger.guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
+        val reportFatal = logger.guarded("the start task's NO_DATA report threw", ::reportNoData)
+        fatal = fatal ?: reportFatal
         // The install's publish (spec §4 `state`), before the first sync's fetches.
-        val publishFatal = guarded("the start task's publish threw", afterStoreStep)
+        val publishFatal = logger.guarded("the start task's publish threw", afterStoreStep)
         fatal = fatal ?: publishFatal
         var next: Long? = null
         var first: SyncResult? = null
         var skipped = false
         // Why no first sync ran although a fetching source is configured: the store step's fatal error or the clock's.
         var notRun: Throwable? = fatal
-        if (polls && fatal == null) {
+        // None starts once close() signalled: it would re-read, and write, what the store step left at the signal.
+        if (polls && fatal == null && !cancelledByClose) {
             var clockRead = false
             try {
                 val now = nowMillis()
@@ -546,7 +555,7 @@ public class CrliteRuntime internal constructor(
                 if (skipUntil != null) {
                     skipped = true
                     next = skipUntil
-                } else {
+                } else if (!cancelledByClose) {
                     val step = syncStep(now)
                     first = step.result
                     next = step.nextAtMillis
@@ -554,35 +563,19 @@ public class CrliteRuntime internal constructor(
                 }
             } catch (t: Throwable) {
                 restoreInterrupt(t)
-                if (isFatal(t)) fatal = t
-                notRun = t
                 // syncStep logs its own throwable and returns a fatal one; the clock's is logged here.
-                if (!clockRead) logger.safeLog(LogLevel.ERROR, "the clock threw before the first sync", t)
+                fatal =
+                    firstFatal(t) {
+                        if (!clockRead) logger.safeLog(LogLevel.ERROR, "the clock threw before the first sync", t)
+                    }
+                // What a caller that joined the first sync gets: the fatal error, whichever of the two it was.
+                notRun = fatal ?: t
             }
         }
-        try {
-            clearPending()
-        } catch (t: Throwable) {
-            restoreInterrupt(t)
-            if (isFatal(t) && fatal == null) fatal = t
-            logger.safeLog(LogLevel.ERROR, "the start task could not clear pending", t)
-        }
+        val pendingFatal = logger.guarded("the start task could not clear pending", ::clearPending)
+        fatal = fatal ?: pendingFatal
         return StartTaskEnd(next, first, notRun.takeIf { first == null && polls && !skipped }, fatal, skipped)
     }
-
-    /** Runs [block], logging a throw as [what]; returns a fatal one, for the start task to rethrow at its end. */
-    @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
-    private fun guarded(
-        what: String,
-        block: () -> Unit,
-    ): Throwable? =
-        try {
-            block()
-            null
-        } catch (t: Throwable) {
-            restoreInterrupt(t)
-            firstFatal(t) { logger.safeLog(LogLevel.ERROR, what, t) }
-        }
 
     /**
      * How the start task ended ([startTaskWithSync]): when the loader syncs next ([nextAtMillis], null when nothing
@@ -653,14 +646,15 @@ public class CrliteRuntime internal constructor(
     private fun runSyncStep(nowMillis: Long): SyncStep {
         val sync =
             updater ?: return loader?.let { seedSync(it, nowMillis) }
-                ?: SyncStep(ended(SyncOutcome.UNCHANGED, null, nowMillis, null), null, null)
+                ?: SyncStep(stepResult(SyncOutcome.UNCHANGED, null, nowMillis, null, sourceId), null, null)
         var result: SyncResult? = null
         // One seed read for every re-read this sync runs, CRLite's and each other dataset's (B172), read only if one runs.
         val read = lazy { loader?.takeIf { !attempt.headerFailed }?.read() }
         return try {
             if (storeReadUnresolved) {
                 reRead(nowMillis, read.value)?.let {
-                    return SyncStep(ended(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null), it, null)
+                    val held = stepResult(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null, sourceId)
+                    return SyncStep(held, it, null)
                 }
             }
             val run = sync.syncOnce(nowMillis) { read.value }
@@ -672,12 +666,12 @@ public class CrliteRuntime internal constructor(
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            val fatal = isFatal(t)
-            logger.safeLog(LogLevel.ERROR, if (fatal) "the sync threw a fatal error, rethrown" else "the sync threw", t)
+            // A fatal error that already failed the sync came before a fatal one of reporting it.
+            val earlier = result?.cause?.takeIf { isFatal(it) && isFatal(t) }
             SyncStep(
-                result ?: ended(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t),
+                result ?: stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId),
                 PollSchedule.retryAtMillis(nowMillis),
-                t.takeIf { fatal },
+                logger.syncThrew(t, earlier),
             )
         }
     }
@@ -712,14 +706,15 @@ public class CrliteRuntime internal constructor(
                 } else {
                     loader.load(nowMillis, sync = true, read = read).also { gate.noteSuccess(nowMillis, it.written) }
                 }
-            val loads =
-                listOfNotNull(Dataset.CRLITE to crlite, oneCrlSeed.recheck(nowMillis, read, counters::storeFailures))
-            SyncStep(SeedRecheck(counters, logger).result(loads, nowMillis), null, null)
+            // Fatal first: once the read has seen a fatal error, the other part's store step does not run.
+            val oneCrl =
+                if (read.fatalSeen() == null) oneCrlSeed.recheck(nowMillis, read, counters::storeFailures) else null
+            val loads = listOfNotNull(Dataset.CRLITE to crlite, oneCrl)
+            SyncStep(SeedRecheck(counters, logger, read.fatalSeen()).result(loads, nowMillis), null, null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            val fatal = isFatal(t)
-            logger.safeLog(LogLevel.ERROR, if (fatal) "the sync threw a fatal error, rethrown" else "the sync threw", t)
-            SyncStep(ended(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t), null, t.takeIf { fatal })
+            val result = stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId)
+            SyncStep(result, null, logger.syncThrew(t))
         }
 
     /**
@@ -733,14 +728,6 @@ public class CrliteRuntime internal constructor(
         public val nextAtMillis: Long?,
         public val fatal: Throwable?,
     )
-
-    /** A result for a sync that ended before [RemoteSettingsSync.syncOnce] ran, or after it threw ([syncStep]). */
-    private fun ended(
-        outcome: SyncOutcome,
-        failure: SyncFailure?,
-        nowMillis: Long,
-        cause: Throwable?,
-    ): SyncResult = stepResult(outcome, failure, nowMillis, cause, sourceId)
 
     /**
      * The start task's store step again (#147), for [sync] while [storeReadUnresolved]: no sync while it does not
@@ -819,18 +806,22 @@ public class CrliteRuntime internal constructor(
         val read = loader?.takeIf { !attempt.headerFailed }?.let { it.read() }
         // Only a fatal error escapes recover(). Write everything, then publish once: the ONECRL store must read first;
         // CRLite's re-run writes its blobs and generation file, OneCRL's part writes between CRLite's prepare and its
-        // publish (an unresolved one stops it), and that publish's swap is the commit; close() is checked up to it.
+        // publish (an unresolved one stops it), and that publish's swap is the commit; close() wins before the OneCRL
+        // part's first write and once one of its writes failed, else the unit finishes, as at start() (B179).
         // Fatal first: once the read has seen a fatal error, or a swap threw, nothing more is written or published,
         // exactly as once close() cancelled.
-        val stop = { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }
+        val boundary = CommitBoundary { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }
         val clocks = PartClocks(nowMillis)
         val fatal =
-            guarded("resetState()'s store step threw") {
+            logger.guarded("resetState()'s store step threw") {
+                // The read's own fatal error: not even the probe of the store runs.
+                read.fatalSeen()?.let { throw it }
                 val part =
-                    oneCrlSeed.reseeding(clocks.of(Dataset.ONECRL), reloaded, read, counters::storeFailures, stop)
+                    oneCrlSeed.reseeding(clocks.of(Dataset.ONECRL), reloaded, read, counters::storeFailures, boundary)
                         ?: return@guarded
                 val clock = clocks.of(Dataset.CRLITE)
-                recovery = recover(clock, !attempt.headerFailed, reloaded, seedLoader(reloaded), read, stop)
+                recovery =
+                    recover(clock, !attempt.headerFailed, reloaded, seedLoader(reloaded), read, boundary::stopped)
                 oneCrlUnresolved = part.finish()
             }
         // Once the swap committed, the reset is complete whatever followed. Before that, any dataset's unresolved read,
@@ -838,7 +829,7 @@ public class CrliteRuntime internal constructor(
         // error met anywhere (the store step, a load's installer, store or coverage getter, the recovery) fails the
         // call once the state is consistent, and so does any swap that threw: never a success (#563 review).
         val seen = reloaded.firstMet(read.fatalSeen(), fatal, recovery?.cause)
-        val settled = reloaded.settled(recovery, oneCrlUnresolved || seen != null, syncsCancelled())
+        val settled = reloaded.settled(recovery, oneCrlUnresolved || seen != null, boundary.stopped())
         if (settled != null) reloaded.swapRest()
         if (settled == null || reloaded.committed == null) return keptLive(reloaded.end(logger, recovery?.cause, seen))
         val first =
@@ -919,6 +910,9 @@ public class CrliteRuntime internal constructor(
         val failed = LinkedHashSet<String>()
         val faults = HashSet<String>()
         var counted = 0
+        var reported = false
+        // The seed read whose latch the step's passes stop on: [read], else the step's own.
+        var seen = read
         // Read once, and only when a step needs it: an empty store with no seed reads no clock here.
         val nowMillis by lazy(clock)
 
@@ -933,17 +927,23 @@ public class CrliteRuntime internal constructor(
             }
         }
 
-        fun done(
-            unresolved: Boolean,
-            live: Boolean = false,
-            cause: Throwable? = null,
-        ): Recovery {
+        fun count() {
+            if (reported) return
+            reported = true
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
             // Noted for [startStoreFailures], counted for status(), and logged.
             startStoreFailures = counted
             counters.storeFailures(counted)
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
+        }
+
+        fun done(
+            unresolved: Boolean,
+            live: Boolean = false,
+            cause: Throwable? = null,
+        ): Recovery {
+            count()
             // Once, from the generation the step leaves served: a later pass may replace one it served first.
             // reset() notes its own, once its swap committed.
             if (ref === snapshot) seedAges.noteServed(store.dataset, ref) { nowMillis }
@@ -955,7 +955,7 @@ public class CrliteRuntime internal constructor(
                     ?: return chain().let { done(unresolved = false, live = it == StartChain.LIVE) }
             // One read of the seed for every pass, and for the other parts of this logical load (onecrl.md §2); the
             // passes track the adoptees the engine refused and stop on the read's latched fatal error (#589 review).
-            val passes = StartPasses(seeds, read ?: seeds.read(), failed)
+            val passes = StartPasses(seeds, read ?: seeds.read().also { seen = it }, failed)
             // The generation the chain fell back to, served: no seed pass adopts it again (#336), so it decodes once.
             var served: String? = null
             // At start nothing is served yet, so each pass that does not end fails a generation: this bound suffices.
@@ -997,7 +997,11 @@ public class CrliteRuntime internal constructor(
             done(unresolved = true)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            if (isFatal(t)) throw t
+            if (isFatal(t)) {
+                val first = keepFirst(seen.fatalSeen() ?: t, t)
+                afterThrow(first, ::count)
+                throw first
+            }
             logger.safeLog(LogLevel.WARN, "${store.root}: a store read of the recovery chain threw", t)
             done(unresolved = true, cause = t)
         }

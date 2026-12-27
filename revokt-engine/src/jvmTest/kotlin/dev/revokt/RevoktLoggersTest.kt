@@ -68,4 +68,15 @@ class RevoktLoggersTest {
         throwing(LinkageError()).safeLog(LogLevel.INFO, "swallowed")
         assertFailsWith<OutOfMemoryError> { throwing(OutOfMemoryError()).safeLog(LogLevel.INFO, "rethrown") }
     }
+
+    @Test
+    fun `safeLog keeps a logger's fatal error as suppressed in the fatal error it reports`() {
+        val first = OutOfMemoryError("first")
+        val later = OutOfMemoryError("later")
+        val logger = RevoktLogger { _, _, _ -> throw later }
+        logger.safeLog(LogLevel.INFO, "the first is the caller's to deliver", first)
+        assertEquals(listOf<Throwable>(later), first.suppressed.toList())
+        val plain = IllegalStateException()
+        assertSame(later, assertFailsWith<OutOfMemoryError> { logger.safeLog(LogLevel.INFO, "plain", plain) })
+    }
 }

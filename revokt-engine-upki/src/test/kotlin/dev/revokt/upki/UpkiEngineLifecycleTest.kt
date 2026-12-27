@@ -292,6 +292,36 @@ class UpkiEngineLifecycleTest {
         assertEquals(emptyList(), dirs())
     }
 
+    @Test
+    fun `a close() that can't allocate its failure list commits nothing, and the next one releases every generation`() {
+        val oom = OutOfMemoryError("allocation")
+        var calls = 0
+        val engine =
+            UpkiRevocationEngine(shim, work, 1_000) {
+                if (calls++ != 1) throw oom
+                UpkiRevocationEngine.Failures()
+            }
+        repeat(2) { engine.prepare(generation("g$it")) }
+        assertSame(oom, assertFailsWith<OutOfMemoryError> { engine.close() })
+        assertEquals(emptyList(), shim.freed.toList())
+        engine.close()
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(emptyList(), dirs())
+        engine.close()
+        assertEquals(2, calls, "a closed engine allocates nothing")
+    }
+
+    @Test
+    fun `close() releases every generation though recording a second throw runs out of memory, and throws that`() {
+        val oom = OutOfMemoryError("addSuppressed")
+        val engine =
+            UpkiRevocationEngine(shim, work, 1_000) { UpkiRevocationEngine.Failures { _, _ -> throw oom } }
+        repeat(4) { engine.prepare(generation("g$it")) }
+        shim.onFree = { error("free of $it") }
+        assertSame(oom, assertFailsWith<OutOfMemoryError> { engine.close() })
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+    }
+
     /** What a query parked in upki's check across the engine's close() ends with, once the drain gave up on it. */
     private fun lateQuery(answer: () -> Int): Result<CrliteQueryResult> {
         val parked = CountDownLatch(1)

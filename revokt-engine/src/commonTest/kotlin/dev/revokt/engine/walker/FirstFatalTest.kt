@@ -50,6 +50,15 @@ class FirstFatalTest {
     }
 
     @Test
+    fun `recording that runs out of memory never replaces a fatal error, and is kept over one that is not`() {
+        val recording = OutOfMemoryError("recording")
+        assertSame(fatal, keepFirst(fatal, later) { _, _ -> throw recording })
+        assertSame(recording, keepFirst(plain, IllegalStateException("other")) { _, _ -> throw recording })
+        assertSame(plain, keepFirst(plain, fatal) { _, _ -> error("recording") })
+        assertSame(plain, keepFirst(plain, plain) { _, _ -> throw recording })
+    }
+
+    @Test
     fun `afterThrow throws only a fatal error that is the first`() {
         afterThrow(null) {}
         afterThrow(fatal) { throw later }

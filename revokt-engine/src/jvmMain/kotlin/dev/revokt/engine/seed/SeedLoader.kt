@@ -81,7 +81,6 @@ import dev.revokt.engine.verify.X5uPath
 import dev.revokt.engine.verify.X5uValidity
 import dev.revokt.engine.verify.checkValidity
 import dev.revokt.engine.verify.validateX5uChain
-import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -803,8 +802,12 @@ internal class SeedLoader(
                 fault(name)
                 // Never this start's `previous`, nor its chain's fallback; its file is kept (#574 review).
                 refused += name
-                logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
-                if (!sync) return null
+                // A fatal error of the engine ([serveStored] logged it) ends the load, at start() too: never a refusal
+                // the scan goes on from.
+                if (served.cause?.let(::isFatal) != true) {
+                    logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
+                    if (!sync) return null
+                }
                 val failure = if (served.cause != null) SyncFailure.ENGINE_FAILED else SyncFailure.STORE_FAILED
                 return SeedLoad.Failed(
                     failure,
@@ -1195,7 +1198,7 @@ internal class SeedLoader(
         // An archive fault is reported once per read, by whichever load claims it first, either dataset's ([claimed]).
         val reported = claimed ?: (!oneCrl || part)
         if (reported) {
-            afterThrow(cause) { logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause) }
+            logger.safeLog(LogLevel.WARN, "${store.root}: the seed is unreadable: $detail", cause)
         }
         return SeedLoad.Unreadable(
             detail,
