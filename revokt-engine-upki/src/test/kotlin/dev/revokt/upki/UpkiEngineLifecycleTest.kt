@@ -33,6 +33,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** test-plan.md §9.3's lifecycle and the §3.2 query precedence, over a stub shim (#132). */
@@ -276,6 +277,183 @@ class UpkiEngineLifecycleTest {
     }
 
     @Test
+    fun `close() waits for a prepared generation's in-flight query, which keeps its answer and then frees`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 10_000)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        val closer = Thread { engine.close() }
+        try {
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            closer.start()
+            while (closer.state != Thread.State.TIMED_WAITING && closer.isAlive) Thread.onSpinWait()
+            assertTrue(closer.isAlive, "close() waits while a prepared generation's query is in flight")
+            // Refused once close() has started, without reaching the shim.
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, prepared.query(query(sct(1, 1))))
+            assertEquals(1, shim.checkCalls.get())
+            assertEquals(emptyList(), shim.freed)
+            release.countDown()
+            assertEquals(CrliteQueryResult.REVOKED, inFlight.get(10, TimeUnit.SECONDS))
+            closer.join(10_000)
+            assertFalse(closer.isAlive)
+            assertEquals(shim.handles, shim.freed)
+            assertEquals(emptyList(), dirs())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a prepared generation's query that outlasts the drain answers ENGINE_ERROR and frees as it leaves`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 50)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_NOT_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            engine.close()
+            assertEquals(emptyList(), shim.freed)
+            release.countDown()
+            assertEquals(CrliteQueryResult.ENGINE_ERROR, inFlight.get(10, TimeUnit.SECONDS))
+            assertEquals(shim.handles, shim.freed)
+            assertEquals(emptyList(), dirs())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `close() releases every generation though each free throws, and throws the first, the rest suppressed`() {
+        val engine = engine()
+        engine.activate(engine.prepare(generation("a")))
+        engine.prepare(generation("b"))
+        engine.prepare(generation("c"))
+        shim.onFree = { error("free of $it") }
+        val e = assertFailsWith<IllegalStateException> { engine.close() }
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(shim.freed.map { "free of $it" }, (listOf<Throwable>(e) + e.suppressed).map { it.message })
+        assertEquals(emptyList(), dirs())
+        engine.close()
+        assertEquals(3, shim.freed.size)
+    }
+
+    @Test
+    fun `close() releases every generation and throws the first fatal error, whatever threw before it`() {
+        val engine = engine()
+        repeat(4) { engine.prepare(generation("g$it")) }
+        val thrown = mutableListOf<Throwable>()
+        shim.onFree = {
+            // Nonfatal, fatal, fatal, nonfatal, in the order the frees run.
+            val t = if (thrown.size in 1..2) OutOfMemoryError("free of $it") else IllegalStateException("free of $it")
+            thrown += t
+            throw t
+        }
+        val e = assertFailsWith<OutOfMemoryError> { engine.close() }
+        assertSame(thrown[1], e)
+        assertEquals(listOf(thrown[0], thrown[2], thrown[3]), e.suppressed.toList())
+        assertEquals(shim.handles.toSet(), shim.freed.toSet())
+        assertEquals(emptyList(), dirs())
+    }
+
+    /** What a query parked in upki's check across the engine's close() ends with, once the drain gave up on it. */
+    private fun lateQuery(answer: () -> Int): Result<CrliteQueryResult> {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val engine = engine(drainMillis = 50)
+        val prepared = engine.prepare(generation())
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            answer()
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val inFlight = pool.submit<Result<CrliteQueryResult>> { runCatching { prepared.query(query(sct(1, 1))) } }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+            engine.close()
+            assertFalse(shim.handles.last() in shim.freed, "left to the query")
+            release.countDown()
+            return inFlight.get(10, TimeUnit.SECONDS).also {
+                assertEquals(shim.handles, shim.freed)
+                assertEquals(emptyList(), dirs())
+            }
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a late query whose deferred free throws answers ENGINE_ERROR, and only a fatal error leaves it`() {
+        shim.onFree = { error("free") }
+        assertEquals(CrliteQueryResult.ENGINE_ERROR, lateQuery { UpkiResult.REVOCATION_REVOKED }.getOrThrow())
+        val fatalCheck = OutOfMemoryError("check")
+        assertSame(fatalCheck, lateQuery { throw fatalCheck }.exceptionOrNull(), "never masked by the free's throw")
+        val fatalFree = OutOfMemoryError("free")
+        shim.onFree = { throw fatalFree }
+        assertSame(fatalFree, lateQuery { UpkiResult.REVOCATION_REVOKED }.exceptionOrNull())
+        assertSame(fatalFree, lateQuery { error("check") }.exceptionOrNull())
+    }
+
+    @Test
+    fun `a query whose generation is discarded meanwhile keeps its answer when the deferred free throws`() {
+        val parked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        shim.answer = {
+            parked.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            UpkiResult.REVOCATION_REVOKED
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        engine().use { engine ->
+            try {
+                val prepared = engine.prepare(generation())
+                val inFlight = pool.submit<CrliteQueryResult> { prepared.query(query(sct(1, 1))) }
+                assertTrue(parked.await(10, TimeUnit.SECONDS))
+                prepared.close()
+                assertEquals(emptyList(), shim.freed, "left to the query")
+                shim.onFree = { error("free") }
+                release.countDown()
+                assertEquals(CrliteQueryResult.REVOKED, inFlight.get(10, TimeUnit.SECONDS))
+                assertEquals(shim.handles, shim.freed)
+                assertEquals(emptyList(), dirs())
+            } finally {
+                release.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `deleteTree leaves behind what it cannot read, without throwing`() {
+        val locked = Files.createDirectories(work.resolve("tree/locked"))
+        Files.writeString(locked.resolve("f"), "f")
+        val open = Files.getPosixFilePermissions(locked)
+        Files.setPosixFilePermissions(locked, emptySet())
+        try {
+            UpkiRevocationEngine.deleteTree(work.resolve("tree"))
+        } finally {
+            if (Files.exists(locked)) Files.setPosixFilePermissions(locked, open)
+        }
+    }
+
+    @Test
     fun `a refused config fails prepare and leaves no directory`() {
         shim.openCode = 32
         engine().use { engine ->
@@ -310,7 +488,10 @@ class UpkiEngineLifecycleTest {
                 }
             engine().use { engine ->
                 assertNull(engine.coverageEndMillis)
-                engine.activate(engine.prepare(files))
+                val prepared = engine.prepare(files)
+                assertEquals(expected, prepared.coverageEndMillis, path)
+                assertNull(engine.coverageEndMillis, "not live yet")
+                engine.activate(prepared)
                 assertEquals(expected, engine.coverageEndMillis, path)
                 assertNotEquals(null, engine.coverageEndMillis)
             }

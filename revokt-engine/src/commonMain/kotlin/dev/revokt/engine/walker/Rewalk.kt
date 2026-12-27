@@ -48,6 +48,29 @@ internal class Rewalk(
         }
 
     /**
+     * After a `PRELOAD`-only first walk, the paths the chain has when the certificates that are not strict DER are not
+     * skipped (onecrl.md §4 "Certificates that are not strict DER", B177): [clean] tests each as [run]'s does, and the
+     * first clean `PRELOAD` path ends it. Null when the first walk's path ends at an anchor, or when every candidate is
+     * strict DER, so [run]'s paths are all there are. It explores what decision step 6's second walk explored, which
+     * found no anchor within its budget.
+     */
+    fun anyDer(clean: (WalkPath) -> Boolean): Enumerated? {
+        if (!afterPreload) return null
+        val certs = candidates()
+        if (certs.all { it.strictDer } && !index.hasNotStrictDer) return null
+        return enumerate(
+            certs,
+            index,
+            context.verifier,
+            context.probe,
+            context.crossCallMemo,
+            context.requiredEku,
+            memo,
+            strictDer = false,
+        ) { path -> clean(path) && path.terminal == TerminalKind.PRELOAD }
+    }
+
+    /**
      * What the decision has read of the presented chain so far, the re-walk's own reads included: on a `PLATFORM`
      * chain the re-walk is the first to read the presented issuers, so their parses, `AlgorithmIdMismatch` findings and
      * drops join the decision only after it.
