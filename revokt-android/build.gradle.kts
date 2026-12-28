@@ -84,6 +84,14 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(
         TestSeedFixture(rootProject.file("data/seed/src/test/resources/fixture"), rootProject.file("corpus/clubcard")),
     )
+    // MtcRouteTest reads BoringSSL's Merkle Tree CA and certificate.
+    jvmArgumentProviders.add(MtcCorpus(rootProject.file("corpus/mtc")))
+}
+
+class MtcCorpus(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.mtcCorpus=${dir.absolutePath}")
 }
 
 class TestSeedFixture(
@@ -280,6 +288,8 @@ androidComponents {
                 DeviceTestPki::resDir,
             )
             it.sources.assets?.addGeneratedSourceDirectory(deviceReplayAssets, DeviceReplayAssets::assetsDir)
+            // MtcPlatformDeviceTest reads BoringSSL's Merkle Tree CA and certificate.
+            it.sources.assets?.addStaticSourceDirectory("../corpus/mtc")
             // The §9.2 platform view revokt-engine's JVM replay compiles too (JavaFields, PlatformObservation), so an
             // image records what the JVM oracles compare.
             it.sources.kotlin?.addStaticSourceDirectory("../revokt-engine/src/platformView/kotlin")
