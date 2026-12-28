@@ -688,6 +688,7 @@ public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field DENYLIST Ldev/revokt/Rule;
 	public static final field ENGINE_ERROR Ldev/revokt/Rule;
 	public static final field ISSUER_UNKNOWN_TO_MOZILLA Ldev/revokt/Rule;
+	public static final field MTC_UNCHECKED Ldev/revokt/Rule;
 	public static final field NOT_COVERED Ldev/revokt/Rule;
 	public static final field NOT_DER Ldev/revokt/Rule;
 	public static final field NOT_ENROLLED Ldev/revokt/Rule;

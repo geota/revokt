@@ -218,7 +218,24 @@ Appendix A of the spec: what was verified against live sources and reference cod
 - Kotlin: `kotlin.time.Clock` stable since 2.3; `kotlin.concurrent.atomics` still experimental;
   kotlinx-serialization-json cannot reject duplicate keys.
 - Fuzzing: ClusterFuzzLite and OSS-Fuzz need a static entry point; OSS-Fuzz admission requires usage.
-- MTC: `draft-ietf-plants-merkle-tree-certs` -05; Chrome rollout with Cloudflare since Feb 2026.
+- **M5: Merkle Tree Certificates** (read 2026-12-27):
+  - `draft-ietf-plants-merkle-tree-certs-09` (2026-12-02), in working group last call since 2026-12-11. An MTC is an
+    ordinary X.509 certificate whose algorithm is `id-alg-mtcProof`, `1.3.6.1.5.5.7.6.67` (§6.2); its CA certificate has
+    the critical extension `1.3.6.1.5.5.7.1.38` (§5.5); validation "only replaces the signature verification portion of
+    X.509 path validation" (§7.2). The identifiers are unchanged since -07.
+  - **BoringSSL** (`f24cd3cd5e22fcfda0080cfe2da127db5b26e8d3`), `pki/verify_certificate_chain.cc`: chooses the MTC
+    procedure by the issuer, not by the leaf's algorithm (1697), and requires the CA to be the trust anchor and the MTC
+    the end of the path (1649 to 1657). `crypto/x509/test/mtc` is the source of `corpus/mtc`.
+  - **Chromium** (`7e7b34a1c788`), `net/cert/cert_verify_proc_builtin.cc`: a path is an MTC path when its trusted
+    certificate is an MTC CA (621 to 625); CT is not checked on it, the CRLSet is (628, 746); revoked serial ranges come
+    with its root store (754 to 762).
+  - **Conscrypt** (`dbd45d1b1d69`), `TrustManagerImpl.java` 512 to 518: behind the flag `merkleTreeCertificates`, tests for
+    an MTC CA before it builds a path and returns the leaf and the CA.
+  - webpki (`65b61256cecb`), upki (`0e5a125e7105`) and `mozilla/crlite` (`eb3b48887546`) have no MTC code, so no published
+    filter answers for an MTC. JSSE on JDK 25 and 27 parses one and fails its signature.
+  - **Android images** (`MtcPlatformDeviceTest`, 2026-12-27, arm64 emulators, `corpus/mtc` with its CA in the delegate's
+    key store): API 31 (`SE1A.220203.002.A1`, Conscrypt module 310727000) and API 37 (`CE2A.260420.019`, module 370399999)
+    parse the certificate and refuse it, "Trust anchor for certification path not found".
 - Mozilla producer keyability, verified 2026-10-22 in `mozilla/crlite` `go/types.go` (package `types`) and `certificate-transparency-go` `asn1/asn1.go`, `x509/x509.go` (master): `ParseCertificate` tries ct-go then zcrypto and keeps whichever returns a certificate; `NewSerialFromCertificate` re-parses `RawTBSCertificate` with stdlib `encoding/asn1` into `{Raw RawContent; Version RawValue "optional,explicit,default:0,tag:0"; SerialNumber RawValue}` and **panics** on failure (so a certificate the re-parse rejects never reaches a filter), keying on `SerialNumber.Bytes`; ct-go's `parseTagAndLength` rejects non-minimal tags, indefinite lengths, superfluous leading length zeros, long-form lengths under 128 and lengths ≥ 2^31 regardless of `lax`; `lax` relaxes `checkInteger` (non-minimal INTEGER content), OID and PrintableString parsing; Go's struct parse ignores trailing SEQUENCE elements; ct-go's SCT-list branch (`asn1.Unmarshal(e.Value, &out.RawSCT)` then `tls.Unmarshal`) reports every error through `NonFatalErrors`, `ParseCertificate` returns the certificate when `ctCert != nil`, and both ct-fetch workers (`rfc6962.go` `storeLogEntry`, `tiled.go`) log "Nonfatal parsing error" and continue to `PrepareSetMember`; zcrypto's only length leniency is `AllowPermissiveParsing`, which crlite never sets.
 - Revision 34 probes, run 2026-10-23 against the oracle-4 binary at `0082998` (the cohort's scripts and outputs are kept
   with the #11 records). Every JDK probe below ran on JDK 17.0.21, 21.0.13 and 27 `SUN`. The verdicts and, where

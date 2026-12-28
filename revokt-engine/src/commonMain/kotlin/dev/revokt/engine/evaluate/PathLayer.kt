@@ -490,7 +490,9 @@ private fun pathless(
 /**
  * [decision] after a re-walk that ended [end] (null when it threw), with [tester]'s paths found, [reported] the index of
  * the reported one, and the presented chain's [reads] as they stand after it. It is in date when an
- * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's.
+ * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's. An
+ * MTC path stays one only while it is the reported path: one the re-walk found was not verified by the platform (spec
+ * §5.1 step 3).
  */
 private fun rewalked(
     decision: PathDecision,
@@ -503,19 +505,23 @@ private fun rewalked(
 
     // Every path past the first is the re-walk's, of the walker's own certificates, leaf and issuer at least.
     fun key(i: Int): ByteString? = if (i == 0) decision.issuerKeys.firstOrNull() else paths[i].certs[1]?.spkiHash
+    val path = paths[reported]
+    val mtc = decision.mtc && reported == 0
+    val gated = decision.detail.keyabilityClause != null && !mtc
     val keys =
-        if (decision.detail.keyabilityClause != null) {
+        if (gated) {
             emptyList()
         } else {
             (listOf(key(reported)) + paths.indices.map(::key)).filterNotNull().distinct()
         }
-    val path = paths[reported]
     val hashes =
         if (reported == 0) decision.detail.reportedPathSha256s else path.certs.map { requireNotNull(it).bytesHash }
     val old = decision.path
     val finding =
         old
             .newBuilder()
+            .status(if (gated) PathStatus.PARSE_FAILED else PathStatus.FOUND)
+            .reason(PathReason.PRODUCER_UNKEYABLE.takeIf { gated })
             // MIXED only when the paths found come from both: a re-walk that found the platform's path alone leaves it.
             .source(if (old.source == ChainSource.PLATFORM && paths.size > 1) ChainSource.MIXED else old.source)
             .issuerSpkiSha256s(keys.map { it.toByteArray() })
@@ -532,6 +538,7 @@ private fun rewalked(
         if (reported == 0) decision.reportedPath else path.certs,
         decision.rewalk,
         decision.unpathed,
-        tester.anyInDate(),
+        inDate = tester.anyInDate(),
+        mtc = mtc,
     )
 }

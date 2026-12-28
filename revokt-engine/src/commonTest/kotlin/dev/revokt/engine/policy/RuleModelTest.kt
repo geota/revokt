@@ -68,13 +68,14 @@ class RuleModelTest {
     }
 
     @Test
-    fun `M2's rules head the evidence group and follow NOT_COVERED, with onecrl md 1's and 7_4's tuples`() {
+    fun `M2's rules head the evidence group and follow NOT_COVERED, MTC_UNCHECKED after them, each with its tuple`() {
         val tuples =
             mapOf(
                 Rule.DENYLIST to Triple(RuleClass.EVIDENCE, Layer.DENYLIST, false),
                 Rule.ONECRL to Triple(RuleClass.EVIDENCE, Layer.ONECRL, true),
                 Rule.CRLSET to Triple(RuleClass.EVIDENCE, Layer.CRLSET, false),
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA to Triple(RuleClass.NON_ANSWER, Layer.CRLITE, true),
+                Rule.MTC_UNCHECKED to Triple(RuleClass.NON_ANSWER, null, true),
             )
         for ((rule, tuple) in tuples) {
             assertEquals(tuple, Triple(rule.ruleClass, rule.layer, rule.exemptable), "$rule")
@@ -86,8 +87,8 @@ class RuleModelTest {
             Rule.PRECEDENCE.take(5),
         )
         assertEquals(
-            listOf(Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE),
-            Rule.PRECEDENCE.takeLast(3),
+            listOf(Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE),
+            Rule.PRECEDENCE.takeLast(4),
         )
         // They enter at 0.4 rejecting where §8 says, with no ALLOW minor (onecrl.md §5, B131).
         for (rule in listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET)) {
@@ -95,8 +96,10 @@ class RuleModelTest {
                 assertEquals(Outcome.REJECT, PolicyTable.preset(preset).outcome(rule), "$preset $rule")
             }
         }
-        assertEquals(Outcome.ALLOW, PolicyTable.DEFAULT.outcome(Rule.ISSUER_UNKNOWN_TO_MOZILLA))
-        assertEquals(Outcome.REJECT, PolicyTable.STRICT.outcome(Rule.ISSUER_UNKNOWN_TO_MOZILLA))
+        for (rule in listOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)) {
+            assertEquals(Outcome.ALLOW, PolicyTable.DEFAULT.outcome(rule), "$rule")
+            assertEquals(Outcome.REJECT, PolicyTable.STRICT.outcome(rule), "$rule")
+        }
         assertEquals("0.4", PolicyTable.CURRENT_MINOR)
     }
 
@@ -164,8 +167,10 @@ class RuleModelTest {
             PathStatus.entries.mapNotNull { it.firedRule() }.toSet() +
                 CrliteQueryResult.entries.flatMap { r -> listOf(false, true).mapNotNull { r.firedRule(it) } }
         // DENYLIST, ONECRL and CRLSET fire from the L1/L2 path layer (onecrl.md §4); ISSUER_UNKNOWN_TO_MOZILLA from a
-        // NOT_ENROLLED answer for a key outside the preload keys (§4, §7.4), which needs a preload set.
-        val elsewhere = setOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA)
+        // NOT_ENROLLED answer for a key outside the preload keys (§4, §7.4), which needs a preload set; MTC_UNCHECKED
+        // from the kind of the path (§5.1 step 3).
+        val elsewhere =
+            setOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)
         assertEquals(Rule.entries.toSet() - setOf(Rule.NO_DATA, Rule.STALE) - elsewhere, reached)
     }
 

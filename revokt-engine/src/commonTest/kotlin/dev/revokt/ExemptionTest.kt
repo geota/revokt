@@ -113,9 +113,14 @@ class ExemptionTest {
     }
 
     @Test
-    fun `the chain is required until M5`() {
-        // Only X.509 until M5's credentialType, so a context without a chain is refused (spec §4: null for M5's MTC).
-        assertEquals("chain is not set", message { context().newBuilder().chain(null).build() })
+    fun `the chain is required`() {
+        val unset =
+            ExemptionContext
+                .Builder()
+                .rule(Rule.NO_SCTS)
+                .path(path(null))
+                .nowMillis(0)
+        assertEquals("chain is not set", message { unset.build() })
         assertEquals(chain, context().chain)
     }
 

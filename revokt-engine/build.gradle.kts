@@ -96,6 +96,8 @@ tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(CrlSetCorpus(rootProject.file("corpus/crlset")))
     // Firefox's bundled OneCRL list at cac25a6 (onecrl.md §2 fixture (oc6)).
     jvmArgumentProviders.add(OneCrlCorpus(rootProject.file("corpus/onecrl")))
+    // BoringSSL's Merkle Tree CA and certificate (test-plan "M5 step A").
+    jvmArgumentProviders.add(MtcCorpus(rootProject.file("corpus/mtc")))
     // The large corpus (docs/dev/corpus.md): `-Prevokt.corpus=<checkout>` adds its inputs, goldens and records to the
     // replay. Its tree is an input; its path reaches the tests without entering the cache key.
     corpus?.let {
@@ -216,6 +218,12 @@ class OneCrlCorpus(
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> = listOf("-Drevokt.onecrlCorpus=${dir.absolutePath}")
+}
+
+class MtcCorpus(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.mtcCorpus=${dir.absolutePath}")
 }
 
 class ClubcardCorpus(

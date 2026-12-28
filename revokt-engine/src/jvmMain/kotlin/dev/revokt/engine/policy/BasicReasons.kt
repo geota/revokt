@@ -17,6 +17,7 @@ internal fun Rule.basicReason(): BasicReason =
         Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET -> BasicReason.REVOKED
 
         Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER,
-        Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE,
+        Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA,
+        Rule.MTC_UNCHECKED, Rule.STALE,
         -> BasicReason.UNDETERMINED_REVOCATION_STATUS
     }

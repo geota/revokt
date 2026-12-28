@@ -271,6 +271,20 @@ artifact, so it adds nothing MPL to an Apache artifact (spec §3.1). The build p
 tests as `-Drevokt.onecrlCorpus`; `OneCrlSyncTest`'s fixture (oc6) re-signs its records with the test signer and
 installs them. A newer list replaces it only in its own PR (maintainer approval, 2026-12-09, #523).
 
+## Merkle Tree Certificate corpus (`corpus/mtc/`)
+
+`boringssl-f24cd3cd/`: two files of BoringSSL's `crypto/x509/test/mtc` at `f24cd3cd5e22fcfda0080cfe2da127db5b26e8d3`
+(2026-12-25), each kept byte for byte (references.md "M5: Merkle Tree Certificates"):
+
+- `ca_cert.pem` (2,134 bytes): the MTC CA, an unsigned certificate with an ML-DSA-44 cosigner key and the critical
+  extension `1.3.6.1.5.5.7.1.38`, valid 2020 to 2030.
+- `cert_33_0.pem` (8,491 bytes): a certificate it issued, for `d.example`, after a `CERTIFICATE PROPERTIES` block.
+
+They are Apache-2.0, which `REUSE.toml` annotates as The BoringSSL Authors'; they are test inputs only, read by no main
+source set. The build passes the directory to `revokt-engine`'s and `revokt-android`'s tests as `-Drevokt.mtcCorpus` and
+to `revokt-android`'s device tests as assets. BoringSSL made them with the IETF working group's demo tool, from a draft before the approved one;
+newer files replace them only in their own PR.
+
 ## Denylist corpus (`corpus/denylist/`)
 
 The inputs fixture (dl3) records for the denylist job (onecrl.md §3, references.md "M2: OneCRL, the denylist and the

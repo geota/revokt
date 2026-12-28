@@ -67,6 +67,8 @@ internal class Cert private constructor(
     val ski: ByteArray? = p.fields.ski?.bytes(tbs)
     val akiKeyId: ByteArray? = p.fields.akiKeyId?.bytes(tbs)
     override val serial: ByteArray = p.rawSerial()
+    override val isMtc: Boolean = isMtc(p)
+    override val isMtcCa: Boolean = isMtcCa(p)
 
     /** §6.1: the union over every SCT-list extension of the items §9.2 keeps, in first-seen order. */
     val scts: List<CrliteSct> = p.fields.scts.map { CrliteSct.of(it.logId, it.timestamp) }

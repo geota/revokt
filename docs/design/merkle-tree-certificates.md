@@ -17,7 +17,7 @@ It arrives in the same chain, through the same trust manager, and gets the same 
 
 | Step | What | When |
 |---|---|---|
-| A | Recognise an MTC path, so that it gets an honest answer instead of `PARSE_FAILED` | built, not yet merged (B188); before February 2027 if possible, and before 1.0 |
+| A | Recognise an MTC path, so that it gets an honest answer instead of `PARSE_FAILED` | built (B188) |
 | B | Verify the link from an MTC to its CA in the walker | held: an Android release that accepts MTCs, and the draft approved by the IESG |
 | C | Ask CRLite about an MTC | held: Mozilla's query scheme merged and MTCs in its published filters (§3, §4) |
 | D | Reject revoked serial ranges | held: a published list that third parties may use |
@@ -341,7 +341,7 @@ proof decoder.
 
 ## 11. Work split
 
-Items 1 to 3 are step A, built and not yet merged. The probe ran on two images (§8).
+Items 1 to 3 are step A, built. The probe ran on two images (§8).
 
 1. **spec**: replace the M5 text (§12), and make `ExemptionContext.chain` non-null. Before the API review closes.
 2. **engine**: the MTC path test, the gate in `Decide.result` and `decideVerified`, fixtures, step A's tests. After 1.

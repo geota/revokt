@@ -35,7 +35,7 @@ import okio.ByteString.Companion.toByteString
  * - **Step 3's leaf checks** run on the path's leaf: unparseable or over `MAX_CERT_BYTES` is `PARSE_FAILED`, outside
  *   the §9.2 keyability profile `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its clause, never queried: from M2 (B139,
  *   B170) its path stays the reported path, with its anchor, so step 8's L1/L2 layer tests it as it tests step 4's;
- *   there is no re-walk. The `MAX_PRESENTED` cut is over a
+ *   there is no re-walk. On an [mtcPath] the profile does not apply. The `MAX_PRESENTED` cut is over a
  *   presented chain that is walked, so it does not apply. The leaf carries `AlgorithmIdMismatch` at index 0 when its
  *   signature algorithms differ.
  * - **The leaf-issuer key** is the path's second certificate's SPKI hash, or the leaf's own for a one-certificate path
@@ -89,12 +89,16 @@ internal fun decideVerified(
     // strict DER, returned above.
     issuers.forEachIndexed { i, r -> parses[i + 1] = (r as? CertificateParse.Parsed)?.certificate }
     val key = leafIssuerKey(leaf, issuers)
+    // The L1/L2 layer tests the caller's path as given: the leaf, then each issuer this parse read (null where none).
+    val certs = listOf(leaf) + issuers.map { r -> (r as? CertificateParse.Parsed)?.certificate?.let(MatchKeys::of) }
+    val mtc = mtcPath(certs)
+    val gated = unkeyable != null && !mtc
     // A leaf outside the keyability profile keeps the path for L1/L2, as step 4's does, and is never queried (B170).
-    val keys = if (unkeyable == null) listOfNotNull(key) else emptyList()
+    val keys = if (gated) emptyList() else listOfNotNull(key)
     val hashes = path.map { it.toByteString().sha256() }
     base
-        .status(if (unkeyable == null) PathStatus.FOUND else PathStatus.PARSE_FAILED)
-        .reason(unkeyable?.let { parseReason(ParseReason.PRODUCER_UNKEYABLE) })
+        .status(if (gated) PathStatus.PARSE_FAILED else PathStatus.FOUND)
+        .reason(if (gated) parseReason(ParseReason.PRODUCER_UNKEYABLE) else null)
         .issuerSpkiSha256s(keys.map { it.toByteArray() })
         .anchorSha256(hashes.last().toByteArray())
     val detail =
@@ -104,9 +108,7 @@ internal fun decideVerified(
             pathsFound = 1,
             reportedPathSha256s = hashes,
         )
-    // The L1/L2 layer tests the caller's path as given: the leaf, then each issuer this parse read (null where none).
-    val certs = listOf(leaf) + issuers.map { r -> (r as? CertificateParse.Parsed)?.certificate?.let(MatchKeys::of) }
-    val queried = leaf.takeIf { unkeyable == null }
+    val queried = leaf.takeIf { !gated }
     return PathDecision(
         base.build(),
         detail,
@@ -116,6 +118,7 @@ internal fun decideVerified(
         findings,
         parses.toList(),
         certs,
+        mtc = mtc,
     )
 }
 

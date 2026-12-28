@@ -30,7 +30,8 @@ import okio.ByteString
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
  *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the `PARSE_FAILED` it replaced;
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
- *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4).
+ *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4);
+ * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked.
  */
 internal data class RuleFacts(
     val pathStatus: PathStatus,
@@ -42,6 +43,7 @@ internal data class RuleFacts(
     val pathRules: Set<Rule> = emptySet(),
     val crliteKeys: List<ByteString?> = emptyList(),
     val preloadKeys: Set<ByteString>? = null,
+    val mtc: Boolean = false,
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
     val pathRule: Rule? get() = pathStatus.firedRule()
@@ -123,6 +125,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },
         RuleRow(Rule.ISSUER_UNKNOWN_TO_MOZILLA) { Rule.ISSUER_UNKNOWN_TO_MOZILLA in it.crliteRules },
+        RuleRow(Rule.MTC_UNCHECKED) { it.mtc },
         RuleRow(Rule.STALE) { it.dataRule(Rule.STALE) },
     )
 

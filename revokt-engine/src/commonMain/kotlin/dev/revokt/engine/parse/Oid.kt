@@ -20,6 +20,9 @@ internal object Oid {
     val BASIC_CONSTRAINTS_CONTENT: ByteArray = byteArrayOf(0x55, 0x1d, 0x13)
     val EXT_KEY_USAGE_CONTENT: ByteArray = byteArrayOf(0x55, 0x1d, 0x25)
 
+    /** `1.3.6.1.5.5.7.1.38`, the extension of a Merkle Tree CA (draft-ietf-plants-merkle-tree-certs §5.5). */
+    val MTC_CA_CONTENT: ByteArray = byteArrayOf(0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x26)
+
     /** True when the OID content at [content] is exactly [canonical]; a non-minimal arc spelling never matches. */
     fun matches(
         der: ByteArray,

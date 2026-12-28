@@ -223,7 +223,8 @@ revokt's `DEFAULT` allows `NO_ISSUER` and `PARSE_FAILED`, so it must look at the
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or
-`NO_ISSUER`, and no key is queried for it, so the re-walk adds no key for L3 (§5.1 decision step 3). With no
+`NO_ISSUER`, and no key is queried for it, so the re-walk adds no key for L3 (§5.1 decision step 3, which also states
+the exception, an MTC path). With no
 path found it is tested as "With no path" says, as is the chain of a leaf that does not parse or is oversize. A leaf
 that is not strict DER is `NOT_DER`, and the layer tests nothing for its chain.
 
@@ -350,5 +351,5 @@ x.0, from 1.0 on; before 1.0 the golden fixture's diff also accepts a new rule w
 `flippedIn` null, so `RULE_FLIPPED_THIS_MINOR` is never raised for it (`RuleGoldenTest`, `RevoktValidateTest`).
 This holds for every rule introduced before 1.0, not only these three (B131): `ISSUER_UNKNOWN_TO_MOZILLA`
 ([intermediates.md](intermediates.md) "The `NOT_ENROLLED` split") enters at 0.4 with `ALLOW` in `DEFAULT` and `REJECT`
-in `STRICT`, `flippedIn` null, and the build's check of the fixture accepts a `REJECT` row for any rule introduced
+in `STRICT`, `flippedIn` null, as does `MTC_UNCHECKED` (spec §5.1 "MTC path"), and the build's check of the fixture accepts a `REJECT` row for any rule introduced
 before 1.0, from whichever minor introduces it (B147).

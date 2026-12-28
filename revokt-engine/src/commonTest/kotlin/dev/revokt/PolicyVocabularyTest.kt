@@ -34,6 +34,7 @@ class PolicyVocabularyTest {
                 "NO_SCTS",
                 "NOT_COVERED",
                 "ISSUER_UNKNOWN_TO_MOZILLA",
+                "MTC_UNCHECKED",
                 "STALE",
             ),
             Rule.entries.mapTo(HashSet()) { it.name },

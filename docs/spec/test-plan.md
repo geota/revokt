@@ -1239,6 +1239,25 @@ tests; **live checks** are informational.
     `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for it; a known-interception SPKI on the path → no rule and no finding;
     a key of Chromium's compiled-in `kSPKIBlockList` absent from the file → no `CRLSET` hit (it is a `DENYLIST` hit,
     onecrl.md §3).
+- **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
+  `corpus/mtc`, and certificates built from them):
+  - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
+    `MTC_UNCHECKED` alone, allowed in `DEFAULT` and rejected in `STRICT`, no key queried, also with an SCT under a key enrolled in the test engine that would answer `REVOKED`; the
+    leaf's algorithm under an ordinary anchor, the CA's extension over an ordinary leaf, the extension repeated or not
+    critical, one of the leaf's two algorithms, parameters present, a path of one or three certificates → as for any
+    leaf; a revoked leaf that carries the algorithm under an ordinary anchor → `REVOKED`; a leaf that is not strict DER →
+    `NOT_DER`; the same certificates on a path from the walk or the fallback, a spent budget included → as for any
+    leaf, no `MTC_UNCHECKED`; the data rules beside it.
+  - `MtcRevocationTest`: a denylist, OneCRL or CRLSet hit on the MTC or its CA → `Rejected` in both presets; with no
+    platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path, one with an MTC
+    path's certificates included → as for any leaf; the MTC or its CA expired by revokt's clock → the same verdict.
+  - `MtcExemptionTest`: `STRICT` with `exemptAnchors(mtcCa)` accepts its certificates and no other CA's; an exemption of
+    `NO_SCTS` covers none.
+  - `MtcRouteTest` [Robolectric]: the socket, engine and three-argument overloads with a host, and `evaluate` with a
+    `verifiedPath` → `MTC_UNCHECKED`; no host, the two-argument overload, a plain delegate, a platform path that throws,
+    and `evaluate` with `presented` → `PARSE_FAILED`; the JDK's own trust manager refuses the certificate.
+  - `MtcPlatformDeviceTest` [emulator]: logs whether the image's trust manager accepts the certificate under a CA in its
+    key store; an accepted one → `MTC_UNCHECKED`, a refused one → the handshake fails and nothing is evaluated.
 
 ### 9.1 Fuzzing requirement
 
