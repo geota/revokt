@@ -143,7 +143,11 @@ tests; **live checks** are informational.
   file's; a root with the wrong mode never gets a probe written, and a temp file in a subdirectory that fails stays;
   `lock()`'s sweep deletes every temp file outside a nested root, the ones the walk meets after leaving one included,
   and none inside one; the contract tests run over both stores, refusing uppercase keys `.LOCK` and `.Lock`
-  (`JvmStorageContractTest`);
+  (`JvmStorageContractTest`), and reading under a cap: a file of the cap whole, one byte past it of a longer one; a
+  3 GiB (sparse) generation file, `current`, `updater.json` or CRX → malformed, a blob → a mismatch the next write heals,
+  `store.version` → `STORE_UNREADABLE` (`OversizedStoreFileTest`); an oversized `live` → a valid `previous` is served, and
+  with that oversized too the seed (`OversizedStoreRecoveryTest`); a blob whose size is not its record's → a mismatch, also
+  when the capped read of it re-hashes (`StoreLayoutTest`);
   [0.3] the public storage (`RevoktStorageTest`, `RevoktStoreTest`, `RevoktValidateTest`, `RevoktBuilderTest`):
   `JvmStorage.directory(…)` does no I/O and carries `STRICT` and `IN_MEMORY` unless given others, in each Java overload;
   `inMemory()`'s identity is the instance, so one value given to two instances throws at the second `start()` until

@@ -1375,7 +1375,10 @@ private const val RECORDS_THREW = "reading the source's stored records threw"
 private class ActiveStorage(
     @Volatile var target: StorageBackend,
 ) : StorageBackend {
-    override fun read(name: String): ByteArray? = target.read(name)
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? = target.read(name, maxBytes)
 
     override fun write(
         name: String,

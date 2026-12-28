@@ -25,7 +25,10 @@ internal class DeferredDirectoryStorage(
     // Synchronized, and a throw is not cached: the next member call runs [dir] again.
     private val storage: DirectoryStorage by lazy { DirectoryStorage(dir(), ownership, onNewerLayout) }
 
-    override fun read(name: String): ByteArray? = storage.read(name)
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? = storage.read(name, maxBytes)
 
     override fun write(
         name: String,
