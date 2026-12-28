@@ -14,7 +14,9 @@ class GuideConditionsTest {
 
     @Test
     fun `the guide's CEL compiles to the JSON beside it`() {
-        val page = File(checkNotNull(System.getProperty("revokt.guide")) { "revokt.guide" }).readText()
+        // By lines: a Windows checkout has CRLF.
+        val guide = File(checkNotNull(System.getProperty("revokt.guide")) { "revokt.guide" })
+        val page = guide.readLines().joinToString("\n", postfix = "\n")
         val examples = example.findAll(page).map { it.destructured.toList() }.toList()
         assertEquals(page.lines().count { it == "```cel" }, examples.size, "each cel block is an example")
         assertEquals(listOf("p256-issuers", "p256-any-issuer", "p256-anywhere"), examples.map { it[0] })
