@@ -47,7 +47,7 @@ import okio.ByteString.Companion.toByteString
  * what the L1/L2 layer tests instead on a `NO_ISSUER` or `PARSE_FAILED` decision with no path, or a chain cut at
  * step 3 behind a leaf the parser rejects, or beside a path that is not in date, and null on any other. [inDate] is
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
- * fallback validated any other.
+ * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
  */
 @Suppress("LongParameterList") // One parameter per part of the decision.
 internal class PathDecision(

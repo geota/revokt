@@ -366,7 +366,7 @@ internal fun layerPaths(
         }
     val tested = tester.result()
     val result = PathLayerResult(tested.hits, tested.reported, tested.rules, tested.failure ?: failure)
-    val layered = Layered(rewalked(decision, tester.paths(), result.reported, end, rewalk.reads()), result)
+    val layered = Layered(rewalked(decision, tester, result.reported, end, rewalk.reads()), result)
     return settle(if (tester.anyInDate()) layered else noneInDate(layered, evidence, end))
 }
 
@@ -488,16 +488,19 @@ private fun pathless(
     )
 
 /**
- * [decision] after a re-walk that ended [end] (null when it threw), with [paths] found, [reported] the index of the
- * reported one, and the presented chain's [reads] as they stand after it.
+ * [decision] after a re-walk that ended [end] (null when it threw), with [tester]'s paths found, [reported] the index of
+ * the reported one, and the presented chain's [reads] as they stand after it. It is in date when an
+ * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's.
  */
 private fun rewalked(
     decision: PathDecision,
-    paths: List<FoundPath>,
+    tester: PathTester,
     reported: Int,
     end: RewalkEnd?,
     reads: PresentedReads,
 ): PathDecision {
+    val paths = tester.paths()
+
     // Every path past the first is the re-walk's, of the walker's own certificates, leaf and issuer at least.
     fun key(i: Int): ByteString? = if (i == 0) decision.issuerKeys.firstOrNull() else paths[i].certs[1]?.spkiHash
     val keys =
@@ -529,6 +532,6 @@ private fun rewalked(
         if (reported == 0) decision.reportedPath else path.certs,
         decision.rewalk,
         decision.unpathed,
-        path.inDate,
+        tester.anyInDate(),
     )
 }

@@ -556,6 +556,27 @@ class InDateLayerTest : NoPathFixtures() {
         }
     }
 
+    @Test
+    fun `walker (id8) nor behind a PRELOAD path in date whose hit is exempt`() {
+        val held = h.w.cert("P", h.w.name("Preload P"), h.w.name("Gone"))
+        val hidden = h.w.cert("P_h", h.w.name("Preload Q"), h.w.name("Gone too"))
+
+        fun under(p: FixtureCert): FixtureCert =
+            h.w.cert("I_${p.label}", h.intermediate.subject, p.subject, h.intermediate.key, p.key)
+        val presented = listOf(h.leaf, expired, under(held), h.w.withOuterAlgorithm(under(hidden), longForm()))
+        val anchors = listOf(h.root.der, b.der)
+        val walk = ExpectedWalk(ExpectedWalk.Kind.FOUND)
+        val preload = listOf(held.der, hidden.der)
+        val f = WalkerFixture("id8", "", presented.map { it.der }, anchors, h.w.ok, walk, preload = preload)
+
+        fun over(vararg evidence: Pair<Dataset, PathEvidence>): Verdict =
+            Run.of(f, exempting { true }, layers(Dataset.ONECRL to listing(held), *evidence)).evaluate().verdict
+        val v = assertIs<Verdict.Rejected>(over(Dataset.DENYLIST to deny(hidden)))
+        assertEquals(PathStatus.NOT_DER, v.path.status)
+        assertEquals(listOf(hit(Rule.ONECRL, held, false), hit(Rule.DENYLIST, hidden, false)), hits(v))
+        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(over()).rules)
+    }
+
     /** The world's signature algorithm with its header in long form: read by the JDK, not strict DER. */
     private fun longForm(): ByteArray {
         val content = TestDer.oid(dev.revokt.testing.SymOids.SIGNATURE)
