@@ -10,13 +10,15 @@ import kotlin.system.exitProcess
 
 /**
  * The check path's job (`writeTestDenylist`): `--corpus <corpus/denylist> --version YYYY.MM.DD --out <dir>
- * [--previous <jar>]`. The same [DenylistJob] and [run] as `writeDenylist`, over [RecordedInputs] instead of the network.
+ * --history <file> [--previous <jar>]`. The same [DenylistJob] and [run] as `writeDenylist`, over [RecordedInputs] instead of the network.
  */
 fun main(args: Array<String>) {
-    val parsed = DenylistArgs.parse(args, setOf("--corpus", "--version", "--out", "--licence-pins")) ?: exitProcess(2)
+    val parsed =
+        DenylistArgs.parse(args, setOf("--corpus", "--version", "--out", "--licence-pins", "--history"))
+            ?: exitProcess(2)
     val pins = DenylistArgs.pins(parsed.getValue("--licence-pins")) ?: exitProcess(2)
     val inputs = RecordedInputs(Path.of(parsed.getValue("--corpus")))
-    val status = run(DenylistJob(inputs, pins, STDERR), parsed)
+    val status = run(DenylistJob(inputs, pins, history(parsed), STDERR), parsed)
     if (status == 0 && inputs.unanswered.isNotEmpty()) {
         System.err.println("denylist: the job asked for URLs the recorded inputs do not hold: ${inputs.unanswered}")
         exitProcess(1)
@@ -26,8 +28,9 @@ fun main(args: Array<String>) {
 
 /**
  * The inputs fixture (dl3) records (test-plan.md, references.md "M2: OneCRL, the denylist and the path layer"): Chromium's
- * `.inc` and `LICENSE` at [COMMIT] and rustls-webpki [VERSION]'s `.crate`, kept byte for byte in [corpus], served as
- * Gitiles and crates.io serve them. Gitiles' `main` and the sparse index are ours: the fields the job reads, with the
+ * `.inc` and `LICENSE` at [COMMIT] rustls-webpki [VERSION]'s `.crate`, and NSS's `certdata.txt` and `COPYING` at
+ * [NSS_COMMIT], kept byte for byte in [corpus], served as Gitiles, crates.io and GitHub serve them. Gitiles' `main`, NSS's
+ * refs and the sparse index are ours: the fields the job reads, with the
  * index's real checksums for the release, the release before it and the pre-release after it. Any other URL is a 404,
  * recorded in [unanswered]. [overrides] replaces a URL's body, for tests.
  */
@@ -46,6 +49,9 @@ class RecordedInputs(
             Chromium.fileUrl(COMMIT, Chromium.LICENSE) -> base64("chromium-87c0b533/LICENSE")
             Webpki.INDEX_URL -> INDEX.encodeToByteArray()
             Webpki.crateUrl(VERSION) -> Files.readAllBytes(corpus.resolve("rustls-webpki-$VERSION.crate"))
+            Nss.REFS_URL -> refs(NSS_COMMIT)
+            Nss.fileUrl(NSS_COMMIT, Nss.CERTDATA) -> Files.readAllBytes(corpus.resolve("nss-b6ab982f/certdata.txt"))
+            Nss.fileUrl(NSS_COMMIT, Nss.COPYING) -> Files.readAllBytes(corpus.resolve("nss-b6ab982f/COPYING"))
             else -> null
         }
 
@@ -73,7 +79,18 @@ class RecordedInputs(
             mapOf(
                 "chromium" to "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
                 "rustls-webpki" to "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+                "nss" to "a20c1a32d1f8102432360b42e932869f7c11c7cdbacf9cac554c422132af47f4",
             )
+        const val NSS_COMMIT = "b6ab982fbe6e7c7716317371648bab5045c5e0ec"
+        const val CERTDATA_SHA256 = "7feb7e5999cbe4a2d528ecfcc851f4e21f39ed86ea3f93bc1b0c149093944b3a"
+
+        /** What git's advertisement says of `master`, with a branch and a tag beside it. */
+        fun refs(commit: String): ByteArray =
+            (
+                "001e# service=git-upload-pack\n0000015b$commit HEAD\u0000multi_ack agent=git/x\n" +
+                    "004b$TREE refs/heads/master-2\n003f$commit refs/heads/master\n003e$TREE refs/tags/x\n0000"
+            ).encodeToByteArray()
+
         const val INC_SHA256 = "e8f7f45ee96c940f41ec889f22072ca00c96877edf7ad38a331bf7fa23df9333"
 
         /** The sparse index's lines for 0.103.16, 0.103.17 and 0.104.0-alpha.9, trimmed to the members the job reads. */

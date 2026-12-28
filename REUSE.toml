@@ -5,7 +5,7 @@ SPDX-PackageDownloadLocation = "https://github.com/geota/revokt"
 
 # Files that cannot carry a header (lockfiles, dumps, wrappers, data) get their licence here (CONTRIBUTING §3).
 [[annotations]]
-path = ["**/*.lockfile", "**/*.api", "gradle/wrapper/**", "gradlew", "gradlew.bat", "gradle/verification-metadata.xml", "gradle/verification-keyring.keys", "consumers/android-consumer/gradle/wrapper/**", "consumers/android-consumer/gradlew", "consumers/android-consumer/gradlew.bat", "consumers/android-consumer/gradle/verification-metadata.xml", "consumers/android-consumer/gradle/verification-keyring.keys", "corpus/manifest.sha256", "**/src/*/resources/**/*Inputs/**", "**/src/*/resources/**/certs/**", "**/src/*/resources/**/producer/goldens.tsv", "**/src/*/resources/**/parse/records.jsonl", "**/src/*/resources/**/parse/ct-seed-gap.tsv", "**/src/*/resources/**/producer/zlint.tsv", "**/src/*/resources/**/oracle/3a.tsv", "**/src/*/resources/**/oracle/3b.tsv", "native/producer-oracle/go.mod", "native/producer-oracle/go.sum", "native/zlint-oracle/go.mod", "native/zlint-oracle/go.sum", "docs/dev/status.md", "docs/dev/rulesets/**", ".github/protected-paths.txt", ".gitignore", ".gitattributes", "CODEOWNERS", "**/META-INF/services/**", "perf/baseline.json", "renovate.json", "osv-scanner.toml", "package.json", "package-lock.json", "data/seed/src/test/resources/fixture/**"]
+path = ["**/*.lockfile", "**/*.api", "gradle/wrapper/**", "gradlew", "gradlew.bat", "gradle/verification-metadata.xml", "gradle/verification-keyring.keys", "consumers/android-consumer/gradle/wrapper/**", "consumers/android-consumer/gradlew", "consumers/android-consumer/gradlew.bat", "consumers/android-consumer/gradle/verification-metadata.xml", "consumers/android-consumer/gradle/verification-keyring.keys", "corpus/manifest.sha256", "**/src/*/resources/**/*Inputs/**", "**/src/*/resources/**/certs/**", "**/src/*/resources/**/producer/goldens.tsv", "**/src/*/resources/**/parse/records.jsonl", "**/src/*/resources/**/parse/ct-seed-gap.tsv", "**/src/*/resources/**/producer/zlint.tsv", "**/src/*/resources/**/oracle/3a.tsv", "**/src/*/resources/**/oracle/3b.tsv", "native/producer-oracle/go.mod", "native/producer-oracle/go.sum", "native/zlint-oracle/go.mod", "native/zlint-oracle/go.sum", "docs/dev/status.md", "docs/dev/rulesets/**", ".github/protected-paths.txt", ".gitignore", ".gitattributes", "CODEOWNERS", "**/META-INF/services/**", "perf/baseline.json", "renovate.json", "osv-scanner.toml", "package.json", "package-lock.json", "data/seed/src/test/resources/fixture/**", "data/denylist/distrust-history.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 revokt contributors"
 SPDX-License-Identifier = "Apache-2.0"
@@ -70,3 +70,12 @@ path = ["corpus/denylist/rustls-webpki-0.103.17.crate"]
 precedence = "override"
 SPDX-FileCopyrightText = "2015 Brian Smith"
 SPDX-License-Identifier = "ISC"
+
+# NSS's root list and licence (lib/ckfw/builtins/certdata.txt and COPYING at
+# b6ab982fbe6e7c7716317371648bab5045c5e0ec), kept byte for byte: the denylist job's recorded inputs for the distrust
+# dates. Test inputs only, read by no main source set (docs/dev/corpus.md "Denylist corpus").
+[[annotations]]
+path = ["corpus/denylist/nss-b6ab982f/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Mozilla Foundation and the NSS contributors"
+SPDX-License-Identifier = "MPL-2.0"

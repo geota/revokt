@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: 2026 revokt contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The denylist job's previous release (onecrl.md §3, docs/attestation/denylist-v1.md "Use"). The job releases only when
-# its spkiSha256 differs from the last release's, so it needs that release's file, verified. The last release is the
+# The denylist job's previous release (onecrl.md §3, docs/attestation/denylist-v2.md "Use"). The job releases only when
+# the entries of either file differ from the last release's, so it needs that release's files, verified. The last release is the
 # highest published denylist-YYYY.MM.DD release; drafts don't count. Its jar is fetched by that release's id and the
 # asset's id, never by a name, and must pass `gh attestation verify` twice, as this workflow's work on main at the commit
-# the release's tag names: once for provenance, once for the denylist-v1 predicate, whose version, file.name and
-# file.sha256 must be that release's and its jar's file. So a jar attested by another run (an abandoned publish attempt,
-# say) never passes under a tag at another commit. The job (:revokt-denylist:writeDenylist) then reads the file, fails
-# unless the engine's loader loads it, and compares the entries.
+# the release's tag names: once for provenance, once for the denylist-v2 predicate, whose version, file and
+# distrust.file must be that release's and its jar's files. So a jar attested by another run (an abandoned publish attempt,
+# say) never passes under a tag at another commit. The job (:revokt-denylist:writeDenylist) then reads the files, fails
+# unless the engine's loaders load them, and compares the entries.
 # The first release has none. The newest denylist-* tag must have a published release, so deleting releases neither
 # resets the comparison nor lowers it to an older release. A previous release that is missing its jar, whose tag is not
 # a lightweight tag on a commit (the only kind this workflow makes), or whose attestations do not verify, fails the run:
@@ -83,12 +83,14 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 gh attestation verify "$jar" "${verify[@]}" --predicate-type "$DENYLIST_PREDICATE_TYPE" --format json \
   >|"$work/verified.json" ||
-  fail "$prev's $name has no denylist-v1 attestation from $SIGNER_WORKFLOW on main at $commit, the commit its tag names"
+  fail "$prev's $name has no denylist-v2 attestation from $SIGNER_WORKFLOW on main at $commit, the commit its tag names"
 file_sha=$(unzip -p "$jar" revokt/denylist.json | sha256sum | cut -d' ' -f1) || fail "cannot read $prev's $name"
-jq -e --arg v "$prev_version" --arg sha "$file_sha" '
+dates_sha=$(unzip -p "$jar" revokt/distrust.json | sha256sum | cut -d' ' -f1) || fail "cannot read $prev's $name"
+jq -e --arg v "$prev_version" --arg sha "$file_sha" --arg dates "$dates_sha" '
   length > 0 and all(.[].verificationResult.statement.predicate;
-    .version == $v and .file.name == "revokt/denylist.json" and .file.sha256 == $sha)' \
-  "$work/verified.json" >/dev/null || fail "$prev's $name attestation is not for $prev_version and the file its jar holds"
+    .version == $v and .file.name == "revokt/denylist.json" and .file.sha256 == $sha and
+    .distrust.file.name == "revokt/distrust.json" and .distrust.file.sha256 == $dates)' \
+  "$work/verified.json" >/dev/null || fail "$prev's $name attestation is not for $prev_version and the files its jar holds"
 
 # The digest in a checked assignment, before any output: a floor is never written without its jar's SHA-256.
 jar_sha=$(sha256sum -- "$jar" | cut -d' ' -f1) || fail "cannot hash $prev's $name"

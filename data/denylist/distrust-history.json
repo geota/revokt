@@ -1,0 +1,161 @@
+{
+  "departed": [
+    {
+      "spkiSha256": "1906c6124dbb438578d00e066d5054c6c37f0fa6028c05545e0994eddaec8629",
+      "distrustAfter": 1556582400,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "thawte Primary Root CA - G3: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "1d75d0831b9e0885394d32c7a1bfdb3dbc1c28e2b0e8391fb135981dbc5ba936",
+      "distrustAfter": 1556582400,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "thawte Primary Root CA: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "25b41b506e4930952823a6eb9f1d31def645ea38a5c6c6a96d71957e384df058",
+      "distrustAfter": 1556582400,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "VeriSign Class 3 Public Primary Certification Authority - G5: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "3219b09114ff495a3eb6eb00c2efeab34002ae5f0a56c7679ea087a3fa037e4f",
+      "distrustAfter": 1733011199,
+      "nssCommit": "72ea8534abe2c742389fb4aca7a16bc62cacb849",
+      "reason": "AffirmTrust Premium ECC: left certdata.txt in 9a50599d5e57"
+    },
+    {
+      "spkiSha256": "4905466623ab4178be92ac5cbd6584f7a1e17f27652d5a85af89504ea239aaaa",
+      "distrustAfter": 1556582400,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "GeoTrust Primary Certification Authority: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "5192438ec369d7ee0ce71f5c6db75f941efbf72e58441715e99eab04c2c8acee",
+      "distrustAfter": 1548892800,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "VeriSign Class 3 Public Primary Certification Authority - G4: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "56174d3ad971a8944964b189811f3008493a6a90422e3c5804ec838d4f94f622",
+      "distrustAfter": 1504224000,
+      "nssCommit": "44638db4eed579df3622a6378c4889b7d036fd96",
+      "reason": "EE Certification Centre Root CA: left certdata.txt in c467905fb1be"
+    },
+    {
+      "spkiSha256": "62554c17005543b237215f04268dcd2fd1c470240ad3c8660e25ae2c59630f55",
+      "distrustAfter": 1744761599,
+      "nssCommit": "2b5024c30496b0e922317989ab7eb24fba641b24",
+      "reason": "ePKI Root Certification Authority: left certdata.txt in 89298a408862"
+    },
+    {
+      "spkiSha256": "67dc4f32fa10e7d01a79a073aa0c9e0212ec2ffc3d779e0aa7f9c0f0e1c2c893",
+      "distrustAfter": 1538265600,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "thawte Primary Root CA - G2: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "6c464b9a5b233a5e874da765c26f045010d2ddcff45794f0b4c7e4aafa501495",
+      "distrustAfter": 1733011199,
+      "nssCommit": "72ea8534abe2c742389fb4aca7a16bc62cacb849",
+      "reason": "AffirmTrust Commercial: left certdata.txt in 9a50599d5e57"
+    },
+    {
+      "spkiSha256": "6dbfae00d37b9cd73f8fb47de65917af00e0dddf42dbceac20c17c0275ee2095",
+      "distrustAfter": 1733011199,
+      "nssCommit": "d043a035c0818d00a55608ec404dcc7b27608b49",
+      "reason": "Entrust Root Certification Authority: left certdata.txt in 2e24db1c9587"
+    },
+    {
+      "spkiSha256": "7afe4b071a2f1f46f8ba944a26d584d5960b92fb48c3ba1b7cab84905f32aacd",
+      "distrustAfter": 1669766400,
+      "nssCommit": "43e110489f26a4276ff895a04123cd36e80f0262",
+      "reason": "TrustCor ECA-1: left certdata.txt in 6720331a9ea3"
+    },
+    {
+      "spkiSha256": "7caa03465124590c601e567e52148e952c0cffe89000530fe0d95b6d50eaae41",
+      "distrustAfter": 1577836800,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "GeoTrust Universal CA 2: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "87af34d66fb3f2fdf36e09111e9aba2f6f44b207f3863f3d0b54b25023909aa5",
+      "distrustAfter": 1577836800,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "GeoTrust Global CA: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "94072ad3f58f70f93098e5a5f6c04c96c710bd849d83184919ae90eb890ae400",
+      "distrustAfter": 1733011199,
+      "nssCommit": "72ea8534abe2c742389fb4aca7a16bc62cacb849",
+      "reason": "AffirmTrust Networking: left certdata.txt in 9a50599d5e57"
+    },
+    {
+      "spkiSha256": "967b0cd93fcef7f27ce2c245767ae9b05a776b0649f9965b6290968469686872",
+      "distrustAfter": 1556582400,
+      "nssCommit": "69304b5fa018991a69ffaae323a1b249f2901b5d",
+      "reason": "VeriSign Universal Root Certification Authority: left certdata.txt in 955c8b357c25"
+    },
+    {
+      "spkiSha256": "9699225c5de52e56cdd32df2e96d1cfea5aa3ca0bb52cd8933c23b5c27443820",
+      "distrustAfter": 1538265600,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "GeoTrust Universal CA: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "a81293445db196a2030f9e455fe3c74a9a4f8317b02b01406027a8708174434c",
+      "distrustAfter": 1568851200,
+      "nssCommit": "2c303951f5876370f4153eba37cffd33e5d91855",
+      "reason": "Taiwan GRCA: left certdata.txt in 62a7fe461e9f"
+    },
+    {
+      "spkiSha256": "a87443b3d896eb257ccce99b95ada9bc81b9db4e3142aa9a99af0942cb0a4a3a",
+      "distrustAfter": 1593561600,
+      "nssCommit": "6e4d991e47ac3955fc7e7719902db2743d0108b5",
+      "reason": "Trustis FPS Root CA: left certdata.txt in a509f3befac6"
+    },
+    {
+      "spkiSha256": "ab98495276adf1ecaff28f35c53048781e5c1718dab9c8e67a504f4f6a51328f",
+      "distrustAfter": 1556582400,
+      "nssCommit": "946f6000232fcac90ee19cff8413f80f2ad528bb",
+      "reason": "GeoTrust Primary Certification Authority - G3: left certdata.txt in 091c01dfb486"
+    },
+    {
+      "spkiSha256": "b21d2a743318712ba16f39919d961a4bafba3bca9a43a75b1fcfe22c5d70caba",
+      "distrustAfter": 1577491200,
+      "nssCommit": "5e2d915c467bb046a6c36db75f7e473a70365cfc",
+      "reason": "EC-ACC: left certdata.txt in ade4019e3380"
+    },
+    {
+      "spkiSha256": "bcfb44aab9ad021015706b4121ea761c81c9e88967590f6f94ae744dc88b78fb",
+      "distrustAfter": 1577836800,
+      "nssCommit": "69304b5fa018991a69ffaae323a1b249f2901b5d",
+      "reason": "GeoTrust Primary Certification Authority - G2: left certdata.txt in 955c8b357c25"
+    },
+    {
+      "spkiSha256": "c63d68c648a18b77641c427a669d61c9768a55f4fcd0322eac96c57700299cf1",
+      "distrustAfter": 1669766400,
+      "nssCommit": "43e110489f26a4276ff895a04123cd36e80f0262",
+      "reason": "TrustCor RootCert CA-2: left certdata.txt in 6720331a9ea3"
+    },
+    {
+      "spkiSha256": "c7f43b4cf5b71568294f822b53762605f6ddd15cadece739e9e2c3cba61e9d67",
+      "distrustAfter": 1733011199,
+      "nssCommit": "72ea8534abe2c742389fb4aca7a16bc62cacb849",
+      "reason": "AffirmTrust Premium: left certdata.txt in 9a50599d5e57"
+    },
+    {
+      "spkiSha256": "ea87f462deefffbd7775aa2a4b7e0fcb91c22eee6df69ed90100ccc73b311476",
+      "distrustAfter": 1669766400,
+      "nssCommit": "43e110489f26a4276ff895a04123cd36e80f0262",
+      "reason": "TrustCor RootCert CA-1: left certdata.txt in 6720331a9ea3"
+    },
+    {
+      "spkiSha256": "fee8af929175687f4638a3fc983db8ecd0e5e2a83e737f3fb77b4c22fcbac0a6",
+      "distrustAfter": 1719705600,
+      "nssCommit": "ef05b79065faac8f179aae9647422d4396f8f72b",
+      "reason": "GLOBALTRUST 2020: left certdata.txt in 315934af1305"
+    }
+  ],
+  "corrections": []
+}

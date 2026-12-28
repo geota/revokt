@@ -64,8 +64,8 @@ internal object PolicyTable {
 
             Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.DISTRUST,
             Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER,
-            Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.ISSUER_UNKNOWN_TO_MOZILLA,
-            Rule.MTC_UNCHECKED, Rule.STALE,
+            Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED, Rule.NO_SCTS,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
             -> Outcome.REJECT
         }
 
