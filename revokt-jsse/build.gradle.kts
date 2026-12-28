@@ -49,6 +49,14 @@ tasks.withType<Test>().configureEach {
             rootProject.file("corpus/denylist"),
         ),
     )
+    // GuideExamplesTest reads the guide's blocks, and compares its Kotlin with the source text it comes from.
+    jvmArgumentProviders.add(
+        GuideFiles(
+            rootDir,
+            rootProject.file("docs/guide/distrusting-keys.md"),
+            file("src/test/kotlin/dev/revokt/jsse/GuideExamples.kt"),
+        ),
+    )
     largeCorpus?.let {
         jvmArgumentProviders.add(
             LargeCorpus(
@@ -93,6 +101,14 @@ class EmudhraCorpus(
             "-Drevokt.crlsetCorpus=${crlset.absolutePath}",
             "-Drevokt.denylistCorpus=${denylist.absolutePath}",
         )
+}
+
+class GuideFiles(
+    @get:Internal val root: File,
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) val guide: File,
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) val source: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.guideRoot=${root.absolutePath}")
 }
 
 class LargeCorpus(

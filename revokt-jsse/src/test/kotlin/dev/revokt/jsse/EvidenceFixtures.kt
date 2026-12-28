@@ -228,9 +228,10 @@ open class EvidenceFixtures {
 
     internal fun serving(
         chain: List<X509Certificate>,
+        keys: KeyPair = leafKeys,
         block: (Int) -> Unit,
     ) {
-        val context = SSLContext.getInstance("TLS").apply { init(arrayOf(Presenting(chain)), null, null) }
+        val context = SSLContext.getInstance("TLS").apply { init(arrayOf(Presenting(chain, keys)), null, null) }
         val loopback = InetAddress.getByName("127.0.0.1")
         (context.serverSocketFactory.createServerSocket(0, 50, loopback) as SSLServerSocket).use { server ->
             val accepting =
@@ -256,12 +257,13 @@ open class EvidenceFixtures {
     }
 
     /** Presents [chain] as it is, in any order: a key store refuses one whose certificates do not chain. */
-    private inner class Presenting(
+    private class Presenting(
         private val chain: List<X509Certificate>,
+        private val keys: KeyPair,
     ) : X509ExtendedKeyManager() {
         override fun getCertificateChain(alias: String?): Array<X509Certificate> = chain.toTypedArray()
 
-        override fun getPrivateKey(alias: String?): PrivateKey = leafKeys.private
+        override fun getPrivateKey(alias: String?): PrivateKey = keys.private
 
         override fun getServerAliases(
             keyType: String?,
@@ -272,7 +274,7 @@ open class EvidenceFixtures {
             keyType: String?,
             issuers: Array<Principal>?,
             socket: Socket?,
-        ): String? = "leaf".takeIf { keyType == "EC" }
+        ): String? = "leaf".takeIf { keyType == keys.public.algorithm }
 
         override fun getClientAliases(
             keyType: String?,
@@ -346,6 +348,7 @@ open class EvidenceFixtures {
     internal fun leaf(
         issuer: Ca,
         vararg extra: ByteArray,
+        keys: KeyPair = leafKeys,
     ): X509Certificate {
         val names = Der.seq(Der.tlv(0x82, "localhost".encodeToByteArray()), Der.tlv(0x87, byteArrayOf(127, 0, 0, 1)))
         val extensions =
@@ -354,7 +357,7 @@ open class EvidenceFixtures {
                 Der.extension("2.5.29.37", Der.seq(Der.oid("1.3.6.1.5.5.7.3.1"))),
                 Der.extension("2.5.29.17", names),
             ) + extra
-        return certificate("localhost", leafKeys, Der.name(issuer.name), issuer.keys, extensions)
+        return certificate("localhost", keys, Der.name(issuer.name), issuer.keys, extensions)
     }
 
     internal fun certificate(

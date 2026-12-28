@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.jsse
+
+import dev.revokt.DistrustCondition
+import dev.revokt.Enforcement
+import dev.revokt.Exemption
+import dev.revokt.Outcome
+import dev.revokt.RevoktCertificateException
+import dev.revokt.RevoktEvent
+import dev.revokt.RevoktLifecycle
+import dev.revokt.RevoktListener
+import dev.revokt.RevoktPolicy
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
+
+// The Kotlin of docs/guide/distrusting-keys.md: GuideExamplesTest compares each region with the guide's block, and it and
+// GuideRunbookTest run them.
+
+// region watch
+// Revokt { ...; watch(CONDITION_JSON) }
+fun Revokt.Builder.watch(conditionJson: String) {
+    val condition = DistrustCondition.parse(conditionJson)
+    shadowPolicy = policy.newBuilder().distrustWhen(condition).build()
+}
+// endregion watch
+
+// region listen
+// revokt.addListener(NewRefusals { host, rules -> report(host, rules) }, executor)
+class NewRefusals(
+    private val report: (host: String?, rules: Set<Rule>) -> Unit,
+) : RevoktListener {
+    override fun onVerdict(event: RevoktEvent) {
+        val shadow = event.shadowVerdict
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+    }
+}
+// endregion listen
+
+// region enforce
+fun enforce(
+    revokt: Revokt,
+    conditionJson: String,
+) {
+    val condition = DistrustCondition.parse(conditionJson)
+    revokt.policy =
+        revokt.policy
+            .newBuilder()
+            .distrustWhen(condition)
+            .build()
+}
+// endregion enforce
+
+// region exempt
+fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
+    return newBuilder().exempt(Rule.POLICY, Exemption.anchorIn(listOf(sha256))).build()
+}
+// endregion exempt
+
+// region explain
+fun refusedByCondition(failure: Throwable): Boolean =
+    generateSequence(failure) { it.cause }
+        .filterIsInstance<RevoktCertificateException>()
+        .any { it.verdict?.rule == Rule.POLICY || it.verdict?.rule == Rule.POLICY_UNCHECKED }
+// endregion explain
+
+// region check
+fun isEnforcing(revokt: Revokt): Boolean =
+    revokt.state.value.lifecycle == RevoktLifecycle.STARTED &&
+        revokt.enforcement == Enforcement.ENFORCE &&
+        revokt.policy.distrustCondition != null &&
+        revokt.policy.outcome(Rule.POLICY) == Outcome.REJECT &&
+        revokt.policy.outcome(Rule.POLICY_UNCHECKED) == Outcome.REJECT
+// endregion check

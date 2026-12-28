@@ -1275,6 +1275,11 @@ tests; **live checks** are informational.
     in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → no root is taken
     for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
     a first read that failed too; a private CA after such a read → rejected until exempt.
+  - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
+    parses, writes itself again and names the CEL beside it; each server of the page's table → as its row says; the condition in the
+    shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
+  - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
+    way back included.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
