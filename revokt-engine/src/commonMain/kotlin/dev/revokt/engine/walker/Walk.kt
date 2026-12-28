@@ -19,6 +19,15 @@ internal class WalkPath(
     val certs: List<Cert>,
     val terminal: TerminalKind,
 ) {
+    /**
+     * Whether every certificate above the leaf, an anchor excepted, is inside its validity period at [nowMillis]
+     * (onecrl.md §4 "In date"). The leaf is on every path, and no platform checks an anchor's dates.
+     */
+    fun inDate(nowMillis: Long): Boolean =
+        certs
+            .subList(1, if (terminal == TerminalKind.ANCHOR) certs.size - 1 else certs.size)
+            .all { it.validAt(nowMillis) }
+
     override fun toString(): String = "WalkPath(${certs.joinToString(" → ") { it.bytesHash.hex().take(8) }}, $terminal)"
 }
 

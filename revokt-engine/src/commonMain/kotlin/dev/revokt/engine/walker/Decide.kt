@@ -45,7 +45,9 @@ import okio.ByteString.Companion.toByteString
  * step 5's walk again for step 8's re-walk (onecrl.md §4), on a decision whose path a walk or the platform found, and
  * null wherever the re-walk never runs (a fallback path, a verified path, step 2's anchor leaf, no path). [unpathed] is
  * what the L1/L2 layer tests instead on a `NO_ISSUER` or `PARSE_FAILED` decision with no path, or a chain cut at
- * step 3 behind a leaf the parser rejects, and null on any other.
+ * step 3 behind a leaf the parser rejects, or beside a path that is not in date, and null on any other. [inDate] is
+ * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
+ * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
  */
 @Suppress("LongParameterList") // One parameter per part of the decision.
 internal class PathDecision(
@@ -59,6 +61,7 @@ internal class PathDecision(
     val reportedPath: List<PathMatchCertificate?> = emptyList(),
     val rewalk: Rewalk? = null,
     val unpathed: Unpathed<*>? = null,
+    val inDate: Boolean = true,
 )
 
 /**
@@ -590,6 +593,7 @@ private class Decider(
                 pathsFound = 1
                 terminal = walk.path.terminal
                 reportedPath = walk.path.certs
+                inDate = walk.path.inDate(context.nowMillis)
                 rewalk = Rewalk({ candidates }, reads, index, context, memo, afterPreload = preload)
             },
             keys = listOf(walk.leafKey),
@@ -839,6 +843,7 @@ private class Decider(
                 walkStats = draft.walkStats,
                 terminal = draft.terminal,
             )
+        val withoutPath = reported.isEmpty() && (draft.status in ALLOWED_WITHOUT_PATH || besideLeaf != null)
         return PathDecision(
             path,
             detail,
@@ -850,12 +855,14 @@ private class Decider(
             draft.reportedPath,
             draft.rewalk,
             // The status as it leaves here, so no exit without a path can forget it.
-            if (reported.isEmpty() && (draft.status in ALLOWED_WITHOUT_PATH || besideLeaf != null)) {
+            if (!draft.inDate || withoutPath) {
                 val issued = besideLeaf ?: (1 until chain.size)
-                PresentedUnpathed(chain, issued, index, context.verifier, candidates.takeIf { besideLeaf == null })
+                val read = candidates.takeIf { besideLeaf == null }
+                PresentedUnpathed(chain, issued, index, context.verifier, read)
             } else {
                 null
             },
+            draft.inDate,
         )
     }
 
@@ -911,6 +918,7 @@ private class Draft(
     var terminal = TerminalKind.ANCHOR
     var reportedPath: List<PathMatchCertificate?> = emptyList()
     var rewalk: Rewalk? = null
+    var inDate = true
 }
 
 /**

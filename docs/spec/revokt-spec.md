@@ -433,7 +433,7 @@ sealed class Finding {
     //   walkerReason: NoIssuerReason? — the walker's own reason before any UNSUPPORTED_ALGORITHM label or PLATFORM_ONLY promotion; set on every walk NotFound, whatever the reported status (so a fallback Found after UNANCHORED still carries it), null otherwise
     //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8), or (M2) the leaf is outside the profile and steps 4–6 gave PATH_BUDGET_EXCEEDED or NOT_DER (§5.1 step 3); derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
     //   terminalKind: TerminalKind? — null when the reported path is empty; else ANCHOR in M1; M2: PRELOAD for a preload-only path (a terminal of last resort), where anchorSha256 is null
-    //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which never demotes the first walk's Found
+    //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which demotes the first walk's Found only when no path is in date (onecrl.md §4 "In date")
     //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not; a one-certificate verifiedPath consults the snapshot read at entry for step 2's anchor test and reports its id; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
     //   usedFallback: Boolean — true whenever a fallback path was evaluated, Found or Budget
     //   pathsFound: Int — 1 when the decision found a path (step 2, the walk, or the fallback after a walk NotFound), else 0; M2: the number of distinct paths found, the first walk's and those the re-walk completes, compared by their certificates' DER (onecrl.md §4)
@@ -458,7 +458,7 @@ sealed class Finding {
 class PresentedChain private constructor(…) { val size: Int; fun der(i: Int): ByteArray; fun parsed(i: Int): Boolean; fun subject(i: Int): ByteArray; fun issuer(i: Int): ByteArray; fun spkiSha256(i: Int): ByteArray /* SHA-256 of the SPKI TLV */; fun serial(i: Int): ByteArray /* rawSerial: INTEGER content bytes as encoded, sign byte and leading zeros preserved */; fun dnsNames(i: Int): List<String> }   // every presented certificate in presented order, so index i is AlgorithmIdMismatch.certIndex's (for a verifiedPath, that path, each certificate the parser reads parsed; only the leaf when the path is NOT_DER, and none when the leaf does not parse); an entry revokt did not parse keeps its raw der(i), has parsed(i) false, and empty subject, issuer, spkiSha256 and serial and an empty dnsNames, so nothing matches it; equality is by each entry's bytes and parsed flag; ByteArray getters return copies; an index outside 0 until size throws IndexOutOfBoundsException
 fun interface Exemption { fun isExempt(context: ExemptionContext): Boolean   // pure; runs after policy mapping for fired REJECT rules on exemptable rules; a throw = not exempt + Finding.EngineError(EXEMPTION)
     companion object {                                                        // shipped helpers, commonMain, in the same file as Exemption (a companion cannot straddle source sets; they need only ByteArray, String and okio.ByteString); the enterprise-CA and §5.2-gap cases without hand-written lambdas
-        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
+        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (null for an L1/L2 rule when that path is not in date, onecrl.md §4 "Exemptions"; reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
         @JvmStatic fun hostIn(hosts: Collection<String>): Exemption          // each entry normalised as host' (§5.1 flow step 2); matches context.host, which on an HTTP/2-coalesced connection is the host OkHttp handshook for (§5.1); an entry that is not ASCII (pass the A-label), is empty after normalisation, starts with '.' or holds a '*' throws IllegalArgumentException when the exemption is made; an empty or null context.host never matches
         @JvmStatic fun hostSuffixIn(suffixes: Collection<String>): Exemption // host' equals a suffix or ends with "." + suffix; private CAs serve many subdomains; entries normalised and checked as for hostIn
         @JvmStatic fun platformOnly(): Exemption } }                         // context.path.reason == PLATFORM_ONLY; a null host or anchorSha256 never matches hostIn/anchorIn
@@ -520,14 +520,14 @@ a second verifying key). On `Budget`, only `REVOKED` fires from CRLite. **Path a
 M2, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer); L5 at M4)**: the path-level evidence rules
 (`DENYLIST`, `ONECRL`, `CRLSET`, `DISTRUST`) fire only when **every** found path, after the
 exhaustive re-walk, carries a hit of one of them (Chrome's builder discards a path that fails and keeps searching;
-a clean alternative path, one with no such hit, is an allow; **a `PRELOAD`-terminal path is never the clean alternative**: when any `ANCHOR`-terminal path exists, `PRELOAD` paths are excluded from this aggregation (they stay in `issuerSpkiSha256s` for L3), and only when no `ANCHOR` path exists is the rule evaluated over the `PRELOAD` paths (for `DISTRUST`, which is per anchor, a `PRELOAD`-only outcome is the §5.1 invariant's unevaluable finding, never an allow), so a retired-root certificate in Mozilla's preload cannot shadow a OneCRL hit on the live anchor); every hit is a `Finding.PathHit` (`onReportedPath` says whether it lies on `Verdict.path`), and a hit on a non-reported path fires no rule by itself;
-when they fire, `Verdict.path` is the first hit path and the rules fired are those with a hit on it, otherwise `Verdict.path` is the first clean path. **The
+a clean alternative path, one in date with no such hit, is an allow; a path the walk built is in date when every certificate above the leaf but an anchor is inside its validity period at the evaluation's clock read, and when no aggregated path is, a hit on any found path or presented certificate fires (onecrl.md §4 "In date"); **a `PRELOAD`-terminal path is never the clean alternative**: when any `ANCHOR`-terminal path exists, `PRELOAD` paths are excluded from this aggregation (they stay in `issuerSpkiSha256s` for L3), and only when no `ANCHOR` path exists is the rule evaluated over the `PRELOAD` paths (for `DISTRUST`, which is per anchor, a `PRELOAD`-only outcome is the §5.1 invariant's unevaluable finding, never an allow), so a retired-root certificate in Mozilla's preload cannot shadow a OneCRL hit on the live anchor); every hit is a `Finding.PathHit` (`onReportedPath` says whether it lies on `Verdict.path`), and a hit on a non-reported path fires no rule by itself;
+when they fire, `Verdict.path` is the first hit path, one in date before any other, and the rules fired are those with a hit on it, otherwise `Verdict.path` is the first clean path. **The
 re-walk** runs only after a `Found` (a `PLATFORM` path included: a hit on it runs decision step 5
-as the re-walk, and the verdict's `source` is `MIXED` when the paths found include one from the walk besides the platform's (`ChainSource`); on `Evaluator.evaluate` with a `verifiedPath`, and for a fallback path, there is no re-walk and the rules are evaluated over that path alone) and only when no found path is clean and no hit lies on the leaf, which is on every path; it
-reuses the first walk's memo under its own fresh budgets; a `Budget` on the re-walk **never demotes**
+as the re-walk, and the verdict's `source` is `MIXED` when the paths found include one from the walk besides the platform's (`ChainSource`); on `Evaluator.evaluate` with a `verifiedPath`, and for a fallback path, there is no re-walk and the rules are evaluated over that path alone) and only when the first path is not in date, or has a hit and none on the leaf, which is on every path; it
+reuses the first walk's memo under its own fresh budgets; while an aggregated path is in date a `Budget` on the re-walk **never demotes**
 the first walk's `Found`: the rule is evaluated over the paths found so far (the hit path plus any
 clean path the re-walk completed), whether the re-walk completed is recorded as `rewalkEnd` on the evaluation's `DEBUG` line,
-and `PATH_BUDGET_EXCEEDED` never fires from the re-walk (only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
+and `PATH_BUDGET_EXCEEDED` fires from the re-walk only when it spent its budget with no aggregated path in date (else only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
 rules (`NO_DATA`, `STALE`)** are map lookups over the generation snapshot taken at
 flow step 2, computed **before** the catch boundary and merged into every verdict,
 `ENGINE_ERROR` included.
@@ -802,7 +802,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    - **`Verdict.dataStates`** covers `requiredDatasets` ∪ the snapshot's configured datasets, independent of the path.
      A required dataset the snapshot lacks gets `generationId` null, so `NO_DATA` fires.
    - **A throwing consumer clock** gives `ENGINE_ERROR(BOUNDARY)`, the path `NOT_WALKED`, `ageMillis` null and
-     `stale` false everywhere (no `STALE`); `NO_DATA` is still computed, and no exemption runs.
+     `stale` false everywhere (no `STALE`), and [M2] no path judged in date or out of it; `NO_DATA` is still computed, and no exemption runs.
    - **`engine.query` throwing** (a breach of its never-throws contract) is caught at the boundary: producer
      `BOUNDARY`, `engineName` null. Keys answered before it keep their findings and rules, and later keys are not
      queried.
@@ -1006,8 +1006,8 @@ included (RFC 4158 §5.2, as webpki and mozilla::pkix compare); it is skipped as
 explored, not charged to the budget, and does not count as a candidate for the leaf's `NoIssuerReason`.
 
 *Termination rule.* **The first sound path ends the walk**, at every depth, the leaf included, as both references
-stop: `Found` carries that one path and its leaf-issuer key (M2 re-walks exhaustively when a layer hits, under the
-re-walk rule of step 8: fresh budgets, shared memo, never demoting the first walk's `Found`). **The work budget is the
+stop: `Found` carries that one path and its leaf-issuer key (M2 re-walks exhaustively when a layer hits or the path is not in date, under the
+re-walk rule of step 8: fresh budgets, shared memo, demoting the first walk's `Found` only when its budget is spent with no path in date). **The work budget is the
 walk's, not a node's**: spending `MAX_EXPLORED`, or the name-constraint comparison bound, at any node aborts the whole
 walk with `Budget`; only `MAX_DEPTH` is a local dead end. Since the walk stops at its first path, a `Budget` carries
 no path.
@@ -1410,7 +1410,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `Rule` | Class | `DEFAULT` | `STRICT` | Firefox | Chrome | upki | Produced by |
 |---|---|---|---|---|---|---|---|
 | `REVOKED` | evidence | reject | reject | reject | reject | reject | CRLite, any evaluated key |
-| `PATH_BUDGET_EXCEEDED` | unevaluable; one of goal 3's two stated exceptions | **reject** | reject | reject: exhaustion is `ERROR_UNKNOWN_ISSUER` | n/a | reject: webpki's budget error is fatal | decision steps 3, 5, 6 |
+| `PATH_BUDGET_EXCEEDED` | unevaluable; one of goal 3's two stated exceptions | **reject** | reject | reject: exhaustion is `ERROR_UNKNOWN_ISSUER` | n/a | reject: webpki's budget error is fatal | decision steps 3, 5, 6, and [M2] 8 (a re-walk that spends its budget with no path in date) |
 | `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139), and with no path so does one on any presented certificate (onecrl.md §4) |
@@ -1639,7 +1639,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      omitted one is neither: with no other hit, for a keyable leaf the `NO_ISSUER` rule allows in `DEFAULT` and rejects in `STRICT`
      (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist rejects eMudhra's "EM DV TLS CA - G3B"
      itself. The §8 enterprise recipe's `NO_ISSUER` exemption with `hostSuffixIn(corpDomains)` and `platformOnly()`
-     is unchanged.
+     is unchanged. The same certificate is missed when the only paths revokt finds are out of date (onecrl.md §4 "In date").
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
   `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its
