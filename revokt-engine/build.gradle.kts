@@ -147,6 +147,7 @@ kover {
                         "dev.revokt.engine.zip",
                         "dev.revokt.engine.crlset",
                         "dev.revokt.engine.denylist",
+                        "dev.revokt.engine.distrust",
                         "dev.revokt.engine.onecrl",
                         "dev.revokt.engine.preload",
                     )

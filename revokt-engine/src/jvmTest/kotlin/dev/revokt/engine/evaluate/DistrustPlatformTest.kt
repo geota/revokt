@@ -1,0 +1,381 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
+
+package dev.revokt.engine.evaluate
+
+import dev.revokt.Dataset
+import dev.revokt.Exemption
+import dev.revokt.Outcome
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.walker.PlatformPaths
+import dev.revokt.engine.walker.StepFour
+import dev.revokt.engine.walker.bytesHash
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.SplitMix64
+import dev.revokt.testing.SymOids
+import org.junit.jupiter.api.Timeout
+import java.security.cert.CertificateException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Spec §4.2 with a platform that names its paths (Android): a path it refuses or never named does not answer for a
+ * dated root, and the last certificate of the path it names counts as the root only where revokt can place it.
+ */
+@Timeout(120)
+class DistrustPlatformTest : NoPathFixtures() {
+    private val cw = ConditionWorld()
+    private val a = cw.root("A")
+    private val b = cw.root("B")
+    private val i = cw.ca("I", a)
+    private val iB = cw.cross(i, b)
+    private val end = cw.leaf(i)
+    private val dated = layers().distrusting(a)
+    private val unchecked = Rule.DISTRUST_UNCHECKED
+
+    private var asked = 0
+
+    private fun refuse(): Nothing = throw CertificateException("not for this host")
+
+    /** [presented] where the platform answers for it with [chain] and for any other path with [answer]. */
+    private fun run(
+        presented: List<FixtureCert>,
+        host: String? = "h.test",
+        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        anchors: List<FixtureCert> = listOf(a, b),
+        snapshot: GenerationSnapshot = dated,
+        chain: () -> List<ByteArray?>?,
+        answer: (List<ByteArray>) -> List<ByteArray?>? = { refuse() },
+    ): Evaluated {
+        asked = 0
+        val f = cw.fixture(presented, anchors)
+        val paths = PlatformPaths { _, path -> if (path == null) chain() else answer(path.also { asked++ }) }
+        return Run(f.presented, policy, snapshot, host = host) { now ->
+            decideOver(f, stepFour = StepFour(host, paths))(now)
+        }.evaluate(keepAnswers = true)
+    }
+
+    private fun Evaluated.rules(rejected: Boolean): Set<Rule> =
+        if (rejected) assertIs<Verdict.Rejected>(verdict).rules else assertIs<Verdict.Accepted>(verdict).rules
+
+    @Test
+    fun `another path lifts the hit only when the platform verifies it for this host`() {
+        val chain = { ders(end, i, a) }
+        val refused = run(listOf(end, i, iB), chain = chain)
+        assertEquals(setOf(Rule.DISTRUST), refused.rules(rejected = true))
+        assertEquals(hashes(end, i, a), refused.detail().reportedPathSha256s)
+        assertEquals(1, asked)
+        assertEquals(setOf(Rule.DISTRUST), assertNotNull(refused.shadow(RevoktPolicy.STRICT.form)).rules)
+        val accepted = run(listOf(end, i, iB), chain = chain) { it }
+        assertEquals(emptySet(), accepted.rules(rejected = false))
+        assertEquals(hashes(end, iB, b), accepted.detail().reportedPathSha256s)
+        // A plain delegate names no path, so there is nobody to ask and the walker's path stands.
+        assertEquals(emptySet(), run(listOf(end, i, iB), chain = { null }) { null }.rules(rejected = false))
+    }
+
+    @Test
+    fun `a path the platform refused does not hide a dated path found beside it`() {
+        // Step 4 failed; the walker finds an expired path, then a clean one the platform refuses, then A's.
+        val old = cw.expired { cw.cross(i, b) }
+        for (presented in listOf(listOf(end, old, iB, i), listOf(end, i, old, iB))) {
+            val e = run(presented, chain = { refuse() })
+            assertTrue(Rule.DISTRUST in e.rules(rejected = true))
+            assertEquals(hashes(end, i, a), e.detail().reportedPathSha256s)
+        }
+    }
+
+    @Test
+    fun `a first path the platform did not name is unchecked until it accepts it`() {
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val routes =
+            mapOf<String, ((List<ByteArray>) -> List<ByteArray?>?, RevoktPolicy) -> Evaluated>(
+                "step 4 failed" to { answer, p ->
+                    run(listOf(end, iB), policy = p, chain = { refuse() }, answer = answer)
+                },
+                "no host" to { answer, p ->
+                    run(listOf(end, iB), null, p, chain = { error("not called") }, answer = answer)
+                },
+                "not strict DER" to { answer, p ->
+                    run(listOf(end, loose, iB), policy = p, chain = { ders(end, loose, a) }, answer = answer)
+                },
+            )
+        for ((name, route) in routes) {
+            assertEquals(setOf(unchecked), route({ refuse() }, RevoktPolicy.DEFAULT).rules(rejected = false), name)
+            assertEquals(1, asked, name)
+            assertEquals(setOf(unchecked), route({ refuse() }, RevoktPolicy.STRICT).rules(rejected = true), name)
+            assertEquals(emptySet(), route({ it }, RevoktPolicy.STRICT).rules(rejected = false), name)
+        }
+        // The platform's own path is never asked about, nor is any without the dates.
+        assertEquals(emptySet(), run(listOf(end, iB), chain = { ders(end, iB, b) }).rules(rejected = false))
+        assertEquals(0, asked)
+        assertEquals(
+            emptySet(),
+            run(listOf(end, iB), snapshot = layers(), chain = { refuse() }).rules(rejected = false),
+        )
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun `a OneCRL hit is still lifted by a path the platform refuses, which leaves the date unchecked`() {
+        val listed = layers(Dataset.ONECRL to listing(i))
+        val chain = { ders(end, i, a) }
+        assertEquals(
+            emptySet(),
+            run(listOf(end, i, iB), snapshot = listed, chain = chain).rules(rejected = false),
+        )
+        val undated = listed.distrusting(cw.root("C"))
+        assertEquals(
+            setOf(unchecked),
+            run(listOf(end, i, iB), snapshot = undated, chain = chain).rules(rejected = false),
+        )
+        assertEquals(
+            setOf(Rule.ONECRL, Rule.DISTRUST),
+            run(listOf(end, i, iB), snapshot = listed.distrusting(a), chain = chain).rules(rejected = true),
+        )
+    }
+
+    @Test
+    fun `an exemption sees no anchor on a path the platform refused`() {
+        val anchored = Exemption.anchorIn(listOf(a.bytesHash.toByteArray()))
+        val exempt =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .exempt(Rule.DISTRUST, anchored)
+                .exempt(unchecked, anchored)
+                .build()
+        val refused = run(listOf(end, i), policy = exempt, chain = { refuse() })
+        assertEquals(setOf(Rule.DISTRUST, unchecked), refused.rules(rejected = true))
+        assertEquals(Rule.DISTRUST, assertIs<Verdict.Rejected>(refused.verdict).rule)
+        val named = run(listOf(end, i), policy = exempt, chain = { ders(end, i, a) })
+        assertEquals(setOf(Rule.DISTRUST), named.rules(rejected = false))
+    }
+
+    @Test
+    fun `a last certificate revokt cannot place as a root is not one`() {
+        // The platform's path without its root: the last certificate is an issuer the server sent.
+        val rootless = { ders(end, i) }
+        for (host in listOf("h.test")) {
+            assertEquals(
+                setOf(unchecked),
+                run(listOf(end, i), host, chain = rootless).rules(rejected = false),
+                "the walker's path to A is not the platform's word",
+            )
+        }
+        val strict = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = rootless)
+        assertEquals(setOf(unchecked), strict.rules(rejected = true))
+        // A self-signed root that only this host's configuration trusts is one, and a certificate that only looks so is not.
+        val own = cw.root("This host's own")
+        val under = cw.ca("J", own)
+        val leaf = cw.leaf(under)
+        val placed = run(listOf(leaf, under), policy = RevoktPolicy.STRICT, chain = { ders(leaf, under, own) })
+        assertEquals(emptySet(), placed.rules(rejected = false))
+        val name = cw.w.name("Looks self-signed")
+        val key = cw.w.key()
+        val forged = cw.w.cert("forged", name, name, key, a.key)
+        val below = cw.w.cert("below", cw.w.name("leaf.example"), name, cw.w.leafKey(), key)
+        val v = run(listOf(below, forged), policy = RevoktPolicy.STRICT, chain = { ders(below, forged) })
+        assertEquals(setOf(unchecked), v.rules(rejected = true))
+        // One it cannot read is not one either.
+        val unread = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = { ders(end, i) + UNREADABLE })
+        assertTrue(unchecked in unread.rules(rejected = true))
+    }
+
+    @Test
+    fun `a dated root that only this host's configuration trusts, and one named by itself, are hits`() {
+        val own = cw.root("This host's own")
+        val under = cw.ca("J", own)
+        val leaf = cw.leaf(under)
+        val snapshot = layers().distrusting(own)
+        val e = run(listOf(leaf, under), snapshot = snapshot, chain = { ders(leaf, under, own) })
+        assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = true))
+        assertEquals(setOf(Rule.DISTRUST), run(listOf(a), chain = { ders(a) }) { it }.rules(rejected = true))
+    }
+
+    private class Node(
+        val cert: FixtureCert,
+        val name: Int,
+        val issuer: Int,
+        val inDate: Boolean,
+    )
+
+    private enum class Mode { HOST, NO_HOST, FAILS }
+
+    /** Three roots, some for other hosts alone and some dated, and one to three certificates of three CAs below them. */
+    private inner class World(
+        seed: Long,
+        private val mode: Mode,
+        loose: Boolean,
+    ) {
+        private val rng = SplitMix64(seed)
+        private val cw = ConditionWorld()
+        private val keys = List(NAMES) { cw.w.key() }
+        private val roots = List(ROOTS) { Node(cw.w.root("R$it", "Root $it", keys[it]), it, it, true) }
+        private val issuers =
+            (ROOTS until NAMES).flatMap { n -> List(rng.nextInt(1, 4)) { issuer(n, rng.nextInt(n), loose) } }
+        private val leafIssuer = rng.nextInt(ROOTS, NAMES)
+        private val leaf = cw.leaf(issuers.first { it.name == leafIssuer }.cert)
+        private val hostRoots = roots.filter { !chance(3) }
+        private val dates = roots.filter { chance(2) }.ifEmpty { roots.take(1) }
+        private val presented = rng.shuffled(issuers)
+        private val listed = issuers.filter { chance(4) }
+        private val dataset = listOf(Dataset.ONECRL, Dataset.CRLSET, Dataset.DENYLIST)[rng.nextInt(3)]
+
+        /** The paths the platform verifies for this host. */
+        val valid: List<List<Node>> = above(leafIssuer)
+        private val platformPath = valid.ifEmpty { null }?.let { it[rng.nextInt(it.size)] }
+
+        private fun chance(n: Int) = rng.nextInt(n) == 0
+
+        private fun name(n: Int) = cw.w.name(if (n < ROOTS) "Root $n" else "Issuer $n")
+
+        private fun issuer(
+            n: Int,
+            parent: Int,
+            loose: Boolean,
+        ): Node {
+            val inDate = !chance(4)
+            val make = { cw.w.cert("I$n<$parent", name(n), name(parent), keys[n], keys[parent]) }
+            val strict = if (inDate) make() else cw.expired(make)
+            val cert = if (loose && chance(3)) cw.w.withOuterAlgorithm(strict, LOOSE) else strict
+            return Node(cert, n, parent, inDate)
+        }
+
+        private fun above(name: Int): List<List<Node>> =
+            if (name < ROOTS) {
+                hostRoots.filter { it.name == name }.map { listOf(it) }
+            } else {
+                presented.filter { it.name == name && it.inDate }.flatMap { c ->
+                    above(c.issuer).map { listOf(c) + it }
+                }
+            }
+
+        private fun ders(path: List<Node>) = listOf(leaf.der) + path.map { it.cert.der }
+
+        fun dated(path: List<Node>): Boolean = path.last() in dates
+
+        fun evaluate(
+            policy: RevoktPolicy,
+            withDates: Boolean = true,
+        ): Evaluated {
+            val f = cw.fixture(listOf(leaf) + presented.map { it.cert }, roots.map { it.cert })
+            val paths =
+                PlatformPaths { _, path ->
+                    when {
+                        path == null -> if (mode == Mode.FAILS) refuse() else ders(assertNotNull(platformPath))
+                        valid.any { v -> ders(v).map { it.toList() } == path.map { it.toList() } } -> path
+                        else -> refuse()
+                    }
+                }
+            val lists = layers(dataset to listing(*listed.map { it.cert }.toTypedArray()))
+            return Run(
+                f.presented,
+                policy,
+                if (withDates) lists.distrusting(*dates.map { it.cert }.toTypedArray()) else lists,
+                host = if (mode == Mode.NO_HOST) null else "h.test",
+            ) {
+                decideOver(f, stepFour = StepFour(if (mode == Mode.NO_HOST) null else "h.test", paths))(it)
+            }.evaluate(keepAnswers = true)
+        }
+
+        fun reported(e: Evaluated): List<Node> {
+            val all = (roots + issuers).associateBy { it.cert.bytesHash }
+            return e
+                .detail()
+                .reportedPathSha256s
+                .drop(1)
+                .map { all.getValue(it) }
+        }
+    }
+
+    private fun worlds(check: (World, String, Mode, Boolean) -> Unit) {
+        for (loose in listOf(false, true)) {
+            for (mode in Mode.entries) {
+                for (seed in 1L..WORLDS) {
+                    val world = World(seed, mode, loose)
+                    if (world.valid.isNotEmpty()) check(world, "loose=$loose $mode seed=$seed", mode, loose)
+                }
+            }
+        }
+    }
+
+    private fun policy(
+        base: RevoktPolicy,
+        lists: Outcome,
+        unseen: Outcome,
+    ): RevoktPolicy =
+        base
+            .newBuilder()
+            .rule(Rule.ONECRL, lists)
+            .rule(Rule.CRLSET, lists)
+            .rule(Rule.DENYLIST, lists)
+            .rule(unchecked, unseen)
+            .build()
+
+    @Test
+    fun `an accepted chain has a path the platform verifies for this host to a root its date spares`() {
+        var accepted = 0
+        var open = 0
+        worlds { world, name, mode, loose ->
+            for (lists in Outcome.entries) {
+                val e = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.REJECT))
+                if (e.verdict is Verdict.Accepted) {
+                    accepted++
+                    val path = world.reported(e)
+                    assertTrue(path in world.valid, "$name: the platform does not verify it")
+                    assertTrue(!world.dated(path), "$name: dated")
+                }
+                // Where DEFAULT allows what it could not see, it says so.
+                val v = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.ALLOW)).verdict
+                if (v is Verdict.Accepted && world.valid.all(world::dated)) {
+                    open++
+                    assertTrue(unchecked in v.rules, "$name: every path of the platform's is dated")
+                    assertTrue(loose || mode != Mode.HOST, "$name: the platform named a dated path")
+                }
+            }
+        }
+        assertTrue(accepted > 1_000, "$accepted accepted")
+        assertTrue(open > 0, "the residual of DEFAULT is there to see")
+    }
+
+    @Test
+    fun `with every rule rejecting, the dates never turn a rejection into an acceptance`() {
+        val strictest =
+            Rule.entries
+                .fold(RevoktPolicy.STRICT.newBuilder()) { b, rule -> b.rule(rule, Outcome.REJECT) }
+                .build()
+        var rejected = 0
+        worlds { world, name, _, _ ->
+            val without = world.evaluate(strictest, withDates = false).verdict
+            val with = world.evaluate(strictest)
+            if (without is Verdict.Rejected) {
+                rejected++
+                assertIs<Verdict.Rejected>(with.verdict, name)
+            }
+            assertEquals(with.verdict.rules, assertNotNull(with.shadow(strictest.form)).rules, name)
+        }
+        assertTrue(rejected > 500, "$rejected rejected")
+    }
+
+    internal companion object {
+        private const val ROOTS = 3
+        private const val NAMES = 6
+        private const val WORLDS = 600L
+
+        /** An outer algorithm with a long-form length, which takes no key to put on a certificate. */
+        val LOOSE: ByteArray = TestDer.seq(TestDer.oid(SymOids.SIGNATURE), TestDer.bytes(0x05, 0x81, 0x00))
+
+        /** Strict DER that is no certificate. */
+        private val UNREADABLE: ByteArray = TestDer.seq(TestDer.tlv(0x05))
+    }
+}

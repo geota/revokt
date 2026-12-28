@@ -65,8 +65,8 @@ internal class EvaluationInput(
     /** The path rules [policy] has in force over this evaluation's snapshot (spec §4 "Path aggregation"). */
     fun pathRules(policy: PolicyForm): PathRules =
         policy.distrustCondition
-            ?.let { PathRules(snapshot.pathEvidence, it, origins.value) }
-            ?: PathRules(snapshot.pathEvidence)
+            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates) }
+            ?: PathRules(snapshot.pathEvidence, dates = snapshot.dates)
 
     /**
      * The `INTERMEDIATES` generation as the index holds it, `Verdict.dataStates[INTERMEDIATES]`'s source (spec §7.4 "The
@@ -149,7 +149,7 @@ internal class Evaluated(
 
     /**
      * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, and `POLICY_UNCHECKED` when [policy]
-     * has a condition, at its outcomes, with the path, the CRLite findings and one `EngineError(BOUNDARY)`; no data
+     * has a condition and `DISTRUST_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path, the CRLite findings and one `EngineError(BOUNDARY)`; no data
      * states, since computing them may be what threw. For a shadow with a path of its own, the path is the first
      * walk's, with nothing found on it.
      */
@@ -170,7 +170,14 @@ internal class Evaluated(
                 .build()
         val answers = if (own) emptyList() else a.crlite
         val crlite = answers.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: answers.firstOrNull()
-        val rules = setOfNotNull(Rule.ENGINE_ERROR, Rule.POLICY_UNCHECKED.takeIf { policy.distrustCondition != null })
+        val rules =
+            setOfNotNull(
+                Rule.ENGINE_ERROR,
+                Rule.POLICY_UNCHECKED.takeIf { policy.distrustCondition != null },
+                Rule.DISTRUST_UNCHECKED.takeIf {
+                    a.input.snapshot.dates != null && decision.detail.terminalKind != null
+                },
+            )
         val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
         val hits = if (own) emptyList() else a.layer.hits
         val findings = listOf(path) + decision.findings + answers + hits + error
@@ -217,8 +224,8 @@ internal class Answered(
     val chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain,
 ) {
     /**
-     * Whether a shadow under [policy] chooses its own path: L1/L2 never read the policy (onecrl.md §4), so without a
-     * condition on either side the path is the same.
+     * Whether a shadow under [policy] chooses its own path: L1/L2 and the distrust dates never read the policy (onecrl.md
+     * §4, spec §4.2), so without a condition on either side the path is the same.
      */
     fun ownPath(policy: PolicyForm): Boolean =
         input.policy.distrustCondition != null || policy.distrustCondition != null
@@ -350,13 +357,14 @@ private fun decideOutcome(
     val path = decision?.path ?: notWalked(input)
     val preloadKeys = input.preload?.set?.keys
     val hasCondition = policy.distrustCondition != null
-    val pre = fire(acc.facts(path.status, published, dataStates, preloadKeys, hasCondition), policy)
+    val hasDates = input.snapshot.dates != null
+    val pre = fire(acc.facts(path.status, published, dataStates, preloadKeys, hasCondition, hasDates), policy)
     if (now != null && decision != null && !acc.boundaryError) {
         guarded(acc) { exempt(pre, input, policy, decision, now, dataStates, acc, chainOf) }
     }
     // An exemption that threw, or a throw the boundary caught while they ran, fires ENGINE_ERROR, which is not
     // exemptable, so one more pass over the table is the whole of it.
-    val facts = acc.facts(path.status, published, dataStates, preloadKeys, hasCondition)
+    val facts = acc.facts(path.status, published, dataStates, preloadKeys, hasCondition, hasDates)
     return verdict(
         Outcomes(fire(facts, policy), acc.exempted),
         path,
@@ -417,18 +425,20 @@ private fun queryCrlite(
 }
 
 /**
- * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for an L1/L2 rule or `POLICY` when that
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for a path-level rule when that
  * path is not in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another
- * anchor, so a server could otherwise choose the anchor with an expired certificate.
+ * anchor, so a server could otherwise choose the anchor with an expired certificate. The rules of the distrust dates do not
+ * see it either on a path the platform did not accept ([PathLayerResult.confirmed], spec §4.2).
  */
-private fun PathDecision.pathFor(rule: Rule): Finding.Path =
-    if (inDate ||
-        (rule != Rule.POLICY && rule !in PATH_LAYER_RULES.values)
-    ) {
-        path
-    } else {
-        path.newBuilder().anchorSha256(null).build()
-    }
+private fun PathDecision.pathFor(
+    rule: Rule,
+    layer: PathLayerResult,
+): Finding.Path {
+    val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
+    val pathRule = dates || rule == Rule.POLICY || rule in PATH_LAYER_RULES.values
+    val hidden = (pathRule && !inDate) || (dates && !layer.confirmed)
+    return if (hidden) path.newBuilder().anchorSha256(null).build() else path
+}
 
 /**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
@@ -462,7 +472,7 @@ private fun exempt(
                 .Builder()
                 .rule(rule)
                 .chain(presented)
-                .path(decision.pathFor(rule))
+                .path(decision.pathFor(rule, acc.layer))
                 .primedHost(input.host)
                 .nowMillis(now)
                 .dataStates(dataStates)
@@ -604,6 +614,7 @@ private class Accumulator(
         dataStates: Map<Dataset, Finding.DataState>,
         preloadKeys: Set<ByteString>?,
         hasCondition: Boolean,
+        hasDates: Boolean,
     ): RuleFacts =
         RuleFacts(
             pathStatus = status,
@@ -618,6 +629,8 @@ private class Accumulator(
             mtc = decision?.mtc == true,
             // Set until a full test clears it, so a missing path or a throw leaves it set.
             policyUnchecked = hasCondition && !layer.conditionTested,
+            // The same, but a missing path has a rule of its own.
+            distrustUnchecked = hasDates && !layer.distrustTested && decision?.detail?.terminalKind != null,
         )
 
     /**

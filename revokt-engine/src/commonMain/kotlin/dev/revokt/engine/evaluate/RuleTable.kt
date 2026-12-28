@@ -31,7 +31,9 @@ import okio.ByteString
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
  *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4);
  * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked;
- * - [policyUnchecked], whether the policy has a condition and no reported path was tested in full with it (spec §4.1).
+ * - [policyUnchecked], whether the policy has a condition and no reported path was tested in full with it (spec §4.1);
+ * - [distrustUnchecked], whether the distrust dates are loaded and the reported path was not held against them in full
+ *   (§4.2); false with no reported path.
  */
 internal data class RuleFacts(
     val pathStatus: PathStatus,
@@ -45,6 +47,7 @@ internal data class RuleFacts(
     val preloadKeys: Set<ByteString>? = null,
     val mtc: Boolean = false,
     val policyUnchecked: Boolean = false,
+    val distrustUnchecked: Boolean = false,
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
     val pathRule: Rule? get() = pathStatus.firedRule()
@@ -117,6 +120,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.ONECRL) { Rule.ONECRL in it.pathRules },
         RuleRow(Rule.CRLSET) { Rule.CRLSET in it.pathRules },
         RuleRow(Rule.POLICY) { Rule.POLICY in it.pathRules },
+        RuleRow(Rule.DISTRUST) { Rule.DISTRUST in it.pathRules },
         RuleRow(Rule.PATH_BUDGET_EXCEEDED) { it.pathRule == Rule.PATH_BUDGET_EXCEEDED },
         RuleRow(Rule.NO_DATA) { it.dataRule(Rule.NO_DATA) },
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
@@ -124,6 +128,7 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.NO_ISSUER) { it.pathRule == Rule.NO_ISSUER },
         RuleRow(Rule.NOT_DER) { it.pathRule == Rule.NOT_DER },
         RuleRow(Rule.POLICY_UNCHECKED) { it.policyUnchecked },
+        RuleRow(Rule.DISTRUST_UNCHECKED) { it.distrustUnchecked || Rule.DISTRUST_UNCHECKED in it.pathRules },
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },

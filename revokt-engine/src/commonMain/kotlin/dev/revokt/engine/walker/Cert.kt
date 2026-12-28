@@ -77,7 +77,7 @@ internal class Cert private constructor(
 
     /** §6.1: the union over every SCT-list extension of the items §9.2 keeps, in first-seen order. */
     val scts: List<CrliteSct> = p.fields.scts.map { CrliteSct.of(it.logId, it.timestamp) }
-    val notBefore: Long? = p.tbs.validity.notBeforeMillis
+    override val notBefore: Long? = p.tbs.validity.notBeforeMillis
     val notAfter: Long? = p.tbs.validity.notAfterMillis
     val keyabilityClause: KeyabilityClause? = Keyability.firstFailing(p)
     val producerKeyable: Boolean = keyabilityClause == null

@@ -7,21 +7,24 @@ import dev.revokt.Dataset
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.TerminalKind
+import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.AnchorOrigins
 import okio.ByteString
 
 /**
  * The path rules one policy has in force (spec §4 "Path aggregation"): [evidence], each L1/L2 dataset with a
- * generation, and the policy's [condition] with the [origins] it asks about a root.
+ * generation, the policy's [condition] with the [origins] it asks about a root, and the distrust [dates] of roots, which
+ * no policy changes.
  */
 internal class PathRules(
     val evidence: Map<Dataset, PathEvidence>,
     val condition: DistrustCondition? = null,
     val origins: AnchorOrigins = AnchorOrigins.NONE,
+    val dates: DistrustFile? = null,
 ) {
     /** Whether no path rule is in force, so there is nothing to test. */
-    val none: Boolean get() = evidence.isEmpty() && condition == null
+    val none: Boolean get() = evidence.isEmpty() && condition == null && dates == null
 }
 
 /** One certificate the condition distrusts, by its DER hash [cert], with its [key] and place on the path. */
@@ -87,4 +90,44 @@ internal fun ask(
                     false,
                 ).all { condition.distrusts(leafKey, isIssuer = false, isSystem = it) },
     )
+}
+
+/**
+ * What the distrust dates say about one path (spec §4.2 "On a path"). As for a condition, a hit can stand beside a test
+ * that is not complete.
+ */
+internal class DateAnswer(
+    /** The DER hash of the root whose date the leaf was issued after; null for no hit. */
+    val passed: ByteString?,
+    /** The path is in date and ends at a root that was held against the dates, with the leaf. */
+    val complete: Boolean,
+    /** The path is to end at a root, and that root or the leaf could not be read or placed. */
+    val unread: Boolean,
+) {
+    companion object {
+        /** Without the dates: no hit, nothing left open. */
+        val NO_DATES: DateAnswer = DateAnswer(null, complete = true, unread = false)
+
+        /** A test that failed. */
+        val FAILED: DateAnswer = DateAnswer(null, complete = false, unread = true)
+    }
+}
+
+/**
+ * The root [path] ends at held against [dates], by its key: a leaf issued after the root's date is a hit, and so is one
+ * whose start of validity cannot be read. A path that ends at a preload certificate has no root to test.
+ */
+internal fun ask(
+    dates: DistrustFile,
+    path: FoundPath,
+): DateAnswer {
+    if (path.terminal != TerminalKind.ANCHOR) return DateAnswer(null, complete = false, unread = false)
+    val root = path.certs.last()
+    val leaf = path.certs.first()
+    if (root == null || leaf == null) return DateAnswer.FAILED
+    val lastTrusted = dates.anchors[root.spkiHash]
+    val issued = leaf.notBefore
+    val passed = lastTrusted != null && (issued == null || issued > lastTrusted)
+    val placed = path.placed()
+    return DateAnswer(root.bytesHash.takeIf { passed }, complete = path.inDate && placed, unread = !placed)
 }

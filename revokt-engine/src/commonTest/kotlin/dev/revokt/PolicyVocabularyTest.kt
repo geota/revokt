@@ -25,6 +25,7 @@ class PolicyVocabularyTest {
                 "ONECRL",
                 "CRLSET",
                 "POLICY",
+                "DISTRUST",
                 "PATH_BUDGET_EXCEEDED",
                 "NO_DATA",
                 "ENGINE_ERROR",
@@ -32,6 +33,7 @@ class PolicyVocabularyTest {
                 "NO_ISSUER",
                 "NOT_DER",
                 "POLICY_UNCHECKED",
+                "DISTRUST_UNCHECKED",
                 "NOT_ENROLLED",
                 "NO_SCTS",
                 "NOT_COVERED",
@@ -48,7 +50,7 @@ class PolicyVocabularyTest {
         val expected =
             mapOf(
                 "RuleClass" to listOf("EVIDENCE", "UNEVALUABLE", "NON_ANSWER", "DATA_QUALITY"),
-                "Layer" to listOf("PATH", "CRLITE", "DENYLIST", "ONECRL", "CRLSET"),
+                "Layer" to listOf("PATH", "CRLITE", "DENYLIST", "ONECRL", "CRLSET", "DISTRUST"),
                 "PathStatus" to
                     listOf(
                         "FOUND",
@@ -66,7 +68,7 @@ class PolicyVocabularyTest {
                         "UNSUPPORTED_ALGORITHM",
                         "PLATFORM_ONLY",
                     ),
-                "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST"),
+                "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST"),
                 "ChainSource" to listOf("PLATFORM", "RECONSTRUCTED", "MIXED"),
                 "ParseReason" to listOf("STRUCTURE", "OVERSIZE", "PRODUCER_UNKEYABLE"),
                 "KeyabilityClause" to

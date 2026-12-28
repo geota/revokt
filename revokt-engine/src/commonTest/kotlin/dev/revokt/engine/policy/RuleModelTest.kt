@@ -48,6 +48,7 @@ class RuleModelTest {
                 Rule.ONECRL,
                 Rule.CRLSET,
                 Rule.POLICY,
+                Rule.DISTRUST,
                 Rule.PATH_BUDGET_EXCEEDED,
                 Rule.NO_DATA,
                 Rule.NOT_DER,
@@ -78,6 +79,8 @@ class RuleModelTest {
                 Rule.CRLSET to Triple(RuleClass.EVIDENCE, Layer.CRLSET, false),
                 Rule.POLICY to Triple(RuleClass.EVIDENCE, null, true),
                 Rule.POLICY_UNCHECKED to Triple(RuleClass.UNEVALUABLE, null, false),
+                Rule.DISTRUST to Triple(RuleClass.EVIDENCE, Layer.DISTRUST, true),
+                Rule.DISTRUST_UNCHECKED to Triple(RuleClass.UNEVALUABLE, Layer.DISTRUST, true),
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA to Triple(RuleClass.NON_ANSWER, Layer.CRLITE, true),
                 Rule.MTC_UNCHECKED to Triple(RuleClass.NON_ANSWER, null, true),
             )
@@ -87,24 +90,41 @@ class RuleModelTest {
             for (preset in Preset.entries) assertNull(PolicyTable.flippedIn(preset, rule), "$preset $rule")
         }
         assertEquals(
-            listOf(Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.PATH_BUDGET_EXCEEDED),
-            Rule.PRECEDENCE.take(6),
+            listOf(
+                Rule.REVOKED,
+                Rule.DENYLIST,
+                Rule.ONECRL,
+                Rule.CRLSET,
+                Rule.POLICY,
+                Rule.DISTRUST,
+                Rule.PATH_BUDGET_EXCEEDED,
+            ),
+            Rule.PRECEDENCE.take(7),
         )
         assertEquals(
-            listOf(Rule.NOT_DER, Rule.POLICY_UNCHECKED, Rule.NOT_ENROLLED),
-            Rule.PRECEDENCE.dropWhile { it != Rule.NOT_DER }.take(3),
+            listOf(Rule.NOT_DER, Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED),
+            Rule.PRECEDENCE.dropWhile { it != Rule.NOT_DER }.take(4),
         )
         assertEquals(
             listOf(Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE),
             Rule.PRECEDENCE.takeLast(4),
         )
+        val rejecting =
+            listOf(
+                Rule.DENYLIST,
+                Rule.ONECRL,
+                Rule.CRLSET,
+                Rule.POLICY,
+                Rule.DISTRUST,
+                Rule.POLICY_UNCHECKED,
+            )
         // They enter at 0.4 rejecting where §8 says, with no ALLOW minor (onecrl.md §5, B131).
-        for (rule in listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.POLICY_UNCHECKED)) {
+        for (rule in rejecting) {
             for (preset in Preset.entries) {
                 assertEquals(Outcome.REJECT, PolicyTable.preset(preset).outcome(rule), "$preset $rule")
             }
         }
-        for (rule in listOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)) {
+        for (rule in listOf(Rule.DISTRUST_UNCHECKED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)) {
             assertEquals(Outcome.ALLOW, PolicyTable.DEFAULT.outcome(rule), "$rule")
             assertEquals(Outcome.REJECT, PolicyTable.STRICT.outcome(rule), "$rule")
         }
@@ -131,8 +151,8 @@ class RuleModelTest {
 
     @Test
     fun `the empty-path rules are exemptable path rules`() {
-        assertEquals(setOf(Rule.NO_ISSUER), PolicyTable.EMPTY_PATH)
-        assertTrue(PolicyTable.EMPTY_PATH.all { it.exemptable && it.layer == Layer.PATH })
+        assertEquals(setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED), PolicyTable.EMPTY_PATH)
+        assertTrue(PolicyTable.EMPTY_PATH.all { it.exemptable && it.layer in setOf(Layer.PATH, Layer.DISTRUST) })
     }
 
     @Test
@@ -176,7 +196,8 @@ class RuleModelTest {
                 CrliteQueryResult.entries.flatMap { r -> listOf(false, true).mapNotNull { r.firedRule(it) } }
         // DENYLIST, ONECRL and CRLSET fire from the L1/L2 path layer (onecrl.md §4); ISSUER_UNKNOWN_TO_MOZILLA from a
         // NOT_ENROLLED answer for a key outside the preload keys (§4, §7.4), which needs a preload set; MTC_UNCHECKED
-        // from the kind of the path (§5.1 step 3); POLICY and POLICY_UNCHECKED from the policy's condition (§4.1).
+        // from the kind of the path (§5.1 step 3); POLICY and POLICY_UNCHECKED from the policy's condition (§4.1); DISTRUST and
+        // DISTRUST_UNCHECKED from the distrust dates (§4.2).
         val elsewhere =
             setOf(
                 Rule.DENYLIST,
@@ -184,6 +205,8 @@ class RuleModelTest {
                 Rule.CRLSET,
                 Rule.POLICY,
                 Rule.POLICY_UNCHECKED,
+                Rule.DISTRUST,
+                Rule.DISTRUST_UNCHECKED,
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA,
                 Rule.MTC_UNCHECKED,
             )

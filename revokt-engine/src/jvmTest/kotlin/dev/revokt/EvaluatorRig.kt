@@ -99,8 +99,8 @@ internal class EvaluatorRig(
                     presented = { chain, index, snapshot, context ->
                         decidePresented(chain, index, snapshot, context).also { last = it }
                     },
-                    verified = { path, index, snapshot, asks ->
-                        decideVerified(path, index, snapshot, asks).also {
+                    verified = { path, index, snapshot, asks, verifies ->
+                        decideVerified(path, index, snapshot, asks, verifies).also {
                             last =
                                 it
                         }

@@ -174,15 +174,15 @@ class DenylistLoadTest {
 
     @Test
     fun `absent from every class loader is Absent`() {
-        assertSame(DenylistLoad.Absent, DenylistLoader.load({ null }, { null }))
-        withFiles(emptyMap()) { assertSame(DenylistLoad.Absent, DenylistLoader.load({ it }, { null })) }
-        assertSame(DenylistLoad.Absent, DenylistLoader.read({ null }))
+        assertSame(BundledLoad.Absent, DenylistLoader.load({ null }, { null }))
+        withFiles(emptyMap()) { assertSame(BundledLoad.Absent, DenylistLoader.load({ it }, { null })) }
+        assertSame(BundledLoad.Absent, DenylistLoader.read({ null }))
     }
 
     @Test
     fun `SeedSource's class loader is read first, then the thread context loader`() {
-        withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(date = "2026.01.01"))) { first ->
-            withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(date = "2026.02.02"))) { second ->
+        withFiles(mapOf(DenylistLoader.resource to TestDenylist.json(date = "2026.01.01"))) { first ->
+            withFiles(mapOf(DenylistLoader.resource to TestDenylist.json(date = "2026.02.02"))) { second ->
                 withFiles(emptyMap()) { none ->
                     assertEquals("2026.01.01", loaded(DenylistLoader.load({ first }, { second })).date)
                     assertEquals("2026.02.02", loaded(DenylistLoader.load({ none }, { second })).date)
@@ -201,9 +201,9 @@ class DenylistLoadTest {
 
     @Test
     fun `fallback acquisition is lazy and guarded`() {
-        withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json())) { first ->
+        withFiles(mapOf(DenylistLoader.resource to TestDenylist.json())) { first ->
             var acquired = 0
-            assertIs<DenylistLoad.Loaded>(
+            assertIs<BundledLoad.Loaded<DenylistFile>>(
                 DenylistLoader.load({ first }, {
                     acquired++
                     null
@@ -213,18 +213,18 @@ class DenylistLoadTest {
             assertEquals(0, acquired)
         }
         val failure = DenylistLoader.load({ null }, { throw IllegalStateException("unavailable") })
-        assertIs<IllegalStateException>(assertIs<DenylistLoad.Unreadable>(failure).cause)
+        assertIs<IllegalStateException>(assertIs<BundledLoad.Unreadable>(failure).cause)
         assertTrue(DenylistLoader.hasSource({ null }, { error("unavailable") }))
         assertFalse(DenylistLoader.hasSource({ null }, { null }))
         withFiles(emptyMap()) { none ->
-            assertSame(DenylistLoad.Absent, DenylistLoader.load({ none }, { none }))
+            assertSame(BundledLoad.Absent, DenylistLoader.load({ none }, { none }))
         }
     }
 
     @Test
     fun `a malformed file is Unreadable with the clause it breaks`() {
-        withFiles(mapOf(DenylistLoader.RESOURCE to TestDenylist.json(format = "2"))) { loader ->
-            val load = assertIs<DenylistLoad.Unreadable>(DenylistLoader.load({ loader }, { null }))
+        withFiles(mapOf(DenylistLoader.resource to TestDenylist.json(format = "2"))) { loader ->
+            val load = assertIs<BundledLoad.Unreadable>(DenylistLoader.load({ loader }, { null }))
             assertEquals("denylistFormat is not 1", load.reason)
             assertNull(load.cause)
         }
@@ -232,16 +232,16 @@ class DenylistLoadTest {
 
     @Test
     fun `a lookup, open or read that throws is Unreadable, not a throw`() {
-        val open = assertIs<DenylistLoad.Unreadable>(DenylistLoader.read({ throw IOException("disk") }))
+        val open = assertIs<BundledLoad.Unreadable>(DenylistLoader.read({ throw IOException("disk") }))
         assertIs<IOException>(open.cause)
         val midway = DenylistLoader.read({ FailingStream(TestDenylist.json().encodeToByteArray().inputStream()) })
-        assertIs<IOException>(assertIs<DenylistLoad.Unreadable>(midway).cause)
+        assertIs<IOException>(assertIs<BundledLoad.Unreadable>(midway).cause)
         val lookupFails =
             object : ClassLoader(null) {
                 override fun getResource(name: String) = error("broken loader")
             }
         assertIs<IllegalStateException>(
-            assertIs<DenylistLoad.Unreadable>(DenylistLoader.load({ lookupFails }, { null })).cause,
+            assertIs<BundledLoad.Unreadable>(DenylistLoader.load({ lookupFails }, { null })).cause,
         )
     }
 
@@ -256,7 +256,7 @@ class DenylistLoadTest {
         for (failure in listOf(StackOverflowError("private input"), IllegalStateException("private input"))) {
             val result =
                 DenylistLoader.read({ bytes.inputStream() }, parse = { _, _ -> throw failure })
-            val unreadable = assertIs<DenylistLoad.Unreadable>(result)
+            val unreadable = assertIs<BundledLoad.Unreadable>(result)
             assertEquals("the file's parse threw ${failure::class.java.name}", unreadable.reason)
         }
     }
@@ -272,7 +272,7 @@ class DenylistLoadTest {
             },
         )
         try {
-            assertIs<DenylistLoad.Unreadable>(
+            assertIs<BundledLoad.Unreadable>(
                 DenylistLoader.read({ bytes.inputStream() }, parse = { _, _ -> throw InterruptedException("test") }),
             )
             assertTrue(Thread.currentThread().isInterrupted)
@@ -298,7 +298,7 @@ class DenylistLoadTest {
                     return len
                 }
             }
-        assertIs<DenylistLoad.Unreadable>(DenylistLoader.read({ endless }, maxBytes = 100_000))
+        assertIs<BundledLoad.Unreadable>(DenylistLoader.read({ endless }, maxBytes = 100_000))
         assertEquals(100_001, served)
     }
 
@@ -321,7 +321,8 @@ class DenylistLoadTest {
         assertSame(file, snapshot.pathEvidence[Dataset.DENYLIST])
     }
 
-    private fun loaded(load: DenylistLoad): DenylistFile = assertIs<DenylistLoad.Loaded>(load).file
+    private fun loaded(load: BundledLoad<DenylistFile>): DenylistFile =
+        assertIs<BundledLoad.Loaded<DenylistFile>>(load).file
 
     /** An input stream that throws after its first byte. */
     private class FailingStream(

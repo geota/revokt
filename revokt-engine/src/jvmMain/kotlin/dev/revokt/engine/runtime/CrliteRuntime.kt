@@ -33,6 +33,9 @@ import dev.revokt.SyncResult
 import dev.revokt.WarningCode
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
+import dev.revokt.engine.denylist.BundledLoader
+import dev.revokt.engine.denylist.DenylistLoader
+import dev.revokt.engine.distrust.DistrustLoader
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.RemoteSettingsClient
@@ -264,10 +267,13 @@ public class CrliteRuntime internal constructor(
     /** The due-time gate over the stored `updater.json`s and the schedule's jitter source (spec §5.1). */
     private val gate = SyncGate(store.takeIf { crliteSyncs }, random, logger, updater, crlSetSync, oneCrlSeed)
 
-    /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
-    internal val denylist =
-        DenylistStep(snapshot, logger, { emptySnapshot(crlite, pending = false, epoch = it, others = others) }) {
-            sticky.add(WarningCode.SEED_UNREADABLE, Dataset.DENYLIST, it)
+    /** The bundled files' steps and the generations they loaded (onecrl.md §3); [reset]'s empty swap keeps both. */
+    internal val denylist = bundled(DenylistLoader)
+    internal val distrust = bundled(DistrustLoader)
+
+    private fun <T> bundled(loader: BundledLoader<T>): BundledStep<T> =
+        BundledStep(loader, snapshot, logger, { emptySnapshot(crlite, pending = false, epoch = it, others = others) }) {
+            sticky.add(WarningCode.SEED_UNREADABLE, loader.dataset, it)
         }
 
     /** How the last sync ended ([syncStep]), for `RevoktState.lastSync`; null before the first. */
@@ -801,12 +807,12 @@ public class CrliteRuntime internal constructor(
         oneCrlSeed.loadedSynchronously = false
         updater?.resolved()
         crlSetSync?.resolved()
-        // Every dataset the store holds is as the re-run leaves it; an empty swap keeps the denylist start() loaded: the
-        // instance's for its life, never stored (onecrl.md §3).
+        // Every dataset the store holds is as the re-run leaves it; an empty swap keeps the bundled files start() loaded:
+        // the instance's for its life, never stored (onecrl.md §3).
         val owned = setOf(Dataset.CRLITE) + others + listOfNotNull(Dataset.ONECRL.takeIf { oneCrlSeed.owns })
         val reloaded =
             ResetRef(emptySnapshot(crlite, false, snapshot.snapshot.generationEpoch, others), snapshot) {
-                snapshot.swapIn(it, owned, denylist::clear)
+                snapshot.swapIn(it, owned) { denylist.clear(distrust) }
             }
         var recovery: Recovery? = null
         var oneCrlUnresolved = true

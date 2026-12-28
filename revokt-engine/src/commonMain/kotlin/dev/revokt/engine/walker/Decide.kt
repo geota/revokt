@@ -49,7 +49,9 @@ import okio.ByteString.Companion.toByteString
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
  * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
  * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
- * caller verified that path, or the platform names no path.
+ * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
+ * [reportedPath] is the root it ends at ([placedAsRoot]), which only the distrust dates ask (§4.2): a path of the walker's
+ * or the fallback's always ends at an anchor of the index.
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -68,6 +70,7 @@ internal class PathDecision(
     val inDate: Boolean = true,
     val mtc: Boolean = false,
     val confirms: (() -> Boolean)? = null,
+    val placed: () -> Boolean = { true },
 )
 
 /**
@@ -459,6 +462,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
+                placed = { placedAsRoot(certs.last(), ders.last(), index, context.verifier) }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },
@@ -891,6 +895,7 @@ private class Decider(
             inDate = draft.inDate,
             mtc = draft.mtc,
             confirms = question?.takeIf { draft.ders.isNotEmpty() }?.let { { it.accepts(draft.ders) } },
+            placed = draft.placed,
         )
     }
 
@@ -953,6 +958,9 @@ private class Draft(
 
     /** Set by step 4 alone: the platform verified [reportedPath], and it is an [mtcPath]. */
     var mtc = false
+
+    /** Set by step 4 alone, whose path may not hold the root it ends at ([PathDecision.placed]). */
+    var placed: () -> Boolean = { true }
 }
 
 /**

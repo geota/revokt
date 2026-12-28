@@ -13,8 +13,8 @@ public enum class WarningCode {
     CAP_NEAR_LIMIT,
 
     /**
-     * The seed could not be read, and is ignored (§6.5); with `dataset = DENYLIST`, the bundled denylist (onecrl.md §3
-     * "Loading").
+     * The seed could not be read, and is ignored (§6.5); with `dataset = DENYLIST` or `DISTRUST`, that bundled
+     * file (onecrl.md §3 "Loading").
      */
     SEED_UNREADABLE,
 

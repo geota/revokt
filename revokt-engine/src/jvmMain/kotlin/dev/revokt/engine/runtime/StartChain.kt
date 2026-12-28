@@ -12,8 +12,8 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
 import dev.revokt.SyncFailure
 import dev.revokt.WarningCode
-import dev.revokt.engine.denylist.DenylistLoad
-import dev.revokt.engine.denylist.DenylistLoader
+import dev.revokt.engine.denylist.BundledLoad
+import dev.revokt.engine.denylist.BundledLoader
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.seed.SeedLoad
@@ -138,64 +138,18 @@ internal class StartPasses(
 }
 
 /**
- * Publishes [load]'s file on [snapshot] as the `DENYLIST` generation, or nothing when no file loaded. This step
- * calls no external code: the caller retains the completed outcome before reporting it.
+ * One bundled file of one instance (onecrl.md §3 "Loading"), [loader]'s, published on [snapshot] as its dataset's
+ * generation: [start] reads the class path once a read completes, so a `start()` retried after a later throw does not
+ * read it again; [generation] is kept for the instance's life. [empty] is the instance's empty snapshot at an epoch.
  */
-private fun publishDenylist(
-    load: DenylistLoad,
-    snapshot: SnapshotRef,
-): DatasetGeneration? {
-    if (load !is DenylistLoad.Loaded) return null
-    val generation = DenylistLoader.generation(load.file)
-    val current = snapshot.snapshot
-    snapshot.publish(
-        GenerationSnapshot(
-            current.generationEpoch + 1,
-            current.datasets + (Dataset.DENYLIST to generation),
-        ),
-    )
-    return generation
-}
-
-/** Reports the committed [load] outcome. The sticky warning is recorded before calling the consumer's logger. */
-private fun reportDenylist(
-    load: DenylistLoad,
-    logger: RevoktLogger,
-    unreadable: (String) -> Unit,
-) {
-    when (load) {
-        DenylistLoad.Absent -> {
-            return
-        }
-
-        is DenylistLoad.Unreadable -> {
-            val message = "the bundled denylist /${DenylistLoader.RESOURCE} is ignored: ${load.reason}"
-            unreadable(message)
-            // The exception may contain file contents in its message or cause chain (onecrl.md §3).
-            logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message")
-        }
-
-        is DenylistLoad.Loaded -> {
-            logger.safeLog(
-                LogLevel.INFO,
-                "loaded the bundled denylist ${load.file.date} (${load.file.spkiSha256.size} SPKIs)",
-            )
-        }
-    }
-}
-
-/**
- * The bundled denylist of one instance (onecrl.md §3 "Loading"), published on [snapshot]: [start] reads the class path
- * once a read completes, so a `start()` retried after a later throw does not read it again; [generation] is kept for
- * the instance's life. [empty] is the instance's empty snapshot at an epoch.
- */
-internal class DenylistStep(
+internal class BundledStep<T>(
+    private val loader: BundledLoader<T>,
     private val snapshot: SnapshotRef,
     private val logger: RevoktLogger,
     private val empty: (Long) -> GenerationSnapshot,
     private val unreadable: (String) -> Unit,
 ) {
-    /** The `DENYLIST` generation [start] published; null before, or when no file loaded. */
+    /** The generation [start] published; null before, or when no file loaded. */
     @Volatile
     var generation: DatasetGeneration? = null
         private set
@@ -204,38 +158,81 @@ internal class DenylistStep(
     private var sourcePresent: Boolean? = null
 
     /** The completed read's presence, or a lookup on the calling thread before the read has completed. */
-    fun hasSource(): Boolean = sourcePresent ?: DenylistLoader.hasSource()
+    fun hasSource(): Boolean = sourcePresent ?: loader.hasSource()
 
-    /** [publishDenylist] over [load]'s outcome, once a call has completed. A fatal error during load propagates. */
-    fun start(load: () -> DenylistLoad = { DenylistLoader.load() }) {
+    /** [publish] over [load]'s outcome, once a call has completed. A fatal error during load propagates. */
+    fun start(load: () -> BundledLoad<T> = { loader.load() }) {
         if (sourcePresent != null) return
         val result = load()
-        generation = publishDenylist(result, snapshot)
-        sourcePresent = result != DenylistLoad.Absent
-        reportDenylist(result, logger, unreadable)
+        generation = publish(result)
+        sourcePresent = result != BundledLoad.Absent
+        report(result)
     }
 
     /**
-     * `resetState()`'s empty snapshot (spec §4), `generationEpoch++`, with the `DENYLIST` generation when one loaded:
-     * the denylist is never stored, so the reset deletes nothing of it (onecrl.md §3).
+     * Publishes [load]'s file as its dataset's generation, or nothing when no file loaded. This step calls no external
+     * code: the caller retains the completed outcome before reporting it.
      */
-    fun clear() {
+    private fun publish(load: BundledLoad<T>): DatasetGeneration? {
+        if (load !is BundledLoad.Loaded) return null
+        val loaded = loader.generation(load.file)
+        val current = snapshot.snapshot
+        snapshot.publish(
+            GenerationSnapshot(current.generationEpoch + 1, current.datasets + (loader.dataset to loaded)),
+        )
+        return loaded
+    }
+
+    /** Reports the committed [load] outcome. The sticky warning is recorded before calling the consumer's logger. */
+    private fun report(load: BundledLoad<T>) {
+        when (load) {
+            BundledLoad.Absent -> {
+                return
+            }
+
+            is BundledLoad.Unreadable -> {
+                val message = "the bundled file /${loader.resource} is ignored: ${load.reason}"
+                unreadable(message)
+                // The exception may contain file contents in its message or cause chain (onecrl.md §3).
+                logger.safeLog(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $message")
+            }
+
+            is BundledLoad.Loaded -> {
+                logger.safeLog(LogLevel.INFO, "loaded the bundled ${loader.describe(load.file)}")
+            }
+        }
+    }
+
+    /**
+     * `resetState()`'s empty snapshot (spec §4), `generationEpoch++`, with this file's generation and those of [beside]
+     * where one loaded: a bundled file is never stored, so the reset deletes nothing of it (onecrl.md §3).
+     */
+    fun clear(vararg beside: BundledStep<*>) {
         val next = empty(snapshot.snapshot.generationEpoch + 1)
-        val kept = generation ?: return snapshot.publish(next)
-        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + (Dataset.DENYLIST to kept)))
+        val kept = (listOf(this) + beside).mapNotNull { step -> step.generation?.let { step.loader.dataset to it } }
+        snapshot.publish(GenerationSnapshot(next.generationEpoch, next.datasets + kept))
     }
 }
 
 /**
- * The bundled denylist step (onecrl.md §3 "Loading"), on the `start()` caller before the lifecycle flip. Keeps the
- * completed outcome for this instance; a nonfatal read failure raises the sticky `SEED_UNREADABLE` for `DENYLIST`.
+ * The bundled files' step (onecrl.md §3 "Loading"), on the `start()` caller before the lifecycle flip: the denylist's,
+ * then the distrust dates'. Each keeps its own completed outcome for this instance, and a nonfatal read failure raises
+ * the sticky `SEED_UNREADABLE` for its dataset alone.
  */
 @RevoktInternalApi
-public fun CrliteRuntime.startDenylist(): Unit = denylist.start()
+public fun CrliteRuntime.startBundledFiles() {
+    denylist.start()
+    distrust.start()
+}
 
-/** A local denylist source for configuration validation, distinct from whether its file loaded. */
+/** Whether [dataset] has a bundled file, for configuration validation, distinct from whether that file loaded. */
 @RevoktInternalApi
-public fun CrliteRuntime.hasDenylistSource(): Boolean = denylist.hasSource()
+public fun CrliteRuntime.hasBundledFile(dataset: Dataset): Boolean =
+    when (dataset) {
+        Dataset.DENYLIST -> denylist.hasSource()
+        Dataset.DISTRUST -> distrust.hasSource()
+        else -> false
+    }
 
 /**
  * Whether a seed load of this session ended on a fault of the whole archive, which is reported once, as `CRLITE`'s

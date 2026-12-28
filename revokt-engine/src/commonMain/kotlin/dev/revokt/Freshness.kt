@@ -26,6 +26,6 @@ public enum class Freshness {
      */
     NOT_AFTER,
 
-    /** The bundled denylist: its artifact's date at 00:00 UTC, the file's `date` (onecrl.md §3, spec §7.2). */
+    /** A bundled file, `DENYLIST`'s or `DISTRUST`'s: its `date` at 00:00 UTC (onecrl.md §3, spec §7.2). */
     ARTIFACT_DATE,
 }

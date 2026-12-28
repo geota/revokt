@@ -133,7 +133,7 @@ public object TestOutputs {
             .engineName(engineName)
             .build()
 
-    /** A hit of the L1/L2 path layer; [recordId] is null for the denylist (onecrl.md §4). */
+    /** A hit of the path layer; [recordId] is null for the denylist (onecrl.md §4) and the distrust dates (spec §4.2). */
     @JvmStatic
     @JvmOverloads
     public fun pathHit(
