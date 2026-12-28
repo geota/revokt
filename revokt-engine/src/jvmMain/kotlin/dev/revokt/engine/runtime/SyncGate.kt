@@ -14,6 +14,7 @@ import dev.revokt.engine.store.UpdaterRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.DueGate
+import dev.revokt.engine.update.RemoteSettingsSync
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
@@ -21,19 +22,23 @@ import kotlin.random.Random
 
 /**
  * The due-time gate of spec §5.1 for one [CrliteRuntime]: the store-step condition ([servedNoLive], and each of the
- * source's [others]' own) and the stored successes, read from every dataset's `updater.json` (`s` the earliest), over
- * [DueGate]; the jitter of a skip from [random], the schedule's
+ * source's [others]' own, or the seed re-check's `ONECRL` part's) and the stored successes, read from every synced
+ * dataset's `updater.json` (`s` the earliest), over [DueGate]; the jitter of a skip from [random], the schedule's
  * source. The runtime adds the unresolved store read, which leaves every trigger due before this is asked.
  */
 internal class SyncGate(
     private val store: StoreLayout?,
     private val random: Random,
     private val logger: RevoktLogger,
-    /** The source's other datasets (§7.1 "Datasets in one sync"): their successes and store steps join CRLite's. */
-    private val others: List<DatasetSync> = emptyList(),
+    updater: RemoteSettingsSync?,
     /** The CRLSet source (crlset.md, B168): its success and store step join the others'. */
-    private val crlSet: CrlSetSync? = null,
+    private val crlSet: CrlSetSync?,
+    /** The seed's `ONECRL` part, which joins them while the seed re-check syncs it ([OneCrlSeedStep.gated]). */
+    private val oneCrlSeed: OneCrlSeedStep,
 ) {
+    /** The source's other datasets (§7.1 "Datasets in one sync"): their successes and store steps join CRLite's. */
+    private val others: List<DatasetSync> = updater?.otherSyncs.orEmpty()
+
     /**
      * Whether the start task's store step (or a re-read of it) served no `live` generation: it fell to `previous`, the
      * seed or nothing, or `start()` installed the seed itself. Every trigger is due while it is set, so the sync that
@@ -59,7 +64,7 @@ internal class SyncGate(
         holds: () -> Boolean,
     ): Long? {
         if (servedNoLive || others.any { it.servedNoLive || it.unresolved }) return null
-        if (crlSetHeld()) return null
+        if (crlSetHeld() || oneCrlSeed.held) return null
         val records = updaters(nowMillis).map { (root, updater) -> read(root, updater) ?: return null }
         if (records.isEmpty()) return null
         // s: the earliest success of the datasets synced (§5.1); a seed installed since any of them keeps it due.
@@ -73,9 +78,13 @@ internal class SyncGate(
     /** Whether the CRLSet source's store step served no `live` generation or stays unresolved: every trigger is due. */
     private fun crlSetHeld(): Boolean = crlSet != null && (crlSet.servedNoLive || crlSet.unresolved)
 
-    /** Every synced dataset's `updater.json` read, by its key prefix: CRLite's, the source's others', the CRLSet's. */
+    /**
+     * Every synced dataset's `updater.json` read, by its key prefix: CRLite's, the source's others' or the re-checked
+     * `ONECRL` part's, the CRLSet's.
+     */
     private fun updaters(nowMillis: Long): List<Pair<String, () -> StoreRead<UpdaterRead>>> =
-        (listOfNotNull(store) + others.map { it.store }).map { l -> l.root to { l.updater(nowMillis) } } +
+        (listOfNotNull(store, oneCrlSeed.gated?.store) + others.map { it.store })
+            .map { l -> l.root to { l.updater(nowMillis) } } +
             listOfNotNull(crlSet?.store?.let { c -> c.root to { c.updater(nowMillis) } })
 
     /** [root]'s `updater.json`, or null when it is absent, malformed or its read throws (logged): the trigger is due. */

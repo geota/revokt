@@ -333,7 +333,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `status()` | 0.3 |
 | ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
 | ⏳ | Baseline Profile | 0.3 |
-| ⏳ | Intermediate preloading, OneCRL, Chrome CRLSets | M2 (0.4 → 1.0) |
+| ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ⏳ | Certificate Transparency policy | M3 |
 | ⏳ | Per-anchor distrust | M4 |
 | ⏳ | Merkle Tree Certificates | M5 |
