@@ -770,6 +770,17 @@ tests; **live checks** are informational.
     once the loader stops. `ReadinessPublicationTest`: an inline collector holds the publisher of the first ready state,
     the loader or the policy setter's thread, while `close()` runs → `readyFuture()` completes normally, also when a
     later publish replaced that state before `close()`.
+  - `ResumedSessionTest` [real loopback handshakes, each row on TLS 1.2 and 1.3; §8 "Resumed sessions",
+    trust-managers.md]: with nothing changed a second connection resumes (`evaluations` stays 1); the next connection is
+    refused after the leaf is published as `REVOKED`, after `OBSERVE` → `ENFORCE`, after `OFF` → `ENFORCE` and after a
+    stricter policy, and is evaluated after `start()`; the same for a handshake under way at the change, a socket factory
+    taken before it, `java.net.http` over one client, and Conscrypt; the key managers and the session timeout and cache
+    size are kept; after `close()` a session still resumes; a consumer's own context over the trust manager still resumes
+    (the residual). `CurrentContextTest` [a recording provider]: no lock is held while the provider makes a context; a
+    context made under an older view never replaces a newer one's; `init` during a replacement holds; a session limit is
+    written to the new context only when a consumer changed it; a null server session context is tolerated.
+    `PreloadIndexWiringTest`: without a seed, a connection opened between a reset's publish and its drop of the preload
+    set, the healing sync failing, leaves no session for the next connection.
   - `TrustManagerRegistryTest`: with `maxTrustManagers` instances live, the next distinct delegate →
     `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`, `trustManagerCount`
     unchanged; one of them dropped and its `WeakReference` cleared through the registry's reference seam (an
@@ -879,7 +890,12 @@ tests; **live checks** are informational.
     to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
     `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
-    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md).
+    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md); a new
+    connection resumes a TLS session until the enforcement changes, then handshakes anew, while a pooled connection is
+    used until it closes (§8 "Resumed sessions", "Established connections").
+  - `ResumedSessionDeviceTest` [emulator] (§8 "Resumed sessions"): over `sslContext(delegate)`, a second connection
+    resumes on TLS 1.2 and, from API 29, 1.3, and one after a policy change does not; the platform's cached client session
+    throws `UnsupportedOperationException` from `invalidate()`.
   - `KtorHttpFetcherTest` [JVM; Ktor's CIO engine against a loopback HTTPS server] (§4 `http`, §5.4): the (g) fetcher
     rows on this fetcher: a 401 or 407 is returned with its status and headers and no body (`FAILED` with `httpStatus`
     set); a Remote Settings 3xx is returned unfollowed (`FAILED`); a gzip body inflating past its cap throws before the

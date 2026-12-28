@@ -22,6 +22,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
+import dev.revokt.SeedSource
 import dev.revokt.Verdict
 import dev.revokt.jsse.fetch.TestPki
 import kotlinx.coroutines.flow.first
@@ -44,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -518,6 +520,37 @@ class PreloadIndexWiringTest {
         assertEquals(1, assertNotNull(early.status()).anchorCount, "the anchors are kept")
     }
 
+    /** §8 "Resumed sessions": what such a connection was accepted under is not what the reset leaves. */
+    @Test
+    fun `a connection opened while a reset drops the set keeps no session for the next one`() {
+        val fetcher = Switchable()
+        val revokt = fixture(JvmStorage.directory(dir.resolve("store")), fetcher, SeedSource.none())
+        val context = revokt.sslContext()
+        revokt.start()
+        val generation = revokt.awaitIntermediates()
+        fetcher.failing = true
+        val prepare = revokt.preloadIndexes.publication.prepare
+        var meanwhile: Any? = null
+        revokt.preloadIndexes.publication.prepare = { set ->
+            val commit = prepare(set)
+            if (set != null) {
+                commit
+            } else {
+                {
+                    // The reset's generation is served; the indexes still hold the dropped set, which a handshake reads.
+                    assertNull(served(revokt))
+                    assertEquals(generation, revokt.indexed?.snapshot?.preloadGenerationId)
+                    meanwhile = context.clientSessionContext
+                    commit?.invoke()
+                }
+            }
+        }
+        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
+        assertNull(revokt.indexed?.snapshot?.preloadGenerationId)
+        assertNotSame(assertNotNull(meanwhile), context.clientSessionContext)
+    }
+
     @Test
     fun `a reset whose first sync reinstalls the same signed timestamp publishes the set again`() {
         val revokt = fixture(JvmStorage.directory(dir.resolve("store")))
@@ -543,12 +576,13 @@ class PreloadIndexWiringTest {
     private fun fixture(
         storage: RevoktStorage = RevoktStorage.inMemory(),
         fetcher: HttpFetcher = TestSeed.FixtureFetcher(),
+        seed: SeedSource = ScriptedSeed({ TestSeed.bytes }).source,
     ): Revokt {
         val builder =
             Revokt
                 .builder()
                 .channel(CrliteChannel.COMPAT)
-                .seed(ScriptedSeed({ TestSeed.bytes }).source)
+                .seed(seed)
                 .remoteSettings(TestSeed.remoteSettings)
                 .http(fetcher)
                 .storage(storage)

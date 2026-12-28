@@ -191,6 +191,22 @@ class RevoktOkHttpTest {
     }
 
     @Test
+    fun `a new connection resumes a TLS session until the enforcement changes, and a pooled one is not torn down`() {
+        val revokt = refusing(Enforcement.OBSERVE).started()
+        val server = server()
+        val client = OkHttpClient.Builder().revokt(revokt, delegate()).build()
+        val url = "https://127.0.0.1:${server.port}/"
+        assertEquals("ok", client.get(url))
+        client.connectionPool.evictAll()
+        assertEquals("ok", client.get(url))
+        assertEquals(1L, revokt.status().evaluations, "the second connection resumed the first one's session")
+        revokt.enforcement = Enforcement.ENFORCE
+        assertEquals("ok", client.get(url), "the pooled connection is used until it closes")
+        client.connectionPool.evictAll()
+        assertNotNull(revoktCause(assertFailsWith<IOException> { client.get(url) }))
+    }
+
+    @Test
     fun `a later sslSocketFactory replaces revokt, evaluations stay 0 and revoktTrustManager is null`() {
         val revokt = builder().started()
         val server = server()

@@ -202,13 +202,16 @@ class JdkHttpFetcherLockoutTest {
     }
 
     @Test
-    fun `revokt's context keeps the provider and protocol, and hands out the provider's own factories`() {
+    fun `revokt's context keeps the provider and protocol, and hands out factories of the provider's own sockets`() {
         withRevokt { revokt ->
             val context = revokt.sslContext()
             val provided = SSLContext.getInstance("TLS").apply { init(null, arrayOf(revokt.trustManager), null) }
             assertEquals(provided.provider, context.provider)
             assertEquals(provided.protocol, context.protocol)
-            assertEquals(provided.socketFactory.javaClass, context.socketFactory.javaClass)
+            assertEquals(
+                provided.socketFactory.createSocket().use { it.javaClass },
+                context.socketFactory.createSocket().use { it.javaClass },
+            )
             assertNotSame(context.socketFactory, context.socketFactory)
         }
     }

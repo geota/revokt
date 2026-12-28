@@ -14,8 +14,8 @@ import javax.net.ssl.SSLSocketFactory
 
 /**
  * [context]'s socket factory, holding [context] itself (spec §4 `sslContext`, trust-managers.md). `revokt.sslContext`
- * memoises each context through a `WeakReference`, OkHttp keeps only the client's `SSLSocketFactory`, and SunJSSE's
- * factory references the context's SPI rather than the `SSLContext`; a client holding the bare factory would let the
+ * memoises each context through a `WeakReference`, OkHttp keeps only the client's `SSLSocketFactory`, and the
+ * context's factory does not reference the `SSLContext`; a client holding the bare factory would let the
  * memo entry die, and the next `sslContext(delegate)` would build a new context with its own TLS session cache. Every
  * `SocketFactory` method is the context's factory's, so the sockets are the context's own; the server-side
  * `createSocket(Socket, InputStream, Boolean)`, which API 28 does not have, keeps `SSLSocketFactory`'s default.
