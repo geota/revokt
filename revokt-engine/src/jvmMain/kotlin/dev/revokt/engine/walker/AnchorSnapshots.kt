@@ -34,6 +34,8 @@ import javax.net.ssl.X509TrustManager
  *   anchor's bytes in the platform's order, duplicates and anchors revokt cannot parse kept (the index drops them);
  *   `sha256` over the distinct bytes, sorted as unsigned bytes and concatenated, so neither the platform's order nor a
  *   duplicate changes it.
+ * - **The shipped roots** (spec §4.1): [ShippedRoots], read by a [build] when a policy has a condition, else when one
+ *   first asks, and kept by [withPreload].
  * - **The preload set** (M2, spec §7.4 "The preload set"): [build] gives the index the published set it is passed,
  *   its `preloadGenerationId` naming it; [withPreload] republishes a snapshot's index with another set under a new id,
  *   its anchors as they are, read and parsed again never.
@@ -48,6 +50,7 @@ public object AnchorSnapshots {
         delegate: X509TrustManager,
         nowMillis: Long,
         preload: PreloadIndex? = null,
+        shippedRoots: ShippedRoots = ShippedRoots(platformTrust) { false },
     ): IndexedSnapshot {
         val certificates: List<X509Certificate>? =
             try {
@@ -75,7 +78,7 @@ public object AnchorSnapshots {
                 .createdMillis(nowMillis)
                 .preloadGenerationId(preload?.generationId)
                 .build()
-        return IndexedSnapshot(snapshot, index, preload)
+        return IndexedSnapshot(snapshot, index, preload, shippedRoots.beside(index))
     }
 
     /**
@@ -100,7 +103,7 @@ public object AnchorSnapshots {
                 .createdMillis(current.createdMillis)
                 .preloadGenerationId(preload?.generationId)
                 .build()
-        return IndexedSnapshot(snapshot, indexed.index.withPreload(preload?.candidates), preload)
+        return IndexedSnapshot(snapshot, indexed.index.withPreload(preload?.candidates), preload, indexed.shipped)
     }
 
     /**

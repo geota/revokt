@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+# ConditionGoldenTest: a condition's JSON, then per key its answers as the leaf and as an issuer, each under a shipped,
+# an added and an unknown root. A release adds blocks and changes none.
+
+# 0.4: facts 1
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+RSA --- ---
+P-256 --- x-x
+P-384 --- ---
+P-521 --- ---
+brainpoolP256r1 --- ---
+EC-no-curve --- x-x
+Ed25519 --- ---
+Ed448 --- ---
+ML-DSA-65 --- ---
+SLH-DSA-SHA2-128s --- ---
+ML-DSA-next --- ---
+DSA --- ---
+
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}}
+RSA --- ---
+P-256 xxx xxx
+P-384 --- ---
+P-521 --- ---
+brainpoolP256r1 --- ---
+EC-no-curve xxx xxx
+Ed25519 --- ---
+Ed448 --- ---
+ML-DSA-65 --- ---
+SLH-DSA-SHA2-128s --- ---
+ML-DSA-next --- ---
+DSA --- ---
+
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && !(cert.key in [\"RSA\", \"ML_DSA\"])","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED"],"EC_P384":["LEAF_SYSTEM","LEAF_ADDED"],"EC_P521":["LEAF_SYSTEM","LEAF_ADDED"],"EC_OTHER":["LEAF_SYSTEM","LEAF_ADDED"],"EC_UNNAMED":["LEAF_SYSTEM","LEAF_ADDED"],"ED25519":["LEAF_SYSTEM","LEAF_ADDED"],"ED448":["LEAF_SYSTEM","LEAF_ADDED"],"SLH_DSA":["LEAF_SYSTEM","LEAF_ADDED"],"UNKNOWN":["LEAF_SYSTEM","LEAF_ADDED"]}}
+RSA --- ---
+P-256 xxx ---
+P-384 xxx ---
+P-521 xxx ---
+brainpoolP256r1 xxx ---
+EC-no-curve xxx ---
+Ed25519 xxx ---
+Ed448 xxx ---
+ML-DSA-65 --- ---
+SLH-DSA-SHA2-128s xxx ---
+ML-DSA-next xxx ---
+DSA xxx ---

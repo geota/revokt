@@ -68,6 +68,7 @@ import dev.revokt.engine.update.stored
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
+import dev.revokt.engine.walker.ShippedRoots
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.afterThrow
 import dev.revokt.engine.walker.firstFatal
@@ -291,9 +292,10 @@ public class CrliteRuntime internal constructor(
         platformTrust: PlatformTrust,
         delegate: X509TrustManager,
         nowMillis: Long,
+        shippedRoots: ShippedRoots,
     ): IndexedSnapshot? =
         try {
-            AnchorSnapshots.build(platformTrust, delegate, nowMillis)
+            AnchorSnapshots.build(platformTrust, delegate, nowMillis, shippedRoots = shippedRoots)
         } catch (t: Throwable) {
             absorb(t)
             logger.safeLog(LogLevel.WARN, "no anchor snapshot: Evaluator.evaluate throws until one exists", t)

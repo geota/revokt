@@ -79,6 +79,10 @@ internal class RevoktConfig(
     val maxPreloadRecords = builder.maxPreloadRecords
     val maxCrxBytes = builder.maxCrxBytes
     val maxTrustManagers = builder.maxTrustManagers
+
+    /** The instance's trust managers per delegate (spec §5.1 "Trust managers per delegate"), under its factory lock. */
+    val trustManagers = TrustManagerRegistry(maxTrustManagers)
+
     val pkixFallback = builder.pkixFallback
 
     /** The loader's timer and the schedule's jitter source (#147): internal test seams. */

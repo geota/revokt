@@ -91,7 +91,7 @@ class RewalkRobustnessTest {
                     null,
                     now,
                     platformOnly = true,
-                    stepFour = StepFour("h.test", PlatformPaths { platform }),
+                    stepFour = StepFour("h.test", PlatformPaths { _, _ -> platform }),
                 ),
             )
         }
@@ -153,6 +153,32 @@ class RewalkRobustnessTest {
     }
 
     @Test
+    fun `a re-walk run again on a PLATFORM chain reads, drops and reports each presented certificate once`() {
+        val c = CrossSigned()
+        val mismatched =
+            c.h.w.withOuterAlgorithm(
+                c.h.w.cert("M", c.h.w.name("Other"), c.h.w.name("Other issuer")),
+                TestDer.seq(TestDer.oid("1.2.840.113549.1.1.11")),
+            )
+        val presented = listOf(c.h.leaf.der, c.h.intermediate.der, mismatched.der, oversized)
+        val f = c.fixture()
+        val rewalk = assertNotNull(stepFour(f, presented, c.h.path.map { it.der })(NOW).rewalk)
+        val paths =
+            List(2) {
+                ArrayList<List<ByteString>>().also { found ->
+                    rewalk.run {
+                        found +=
+                            it.certs.map { c -> c.bytesHash }
+                        ; false
+                    }
+                }
+            }
+        assertEquals(paths[0], paths[1])
+        assertEquals(1, rewalk.reads().dropped)
+        assertEquals(1, rewalk.reads().findings.size)
+    }
+
+    @Test
     fun `a re-walk that throws keeps the first path's hit, fires ENGINE_ERROR, and step 7 still runs`() {
         val c = CrossSigned()
         val f = c.fixture()
@@ -171,6 +197,7 @@ class RewalkRobustnessTest {
                         f.index(),
                         context,
                         HashMap(),
+                        null,
                         false,
                     )
                 PathDecision(
@@ -243,7 +270,15 @@ class RewalkRobustnessTest {
             val sym = SymVerifier(f.ok, f.unsupported)
             val context = DecideContext(sym, emptySet(), lruMap(1), null, now, platformOnly = false)
             val rewalk =
-                Rewalk({ presented }, { PresentedReads(0, d.parses, d.findings) }, index, context, HashMap(), false)
+                Rewalk(
+                    { presented },
+                    { PresentedReads(0, d.parses, d.findings) },
+                    index,
+                    context,
+                    HashMap(),
+                    null,
+                    false,
+                )
             PathDecision(d.path, d.detail, d.issuerKeys, d.serial, d.scts, d.findings, d.parses, d.reportedPath, rewalk)
         }
         val evaluated =

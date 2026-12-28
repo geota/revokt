@@ -128,6 +128,15 @@ class AndroidTrustManagerDeviceTest {
     ): Int = newCall(Request.Builder().url("https://$host:$port/").build()).execute().use { it.code }
 
     @Test
+    fun theShippedRootsAreTheSystemStoresAndTheAppsOwnAreNot() {
+        val shipped = checkNotNull(AndroidPlatformTrust().systemAnchors())
+        assertTrue("${shipped.certificates.size} roots", shipped.certificates.size > 50)
+        assertTrue("every system root is read", shipped.complete)
+        assertFalse(baseCa.certificate in shipped.certificates)
+        assertFalse(ownCa.certificate in shipped.certificates)
+    }
+
+    @Test
     fun pkixFallbackThroughOjluniBuildsThePathToTheSnapshotAnchor() {
         val root = DevicePki.root("revokt device fallback root")
         val intermediate = DevicePki.intermediate("revokt device fallback intermediate", root)

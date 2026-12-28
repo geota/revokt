@@ -97,4 +97,11 @@ public enum class DiagnosticCode {
      * revocation unless the store already holds data, and nothing else says so.
      */
     NO_REVOCATION_SOURCE,
+
+    /**
+     * The policy has a [DistrustCondition], and on `AndroidPlatformTrust` a trust manager's delegate is a plain one,
+     * which does not name the path it verified: a `WARNING`, since a chain revokt cannot complete there is
+     * `POLICY_UNCHECKED`.
+     */
+    CONDITION_ON_PLAIN_DELEGATE,
 }

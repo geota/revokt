@@ -26,6 +26,8 @@ internal class Rewalk(
     private val index: CandidateIndex,
     private val context: DecideContext,
     private val memo: VerificationMemo,
+    /** What the platform says of a path found here (spec §4.1 "On Android"); null where it names no path. */
+    val question: PlatformQuestion?,
     val afterPreload: Boolean,
 ) {
     /** The kind of path a walk here ends at. */

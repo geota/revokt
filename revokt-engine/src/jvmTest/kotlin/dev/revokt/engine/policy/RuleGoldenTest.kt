@@ -34,8 +34,12 @@ class RuleGoldenTest {
     @Test
     fun `the BasicReason map is total`() {
         for (rule in Rule.entries) {
-            val revocation = rule.ruleClass == RuleClass.EVIDENCE
-            val expected = if (revocation) BasicReason.REVOKED else BasicReason.UNDETERMINED_REVOCATION_STATUS
+            val expected =
+                when {
+                    rule == Rule.POLICY -> BasicReason.UNSPECIFIED
+                    rule.ruleClass == RuleClass.EVIDENCE -> BasicReason.REVOKED
+                    else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
+                }
             assertEquals(expected, rule.basicReason(), "$rule")
         }
     }

@@ -333,7 +333,12 @@ class HandshakeEvaluationTest {
             assertSame(verdict, e.verdict)
             val cause = assertIs<CertPathValidatorException>(e.cause, "$rule")
             val revocations = setOf(Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET)
-            val declared = if (rule in revocations) BasicReason.REVOKED else BasicReason.UNDETERMINED_REVOCATION_STATUS
+            val declared =
+                when (rule) {
+                    in revocations -> BasicReason.REVOKED
+                    Rule.POLICY -> BasicReason.UNSPECIFIED
+                    else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
+                }
             assertEquals(declared, cause.reason, "$rule")
             assertEquals(-1, cause.index)
             assertNull(cause.certPath)

@@ -7,8 +7,10 @@ package dev.revokt.engine.walker
 
 import dev.revokt.CrliteSct
 import dev.revokt.DerClause
+import dev.revokt.KeyAlgorithm
 import dev.revokt.KeyabilityClause
 import dev.revokt.RevoktInternalApi
+import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParsedCertificate
@@ -58,6 +60,9 @@ internal class Cert private constructor(
                 it.tag == OBJECT_IDENTIFIER
             }?.let { Oid.dotted(tbs, it.content) }
     val keyFamily: KeyFamily = KeyFamily.ofKey(keyOid)
+
+    /** Read on first use, which only a policy with a condition makes; an anchor's [Cert] is shared between threads. */
+    override val algorithm: KeyAlgorithm? by lazy { KeyAlgorithmReader.read(spki) }
     override val subjectRaw: ByteArray = p.rawSubject()
     override val issuerRaw: ByteArray = p.rawIssuer()
     val canonicalSubject: String? = canonical(canonicaliser, subjectRaw)
@@ -107,7 +112,7 @@ internal class Cert private constructor(
         ): Cert = Cert(p, canonicaliser)
 
         @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
-        private fun canonical(
+        fun canonical(
             canonicaliser: (ByteArray) -> String?,
             name: ByteArray,
         ): String? =

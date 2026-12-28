@@ -154,7 +154,33 @@ public class FixtureWorld {
         sigOid: String = SymOids.SIGNATURE,
         extensions: List<ByteArray> = emptyList(),
     ): FixtureCert {
-        val ca = key.keyOid != SymOids.ED25519
+        val basic = if (key.keyOid != SymOids.ED25519) listOf(DerWriter.basicConstraints(ca = true)) else emptyList()
+        return issue(label, subject, issuer, key, key.spki, signer, sigOid, basic + extensions)
+    }
+
+    /**
+     * An end entity named [subject] whose public key is [spki] as it stands, for a real key, which nothing here
+     * verifies with; the certificate's [FixtureCert.key] is a placeholder.
+     */
+    public fun endEntity(
+        label: String,
+        subject: ByteArray,
+        issuer: ByteArray,
+        spki: ByteArray,
+        signer: SymKey? = null,
+    ): FixtureCert = issue(label, subject, issuer, key(), spki, signer, SymOids.SIGNATURE, emptyList())
+
+    @Suppress("LongParameterList") // One certificate's fields.
+    private fun issue(
+        label: String,
+        subject: ByteArray,
+        issuer: ByteArray,
+        key: SymKey,
+        spki: ByteArray,
+        signer: SymKey?,
+        sigOid: String,
+        extensions: List<ByteArray>,
+    ): FixtureCert {
         val serial = ++serials
         val t =
             CertTemplate(
@@ -163,8 +189,8 @@ public class FixtureWorld {
                 issuer = issuer,
                 validity = validity,
                 subject = subject,
-                spki = key.spki,
-                extensions = if (ca) listOf(DerWriter.basicConstraints(ca = true)) + extensions else extensions,
+                spki = spki,
+                extensions = extensions,
                 outerAlgorithm = DerWriter.seq(DerWriter.oid(sigOid)),
                 signature = DerWriter.tlv(Der.BIT_STRING, DerWriter.bytes(0x00, serial and 0xff)),
             )

@@ -17,21 +17,21 @@ import okio.ByteString
 
 /**
  * Everything a rule's predicate reads (spec §5.1 decision step 8: "rules fire from the path status, the CRLite
- * results, the `DataState`s and an exemption that throws"), as plain data, so a later policy-language rule (#84) reads
- * the same facts:
+ * results, the `DataState`s and an exemption that throws"), as plain data:
  * - [pathStatus], `NOT_WALKED` when the evaluation did not reach the walk;
  * - [crliteResults], one per evaluated leaf-issuer key in `issuerSpkiSha256s` order, and [crlitePublished], whether
  *   the snapshot held a CRLite generation (an engine's `NO_DATA` is then its error, §4);
  * - [dataStates], whose `rules` the data-rule rows have already filled;
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
- * - [pathRules], the path-level evidence rules (L1/L2) with a hit on a presented certificate, or on an
+ * - [pathRules], the path-level evidence rules (L1/L2, `POLICY`) with a hit on a presented certificate, or on an
  *   anchor that issued one, when no path was found
  *   (onecrl.md §4 "With no path"), or on `Verdict.path` once the path aggregation found no
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
  *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the `PARSE_FAILED` it replaced;
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
  *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4);
- * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked.
+ * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked;
+ * - [policyUnchecked], whether the policy has a condition and no reported path was tested in full with it (spec §4.1).
  */
 internal data class RuleFacts(
     val pathStatus: PathStatus,
@@ -44,6 +44,7 @@ internal data class RuleFacts(
     val crliteKeys: List<ByteString?> = emptyList(),
     val preloadKeys: Set<ByteString>? = null,
     val mtc: Boolean = false,
+    val policyUnchecked: Boolean = false,
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
     val pathRule: Rule? get() = pathStatus.firedRule()
@@ -84,7 +85,7 @@ internal data class RuleFacts(
 /**
  * One rule's row (spec §4, §8): the predicate over [RuleFacts] that fires [rule]. Its class, layer and exemptable flag
  * are the rule's own, and its outcome is the policy's, so a row is the whole definition of a rule's evaluation, and a
- * later rule (M2's layers, #84's `POLICY`) is one more row.
+ * later rule (M2's layers) is one more row.
  */
 internal class RuleRow(
     val rule: Rule,
@@ -115,12 +116,14 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.DENYLIST) { Rule.DENYLIST in it.pathRules },
         RuleRow(Rule.ONECRL) { Rule.ONECRL in it.pathRules },
         RuleRow(Rule.CRLSET) { Rule.CRLSET in it.pathRules },
+        RuleRow(Rule.POLICY) { Rule.POLICY in it.pathRules },
         RuleRow(Rule.PATH_BUDGET_EXCEEDED) { it.pathRule == Rule.PATH_BUDGET_EXCEEDED },
         RuleRow(Rule.NO_DATA) { it.dataRule(Rule.NO_DATA) },
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
         RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED || Rule.PARSE_FAILED in it.pathRules },
         RuleRow(Rule.NO_ISSUER) { it.pathRule == Rule.NO_ISSUER },
         RuleRow(Rule.NOT_DER) { it.pathRule == Rule.NOT_DER },
+        RuleRow(Rule.POLICY_UNCHECKED) { it.policyUnchecked },
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },

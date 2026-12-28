@@ -65,6 +65,13 @@ public interface PlatformTrust {
     public fun anchors(delegate: X509TrustManager): List<X509Certificate>
 
     /**
+     * The roots this platform ships as trusted, whatever the delegate trusts, or null when it does not say (the default),
+     * read whenever an anchor snapshot is built. Only a policy's [DistrustCondition] reads the answer, for
+     * `root.isSystem`: on null, and when this throws, it is evaluated both ways (spec §4.1 "Where a root comes from").
+     */
+    public fun systemAnchors(): SystemAnchors? = null
+
+    /**
      * The canonical form of a DER `Name` that two related certificates share, or null when there is none; by default
      * `X500Principal(nameDer).getName(CANONICAL)`, which is what SunJSSE's `X500Name.equals` compares. An override
      * changes which certificates are related, and an issuer it misclassifies is left to the PKIX fallback (spec §5.1

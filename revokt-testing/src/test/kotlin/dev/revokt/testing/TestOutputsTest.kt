@@ -19,6 +19,7 @@ import dev.revokt.FetchRequest
 import dev.revokt.Finding
 import dev.revokt.Freshness
 import dev.revokt.HttpFetcher
+import dev.revokt.KeyAlgorithm
 import dev.revokt.Layer
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
@@ -58,6 +59,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -508,6 +510,31 @@ class TestOutputsTest {
     }
 
     @Test
+    @OptIn(RevoktInternalApi::class)
+    fun `a distrusted certificate equals the one revokt builds from the same properties, and copies its hash`() {
+        val sha256 = ByteArray(32) { 5 }
+        val finding = TestOutputs.distrustedCertificate(sha256, KeyAlgorithm.EC_P256, true, false)
+        val revokts =
+            Finding.DistrustedCertificate
+                .Builder()
+                .certSha256(ByteArray(32) { 5 })
+                .key(KeyAlgorithm.EC_P256)
+                .isIssuer(true)
+                .onReportedPath(false)
+                .build()
+        assertEquals(revokts, finding)
+        assertEquals(finding, rebuild(finding))
+        assertEquals(revokts.hashCode(), finding.hashCode())
+        sha256[0] = 9
+        assertContentEquals(ByteArray(32) { 5 }, finding.certSha256)
+        assertTrue("key=EC_P256" in finding.toString(), finding.toString())
+        assertNotEquals(
+            finding,
+            TestOutputs.distrustedCertificate(finding.certSha256, KeyAlgorithm.EC_P256, true, true),
+        )
+    }
+
+    @Test
     fun `a collection or array changed after it is set leaves the value unchanged`() {
         val key = ByteArray(32) { 1 }
         val keys = mutableListOf(key)
@@ -615,7 +642,7 @@ class TestOutputsTest {
                 RevoktState::class.java,
                 FetchRequest::class.java,
             ) + Finding::class.java.declaredClasses.filter { Finding::class.java.isAssignableFrom(it) }
-        assertEquals(10, types.size - 12, "every Finding subtype")
+        assertEquals(11, types.size - 12, "every Finding subtype")
         for (type in types) {
             assertEquals(emptyList(), type.constructors.filter { !it.isSynthetic }, "$type has a public constructor")
             assertEquals(
@@ -710,16 +737,49 @@ class TestOutputsTest {
 
         fun rebuild(f: Finding): Finding =
             when (f) {
-                is Finding.Path -> rebuild(f)
-                is Finding.Crlite -> rebuild(f)
-                is Finding.DataState -> rebuild(f)
-                is Finding.UnsupportedAlgorithm -> TestOutputs.unsupportedAlgorithm(f.oid, f.where, f.outcomeDepended)
-                is Finding.VerifierError -> TestOutputs.verifierError(f.oid, f.message)
-                is Finding.FallbackNotUsed -> TestOutputs.fallbackNotUsed(f.reason)
-                is Finding.AlgorithmIdMismatch -> TestOutputs.algorithmIdMismatch(f.certIndex)
-                is Finding.EngineError -> TestOutputs.engineError(f.message, f.producer, f.engineName)
-                is Finding.Exempted -> TestOutputs.exempted(f.rule)
-                is Finding.PathHit -> TestOutputs.pathHit(f.rule, f.dataset, f.certSha256, f.onReportedPath, f.recordId)
+                is Finding.Path -> {
+                    rebuild(f)
+                }
+
+                is Finding.Crlite -> {
+                    rebuild(f)
+                }
+
+                is Finding.DataState -> {
+                    rebuild(f)
+                }
+
+                is Finding.UnsupportedAlgorithm -> {
+                    TestOutputs.unsupportedAlgorithm(f.oid, f.where, f.outcomeDepended)
+                }
+
+                is Finding.VerifierError -> {
+                    TestOutputs.verifierError(f.oid, f.message)
+                }
+
+                is Finding.FallbackNotUsed -> {
+                    TestOutputs.fallbackNotUsed(f.reason)
+                }
+
+                is Finding.AlgorithmIdMismatch -> {
+                    TestOutputs.algorithmIdMismatch(f.certIndex)
+                }
+
+                is Finding.EngineError -> {
+                    TestOutputs.engineError(f.message, f.producer, f.engineName)
+                }
+
+                is Finding.Exempted -> {
+                    TestOutputs.exempted(f.rule)
+                }
+
+                is Finding.DistrustedCertificate -> {
+                    TestOutputs.distrustedCertificate(f.certSha256, f.key, f.isIssuer, f.onReportedPath)
+                }
+
+                is Finding.PathHit -> {
+                    TestOutputs.pathHit(f.rule, f.dataset, f.certSha256, f.onReportedPath, f.recordId)
+                }
             }
 
         fun rebuild(e: RevoktEvent): RevoktEvent =

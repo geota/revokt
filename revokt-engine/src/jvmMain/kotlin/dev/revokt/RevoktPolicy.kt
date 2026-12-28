@@ -15,11 +15,11 @@ import java.time.Duration
 
 /**
  * The policy (spec §4, §8): an [outcome] for every [Rule], per-rule exemptions, [requiredDatasets], a per-dataset
- * staleness map and the `signedSourceFailingAfter` duration, stored as milliseconds with a
- * `java.time.Duration` accessor. There are two presets, [DEFAULT] and [STRICT], and no from-scratch builder:
- * [newBuilder] starts from this policy's values and keeps the preset it derives from (§4 "Growability contract"), so a
- * rule added in a minor takes that preset's row. Compiles to the internal commonMain form decide and evaluate read.
- * Immutable; equality is identity, since an [Exemption] has none.
+ * staleness map, the `signedSourceFailingAfter` duration, stored as milliseconds with a `java.time.Duration` accessor,
+ * and an optional [distrustCondition], which no preset has. There are two presets, [DEFAULT] and [STRICT], and no
+ * from-scratch builder: [newBuilder] starts from this policy's values and keeps the preset it derives from (§4
+ * "Growability contract"), so a rule added in a minor takes that preset's row. Compiles to the internal commonMain form
+ * decide and evaluate read. Immutable; equality is identity, since an [Exemption] has none.
  */
 public class RevoktPolicy private constructor(
     internal val form: PolicyForm,
@@ -27,6 +27,9 @@ public class RevoktPolicy private constructor(
     public val requiredDatasets: Set<Dataset> = form.requiredDatasets
 
     public val signedSourceFailingAfterMillis: Long = form.signedSourceFailingAfterMillis
+
+    /** Which keys on a path are distrusted (spec §4.1), or null. `POLICY` and `POLICY_UNCHECKED` fire only with one. */
+    public val distrustCondition: DistrustCondition? = form.distrustCondition
 
     public fun outcome(rule: Rule): Outcome = form.outcome(rule)
 
@@ -41,7 +44,9 @@ public class RevoktPolicy private constructor(
     /** A builder holding this policy's values, deriving from the same preset. */
     public fun newBuilder(): Builder = Builder.from(form)
 
-    override fun toString(): String = "RevoktPolicy(preset=${form.preset}, outcomes=${form.outcomes})"
+    override fun toString(): String =
+        "RevoktPolicy(preset=${form.preset}, outcomes=${form.outcomes}" +
+            distrustCondition?.let { ", distrustCondition=$it" }.orEmpty() + ")"
 
     public companion object {
         /** Rejects the evidence, the path budget and missing data (§8). */
@@ -68,6 +73,7 @@ public class RevoktPolicy private constructor(
         private var requiredDatasets: Set<Dataset> = from.requiredDatasets
         private val staleness = LinkedHashMap(from.staleness)
         private var signedSourceFailingAfterMillis = from.signedSourceFailingAfterMillis
+        private var distrustCondition = from.distrustCondition
 
         /** Sets [rule]'s outcome (spec §4, §8). */
         public fun rule(
@@ -138,6 +144,13 @@ public class RevoktPolicy private constructor(
         public fun signedSourceFailingAfterMillis(millis: Long): Builder =
             apply { signedSourceFailingAfterMillis = nonNegative("signedSourceFailingAfter", millis) }
 
+        /**
+         * Distrusts the keys [condition] names (spec §4.1): a certificate it distrusts on the reported path fires
+         * [Rule.POLICY], and an evaluation that could not ask it about a whole path fires [Rule.POLICY_UNCHECKED]. It
+         * replaces the condition in force, which null clears; exemptions of `POLICY` stay.
+         */
+        public fun distrustWhen(condition: DistrustCondition?): Builder = apply { distrustCondition = condition }
+
         public fun build(): RevoktPolicy {
             for ((dataset, s) in staleness) {
                 val reject = s.rejectStaleAfterMillis
@@ -156,6 +169,7 @@ public class RevoktPolicy private constructor(
                     requiredDatasets = requiredDatasets,
                     staleness = staleness,
                     signedSourceFailingAfterMillis = signedSourceFailingAfterMillis,
+                    distrustCondition = distrustCondition,
                 ),
             )
         }

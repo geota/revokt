@@ -48,6 +48,8 @@ import okio.ByteString.Companion.toByteString
  * step 3 behind a leaf the parser rejects, or beside a path that is not in date, and null on any other. [inDate] is
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
  * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
+ * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
+ * caller verified that path, or the platform names no path.
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -65,6 +67,7 @@ internal class PathDecision(
     val unpathed: Unpathed<*>? = null,
     val inDate: Boolean = true,
     val mtc: Boolean = false,
+    val confirms: (() -> Boolean)? = null,
 )
 
 /**
@@ -79,8 +82,8 @@ internal class PathDecision(
  *   the walker-only harness and `Evaluator.evaluate`, where the walker's reason is reported directly.
  * - [requiredEku] is the purpose an issuer's extKeyUsage must list when it has one (#237): `SERVER_AUTH` unless the
  *   binding checks a client certificate.
- * - [stepFour] is decision step 4's platform call at host' (Android, host' known); null everywhere else, so step 4 does
- *   not run.
+ * - [stepFour] is the platform's calls at host' (Android): decision step 4's, when host' is known, and the question
+ *   about another path. Null everywhere else, so neither runs.
  */
 internal class DecideContext(
     val verifier: SignatureVerifier,
@@ -94,17 +97,24 @@ internal class DecideContext(
 )
 
 /**
- * Decision step 4's platform call (spec §5.1, `android.md` "Verified chain"): the path the platform verified for the
- * presented chain at [host], leaf first and anchor last, as DER; null when the platform has none to offer for this
- * delegate (a plain delegate, a binding with no verified chain). A throw is a step-4 failure.
+ * The platform's verified chain at a host (spec §5.1, `android.md` "Verified chain"), leaf first and anchor last, as
+ * DER: of the presented chain, decision step 4's call, or of the certificates of `path`, a path revokt found, when it
+ * is given ([PlatformQuestion]). Null when the platform names no path for this delegate (a plain delegate). A throw is
+ * the platform's refusal.
  */
 internal fun interface PlatformPaths {
-    fun verified(host: String?): List<ByteArray?>?
+    fun verified(
+        host: String?,
+        path: List<ByteArray>?,
+    ): List<ByteArray?>?
 }
 
-/** Decision step 4 for one handshake: [paths] at host' [host], which is never null (step 4 needs a host). */
+/**
+ * The platform's calls for one handshake: [paths] at host' [host]. Decision step 4 runs only with a host; a question
+ * about another path ([PlatformQuestion]) is put with none too.
+ */
 internal class StepFour(
-    val host: String,
+    val host: String?,
     val paths: PlatformPaths,
 )
 
@@ -188,7 +198,7 @@ internal fun decideWalkerHarness(
 ): PathDecision = Decider(ByteChain(chain), index, snapshot, context).run(presentedCut = false)
 
 /** One decision step 4 call's outcome. */
-private sealed interface PlatformCall {
+internal sealed interface PlatformCall {
     /** A usable path, leaf first: its first certificate is the presented leaf's bytes. */
     class Verified(
         val ders: List<ByteArray>,
@@ -206,7 +216,7 @@ private sealed interface PlatformCall {
  * an interrupt kept) or a path that is empty, holds a null, or does not start with [leaf], the presented leaf's bytes.
  */
 @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
-private inline fun platformCall(
+internal inline fun platformCall(
     leaf: ByteArray,
     call: () -> List<ByteArray?>?,
 ): PlatformCall {
@@ -230,6 +240,7 @@ private sealed interface Fallback {
     /** A validated fallback path: its certificates' match keys, leaf → anchor; their DER hashes; its leaf-issuer key. */
     class Path(
         val certs: List<MatchKeys>,
+        val ders: List<ByteArray>,
     ) : Fallback {
         // Single source: the reported hashes are the held certificates' own DER hashes, in path order.
         val hashes: List<ByteString> get() = certs.map { it.bytesHash }
@@ -334,7 +345,7 @@ private class Decider(
     private var dropped = 0
     private val parses = arrayOfNulls<ParsedCertificate>(chain.size)
 
-    /** The walk's candidates, leaf first, once step 5 has read them. */
+    /** The walk's candidates, leaf first, once step 5 or a `PLATFORM` chain's re-walk has read them; else empty. */
     private var candidates: List<Cert> = emptyList()
 
     /** A failing clause on a step-4 or step-6 path that was not used because it is not strict DER (the later one's). */
@@ -370,8 +381,8 @@ private class Decider(
         // From M2 a leaf outside the keyability profile is walked (B139); result() gates its status and its keys.
         unkeyable = leaf.keyabilityClause
         if (presentedCut && overPresented()) return presentedCut(leaf)
-        context.stepFour?.let { step -> platform(step, leaf)?.let { return it } }
-        candidates = presented(leaf)
+        context.stepFour?.let { step -> step.host?.let { host -> platform(step.paths, host, leaf) } }?.let { return it }
+        presented(leaf)
         val walk =
             reconstruct(
                 candidates,
@@ -409,21 +420,23 @@ private class Decider(
      * usable path, or the platform has none for this delegate (no retry then: nothing failed).
      */
     private fun platform(
-        step: StepFour,
+        paths: PlatformPaths,
+        host: String,
         leaf: Cert,
     ): PathDecision? {
         val path =
-            when (val first = platformCall(chain.bytes(0)) { step.paths.verified(step.host) }) {
+            when (val first = platformCall(chain.bytes(0)) { paths.verified(host, null) }) {
                 is PlatformCall.Verified -> {
                     first
                 }
 
                 PlatformCall.Unavailable -> {
+                    question = null
                     return null
                 }
 
                 PlatformCall.Failed -> {
-                    platformCall(chain.bytes(0)) { step.paths.verified(null) } as? PlatformCall.Verified
+                    platformCall(chain.bytes(0)) { paths.verified(null, null) } as? PlatformCall.Verified
                         ?: return null
                 }
             }
@@ -441,13 +454,13 @@ private class Decider(
             }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(
-            base(PathStatus.FOUND).apply {
+            Draft(PathStatus.FOUND).apply {
                 source = ChainSource.PLATFORM
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
-                rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, afterPreload = false)
+                rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },
             keys = listOfNotNull(key),
             // Single source: each reported hash is the held certificate's own DER hash, parsed from ders[i].
@@ -455,6 +468,9 @@ private class Decider(
             leaf = leaf,
         )
     }
+
+    /** What the re-walk asks the platform about the paths it finds; null where the platform names no path. */
+    private var question: PlatformQuestion? = context.stepFour?.let { PlatformQuestion(it, index.canonicaliser) }
 
     /** What this decision has read of the presented chain so far, for the re-walk. */
     private val reads: () -> PresentedReads = { PresentedReads(dropped, parses.toList(), findings.toList()) }
@@ -470,11 +486,14 @@ private class Decider(
         return bytes > RevoktLimits.MAX_PRESENTED_BYTES
     }
 
+    /** [read] once: a re-walk that runs again, as the shadow's own does, drops and reports no certificate twice. */
+    private fun presented(leaf: Cert): List<Cert> = candidates.ifEmpty { read(leaf).also { candidates = it } }
+
     /**
      * [leaf], then every other presented certificate the parser reads, in order; the rest are dropped, one whose read
      * throws included.
      */
-    private fun presented(leaf: Cert): List<Cert> {
+    private fun read(leaf: Cert): List<Cert> {
         val certs = ArrayList<Cert>(chain.size)
         certs += leaf
         for (i in 1 until chain.size) {
@@ -505,8 +524,6 @@ private class Decider(
         }
     }
 
-    private fun base(status: PathStatus): Draft = Draft(status)
-
     /** Step 3's exits before step 2 ([notDerDraft], [parseFailedDraft]): no key, no walk, nothing queried. */
     private fun stopped(draft: Draft): PathDecision =
         result(draft, keys = emptyList(), reported = emptyList(), leaf = null)
@@ -514,9 +531,10 @@ private class Decider(
     /** Step 2: `Found([WalkPath([leaf], terminal = ANCHOR)])`; no walk ran. */
     private fun anchorLeaf(leaf: Cert): PathDecision =
         result(
-            base(PathStatus.FOUND).apply {
+            Draft(PathStatus.FOUND).apply {
                 pathsFound = 1
                 reportedPath = listOf(leaf)
+                ders = listOf(leaf.der)
             },
             keys = listOf(leaf.spkiHash),
             reported = listOf(leaf.bytesHash),
@@ -553,10 +571,11 @@ private class Decider(
         if (fallback is Fallback.Path) {
             return walked(
                 walk,
-                base(PathStatus.FOUND).apply {
+                Draft(PathStatus.FOUND).apply {
                     usedFallback = true
                     pathsFound = 1
                     reportedPath = fallback.certs
+                    ders = fallback.ders
                 },
                 keys = listOf(fallback.key),
                 reported = fallback.hashes,
@@ -578,11 +597,11 @@ private class Decider(
         val exit =
             when (second) {
                 is NotStrict.Path -> {
-                    base(PathStatus.NOT_DER).apply { derClause = second.clause }
+                    Draft(PathStatus.NOT_DER).apply { derClause = second.clause }
                 }
 
                 NotStrict.Budget -> {
-                    base(
+                    Draft(
                         PathStatus.PATH_BUDGET_EXCEEDED,
                     ).apply { reason = PathReason.EXPLORATION_BUDGET }
                 }
@@ -594,12 +613,13 @@ private class Decider(
         if (exit != null) return walked(walk, exit, emptyList(), emptyList(), leaf, notUsed)
         return walked(
             walk,
-            base(PathStatus.FOUND).apply {
+            Draft(PathStatus.FOUND).apply {
                 pathsFound = 1
                 terminal = walk.path.terminal
                 reportedPath = walk.path.certs
+                ders = walk.path.certs.map { it.der }
                 inDate = walk.path.inDate(context.nowMillis)
-                rewalk = Rewalk({ candidates }, reads, index, context, memo, afterPreload = preload)
+                rewalk = Rewalk({ candidates }, reads, index, context, memo, question, afterPreload = preload)
             },
             keys = listOf(walk.leafKey),
             reported = walk.path.hashes(),
@@ -622,7 +642,7 @@ private class Decider(
         walk: Walk.NotFound,
         leaf: Cert,
     ): PathDecision {
-        val draft = base(PathStatus.FOUND).apply { walkerReason = walk.reason }
+        val draft = Draft(PathStatus.FOUND).apply { walkerReason = walk.reason }
         val fallback = fallback()
         if (fallback is Fallback.Path) {
             return walked(
@@ -631,6 +651,7 @@ private class Decider(
                     usedFallback = true
                     pathsFound = 1
                     reportedPath = fallback.certs
+                    ders = fallback.ders
                 },
                 keys = listOf(fallback.key),
                 reported = fallback.hashes,
@@ -673,10 +694,11 @@ private class Decider(
         val path = fallback as? Fallback.Path
         return walked(
             walk,
-            base(PathStatus.PATH_BUDGET_EXCEEDED).apply {
+            Draft(PathStatus.PATH_BUDGET_EXCEEDED).apply {
                 reason = PathReason.EXPLORATION_BUDGET
                 usedFallback = path != null
                 reportedPath = path?.certs.orEmpty()
+                ders = path?.ders.orEmpty()
             },
             keys = listOfNotNull(path?.key),
             reported = path?.hashes.orEmpty(),
@@ -731,7 +753,7 @@ private class Decider(
             notDerPath = notStrict
             return null
         }
-        return Fallback.Path(parsed.map(MatchKeys::of))
+        return Fallback.Path(parsed.map(MatchKeys::of), ders)
     }
 
     /**
@@ -868,6 +890,7 @@ private class Decider(
             },
             inDate = draft.inDate,
             mtc = draft.mtc,
+            confirms = question?.takeIf { draft.ders.isNotEmpty() }?.let { { it.accepts(draft.ders) } },
         )
     }
 
@@ -922,6 +945,9 @@ private class Draft(
     var walkStats = WalkStats(0, 0)
     var terminal = TerminalKind.ANCHOR
     var reportedPath: List<PathMatchCertificate?> = emptyList()
+
+    /** The certificates of a [reportedPath] the platform did not name, to ask it about; empty for its own. */
+    var ders: List<ByteArray> = emptyList()
     var rewalk: Rewalk? = null
     var inDate = true
 

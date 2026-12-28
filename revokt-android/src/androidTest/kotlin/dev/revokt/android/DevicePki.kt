@@ -45,6 +45,7 @@ internal object DevicePki {
     /** The IPv4 loopback address, which every loopback server binds. */
     val LOOPBACK: ByteArray = byteArrayOf(127, 0, 0, 1)
 
+    private const val P256 = "secp256r1"
     private const val DAY_MILLIS = 86_400_000L
     private val serials = AtomicLong(1)
 
@@ -86,8 +87,11 @@ internal object DevicePki {
     }
 
     /** A self-signed root minted on the device, which nothing on the device trusts. */
-    fun root(cn: String): Ca {
-        val keys = ecKeys()
+    fun root(
+        cn: String,
+        curve: String = P256,
+    ): Ca {
+        val keys = ecKeys(curve)
         val name = Der.name(cn)
         return Ca(certificate(keys, name, keys.private, name, ca = true, san = emptyList()), keys.private)
     }
@@ -96,8 +100,9 @@ internal object DevicePki {
     fun intermediate(
         cn: String,
         issuer: Ca,
+        curve: String = P256,
     ): Ca {
-        val keys = ecKeys()
+        val keys = ecKeys(curve)
         val cert = certificate(keys, Der.name(cn), issuer.key, issuer.subject, ca = true, san = emptyList())
         return Ca(cert, keys.private)
     }
@@ -161,8 +166,8 @@ internal object DevicePki {
 
     private val Ca.subject: ByteArray get() = certificate.subjectX500Principal.encoded
 
-    private fun ecKeys(): KeyPair =
-        KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    private fun ecKeys(curve: String = P256): KeyPair =
+        KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
 
     private fun certificate(
         subjectKeys: KeyPair,

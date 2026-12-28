@@ -160,6 +160,7 @@ internal class LoaderRebuilds(
                             tm.platformDelegate,
                             nowMillis(),
                             owner.preloadIndexes.publication.published,
+                            shippedRoots = owner.factory.shippedRoots,
                         )
                     }
                 } catch (e: VirtualMachineError) {
@@ -183,10 +184,12 @@ internal class LoaderRebuilds(
                 }
             // Refresh is disabled after close() (spec §5.1): close() stops this loader before it clears anything.
             if (built == null || lifecycle != RevoktLifecycle.STARTED) return
-            // The same anchor set and preload set: the current snapshot and id stay (spec §7.4 "The preload set").
-            val current = tm.anchors?.snapshot
-            if (current?.sha256?.contentEquals(built.snapshot.sha256) != true ||
-                current.preloadGenerationId != built.snapshot.preloadGenerationId
+            // The same anchor set, preload set and shipped roots: the current snapshot and id stay (spec §7.4 "The
+            // preload set", §4.1).
+            val current = tm.anchors
+            if (current?.snapshot?.sha256?.contentEquals(built.snapshot.sha256) != true ||
+                current.snapshot.preloadGenerationId != built.snapshot.preloadGenerationId ||
+                !current.sameOrigins(built)
             ) {
                 // One reference each: a handshake reads either the old snapshot and index or the new ones, never a mix.
                 tm.anchors = built

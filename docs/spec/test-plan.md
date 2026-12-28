@@ -631,7 +631,7 @@ tests; **live checks** are informational.
   with the cross-call memo cleared; (aa) presents the root's exact bytes; (z) has a related candidate that verifies but
   is unanchored; stuffing fixtures present their junk.
 - **Trust-manager invariants**: never accept what the platform rejected (the 3-arg overload's null-host retry only after a socket or engine overload accepted the chain and host); under `DEFAULT` never
-  reject on a step-2 failure alone except `PATH_BUDGET_EXCEEDED`; one event per evaluation on Android OkHttp (the chain cleaner runs lazily, §5.1 flow step 1); at most two platform validations per 3-arg call, the second only the null-host retry; a direct 3-arg call for a chain and host no socket or engine overload accepted gets no retry; a plain delegate on the JVM throws `IllegalArgumentException` at wiring; an empty or throwing anchor set throws `IllegalStateException`
+  reject on a step-2 failure alone except `PATH_BUDGET_EXCEEDED`; one event per evaluation on Android OkHttp (the chain cleaner runs lazily, §5.1 flow step 1); at most two platform validations of the presented chain per 3-arg call, the second only the null-host retry; a direct 3-arg call for a chain and host no socket or engine overload accepted gets no retry; a plain delegate on the JVM throws `IllegalArgumentException` at wiring; an empty or throwing anchor set throws `IllegalStateException`
   at wiring (`STARTED`) or from `start()` (instances created in `CREATED`) on both platforms and
   consumes no cap slot; the cap throws at `maxTrustManagers + 1` live instances and instances are collected when their
   client is dropped; a trust manager that can go past flow step 1 has a snapshot; `enforcement = ENFORCE` after the start task found the sole seed unreadable → `IllegalStateException` `NO_DATA_AT_FLIP`, enforcement unchanged; two concurrent
@@ -646,7 +646,7 @@ tests; **live checks** are informational.
   `verifiedPath` whose first certificate is not byte-equal to `presented[0]` → `IllegalArgumentException` (revision
   57); a one-certificate `verifiedPath` whose leaf is a snapshot anchor outside the keyability profile → `FOUND` under
   its own key, the `DEBUG` line's `anchorSnapshotId` the entry snapshot's; the same leaf when it is not an anchor →
-  `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, an anchor at its
+  `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, the entry snapshot's under a condition, an anchor at its
   head gated like any leaf; `STRICT.newBuilder().build().newBuilder()` keeps `STRICT`'s preset; `signedSourceFailingAfterMillis(-1)` and
   `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`, and so do a duration of
   −1 ns and an infinite one in every policy and `Staleness` method that takes one, Java and Kotlin; a policy that is an `ERROR` under
@@ -1239,6 +1239,41 @@ tests; **live checks** are informational.
     `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for it; a known-interception SPKI on the path → no rule and no finding;
     a key of Chromium's compiled-in `kSPKIBlockList` absent from the file → no `CRLSET` hit (it is a `DENYLIST` hit,
     onecrl.md §3).
+- **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`):
+  - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
+    the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
+    off the path; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
+    OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
+  - `PolicyUncheckedTest`: each status with no path, a throw before, during and after the walk, an unreadable certificate or key, a
+    preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
+    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; no L1 or L2 generation.
+  - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
+    clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
+    accepts nothing more; without one, where a root comes from changes nothing.
+  - `PolicyPlatformPathTest`: the platform verifies the clean path → accepted; it throws, answers with another path, another
+    issuer, another root, a null or nothing → the hit stands; the same root by name and key → accepted; two clean paths → one
+    question; no answer from a delegate that named a path → the hit stands; an anchor trusted for another host alone; a
+    refused path reported for its allowed OneCRL hit → `POLICY_UNCHECKED`; a plain delegate, no host, step 4 failed, a first path out of date; no
+    condition → never asked; the shadow shares the answer.
+  - `PolicyPlatformAttackTest`: a platform path that is not strict DER, a failed step 4, no host, an anchor leaf, a PKIX fallback path
+    and a preload path → `POLICY_UNCHECKED` where the platform refuses the path, accepted where it verifies it (never for the
+    preload path); an exempt anchor on a refused path; over generated chains, an accepted one reports a path the platform verifies
+    for the host and the condition spares.
+    A path that ends at no shipped root and no anchor of the snapshot (no root, a root missing from the snapshot, a shipped root's
+    name with another key, an MTC authority) → as under a shipped root.
+  - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
+    host with its own anchors → `POLICY_UNCHECKED`; a path without its root, and a root shipped after `start()` → `POLICY`; a CA of
+    one host's configuration → rejected, accepted with an exemption of its anchor.
+  - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
+    fixed keys, two of them ones a newer `facts` could name.
+  - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition.
+  - `AlternativePathDeviceTest` [emulator]: Conscrypt answers another path with the same path; a host with its own anchors
+    refuses the base configuration's path, and the reverse; a cross-signed CA under a condition → accepted.
+  - `ShadowConditionTest`, and `PolicyPropertyTest`'s worlds: with each pair of conditions, none included, on the two policies → the
+    enforced verdict as without a shadow, and the shadow's as its policy gives alone; each key queried once; a budget of its own.
+  - `ConditionEvidenceTest` [JDK trust manager, TLS]: an expired twin before and after the real chain → refused; a cross-certificate
+    in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → no root is taken
+    for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh and in the shadow too.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
@@ -1272,7 +1307,8 @@ readers of what a disk can rot: `current`, `updater.json`, the generation file a
 re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFuzzTest`);
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
-the denylist JSON, preload DER; [M3] precert TBS, log
+the denylist JSON, preload DER; the distrust condition's key reader and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
+`DistrustConditionFuzzTest`); [M3] precert TBS, log
 list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through

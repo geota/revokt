@@ -6,6 +6,10 @@ package dev.revokt.jsse
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.RevoktInternalApi
 import dev.revokt.engine.walker.AnchorSnapshots
+import dev.revokt.jsse.fetch.TestPki
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.security.KeyStore
 import java.security.cert.X509Certificate
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
@@ -13,6 +17,7 @@ import javax.security.auth.x500.X500Principal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -57,6 +62,41 @@ class JvmPlatformTrustTest {
         val delegate = trust.defaultDelegate()
         val built = AnchorSnapshots.build(trust, delegate, 0)
         assertEquals(delegate.acceptedIssuers.size, built.snapshot.anchors.size)
+    }
+
+    /** This JDK's own store as it was loaded, for the entries' aliases. */
+    private val cacerts = File(System.getProperty("java.home"), "lib/security/cacerts")
+
+    @Test
+    fun `jvm the shipped roots are the cacerts entries the JDK marks as its own`() {
+        val store = KeyStore.getInstance("JKS").apply { cacerts.inputStream().use { load(it, null) } }
+        val marked = store.aliases().toList().filter { " [jdk" in it }
+        val shipped = trust.systemAnchors()
+        if (marked.isEmpty()) {
+            assertNull(shipped, "a replaced cacerts says nothing")
+        } else {
+            assertEquals(marked.map(store::getCertificate).toSet(), assertNotNull(shipped).certificates.toSet())
+            assertTrue(shipped.complete)
+        }
+    }
+
+    @Test
+    fun `jvm a cacerts with an added root names the shipped ones only, and one without marks says nothing`(
+        @TempDir dir: File,
+    ) {
+        fun saved(
+            name: String,
+            vararg entries: Pair<String, X509Certificate>,
+        ): File {
+            val store = KeyStore.getInstance("JKS").apply { load(null, null) }
+            for ((alias, root) in entries) store.setCertificateEntry(alias, root)
+            return File(dir, name).also { f -> f.outputStream().use { store.store(it, "changeit".toCharArray()) } }
+        }
+        val both = saved("both", "shippedca [jdk]" to TestPki.ca, "mine" to TestPki.wrongHost.certificate)
+        assertEquals(listOf(TestPki.ca), assertNotNull(jdkAnchors(both)).certificates)
+        assertNull(jdkAnchors(saved("unmarked", "shippedca" to TestPki.ca)))
+        assertNull(jdkAnchors(File(dir, "missing")))
+        assertNull(jdkAnchors(File(dir, "garbage").apply { writeText("not a key store") }))
     }
 
     private object NullIssuers : X509TrustManager {

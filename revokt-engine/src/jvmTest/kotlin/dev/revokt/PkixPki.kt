@@ -70,6 +70,12 @@ internal object PkixPki {
         return Issued(sign(name, name, keys, keys, ca = true, LONG_VALIDITY), keys, name)
     }
 
+    /** [root] again, under the same key: other bytes, self-signed as [name] (its own by default). */
+    fun reissued(
+        root: Issued,
+        name: ByteArray = root.name,
+    ): ByteArray = sign(name, name, root.keys, root.keys, ca = true, LONG_VALIDITY)
+
     /**
      * A certificate for [subject] signed by [issuer]; [issuerName] is the issuer field as written (by default the
      * issuer's subject bytes), [ca] writes basicConstraints `cA = TRUE`.

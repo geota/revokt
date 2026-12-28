@@ -2833,3 +2833,74 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     reaches the rule yet.
   - upki, webpki: no MTC code. `mozilla/crlite`: none, so no filter answers for one. BoringSSL, Chromium and Conscrypt
     treat it as an X.509 certificate with another link check, and choose that check by the CA, as here.
+
+- 2026-12-27 (maintainer, CEL milestone): **an app can say which keys to distrust by a condition written in CEL and
+  compiled to a table; the engine holds no such condition of its own (B189).** The parts: `KeyAlgorithm` and its reader,
+  `DistrustCondition` (§4.1). The compiler, `revokt-cel`, is to come.
+  - The engine reads a table over 44 inputs and has no CEL dependency.
+  - webpki has the same lever at a coarser grain: the caller passes the signature algorithms it accepts. Firefox and
+    Chrome compile the decision in. None has a policy language.
+- 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **how a key is classified (B191).**
+  - X.509's `rsa` (`2.5.8.1.1`) is `RSA`, not `UNKNOWN`: JDK 17, 21, 25 and 27 each read such a key as an RSA key, so
+    `UNKNOWN` would let a key the platform uses escape a condition on `RSA`.
+  - Explicit EC parameters are read by structure only, RFC 3279's `ECParameters`. SEC 1's extra `hash` field makes the
+    key unreadable, the stricter side.
+  - An OID with an arc over 2^63 is valid, so `UNKNOWN` or `EC_OTHER`, where the verifier's reader has no name for it.
+  - webpki matches whole `AlgorithmIdentifier`s and refuses every key it does not list, explicit parameters included.
+- 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **the limits of a condition (B192).**
+  - Equality is by the table as written, not the effective one: two conditions that differ only for `EC_UNNAMED` are not
+    equal although they distrust the same keys.
+  - A condition whose `toJson()` would be over `parse`'s 16 KiB is refused, so what
+    `toJson()` writes always parses.
+  - The text is core §4.1, not a companion file.
+- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **where a root comes from (B193).** A root is matched by its
+  canonical subject and exact key, against the roots the platform ships: AndroidCAStore's `system:` entries, and the JDK's
+  entries marked ` [jdk` in its own `cacerts`. When they cannot all be read, a root that is not among them has an unknown
+  origin, and a condition tries both.
+  - A Linux distribution's replaced `cacerts` has no such mark, so there every root is unknown. That is the stricter side.
+  - Firefox and Chrome ask the same question (`isBuiltInRoot`, `is_issued_by_known_root`) of a root list they compile in.
+- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **a policy takes a distrust condition, and a chain
+  revokt could not ask it about is rejected (B194).**
+  - `POLICY` and `POLICY_UNCHECKED` enter at 0.4 with `REJECT` in both presets, and neither fires without a condition.
+  - The condition is asked about paths only, never about a presented certificate on no path: `POLICY_UNCHECKED` already
+    rejects a chain with no path.
+  - An exemption of `POLICY` sees no anchor when the reported path is not in date, as decided for L1 and L2 (B181).
+  - `validate()` reports `CONDITION_ON_PLAIN_DELEGATE` from the live trust managers, so only after one is made over a plain
+    delegate. A finding of its own names each distrusted certificate, since `PathHit` names a dataset and a condition has none.
+  - mozilla::pkix asks its trust domain about each certificate's key while it builds, and Chrome and webpki discard a path with
+    a distrusted key and try the next, as here. They hold no unchecked state: they fail a chain they cannot build.
+- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **a shadow with a condition runs the path rules again
+  (B195).** Over the enforced verdict's path a shadow would miss every chain its condition moves or rejects, and the count of
+  those is the reason to run it. The cost is one more test of the found paths, a re-walk only on a hit, and at most one CRLite query
+  per new key. Without a condition on either policy nothing changes. No reference has a shadow policy.
+- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **on Android only a path the platform verified answers a
+  condition (B196).** Conscrypt answers `verifiedChain` with the path it is given, on the API 31 and API 37 images, so
+  the question evaluation.md §9 item 5 asks can be put.
+  - It covers the first path too when the platform did not name it: after a failed step 4, with no host, for an anchor leaf or a
+    fallback path, and when step 4's path was not strict DER. The distrusted CA can bring the last about: Conscrypt
+    reads a certificate with a BOOLEAN of 1, or padding bits set in its key usage. The cost: the CT gap under a `<domain-config>` is `POLICY_UNCHECKED`.
+  - The call bound of a handshake grows by two validations per policy with a condition: the first path, and one other. A chain
+    whose path the platform named, with no hit, costs none.
+  - After a refusal nothing else is asked, and the walk goes on, so a server cannot buy more validations with more paths, and no
+    hit or issuer key is missed.
+  - A delegate that named a path for the presented chain and gives none for the other one has refused it.
+  - Only an aggregated path answers the condition. A refused path, or a preload path beside anchor paths, can still be reported
+    for an L1 or L2 hit that the policy allows; `POLICY_UNCHECKED` then fires, on the JVM too for the preload path.
+  - It covers L1 and L2 hits under such a policy too: the reported path is one choice for all path rules. Without a condition
+    nothing changes.
+  - mozilla::pkix, Chrome and webpki build the path they accept, so they have no second verifier to ask.
+- 2026-12-28 (lead, CEL milestone; for the maintainer to confirm): **a root in neither the shipped list nor the snapshot has an unknown
+  origin (B197).** Taking it for an added one cleared a condition on shipped roots whenever the platform's path lacked its root, or
+  the root was shipped after the snapshot.
+  - Accepted cost: a private CA that one `<domain-config>` alone trusts is unknown too, so a condition on shipped roots can reject its
+    hosts until the app exempts the anchor.
+  - Left: a delegate that leaves out a root whose own key is distrusted hides that key. android.md requires the last element to be the
+    anchor, and Conscrypt returns it.
+- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **the shipped roots are read only for a condition (B198).**
+  Reading them with every build cost all apps, on the thread that makes the trust manager: a warm build went from 4.3 to 5.1 ms on the
+  JDK (118 anchors) and from about 33 to 68 ms on an API 37 emulator.
+  A condition set later reads them in the first evaluation that asks, on the handshake's thread.
+  - Such a late read cannot tell a root the user added from one the platform dropped since: the JDK's delegate keeps the roots it
+    started with, so a rebuild of the snapshot cannot tell either. Then no root is taken for an added one, and an app that sets a
+    condition later exempts its private CAs or starts with a condition in the shadow policy.
+  - A root that an earlier read named and a later one does not has an unknown origin for the same reason.

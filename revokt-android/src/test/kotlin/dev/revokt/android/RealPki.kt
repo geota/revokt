@@ -34,8 +34,10 @@ internal class RealPki {
     private var serial = 0x1000
 
     /** A self-signed CA named `CN=[cn]`. */
-    fun root(cn: String): Issued {
-        val keys = newKeys()
+    fun root(
+        cn: String,
+        keys: KeyPair = newKeys(),
+    ): Issued {
         val name = name(cn)
         return Issued(certificate(name, name, keys, keys, ca = true, serial++), keys, name)
     }
@@ -85,8 +87,8 @@ internal class RealPki {
     companion object {
         private val ECDSA_SHA256 = seq(oid("1.2.840.10045.4.3.2"))
 
-        fun newKeys(): KeyPair =
-            KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        fun newKeys(curve: String = "secp256r1"): KeyPair =
+            KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
 
         fun x509(der: ByteArray): X509Certificate =
             CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der)) as X509Certificate

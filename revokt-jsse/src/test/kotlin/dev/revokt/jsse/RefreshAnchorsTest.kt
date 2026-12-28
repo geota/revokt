@@ -6,6 +6,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
 import dev.revokt.LogLevel
@@ -13,6 +14,8 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
+import dev.revokt.RevoktPolicy
+import dev.revokt.SystemAnchors
 import dev.revokt.TrustManagerStatus
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.jsse.fetch.TestPki
@@ -164,6 +167,37 @@ class RefreshAnchorsTest {
         assertEquals(before.anchorSnapshotId, after.anchorSnapshotId)
         assertEquals(0, after.anchorRefreshFailures)
         tm.checkServerTrusted(testChain, "UNKNOWN")
+    }
+
+    @Test
+    fun `a rebuild over an unchanged anchor set publishes a change in the roots the platform ships`() {
+        val revokt = started()
+        val tm = revokt.trustManager
+        val before = assertNotNull(tm.anchors)
+        trust.system = SystemAnchors.of(listOf(TestPki.wrongHost.certificate), complete = true)
+        tm.refreshAnchors().await()
+        assertSame(before, tm.anchors, "no policy has a condition")
+        val condition =
+            DistrustCondition.parse(
+                """{"conditionFormat":1,"facts":1,"expression":"e","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}""",
+            )
+        revokt.shadowPolicy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .distrustWhen(condition)
+                .build()
+        time += 60.seconds
+        tm.refreshAnchors().await()
+        assertSame(before, tm.anchors, "both read the same")
+        time += 60.seconds
+        trust.system = SystemAnchors.of(listOf(TestPki.ca), complete = true)
+        tm.refreshAnchors().await()
+        val marked = assertNotNull(tm.anchors)
+        assertNotEquals(before.snapshot.id, marked.snapshot.id)
+        assertTrue(!marked.sameOrigins(before))
+        time += 60.seconds
+        tm.refreshAnchors().await()
+        assertSame(marked, tm.anchors, "nothing changed")
     }
 
     @Test

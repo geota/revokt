@@ -3,9 +3,12 @@
 
 package dev.revokt
 
+import dev.revokt.engine.evaluate.ConditionWorld
+import dev.revokt.engine.evaluate.Conditions
 import dev.revokt.engine.evaluate.EPOCH
 import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
+import dev.revokt.engine.evaluate.distrusting
 import dev.revokt.engine.evaluate.engineErrors
 import dev.revokt.engine.evaluate.generation
 import dev.revokt.engine.evaluate.noGeneration
@@ -18,6 +21,7 @@ import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerFixturesS1ToAj
 import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
+import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
 import dev.revokt.engine.walker.garbage
 import dev.revokt.engine.walker.k5Name
@@ -171,6 +175,33 @@ class EvaluatorTest {
     }
 
     @Test
+    fun `a snapshot refreshed during an evaluation leaves the root's origin to the one read at entry`() {
+        val cw = ConditionWorld()
+        val root = cw.root("Refreshed Root")
+        val p = cw.ca("P-256 CA", root, cw.p256())
+        val served = listOf(cw.leaf(p), p)
+        val anchors = listOf(root)
+        val shipped = EvaluatorRig.indexed(anchors.map { it.der }, 7, cw.origins(anchors))
+        val added = EvaluatorRig.indexed(anchors.map { it.der }, 8, cw.origins(anchors, added = anchors))
+        for ((entry, next) in listOf(shipped to added, added to shipped)) {
+            lateinit var rig: EvaluatorRig
+            rig =
+                EvaluatorRig(
+                    cw.fixture(served, anchors),
+                    RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS),
+                    decidePresented = { chain, index, snapshot, context ->
+                        rig.indexed = next
+                        decide(chain, index, snapshot, context)
+                    },
+                )
+            rig.indexed = entry
+            val v = rig.presented(served.map { it.der })
+            assertEquals(if (entry === shipped) setOf(Rule.POLICY) else emptySet(), v.rules)
+            assertEquals(entry.snapshot.id, rig.detail(v).anchorSnapshotId)
+        }
+    }
+
+    @Test
     fun `verifiedPath only is PLATFORM with anchorSnapshotId 0, no walk and no verifier call`() {
         val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
         val rig = EvaluatorRig(honest, engine = engine)
@@ -224,6 +255,10 @@ class EvaluatorTest {
         val longer = rig.evaluate(request(verified = listOf(h.root, h.root)))
         assertEquals(PathStatus.PARSE_FAILED, longer.path.status)
         assertEquals(0, rig.detail(longer).anchorSnapshotId, "a longer path consults no snapshot")
+        rig.policy = RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS)
+        val asked = rig.evaluate(request(verified = h.path))
+        assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(asked).anchorSnapshotId, "a condition asks for the origin")
+        rig.policy = RevoktPolicy.DEFAULT
         // The snapshot read at entry decides: once the root is gone from it, the same path is gated.
         rig.indexed = EvaluatorRig.indexed(emptyList(), WalkerHarness.SNAPSHOT_ID + 1)
         val gone = rig.evaluate(request(verified = listOf(h.root)))

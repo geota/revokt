@@ -28,6 +28,7 @@ import dev.revokt.Verdict
 import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
@@ -162,6 +163,7 @@ internal class Run(
     val engine: RevocationEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     val host: String? = null,
     val clock: () -> Long = { NOW },
+    val origins: AnchorOrigins = AnchorOrigins.NONE,
     val decide: (Long) -> PathDecision,
 ) {
     val snapshot: GenerationSnapshot = snapshot.servedBy(engine)
@@ -172,7 +174,7 @@ internal class Run(
     /** The evaluation; [keepAnswers] keeps step 7's answers for `Evaluated.shadow`, as a shadowed handshake does. */
     fun evaluate(keepAnswers: Boolean = false): Evaluated =
         evaluate(
-            EvaluationInput(presented, host, snapshot, policy.form),
+            EvaluationInput(presented, host, snapshot, policy.form, origins = lazyOf(origins)),
             engine.name,
             clock,
             decide,

@@ -18,9 +18,11 @@ import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathMatchCertificate
+import dev.revokt.engine.walker.PlatformQuestion
 import dev.revokt.engine.walker.PresentedReads
 import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.Unpathed
+import dev.revokt.engine.walker.WalkPath
 import dev.revokt.engine.walker.absorb
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -42,15 +44,21 @@ internal class FoundPath(
  * [rules], the path-level evidence rules that fire, those with a hit on that path once no aggregated path is clean.
  * [besideNotStrict]'s exit reports no path: it keeps the rules fired before it, and `PARSE_FAILED` where its status
  * replaces that one's.
+ *
+ * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
+ * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
+ * such a test is done.
  */
-internal class PathLayerResult(
+internal data class PathLayerResult(
     val hits: List<Finding.PathHit>,
     val reported: Int,
     val rules: Set<Rule>,
     val failure: Throwable? = null,
+    val distrusted: List<Finding.DistrustedCertificate> = emptyList(),
+    val conditionTested: Boolean = false,
 ) {
     companion object {
-        /** No path, or no L1/L2 dataset with a generation: nothing tested, nothing fires. */
+        /** No path, or no path rule in force: nothing tested, nothing fires. */
         val NONE: PathLayerResult = PathLayerResult(emptyList(), 0, emptySet())
     }
 }
@@ -65,45 +73,66 @@ internal fun pathLayer(
     evidence: Map<Dataset, PathEvidence>,
 ): PathLayerResult {
     if (paths.isEmpty() || evidence.isEmpty()) return PathLayerResult.NONE
-    val tester = PathTester(evidence)
+    val tester = PathTester(PathRules(evidence))
     paths.forEach(tester::add)
     return tester.result()
 }
 
+/** What one `Finding.PathHit` is for: the rule, the certificate's DER hash and the record. */
+private typealias HitKey = Triple<Rule, ByteString, String?>
+
 /**
- * The L1/L2 layer over paths added in the order found, each tested as it is added ([add]), so the re-walk can stop at
+ * The path rules over paths added in the order found, each tested as it is added ([add]), so the re-walk can stop at
  * a clean one (onecrl.md §4).
  *
  * - **Hits.** Every certificate of every path, the terminal included, is tested by each dataset in `Rule.PRECEDENCE`
  *   order of its rule. Each (rule, certificate, record) that hits is one `Finding.PathHit`, at its first occurrence, so
- *   a certificate on several paths gives one finding; `onReportedPath` says whether the certificate lies on the
- *   reported path.
+ *   a certificate on several paths gives one finding; `onReportedPath` says whether this hit was made on the reported
+ *   path, since a CRLSet serial hit also depends on the path's parent key.
+ * - **The condition** (spec §4.1 "On a path") is asked about every path too: a certificate it distrusts is a hit of
+ *   `POLICY` on that path, and a path it could not be asked about in full is not clean.
  * - **Aggregation** ([result]). The paths aggregated are the `ANCHOR`-terminal ones, or every path when none ends at an
  *   anchor (the `PRELOAD`-terminal ones). A path is clean when it is in date and carries no hit. When one aggregated
- *   path is clean nothing fires and the first clean one is reported; when none is, the first aggregated path with a hit
- *   is reported, one in date before any other, and each rule with a hit on it fires, so a hit elsewhere fires nothing
- *   by itself. When no aggregated path is in date ([anyInDate]), none can be the platform's: each rule with a hit on any
- *   path fires, and the first path with one is reported, an aggregated one before any other. Nothing here reads the
- *   policy: an `ALLOW` outcome or an exemption applies afterwards, to the rules fired.
+ *   path is clean nothing fires and the first clean one is reported, one the condition was asked about in full before
+ *   any other; when none is, the first aggregated path with a hit is reported, one in date before any other, and each
+ *   rule with a hit on it fires, so a hit elsewhere fires nothing by itself. When no aggregated path is in date
+ *   ([anyInDate]), none can be the platform's: each rule with a hit on any path fires, and the first path with one is
+ *   reported, an aggregated one before any other. One that is not aggregated never answers the condition: a
+ *   certificate it distrusts there still fires `POLICY`, but the test is not complete. Nothing here reads the policy: an `ALLOW` outcome or an exemption
+ *   applies afterwards, to the rules fired.
  *
  * An unavailable certificate or a nonfatal matcher failure leaves that path unevaluable, not clean. The first such
  * failure goes to the catch boundary (§5.5) without dropping hits on the readable certificates.
  */
 internal class PathTester(
-    evidence: Map<Dataset, PathEvidence>,
+    private val rules: PathRules,
 ) {
-    private val tested = tested(evidence)
-    private val found = LinkedHashMap<Triple<Rule, ByteString, String?>, Dataset>()
+    private val tested = tested(rules.evidence)
+    private val found = LinkedHashMap<HitKey, Dataset>()
     private val paths = ArrayList<FoundPath>()
     private val incomplete = ArrayList<Boolean>()
-    private val rulesOnPath = ArrayList<Set<Rule>>()
+
+    /** The hits made on each path. */
+    private val made = ArrayList<Set<HitKey>>()
+
+    /** The hits that count on each path: those [made] on it and the leaf's [kept] ones. */
+    private val hitsOnPath = ArrayList<Set<HitKey>>()
+
+    /** The condition's answer for each path. */
+    private val answers = ArrayList<ConditionAnswer>()
     private var failure: Throwable? = null
 
-    private val leafRules = HashSet<Rule>()
-    private var kept: Set<Rule> = emptySet()
+    private val leafHits = HashSet<HitKey>()
+    private var kept: Set<HitKey> = emptySet()
 
-    /** Whether a hit lies on a path's first certificate, the leaf, which is on every path. */
-    val leafHit: Boolean get() = leafRules.isNotEmpty()
+    /**
+     * Whether another path can do better than the first, which is in date: it has a hit, or a certificate the condition
+     * could not be asked about, and no hit that every path has, one on the leaf that holds whatever the root is.
+     */
+    val worthSearching: Boolean
+        get() =
+            leafHits.isEmpty() && !answers.first().leafAlways &&
+                (hitOn(0) || answers.first().unread)
 
     /** The paths added so far, in the order found. */
     val size: Int get() = paths.size
@@ -111,15 +140,25 @@ internal class PathTester(
     /** Tests [path] and adds it; true when it is clean: in date, no hit, and every certificate tested. */
     fun add(path: FoundPath): Boolean {
         var failed = false
-        val rules =
-            testPath(path, tested, found, leafRules::add) { problem ->
+        val hits =
+            testPath(path, tested, found, leafHits::add) { problem ->
                 failed = true
                 if (failure == null) failure = problem
             }
         paths += path
         incomplete += failed
-        rulesOnPath += rules + kept
-        return path.inDate && !failed && rulesOnPath.last().isEmpty()
+        made += hits
+        hitsOnPath += hits + kept
+        val answer = condition(path)
+        answers += answer
+        return path.inDate && !failed && !hitOn(paths.lastIndex) && answer.complete
+    }
+
+    private fun condition(path: FoundPath): ConditionAnswer {
+        val condition = rules.condition ?: return ConditionAnswer.NO_CONDITION
+        var answer = ConditionAnswer.FAILED
+        guardMatch({ if (failure == null) failure = it }) { answer = ask(condition, rules.origins, path) }
+        return answer
     }
 
     /**
@@ -127,25 +166,51 @@ internal class PathTester(
      * depends on the parent's key, and a path with another encoding of that key must not lose it.
      */
     fun keepLeafHits() {
-        kept = leafRules.toSet()
+        kept = leafHits.toSet()
+    }
+
+    /** The L1/L2 rules with a hit on [path]. */
+    private fun rulesOn(path: Int): Set<Rule> = hitsOnPath[path].mapTo(HashSet()) { it.first }
+
+    /** Whether [path] carries a hit, the condition's included. */
+    private fun hitOn(path: Int): Boolean = hitsOnPath[path].isNotEmpty() || answers[path].hits.isNotEmpty()
+
+    /**
+     * Whether the first path may answer the condition: false while the platform, which can be asked, has not accepted it
+     * (spec §4.1 "On Android").
+     */
+    var firstConfirmed = true
+
+    /** Whether the condition was asked about the first path in full. */
+    val firstComplete: Boolean get() = answers.first().complete
+
+    /** The paths that may be aggregated, null for all of them ([onlyFirstAnd]). */
+    private var eligible: Set<Int>? = null
+
+    /**
+     * Leaves only the first path and the one at [accepted], if any, to be reported or clean: the platform did not
+     * accept the others for this host (spec §4.1 "On Android"). Their hits are still found, and fire when no path is in
+     * date.
+     */
+    fun onlyFirstAnd(accepted: Int?) {
+        eligible = setOfNotNull(0, accepted)
     }
 
     /** The aggregated paths' indices: the `ANCHOR`-terminal ones, or every path when none ends at an anchor. */
-    private fun aggregated(): List<Int> =
-        paths.indices.filter { paths[it].terminal == TerminalKind.ANCHOR }.ifEmpty { paths.indices.toList() }
+    private fun aggregated(): List<Int> {
+        val all = paths.indices.filter { eligible?.contains(it) != false }
+        return all.filter { paths[it].terminal == TerminalKind.ANCHOR }.ifEmpty { all }
+    }
 
     /** Whether an aggregated path is in date. */
     fun anyInDate(): Boolean = aggregated().any { paths[it].inDate }
 
     /** Whether the last path added is in date, was tested throughout and carries no hit of a rule outside [rules]. */
     fun lastWithin(rules: Set<Rule>): Boolean =
-        paths.last().inDate && !incomplete.last() && rules.containsAll(rulesOnPath.last())
+        paths.last().inDate && !incomplete.last() && rules.containsAll(rulesOn(paths.lastIndex))
 
-    /** Whether any path carries a hit of a rule outside [rules]. */
-    fun anyBeyond(rules: Set<Rule>): Boolean = rulesOnPath.any { !rules.containsAll(it) }
-
-    /** Whether any path carries a hit. */
-    fun anyHit(): Boolean = rulesOnPath.any { it.isNotEmpty() }
+    /** Whether any path carries an L1/L2 hit of a rule outside [rules]. */
+    fun anyBeyond(rules: Set<Rule>): Boolean = paths.indices.any { !rules.containsAll(rulesOn(it)) }
 
     /** The paths added, in the order found. */
     fun paths(): List<FoundPath> = paths.toList()
@@ -155,20 +220,53 @@ internal class PathTester(
         if (paths.isEmpty()) return PathLayerResult.NONE
         val aggregated = aggregated()
         val inDate = aggregated.filter { paths[it].inDate }
-        val clean = inDate.firstOrNull { !incomplete[it] && rulesOnPath[it].isEmpty() }
-        // Every path is looked at last: it adds a PRELOAD path's hit, and only when no aggregated path is in date.
-        val byHit = inDate + aggregated + if (inDate.isEmpty()) paths.indices.toList() else emptyList()
-        val reported = clean ?: byHit.firstOrNull { rulesOnPath[it].isNotEmpty() } ?: aggregated.first()
+        val passing = inDate.filter { !incomplete[it] && !hitOn(it) }
+        val clean = passing.firstOrNull { answers[it].complete } ?: passing.firstOrNull()
+        // A PRELOAD path's L1/L2 hit counts beside ANCHOR paths only when no aggregated path is in date.
+        val reported =
+            clean
+                ?: (inDate + aggregated).firstOrNull(::hitOn)
+                ?: paths.indices.firstOrNull { inDate.isEmpty() && hitsOnPath[it].isNotEmpty() }
+                ?: aggregated.first()
+        val answer = answers[reported]
         val rules =
             when {
                 clean != null -> emptySet()
-                inDate.isEmpty() -> rulesOnPath.flatMapTo(HashSet()) { it }
-                else -> rulesOnPath[reported]
+                inDate.isEmpty() -> paths.indices.flatMapTo(HashSet(), ::rulesOn)
+                else -> rulesOn(reported)
             }
-        val onReported = paths[reported].certs.mapNotNullTo(HashSet()) { it?.bytesHash }
-        val hits = pathHits(found) { it in onReported }
-        return PathLayerResult(hits, reported, rules, failure)
+        return PathLayerResult(
+            hits = pathHits(found) { it in made[reported] },
+            reported = reported,
+            rules = if (answer.hits.isEmpty()) rules else rules + Rule.POLICY,
+            failure = failure,
+            distrusted = distrusted(answer),
+            conditionTested = answers(reported, aggregated),
+        )
     }
+
+    /**
+     * Whether the [reported] path answers the condition: tested in full, one that counts, not one reported only for its
+     * L1/L2 hit, and one the platform verified where it can be asked.
+     */
+    private fun answers(
+        reported: Int,
+        aggregated: List<Int>,
+    ): Boolean =
+        rules.condition != null && answers[reported].complete &&
+            reported in aggregated && (reported != 0 || firstConfirmed)
+
+    /** One finding for each certificate the condition distrusts on a path, at its first occurrence. */
+    private fun distrusted(reported: ConditionAnswer): List<Finding.DistrustedCertificate> =
+        answers.flatMap { it.hits }.distinct().map {
+            Finding.DistrustedCertificate
+                .Builder()
+                .certSha256(it.cert.toByteArray())
+                .key(it.key)
+                .isIssuer(it.isIssuer)
+                .onReportedPath(it in reported.hits)
+                .build()
+        }
 }
 
 /** Each L1/L2 dataset of [evidence] with its rule, in `Rule.PRECEDENCE` order. */
@@ -177,8 +275,8 @@ private fun tested(evidence: Map<Dataset, PathEvidence>): List<Triple<Dataset, R
 
 /** One `PathHit` for each (rule, certificate, record) [found], in order. */
 private fun pathHits(
-    found: Map<Triple<Rule, ByteString, String?>, Dataset>,
-    onReportedPath: (ByteString) -> Boolean,
+    found: Map<HitKey, Dataset>,
+    onReportedPath: (HitKey) -> Boolean,
 ): List<Finding.PathHit> =
     found.map { (key, dataset) ->
         Finding.PathHit
@@ -186,7 +284,7 @@ private fun pathHits(
             .rule(key.first)
             .dataset(dataset)
             .certSha256(key.second.toByteArray())
-            .onReportedPath(onReportedPath(key.second))
+            .onReportedPath(onReportedPath(key))
             .recordId(key.third)
             .build()
     }
@@ -205,7 +303,7 @@ private fun <C : PathMatchCertificate> unpathedLayer(
 ): PathLayerResult {
     val presented = unpathed.presented
     val parents = presented + unpathed.anchors
-    val found = LinkedHashMap<Triple<Rule, ByteString, String?>, Dataset>()
+    val found = LinkedHashMap<HitKey, Dataset>()
     var failure: Throwable? = null
 
     fun test(
@@ -240,28 +338,32 @@ private fun <C : PathMatchCertificate> unpathedLayer(
 private fun testPath(
     path: FoundPath,
     tested: List<Triple<Dataset, Rule, PathEvidence>>,
-    found: MutableMap<Triple<Rule, ByteString, String?>, Dataset>,
-    leafHit: (Rule) -> Unit,
+    found: MutableMap<HitKey, Dataset>,
+    leafHit: (HitKey) -> Unit,
     failed: (Throwable) -> Unit,
-): Set<Rule> {
-    val rules = HashSet<Rule>()
+): Set<HitKey> {
+    val hits = HashSet<HitKey>()
     for (index in path.certs.indices) {
         val cert = path.certs[index]
         if (cert == null) {
-            failed(IllegalStateException("certificate at reported path position $index is unavailable"))
+            // Without L1/L2 evidence nothing was asked of it here; the condition has its own answer for it.
+            if (tested.isNotEmpty()) {
+                failed(IllegalStateException("certificate at reported path position $index is unavailable"))
+            }
             continue
         }
         for ((dataset, rule, matcher) in tested) {
             guardMatch(failed) {
                 for (record in matcher.hits(path.certs, index)) {
-                    rules += rule
-                    if (index == 0) leafHit(rule)
-                    found.getOrPut(Triple(rule, cert.bytesHash, record)) { dataset }
+                    val hit = HitKey(rule, cert.bytesHash, record)
+                    hits += hit
+                    if (index == 0) leafHit(hit)
+                    found.getOrPut(hit) { dataset }
                 }
             }
         }
     }
-    return rules
+    return hits
 }
 
 @Suppress("TooGenericExceptionCaught") // §5.5: catch every throwable but a fatal one, without dropping other hits.
@@ -296,27 +398,31 @@ internal fun foundPaths(decision: PathDecision): List<FoundPath> {
     return listOf(FoundPath(certs, terminal, decision.inDate))
 }
 
-/** Step 8's L1/L2 layer as it leaves the decision: [decision], after any re-walk, and the layer's [result]. */
+/** Step 8's path rules as they leaves the decision: [decision], after any re-walk, and the layer's [result]. */
 internal class Layered(
     val decision: PathDecision,
     val result: PathLayerResult,
 )
 
 /**
- * Decision step 8's L1/L2 layer for [decision] with [evidence] (onecrl.md §4), and the re-walk when the decision carries
- * one ([PathDecision.rewalk]: not for a fallback path, a verified path or step 2's anchor leaf, which are evaluated
- * alone) and the first path is not in date, or has a hit and none on the leaf, which is on every path.
+ * Decision step 8's path rules for [decision] (onecrl.md §4, spec §4.1 "On a path"), those of [rules], and the re-walk
+ * when the decision carries one ([PathDecision.rewalk]: not for a fallback path, a verified path or step 2's anchor
+ * leaf, which are evaluated alone) and the first path is not in date, or another can do better
+ * ([PathTester.worthSearching]).
  *
  * The re-walk's paths are tested as they complete; a path already found, compared by its certificates' DER leaf to
  * terminal, is tested and counted once, so the first walk's path, which the re-walk yields again, counts once in
- * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk
- * never demotes the first walk's `Found` while an aggregated path is in date. When none is, the presented certificates
- * are tested too, and a spent budget is `PATH_BUDGET_EXCEEDED` ([noneInDate]). A `PRELOAD` path is then held against the certificates that are
- * not strict DER ([besideNotStrict]). The decision then reports the aggregation's path, its terminal and anchor;
- * `issuerSpkiSha256s` holds the reported path's key first, then each other path's in the order found, each distinct key
- * once (none for a leaf outside the keyability profile, which is never queried); `rewalkEnd` says how the re-walk
- * ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a path besides the platform's (spec
- * §4 `ChainSource`: paths from both).
+ * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk never
+ * demotes the first walk's `Found` while an aggregated path is in date. When none is, the presented certificates are
+ * tested too, and a spent budget is `PATH_BUDGET_EXCEEDED` ([noneInDate]). A `PRELOAD` path is then held against the
+ * certificates that are not strict DER ([besideNotStrict]). The decision then reports the aggregation's path, its
+ * terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each other path's in the order
+ * found, each distinct key once (none for a leaf outside the keyability profile, which is never queried); `rewalkEnd`
+ * says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a path besides
+ * the platform's (spec §4 `ChainSource`: paths from both).
+ *
+ * On Android a policy with a condition counts another path than the first only when the platform accepts it ([Asked]),
+ * and a first path the platform did not name answers the condition only then too ([PathDecision.confirms]).
  *
  * A decision with [PathDecision.unpathed] has no path: it keeps its status, and its presented certificates and the
  * anchors that issued one are tested instead ([unpathedLayer]).
@@ -324,23 +430,28 @@ internal class Layered(
 @Suppress("TooGenericExceptionCaught") // §5.5: a re-walk throw short of a fatal one keeps the evidence completed.
 internal fun layerPaths(
     decision: PathDecision,
-    evidence: Map<Dataset, PathEvidence>,
+    rules: PathRules,
     publish: (Layered) -> Unit = {},
 ): Layered {
-    val first = if (evidence.isEmpty()) emptyList() else foundPaths(decision)
+    val evidence = rules.evidence
+    val first = if (rules.none) emptyList() else foundPaths(decision)
     if (first.isEmpty()) {
         val unpathed = decision.unpathed?.takeIf { evidence.isNotEmpty() }
         return Layered(decision, unpathed?.let { unpathedLayer(it, evidence) } ?: PathLayerResult.NONE).also(publish)
     }
-    val tester = PathTester(evidence)
+    val tester = PathTester(rules)
     first.forEach(tester::add)
+    val confirmFirst = firstConfirmation(decision, rules, tester)
     val rewalk = decision.rewalk
     val settle = { layered: Layered -> besideNotStrict(layered, evidence).also(publish) }
-    // The first path is the one path so far: a hit on it, or its dates, means no found path is clean. An incomplete
-    // first path in date with no hit runs none: its ENGINE_ERROR stands (B170). A leaf hit ends the search only on a path
-    // in date: its rule may be allowed or exempt, and past a path out of date the platform's may carry another.
-    val settled = decision.inDate && (tester.leafHit || !tester.anyHit())
+    // The first path is the one path so far: a hit on it, or its dates, means no found path is clean. A first path in
+    // date that only L1/L2 could not be tested on runs none: its ENGINE_ERROR stands (B170). A leaf hit ends the search
+    // only on a path in date: its rule may be allowed or exempt, and past a path out of date the platform's may carry
+    // another.
+    val settled = decision.inDate && !tester.worthSearching
     if (rewalk == null || settled) {
+        publish(Layered(decision, tester.result()))
+        confirmFirst()
         return settle(Layered(decision, tester.result()))
     }
     tester.keepLeafHits()
@@ -349,12 +460,14 @@ internal fun layerPaths(
     // DER hashes leaf → terminal of each path found → whether it is clean; the first path is not.
     val found = hashMapOf(decision.detail.reportedPathSha256s to false)
     var failure: Throwable? = null
+    val asked = rewalk.question?.takeIf { rules.condition != null }?.let { Asked(it, rewalk.stopsAt) }
     val end =
         try {
             rewalk
                 .run { path ->
                     found.getOrPut(path.certs.map { it.bytesHash }) {
-                        tester.add(FoundPath(path.certs, path.terminal, rewalk.inDate(path)))
+                        val clean = tester.add(FoundPath(path.certs, path.terminal, rewalk.inDate(path)))
+                        clean && asked?.refuses(path, tester.size - 1) != true
                     }
                 }.end
         } catch (t: Throwable) {
@@ -364,10 +477,55 @@ internal fun layerPaths(
             failure = t
             null
         }
+    asked?.settle(tester)
+    confirmFirst()
     val tested = tester.result()
-    val result = PathLayerResult(tested.hits, tested.reported, tested.rules, tested.failure ?: failure)
+    val result = tested.copy(failure = tested.failure ?: failure)
     val layered = Layered(rewalked(decision, tester, result.reported, end, rewalk.reads()), result)
     return settle(if (tester.anyInDate()) layered else noneInDate(layered, evidence, end))
+}
+
+/**
+ * What puts the first path to the platform, when it did not name that path, a condition is to be answered and the path
+ * is the reported one. Until it has accepted the path, a throw leaves the condition unanswered.
+ */
+private fun firstConfirmation(
+    decision: PathDecision,
+    rules: PathRules,
+    tester: PathTester,
+): () -> Unit {
+    val confirms = decision.confirms?.takeIf { rules.condition != null && tester.firstComplete } ?: return {}
+    tester.firstConfirmed = false
+    return { if (tester.result().reported == 0) tester.firstConfirmed = confirms() }
+}
+
+/**
+ * The platform's say in one policy's re-walk (spec §4.1 "On Android"): the first clean path of the kind the re-walk
+ * [stopsAt] is put to it, and no other. One it refuses does not end the re-walk, so the hits and issuer keys of the
+ * paths after it still count.
+ */
+private class Asked(
+    private val question: PlatformQuestion,
+    private val stopsAt: TerminalKind,
+) {
+    private var put = false
+    private var accepted: Int? = null
+
+    /** Whether the clean [path], at [index] among the tester's, cannot end the re-walk. */
+    fun refuses(
+        path: WalkPath,
+        index: Int,
+    ): Boolean {
+        if (path.terminal != stopsAt) return false
+        if (!put) {
+            put = true
+            if (question.accepts(path.certs.map { it.der })) accepted = index
+        }
+        return accepted != index
+    }
+
+    /** Leaves [tester] the paths that count. */
+    fun settle(tester: PathTester) = tester.onlyFirstAnd(accepted)
 }
 
 /**
@@ -388,7 +546,7 @@ private fun noneInDate(
     val hits = (before.hits + beside.hits).distinctBy { Triple(it.rule, it.certSha256.toByteString(), it.recordId) }
     val problem = before.failure ?: beside.failure
     val tested =
-        Layered(layered.decision, PathLayerResult(hits, before.reported, before.rules + beside.rules, problem))
+        Layered(layered.decision, before.copy(hits = hits, rules = before.rules + beside.rules, failure = problem))
     return if (end == RewalkEnd.BUDGET) pathless(tested, PathStatus.PATH_BUDGET_EXCEEDED) else tested
 }
 
@@ -401,18 +559,18 @@ private fun noneInDate(
  * and carries no rule beyond those [layered] fires (none, on a clean path), as a copy presented beside the honest
  * certificate leaves one, [layered] stands. When none is and one carries such a rule, the status is `NOT_DER`, as step
  * 6 decides when such a path ends at an anchor (B171); a spent budget is `PATH_BUDGET_EXCEEDED`, as step 6's second
- * walk is. Either only adds to what [layered] decided: its keys, which step 7 queries, and its fired rules, an
- * unkeyable leaf's `PARSE_FAILED` among them, and its failure stay, so a policy that allows `NOT_DER` allows no more
- * than before. A throw is an incomplete check over the evidence so far.
+ * walk is. The policy's condition takes no part. Either only adds to what [layered] decided: its keys, which step 7
+ * queries, and its fired rules, an unkeyable leaf's `PARSE_FAILED` among them, and its failure stay, so a policy that
+ * allows `NOT_DER` allows no more than before. A throw is an incomplete check over the evidence so far.
  */
 @Suppress("TooGenericExceptionCaught") // §5.5: a throw short of a fatal one keeps the evidence completed.
 private fun besideNotStrict(
     layered: Layered,
     evidence: Map<Dataset, PathEvidence>,
 ): Layered {
-    val rewalk = layered.decision.rewalk ?: return layered
+    val rewalk = layered.decision.rewalk?.takeIf { evidence.isNotEmpty() } ?: return layered
     val before = layered.result
-    val tester = PathTester(evidence)
+    val tester = PathTester(PathRules(evidence))
     var stands = false
     var clause: DerClause? = null
     var failure: Throwable? = null
@@ -440,10 +598,10 @@ private fun besideNotStrict(
     // Null too when every candidate is strict DER: then nothing was tested and [layered] is returned as it is.
     val problem = before.failure ?: failure ?: tested.failure.takeIf { !stands }
     if (status == null) {
-        return Layered(layered.decision, PathLayerResult(before.hits, before.reported, before.rules, problem))
+        return Layered(layered.decision, before.copy(failure = problem))
     }
     return pathless(
-        Layered(layered.decision, PathLayerResult(before.hits + tested.hits, 0, before.rules, problem)),
+        Layered(layered.decision, before.copy(hits = before.hits + tested.hits, failure = problem)),
         status,
         clause,
     )
@@ -458,11 +616,12 @@ private fun pathless(
     val before = layered.result
     // No path is reported, so no hit is on it.
     val hits = before.hits.map { it.newBuilder().onReportedPath(false).build() }.distinct()
+    val distrusted = before.distrusted.map { it.newBuilder().onReportedPath(false).build() }
     // The new status fires its own rule only, so the one it replaces is kept beside it (step 3's unkeyable leaf).
     val replaced = setOfNotNull(Rule.PARSE_FAILED.takeIf { layered.decision.path.status == PathStatus.PARSE_FAILED })
     return Layered(
         pathless(layered.decision, status, clause),
-        PathLayerResult(hits, 0, before.rules + replaced, before.failure),
+        PathLayerResult(hits, 0, before.rules + replaced, before.failure, distrusted),
     )
 }
 

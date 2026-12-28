@@ -40,6 +40,7 @@ import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
+import dev.revokt.engine.walker.keyHash
 import dev.revokt.engine.walker.lruMap
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureWorld
@@ -152,6 +153,30 @@ class PathLayerTest {
         val crlSet = pathLayer(paths, mapOf(Dataset.CRLSET to listing(h.intermediate, "BlockedSPKIs")))
         assertEquals(1, crlSet.reported)
         assertEquals(emptySet(), crlSet.rules)
+    }
+
+    @Test
+    fun `a hit made on another path is off the reported path, though its certificate is on both`() {
+        // I's serial is listed under A's key only, so I is hit under A and not under B.
+        val b = h.w.root("B", "Root B")
+        val underA =
+            PathEvidence { path, i ->
+                val parent = path.getOrNull(i + 1)?.spkiHash
+                if (path[i]?.bytesHash == h.intermediate.bytesHash &&
+                    parent == h.root.keyHash
+                ) {
+                    listOf("s")
+                } else {
+                    emptyList()
+                }
+            }
+        val paths = listOf(anchored(h.leaf, h.intermediate, h.root), anchored(h.leaf, h.intermediate, b))
+        val result = pathLayer(paths, mapOf(Dataset.CRLSET to underA))
+        assertEquals(1, result.reported)
+        assertEquals(emptySet(), result.rules)
+        assertEquals(listOf(hit(Rule.CRLSET, h.intermediate, false, "s")), result.hits)
+        val alone = pathLayer(paths.take(1), mapOf(Dataset.CRLSET to underA))
+        assertEquals(listOf(hit(Rule.CRLSET, h.intermediate, true, "s")), alone.hits)
     }
 
     @Test
@@ -422,7 +447,7 @@ class PathLayerTest {
                     null,
                     now,
                     platformOnly = true,
-                    stepFour = StepFour("h.test", PlatformPaths { platformPath }),
+                    stepFour = StepFour("h.test", PlatformPaths { _, _ -> platformPath }),
                 ),
             )
         }

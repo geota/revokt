@@ -62,7 +62,8 @@ class RuleGrowabilityTest {
     @Test
     fun `before 1_0 a new rule may ship REJECT in any preset, as M2's rules do (B131)`() {
         // The committed fixture against itself without the 0.4 rows: the diff this minor makes.
-        val rules04 = setOf("DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED")
+        val rules04 =
+            setOf("DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED", "POLICY", "POLICY_UNCHECKED")
         val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST")
         val before =
             committed.lines().filterNot { line ->
@@ -76,11 +77,11 @@ class RuleGrowabilityTest {
         assertEquals(emptyList(), problems(early, minor = "0.2"))
         // From 1.0 the same rows break the one-minor rule, once per preset that rejects.
         val later = committed.replace("\t0.4\t", "\t1.1\t")
-        assertEquals(8, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
+        assertEquals(12, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
         // A REJECT row still needs flippedIn null, and an outcome is ALLOW or REJECT.
-        val flipped = addAfter(committed, "CRLSET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
+        val flipped = addAfter(committed, "POLICY", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
         assertOne(problems(flipped, minor = "0.4"), "new rule NEW_EVIDENCE", "flippedIn.DEFAULT")
-        val unknown = addAfter(committed, "CRLSET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
+        val unknown = addAfter(committed, "POLICY", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
         assertOne(problems(unknown, minor = "0.4"), "new rule NEW_EVIDENCE: DEFAULT is DENY")
     }
 

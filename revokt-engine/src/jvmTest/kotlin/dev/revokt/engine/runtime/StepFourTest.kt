@@ -60,7 +60,7 @@ class StepFourTest {
         ders.map { der -> FakeX509Certificate({ der }) }.toTypedArray()
 
     private fun platform(answer: (String?) -> List<X509Certificate?>?): PlatformChain =
-        PlatformChain { host ->
+        PlatformChain { host, _ ->
             asked += host
             answer(host)
         }

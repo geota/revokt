@@ -190,6 +190,6 @@ open class NoPathFixtures {
                     platformOnly = true,
                     stepFour = stepFour,
                 )
-            decide(chain, CandidateIndex(f.snapshot), WalkerHarness.snapshot(f.snapshot), context)
+            decide(chain, f.index(), WalkerHarness.snapshot(f.snapshot), context)
         }
 }

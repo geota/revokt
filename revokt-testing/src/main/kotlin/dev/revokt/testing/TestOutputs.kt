@@ -16,6 +16,7 @@ import dev.revokt.FallbackReason
 import dev.revokt.FetchRequest
 import dev.revokt.Finding
 import dev.revokt.Freshness
+import dev.revokt.KeyAlgorithm
 import dev.revokt.Layer
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
@@ -149,6 +150,22 @@ public object TestOutputs {
             .certSha256(certSha256)
             .onReportedPath(onReportedPath)
             .recordId(recordId)
+            .build()
+
+    /** A certificate the policy's condition distrusts (spec §4.1 "On a path"). */
+    @JvmStatic
+    public fun distrustedCertificate(
+        certSha256: ByteArray,
+        key: KeyAlgorithm,
+        isIssuer: Boolean,
+        onReportedPath: Boolean,
+    ): Finding.DistrustedCertificate =
+        Finding.DistrustedCertificate
+            .Builder()
+            .certSha256(certSha256)
+            .key(key)
+            .isIssuer(isIssuer)
+            .onReportedPath(onReportedPath)
             .build()
 
     @JvmStatic

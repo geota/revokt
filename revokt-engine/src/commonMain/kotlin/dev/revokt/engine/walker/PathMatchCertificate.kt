@@ -3,6 +3,8 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.KeyAlgorithm
+import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.ParsedCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -10,6 +12,7 @@ import okio.ByteString.Companion.toByteString
 /**
  * The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md): the DER and raw SPKI SHA-256s, and
  * the exact subject and issuer Name TLVs and serial INTEGER content as encoded; and what [mtcPath] reads.
+ * [algorithm] is the key's as a distrust condition names it (spec §4.1), null for a key that cannot be read.
  */
 internal interface PathMatchCertificate {
     val bytesHash: ByteString
@@ -19,6 +22,7 @@ internal interface PathMatchCertificate {
     val serial: ByteArray
     val isMtc: Boolean
     val isMtcCa: Boolean
+    val algorithm: KeyAlgorithm?
 }
 
 /**
@@ -34,21 +38,28 @@ internal class MatchKeys private constructor(
     private val serialBytes: ByteString,
     override val isMtc: Boolean,
     override val isMtcCa: Boolean,
+    spki: ByteArray,
 ) : PathMatchCertificate {
+    /** Read on first use, which only a policy with a condition makes. */
+    override val algorithm: KeyAlgorithm? by lazy(LazyThreadSafetyMode.NONE) { KeyAlgorithmReader.read(spki) }
+
     override val subjectRaw: ByteArray get() = subject.toByteArray()
     override val issuerRaw: ByteArray get() = issuer.toByteArray()
     override val serial: ByteArray get() = serialBytes.toByteArray()
 
     companion object {
-        fun of(parsed: ParsedCertificate): MatchKeys =
-            MatchKeys(
+        fun of(parsed: ParsedCertificate): MatchKeys {
+            val spki = parsed.rawSpki()
+            return MatchKeys(
                 parsed.der.toByteString().sha256(),
-                parsed.rawSpki().toByteString().sha256(),
+                spki.toByteString().sha256(),
                 parsed.rawSubject().toByteString(),
                 parsed.rawIssuer().toByteString(),
                 parsed.rawSerial().toByteString(),
                 isMtc(parsed),
                 isMtcCa(parsed),
+                spki,
             )
+        }
     }
 }

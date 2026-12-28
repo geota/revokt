@@ -9,6 +9,7 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.engine.walker.AnchorSnapshots
 import dev.revokt.engine.walker.IndexedSnapshot
+import dev.revokt.engine.walker.ShippedRoots
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
@@ -119,7 +120,12 @@ internal class TrustManagerFactory(
     private fun trustManagerAnchors(delegate: X509TrustManager): IndexedSnapshot {
         factoryThread = Thread.currentThread()
         try {
-            return AnchorSnapshots.build(config.platformTrust, delegate, nowMillis())
+            return AnchorSnapshots.build(
+                config.platformTrust,
+                delegate,
+                nowMillis(),
+                shippedRoots = shippedRoots,
+            )
         } finally {
             factoryThread = null
         }
@@ -141,6 +147,16 @@ internal class TrustManagerFactory(
             snapshots[manager] = reused ?: trustManagerAnchors(manager.platformDelegate)
         }
     }
+
+    /** The roots the platform ships, read by a snapshot build when either policy has a distrust condition (spec §4.1). */
+    val shippedRoots =
+        ShippedRoots(owner.config.platformTrust) {
+            owner.policy.distrustCondition != null || owner.shadowPolicy?.distrustCondition != null
+        }
+
+    /** The evaluator's index over the default delegate, which no trust manager fronts; null when it cannot be built. */
+    fun evaluatorIndex(): IndexedSnapshot? =
+        owner.runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis(), shippedRoots)
 
     private fun nowMillis(): Long = owner.nowMillis()
 }

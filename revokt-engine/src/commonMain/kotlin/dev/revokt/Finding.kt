@@ -299,6 +299,73 @@ public sealed class Finding {
     }
 
     /**
+     * One certificate the policy's [DistrustCondition] distrusts (spec §4.1 "On a path"), in the order found: by path,
+     * then leaf to terminal. One on a path other than `Verdict.path` fires no rule.
+     */
+    public class DistrustedCertificate private constructor(
+        builder: Builder,
+    ) : Finding() {
+        private val cert: ByteString = requireNotNull(builder.certSha256) { "certSha256 is not set" }
+
+        /** The algorithm of the certificate's key; `EC_UNNAMED` for a curve it does not name. */
+        public val key: KeyAlgorithm = requireNotNull(builder.key) { "key is not set" }
+
+        /** True for every certificate on the path but the first. */
+        public val isIssuer: Boolean = builder.isIssuer
+
+        /** Whether it is distrusted on `Verdict.path`: the answer can depend on a path's root. */
+        public val onReportedPath: Boolean = builder.onReportedPath
+
+        /** The SHA-256 of the certificate's DER. A fresh copy. */
+        public val certSha256: ByteArray get() = cert.toByteArray()
+
+        /** A builder holding this finding's values. */
+        internal fun newBuilder(): Builder =
+            Builder()
+                .certSha256(certSha256)
+                .key(key)
+                .isIssuer(isIssuer)
+                .onReportedPath(onReportedPath)
+
+        /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
+        private fun fields(): List<Pair<String, Any?>> =
+            listOf("certSha256" to cert, "key" to key, "isIssuer" to isIssuer, "onReportedPath" to onReportedPath)
+
+        override fun equals(other: Any?): Boolean = other is DistrustedCertificate && fields() == other.fields()
+
+        override fun hashCode(): Int = fields().hashCode()
+
+        override fun toString(): String =
+            fields().joinToString(prefix = "DistrustedCertificate(", postfix = ")") { (name, value) ->
+                "$name=${shown(value)}"
+            }
+
+        /** Builds a [Finding.DistrustedCertificate] for tests and fakes. */
+        @RevoktInternalApi
+        public class Builder {
+            internal var certSha256: ByteString? = null
+                private set
+            internal var key: KeyAlgorithm? = null
+                private set
+            internal var isIssuer: Boolean = false
+                private set
+            internal var onReportedPath: Boolean = false
+                private set
+
+            /** Sets a copy of [sha256]. */
+            public fun certSha256(sha256: ByteArray): Builder = apply { certSha256 = sha256.toByteString() }
+
+            public fun key(key: KeyAlgorithm): Builder = apply { this.key = key }
+
+            public fun isIssuer(isIssuer: Boolean): Builder = apply { this.isIssuer = isIssuer }
+
+            public fun onReportedPath(onReportedPath: Boolean): Builder = apply { this.onReportedPath = onReportedPath }
+
+            public fun build(): DistrustedCertificate = DistrustedCertificate(this)
+        }
+    }
+
+    /**
      * One hit of the L1/L2 path layer (spec §4, onecrl.md §4): one per (rule, certificate, record), ordered by path in
      * the order found, then leaf to terminal, then by rule precedence. A hit on a path other than `Verdict.path` fires
      * no rule by itself. On a `NO_ISSUER` or `PARSE_FAILED` verdict with no path, or a `PATH_BUDGET_EXCEEDED` one whose
@@ -319,7 +386,7 @@ public sealed class Finding {
 
         private val cert: ByteString = requireNotNull(builder.certSha256) { "certSha256 is not set" }
 
-        /** Whether the certificate lies on `Verdict.path`. */
+        /** Whether this hit was made on `Verdict.path`: a CRLSet serial hit also depends on the path's parent key. */
         public val onReportedPath: Boolean = builder.onReportedPath
 
         /**

@@ -79,6 +79,7 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field BUDGET_ALLOWS Ldev/revokt/DiagnosticCode;
 	public static final field CHANNEL_UNSET Ldev/revokt/DiagnosticCode;
 	public static final field CIO_ON_ANDROID Ldev/revokt/DiagnosticCode;
+	public static final field CONDITION_ON_PLAIN_DELEGATE Ldev/revokt/DiagnosticCode;
 	public static final field EVIDENCE_LOWERED_BELOW_PRESET Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPTION_ON_EVIDENCE_RULE Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPT_ON_ALLOW Ldev/revokt/DiagnosticCode;
@@ -101,6 +102,20 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/DiagnosticCode;
 	public static fun values ()[Ldev/revokt/DiagnosticCode;
+}
+
+public final class dev/revokt/DistrustCondition {
+	public static final field Companion Ldev/revokt/DistrustCondition$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public static final fun parse (Ljava/lang/String;)Ldev/revokt/DistrustCondition;
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/DistrustCondition$Companion {
+	public final fun parse (Ljava/lang/String;)Ldev/revokt/DistrustCondition;
 }
 
 public final class dev/revokt/Enforcement : java/lang/Enum {
@@ -260,6 +275,17 @@ public final class dev/revokt/Finding$DataState : dev/revokt/Finding {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/Finding$DistrustedCertificate : dev/revokt/Finding {
+	public synthetic fun <init> (Ldev/revokt/Finding$DistrustedCertificate$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCertSha256 ()[B
+	public final fun getKey ()Ldev/revokt/KeyAlgorithm;
+	public final fun getOnReportedPath ()Z
+	public fun hashCode ()I
+	public final fun isIssuer ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/Finding$EngineError : dev/revokt/Finding {
 	public synthetic fun <init> (Ldev/revokt/Finding$EngineError$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -355,6 +381,23 @@ public final class dev/revokt/JvmStorage {
 	public static final fun directory (Ljava/nio/file/Path;Ldev/revokt/OwnershipCheck;)Ldev/revokt/RevoktStorage;
 	public static final fun directory (Ljava/nio/file/Path;Ldev/revokt/OwnershipCheck;Ldev/revokt/NewerLayout;)Ldev/revokt/RevoktStorage;
 	public static synthetic fun directory$default (Ljava/nio/file/Path;Ldev/revokt/OwnershipCheck;Ldev/revokt/NewerLayout;ILjava/lang/Object;)Ldev/revokt/RevoktStorage;
+}
+
+public final class dev/revokt/KeyAlgorithm : java/lang/Enum {
+	public static final field EC_OTHER Ldev/revokt/KeyAlgorithm;
+	public static final field EC_P256 Ldev/revokt/KeyAlgorithm;
+	public static final field EC_P384 Ldev/revokt/KeyAlgorithm;
+	public static final field EC_P521 Ldev/revokt/KeyAlgorithm;
+	public static final field EC_UNNAMED Ldev/revokt/KeyAlgorithm;
+	public static final field ED25519 Ldev/revokt/KeyAlgorithm;
+	public static final field ED448 Ldev/revokt/KeyAlgorithm;
+	public static final field ML_DSA Ldev/revokt/KeyAlgorithm;
+	public static final field RSA Ldev/revokt/KeyAlgorithm;
+	public static final field SLH_DSA Ldev/revokt/KeyAlgorithm;
+	public static final field UNKNOWN Ldev/revokt/KeyAlgorithm;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/KeyAlgorithm;
+	public static fun values ()[Ldev/revokt/KeyAlgorithm;
 }
 
 public final class dev/revokt/Layer : java/lang/Enum {
@@ -475,11 +518,13 @@ public abstract interface class dev/revokt/PlatformTrust {
 	public abstract fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
 	public abstract fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
 	public abstract fun requiresExtendedDelegate ()Z
+	public fun systemAnchors ()Ldev/revokt/SystemAnchors;
 	public abstract fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
 }
 
 public final class dev/revokt/PlatformTrust$DefaultImpls {
 	public static fun canonicalSubject (Ldev/revokt/PlatformTrust;[B)Ljava/lang/String;
+	public static fun systemAnchors (Ldev/revokt/PlatformTrust;)Ldev/revokt/SystemAnchors;
 }
 
 public final class dev/revokt/PolicyDiagnostic {
@@ -577,6 +622,7 @@ public final class dev/revokt/RevoktPolicy {
 	public static final field STRICT Ldev/revokt/RevoktPolicy;
 	public synthetic fun <init> (Ldev/revokt/engine/policy/PolicyForm;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun exemption (Ldev/revokt/Rule;)Ldev/revokt/Exemption;
+	public final fun getDistrustCondition ()Ldev/revokt/DistrustCondition;
 	public final fun getRequiredDatasets ()Ljava/util/Set;
 	public final fun getSignedSourceFailingAfterMillis ()J
 	public final fun newBuilder ()Ldev/revokt/RevoktPolicy$Builder;
@@ -591,6 +637,7 @@ public final class dev/revokt/RevoktPolicy$Builder {
 	public final fun build ()Ldev/revokt/RevoktPolicy;
 	public final fun clearExemption (Ldev/revokt/Rule;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun clearStaleness (Ldev/revokt/Dataset;)Ldev/revokt/RevoktPolicy$Builder;
+	public final fun distrustWhen (Ldev/revokt/DistrustCondition;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exempt (Ldev/revokt/Rule;Ldev/revokt/Exemption;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exemptAnchors (Ljava/util/Collection;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun rejectStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
@@ -698,6 +745,8 @@ public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field ONECRL Ldev/revokt/Rule;
 	public static final field PARSE_FAILED Ldev/revokt/Rule;
 	public static final field PATH_BUDGET_EXCEEDED Ldev/revokt/Rule;
+	public static final field POLICY Ldev/revokt/Rule;
+	public static final field POLICY_UNCHECKED Ldev/revokt/Rule;
 	public static final field PRECEDENCE Ljava/util/List;
 	public static final field REVOKED Ldev/revokt/Rule;
 	public static final field STALE Ldev/revokt/Rule;
@@ -835,6 +884,21 @@ public final class dev/revokt/SyncResult {
 	public final fun getWarnings ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/SystemAnchors {
+	public static final field Companion Ldev/revokt/SystemAnchors$Companion;
+	public synthetic fun <init> (Ljava/util/List;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCertificates ()Ljava/util/List;
+	public final fun getComplete ()Z
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;Z)Ldev/revokt/SystemAnchors;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/SystemAnchors$Companion {
+	public final fun of (Ljava/util/List;Z)Ldev/revokt/SystemAnchors;
 }
 
 public final class dev/revokt/TrustManagerStatus {

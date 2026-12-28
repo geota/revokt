@@ -121,7 +121,7 @@ internal enum class PlatformRoute {
                 "leaf.example",
                 rig.indexed!!,
                 Enforcement.ENFORCE,
-                platform = PlatformChain { certificates },
+                platform = PlatformChain { _, _ -> certificates },
             )
         }
     },

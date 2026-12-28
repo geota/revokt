@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
+
+package dev.revokt.engine.evaluate
+
+import dev.revokt.CrliteQueryResult
+import dev.revokt.Dataset
+import dev.revokt.DistrustCondition
+import dev.revokt.Finding
+import dev.revokt.KeyAlgorithm
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Verdict
+import dev.revokt.canonicalSubject
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.walker.AnchorOrigins
+import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.MatchKeys
+import dev.revokt.engine.walker.RootIdentity
+import dev.revokt.engine.walker.WalkerCerts
+import dev.revokt.engine.walker.WalkerFixture
+import dev.revokt.engine.walker.bytesHash
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureOids
+import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.SymKey
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+
+/** The two conditions of docs/design/policy.md §2 and others, as compiled, with the chains to ask them about. */
+internal object Conditions {
+    private fun compiled(
+        expression: String,
+        vararg positions: String,
+    ): DistrustCondition =
+        DistrustCondition.parse(
+            """{"conditionFormat":1,"facts":1,"expression":"$expression","distrusts":{"EC_P256":[""" +
+                positions.joinToString { "\"$it\"" } + "]}}",
+        )
+
+    val P256_ISSUERS = compiled("p256-issuers", "ISSUER_SYSTEM")
+    val P256_ANYWHERE =
+        compiled("p256-anywhere", "LEAF_SYSTEM", "LEAF_ADDED", "ISSUER_SYSTEM", "ISSUER_ADDED")
+
+    /** `!cert.isIssuer && cert.key == "EC_P256"`. */
+    val P256_LEAF = compiled("p256-leaf", "LEAF_SYSTEM", "LEAF_ADDED")
+
+    /** `!cert.isIssuer && root.isSystem && cert.key == "EC_P256"`. */
+    val P256_LEAF_SYSTEM = compiled("p256-leaf-system", "LEAF_SYSTEM")
+}
+
+/** This policy with [condition]. */
+internal fun RevoktPolicy.distrusting(condition: DistrustCondition?): RevoktPolicy =
+    newBuilder().distrustWhen(condition).build()
+
+internal fun distrusted(v: Verdict): List<Finding.DistrustedCertificate> =
+    v.findings.filterIsInstance<Finding.DistrustedCertificate>()
+
+internal fun distrusted(
+    c: FixtureCert,
+    isIssuer: Boolean,
+    onReportedPath: Boolean = true,
+): Finding.DistrustedCertificate =
+    Finding.DistrustedCertificate
+        .Builder()
+        .certSha256(c.bytesHash.toByteArray())
+        .key(KeyAlgorithm.EC_P256)
+        .isIssuer(isIssuer)
+        .onReportedPath(onReportedPath)
+        .build()
+
+/** A world of certificates and one evaluation over them. Anchors named in [added] are not the platform's. */
+internal class ConditionWorld {
+    val w = FixtureWorld()
+
+    fun p256(): SymKey = w.key(FixtureOids.EC_KEY, FixtureOids.P256)
+
+    fun root(
+        cn: String,
+        key: SymKey = w.key(),
+    ): FixtureCert = w.root(cn, cn, key)
+
+    /** A CA certificate named [cn] under [issuer]. */
+    fun ca(
+        cn: String,
+        issuer: FixtureCert,
+        key: SymKey = w.key(),
+    ): FixtureCert = w.cert(cn, w.name(cn), issuer.subject, key, issuer.key)
+
+    /** Another certificate of [ca], its name and key, under [issuer]. */
+    fun cross(
+        ca: FixtureCert,
+        issuer: FixtureCert,
+    ): FixtureCert = w.cert("${ca.label}/${issuer.label}", ca.subject, issuer.subject, ca.key, issuer.key)
+
+    fun leaf(issuer: FixtureCert): FixtureCert =
+        w.cert("leaf", w.name("leaf.example"), issuer.subject, w.leafKey(), issuer.key)
+
+    /** A leaf with a real P-256 key, since CRLite's profile looks at the point. */
+    fun p256Leaf(issuer: FixtureCert): FixtureCert =
+        w.endEntity("leaf", w.name("leaf.example"), issuer.subject, P256_SPKI, issuer.key)
+
+    /** A P-256 end entity whose issuer is itself. */
+    fun p256SelfIssued(): FixtureCert = w.name("leaf.example").let { w.endEntity("self", it, it, P256_SPKI) }
+
+    fun <T> expired(block: () -> T): T = w.withValidity(validity("250101000000Z", "270101000000Z"), block)
+
+    private fun validity(
+        from: String,
+        to: String,
+    ): ByteArray = TestDer.seq(TestDer.tlv(0x17, TestDer.ascii(from)), TestDer.tlv(0x17, TestDer.ascii(to)))
+
+    fun fixture(
+        presented: List<FixtureCert>,
+        anchors: List<FixtureCert>,
+        preload: List<FixtureCert> = emptyList(),
+    ): WalkerFixture =
+        WalkerFixture(
+            "condition",
+            "",
+            presented.map { it.der },
+            anchors.map { it.der },
+            w.ok,
+            ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND),
+            preload = preload.map { it.der },
+        )
+
+    /** What the platform says it ships: every anchor not in [added]; [complete] as it reports. */
+    fun origins(
+        anchors: List<FixtureCert>,
+        added: List<FixtureCert> = emptyList(),
+        complete: Boolean = true,
+    ): AnchorOrigins =
+        AnchorOrigins.over(
+            // One more root, so that a platform whose every anchor here is added still says so.
+            (anchors - added.toSet() + OTHER)
+                .map {
+                    RootIdentity.of(MatchKeys.of(WalkerCerts.parse(it.der)), ::canonicalSubject)
+                }.toSet(),
+            anchors.map { MatchKeys.of(WalkerCerts.parse(it.der)) },
+            complete,
+            canonicaliser = ::canonicalSubject,
+        )
+
+    @Suppress("LongParameterList") // One evaluation's inputs, each but the chain and the policy defaulted.
+    fun run(
+        presented: List<FixtureCert>,
+        anchors: List<FixtureCert>,
+        policy: RevoktPolicy,
+        added: List<FixtureCert> = emptyList(),
+        origins: AnchorOrigins = origins(anchors, added),
+        preload: List<FixtureCert> = emptyList(),
+        snapshot: GenerationSnapshot = layers(),
+        engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
+        host: String? = null,
+    ): Run {
+        val f = fixture(presented, anchors, preload)
+        return Run(f.presented, policy, snapshot, engine, host, origins = origins) { Run.decideFixture(f, null, it) }
+    }
+
+    private companion object {
+        val P256_SPKI: ByteArray =
+            KeyPairGenerator
+                .getInstance("EC")
+                .apply { initialize(ECGenParameterSpec("secp256r1")) }
+                .generateKeyPair()
+                .public.encoded
+
+        val OTHER = FixtureWorld().let { it.root("Other", "Some other shipped root", it.key(FixtureOids.RSA_KEY)) }
+    }
+}
+
+/** A snapshot whose OneCRL lists [listed]. */
+internal fun listed(vararg listed: FixtureCert): GenerationSnapshot = layers(Dataset.ONECRL to listing(*listed))

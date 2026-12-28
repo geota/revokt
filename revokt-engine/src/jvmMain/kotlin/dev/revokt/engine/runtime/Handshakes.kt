@@ -22,8 +22,10 @@ import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.PresentedCertificates
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.normalisedHost
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
 /**
@@ -150,14 +152,18 @@ public class Handshakes internal constructor(
 }
 
 /**
- * Decision step 4's platform call for one handshake (spec §5.1, `android.md` "Verified chain"): the trust manager's
- * `platformTrust.verifiedChain(delegate, chain, host)`, or the list its 3-arg overload's flow step 1 already returned.
- * Null when the platform has no verified chain for the delegate; a throw is a step-4 failure. `@RevoktInternalApi`: the
- * JVM binding's plumbing.
+ * The platform's verified chain for one handshake (spec §5.1, `android.md` "Verified chain"), the trust manager's
+ * `platformTrust.verifiedChain(delegate, …, host)`: of the presented chain, or the list its 3-arg overload's flow step
+ * 1 already returned; and of `path`, when it is given, a path revokt found and asks about (§4.1 "On Android"). Null
+ * when the platform names no path for the delegate; a throw is a refusal. `@RevoktInternalApi`: the JVM binding's
+ * plumbing.
  */
 @RevoktInternalApi
 public fun interface PlatformChain {
-    public fun verifiedChain(host: String?): List<X509Certificate?>?
+    public fun verifiedChain(
+        host: String?,
+        path: List<X509Certificate>?,
+    ): List<X509Certificate?>?
 }
 
 /**
@@ -165,7 +171,15 @@ public fun interface PlatformChain {
  * step 4 counts as a failed call, and a throw from `getEncoded()` is a failed call too.
  */
 private fun platformPaths(platform: PlatformChain): PlatformPaths =
-    PlatformPaths { host -> platform.verifiedChain(host)?.map { it?.encoded } }
+    PlatformPaths { host, path ->
+        val certificates =
+            path?.map { der ->
+                CertificateFactory
+                    .getInstance("X.509")
+                    .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+            }
+        platform.verifiedChain(host, certificates)?.map { it?.encoded }
+    }
 
 /**
  * One handshake's [verdict] (spec §5.1 flow step 3), the decision's [detail], which carries the counters `Verdict`

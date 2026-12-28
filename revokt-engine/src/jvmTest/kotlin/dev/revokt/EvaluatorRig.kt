@@ -14,6 +14,7 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.Listeners
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.CandidateIndex
 import dev.revokt.engine.walker.DecideContext
@@ -98,7 +99,12 @@ internal class EvaluatorRig(
                     presented = { chain, index, snapshot, context ->
                         decidePresented(chain, index, snapshot, context).also { last = it }
                     },
-                    verified = { path, index, snapshot -> decideVerified(path, index, snapshot).also { last = it } },
+                    verified = { path, index, snapshot, asks ->
+                        decideVerified(path, index, snapshot, asks).also {
+                            last =
+                                it
+                        }
+                    },
                 ),
         )
 
@@ -175,6 +181,7 @@ internal class EvaluatorRig(
         fun indexed(
             anchors: List<ByteArray>,
             id: Long,
+            origins: AnchorOrigins = AnchorOrigins.NONE,
         ): IndexedSnapshot =
             IndexedSnapshot(
                 AnchorSnapshot
@@ -185,6 +192,7 @@ internal class EvaluatorRig(
                     .createdMillis(NOW)
                     .build(),
                 CandidateIndex(anchors),
+                shipped = lazyOf(origins),
             )
     }
 }

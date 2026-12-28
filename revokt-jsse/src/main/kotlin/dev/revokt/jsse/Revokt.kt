@@ -476,7 +476,7 @@ public class Revokt private constructor(
     internal val factory = TrustManagerFactory(this)
 
     /** The trust managers per delegate (spec §5.1 "Trust managers per delegate"), under [lock]. */
-    internal val registry = TrustManagerRegistry(config.maxTrustManagers)
+    internal val registry: TrustManagerRegistry get() = config.trustManagers
 
     /** The [sslContext] memo (spec trust-managers.md), under [lock]; emptied by [close]. */
     internal val contexts = SslContextMemo()
@@ -738,7 +738,7 @@ public class Revokt private constructor(
             factory.snapshotsLocked(snapshots, null)
             val index =
                 factory.defaultTrustManager?.let(snapshots::get)
-                    ?: runtime.anchorIndex(config.platformTrust, config.defaultDelegate, nowMillis())
+                    ?: factory.evaluatorIndex()
             // The registry, the store lock and store.version (spec §5.1); released below if start() throws after.
             runtime.openStore()
             // The bundled denylist (onecrl.md §3 "Loading"): read once, on this thread, before the flip.
