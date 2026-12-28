@@ -10,8 +10,9 @@
   without a condition. `Finding.DistrustedCertificate` names each such certificate, and `validate()` warns
   `CONDITION_ON_PLAIN_DELEGATE`.
   `PlatformTrust.systemAnchors()` says which roots the platform ships, and the anchor snapshot carries them once a policy has a
-  condition. `root.isSystem` is false only for an anchor of the snapshot, and not when the instance started without a condition; for
-  a root in neither place both answers count, so a private CA that one Android `<domain-config>` trusts can need an exemption.
+  condition. `root.isSystem` is false only for an anchor of the snapshot, and not when the instance started without a condition or
+  one read of the shipped roots failed; for a root in neither place both answers count, so a private CA that one Android
+  `<domain-config>` trusts can need an exemption.
   When either policy has a condition, the shadow policy chooses its own path, so its verdict is the one it would give alone.
   On Android, under a policy with a condition, a path the platform did not name answers it only when the platform verifies that path
   for the host, by at most two more `verifiedChain` calls per policy.

@@ -1273,7 +1273,8 @@ tests; **live checks** are informational.
     enforced verdict as without a shadow, and the shadow's as its policy gives alone; each key queried once; a budget of its own.
   - `ConditionEvidenceTest` [JDK trust manager, TLS]: an expired twin before and after the real chain → refused; a cross-certificate
     in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → no root is taken
-    for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh and in the shadow too.
+    for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
+    a first read that failed too; a private CA after such a read → rejected until exempt.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with

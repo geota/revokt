@@ -12,9 +12,9 @@ import dev.revokt.engine.parse.PlatformRead
 /**
  * The roots [platformTrust] ships, over the life of one instance (spec §4.1 "Where a root comes from"). A delegate can go
  * on trusting a root the platform has since dropped, as the JDK's does after an upgrade in place, and such a root must not
- * be taken for one the user added. So one that an earlier read named is `UNKNOWN` once a read does not, and when a
- * snapshot was built without a read, no later one can tell the two apart: then no root is `ADDED`. A build reads them when
- * a policy [asks].
+ * be taken for one the user added. So one that an earlier read named is `UNKNOWN` once a read does not. When a snapshot was
+ * built without a read, or a read failed or was not complete, no later one can tell the two apart: then no root is `ADDED`
+ * for the rest of the instance's life. A build reads them when a policy [asks].
  */
 @RevoktInternalApi
 public class ShippedRoots(
@@ -32,32 +32,46 @@ public class ShippedRoots(
         return lazy { read(index) }
     }
 
-    /** Nothing is said for null, a throw or no root. A root whose bytes or parse fail leaves the read incomplete. */
+    /** What one read named, and whether that was every root the platform ships. */
+    private class Named(
+        val roots: Set<RootIdentity>,
+        val complete: Boolean,
+    )
+
+    private fun read(index: CandidateIndex): AnchorOrigins {
+        val named = named()
+        return synchronized(lock) {
+            if (named?.complete != true) missed = true
+            if (named == null) return@synchronized AnchorOrigins.NONE
+            seen += named.roots
+            AnchorOrigins.over(
+                named.roots,
+                index.store,
+                !missed,
+                dropped = seen - named.roots,
+                platformTrust::canonicalSubject,
+            )
+        }
+    }
+
+    /** Null for null, a throw or no root. A root whose bytes or parse fail leaves the read incomplete. */
     @Suppress("TooGenericExceptionCaught") // A platform that cannot say which roots it ships says nothing.
-    private fun read(index: CandidateIndex): AnchorOrigins =
+    private fun named(): Named? =
         try {
-            platformTrust.systemAnchors()?.let { shipped ->
+            platformTrust.systemAnchors()?.takeIf { it.certificates.isNotEmpty() }?.let { shipped ->
                 val parsed =
                     shipped.certificates.mapNotNull { root ->
                         PlatformRead
                             .encoded(root)
                             ?.let { (CertificateParser.parse(it) as? CertificateParse.Parsed)?.certificate }
                     }
-                val complete = shipped.complete && parsed.size == shipped.certificates.size
-                val roots = parsed.map { RootIdentity.of(MatchKeys.of(it), platformTrust::canonicalSubject) }.toSet()
-                synchronized(lock) {
-                    seen += roots
-                    AnchorOrigins.over(
-                        roots,
-                        index.store,
-                        complete && !missed,
-                        dropped = seen - roots,
-                        platformTrust::canonicalSubject,
-                    )
-                }
+                Named(
+                    parsed.map { RootIdentity.of(MatchKeys.of(it), platformTrust::canonicalSubject) }.toSet(),
+                    shipped.complete && parsed.size == shipped.certificates.size,
+                )
             }
         } catch (t: Throwable) {
             absorb(t)
             null
-        } ?: AnchorOrigins.NONE
+        }
 }

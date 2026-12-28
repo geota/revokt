@@ -157,6 +157,31 @@ class AnchorOriginTest {
     }
 
     @Test
+    fun `after one read that failed or was not complete no root is ADDED, a root dropped since among them`() {
+        val unparsable = FakeX509Certificate({ byteArrayOf(0x30, 0x00) })
+        for ((name, first) in mapOf<String, () -> SystemAnchors?>(
+            "null" to { null },
+            "throws" to { error("no store") },
+            "names no root" to { SystemAnchors.of(emptyList(), complete = true) },
+            "incomplete" to { SystemAnchors.of(listOf(other.x509), complete = false) },
+            "one unparsable" to { SystemAnchors.of(listOf(other.x509, unparsable), complete = true) },
+        )) {
+            var system = first
+            val trust = Trust(listOf(shipped.x509, other.x509)) { system() }
+            val roots = ShippedRoots(trust) { true }
+
+            fun build() = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = roots)
+            assertEquals(AnchorOrigin.UNKNOWN, build().origin(shipped.der), name)
+            system = { SystemAnchors.of(listOf(other.x509), complete = true) }
+            repeat(2) {
+                val later = build()
+                assertEquals(AnchorOrigin.UNKNOWN, later.origin(shipped.der), "$name, then dropped")
+                assertEquals(AnchorOrigin.SYSTEM, later.origin(other.der), name)
+            }
+        }
+    }
+
+    @Test
     fun `a root is matched by its canonical subject and exact key, not by its bytes`() {
         val built = built { SystemAnchors.of(listOf(shipped.x509), complete = true) }
         val reissued = PkixPki.reissued(shipped)

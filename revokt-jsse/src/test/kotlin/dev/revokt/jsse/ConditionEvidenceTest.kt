@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.DistrustCondition
+import dev.revokt.Exemption
 import dev.revokt.Finding
 import dev.revokt.PathStatus
 import dev.revokt.PlatformTrust
@@ -16,6 +17,7 @@ import dev.revokt.SystemAnchors
 import dev.revokt.Verdict
 import dev.revokt.testing.FakeRevokt
 import org.junit.jupiter.api.Timeout
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -120,6 +122,23 @@ class ConditionEvidenceTest : EvidenceFixtures() {
             assertEquals(setOf(Rule.POLICY), rules(revokt, manager, shadow), at)
             manager.refreshAnchors().get(10, TimeUnit.SECONDS)
             assertEquals(setOf(Rule.POLICY), rules(revokt, manager, shadow), "$at, after a refresh")
+        }
+    }
+
+    @Test
+    fun `after a first read that failed, no refresh takes a root for an added one, and an exemption lets it pass`() {
+        val system = p256("ISSUER_SYSTEM")
+        val trust = Ships(null)
+        started(system, null, trust).use { revokt ->
+            val manager = revokt.trustManager(platform)
+            assertEquals(setOf(Rule.POLICY), revokt.evaluate(chain, null, platform).rules)
+            trust.roots = listOf(rsaRoot.certificate)
+            manager.refreshAnchors().get(10, TimeUnit.SECONDS)
+            assertEquals(setOf(Rule.POLICY), revokt.evaluate(chain, null, platform).rules, "may be dropped")
+            val digest = MessageDigest.getInstance("SHA-256").digest(root.certificate.encoded)
+            val own = Exemption.anchorIn(listOf(digest))
+            revokt.policy = policy(system).newBuilder().exempt(Rule.POLICY, own).build()
+            assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
         }
     }
 

@@ -2904,3 +2904,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     started with, so a rebuild of the snapshot cannot tell either. Then no root is taken for an added one, and an app that sets a
     condition later exempts its private CAs or starts with a condition in the shadow policy.
   - A root that an earlier read named and a later one does not has an unknown origin for the same reason.
+  - A read that failed or was not complete counts as no read: a root shipped then and dropped before the next read would look added.
+  - The cost: after a late condition or one such read, a private CA the user added has an unknown origin for the rest of the
+    instance's life, so a condition on shipped roots distrusts its keys. A condition in the initial policy or shadow policy
+    avoids the first case; only an exemption avoids the second.

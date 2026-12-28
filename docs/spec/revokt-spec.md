@@ -697,16 +697,20 @@ table** (`DistrustConditionTest`).
 (`AnchorOriginTest`). A build reads them when the policy or the shadow policy has a condition; otherwise the first evaluation
 under a condition set later does. A delegate can go on trusting a root the platform has since dropped, as the JDK's does after an
 upgrade in place, and that is not an added root: one that an earlier read of the instance named is `UNKNOWN` once a read does not
-name it, and after a build that read none, no root is `ADDED` for the life of the instance, a rebuild included
-(`ConditionEvidenceTest`). So an app that will set a condition later, and has private CAs, starts with one in its shadow policy, or
-exempts those CAs' anchors. An evaluation reads one snapshot, so a refresh while it runs does not
-change its answer (`EvaluatorTest`).
+name it, and after a build that read none, or one read that failed or was not complete, no root is `ADDED` for the life of the
+instance, a rebuild included (`ConditionEvidenceTest`, `AnchorOriginTest`). An evaluation reads one snapshot, so a refresh while it
+runs does not change its answer (`EvaluatorTest`).
+
+The cost is that a private CA the user added then stays `UNKNOWN` until the app makes a new instance, in practice until its process
+restarts, and a condition on shipped roots distrusts that CA's keys as it does a shipped root's (`ConditionEvidenceTest`). A condition
+in the policy or the shadow policy that the instance starts with avoids this for a condition set late. It does not help when a read
+fails: only an exemption of the CA's anchor from `POLICY` does.
 
 | Origin | `root.isSystem` | When |
 |---|---|---|
 | `SYSTEM` | true | the root is one the platform ships |
-| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build |
-| `UNKNOWN` | both are tried | anything else: the certificate is neither, the platform shipped it before, a build did not read the shipped roots, `systemAnchors()` is null, throws or names no root, `complete` is false or one of its roots cannot be read, or the path's last certificate cannot be read or is a preload certificate |
+| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance |
+| `UNKNOWN` | both are tried | anything else: the certificate is neither, the platform shipped it before, a build of this instance did not read the shipped roots, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
 
 A root is matched by its canonical subject (`PlatformTrust.canonicalSubject`, else the subject's bytes) and its exact public
 key, not by its bytes as a whole: Android can report the server's copy of a root it ships. A last certificate in neither place can
