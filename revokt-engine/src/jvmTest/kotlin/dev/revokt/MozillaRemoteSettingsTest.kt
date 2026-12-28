@@ -220,8 +220,7 @@ class MozillaRemoteSettingsTest {
             assertEquals(url, s.baseUrl)
             assertEquals(url, s.attachmentBaseUrl)
         }
-        // An empty domain set and an empty pin set build too: every x5u fetch and server base, or every chain, then
-        // fails closed.
+        // An empty domain set builds too: every x5u fetch and server base then fails closed.
         assertEquals(
             emptySet(),
             MozillaRemoteSettings
@@ -238,14 +237,6 @@ class MozillaRemoteSettingsTest {
                 .attachmentBaseUrl("https://mirror.example/a/")
                 .attachmentBaseUrl(null)
                 .build(),
-        )
-        assertEquals(
-            emptyList(),
-            MozillaRemoteSettings
-                .Builder()
-                .pinnedRootSpkiSha256s(emptyList())
-                .build()
-                .pinnedRootSpkiSha256s,
         )
     }
 
@@ -274,6 +265,39 @@ class MozillaRemoteSettingsTest {
             s,
             MozillaRemoteSettings.Builder().pinnedRootSpkiSha256s(listOf(ByteArray(32) { 1 }, b.copyOf())).build(),
         )
+    }
+
+    @Test
+    fun `a collection for a dataset no Remote Settings sync reads throws from build`() {
+        for (dataset in Dataset.entries) {
+            val builder = MozillaRemoteSettings.Builder().collection(dataset, "x")
+            if (dataset in setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)) {
+                assertEquals("x", builder.build().collection(dataset))
+            } else {
+                val e = assertFailsWith<IllegalArgumentException>("$dataset") { builder.build() }
+                assertTrue("$dataset" in e.message.orEmpty(), e.message)
+            }
+        }
+    }
+
+    @Test
+    fun `no pinned root, or a pin that is not 32 bytes, throws from build`() {
+        val good = ByteArray(32) { 1 }
+        for (pins in listOf(
+            emptyList(),
+            listOf(ByteArray(0)),
+            listOf(ByteArray(31)),
+            listOf(ByteArray(33)),
+            // SHA-1's length beside a good pin, and a SHA-256 written as hex text.
+            listOf(good, ByteArray(20)),
+            listOf(ByteArray(64)),
+        )) {
+            val e =
+                assertFailsWith<IllegalArgumentException>("${pins.map { it.size }}") {
+                    MozillaRemoteSettings.Builder().pinnedRootSpkiSha256s(pins).build()
+                }
+            assertTrue("pinnedRootSpkiSha256s" in e.message.orEmpty(), e.message)
+        }
     }
 
     @Test

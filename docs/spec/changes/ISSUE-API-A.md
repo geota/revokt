@@ -9,3 +9,5 @@
     trust manager. Before, it named a trust manager that no handshake ran (`RevoktOkHttpTest`).
   - **Durations (§4 `RevoktPolicy.Builder`, `Staleness`; B184):** a negative duration under a millisecond throws, where it
     became 0, and so does an infinite `kotlin.time.Duration`, which became `Long.MAX_VALUE` ms (`RevoktPolicyTest`).
+  - **`MozillaRemoteSettings.Builder.build()` (§4; B185):** throws for a `collection` of a dataset no Remote Settings sync
+    reads, for no pinned root and for a pin that is not 32 bytes (`MozillaRemoteSettingsTest`).

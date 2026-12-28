@@ -7,6 +7,7 @@ package dev.revokt
 
 import dev.revokt.engine.fetch.AllowedDomains
 import dev.revokt.engine.fetch.StrictUrl
+import dev.revokt.engine.update.RemoteSettingsSync
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
@@ -97,6 +98,20 @@ public class MozillaRemoteSettings private constructor(
                     "add it with allowedDomains(…) (spec §4, §7.1)"
             }
         }
+        for (dataset in collections.keys) {
+            require(dataset in RemoteSettingsSync.SYNC_ORDER) {
+                "collection($dataset, …): no Remote Settings sync reads $dataset, only " +
+                    "${RemoteSettingsSync.SYNC_ORDER} (spec §4, §7.1)"
+            }
+        }
+        require(pins.isNotEmpty()) {
+            "pinnedRootSpkiSha256s is empty: no x5u chain could verify, so every sync would fail (spec §4, §7.1)"
+        }
+        for (pin in pins) {
+            require(pin.size == SHA256_BYTES) {
+                "pinnedRootSpkiSha256s holds a hash of ${pin.size} bytes: a SHA-256 is $SHA256_BYTES (spec §4, §7.1)"
+            }
+        }
     }
 
     private fun requireBareHost(
@@ -164,8 +179,9 @@ public class MozillaRemoteSettings private constructor(
 
     /**
      * Builds a [MozillaRemoteSettings], starting from [DEFAULT]'s values, so a mirror configuration keeps Mozilla's pin.
-     * [build] throws [IllegalArgumentException] in two cases (spec §4): an [x5uHostRewrite] target that [allowedDomains]
-     * does not allow, and an [allowedDomains] entry or either side of an [x5uHostRewrite] that is not a DNS host name as the x5u
+     * [build] throws [IllegalArgumentException] (spec §4) for a [collection] of a dataset no Remote Settings sync reads
+     * (only `CRLITE`, `ONECRL` and `INTERMEDIATES` have one); for no pinned root, or a pin that is not 32 bytes; for an
+     * [x5uHostRewrite] target that [allowedDomains] does not allow; and for an [allowedDomains] entry or either side of an [x5uHostRewrite] that is not a DNS host name as the x5u
      * URL grammar reads one (spec §7.1): LDH labels of 1 to 63 characters that start and end with a letter or digit,
      * separated by single dots, at most 253 characters, no trailing dot, and a last label that starts with a letter,
      * so no port, userinfo, path or IP literal.
@@ -198,7 +214,10 @@ public class MozillaRemoteSettings private constructor(
 
         public fun bucket(name: String): Builder = apply { bucket = name }
 
-        /** The collection [dataset] is fetched from; replaces the earlier name. */
+        /**
+         * The collection [dataset] is fetched from; replaces the earlier name. [dataset] is `CRLITE`, `ONECRL` or
+         * `INTERMEDIATES`, else [build] throws.
+         */
         public fun collection(
             dataset: Dataset,
             name: String,
@@ -220,7 +239,10 @@ public class MozillaRemoteSettings private constructor(
             to: String,
         ): Builder = apply { x5uHostRewrites[from] = to }
 
-        /** Replaces the pinned root SPKI SHA-256 set with copies of [hashes], compared by content. */
+        /**
+         * Replaces the pinned root SPKI SHA-256 set with copies of [hashes], compared by content: at least one, each 32
+         * bytes, else [build] throws.
+         */
         public fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder =
             apply { pinnedRootSpkiSha256s = hashes.mapTo(LinkedHashSet()) { it.toByteString() } }
 
@@ -234,6 +256,7 @@ public class MozillaRemoteSettings private constructor(
     public companion object {
         private const val DEFAULT_BASE_URL = "https://firefox.settings.services.mozilla.com/v1"
         private const val DEFAULT_BUCKET = "security-state"
+        private const val SHA256_BYTES = 32
         private const val CRLITE_COLLECTION = "cert-revocations"
         private const val ONECRL_COLLECTION = "onecrl"
         private const val INTERMEDIATES_COLLECTION = "intermediates"

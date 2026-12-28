@@ -2741,3 +2741,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     overflow threw. Now both throw. For "never", `rejectStaleAfter` takes null, `clearStaleness` removes the entry, and
     the millis forms still take `Long.MAX_VALUE`.
   - upki, webpki, Firefox: no equivalent looked up.
+
+- 2026-12-27 (builder's reading, API review batch A, for the lead to confirm): **`MozillaRemoteSettings.Builder.build()` refuses a dataset no sync reads, an
+  empty pin set and a pin that is not 32 bytes (B185).** A `CRLSET` or `DENYLIST` collection counted as a fetching source,
+  which silenced the warning about having none, and was never fetched. An empty or wrong-length pin set failed closed at
+  every sync, which a test stated on purpose; it now fails where the mistake is made.
+  - They throw from `build()`, not from the setter, as the class's other checks do. An empty `allowedDomains` still
+    builds and still fails closed.
+  - upki, webpki, Firefox: no equivalent looked up.

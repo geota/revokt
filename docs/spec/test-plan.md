@@ -638,7 +638,8 @@ tests; **live checks** are informational.
   only in `elapsedNanos` or `generationEpoch`, and two `SyncResult`s that differ only in `cause`, are equal;
   `validate()` with `ioDispatcher = Dispatchers.Unconfined` → V `IO_DISPATCHER_UNCONFINED`, a `WARNING` under both
   enforcements, and none for `Dispatchers.IO`; `RevoktLoggers.jul()` logs `DEBUG` at `FINE`, `INFO` at `INFO`, `WARN` at `WARNING` and `ERROR` at `SEVERE`;
-  `MozillaRemoteSettings.Builder.build()` with an `allowedDomains` entry, or either side of a rewrite, of `1.2.3.4`, `a.0x7f`,
+  `MozillaRemoteSettings.Builder.build()` with a `collection` for `CRLSET` or `DENYLIST`, no pinned root, or a pin that is
+  not 32 bytes → `IllegalArgumentException`, and with an `allowedDomains` entry, or either side of a rewrite, of `1.2.3.4`, `a.0x7f`,
   `host.`, a 64-character label, a 254-character name, `host:443`, `user@host`,
   `host/x`, `host?x`, `host#x`, `[::1]` or a non-ASCII name → `IllegalArgumentException`, while an upper-case entry
   builds; an x5u URL on
