@@ -64,12 +64,14 @@ private const val MAX_HEAD = 16_384
 /**
  * A loopback HTTPS server on the platform's TLS (Conscrypt): it presents [chain] with [key], whatever the client asks,
  * and answers each request with [answer]'s head, then closes the connection. [tls12Only] limits it to TLS 1.2, whose
- * session IDs show a resumption. It records every completed handshake's session ID and every request line.
+ * session IDs show a resumption. [prepare] runs on each accepted socket before its handshake. It records every completed
+ * handshake's session ID and every request line.
  */
 internal class TlsServer(
     chain: List<X509Certificate>,
     key: PrivateKey,
     tls12Only: Boolean = false,
+    private val prepare: (SSLSocket) -> Unit = {},
     private val answer: (requestLine: String) -> String = { head(200) },
 ) : AutoCloseable {
     val requests: MutableList<String> = Collections.synchronizedList(ArrayList())
@@ -104,6 +106,7 @@ internal class TlsServer(
         socket.use { s ->
             try {
                 s.soTimeout = TIMEOUT_MILLIS
+                prepare(s)
                 s.startHandshake()
                 handshakes.incrementAndGet()
                 sessionIds += s.session.id.joinToString("") { "%02x".format(it) }

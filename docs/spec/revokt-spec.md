@@ -1449,7 +1449,19 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 - **`outcomeDepended`** (M1): `outcomeDepended = (reason == UNSUPPORTED_ALGORITHM)` (§5.1 "Findings"): the
   walk recorded an own signature OID and the result is `NO_ISSUER(UNSUPPORTED_ALGORITHM)`; false on `Found`, `Budget` and, on the
   bindings, `NO_ISSUER(PLATFORM_ONLY)`.
-- **Established connections**: a rejection applies to new handshakes; pooled connections already established are not torn down (the README says so); an HTTP/2 connection coalesced onto another host inherits that host's verdict (§5.1).
+- **Established connections**: a rejection applies to new connections; pooled connections already established are not torn down (the README says so); an HTTP/2 connection coalesced onto another host inherits that host's verdict (§5.1).
+- **Resumed sessions**: a TLS stack that resumes a session does not call the trust manager, so revokt neither evaluates
+  nor counts that connection. A connection opened through `revokt.sslContext(...)`, which every binding but Ktor's CIO
+  uses, therefore resumes only a session made since the last change of what revokt decides with: a publish of the
+  generation reference (`generationEpoch`), a reset's drop of the preload set, an `enforcement` or `policy` setter call
+  (also with the same value), and `start()`'s flip to `STARTED`. After a change each connection to a host makes a full
+  handshake, which is evaluated, until one of them has cached a session. A connection being opened at the moment of the
+  change may still resume an older session (`ResumedSessionTest`; how: [trust-managers.md](trust-managers.md) "Resumed
+  sessions"). `close()` and `Enforcement.OFF` change nothing here, since
+  revokt then evaluates nothing. Not covered: a context the consumer built around `revokt.trustManager`, whose sessions
+  resume until they expire (24 h on SunJSSE and 8 h on Conscrypt by default); and a persistent session cache the consumer
+  attaches to Conscrypt's session context. By decision (B182), a verdict that would change with time alone (`STALE`) or
+  with a rebuilt anchor snapshot does not end resumption: such a session resumes until the next change above.
 - **What `OBSERVE` yields**: `wouldRejects` over `evaluations` by rule from `status()`; by host, policy epoch,
   anchor, issuer key and generation from events. **What `shadowPolicy` yields while `ENFORCE` stays on**: `shadowWouldRejects` by rule and `RevoktEvent.shadowVerdict` per event, so `STRICT` (or a rule in its grace minor set to `REJECT` in the shadow) is measured for weeks without lifting `REVOKED`, `NO_DATA` or `PATH_BUDGET_EXCEEDED` enforcement; the migration procedure is: shadow `STRICT`, drive `shadowWouldRejects` to the exemptions above, then set `policy = STRICT`.
 

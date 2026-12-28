@@ -525,6 +525,12 @@ public class Revokt private constructor(
      * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
      * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
      * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout").
+     *
+     * A resumed TLS session skips the trust manager, so this context resumes none across a change of what revokt decides
+     * with (spec §8 "Resumed sessions"): after new data, an [enforcement] or [policy] setter call or [start], its next
+     * connection to each host makes a full handshake, which is evaluated. A context you build yourself around a
+     * [trustManager] does not do this. A timeout or cache size set on its `clientSessionContext` is kept across later
+     * changes: set it before you connect, since one set during a change can be lost.
      */
     @JvmOverloads
     public fun sslContext(
@@ -537,9 +543,12 @@ public class Revokt private constructor(
             contexts.find(resolved, keyManagers)?.let { return it }
             val manager = factory.trustManagerLocked(resolved)
             val provided = SSLContext.getInstance("TLS")
-            provided.init(keyManagers, arrayOf(manager), null)
-            // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10).
-            val context: SSLContext = RevoktSslContext(provided)
+            val keys = keyManagers?.copyOf()
+            provided.init(keys, arrayOf(manager), null)
+            // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10), and drops
+            // the TLS sessions accepted under an older view (§8 "Resumed sessions").
+            val context: SSLContext =
+                RevoktSslContext(CurrentContext(provided, keys, arrayOf(manager)) { sessionView() })
             if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
             context
         }

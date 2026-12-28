@@ -261,9 +261,14 @@ val client =
 
 ### What to know before you ship
 
-- **Established connections stay open.** A rejection applies to new handshakes. Connections already in OkHttp's pool
+- **Established connections stay open.** A rejection applies to new connections. Connections already in OkHttp's pool
   are not torn down when new data revokes their certificate; they are used until they close
   ([§8](docs/spec/revokt-spec.md#8-policy), "Established connections").
+- **Take revokt's `SSLContext`.** A resumed TLS session skips every trust manager. Clients wired with `.revokt(...)` or
+  `revokt.sslContext()` resume none made before the last data, policy or enforcement change. An `SSLContext` you build
+  around `revokt.trustManager` can resume one for up to a day: if you must build it, shorten that with
+  `clientSessionContext.sessionTimeout`, in seconds (0 means no limit)
+  ([§8](docs/spec/revokt-spec.md#8-policy), "Resumed sessions").
 - **HTTP/2 coalescing.** OkHttp reuses host A's HTTP/2 connection for host B when A's certificate covers B, so no
   handshake runs for B: B inherits A's verdict, exemptions and `<domain-config>`. Per-host policy needs a separate
   `OkHttpClient` or `ConnectionPool` per host ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").

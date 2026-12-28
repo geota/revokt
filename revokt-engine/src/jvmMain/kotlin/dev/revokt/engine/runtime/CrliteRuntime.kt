@@ -1124,6 +1124,9 @@ public class CrliteRuntime internal constructor(
         snapshot.snapshot.datasets.values
             .any { it.pending }
 
+    /** The published snapshot's `generationEpoch`, which every publish advances (spec §8 "Resumed sessions"). */
+    public fun generationEpoch(): Long = snapshot.snapshot.generationEpoch
+
     /**
      * The [Evaluator] over this runtime's generation reference (spec §4 `revokt.evaluator`): [lifecycle] and [anchors]
      * are the binding's, read once per evaluation; [fallback] is decision step 6's PKIX builder, null under
