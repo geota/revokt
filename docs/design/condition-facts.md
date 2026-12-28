@@ -78,9 +78,19 @@ One rule for all facts, the one today's `EC_UNNAMED` and unknown root origin alr
 - An author cannot ask whether a value is known and cannot give a default. Either would be a way to pass what revokt could not
   check.
 
-**It is known not to exist: no value.** An elliptic curve key has no RSA length. `RevoktCel.compile` refuses a condition whose
-answer for a key that is not RSA depends on `cert.rsaBits`, and says to add `cert.key == "RSA" &&`. `parse` checks the same.
-An IP address has no DNS name, and there the answer is plain: it is none of the names.
+**When a value is absent.** None of the approved facts needs a CEL optional:
+
+| Absent | What it is | A condition | An exemption |
+|---|---|---|---|
+| RSA length of a key that is not RSA | does not exist | needs a `cert.key == "RSA"` guard | has no such fact |
+| host missing or not usable (§2) | unknown | strict side: distrusts if any value would | not granted on it |
+| a value that cannot be read | unknown | the same | not granted on it |
+| a root missing or not placed | unknown | the same | not granted on it |
+
+`RevoktCel.compile` checks the guard: it refuses a condition whose answer for a key that is not RSA depends on `cert.rsaBits`, and
+says what to add. `parse` checks the same. An IP address is not absent: it is known to be none of the names (§2).
+
+**What changes from today:**
 
 | Case | Today | Here |
 |---|---|---|
@@ -102,6 +112,9 @@ Today's test, both values of `root.isSystem` (`PathRules.leafAlways`), is not en
 A condition compares a fact only with literals, so it can tell only a few groups of values apart. The compiler works out the
 groups, evaluates the expression once for each combination and writes down the answers. The app finds each value's group and reads
 one answer. It needs no CEL, no expression runs in a handshake, and Android needs nothing new.
+
+**No CEL engine in the app for now.** A value or feature that cannot be cut into such groups would raise the question again:
+comparing two facts, arithmetic, text patterns, or a loop over a list. It is decided then, and nothing is reserved for it.
 
 | Fact | Its groups |
 |---|---|
