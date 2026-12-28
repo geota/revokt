@@ -7,6 +7,7 @@ package dev.revokt.okhttp
 
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.RevoktSocketFactories
+import dev.revokt.jsse.RevoktTrustManager
 import java.net.InetAddress
 import java.net.Socket
 import javax.net.ssl.SSLContext
@@ -22,10 +23,12 @@ import javax.net.ssl.SSLSocketFactory
  *
  * It records itself in [RevoktSocketFactories], beside the factory it wraps, so every fetcher's self-lockout R refuses
  * a `.revokt(...)` client's factory, whatever trust manager it is paired with or wherever it is set (spec §10 "No
- * self-lockout", trust-managers.md).
+ * self-lockout", trust-managers.md). [trustManager] is [context]'s own, the one its handshakes run, so
+ * `revoktTrustManager()` can tell the pair `.revokt(...)` wired from this factory beside another trust manager.
  */
 internal class ContextSocketFactory(
     val context: SSLContext,
+    val trustManager: RevoktTrustManager,
 ) : SSLSocketFactory() {
     private val factory: SSLSocketFactory = context.socketFactory
 

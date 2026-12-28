@@ -36,7 +36,7 @@ object FakeRevokt {
   the real trust-manager flow (§5.1): a chain the delegate rejects is rejected as it is without revokt.
 
 The test may change any setting with the builder's own methods before `build()`. `validate(ENFORCE)` on the preset
-returns no diagnostic. Until `setRevoked` publishes a set, the dataset has no generation, so decision step 7 queries
+returns one, the `WARNING` `NO_REVOCATION_SOURCE` (§4), since `setRevoked` is no configured source. Until `setRevoked` publishes a set, the dataset has no generation, so decision step 7 queries
 nothing and no CRLite rule fires (§4 status-to-rule table).
 
 **`setRevoked`, the test data source** (`FakeRevocationsTest`):

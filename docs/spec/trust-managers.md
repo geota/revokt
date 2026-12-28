@@ -56,7 +56,7 @@ and the sync is `FAILED` with `CHANGESET_FETCH` (`OkHttpFetcherTest` "a wrapped 
 factory fails the sync, FAILED with CHANGESET_FETCH"). `KtorHttpFetcher` reads an OkHttp engine's `preconfigured`
 client the same way (ktor.md).
 
-`sslContext()` returns a façade over the provider's context that forwards every call and records, weakly and per class
+`sslContext()` returns a façade over the provider's context that forwards every call but `init` and records, weakly and per class
 loader that loaded revokt-jsse, each socket factory it hands out; its provider and protocol, and the sockets and engines
 it makes, are the provider's (`JdkHttpFetcherLockoutTest` "revokt's context keeps the provider and protocol, and hands out
 factories of the provider's own sockets", "revokt's context overrides every SSLContextSpi engine method, so none falls back to the base class").
@@ -81,6 +81,11 @@ chain holds a `RevoktTrustManager`, cannot be told from the platform's: a consum
 (`JdkHttpFetcherLockoutTest` "a factory that wraps revokt's is not recognised, the residual"), a consumer `SSLContext`
 over `revokt.trustManager`, and a factory that another copy of revokt-jsse, in another class loader, recorded.
 
+**No second `init`.** `init` on the context `sslContext()` returns throws `KeyManagementException`, the checked exception
+`SSLContext.init` declares, and changes nothing: the context is initialised, and the memo hands the same one to every
+client over that delegate and those key managers, so another trust manager would replace revokt's for all of them
+(`CurrentContextTest` "init on the context sslContext returns throws, and reaches no provider context").
+
 **Resumed sessions.** (§8 "Resumed sessions".) The façade replaces the provider's context behind it, and with it the
 client session cache, when what revokt decides with has changed. Before each new socket or engine it compares three
 things with those its current context was made under: the published enforcement and policy (by identity: each setter call
@@ -90,7 +95,7 @@ for the next one"). In `STARTED`, and not under `OFF`, a difference makes a new 
 with the same key managers and trust manager.
 
 - **Which thread.** The one that opens the connection, before its handshake: never the loader, never a handshake. No lock
-  is held, since a provider's `init` can run a consumer's code; threads that race each make a context and one is kept
+  is held, since a provider's `init` runs the provider's code; threads that race each make a context and one is kept
   (`CurrentContextTest`). No live context is listed anywhere.
 - **A client's socket factory follows.** The factory `getSocketFactory()` returns goes to the current context at each
   call, so a client that took it before the change makes full handshakes after it (`ResumedSessionTest` "a socket factory

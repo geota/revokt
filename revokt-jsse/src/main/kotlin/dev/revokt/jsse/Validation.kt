@@ -40,6 +40,7 @@ internal fun validateConfiguration(
     val localSources = requiredDatasets(policy).filter(config::hasLocalSource).toSet()
     return noDataRejectsWithoutLocalData(localSources, policy, enforcement) +
         noRequiredDatasets(config, policy) +
+        noRevocationSource(config, policy) +
         inMemoryStoreWithFetchingSource(config) +
         formatUnsupported(config, enforcement) +
         noFetchingSource(config, localSources) +
@@ -62,6 +63,7 @@ internal fun validateShadow(
     val localSources = requiredDatasets(policy).filter(config::hasLocalSource).toSet()
     return noDataRejectsWithoutLocalData(localSources, policy, Enforcement.OBSERVE) +
         noRequiredDatasets(config, policy) +
+        noRevocationSource(config, policy) +
         noFetchingSource(config, localSources) +
         strictOnAndroid(config, policy) +
         validatePolicy(policy, Enforcement.OBSERVE)
@@ -77,7 +79,10 @@ private fun Enforcement.errorWhenEnforced(): Severity =
         else -> Severity.WARNING
     }
 
-/** `NO_DATA` rejects and a required dataset has no local source: every handshake rejects until a first fetch lands. */
+/**
+ * `NO_DATA` rejects and a required dataset has no local source: until a first fetch lands, every handshake
+ * rejects unless an exemption applies.
+ */
 private fun noDataRejectsWithoutLocalData(
     localSources: Set<Dataset>,
     policy: RevoktPolicy,
@@ -92,7 +97,8 @@ private fun noDataRejectsWithoutLocalData(
                 enforcement.errorWhenEnforced(),
                 dataset,
                 "NO_DATA rejects and required dataset $dataset has no local data source, so every " +
-                    "handshake is rejected until data arrives: add its local artifact, or allow NO_DATA",
+                    "handshake is rejected until data arrives, unless an exemption applies: add its local artifact, " +
+                    "or allow NO_DATA",
             )
         }
     }
@@ -196,6 +202,31 @@ private fun noRequiredDatasets(
     } else {
         emptyList()
     }
+
+/**
+ * No dataset that lists revoked or distrusted certificates has a source, and `NO_DATA` cannot reject for it: nothing is
+ * required, or the rule allows. Unless the store already holds data from an earlier run, which is not read here, no
+ * certificate is then checked for revocation. Where `NO_DATA` does reject, `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` says so.
+ */
+private fun noRevocationSource(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> {
+    val noDataRejects = policy.outcome(Rule.NO_DATA) == Outcome.REJECT && policy.requiredDatasets.isNotEmpty()
+    return if (noDataRejects || config.hasRevocationSource) {
+        emptyList()
+    } else {
+        listOf(
+            diagnostic(
+                DiagnosticCode.NO_REVOCATION_SOURCE,
+                Severity.WARNING,
+                null,
+                "no source of revocation data is configured, so no certificate is checked for revocation unless the " +
+                    "store already holds data: add a seed or remoteSettings(MozillaRemoteSettings.DEFAULT)",
+            ),
+        )
+    }
+}
 
 /** The in-memory store with a fetching source: a full download on every restart, and no crash recovery. */
 private fun inMemoryStoreWithFetchingSource(config: RevoktConfig): List<PolicyDiagnostic> =

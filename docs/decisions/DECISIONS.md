@@ -2764,3 +2764,53 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     among them (`nsNSSComponent.cpp`); no clear on new CRLite or OneCRL data was found. rustls (`2ca1df7`) partitions a
     resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
     resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.
+
+- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **`init` on the context `sslContext()` returns throws `KeyManagementException`
+  (B183).** The façade forwarded it, so any client could replace revokt's trust manager for every client the memo hands
+  the same context.
+  - Why that exception: `SSLContext.init` and `SSLContextSpi.engineInit` declare it for an initialisation that fails, so a
+    caller already has to handle it. `IllegalStateException` or `UnsupportedOperationException` would be an unchecked throw
+    the contract does not name.
+  - Every call is refused, one that passes only nulls too: it would set the platform's default trust manager.
+  - Accepted cost: a `SecureRandom` can no longer be set on revokt's context.
+  - The replacement of #624 no longer keeps a consumer's own managers for later contexts; only a forwarded `init` needed it.
+  - upki, webpki, Firefox: not applicable (no JSSE context).
+
+- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **every duration of a policy follows `awaitData`'s rule (B184).** Whole
+  milliseconds, truncated toward zero; any negative one, an infinite one and one beyond `Long` milliseconds throw
+  `IllegalArgumentException`. The sign was read after the conversion, so −1 ns became 0 and passed.
+  - The choice is the infinite `kotlin.time.Duration`, which clamped to `Long.MAX_VALUE` ms and passed, while the Java
+    overflow threw. Now both throw. For "never", `rejectStaleAfter` takes null, `clearStaleness` removes the entry, and
+    the millis forms still take `Long.MAX_VALUE`.
+  - upki, webpki, Firefox: no equivalent looked up.
+
+- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **`MozillaRemoteSettings.Builder.build()` refuses a dataset no sync reads, an
+  empty pin set and a pin that is not 32 bytes (B185).** A `CRLSET` or `DENYLIST` collection counted as a fetching source,
+  which silenced the warning about having none, and was never fetched. An empty or wrong-length pin set failed closed at
+  every sync, which a test stated on purpose; it now fails where the mistake is made.
+  - They throw from `build()`, not from the setter, as the class's other checks do. An empty `allowedDomains` still
+    builds and still fails closed.
+  - upki, webpki, Firefox: no equivalent looked up.
+
+- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **on a `verifiedPath` the exemptions see every certificate revokt read (B186).**
+  Only the leaf and its issuer were shown as parsed, so an exemption that looks for a private CA higher up did not match,
+  while the testing factories and a presented chain show all of them.
+  - A certificate behind an issuer the parser rejects is shown, as in a presented chain. Behind a leaf the parser rejects
+    none is, as B180 has it, and on a path that is `NOT_DER` only the leaf is, as before.
+  - An exemption can now match where it did not. It only sees certificates of the path the caller says was verified.
+  - upki, webpki, Firefox: not applicable (no exemptions over a chain).
+
+- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **a configuration with no revocation source warns `NO_REVOCATION_SOURCE` (B187).** With
+  no seed, Remote Settings, CRLSet source or bundled denylist, and `requiredDatasets` empty or `NO_DATA` allowed,
+  `validate()` returned nothing.
+  - A new code, since none fits: `NO_REQUIRED_DATASETS` says a CRLite source is configured, `NO_FETCHING_SOURCE` that a
+    dataset has a local one, and `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` that handshakes are rejected. The enum is growable.
+  - Not emitted where `NO_DATA` rejects, whose own code covers it. A `WARNING` under every enforcement, never an `ERROR`:
+    an application may want the path rules only. A shadow policy gets it too, since it depends on the policy.
+  - `FakeRevokt`'s preset gets it: it configures no source, and `setRevoked` is not one. Hiding it there would take a
+    special case in production code.
+  - It reads the configuration only: a store that already holds data is still used, and the message says so.
+  - Remote Settings with an empty `allowedDomains` counts as a source although it can fetch nothing: an empty allowlist is
+    a deliberate choice.
+  - A denylist alone counts as a source, so an application with no CRLite but the denylist artifact is not warned.
+  - upki, webpki, Firefox: no equivalent looked up.

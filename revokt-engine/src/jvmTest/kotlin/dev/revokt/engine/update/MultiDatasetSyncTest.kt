@@ -398,27 +398,13 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
                 logger,
             )
         }
-        val denylist = sources.newBuilder().collection(Dataset.DENYLIST, "denylist").build()
-        val other = client(server().fetcher, denylist)
-        val denied =
-            RecordsSync(
-                other.forDataset(Dataset.DENYLIST),
-                StoreLayout(storage, Dataset.DENYLIST, null),
-                Freshness.RECORD_LAST_MODIFIED,
-            )
-        assertFailsWith<IllegalArgumentException> {
-            RemoteSettingsSync(
-                listOf(crliteSync(other), denied),
-                verifier,
-                logger,
-            )
-        }
+        val other = client(server().fetcher, sources.newBuilder().bucket("other").build())
         val oneCrlSync = RecordsSync(crlite.forDataset(Dataset.ONECRL), oneCrlStore, Freshness.RECORD_LAST_MODIFIED)
         assertFailsWith<IllegalArgumentException> {
             RemoteSettingsSync(listOf(crliteSync(other), oneCrlSync), verifier, logger)
         }
-        // A dataset the source has no collection for (onecrl and intermediates are default ones; the denylist is not
-        // a Remote Settings collection).
+        // A dataset the source has no collection for: onecrl and intermediates are default ones, and a source takes none
+        // for the denylist (`MozillaRemoteSettingsTest`).
         assertFailsWith<IllegalArgumentException> {
             RecordsSync(
                 client(server().fetcher, source),

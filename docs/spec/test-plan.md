@@ -648,13 +648,17 @@ tests; **live checks** are informational.
   its own key, the `DEBUG` line's `anchorSnapshotId` the entry snapshot's; the same leaf when it is not an anchor →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, an anchor at its
   head gated like any leaf; `STRICT.newBuilder().build().newBuilder()` keeps `STRICT`'s preset; `signedSourceFailingAfterMillis(-1)` and
-  `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`; a policy that is an `ERROR` under
+  `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`, and so do a duration of
+  −1 ns and an infinite one in every policy and `Staleness` method that takes one, Java and Kotlin; a policy that is an `ERROR` under
   `validate(ENFORCE)` has only `WARNING`s under `validate(OFF)`; a `PresentedChain` whose second certificate does not
-  parse → `size = 2`, `parsed(1) = false`, `der(1)` its bytes and its other fields empty; two `Verdict`s that differ
+  parse → `size = 2`, `parsed(1) = false`, `der(1)` its bytes and its other fields empty; an exemption over a
+  `verifiedPath` of three certificates reads all three as parsed, the ones behind an issuer the parser rejects included,
+  and none behind a leaf it rejects (`EvaluatorTest`); two `Verdict`s that differ
   only in `elapsedNanos` or `generationEpoch`, and two `SyncResult`s that differ only in `cause`, are equal;
   `validate()` with `ioDispatcher = Dispatchers.Unconfined` → V `IO_DISPATCHER_UNCONFINED`, a `WARNING` under both
   enforcements, and none for `Dispatchers.IO`; `RevoktLoggers.jul()` logs `DEBUG` at `FINE`, `INFO` at `INFO`, `WARN` at `WARNING` and `ERROR` at `SEVERE`;
-  `MozillaRemoteSettings.Builder.build()` with an `allowedDomains` entry, or either side of a rewrite, of `1.2.3.4`, `a.0x7f`,
+  `MozillaRemoteSettings.Builder.build()` with a `collection` for `CRLSET` or `DENYLIST`, no pinned root, or a pin that is
+  not 32 bytes → `IllegalArgumentException`, and with an `allowedDomains` entry, or either side of a rewrite, of `1.2.3.4`, `a.0x7f`,
   `host.`, a 64-character label, a 254-character name, `host:443`, `user@host`,
   `host/x`, `host?x`, `host#x`, `[::1]` or a non-ASCII name → `IllegalArgumentException`, while an upper-case entry
   builds; an x5u URL on
@@ -794,7 +798,7 @@ tests; **live checks** are informational.
     taken before it, `java.net.http` over one client, and Conscrypt; the key managers and the session timeout and cache
     size are kept; after `close()` a session still resumes; a consumer's own context over the trust manager still resumes
     (the residual). `CurrentContextTest` [a recording provider]: no lock is held while the provider makes a context; a
-    context made under an older view never replaces a newer one's; `init` during a replacement holds; a session limit is
+    context made under an older view never replaces a newer one's; `init` on the façade throws `KeyManagementException` and reaches no provider context; a session limit is
     written to the new context only when a consumer changed it; a null server session context is tolerated.
     `PreloadIndexWiringTest`: without a seed, a connection opened between a reset's publish and its drop of the preload
     set, the healing sync failing, leaves no session for the next connection.
@@ -860,7 +864,7 @@ tests; **live checks** are informational.
 - **0.3 test-kit rows** (0.3 gates; each group is one test class in `revokt-testing`'s test set; testing.md):
   - `FakeRevoktTest` [JVM; SunJSSE over a local `SSLServerSocket`, certificates minted by the module's test PKI and
     checked by `JcaSignatureVerifier`]: two `builder()` calls → distinct builders, each with its own in-memory store
-    and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` empty, `build()` and `start()`
+    and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` only V `NO_REVOCATION_SOURCE`, `build()` and `start()`
     succeed with no `channel`, and `state.value.ready` is true after `start()`; a second `build()` of one builder →
     throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
     verdict; the preset with a `channel` and a seed added → `start()` succeeds under `ENFORCE` and `OBSERVE` with
@@ -902,8 +906,8 @@ tests; **live checks** are informational.
     `HandshakeEvaluationTest`'s) under `ENFORCE` fails the call with `RevoktCertificateException` in the cause chain
     and sends nothing; under `OBSERVE` the call succeeds with one event; a later `sslSocketFactory(...)` replaces
     revokt (`evaluations` stays 0) and `revoktTrustManager()` is null; `revoktTrustManager()` is also null for a
-    client whose socket factory was replaced while its revokt trust manager was kept, and for one whose factory is a
-    consumer wrapper around the wired one; two clients over the default delegate count once; an HTTP/2 request
+    client whose socket factory was replaced while its revokt trust manager was kept, for one that pairs a wired factory
+    with another revokt trust manager, and for one whose factory is a consumer wrapper around the wired one; two clients over the default delegate count once; an HTTP/2 request
     to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
     `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so

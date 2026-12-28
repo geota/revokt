@@ -54,9 +54,10 @@ public class RevoktPolicy private constructor(
     /**
      * Derives a policy from a preset (spec §4). Every method returns this builder; [build] runs the §4 B checks and
      * throws `IllegalArgumentException` on the first that fails: a `rejectStaleAfter` below its `staleAfter`, and an
-     * exemption on a rule that is not exemptable. Time arguments are non-negative milliseconds, and a negative one
-     * throws `IllegalArgumentException`; so does a `java.time.Duration` beyond `Long` milliseconds, whose `toMillis()`
-     * overflows. Kotlin also has `kotlin.time.Duration` overloads as extensions.
+     * exemption on a rule that is not exemptable. A duration is kept in whole milliseconds, truncated toward zero: any
+     * negative one, a sub-millisecond one included, and one beyond `Long` milliseconds throw `IllegalArgumentException`,
+     * as a negative millis argument does. Kotlin also has `kotlin.time.Duration` overloads as extensions, under the same
+     * rule, so an infinite one throws: a null [rejectStaleAfter] means never.
      */
     public class Builder private constructor(
         from: PolicyForm,
@@ -189,9 +190,9 @@ public fun validatePolicy(
 public fun RevoktPolicy.Builder.rejectStaleAfter(
     dataset: Dataset,
     d: kotlin.time.Duration?,
-): RevoktPolicy.Builder = rejectStaleAfterMillis(dataset, d?.inWholeMilliseconds)
+): RevoktPolicy.Builder = rejectStaleAfterMillis(dataset, d?.let { durationMillis("rejectStaleAfter", it) })
 
 /** [RevoktPolicy.Builder.signedSourceFailingAfter] over a `kotlin.time.Duration`, in whole milliseconds. */
 @JvmSynthetic
 public fun RevoktPolicy.Builder.signedSourceFailingAfter(d: kotlin.time.Duration): RevoktPolicy.Builder =
-    signedSourceFailingAfterMillis(d.inWholeMilliseconds)
+    signedSourceFailingAfterMillis(durationMillis("signedSourceFailingAfter", d))

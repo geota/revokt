@@ -527,7 +527,8 @@ public class Revokt private constructor(
      * holds each context weakly. [close] drops every context, and a context created after it is not memoised. A
      * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
      * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
-     * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout").
+     * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout"). It is initialised, and
+     * its clients share it, so `init` on it throws `KeyManagementException`.
      *
      * A resumed TLS session skips the trust manager, so this context resumes none across a change of what revokt decides
      * with (spec §8 "Resumed sessions"): after new data, an [enforcement] or [policy] setter call or [start], its next
