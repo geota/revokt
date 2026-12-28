@@ -1,0 +1,5 @@
+public final class dev/revokt/cel/RevoktCel {
+	public static final field INSTANCE Ldev/revokt/cel/RevoktCel;
+	public static final fun compile (Ljava/lang/String;)Ldev/revokt/DistrustCondition;
+}
+

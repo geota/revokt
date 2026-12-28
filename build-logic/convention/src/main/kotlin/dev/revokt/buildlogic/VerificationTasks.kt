@@ -121,7 +121,8 @@ abstract class VerifySeedJarTask : DefaultTask() {
 
 /**
  * Spec §3 "Dependency scopes": Okio and revokt-clubcard are `implementation` (never in an api variant); kotlinx-coroutines
- * is `api` in revokt-engine; revokt-engine is `api` in revokt-jsse; OkHttp, Ktor and bcprov appear only in their own binding; nothing under native/ or the upki
+ * is `api` in revokt-engine; revokt-engine is `api` in revokt-jsse; OkHttp, Ktor and bcprov appear only in their own binding; dev.cel
+ * only in revokt-cel, as `implementation`; nothing under native/ or the upki
  * engine is reachable from a published module; JMH and kotlinx-benchmark stay in the unpublished benchmark source set
  * (#146): neither declared as a dependency or a constraint on a published variant, nor named in a generated POM or Gradle
  * module file (the BOM's included).
@@ -161,6 +162,8 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
         for (d in neverApi) {
             if (d in api) fail("verifyDependencyScopes: $d is an api dependency of $name; make it implementation (spec §3 \"Dependency scopes\": Okio internal only, MPL containment).")
         }
+        val celApi = api.filter { it.startsWith("dev.cel:") }
+        if (celApi.isNotEmpty()) fail("verifyDependencyScopes: $celApi is an api dependency of $name; make it implementation (spec §3 \"Dependency scopes\": no CEL type in revokt's API).")
         if (name == "revokt-engine" && "org.jetbrains.kotlinx:kotlinx-coroutines-core" !in api && all.any { it.startsWith("org.jetbrains.kotlinx:kotlinx-coroutines") }) {
             fail("verifyDependencyScopes: kotlinx-coroutines-core must be api in revokt-engine (it appears in public signatures, spec §3).")
         }
@@ -171,6 +174,7 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
             "com.squareup.okhttp3:" to "revokt-okhttp",
             "io.ktor:" to "revokt-ktor",
             "org.bouncycastle:" to "revokt-bc",
+            "dev.cel:" to "revokt-cel",
         )
         for ((prefix, owner) in bindingOnly) {
             val offenders = all.filter { it.startsWith(prefix) }

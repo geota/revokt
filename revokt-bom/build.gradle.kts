@@ -19,6 +19,7 @@ dependencies {
         api(project(":revokt-ktor-android"))
         api(project(":revokt-testing"))
         api(project(":revokt-bc"))
+        api(project(":revokt-cel"))
         // Included in settings only under -Prevokt.ci (CONTRIBUTING §6), so named by coordinates, as the -jvm artifacts are.
         api("dev.revokt:revokt-android:${project.version}")
         api("dev.revokt:revokt-android-work:${project.version}")

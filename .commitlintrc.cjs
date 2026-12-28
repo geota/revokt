@@ -6,7 +6,7 @@ module.exports = {
   extends: ['@commitlint/config-conventional'],
   rules: {
     'type-enum': [2, 'always', ['feat', 'fix', 'perf', 'refactor', 'test', 'docs', 'build', 'ci', 'chore', 'revert', 'spec']],
-    'scope-enum': [2, 'always', ['clubcard', 'engine', 'jsse', 'bc', 'okhttp', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed', 'repo', 'deps', 'release', 'consumers']],
+    'scope-enum': [2, 'always', ['clubcard', 'engine', 'jsse', 'bc', 'cel', 'okhttp', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed', 'repo', 'deps', 'release', 'consumers']],
     'scope-empty': [2, 'never'],
     'header-max-length': [2, 'always', 72],
     'body-max-line-length': [0],

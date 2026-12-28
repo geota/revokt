@@ -17,7 +17,8 @@ repository's Gradle 9, so it is an independent build with its own Gradle 8.x wra
 `gradle/verification-metadata.xml` and keyring (DECISIONS D15), in which every trusted key is pinned to the exact
 versions it signs here and `dev.revokt` resolves only from `mavenLocal()`. `consumerAndroid` runs its `check`:
 `checkAarMetadata`, a debug build that `verifyDex` checks holds a class of each artifact, a minified release build that
-R8 links, and lint with `NewApi` fatal. Its verification metadata is regenerated as `docs/dev/deps.md` describes.
+R8 links, lint with `NewApi` fatal, and a unit test that compiles a distrust condition with `revokt-cel`, which
+`verifyDex` checks is not in the app. Its verification metadata is regenerated as `docs/dev/deps.md` describes.
 
 `android-minified` is `MinifiedConsumerTest`'s app (#389, test-plan.md): a release build that R8 minifies with the rules
 the Android artifacts ship, whose own `proguard-rules.pro` keeps `MinifiedProbe`, the instrumented test's entry point,
