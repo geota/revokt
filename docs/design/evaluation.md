@@ -211,6 +211,6 @@ Built: L1/L2 with no path (B180), and the dates (B181), with the re-walk they st
    expected to answer with the path it was given; a test on each image must show it. If this cannot be built, no alternative is
    eligible on Android under a condition, and the hit stands.
 
-**Open.** When the reported path is not in date, an exemption of an L1/L2 rule does not see its anchor, so `anchorIn` does not match
-(B181): a server could otherwise choose the exempt anchor with an expired certificate. The code does this for the L1/L2 rules
-only. Whether exemptions of `POLICY`, `DISTRUST` and `DISTRUST_UNCHECKED` follow is to be decided with those rules.
+**Decided (lead, 2026-12-27, for the maintainer to confirm).** When the reported path is not in date, an exemption of an L1/L2 rule
+does not see its anchor, so `anchorIn` does not match (B181): a server could otherwise choose the exempt anchor with an expired
+certificate. Exemptions of `POLICY`, `DISTRUST` and `DISTRUST_UNCHECKED` follow the same rule, for the same reason.
