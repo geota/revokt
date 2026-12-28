@@ -57,9 +57,9 @@ factory fails the sync, FAILED with CHANGESET_FETCH"). `KtorHttpFetcher` reads a
 client the same way (ktor.md).
 
 `sslContext()` returns a façade over the provider's context that forwards every call and records, weakly and per class
-loader that loaded revokt-jsse, each socket factory it hands out; its provider, protocol and factories are the
-provider's (`JdkHttpFetcherLockoutTest` "revokt's context keeps the provider and protocol, and hands out the provider's
-own factories", "revokt's context overrides every SSLContextSpi engine method, so none falls back to the base class").
+loader that loaded revokt-jsse, each socket factory it hands out; its provider and protocol, and the sockets and engines
+it makes, are the provider's (`JdkHttpFetcherLockoutTest` "revokt's context keeps the provider and protocol, and hands out
+factories of the provider's own sockets", "revokt's context overrides every SSLContextSpi engine method, so none falls back to the base class").
 `JdkHttpFetcher`'s self-lockout R refuses, at `build()`, a socket factory so recorded: one passed to it
 (`JdkHttpFetcherLockoutTest` "a socket factory from revokt's sslContext fails build() and every fetch, before any
 request"), one set with `HttpsURLConnection.setDefaultSSLSocketFactory` ("a revokt factory set as HttpsURLConnection's
@@ -80,6 +80,40 @@ Residual, for every fetcher above: a socket factory or trust manager revokt did 
 chain holds a `RevoktTrustManager`, cannot be told from the platform's: a consumer's factory that wraps revokt's
 (`JdkHttpFetcherLockoutTest` "a factory that wraps revokt's is not recognised, the residual"), a consumer `SSLContext`
 over `revokt.trustManager`, and a factory that another copy of revokt-jsse, in another class loader, recorded.
+
+**Resumed sessions.** (§8 "Resumed sessions".) The façade replaces the provider's context behind it, and with it the
+client session cache, when what revokt decides with has changed. Before each new socket or engine it compares three
+things with those its current context was made under: the published enforcement and policy (by identity: each setter call
+publishes a new object, also with the same value), `generationEpoch`, and the preload set the indexes hold, which a reset
+drops only after its publish (`PreloadIndexWiringTest` "a connection opened while a reset drops the set keeps no session
+for the next one"). In `STARTED`, and not under `OFF`, a difference makes a new context of the same provider and protocol,
+with the same key managers and trust manager.
+
+- **Which thread.** The one that opens the connection, before its handshake: never the loader, never a handshake. No lock
+  is held, since a provider's `init` can run a consumer's code; threads that race each make a context and one is kept
+  (`CurrentContextTest`). No live context is listed anywhere.
+- **A client's socket factory follows.** The factory `getSocketFactory()` returns goes to the current context at each
+  call, so a client that took it before the change makes full handshakes after it (`ResumedSessionTest` "a socket factory
+  taken before the change makes the next connection's full handshake"). `createSSLEngine` does the same.
+- **The cutoff.** The context is chosen as a connection's socket or engine is created. One being created at the moment of
+  the change, or created before it and handshaken after it, may still resume an older session. `start()` makes revokt
+  evaluate before it returns, so a session made while it is still returning was evaluated, or predates that and is dropped.
+- **A handshake under way at the change**, or a TLS 1.3 ticket read later on an open connection, caches its session in the
+  replaced context, which no connection opened after the change uses ("a handshake under way at the change leaves no
+  session the next connection resumes").
+- **What is kept.** A timeout or cache size set on the façade's `clientSessionContext` or `serverSessionContext` ("the
+  key managers and the client sessions' limits outlive the change"); one nobody set is not written. Those objects are the
+  current context's own, so a limit set while a replacement is under way can be lost: set it before connecting. A server
+  socket factory keeps the context it was taken from.
+- **Conscrypt's own calls.** `Conscrypt.setNamedGroups` and `setUseEngineSocket` need Conscrypt's own factory class and
+  refuse the façade's. A persistent session cache given to `Conscrypt.setClientSessionCache` is dropped by a
+  replacement; attached again, it can bring back sessions made before the change, so do not use one with revokt.
+- **Not session invalidation.** Conscrypt's cached client sessions throw `UnsupportedOperationException` from
+  `invalidate()` ("Conscrypt, whose cached sessions cannot be invalidated, resumes none across the change",
+  `ResumedSessionDeviceTest`), and SunJSSE caches a ticket that arrives after the sweep.
+- **The bindings.** OkHttp, and Ktor's OkHttp, Java and Android engines, take `sslContext()`. Ktor's CIO engine has no
+  session cache and never resumes. A context the consumer built around a trust manager is not covered ("a context the
+  consumer built around the trust manager still resumes, the residual").
 
 **Anchor refresh.** Every eligible call evaluates freshly over one generation, policy and anchor snapshot read;
 no path or verdict is reused across calls. The bounded VERIFIED-only signature memo and Android's independent

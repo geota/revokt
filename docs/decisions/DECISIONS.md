@@ -1119,7 +1119,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Declined: Robolectric in a JVM module (a second Robolectric setup outside the convention), and a test-only Android
   module. Neither reference has a Ktor binding or a Robolectric tier (B54).
 
-
 - 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidHttpFetcher` verifies the host with a port of
   OkHttp's `OkHostnameVerifier` (B65).** Android's `HttpsURLConnection` has no host match of its own: it asks the
   connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`
@@ -2698,6 +2697,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - An `Extension` not tagged SEQUENCE and an `extnValue` not tagged OCTET STRING are strict DER's `SHAPE`, so
     `NOT_DER`: JDK 17, 21, 25 and 27 read them, and webpki and mozilla::pkix refuse them.
   - Firefox, webpki: no equivalent; a chain with no path is `ERROR_UNKNOWN_ISSUER` or `UnknownIssuer`.
+<<<<<<< HEAD
 
 - 2026-12-27 (lead, #629; found by an external review): **a path the walker built through a certificate that is out of date is
   never the clean path, and with no path in date the presented certificates are tested too (B181).** The walker does not
@@ -2739,3 +2739,35 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Narrows B129's clean-path aggregation and B180's "every chain with a path is unchanged".
   - Firefox, webpki: both check each certificate's dates while they build, so such a path is never one of theirs. For an
     anchor webpki has no dates to check; mozilla::pkix checks them (DIVERGENCES L8).
+
+||||||| b8c47263
+
+=======
+
+- 2026-12-27 (lead, #624, for the maintainer to confirm): **`sslContext()` resumes no TLS session across a
+  change of the data, the policy or the enforcement (B182).** A resumed handshake never calls the trust manager, so a
+  leaf revoked after a first connection was accepted for up to 24 h (SunJSSE) or 8 h (Conscrypt), and the server chooses
+  whether to offer resumption. §8 and the README claimed otherwise.
+  - The façade makes a new provider context, whose session cache is empty, at the first connection after a change. The
+    rule compares the published settings object, `generationEpoch` and the preload set the indexes hold; `close()` and
+    `OFF` trigger nothing. No lock is held while the provider makes the context.
+  - The cost, after a change, is a full handshake for every connection to a host opened before one of them has cached a
+    session. A setter call with the same value counts as a change. `generationEpoch` also advances on an unchanged poll
+    of the preload, so with it expect one change or more per 6 h poll. TLS 1.3 adds no round trip, TLS 1.2 adds one.
+  - Considered and not taken: invalidating the cached sessions (Conscrypt's throw `UnsupportedOperationException`, and
+    SunJSSE caches a TLS 1.3 ticket that arrives on an open connection after the sweep); replacing only when an accept
+    could become a reject (every new generation can do that, and a wrong comparison of two policies fails open); turning
+    resumption off (every connection would pay).
+  - `STALE` reached by time alone and a rebuilt anchor snapshot do not end resumption: such a session lasts until the
+    next change or its own expiry.
+  - Not covered: a consumer's own context over `revokt.trustManager`, a connection being opened at the moment of the
+    change, and a persistent session cache attached to Conscrypt's session context. No public API was added for them.
+  - Behaviour that changes: the socket factory `sslContext()` hands out is revokt's, no longer the provider's class, so a
+    provider call that needs its own factory (`Conscrypt.setUseEngineSocket`, `setNamedGroups`) refuses it. The sockets are
+    the provider's.
+  - Firefox (`8524747`) clears its session cache and tokens when a verification preference changes, `security.pki.crlite_mode`
+    among them (`nsNSSComponent.cpp`); no clear on new CRLite or OneCRL data was found. rustls (`2ca1df7`) partitions a
+    resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
+    resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.
+
+>>>>>>> origin/main
