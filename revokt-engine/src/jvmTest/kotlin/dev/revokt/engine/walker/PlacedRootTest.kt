@@ -6,6 +6,7 @@ package dev.revokt.engine.walker
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.engine.evaluate.ConditionWorld
+import dev.revokt.testing.SymName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -51,6 +52,10 @@ class PlacedRootTest {
         assertEquals(false, placed(own) { VerifyResult.INVALID })
         assertEquals(false, placed(own) { VerifyResult.UNSUPPORTED })
         assertEquals(false, placed(own) { error("a provider's failure") })
+        val name = "This host's own"
+        val respelt = cw.w.cert("respelt", SymName(name, printable = true).der(), SymName(name).der()).der
+        assertEquals(true, placed(respelt) { VerifyResult.VERIFIED }, "one name in two encodings")
+        assertEquals(false, placed(respelt) { VerifyResult.INVALID })
         assertEquals(false, placed(cw.ca("I", root).der) { VerifyResult.VERIFIED })
         assertEquals(0, asked, "an issuer of another name is not verified")
         assertEquals(false, placed(ByteArray(3)) { VerifyResult.VERIFIED }, "unreadable")

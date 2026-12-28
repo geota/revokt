@@ -428,7 +428,7 @@ private fun queryCrlite(
  * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for a path-level rule when that
  * path is not in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another
  * anchor, so a server could otherwise choose the anchor with an expired certificate. The rules of the distrust dates do not
- * see it either on a path the platform did not accept ([PathLayerResult.confirmed], spec §4.2).
+ * see it either on a path the platform did not accept or whose root was not placed ([PathLayerResult.rootKnown], spec §4.2).
  */
 private fun PathDecision.pathFor(
     rule: Rule,
@@ -436,7 +436,7 @@ private fun PathDecision.pathFor(
 ): Finding.Path {
     val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
     val pathRule = dates || rule == Rule.POLICY || rule in PATH_LAYER_RULES.values
-    val hidden = (pathRule && !inDate) || (dates && !layer.confirmed)
+    val hidden = (pathRule && !inDate) || (dates && !layer.rootKnown)
     return if (hidden) path.newBuilder().anchorSha256(null).build() else path
 }
 

@@ -17,6 +17,7 @@ import dev.revokt.Rule
 import dev.revokt.TerminalKind
 import dev.revokt.Verdict
 import dev.revokt.engine.evaluate.Conditions.P256_ISSUERS
+import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.MatchKeys
 import dev.revokt.engine.walker.PathMatchCertificate
 import dev.revokt.engine.walker.RewalkEnd
@@ -105,6 +106,22 @@ class DistrustPathTest {
     }
 
     @Test
+    fun `a certificate whose start has a fraction or is no time is not strict DER and ends there`() {
+        for (start in listOf("20261001000000.5Z", "20261301000000Z", "soon")) {
+            val times =
+                TestDer.seq(
+                    TestDer.tlv(0x18, TestDer.ascii(start)),
+                    TestDer.tlv(0x18, TestDer.ascii("20501231235959Z")),
+                )
+            val leaf = cw.w.withValidity(times) { cw.leaf(i) }
+            for (policy in presets) {
+                val v = assertIs<Verdict.Rejected>(run(leaf, i, policy = policy).verdict, start)
+                assertEquals(setOf(Rule.NOT_DER), v.rules, start)
+            }
+        }
+    }
+
+    @Test
     fun `only the root a path ends at is held against the dates`() {
         // I's own key, and B's, are listed; the path goes through one and ends at neither.
         run(end, i, snapshot = layers().distrusting(i, b, end)).accepted(end, i, a)
@@ -134,10 +151,9 @@ class DistrustPathTest {
 
     @Test
     fun `a path to a root with no date lifts the hit, whatever order the server sends`() {
-        for (presented in listOf(listOf(end, i, iB), listOf(end, iB, i))) {
-            val v = run(*presented.toTypedArray()).accepted(end, iB, b)
-            assertTrue(hits(v).all { it == hit(a, onReportedPath = false) })
-        }
+        assertEquals(listOf(hit(a, onReportedPath = false)), hits(run(end, i, iB).accepted(end, iB, b)))
+        // The walk stops at B's path, so A's is not found.
+        assertEquals(emptyList(), hits(run(end, iB, i).accepted(end, iB, b)))
         run(end, i, iB, snapshot = layers().distrusting(a, b)).rejectedBy(Rule.DISTRUST)
     }
 

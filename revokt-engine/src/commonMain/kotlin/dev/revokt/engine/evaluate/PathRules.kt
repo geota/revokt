@@ -97,7 +97,7 @@ internal fun ask(
 
 /**
  * What the distrust dates say about one path (spec §4.2 "On a path"). As for a condition, a hit can stand beside a test
- * that is not complete.
+ * that is not complete, but only one of a root that was placed: any other last certificate is not known to be a root.
  */
 internal class DateAnswer(
     /** The DER hash of the root whose date the leaf was issued after; null for no hit. */
@@ -132,5 +132,5 @@ internal fun ask(
     val issued = leaf.notBefore
     val passed = lastTrusted != null && (issued == null || issued > lastTrusted)
     val placed = path.placed()
-    return DateAnswer(root.bytesHash.takeIf { passed }, complete = path.inDate && placed, unread = !placed)
+    return DateAnswer(root.bytesHash.takeIf { passed && placed }, complete = path.inDate && placed, unread = !placed)
 }

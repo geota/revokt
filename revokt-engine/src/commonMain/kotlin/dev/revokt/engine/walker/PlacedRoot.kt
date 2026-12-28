@@ -23,6 +23,10 @@ internal fun placedAsRoot(
     val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed ?: return false
     val cert = index.cert(parsed.certificate)
     if (index.holdsRoot(cert)) return true
-    if (!cert.subjectRaw.contentEquals(cert.issuerRaw)) return false
+    if (!cert.selfIssued()) return false
     return verifier.verifyClassified(cert.tbsSigAlg, cert.spki, cert.tbs, cert.sig).result == VerifyResult.VERIFIED
 }
+
+/** Whether subject and issuer are one name, by their bytes or, as the walker chains names (spec §6), in canonical form. */
+private fun Cert.selfIssued(): Boolean =
+    subjectRaw.contentEquals(issuerRaw) || (canonicalSubject != null && canonicalSubject == canonicalIssuer)

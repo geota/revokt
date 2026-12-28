@@ -7,6 +7,7 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.Dataset
 import dev.revokt.Exemption
+import dev.revokt.Finding
 import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
@@ -197,6 +198,54 @@ class DistrustPlatformTest : NoPathFixtures() {
         // One it cannot read is not one either.
         val unread = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = { ders(end, i) + UNREADABLE })
         assertTrue(unchecked in unread.rules(rejected = true))
+    }
+
+    @Test
+    fun `under a condition a dated path the platform refused does not stand in for one out of date`() {
+        // Step 4 failed. The path to A, which the denylist holds, is out of date; the one to dated B is in date and refused.
+        val old = cw.expired { cw.cross(i, a) }
+        val lists = layers(Dataset.DENYLIST to listing(a)).distrusting(b)
+        val policy =
+            RevoktPolicy.DEFAULT
+                .distrusting(Conditions.P256_ISSUERS)
+                .newBuilder()
+                .rule(Rule.POLICY_UNCHECKED, Outcome.ALLOW)
+                .exempt(Rule.DISTRUST, Exemption.hostSuffixIn(listOf("h.test")))
+                .build()
+        val enforced = run(listOf(end, old, iB), policy = policy, snapshot = lists, chain = { refuse() })
+        assertTrue(Rule.DENYLIST in enforced.rules(rejected = true))
+        val plain = run(listOf(end, old, iB), snapshot = lists, chain = { refuse() })
+        val shadow = assertNotNull(plain.shadow(policy.form))
+        assertTrue(Rule.DENYLIST in assertIs<Verdict.Rejected>(shadow).rules)
+    }
+
+    @Test
+    fun `a dated certificate whose own issuer the platform left out is no root`() {
+        val aB = cw.cross(a, b)
+        val chain = { ders(end, i, aB) }
+        val anchors = listOf(b)
+        val e = run(listOf(end, i), anchors = anchors, chain = chain)
+        assertEquals(setOf(unchecked), e.rules(rejected = false))
+        assertEquals(emptyList(), e.verdict.findings.filterIsInstance<Finding.PathHit>())
+        // Neither does an exemption see it as the anchor.
+        val exempt =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .exempt(unchecked, Exemption.anchorIn(listOf(aB.bytesHash.toByteArray())))
+                .build()
+        val strict = run(listOf(end, i), policy = exempt, anchors = anchors, chain = chain)
+        assertEquals(setOf(unchecked), strict.rules(rejected = true))
+    }
+
+    @Test
+    fun `a delegate that leaves out a dated root hides it, though it would verify the whole path`() {
+        // Spec §10 residual 22: Android's own trust manager always names the root, so only a custom delegate does this.
+        val chain = { ders(end, i) }
+        val e = run(listOf(end, i), chain = chain) { it }
+        assertEquals(setOf(unchecked), e.rules(rejected = false))
+        assertEquals(0, asked)
+        val strict = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = chain) { it }
+        assertEquals(setOf(unchecked), strict.rules(rejected = true))
     }
 
     @Test

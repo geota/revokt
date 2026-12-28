@@ -50,8 +50,8 @@ internal class FoundPath(
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
  * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST`
- * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [confirmed] is false when the platform
- * can be asked about the path reported and has not accepted it.
+ * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [rootKnown] is false when
+ * the platform can be asked about the path reported and has not accepted it, or its root was not placed for the dates.
  */
 internal data class PathLayerResult(
     val hits: List<Finding.PathHit>,
@@ -61,7 +61,7 @@ internal data class PathLayerResult(
     val distrusted: List<Finding.DistrustedCertificate> = emptyList(),
     val conditionTested: Boolean = false,
     val distrustTested: Boolean = false,
-    val confirmed: Boolean = true,
+    val rootKnown: Boolean = true,
 ) {
     companion object {
         /** No path, or no path rule in force: nothing tested, nothing fires. */
@@ -224,18 +224,15 @@ internal class PathTester(
 
     /**
      * Holds what the platform said (spec §4.1 "On Android", §4.2): of the paths past the first it accepted for this host
-     * only the one at [accepted], if any, so no other answers the condition or the dates. Under a condition, or once a
-     * path ends at a root past its date, no other can be the clean one either: it is not aggregated, unless it ends at
-     * such a root itself or, without a condition, carries another hit. The hits of a path left out are still found, and
-     * fire when no path is in date.
+     * only the one at [accepted], if any, so no other answers the condition or the dates. Under a condition no other is
+     * aggregated either. Without one that holds once a path ends at a root past its date, but for the others that carry a
+     * hit: they cannot be the clean one. The hits of a path left out are still found, and fire when no path is in date.
      */
     fun settle(accepted: Int?) {
         val others = paths.indices.filter { it != 0 && it != accepted }
         unconfirmed += others
         if (rules.condition == null && dates.all { it.passed == null }) return
-        eligible =
-            setOfNotNull(0, accepted) +
-            others.filter { dates[it].passed != null || (rules.condition == null && hitOn(it)) }
+        eligible = setOfNotNull(0, accepted) + others.filter { rules.condition == null && hitOn(it) }
     }
 
     /** The aggregated paths' indices: the `ANCHOR`-terminal ones, or every path when none ends at an anchor. */
@@ -283,9 +280,12 @@ internal class PathTester(
             distrusted = distrusted(answer),
             conditionTested = rules.condition != null && answer.complete && answers,
             distrustTested = distrustTested,
-            confirmed = reported !in unconfirmed,
+            rootKnown = rootKnown(reported),
         )
     }
+
+    /** Whether [path]'s last certificate may be shown as its anchor to an exemption of the dates' rules. */
+    private fun rootKnown(path: Int): Boolean = path !in unconfirmed && !dates[path].unread
 
     /** The L1/L2 rules that fire where no path is clean: any path's when none is in date ([outOfDate]). */
     private fun listRules(
