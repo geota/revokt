@@ -17,8 +17,9 @@ import javax.net.ssl.X509TrustManager
  * `revokt.trustManager(delegate)`, and that trust manager is the client's `x509TrustManager`. On the JVM, OkHttp's
  * `CertificatePinner` and `Handshake.peerCertificates` then clean the chain over the same trust manager that verified
  * it (`BasicCertificateChainCleaner` over its accepted issuers). On Android OkHttp's cleaner calls the trust manager's
- * 3-arg `checkServerTrusted`, which returns the presented list until https://github.com/geota/revokt/issues/431 lands
- * (spec android.md), so a pin there can match an extra presented certificate. Java:
+ * 3-arg `checkServerTrusted`, which returns the path the platform verified or, over a plain delegate, the path OkHttp's
+ * own cleaner would build (spec android.md). On both, a pin matches a certificate on that path only, never an extra
+ * presented one. Java:
  * `RevoktOkHttp.install(builder, revokt)` and `RevoktOkHttp.install(builder, revokt, delegate)`.
  *
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
