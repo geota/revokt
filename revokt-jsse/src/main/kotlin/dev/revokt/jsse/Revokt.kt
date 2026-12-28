@@ -233,7 +233,10 @@ public class Revokt private constructor(
         runtime.listeners.remove(listener)
     }
 
-    /** The thread running [close], and the latch it counts down when done, so a second [close] waits for the first. */
+    /**
+     * The thread running [close], and the latch it counts down once all but the start threads' end is done, which a
+     * second [close] waits for first.
+     */
     @Volatile
     private var closing: Thread? = null
     private val closed = CountDownLatch(1)
@@ -847,7 +850,8 @@ public class Revokt private constructor(
 
     /**
      * Closes the instance (spec §5.1 `close()`); it blocks. Idempotent: a second `close()` returns once the first has
-     * finished. In order: the flip to `CLOSED` (under the factory lock, so a `close()` racing [start] waits for its
+     * finished, the wait for a [startAsync] thread included; one called on that thread, which the first waits for,
+     * returns once the first has done everything else. In order: the flip to `CLOSED` (under the factory lock, so a `close()` racing [start] waits for its
      * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
      * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
@@ -855,7 +859,7 @@ public class Revokt private constructor(
      * thread's exit awaited, without a deadline, so the engine is never closed while it prepares a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
      * futures completed, so a handshake waiting at flow step 0 proceeds, under `ENFORCE` with no data meeting `NO_DATA`, and a
-     * pending [readyFuture] fails with `IllegalStateException("closed")`; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
+     * pending [readyFuture] fails with `IllegalStateException("closed")` unless a `ready` [state] was published by then; the in-flight handshakes drained, uninterruptibly; the store's lock released and its identity deregistered; the generation reference cleared; then
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
@@ -892,7 +896,10 @@ public class Revokt private constructor(
         }
         if (!first) {
             // The closing thread itself (an engine's close() calling back) returns at once: it cannot wait for itself.
-            if (thread !== closing) awaitUninterruptibly { closed.await() }
+            if (thread === closing) return
+            awaitUninterruptibly { closed.await() }
+            // Then the start threads, as the first does, but never from one: the first may be waiting for it.
+            if (!starts.onStartThread()) starts.awaitThreads()
             return
         }
         // Before the loader is cancelled (spec §5.1 close()): a sync that then ends at the interrupt completes nothing.
@@ -911,7 +918,7 @@ public class Revokt private constructor(
                 // Then the readiness futures, once the loader has stopped: a handshake waiting at flow step 0 proceeds,
                 // and readyFuture() fails (spec §5.1). Even when stopping the loader threw, so the drain below never
                 // waits out a waiter's dataDeadline.
-                readiness.closed()
+                readiness.closed(published.value.ready)
                 // Then the in-flight handshakes, a step-0 waiter the readiness completion woke included, so none
                 // evaluates after the store is released or the reference cleared, and none overlaps engine.close(),
                 // even when stopping the loader threw (spec §5.1 close()).
@@ -1124,7 +1131,8 @@ public class Revokt private constructor(
             val probe = publicationProbe
             ready =
                 published
-                    .updateAndGet {
+                    .updateAndGet { replaced ->
+                        readiness.replacing(replaced.ready)
                         // start() writes the reconciled diagnostics before the volatile STARTED flip (onecrl.md §3).
                         var currentLifecycle: RevoktLifecycle
                         var candidate: RevoktState

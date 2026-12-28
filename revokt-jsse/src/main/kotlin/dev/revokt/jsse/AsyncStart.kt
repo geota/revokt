@@ -27,40 +27,71 @@ internal class AsyncStart(
      */
     private val attempt = AtomicReference<CompletableFuture<Void>?>(null)
 
-    /** The live start threads; also the monitor they start under and [awaitThreads] reads them under. */
+    /**
+     * The live start threads; also the monitor they start under and [awaitThreads] reads them under. A start thread
+     * takes it to end, so nothing that can run consumer code (a log, a future's completion, a thread's construction)
+     * runs under it: a `close()` from there would wait for a thread that waits for the monitor.
+     */
     private val threads = HashSet<Thread>()
 
-    /** A future of the in-flight attempt, or of a new one on a new start thread (see [Revokt.startAsync]). */
+    /** The failure this thread is logging ([end]), which a call from the logger gets instead of an attempt. */
+    private val logging = ThreadLocal<Throwable?>()
+
+    /**
+     * A future of the in-flight attempt, or of a new one on a new start thread (see [Revokt.startAsync]). Once `CLOSED`
+     * it fails, an attempt [Revokt.close] is still waiting for included, which itself may yet end normally; that failure
+     * starts no attempt and is not logged. A logger that calls back in from [end] gets the failure it is logging, so it
+     * never recurses.
+     */
     fun request(): CompletableFuture<Void> {
         if (owner.lifecycleState == RevoktLifecycle.STARTED) return CompletableFuture.completedFuture(null)
+        logging.get()?.let { return failed(it) }
         val fresh = CompletableFuture<Void>()
         while (true) {
-            attempt.get()?.let { return owner.io.dependent(it) }
+            attempt.get()?.let { inFlight ->
+                if (owner.lifecycleState == RevoktLifecycle.CLOSED) return failed(closed())
+                return owner.io.dependent(inFlight)
+            }
             if (attempt.compareAndSet(null, fresh)) break
         }
         // Attached before the thread starts, so a fast start completes a future that already has its dependent.
         val result = owner.io.dependent(fresh)
-        synchronized(threads) {
-            // Under the monitor close() reads them under once it has flipped to CLOSED: a thread started here is one it
-            // waits for.
-            if (owner.lifecycleState == RevoktLifecycle.CLOSED) {
-                end(fresh, IllegalStateException("closed: start() after close() (spec §5.1)"))
-                return result
-            }
-            val starter = Thread({ run(fresh) }, "revokt-start-${owner.config.sequence}")
-            starter.isDaemon = true
-            try {
-                starter.start()
-                threads += starter
-            } catch (
-                // No thread (OutOfMemoryError, a refusing security manager): the caller's future still completes.
-                @Suppress("TooGenericExceptionCaught") t: Throwable,
-            ) {
-                end(fresh, t)
-            }
-        }
+        startThread(fresh)?.let { end(fresh, it) }
         return result
     }
+
+    /** Starts [fresh]'s thread; returns why none started, null when one did. */
+    private fun startThread(fresh: CompletableFuture<Void>): Throwable? =
+        try {
+            val starter = Thread({ run(fresh) }, "revokt-start-${owner.config.sequence}")
+            starter.isDaemon = true
+            synchronized(threads) {
+                // Under the monitor close() reads them under once it has flipped to CLOSED: a thread started here is one
+                // it waits for.
+                if (owner.lifecycleState == RevoktLifecycle.CLOSED) {
+                    closed()
+                } else {
+                    starter.start()
+                    threads += starter
+                    null
+                }
+            }
+        } catch (
+            // No thread (OutOfMemoryError, a refusing security manager, an InheritableThreadLocal of the caller's whose
+            // childValue throws in the constructor): the caller's future still completes.
+            @Suppress("TooGenericExceptionCaught") t: Throwable,
+        ) {
+            t
+        }
+
+    /** A caller's future of [failure], with no attempt. */
+    private fun failed(failure: Throwable): CompletableFuture<Void> =
+        owner.io.dependent(CompletableFuture<Void>().also { it.completeExceptionally(failure) })
+
+    private fun closed() = IllegalStateException("closed: start() after close() (spec §5.1)")
+
+    /** Whether the calling thread is a live start thread: consumer code on it (a collector, a logger) called back in. */
+    fun onStartThread(): Boolean = synchronized(threads) { Thread.currentThread() in threads }
 
     /**
      * Waits, uninterruptibly, for every start thread but this one to end, so none outlives [Revokt.close]; called by
@@ -104,16 +135,25 @@ internal class AsyncStart(
     }
 
     /**
-     * Ends [started]: a failure logged once at `WARN`, so a call nobody waits on leaves a trace, while the attempt is
-     * still in flight (a logger that calls `startAsync()` joins it rather than starting another); then cleared, so a
-     * call after the completion starts afresh as a `start()` after this one would; then completed.
+     * Ends [started]: cleared, so a call after the completion starts afresh as a `start()` after this one would; then
+     * completed; then a failure logged once at `WARN`, so a call nobody waits on leaves a trace. Logged last: a logger
+     * that throws a fatal error leaves no attempt that nothing ends. Never under [threads].
      */
     private fun end(
         started: CompletableFuture<Void>,
         failure: Throwable?,
     ) {
-        if (failure != null) owner.runtime.log(LogLevel.WARN, "startAsync: start() threw", failure)
         attempt.compareAndSet(started, null)
-        if (failure == null) started.complete(null) else started.completeExceptionally(failure)
+        if (failure == null) {
+            started.complete(null)
+            return
+        }
+        started.completeExceptionally(failure)
+        logging.set(failure)
+        try {
+            owner.runtime.log(LogLevel.WARN, "startAsync: start() threw", failure)
+        } finally {
+            logging.remove()
+        }
     }
 }

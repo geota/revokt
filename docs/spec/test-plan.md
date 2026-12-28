@@ -711,8 +711,14 @@ tests; **live checks** are informational.
     starts afresh; a call during a blocking `start()`'s decode ends as that one did, its failure with that throwable as
     cause; a `close()` during `start()`'s join → completed normally, `CLOSED`, `readyFuture()` failed; a `close()` during
     the decode → `IllegalStateException("closed")`; after either, and while the start thread is held in an inline
-    collector, `close()` returns only once no `revokt-start` thread is alive; after `close()` → failed with
-    `IllegalStateException`, no thread; a cancel touches only that future.
+    collector, `close()`, a concurrent second one too, returns only once no `revokt-start` thread is alive, and a
+    `close()` from that held thread returns without deadlock; after `close()`, also while the closed attempt is still in
+    flight → failed with `IllegalStateException`, no thread, the attempt's own future completing normally; a start thread
+    whose construction throws (an `InheritableThreadLocal`'s `childValue`) → the future fails with that throwable,
+    `CREATED`, and a later call starts; a logger that throws a fatal error at a failed attempt's `WARN` leaves its future
+    failed with the attempt's own throwable and no attempt in flight; one that calls `startAsync()` back gets the failure
+    being logged, one `WARN` in all; one that calls `close()` back after `close()`, while a start thread whose attempt is
+    over is still alive → returns once that thread has ended, without deadlock; a cancel touches only that future.
   - `RevoktSyncTest`: `sync()` in `CREATED` and after `close()` → `IllegalStateException`; a `sync()` during the start
     task returns after it, with one fetch; a `sync()` while a scheduled or explicit sync is queued or running → that
     sync's `SyncResult`, one fetch and no further sync; under a persisted `backoffUntilMillis` → `SKIPPED` with
@@ -782,7 +788,9 @@ tests; **live checks** are informational.
     `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
     the interrupt, the waiter proceeds at `dataDeadline` while `close()` still waits for the loader, then returns
-    once the loader stops.
+    once the loader stops. `ReadinessPublicationTest`: an inline collector holds the publisher of the first ready state,
+    the loader or the policy setter's thread, while `close()` runs → `readyFuture()` completes normally, also when a
+    later publish replaced that state before `close()`.
   - `ResumedSessionTest` [real loopback handshakes, each row on TLS 1.2 and 1.3; §8 "Resumed sessions",
     trust-managers.md]: with nothing changed a second connection resumes (`evaluations` stays 1); the next connection is
     refused after the leaf is published as `REVOKED`, after `OBSERVE` → `ENFORCE`, after `OFF` → `ENFORCE` and after a

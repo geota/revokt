@@ -20,6 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinWorkerThread
 import java.util.concurrent.TimeUnit
@@ -175,6 +176,8 @@ class RevoktStartAsyncTest {
             val e = revokt.startAsync().failure()
             assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_CHANNEL_MISMATCH"), "$e")
             assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+            // The attempt ends before it is logged, on the start thread.
+            startThreads(revokt).forEach { it.join(5_000) }
             assertEquals(n + 1, warnings.size, "one WARN per failed attempt")
             assertSame(e, warnings.last().second)
         }
@@ -421,6 +424,235 @@ class RevoktStartAsyncTest {
             collectorRelease.countDown()
             collector.cancel()
         }
+    }
+
+    /**
+     * An instance whose start thread, once it has published `STARTED`, runs [onStarter] in an inline collector: alive,
+     * with `start()` all but over. [release] lets everything go.
+     */
+    private inner class BusyStarter(
+        onStarter: (Revokt) -> Unit = {},
+    ) {
+        val revokt: Revokt = blocked(0).first
+        private val inCollector = CountDownLatch(1)
+        private val collectorRelease = CountDownLatch(1)
+
+        @Suppress("InjectDispatcher") // The inline dispatcher is the point: the collector runs on the start thread.
+        private val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { s ->
+                    val here = Thread.currentThread().name.startsWith("revokt-start-")
+                    if (s.lifecycle == RevoktLifecycle.STARTED && here) {
+                        inCollector.countDown()
+                        collectorRelease.await()
+                        onStarter(revokt)
+                    }
+                }
+            }
+        val future: CompletableFuture<*> = revokt.startAsync()
+
+        init {
+            assertTrue(inCollector.await(30, TimeUnit.SECONDS), "the start thread is in the collector")
+            released.countDown()
+        }
+
+        /** A `close()` on its own thread, once it waits: for the start thread, the loader having ended. */
+        fun closer(name: String): Thread =
+            thread(name = name) { revokt.close() }.also { closer ->
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (revokt.state.value.lifecycle != RevoktLifecycle.CLOSED) {
+                    check(System.nanoTime() < deadline) { "close() did not publish CLOSED" }
+                    Thread.sleep(5)
+                }
+                closer.join(300)
+            }
+
+        fun release() {
+            collectorRelease.countDown()
+            future.failure()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `every close, a concurrent second one too, returns only once the start thread has ended`() {
+        val busy = BusyStarter()
+        val closers = listOf("closer-a", "closer-b").map(busy::closer)
+        try {
+            for (closer in closers) assertTrue(closer.isAlive, "${closer.name} waits for the busy start thread")
+        } finally {
+            busy.release()
+        }
+        for (closer in closers) {
+            closer.join(30_000)
+            assertFalse(closer.isAlive, closer.name)
+        }
+        assertTrue(startThreads(busy.revokt).isEmpty())
+        assertEquals(null, busy.future.failure())
+    }
+
+    @Test
+    fun `a close from the start thread while another close waits for that thread returns, deadlocking neither`() {
+        val reentered = CountDownLatch(1)
+        val busy =
+            BusyStarter {
+                it.close()
+                reentered.countDown()
+            }
+        val closer = busy.closer("closer")
+        assertTrue(closer.isAlive)
+        busy.release()
+        assertTrue(reentered.await(10, TimeUnit.SECONDS), "the start thread's own close() returned")
+        closer.join(30_000)
+        assertFalse(closer.isAlive)
+        assertTrue(startThreads(busy.revokt).isEmpty())
+    }
+
+    @Test
+    fun `startAsync after close fails even while the closed attempt's start thread is still busy`() {
+        val busy = BusyStarter()
+        busy.closer("closer")
+        try {
+            val e = busy.revokt.startAsync().failure()
+            assertTrue(e is IllegalStateException && "closed" in e.message.orEmpty(), "$e")
+            assertEquals(1, startThreads(busy.revokt).size, "no second thread")
+            assertFalse(busy.future.isDone, "the first attempt is still in flight")
+        } finally {
+            busy.release()
+        }
+        assertEquals(null, busy.future.failure(), "the first attempt still ends as its start() does")
+    }
+
+    /** Runs [body] with an `InheritableThreadLocal` set whose `childValue` throws [refused]: no thread is constructed. */
+    private fun refusingThreads(
+        refused: Throwable,
+        body: () -> Unit,
+    ) {
+        // The I/O executor's thread exists before the thread-local does, so only the start thread's construction fails.
+        io.submit {}.get(10, TimeUnit.SECONDS)
+        val local =
+            object : InheritableThreadLocal<String>() {
+                override fun childValue(parentValue: String?): String? = throw refused
+            }
+        local.set("caller")
+        try {
+            body()
+        } finally {
+            local.remove()
+        }
+    }
+
+    /** An OBSERVE instance whose logger runs [onFailure] at each `startAsync` warning, given the instance. */
+    private fun loggingFailures(onFailure: (Revokt) -> Unit): Revokt {
+        val self = AtomicReference<Revokt>()
+        val builder = bare().enforcement(Enforcement.OBSERVE)
+        builder.logger = RevoktLogger { _, message, _ -> if (message.startsWith("startAsync")) onFailure(self.get()) }
+        return builder.open().also(self::set)
+    }
+
+    @Test
+    fun `a start thread that cannot be constructed fails that call's future, and a later call starts afresh`() {
+        val refused = IllegalStateException("childValue")
+        val revokt = bare().enforcement(Enforcement.OBSERVE).open()
+        refusingThreads(refused) {
+            assertSame(refused, revokt.startAsync().failure())
+            assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+            assertTrue(startThreads(revokt).isEmpty())
+        }
+        assertEquals(null, revokt.startAsync().failure())
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+    }
+
+    @Test
+    fun `a logger that throws a fatal error at a failed construction leaves no attempt behind`() {
+        val revokt = loggingFailures { throw InternalError("logger") }
+        refusingThreads(IllegalStateException("childValue")) {
+            assertFailsWith<InternalError>("a fatal error of the logger propagates") { revokt.startAsync() }
+        }
+        assertEquals(null, revokt.startAsync().failure(), "a later call starts afresh")
+        assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
+    }
+
+    @Test
+    fun `a logger that throws a fatal error at a failed start leaves the attempt's future failed with the start's`() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, _ -> } // The logger's own error, on the start thread.
+        try {
+            val builder =
+                bare()
+                    .seed(ScriptedSeed({ headerSeed(channel = "DEFAULT") }).source)
+                    .enforcement(Enforcement.OBSERVE)
+            builder.logger =
+                RevoktLogger { _, message, _ -> if (message.startsWith("startAsync")) throw InternalError("logger") }
+            val revokt = builder.open()
+            repeat(2) {
+                val e = revokt.startAsync().failure()
+                assertTrue(e is IllegalStateException && e.message.orEmpty().startsWith("SEED_CHANNEL_MISMATCH"), "$e")
+                startThreads(revokt).forEach { it.join(5_000) }
+            }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+    }
+
+    @Test
+    fun `a logger that calls startAsync back gets the failure it is logging, with no attempt and no second warning`() {
+        val answers = CopyOnWriteArrayList<CompletableFuture<*>>()
+        val revokt = loggingFailures { answers += it.startAsync() }
+        val refused = IllegalStateException("childValue")
+        refusingThreads(refused) { assertSame(refused, revokt.startAsync().failure()) }
+        assertSame(refused, answers.single().failure())
+        assertEquals(RevoktLifecycle.CREATED, revokt.lifecycleNow)
+        revokt.close()
+        val closed = revokt.startAsync().failure()
+        assertEquals(2, answers.size)
+        assertSame(closed, answers.last().failure())
+    }
+
+    @Test
+    fun `a close from the logger of a startAsync after close waits for a start thread that still has to end`() {
+        val inExecutor = CountDownLatch(1)
+        val executorRelease = CountDownLatch(1)
+        val self = AtomicReference<Revokt>()
+        val builder = bare().enforcement(Enforcement.OBSERVE)
+        builder.logger = RevoktLogger { _, message, _ -> if (message.startsWith("startAsync")) self.get().close() }
+        // The start thread hands its future's completion to this executor once its attempt is over: held there, it is
+        // alive with no attempt in flight.
+        val holding =
+            Executor { task ->
+                if (Thread.currentThread().name.startsWith("revokt-start-")) {
+                    inExecutor.countDown()
+                    executorRelease.await()
+                }
+                io.execute(task)
+            }
+        // Not in [opened]: were this to deadlock, the clean-up's close() would hang too.
+        val revokt =
+            builder
+                .revocationEngine(StubEngine())
+                .ioExecutor(holding)
+                .build()
+                .also(self::set)
+        val future = revokt.startAsync()
+        assertTrue(inExecutor.await(30, TimeUnit.SECONDS))
+        val closer = thread(name = "closer", isDaemon = true) { revokt.close() }
+        // CLOSED is published once all but the wait for the start thread is done.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (revokt.state.value.lifecycle != RevoktLifecycle.CLOSED) {
+            check(System.nanoTime() < deadline) { "close() did not publish CLOSED" }
+            Thread.sleep(5)
+        }
+        val late = AtomicReference<Throwable?>()
+        val caller = thread(name = "caller", isDaemon = true) { late.set(revokt.startAsync().failure()) }
+        awaitParked(caller)
+        executorRelease.countDown()
+        for (t in listOf(caller, closer)) {
+            t.join(10_000)
+            assertFalse(t.isAlive, "${t.name} does not deadlock with the start thread")
+        }
+        assertTrue(late.get() is IllegalStateException, "${late.get()}")
+        assertEquals(null, future.failure())
+        assertTrue(startThreads(revokt).isEmpty())
     }
 
     @Test
