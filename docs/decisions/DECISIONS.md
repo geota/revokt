@@ -2723,3 +2723,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     among them (`nsNSSComponent.cpp`); no clear on new CRLite or OneCRL data was found. rustls (`2ca1df7`) partitions a
     resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
     resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.
+
+- 2026-12-27 (builder's reading, API review batch A, for the lead to confirm): **`init` on the context `sslContext()` returns throws `KeyManagementException`
+  (B183).** The façade forwarded it, so any client could replace revokt's trust manager for every client the memo hands
+  the same context.
+  - Why that exception: `SSLContext.init` and `SSLContextSpi.engineInit` declare it for an initialisation that fails, so a
+    caller already has to handle it. `IllegalStateException` or `UnsupportedOperationException` would be an unchecked throw
+    the contract does not name.
+  - Every call is refused, one that passes only nulls too: it would set the platform's default trust manager.
+  - The replacement of #624 no longer keeps a consumer's own managers for later contexts; only a forwarded `init` needed it.
+  - upki, webpki, Firefox: not applicable (no JSSE context).

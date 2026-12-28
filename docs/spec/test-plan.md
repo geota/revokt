@@ -769,7 +769,7 @@ tests; **live checks** are informational.
     taken before it, `java.net.http` over one client, and Conscrypt; the key managers and the session timeout and cache
     size are kept; after `close()` a session still resumes; a consumer's own context over the trust manager still resumes
     (the residual). `CurrentContextTest` [a recording provider]: no lock is held while the provider makes a context; a
-    context made under an older view never replaces a newer one's; `init` during a replacement holds; a session limit is
+    context made under an older view never replaces a newer one's; `init` on the façade throws `KeyManagementException` and reaches no provider context; a session limit is
     written to the new context only when a consumer changed it; a null server session context is tolerated.
     `PreloadIndexWiringTest`: without a seed, a connection opened between a reset's publish and its drop of the preload
     set, the healing sync failing, leaves no session for the next connection.

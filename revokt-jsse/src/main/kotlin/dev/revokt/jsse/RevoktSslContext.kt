@@ -14,6 +14,7 @@ import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.net.InetAddress
 import java.net.Socket
+import java.security.KeyManagementException
 import java.security.Provider
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
@@ -29,10 +30,12 @@ import javax.net.ssl.TrustManager
 
 /**
  * The `SSLContext` that [Revokt.sslContext] returns (spec trust-managers.md "The fetcher over a wired client", "Resumed
- * sessions"): a façade that forwards every call to the provider's context [contexts] holds at that call, and records each
- * socket factory it hands out in [RevoktSocketFactories], so the `HttpsURLConnection` fetchers can recognise a factory
- * a revokt instance made. The provider and protocol are the provider's context's, so a check on either reads as before.
- * The engines and sockets are the provider's own; the socket factory is a [CurrentSocketFactory].
+ * sessions"): a façade that forwards every call but `init` to the provider's context [contexts] holds at that call, and
+ * records each socket factory it hands out in [RevoktSocketFactories], so the `HttpsURLConnection` fetchers can recognise
+ * a factory a revokt instance made. `init` throws: the context is initialised already, and shared by every client over
+ * the same delegate and key managers, so another trust manager would replace revokt's for all of them. The provider and
+ * protocol are the provider's context's, so a check on either reads as before. The engines and sockets are the
+ * provider's own; the socket factory is a [CurrentSocketFactory].
  */
 internal class RevoktSslContext(
     contexts: CurrentContext,
@@ -44,7 +47,12 @@ internal class RevoktSslContext(
             km: Array<KeyManager>?,
             tm: Array<TrustManager>?,
             sr: SecureRandom?,
-        ) = contexts.init(km, tm, sr)
+        ): Unit =
+            throw KeyManagementException(
+                "this SSLContext is revokt's: it is already initialised, and every client over its trust manager " +
+                    "shares it; pass key managers to revokt.sslContext(delegate, keyManagers), or make your own with " +
+                    "SSLContext.getInstance",
+            )
 
         override fun engineGetSocketFactory(): SSLSocketFactory =
             CurrentSocketFactory(contexts).also(RevoktSocketFactories::record)
@@ -98,29 +106,20 @@ internal fun Revokt.sessionView(): SessionView? {
  *
  * [view] is what a handshake would be decided under now, compared with `==`, or null while revokt evaluates nothing
  * ([sessionView]). It is read at each [context] call, on the thread that opens a connection: never on the loader, never
- * in a handshake. No lock is held while the provider makes a context, since that can run a consumer's code (a
- * `SecureRandom`): two threads may each make one, and one of them is dropped.
+ * in a handshake. No lock is held while the provider makes a context, since that runs the provider's code: two threads
+ * may each make one, and one of them is dropped. Each is initialised with [first]'s own [keyManagers] and
+ * [trustManagers].
  */
 internal class CurrentContext(
     first: SSLContext,
-    keyManagers: Array<KeyManager>?,
-    trustManagers: Array<TrustManager>?,
+    private val keyManagers: Array<KeyManager>?,
+    private val trustManagers: Array<TrustManager>?,
     private val view: () -> Any?,
 ) {
-    /** What `SSLContext.init` takes. */
-    private class Managers(
-        val keys: Array<KeyManager>?,
-        val trust: Array<TrustManager>?,
-        val random: SecureRandom?,
-    ) {
-        fun init(context: SSLContext) = context.init(keys, trust, random)
-    }
-
-    /** One provider context, the [view] it was made under, what it was initialised with, and its socket factory. */
+    /** One provider context, the [view] it was made under, and its socket factory. */
     private class Live(
         val view: Any?,
         val context: SSLContext,
-        val managers: Managers,
     ) {
         val sockets: SSLSocketFactory = context.socketFactory
     }
@@ -129,7 +128,7 @@ internal class CurrentContext(
     val protocol: String = first.protocol
 
     /** [first] has no session yet, so the view read here is right for it. */
-    private val live = AtomicReference(Live(view(), first, Managers(keyManagers, trustManagers, null)))
+    private val live = AtomicReference(Live(view(), first))
 
     /** The context a connection opened now uses. */
     fun context(): SSLContext = current().context
@@ -143,30 +142,17 @@ internal class CurrentContext(
             val held = live.get()
             val now = view()
             if (now == null || now == held.view) return held
-            val next = Live(now, replacement(held), held.managers)
+            val next = Live(now, replacement(held))
             if (live.compareAndSet(held, next)) return next
         }
     }
 
     private fun replacement(held: Live): SSLContext {
         val next = SSLContext.getInstance(protocol, provider)
-        held.managers.init(next)
+        next.init(keyManagers, trustManagers, null)
         next.clientSessionContext?.limitsOf(held.context.clientSessionContext)
         next.serverSessionContext?.limitsOf(held.context.serverSessionContext)
         return next
-    }
-
-    /** `SSLContext.init` on the façade: a consumer's own managers, which every later context then takes too. */
-    fun init(
-        km: Array<KeyManager>?,
-        tm: Array<TrustManager>?,
-        sr: SecureRandom?,
-    ) {
-        val managers = Managers(km?.copyOf(), tm?.copyOf(), sr)
-        do {
-            val held = live.get()
-            managers.init(held.context)
-        } while (!live.compareAndSet(held, Live(held.view, held.context, managers)))
     }
 
     /**
