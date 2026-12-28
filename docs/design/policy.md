@@ -33,8 +33,8 @@ The app states a condition in CEL. It is asked about each certificate on a path,
 | `p256-issuers` | No P-256 issuer under a root the platform ships, close to the browsers' change | `cert.isIssuer && root.isSystem && cert.key == "EC_P256"` |
 | `p256-anywhere` | No P-256 anywhere | `cert.key == "EC_P256"` |
 
-**The engine holds no condition of its own.** These two are examples in the guide, `docs/guide/distrusting-keys.md`, each as CEL and
-as compiled JSON ready to paste. A test proves them (§10).
+**The engine holds no condition of its own.** These two, and `p256-any-issuer` without `root.isSystem`, are examples in the guide,
+`docs/guide/distrusting-keys.md`, each as CEL and as compiled JSON ready to paste. A test proves them (§10).
 
 **Version 1 has three facts, and each has few values.** So a condition has only 44 possible inputs: 11 key algorithms, issuer or
 leaf, system root or not. The compiler evaluates all 44 and writes down which are distrusted. That table is the compiled form.
@@ -365,19 +365,19 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
   an `UNKNOWN` origin, apart and together, also under `!`, and for an expression that is false for every set of values.
 - Fuzz targets for the key reader and for `DistrustCondition.parse`, each in the same PR as its parser.
 - `RevoktCelTest`: each refusal of §3; for generated expressions, the table equals direct CEL evaluation on all 44 inputs.
-- `GuideExamplesTest`, in `revokt-cel`, reads `docs/guide/distrusting-keys.md` itself, so there is no second copy:
+- `GuideExamplesTest`, in `revokt-jsse`, reads `docs/guide/distrusting-keys.md` itself, so there is no second copy:
   - In the guide `<!-- condition: p256-issuers -->` stands before a `cel` block, and a `json` block follows. A `cel` or `json` block
     outside such a pair, a repeated name, or a set of names other than the test's fails.
-  - The compiled expression's `toJson()` must equal the JSON block, character for character.
+  - The compiled expression's `toJson()` must equal the JSON block, character for character: a test of its own, in `revokt-cel`.
   - `parse` of the JSON block goes into a policy, which evaluates these chains and must give:
 
-    | Chain | `p256-issuers` | `p256-anywhere` |
-    |---|---|---|
-    | P-256 intermediate, system root | `POLICY` | `POLICY` |
-    | P-256 system root | `POLICY` | `POLICY` |
-    | P-256 intermediate, added root | passes | `POLICY` |
-    | P-256 leaf, RSA issuers | passes | `POLICY` |
-    | no P-256 | passes | passes |
+    | Chain | `p256-issuers` | `p256-any-issuer` | `p256-anywhere` |
+    |---|---|---|---|
+    | P-256 intermediate, system root | `POLICY` | `POLICY` | `POLICY` |
+    | P-256 system root | `POLICY` | `POLICY` | `POLICY` |
+    | P-256 intermediate, added root | passes | `POLICY` | `POLICY` |
+    | P-256 leaf, RSA issuers | passes | passes | `POLICY` |
+    | no P-256 | passes | passes | passes |
 
   - The guide is a declared input of the test task. `ci.yml` skips Gradle for a PR that changes only documentation, so its `changes`
     job must count `docs/guide/` as code.

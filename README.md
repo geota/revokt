@@ -410,6 +410,7 @@ reads committed results. [`docs/dev/local.md`](docs/dev/local.md) covers the loc
   [references](docs/spec/references.md) (the verification log) and the [changelog](docs/spec/CHANGELOG.md).
   [`docs/design/`](docs/design) holds non-normative notes for later milestones, and
   [`docs/decisions/`](docs/decisions) the decision log and the divergences from the reference implementations.
+- [Distrusting a kind of key](docs/guide/distrusting-keys.md): a guide for app developers, with examples to paste.
 - [`ROADMAP.md`](ROADMAP.md): the milestones in plain language, with progress.
 - [`docs/adr/`](docs/adr): the architecture decisions behind the spec and the process.
 - [`docs/dev/`](docs/dev): the corpora, fixtures, dependencies and the keyability audit.

@@ -55,7 +55,7 @@ jobs:
           # Every path changed between the event's base and head (so a later push cannot change the answer), and the old
           # path of a rename. Documentation is a Markdown file outside a source set and the corpus, or a file under
           # docs/ that is not a script (verifyHeaderLocations reads *.py and *.sh); the spec and docs/dev/status.md
-          # stay covered by specStatusCheck.
+          # stay covered by specStatusCheck. docs/guide/ is code: GuideExamplesTest runs its examples.
           compare=$(gh api "repos/$REPO/compare/$BASE...$HEAD")
           files=$(jq -r '.files[]? | .filename, (.previous_filename // empty)' <<< "$compare")
           listed=$(jq '.files // [] | length' <<< "$compare")
@@ -63,7 +63,7 @@ jobs:
           if [ -z "$files" ] || [ "$listed" != "$CHANGED" ]; then code=true; fi   # a truncated or empty list runs everything
           while IFS= read -r f; do
             case $f in
-              corpus/*|src/*|*/src/*|*.py|*.sh) code=true ;;
+              corpus/*|docs/guide/*|src/*|*/src/*|*.py|*.sh) code=true ;;
               docs/*|*.md) ;;
               *) code=true ;;
             esac

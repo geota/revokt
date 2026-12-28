@@ -1,0 +1,273 @@
+<!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Distrusting a kind of key
+
+Your app can refuse servers whose certificates use a kind of key you no longer trust. This page shows how, with P-256 as the
+example. P-256 is a widely used elliptic curve. revokt has no P-256 rule of its own: nothing here happens until you turn it on.
+
+revokt is not released yet, and the API and the JSON on this page can change before 1.0. Every example here is run by a test.
+
+## Why you may want this
+
+**The browsers have set a date.** From 2027-03-15 Chrome stops trusting P-256 CA keys under the public roots it ships with
+([announcement](https://blog.google/security/keeping-https-connections-safe-in-chrome/)), and Firefox stops accepting public
+certificates issued through a P-256 CA
+([announcement](https://groups.google.com/a/mozilla.org/g/dev-security-policy/c/Hz2eddjL68c)). Neither change reaches your app by
+itself. Neither is about a server's own P-256 key.
+
+**P-256 might be broken one day.** Then anyone could work out a private key from a certificate, and you would want to stop
+trusting P-256 the same day, without waiting for a system update.
+
+## How it works
+
+A server sends a chain of certificates: its own first, then the CAs that issued it, up to a root that the device trusts. You write
+a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, the connection is
+refused.
+
+A condition can use three facts:
+
+| Fact | Meaning |
+|---|---|
+| `cert.key` | the kind of key, such as `"EC_P256"` or `"RSA"` |
+| `cert.isIssuer` | true for a CA certificate, false for the server's own |
+| `root.isSystem` | true when the root came with the device or the JDK, false when somebody added it, such as your company's CA |
+
+Each example below has two parts. The first is the condition in CEL, a small expression language, for people to read. The second is
+the same condition as JSON. **Your app needs only the JSON**: copy the whole line.
+
+## The examples
+
+### P-256 CAs under public roots
+
+Start here. It is close to what the browsers do in March 2027. Servers with a P-256 key of their own still work, and so does your
+private CA.
+
+<!-- condition: p256-issuers -->
+```cel
+cert.isIssuer && root.isSystem && cert.key == "EC_P256"
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+```
+
+It is not exactly the browsers' rule. They look at their own list of roots, and revokt looks at the device's or the JDK's. If your
+app bundles a public root that the device does not ship, use the next example.
+
+### Any P-256 CA
+
+This also refuses your private CA if its key, or the key of a CA below it, is P-256. See
+[Let your private CA through](#let-your-private-ca-through).
+
+<!-- condition: p256-any-issuer -->
+```cel
+cert.isIssuer && cert.key == "EC_P256"
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM","ISSUER_ADDED"]}}
+```
+
+### No P-256 at all
+
+> [!WARNING]
+> **This breaks a large part of the web.** In a random sample of 65,589 public certificates from October 2026, about 4 in 10 had a
+> P-256 key or were issued by one. Your own servers may be among them. Keep this for the day P-256 is really broken, and measure it
+> before that day.
+
+<!-- condition: p256-anywhere -->
+```cel
+cert.key == "EC_P256"
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}}
+```
+
+### Which servers each one refuses
+
+| Server's chain | `p256-issuers` | `p256-any-issuer` | `p256-anywhere` |
+|---|---|---|---|
+| P-256 CA under a public root | refused | refused | refused |
+| P-256 public root | refused | refused | refused |
+| P-256 CA under your private root | works | refused | refused |
+| only the server's own key is P-256 | works | works | refused |
+| no P-256 | works | works | works |
+
+## Turn it on
+
+### 1. Watch first
+
+Do not enforce a new condition at once. Put it in the **shadow policy**: revokt then works out what it would refuse, and refuses
+nothing. Set it where you build your `Revokt`, after any `policy` of your own:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#watch -->
+```kotlin
+// Revokt { ...; watch(CONDITION_JSON) }
+fun Revokt.Builder.watch(conditionJson: String) {
+    val condition = DistrustCondition.parse(conditionJson)
+    shadowPolicy = policy.newBuilder().distrustWhen(condition).build()
+}
+```
+
+There are two reasons to do it this way:
+
+- **You learn what would break** before a user does.
+- **revokt learns which roots came with the device.** It looks at them when it starts, and only if a condition is set by then. If you
+  set the first condition later, revokt can no longer be sure which roots were added. To be safe, it then treats your private CA
+  like a public one, until the app starts again with a condition already set.
+
+A listener tells you which servers would be refused:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#listen -->
+```kotlin
+// revokt.addListener(NewRefusals { host, rules -> report(host, rules) }, executor)
+class NewRefusals(
+    private val report: (host: String?, rules: Set<Rule>) -> Unit,
+) : RevoktListener {
+    override fun onVerdict(event: RevoktEvent) {
+        val shadow = event.shadowVerdict
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+    }
+}
+```
+
+`rules` can also name rules that did not cause the refusal. Look for these two:
+
+- `POLICY`: a certificate on the path matches your condition.
+- `POLICY_UNCHECKED`: revokt could not check the whole path. See [Limits](#limits).
+
+`revokt.status().shadowWouldRejects` has the totals for each rule. The host names are your users' data: report them with care.
+
+### 2. Then enforce
+
+When the reports show only what you expect, make the condition part of the real policy. It takes effect for new connections:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#enforce -->
+```kotlin
+fun enforce(
+    revokt: Revokt,
+    conditionJson: String,
+) {
+    val condition = DistrustCondition.parse(conditionJson)
+    revokt.policy =
+        revokt.policy
+            .newBuilder()
+            .distrustWhen(condition)
+            .build()
+}
+```
+
+A policy holds one condition. Setting another replaces it, so the new one must include what the old one refused. In your next
+release, set `policy` with the condition where you build your `Revokt`.
+
+### Let your private CA through
+
+If a condition refuses a CA that you run and trust, exempt its root:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#exempt -->
+```kotlin
+fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
+    return newBuilder().exempt(Rule.POLICY, Exemption.anchorIn(listOf(sha256))).build()
+}
+```
+
+- The whole condition stops applying to servers under that root. All other revokt rules still apply.
+- It replaces an earlier exemption for `POLICY`. For several roots, pass all their hashes in one list.
+- Set it in the shadow policy too, so that you measure what you will enforce.
+- It does not help against `POLICY_UNCHECKED`, which cannot be exempted.
+
+## What a refused user sees
+
+The connection fails, as it does for a server with a bad certificate. revokt shows no message and offers no "continue anyway".
+Trying again does not help. Your code gets an `SSLException`, and among its causes is a `RevoktCertificateException` with a text like
+`revokt rejected the chain: POLICY (path FOUND)`.
+
+Without help from you, that looks like a network problem. You can tell the two apart and say so, for example "This server's
+security certificate is no longer accepted":
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#explain -->
+```kotlin
+fun refusedByCondition(failure: Throwable): Boolean =
+    generateSequence(failure) { it.cause }
+        .filterIsInstance<RevoktCertificateException>()
+        .any { it.verdict?.rule == Rule.POLICY || it.verdict?.rule == Rule.POLICY_UNCHECKED }
+```
+
+## Emergency runbook
+
+For the day P-256 is broken and you cannot wait for an app update. revokt does not send you an alert or a new condition: you need
+your own way to reach your installed apps. The steps below were tried from end to end in a test, `GuideRunbookTest`.
+
+### Before: prepare this now
+
+1. **Ship the code that receives an instruction.** An instruction is the JSON of a condition, a number that goes up each time, and
+   the name of your app.
+2. **Sign the instruction**, and put the public key in the app. Do not use a P-256 key for this. Sign every instruction, also one
+   that only adds a refusal: a forged one could cut your app off.
+3. **Make sure the instruction can still arrive.** The server that sends it must work under `p256-anywhere`, so neither its own
+   certificate nor its CAs may use P-256. Test that with the condition enforced.
+4. **Watch `p256-anywhere` in the shadow policy.** You then know what it breaks, and revokt knows your private CAs.
+
+### During: send the instruction
+
+In the app:
+
+1. **Check** the signature, the app's name and the number. Refuse a number that is lower than the last one, or the same number with
+   other content.
+2. **Store** the instruction, in one step that cannot stop halfway. Keep the last one that worked. revokt stores no condition for
+   you.
+3. **Enforce** it, as [above](#2-then-enforce). If that throws, the old policy is still in force: report it.
+4. **Close the open connections**, since the change is only for new ones. With OkHttp, stop your requests with
+   `dispatcher.cancelAll()`, then call `connectionPool.evictAll()`. If you built an `SSLContext` of your own around
+   `revokt.trustManager`, replace it: it can bring back an old session for up to a day.
+5. **At every start**, set the newest stored instruction before the first request. If it cannot be read, talk only to the server that
+   sends instructions.
+
+Then check that it works:
+
+- This returns true:
+
+  <!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#check -->
+  ```kotlin
+  fun isEnforcing(revokt: Revokt): Boolean =
+      revokt.state.value.lifecycle == RevoktLifecycle.STARTED &&
+          revokt.enforcement == Enforcement.ENFORCE &&
+          revokt.policy.distrustCondition != null &&
+          revokt.policy.outcome(Rule.POLICY) == Outcome.REJECT &&
+          revokt.policy.outcome(Rule.POLICY_UNCHECKED) == Outcome.REJECT
+  ```
+
+- A new connection to a test server with a P-256 key fails with `POLICY`.
+- The server that sends instructions still answers.
+
+### After: undo it
+
+Send a new instruction with a higher number and the condition you want now. Never send the old one again: the app refuses its lower
+number, and so it should.
+
+## Limits
+
+**revokt refuses what it cannot check.** While a condition is enforced, a server whose path revokt cannot check in full is refused
+with `POLICY_UNCHECKED`. Otherwise an attacker could hide a bad key by sending a confusing chain. Watching first shows you whether
+this happens to your servers. These cases are known:
+
+- **Android, a CA for one domain only.** If your network security config trusts a CA in one `<domain-config>`, revokt cannot see that
+  you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `POLICY`. Exempt its root.
+- **Android 16, Certificate Transparency and `<domain-config>`.** Android can require a public record of a certificate. Some servers
+  send the proof of it during the handshake, not in the certificate. If your config has any `<domain-config>`, revokt cannot confirm
+  the path of such a server, and refuses it. An exemption does not help.
+- **Android, a trust manager of your own.** If you give revokt a simple `X509TrustManager`, without the `checkServerTrusted` that also
+  takes a host name, it cannot always name the path. Those servers are refused. `revokt.validate()` warns about this with
+  `CONDITION_ON_PLAIN_DELEGATE`.
+- **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
+  restarts. Exempt your private CA if this must never affect it.
+
+**What a condition does not cover:**
+
+- connections that do not go through revokt, such as a `WebView`, and connections made before `revokt.start()`;
+- connections that are already open;
+- the key exchange. If P-256 is broken, recorded traffic that used it can be read, and no certificate check can see that. On the JVM,
+  the system property `jdk.tls.namedGroups` chooses the curves. Android's own TLS has no such setting.
