@@ -25,6 +25,17 @@ internal fun interface PathEvidence {
         path: List<PathMatchCertificate?>,
         index: Int,
     ): List<String?>
+
+    /**
+     * The records that hit [cert], a certificate of a decision with no path (onecrl.md §4 "With no path"), as [hits]
+     * gives them. No order says which certificate issued it, so a dataset with a clause on the parent (the CRLSet's
+     * serials) asks [anyIssuer] whether any certificate that may have issued [cert] satisfies it; the predicate is asked
+     * first, since the other half may verify a signature. For the others a path of [cert] alone says all.
+     */
+    fun hitsWithoutPath(
+        cert: PathMatchCertificate,
+        anyIssuer: ((PathMatchCertificate) -> Boolean) -> Boolean,
+    ): List<String?> = hits(listOf(cert), 0)
 }
 
 /**

@@ -86,14 +86,33 @@ internal class CrlSetFile private constructor(
         index: Int,
     ): List<String?> {
         val cert = requireNotNull(path[index])
+        val parent = path.getOrNull(index + 1)
+        return hits(cert, parent != null && isListed(parent.spkiHash, cert.serial))
+    }
+
+    /**
+     * [hits] for a certificate on no path: its serial counts when it is listed under the SPKI hash of a certificate that
+     * may have issued it. A serial is unique within its issuer only, so another certificate's key says nothing.
+     */
+    override fun hitsWithoutPath(
+        cert: PathMatchCertificate,
+        anyIssuer: ((PathMatchCertificate) -> Boolean) -> Boolean,
+    ): List<String?> {
+        val serial = cert.serial
+        return hits(cert, anyIssuer { isListed(it.spkiHash, serial) })
+    }
+
+    private fun hits(
+        cert: PathMatchCertificate,
+        serialListed: Boolean,
+    ): List<String?> {
         val out = ArrayList<String?>(3)
         if (cert.spkiHash in blockedSpkis) out += BLOCKED_SPKIS
         if (limitedSubjects.isNotEmpty()) {
             val allowed = limitedSubjects[cert.subjectRaw.toByteString().sha256()]
             if (allowed != null && cert.spkiHash !in allowed) out += LIMITED_SUBJECTS
         }
-        val parent = path.getOrNull(index + 1)
-        if (parent != null && isListed(parent.spkiHash, cert.serial)) out += SERIALS
+        if (serialListed) out += SERIALS
         return out
     }
 

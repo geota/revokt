@@ -300,7 +300,9 @@ public sealed class Finding {
     /**
      * One hit of the L1/L2 path layer (spec §4, onecrl.md §4): one per (rule, certificate, record), ordered by path in
      * the order found, then leaf to terminal, then by rule precedence. A hit on a path other than `Verdict.path` fires
-     * no rule by itself.
+     * no rule by itself. On a `NO_ISSUER` or `PARSE_FAILED` verdict with no path, or a `PATH_BUDGET_EXCEEDED` one whose
+     * leaf the parser rejects, the presented certificates are tested instead, then the anchors that issued one: each
+     * hit fires its rule with [onReportedPath] false.
      */
     public class PathHit private constructor(
         builder: Builder,
