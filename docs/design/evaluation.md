@@ -35,11 +35,17 @@ and is inside them at the evaluation's clock read. A platform path and a `verifi
 validated them. A path the walker built may not be the one the platform validated, and the server chooses which
 certificates the walker sees first.
 
-When a policy has a condition ([policy.md](policy.md)) and the first path is the platform's, a path from the re-walk is eligible
-only if the **platform accepts it for this host**: revokt passes its certificates to `PlatformTrust.verifiedChain` with the same
-host, and the answer must be the same path, its root compared as in §5. So the anchors of a `<domain-config>` hold for the
-alternative too. At most four paths are asked about per policy and evaluation; one that was not asked about is not eligible. The
-JVM and Android's plain delegate have no such call; there the alternative stays as the walker built it (§7).
+**Android, when a policy has a condition** ([policy.md](policy.md)) and the delegate can name its path: a path from the re-walk is
+eligible only if the **platform accepts it for this host**. revokt passes its certificates to `PlatformTrust.verifiedChain`, and
+the answer must be the same path, its root compared as in §5. So the anchors of a `<domain-config>` hold for the alternative too.
+
+- An alternative the platform did not confirm is not eligible. The first path stays the reported one, and its hit stands.
+- One alternative is asked about per policy, the first that would be in group 1 below. The two policies share an answer.
+- The same holds when the first path was reconstructed because step 4 failed (the CT gap, [android.md](../spec/android.md)). The
+  question usually fails there too.
+
+Two residuals stay (§7): a reconstructed **first** path is not confirmed, and the JVM and Android's plain delegate have nothing to
+ask, so there an alternative stays as the walker built it.
 
 **Reported** is the first eligible path in the first of these groups that is not empty:
 
@@ -107,12 +113,13 @@ the question can be asked of any terminal, also one that is not in the snapshot 
 | `ADDED` | the platform says which roots it ships, and this is not one |
 | `UNKNOWN` | the platform does not say |
 
-- **Source.** `PlatformTrust.systemAnchors(): List<X509Certificate>?`, a default method returning null. On the JVM it is the
+- **Source.** `PlatformTrust.systemAnchors(): SystemAnchors?`, a default method returning null. It holds the roots read and
+  `complete`, false when an entry could not be read. On the JVM the roots are the
   `cacerts` entries whose alias carries the JDK's ` [jdk` mark; on Android the `system:` aliases of `AndroidCAStore`.
 - A root is matched by canonical subject (`PlatformTrust.canonicalSubject`, else the exact bytes) and exact public key, not by its
   bytes as a whole: Android can report the server's copy of a root it ships, and a
   byte match would call that `ADDED`.
-- An entry that cannot be read makes the index partial: a match is still `SYSTEM`, and everything else is `UNKNOWN`.
+- When `complete` is false a match is still `SYSTEM`, and everything else is `UNKNOWN`.
 - The index is rebuilt with the snapshot, also when only the marks changed. An unreadable terminal is `UNKNOWN`.
 - A store that cannot be read, or holds no marked entry (Linux distributions replace `cacerts`), gives `UNKNOWN` for all.
 - **It does not depend on revokt's data.** A distrust list, a preload set or a missing file never changes the answer, so
@@ -145,8 +152,8 @@ already true of a new OneCRL record today. An exemption by anchor says "this anc
 
 **A residual, already there today.** An alternative path is one the walker built: signatures, names, CA constraints and now
 the dates are checked. The platform's other rules are not repeated on it: algorithm constraints, and Android's anchors per
-domain. §3's question to the platform closes this on Android for a policy with a condition, and only there. The platform did
-accept the presented chain. This goes to the spec's §10.
+domain. On Android §3 closes this for a policy with a condition, except for a reconstructed first path and the plain delegate. The
+platform did accept the presented chain. This goes to the spec's §10.
 
 Promised, and each a property to test on the generated chains of §9.1:
 
@@ -188,6 +195,7 @@ would steer the choice of path without rejecting anything.
 3. `Answered` keeps the decision from before the path layer, and the presented chain is read once per evaluation.
 4. The path layer runs with no L1/L2 generation when the policy configures a path rule.
 5. The anchor snapshot holds the index of shipped roots.
-6. The re-walk of a platform path can ask the platform about an alternative (§3). Conscrypt is expected to answer with the path it
-   was given when that path's root is allowed for the host. A test on each image must show it before anything relies on it. If it
-   does not, the question is dropped and §7's residual stands.
+6. The re-walk can ask the platform about an alternative (§3). Today's step 4 callback answers only for the presented chain, or with
+   a cached result, and the spec bounds the platform calls of a handshake (§5.1). Both contracts are revised first. Conscrypt is
+   expected to answer with the path it was given; a test on each image must show it. If this cannot be built, no alternative is
+   eligible on Android under a condition, and the hit stands.
