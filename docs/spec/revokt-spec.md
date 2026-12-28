@@ -563,7 +563,7 @@ remaining a subsequence.
   fire and readiness never waits for data; V `NO_REQUIRED_DATASETS`: a CRLite source configured and
   `CRLITE ∉ requiredDatasets` → `WARNING` (data loss would be silent). V `NO_REVOCATION_SOURCE`: no `CRLITE`, `ONECRL`, `CRLSET` or `DENYLIST`
   source, local or fetching, and `requiredDatasets` empty or `outcome(NO_DATA) == ALLOW` → `WARNING` under every
-  enforcement (no certificate is checked, and no rule says so; `RevoktValidateTest`). V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`:
+  enforcement (no certificate is checked unless the store already holds data, and no rule says so; `RevoktValidateTest`). V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`:
   an in-memory store, the default or an explicit `RevoktStorage.inMemory()`, with a fetching source → `WARNING` under
   every enforcement (a full re-download per restart, no crash recovery); a `JvmStorage.directory(…)` store never fires it
   (`RevoktValidateTest`).

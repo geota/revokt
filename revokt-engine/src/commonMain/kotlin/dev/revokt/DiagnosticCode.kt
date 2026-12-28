@@ -92,9 +92,9 @@ public enum class DiagnosticCode {
     STORAGE_UNSET,
 
     /**
-     * No source of revocation data at all (no seed, no Remote Settings, no CRLSet source, no bundled denylist), and
-     * `NO_DATA` cannot reject for it, since nothing is required or the rule allows: no certificate is checked for
-     * revocation, and nothing else says so.
+     * No source of revocation data is configured (no seed, no Remote Settings, no CRLSet source, no bundled denylist),
+     * and `NO_DATA` cannot reject for it, since nothing is required or the rule allows: no certificate is checked for
+     * revocation unless the store already holds data, and nothing else says so.
      */
     NO_REVOCATION_SOURCE,
 }

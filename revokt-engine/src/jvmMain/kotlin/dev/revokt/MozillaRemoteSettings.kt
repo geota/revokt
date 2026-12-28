@@ -23,9 +23,9 @@ import kotlin.jvm.JvmField
  * [Builder.attachmentBaseUrl], [Builder.allowedDomains] holding the mirror host and
  * `x5uHostRewrite("content-signature-2.cdn.mozilla.net", mirrorHost)`, and verifies and installs as `SIGNED` under the
  * default [sourceId]. The https and no-userinfo rule on every URL here is checked when the `Revokt` is built, and the
- * x5u port rule when an x5u URL is fetched; this type checks only the allowed domains and the rewrites ([Builder]). A
- * value type: equality is by content. A configuration input only: its values are read by the engine, not by callers
- * (#221), so a caller derives a mirror from [DEFAULT] with [newBuilder].
+ * x5u port rule when an x5u URL is fetched; this type checks the datasets, the pins, the allowed domains and the
+ * rewrites ([Builder]). A value type: equality is by content. A configuration input only: its values are read by the
+ * engine, not by callers (#221), so a caller derives a mirror from [DEFAULT] with [newBuilder].
  */
 public class MozillaRemoteSettings private constructor(
     builder: Builder,
