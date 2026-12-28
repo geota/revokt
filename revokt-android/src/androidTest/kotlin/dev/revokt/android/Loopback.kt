@@ -129,6 +129,82 @@ internal class TlsServer(
 }
 
 /**
+ * A loopback server that never finishes an answer: each connection gets [prefix], then one byte every 50 ms, so a read
+ * timeout never fires. It speaks TLS when it has a [leaf]. With [awaitRequest] it first reads a request head; with
+ * [tunnel] it then grants the `CONNECT` it read and waits for the tunnel's first byte.
+ */
+internal class DripServer(
+    private val prefix: ByteArray,
+    leaf: DevicePki.Leaf? = null,
+    private val awaitRequest: Boolean = true,
+    private val tunnel: Boolean = false,
+) : AutoCloseable {
+    val connections = AtomicInteger()
+
+    private val server: ServerSocket =
+        if (leaf == null) {
+            ServerSocket(0, BACKLOG, loopback)
+        } else {
+            SSLContext
+                .getInstance("TLS")
+                .apply { init(arrayOf(FixedKeyManager(leaf.chain, leaf.keys.private)), null, null) }
+                .serverSocketFactory
+                .createServerSocket(0, BACKLOG, loopback)
+        }
+
+    init {
+        thread(name = "drip-server", isDaemon = true) {
+            while (!server.isClosed) {
+                val socket =
+                    try {
+                        server.accept()
+                    } catch (e: IOException) {
+                        break
+                    }
+                connections.incrementAndGet()
+                thread(name = "drip-server-connection", isDaemon = true) { socket.use(::drip) }
+            }
+        }
+    }
+
+    val port: Int get() = server.localPort
+
+    private fun drip(socket: Socket) {
+        try {
+            if (awaitRequest && readHead(socket.getInputStream()) == null) return
+            val out = socket.getOutputStream()
+            if (tunnel) {
+                out.write("HTTP/1.1 200 OK\r\n\r\n".toByteArray())
+                if (socket.getInputStream().read() < 0) return
+            }
+            out.write(prefix)
+            while (!server.isClosed) {
+                out.write('a'.code)
+                out.flush()
+                Thread.sleep(GAP_MILLIS)
+            }
+        } catch (e: IOException) {
+            // The client hung up.
+        }
+    }
+
+    override fun close() {
+        server.close()
+    }
+
+    companion object {
+        private const val BACKLOG = 50
+        private const val GAP_MILLIS = 50L
+
+        /** The header of a 16 KiB TLS handshake record. */
+        val TLS_RECORD_HEADER: ByteArray = byteArrayOf(0x16, 3, 3, 0x40, 0)
+
+        /** A gzip header up to its file name (FLG = FNAME), which ends at the first zero byte. */
+        val GZIP_FILE_NAME: ByteArray = byteArrayOf(0x1f, 0x8b.toByte(), 8, 8, 0, 0, 0, 0, 0, 0)
+    }
+}
+
+/**
  * A loopback HTTP proxy that answers each `CONNECT` with [answer]: a head other than a 200 is written and the connection
  * closed; a 200 opens a tunnel to the target port on the loopback address. It records every request line.
  */
