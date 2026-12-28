@@ -904,6 +904,69 @@ class ReadinessPublicationTest {
             revokt.close()
         }
     }
+
+    /**
+     * A started instance whose required dataset has no data, so `ready` is false, then made ready by the policy setter
+     * on its own thread, which an inline collector holds at that publication: [block] runs while it is held, before the
+     * setter could complete readiness.
+     */
+    @Suppress("InjectDispatcher") // The state collector pauses the setter's thread inline after the state flow CAS.
+    private fun heldReadySetter(block: (Revokt, CompletableFuture<*>) -> Unit) {
+        val revokt =
+            bare()
+                .enforcement(Enforcement.OBSERVE)
+                .revocationEngine(StubEngine())
+                .build()
+        val observed = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        revokt.start()
+        val pending = revokt.readyFuture()
+        assertFalse(revokt.state.value.ready, "the required dataset has no generation")
+        val collector =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                revokt.state.collect { state ->
+                    if (state.ready) {
+                        observed.countDown()
+                        release.await(30, TimeUnit.SECONDS)
+                    }
+                }
+            }
+        val setter = thread(name = "ready-setter") { revokt.policy = noneRequired }
+        try {
+            assertTrue(observed.await(10, TimeUnit.SECONDS), "the collector observed ready")
+            assertFalse(pending.isDone, "the collector still holds the setter before readiness completion")
+            block(revokt, pending)
+            assertTrue(setter.isAlive, "still held")
+        } finally {
+            release.countDown()
+            setter.join(10_000)
+            collector.cancel()
+            revokt.close()
+        }
+        assertNull(revokt.readyFuture().get(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `readyFuture succeeds when close ends while a policy setter's ready publication is held`() {
+        heldReadySetter { revokt, pending ->
+            CompletableFuture.runAsync { revokt.close() }.get(10, TimeUnit.SECONDS)
+            assertNull(pending.get(10, TimeUnit.SECONDS), "the application had observed ready before close()")
+            assertNull(revokt.readyFuture().get(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `a ready state a later publish replaced still fixes readiness before close`() {
+        heldReadySetter { revokt, pending ->
+            CompletableFuture
+                .runAsync {
+                    revokt.policy = RevoktPolicy.DEFAULT
+                    assertFalse(revokt.state.value.ready)
+                    revokt.close()
+                }.get(10, TimeUnit.SECONDS)
+            assertNull(pending.get(10, TimeUnit.SECONDS))
+        }
+    }
 }
 
 /** No required dataset: `needsData` is false and `ready` is true once started. */
