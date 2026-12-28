@@ -489,7 +489,24 @@ tests; **live checks** are informational.
   INTEGER, `INVALID` to the verifier and accepted by the JDK → a hit for A and none for an unrelated anchor; an undecided signature on a certificate the parser rejects, or a presented certificate
   that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
   key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
-  holder adds makes the verdict an accept, for each dataset and preset; **(y2)** the same chain with 65 junk carrying the root's name and the
+  holder adds makes the verdict an accept, for each dataset and preset, one to three unlisted certificates out of date for the
+  listed one's name and key under another anchor included; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
+  expired or not yet valid, issued by the anchor B and not listed, before I or after it → the rule, with the path through I;
+  I_x in date, both ends included → accepted; **(id2)** (id1) with nothing listed → accepted, the path through I
+  reported; **(id3)** leaf → I_x → B alone with nothing listed → accepted, status, path and key as if in date, `REVOKED` for
+  the key still firing; **(id4)** (id3) with a listed certificate presented that the
+  walker refuses, or issued by a listed anchor → its rule, `onReportedPath = false`, and with a path in date → accepted; a certificate the parser
+  rejects counts for a listed anchor unless its key is ruled out, one that cannot be split for any; 20 certificates
+  out of date for I under another CA and 20 for that CA, which spend the re-walk's budget, before I → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, with
+  I's rule or A's when listed, and the same before no I with a listed I only the preload holds; (id3) with 40
+  preload certificates for I's name, all out of date → the re-walk completes, accepted; an
+  exempt `ONECRL` hit on the leaf does not hide a `DENYLIST` hit on I, and `anchorIn(B)` does not exempt `ONECRL` while
+  the reported path is the one out of date under B; **(id5)** a `PLATFORM`, verified or fallback path
+  through I_x → taken as it is, and I_x beside a listed `PLATFORM` path → rejected; **(id6)** an expired anchor or leaf →
+  no effect; **(id7)** a `PRELOAD` terminal out of date → no clean path, and an `ANCHOR` path out of date beside a listed
+  `PRELOAD` path → rejected; **(id8)** (B177) a path out of date does not stand for one hidden by a certificate that is not
+  strict DER, and leaf → I_x → B with I presented again under P, not strict DER, P only in the preload, and P or the anchor above it
+  listed → `NOT_DER`, a clean `PRELOAD` path beside it or not, and accepted with nothing listed; `InDateEvidenceTest` has (id1) and (id4) over the JDK's trust manager and TLS; **(y2)** the same chain with 65 junk carrying the root's name and the
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
