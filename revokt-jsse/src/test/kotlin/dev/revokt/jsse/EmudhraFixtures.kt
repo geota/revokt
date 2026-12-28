@@ -582,15 +582,22 @@ internal class AnsweringEngine(
 internal fun <T> withBundledDenylist(
     bytes: ByteArray,
     block: () -> T,
+): T = withBundled(DENYLIST_RESOURCE, bytes, block)
+
+/** Runs [block] with a thread context class loader that serves [bytes] as [resource] and nothing else. */
+internal fun <T> withBundled(
+    resource: String,
+    bytes: ByteArray,
+    block: () -> T,
 ): T {
     val dir = Files.createTempDirectory("revokt-533-denylist")
     val thread = Thread.currentThread()
     val previous = thread.contextClassLoader
     try {
-        val file = dir.resolve(DENYLIST_RESOURCE)
+        val file = dir.resolve(resource)
         Files.createDirectories(file.parent)
         Files.write(file, bytes)
-        thread.contextClassLoader = DenylistLoader(dir)
+        thread.contextClassLoader = ResourceLoader(dir, resource)
         return block()
     } finally {
         thread.contextClassLoader = previous
@@ -598,14 +605,15 @@ internal fun <T> withBundledDenylist(
     }
 }
 
-private class DenylistLoader(
+private class ResourceLoader(
     private val dir: Path,
+    private val resource: String,
 ) : ClassLoader(null) {
     // A file URL, never a network one.
     override fun findResource(name: String) =
         dir
             .resolve(name)
-            .takeIf { name == DENYLIST_RESOURCE }
+            .takeIf { name == resource }
             ?.toUri()
             ?.toURL()
 }

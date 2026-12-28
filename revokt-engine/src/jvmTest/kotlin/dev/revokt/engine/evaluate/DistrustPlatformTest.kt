@@ -10,6 +10,7 @@ import dev.revokt.Dataset
 import dev.revokt.Exemption
 import dev.revokt.Finding
 import dev.revokt.Outcome
+import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
@@ -23,6 +24,7 @@ import dev.revokt.engine.walker.bytesHash
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.SplitMix64
 import dev.revokt.testing.SymOids
+import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.CertificateException
 import kotlin.test.Test
@@ -103,7 +105,8 @@ class DistrustPlatformTest : NoPathFixtures() {
 
     @Test
     fun `a first path the platform did not name is unchecked until it accepts it`() {
-        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val c = cw.root("C")
+        val loose = cw.w.withOuterAlgorithm(cw.cross(i, c), LOOSE)
         val routes =
             mapOf<String, ((List<ByteArray>) -> List<ByteArray?>?, RevoktPolicy) -> Evaluated>(
                 "step 4 failed" to { answer, p ->
@@ -113,7 +116,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                     run(listOf(end, iB), null, p, chain = { error("not called") }, answer = answer)
                 },
                 "not strict DER" to { answer, p ->
-                    run(listOf(end, loose, iB), policy = p, chain = { ders(end, loose, a) }, answer = answer)
+                    run(listOf(end, loose, iB), policy = p, chain = { ders(end, loose, c) }, answer = answer)
                 },
             )
         for ((name, route) in routes) {
@@ -130,6 +133,41 @@ class DistrustPlatformTest : NoPathFixtures() {
             run(listOf(end, iB), snapshot = layers(), chain = { refuse() }).rules(rejected = false),
         )
         assertEquals(0, asked)
+    }
+
+    @Test
+    fun `the platform's own path, not strict DER, is held to its root's date beside a path it did not confirm`() {
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val oldB = cw.expired { cw.cross(i, b) }
+        val chain = { ders(end, loose, a) }
+        for (other in listOf(iB, oldB)) {
+            for (presented in listOf(listOf(end, loose, other), listOf(end, other, loose))) {
+                val e = run(presented, chain = chain)
+                assertTrue(Rule.NOT_DER in e.rules(rejected = true))
+                assertEquals(PathStatus.NOT_DER, e.verdict.path.status)
+                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).rules)
+                val hit =
+                    assertNotNull(
+                        e.verdict.findings
+                            .filterIsInstance<Finding.PathHit>()
+                            .singleOrNull(),
+                    )
+                assertEquals(Rule.DISTRUST to false, hit.rule to hit.onReportedPath)
+                assertEquals(a.bytesHash, hit.certSha256.toByteString())
+            }
+        }
+        // Another path the platform verifies is one it can use, and a root with no date is no hit.
+        assertEquals(emptySet(), run(listOf(end, loose, iB), chain = chain) { it }.rules(rejected = false))
+        val undated = layers().distrusting(cw.root("C"))
+        val none = run(listOf(end, loose, iB), snapshot = undated, chain = chain)
+        assertEquals(setOf(unchecked), none.rules(rejected = false))
+        // Nor is a last certificate that revokt cannot place, or cannot read.
+        for (named in listOf(ders(end, loose), ders(end, loose) + UNREADABLE)) {
+            for (snapshot in listOf(dated, layers().distrusting(a, i))) {
+                val e = run(listOf(end, loose, iB), snapshot = snapshot, chain = { named })
+                assertEquals(setOf(unchecked), e.rules(rejected = false))
+            }
+        }
     }
 
     @Test
@@ -462,7 +500,7 @@ class DistrustPlatformTest : NoPathFixtures() {
     fun `an accepted chain has a path the platform verifies for this host to a root its date spares`() {
         var accepted = 0
         var open = 0
-        worlds { world, name, mode, loose ->
+        worlds { world, name, mode, _ ->
             for (lists in Outcome.entries) {
                 val e = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.REJECT))
                 if (e.verdict is Verdict.Accepted) {
@@ -475,7 +513,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 if (v is Verdict.Accepted && world.valid.all(world::dated)) {
                     open++
                     assertTrue(unchecked in v.rules, "$name: every path of the platform's is dated")
-                    assertTrue(loose || mode != Mode.HOST, "$name: the platform named a dated path")
+                    assertTrue(mode != Mode.HOST, "$name: the platform named a dated path")
                 }
             }
         }

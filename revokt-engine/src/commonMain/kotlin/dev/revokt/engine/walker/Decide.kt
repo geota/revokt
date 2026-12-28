@@ -52,6 +52,7 @@ import okio.ByteString.Companion.toByteString
  * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
  * [reportedPath] is the root it ends at ([placedAsRoot]), which only the distrust dates ask (§4.2): a path of the walker's
  * or the fallback's always ends at an anchor of the index.
+ * [setAside] is a path the platform named that was not used, since it is not strict DER, for the distrust dates.
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -71,7 +72,24 @@ internal class PathDecision(
     val mtc: Boolean = false,
     val confirms: (() -> Boolean)? = null,
     val placed: () -> Boolean = { true },
+    val setAside: SetAside? = null,
 )
+
+/** A path step 4's platform verified that is not strict DER, by its failing [clause]: only its [leaf] and its [root] are held. */
+internal class SetAside(
+    val clause: DerClause,
+    val leaf: PathMatchCertificate,
+    root: () -> ParsedCertificate?,
+    placed: (ParsedCertificate?) -> Boolean,
+) {
+    private val last by lazy(LazyThreadSafetyMode.NONE, root)
+
+    /** The last certificate; null when it cannot be read. */
+    val root: PathMatchCertificate? by lazy(LazyThreadSafetyMode.NONE) { last?.let(MatchKeys::of) }
+
+    /** [PathDecision.placed] of it. */
+    val placed: Boolean by lazy(LazyThreadSafetyMode.NONE) { placed(last) }
+}
 
 /**
  * The inputs of [decide] besides the chain and the anchor snapshot.
@@ -354,6 +372,9 @@ private class Decider(
     /** A failing clause on a step-4 or step-6 path that was not used because it is not strict DER (the later one's). */
     private var notDerPath: DerClause? = null
 
+    /** The step-4 path of [notDerPath], when that is the one. */
+    private var setAside: SetAside? = null
+
     /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
     private var unkeyable: KeyabilityClause? = null
 
@@ -452,6 +473,8 @@ private class Decider(
                 val parsed = CertificateParser.parse(der)
                 derViolation(parsed, der)?.let {
                     notDerPath = it
+                    val root = { (CertificateParser.parse(ders.last()) as? CertificateParse.Parsed)?.certificate }
+                    setAside = SetAside(it, leaf, root) { last -> placedAsRoot(last, index, context.verifier) }
                     return null
                 }
                 last = (parsed as? CertificateParse.Parsed)?.certificate
@@ -902,6 +925,7 @@ private class Decider(
             mtc = draft.mtc,
             confirms = question?.takeIf { draft.ders.isNotEmpty() }?.let { { it.accepts(draft.ders) } },
             placed = draft.placed,
+            setAside = setAside,
         )
     }
 

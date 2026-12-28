@@ -21,6 +21,7 @@ import dev.revokt.engine.walker.PathMatchCertificate
 import dev.revokt.engine.walker.PlatformQuestion
 import dev.revokt.engine.walker.PresentedReads
 import dev.revokt.engine.walker.RewalkEnd
+import dev.revokt.engine.walker.SetAside
 import dev.revokt.engine.walker.Unpathed
 import dev.revokt.engine.walker.WalkPath
 import dev.revokt.engine.walker.absorb
@@ -219,10 +220,10 @@ internal class PathTester(
 
     /** Whether the last path added is in date, was tested throughout and carries no hit of a rule outside [rules]. */
     fun lastWithin(rules: Set<Rule>): Boolean =
-        paths.last().let { it.path.inDate && !it.incomplete && rules.containsAll(it.rules) }
+        paths.last().let { it.path.inDate && !it.incomplete && rules.containsAll(it.evidenceRules) }
 
-    /** Whether any path carries an L1/L2 hit of a rule outside [rules]. */
-    fun anyBeyond(rules: Set<Rule>): Boolean = paths.any { !rules.containsAll(it.rules) }
+    /** Whether any path carries a hit of a rule outside [rules], the dates' on a path in date alone (§4.2). */
+    fun anyBeyond(rules: Set<Rule>): Boolean = paths.any { !rules.containsAll(it.evidenceRules) }
 
     /** The paths added, in the order found. */
     fun paths(): List<FoundPath> = paths.map { it.path }
@@ -312,6 +313,9 @@ private class TestedPath(
 
     /** The L1/L2 rules with a hit on it. */
     val rules: Set<Rule> get() = hits.mapTo(HashSet()) { it.first }
+
+    /** [rules], and the dates' when it is one that counts where no path is in date. */
+    val evidenceRules: Set<Rule> get() = if (datedInDate) rules + Rule.DISTRUST else rules
 
     /** The rules of the condition and of the dates that hit it. */
     val ownRules: Set<Rule> get() =
@@ -523,7 +527,9 @@ internal fun layerPaths(
     first.forEach(tester::add)
     val questions = Questions(decision, rules, tester)
     val rewalk = decision.rewalk
-    val settle = { layered: Layered -> besideNotStrict(layered, evidence).also(publish) }
+    val settle = { layered: Layered ->
+        (besideSetAside(layered, decision.setAside, rules) ?: besideNotStrict(layered, rules)).also(publish)
+    }
     // The first path is the one path so far: a hit on it, or its dates, means no found path is clean. A first path in
     // date that only L1/L2 could not be tested on runs none: its ENGINE_ERROR stands (B170). A leaf hit ends the search
     // only on a path in date: its rule may be allowed or exempt, and past a path out of date the platform's may carry
@@ -678,18 +684,20 @@ private fun noneInDate(
  * and carries no rule beyond those [layered] fires (none, on a clean path), as a copy presented beside the honest
  * certificate leaves one, [layered] stands. When none is and one carries such a rule, the status is `NOT_DER`, as step
  * 6 decides when such a path ends at an anchor (B171); a spent budget is `PATH_BUDGET_EXCEEDED`, as step 6's second
- * walk is. The policy's condition takes no part. Either only adds to what [layered] decided: its keys, which step 7
+ * walk is. The policy's condition takes no part, and the distrust dates do when no path is in date: an expired copy
+ * beside the certificate that is not strict DER would hide a dated root in the same way (spec §4.2). Either only adds to what [layered] decided: its keys, which step 7
  * queries, and its fired rules, an unkeyable leaf's `PARSE_FAILED` among them, and its failure stay, so a policy that
  * allows `NOT_DER` allows no more than before. A throw is an incomplete check over the evidence so far.
  */
 @Suppress("TooGenericExceptionCaught") // §5.5: a throw short of a fatal one keeps the evidence completed.
 private fun besideNotStrict(
     layered: Layered,
-    evidence: Map<Dataset, PathEvidence>,
+    rules: PathRules,
 ): Layered {
-    val rewalk = layered.decision.rewalk?.takeIf { evidence.isNotEmpty() } ?: return layered
+    val asked = PathRules(rules.evidence, dates = rules.dates.takeIf { !layered.decision.inDate })
+    val rewalk = layered.decision.rewalk?.takeIf { !asked.none } ?: return layered
     val before = layered.result
-    val tester = PathTester(PathRules(evidence))
+    val tester = PathTester(asked)
     var stands = false
     var clause: DerClause? = null
     var failure: Throwable? = null
@@ -724,6 +732,27 @@ private fun besideNotStrict(
         status,
         clause,
     )
+}
+
+/**
+ * [layered] with the status `NOT_DER` when the platform's own path, which step 4 [setAside] as not strict DER, ends at a
+ * root past its date and no confirmed path answered the dates (spec §4.2 "Which path counts"); null otherwise. Any other path
+ * is then the server's to add, one the platform refuses included.
+ */
+private fun besideSetAside(
+    layered: Layered,
+    setAside: SetAside?,
+    rules: PathRules,
+): Layered? {
+    val before = layered.result
+    if (rules.dates == null || setAside == null) return null
+    if (before.distrustTested || Rule.DISTRUST in before.rules) return null
+    val path = FoundPath(listOf(setAside.leaf, setAside.root), TerminalKind.ANCHOR) { setAside.placed }
+    val tester = PathTester(PathRules(emptyMap(), dates = rules.dates))
+    tester.add(path)
+    if (!tester.datedInDate(0)) return null
+    val hits = together(before.hits, tester.result().hits)
+    return pathless(Layered(layered.decision, before.copy(hits = hits)), PathStatus.NOT_DER, setAside.clause)
 }
 
 /** [hits] and [more], a finding both have once, those of a root past its date last (`Finding.PathHit`). */

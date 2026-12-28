@@ -195,6 +195,37 @@ class DistrustPathTest {
     }
 
     @Test
+    fun `an expired certificate does not hide a dated root above one that is not strict DER`() {
+        val loose = cw.w.withOuterAlgorithm(i, DistrustPlatformTest.LOOSE)
+        val old = cw.expired { cw.cross(i, b) }
+        val lists = layers(Dataset.ONECRL to listing(cw.root("Z")))
+        for (snapshot in listOf(layers(), lists)) {
+            for (presented in listOf(listOf(end, loose, old), listOf(end, old, loose))) {
+                val without = run(*presented.toTypedArray(), snapshot = snapshot)
+                assertEquals(emptySet(), assertIs<Verdict.Accepted>(without.verdict).rules)
+                val e = run(*presented.toTypedArray(), snapshot = snapshot.distrusting(a))
+                e.rejectedBy(Rule.NOT_DER, Rule.DISTRUST_UNCHECKED)
+                assertEquals(PathStatus.NOT_DER, e.verdict.path.status)
+                assertEquals(
+                    listOf(hit(a, onReportedPath = false)),
+                    e.verdict.findings.filterIsInstance<Finding.PathHit>(),
+                )
+                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).rules)
+            }
+            // Another certificate that is not strict DER leads to a root with no date, so the platform can use that.
+            val looseB = cw.w.withOuterAlgorithm(iB, DistrustPlatformTest.LOOSE)
+            val open = run(end, loose, old, looseB, snapshot = snapshot.distrusting(a))
+            assertEquals(setOf(Rule.DISTRUST_UNCHECKED), assertIs<Verdict.Accepted>(open.verdict).rules)
+        }
+        // One out of date itself is no path the platform uses.
+        val oldLoose = cw.w.withOuterAlgorithm(cw.expired { cw.cross(i, a) }, DistrustPlatformTest.LOOSE)
+        assertEquals(
+            setOf(Rule.DISTRUST_UNCHECKED),
+            assertIs<Verdict.Accepted>(run(end, oldLoose, old).verdict).rules,
+        )
+    }
+
+    @Test
     fun `an allowed or exempt hit of another rule does not pick a path past the date`() {
         // The path to A is listed and dated, B's is listed alone. Neither is clean, so the first found is reported, and it
         // answers with every hit of its own.
