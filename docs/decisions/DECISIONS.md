@@ -2836,10 +2836,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 
 - 2026-12-27 (maintainer, CEL milestone): **an app can say which keys to distrust by a condition written in CEL and
   compiled to a table; the engine holds no such condition of its own (B189).** The parts: `KeyAlgorithm` and its reader,
-  `DistrustCondition` (§4.1). The compiler, `revokt-cel`, is to come.
-  - The engine reads a table over 44 inputs and has no CEL dependency.
+  `DistrustCondition`, and `revokt-cel` with `RevoktCel.compile` (§4.1).
+  - The engine reads a table over 44 inputs and has no CEL dependency; an Android app needs `revokt-cel` in its unit test
+    only.
   - webpki has the same lever at a coarser grain: the caller passes the signature algorithms it accepts. Firefox and
     Chrome compile the decision in. None has a policy language.
+- 2026-12-27 (lead, CEL milestone; the maintainer accepted the four keys on 2026-12-28): **`dev.cel:cel` 0.15.0, its four signing
+  keys each pinned to one version (B190).** 0.16.0 (2026-12-15) is under two weeks old. No signer has a fingerprint its project
+  publishes, so CONTRIBUTING §3's check cannot be met literally, as for Conscrypt; the evidence is in
+  `docs/dev/deps.md`. What remains: a takeover of a signer's key and of their Maven Central account before that release
+  would not be noticed. An update of any of the four needs a new check. It adds about 8.3 MB of jars, Guava, protobuf-java, ANTLR and SnakeYAML among them, to
+  `revokt-cel` alone. No reference has the dependency.
 - 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **how a key is classified (B191).**
   - X.509's `rsa` (`2.5.8.1.1`) is `RSA`, not `UNKNOWN`: JDK 17, 21, 25 and 27 each read such a key as an RSA key, so
     `UNKNOWN` would let a key the platform uses escape a condition on `RSA`.
@@ -2850,8 +2857,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **the limits of a condition (B192).**
   - Equality is by the table as written, not the effective one: two conditions that differ only for `EC_UNNAMED` are not
     equal although they distrust the same keys.
-  - A condition whose `toJson()` would be over `parse`'s 16 KiB is refused, so what
+  - A condition whose `toJson()` would be over `parse`'s 16 KiB is refused when it is compiled or parsed, so what
     `toJson()` writes always parses.
+  - A list literal of mixed types is refused: CEL types its elements `dyn`, which would let
+    `cert.key in [true, "RSA"]` compile.
+  - The check of the language reads the parser's tree, before the type checker rewrites names, and the parser keeps
+    repeated unary operators and takes no quoted names. By default CEL drops pairs, so `--cert.isIssuer` compiled.
+  - An expression over 250 levels deep is refused. CEL's parser has the same limit, but does not count repeated unary
+    operators.
   - The text is core §4.1, not a companion file.
 - 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **where a root comes from (B193).** A root is matched by its
   canonical subject and exact key, against the roots the platform ships: AndroidCAStore's `system:` entries, and the JDK's

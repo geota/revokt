@@ -3,6 +3,7 @@
 package dev.revokt.consumer
 
 import dev.revokt.Dataset
+import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.Outcome
 import dev.revokt.PathStatus
@@ -13,6 +14,7 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.SeedSource
 import dev.revokt.Staleness
 import dev.revokt.VerifyResult
+import dev.revokt.cel.RevoktCel
 import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.awaitData
 import dev.revokt.of
@@ -35,6 +37,7 @@ fun main() {
     check(RevoktLimits.MAX_CHANGESET_RECORDS == 1_024) { "MAX_CHANGESET_RECORDS is not 1,024" }
     check(Outcome.entries.size == 2) { "Outcome is not the closed two-value enum" }
     testKit()
+    distrustCondition()
     facade()
     println("kotlin-consumer: ok")
 }
@@ -49,6 +52,12 @@ private fun testKit() {
     val row = RecordedFixtures.row("a").single()
     check(row.walk.startsWith("Found(") && row.pathStatus == PathStatus.FOUND) { "recorded row (a): ${row.walk}" }
     generatedWorld()
+}
+
+/** revokt-cel (spec §4.1): the compiler brings CEL at run time, and the condition it makes needs none to be read. */
+private fun distrustCondition() {
+    val condition = RevoktCel.compile("""cert.isIssuer && cert.key == "EC_P256"""")
+    check(DistrustCondition.parse(condition.toJson()) == condition) { "the compiled condition does not round trip" }
 }
 
 /** The §9.1 generator is `@RevoktTestingApi`: a consumer opts in. */

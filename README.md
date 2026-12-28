@@ -353,6 +353,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | `revokt-android`, `revokt-android-work` | Android | Platform trust, storage, lifecycle and WorkManager sync | 0.3 |
 | `revokt-testing` | JVM | `FakeRevokt`, fixtures and the chain generator | 0.3 |
 | `revokt-bc` | JVM | Optional: a BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves | 0.3 |
+| `revokt-cel` | JVM | Optional, for an app's tests: compiles a CEL expression to a `DistrustCondition` | 0.4 |
 
 ## Platform support
 

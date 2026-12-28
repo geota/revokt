@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /**
  * `verifyDependencyScopes`'s scan of the generated POMs and Gradle module files (#146): JMH or kotlinx-benchmark named in
  * a published file fails it, however it got there (a constraint, a platform, a BOM entry). In process, since a TestKit
- * probe cannot generate those files offline.
+ * probe cannot generate those files offline. And its rule for dev.cel (spec §3 "Dependency scopes").
  */
 class VerifyDependencyScopesTaskTest {
     private fun task(dir: File, vararg files: Pair<String, String>): VerifyDependencyScopesTask {
@@ -67,5 +67,18 @@ class VerifyDependencyScopesTaskTest {
         task.constraints.set(setOf("org.openjdk.jmh:jmh-core"))
         val failure = assertFailsWith<GradleException> { task.verify() }
         assertTrue(failure.message.orEmpty().contains("declare [org.openjdk.jmh:jmh-core]"), failure.message)
+    }
+
+    @Test
+    fun `dev-cel passes only as an implementation dependency of revokt-cel`() = withDir { dir ->
+        val task = task(dir)
+        task.runtimeDependencies.set(setOf("dev.cel:cel"))
+        val elsewhere = assertFailsWith<GradleException> { task.verify() }
+        assertTrue(elsewhere.message.orEmpty().contains("belongs only in revokt-cel*"), elsewhere.message)
+        task.projectName.set("revokt-cel")
+        task.verify()
+        task.apiDependencies.set(setOf("dev.cel:cel"))
+        val api = assertFailsWith<GradleException> { task.verify() }
+        assertTrue(api.message.orEmpty().contains("[dev.cel:cel] is an api dependency of revokt-cel"), api.message)
     }
 }
