@@ -19,6 +19,7 @@ import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.store.signedBlob
 import okio.ByteString.Companion.decodeHex
 import java.io.IOException
 import kotlin.test.Test
@@ -81,7 +82,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         val run = preloadSync(preloadServer())
         run.assert(SyncOutcome.INSTALLED)
         assertEquals(1, run.storeFailures)
-        assertTrue(intermediates.readBlob(pres[0].hash.decodeHex()).contentEquals(pres[0].body))
+        assertTrue(intermediates.readBlob(signedBlob(pres[0].body)).contentEquals(pres[0].body))
     }
 
     @Test

@@ -18,9 +18,22 @@ internal class InMemoryStorage : StorageBackend {
     private val guard = ReadWriteGuard()
     private val files = HashMap<String, ByteArray>()
 
-    override fun read(name: String): ByteArray? {
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? {
         StoreKeys.requireKey(name)
-        return guard.read { files[name]?.copyOf() }
+        return guard.read {
+            files[name]?.let {
+                if (it.size >
+                    maxBytes
+                ) {
+                    it.copyOf(maxBytes.toInt() + 1)
+                } else {
+                    it.copyOf()
+                }
+            }
+        }
     }
 
     override fun write(

@@ -17,6 +17,7 @@ import dev.revokt.engine.store.GenerationNames
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.signedBlob
 import dev.revokt.engine.update.UpdateFixtures.log
 import dev.revokt.engine.verify.ContentSignature
 import dev.revokt.engine.verify.ContentSignatureFailure
@@ -172,7 +173,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         next(server, listOf(full, delta, delta2))
         var writtenFirst = false
         server.overrides[attachments + delta2.location] = {
-            writtenFirst = store.readBlob(delta.body.toByteString().sha256()) != null
+            writtenFirst = store.readBlob(signedBlob(delta.body)) != null
             response(200, delta2.body)
         }
         sync(server, now = ts2 + hour).assert(SyncOutcome.INSTALLED)

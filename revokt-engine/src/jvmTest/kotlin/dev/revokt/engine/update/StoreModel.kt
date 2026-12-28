@@ -29,6 +29,7 @@ import dev.revokt.engine.store.PointerJson
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreRead
+import dev.revokt.engine.store.signedBlob
 import dev.revokt.engine.update.UpdateFixtures.log
 import dev.revokt.engine.verify.RawSignature
 import dev.revokt.testing.SplitMix64
@@ -66,7 +67,10 @@ internal class OrderedStorage : StorageBackend {
     private val files = LinkedHashMap<String, ByteArray>()
 
     @Synchronized
-    override fun read(name: String): ByteArray? = files[name]?.copyOf()
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? = files[name]?.copyOf()
 
     @Synchronized
     override fun write(
@@ -228,9 +232,12 @@ internal class StoreModel : SeedFixture() {
             check(n != throwAt) { "injected fault at operation $n" }
         }
 
-        override fun read(name: String): ByteArray? {
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? {
             op(name)
-            val bytes = inner.read(name)
+            val bytes = inner.read(name, maxBytes)
             if (name == "$root/updater.json") updaterRead = true
             return bytes
         }
@@ -1289,7 +1296,7 @@ internal class StoreModel : SeedFixture() {
                 if (settled) return@repeat
                 val blobsStored =
                     last.records.all {
-                        truth.blob(it.body.toByteString().sha256()) ==
+                        truth.blob(signedBlob(it.body)) ==
                             dev.revokt.engine.store.BlobState.MATCH
                     }
                 val o = sync()

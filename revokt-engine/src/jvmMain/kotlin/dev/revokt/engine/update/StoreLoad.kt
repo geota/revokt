@@ -62,6 +62,9 @@ internal class StoredGeneration(
     /** The signed SHA-256 of the placed filter [p]'s attachment: its blob's key. */
     fun sha256(p: PlacedFilter): ByteString = record(p).attachment.sha256
 
+    /** The placed filter [p]'s blob. */
+    fun blob(p: PlacedFilter): SignedBlob = record(p).blob()
+
     /** The blobs this generation names, as lowercase hex: what prune keeps for it. */
     val blobNames: Set<String>
         get() =
@@ -118,6 +121,9 @@ internal fun StoreLayout.place(
     return StoredGeneration(name, file, checkNotNull(crlite), placed)
 }
 
+/** The blob of this record's attachment: its signed SHA-256 and size. */
+internal fun CrliteRecord.blob(): SignedBlob = SignedBlob(attachment.sha256, attachment.size)
+
 /**
  * The dataset's own Load step 2 callback ([StoreLayout.places]) over [file], then the blobs it names
  * ([StoreLayout.blobsOf]), or null when it fails: a non-fatal throw of either is a failed load (store.md: "any failure
@@ -150,7 +156,7 @@ internal fun StoreLayout.stored(name: String): StoreRead<StoredGeneration> =
  * its signed blobs is of its signed size.
  */
 internal fun StoreLayout.blobsMatch(generation: StoredGeneration): Boolean =
-    generation.placed.all { blob(generation.sha256(it)) == BlobState.MATCH } &&
+    generation.placed.all { blob(generation.blob(it)) == BlobState.MATCH } &&
         generation.blobs.all { readBlob(it) != null }
 
 /**
@@ -175,7 +181,7 @@ internal fun StoreLayout.loadFiles(
     // Only CRLite's filters go to the engine; another dataset's generation is its handler's to load (store.md).
     if (dataset != Dataset.CRLITE) return null
     val bodies = LinkedHashMap<String, GenerationFiles.Checked>()
-    for (p in generation.placed) bodies[p.record.id] = checkedBlob(generation.sha256(p)) ?: return null
+    for (p in generation.placed) bodies[p.record.id] = checkedBlob(generation.blob(p)) ?: return null
     val built =
         index
             ?: when (

@@ -14,7 +14,9 @@ public object JvmStorage {
     /**
      * The durable store in directory [dir], which `start()` creates rwx------ when absent; this call does no I/O. Give
      * each process and channel its own dedicated directory, never a volume's mount point, and never one shared across
-     * hosts.
+     * hosts. Where one process loads several copies of revokt, as a server does whose applications each bundle it, give
+     * each copy its own too: the copies cannot see each other's lock, and on POSIX one that finds it taken drops it, so
+     * another process could then write the same store.
      *
      * On POSIX [dir] and every directory under it must be owned by the process's uid and pass [ownership]'s mode rule.
      * If they do not, or another process holds the store's lock, or the directory is not empty and not a revokt store,

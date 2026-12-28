@@ -59,6 +59,7 @@ import dev.revokt.engine.update.SnapshotRef
 import dev.revokt.engine.update.StoreReadThrew
 import dev.revokt.engine.update.StoredGeneration
 import dev.revokt.engine.update.StoredServe
+import dev.revokt.engine.update.blob
 import dev.revokt.engine.update.blobsMatch
 import dev.revokt.engine.update.buildIndex
 import dev.revokt.engine.update.install
@@ -1007,7 +1008,7 @@ internal class SeedLoader(
             /** [r]'s body as written, re-hashed, for [buildIndex]; its encoding is noted. */
             fun read(r: CrliteRecord): ByteArray {
                 val bytes =
-                    stored { checkNotNull(store.readBlob(r.attachment.sha256)) { "the blob of ${r.id} is gone" } }
+                    stored { checkNotNull(store.readBlob(r.blob())) { "the blob of ${r.id} is gone" } }
                 encodings[r.id] =
                     try {
                         ClubcardFilters.encodingOf(bytes)
