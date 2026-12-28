@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Distrusting keys by algorithm, and CEL later
+# Distrusting keys with a CEL condition
 
 Status: a design, not normative (issues #81 and #84). Path selection, incomplete tests, anchor origin and the shadow are
 [evaluation.md](evaluation.md)'s. Section numbers are [the spec](../spec/revokt-spec.md)'s unless they name another file.
@@ -26,100 +26,258 @@ sample counts certificates, not traffic. An app measures its own hosts (§5).
 
 ## 2. The shape
 
-A fixed set of restrictions in the core, as values. No callback and no expression language in this step.
+The app states a condition in CEL. It is asked about each certificate on a path, and true means "distrusted".
 
-- The lever must be in the app before the emergency, so it cannot need a dependency most apps leave out.
-- A value can be compared, printed and serialised by the app. A callback cannot, and the shadow would have to assume that
-  two callbacks always differ.
-- Each scope's needs are known, so revokt can tell a path it tested from one it did not. With a callback it cannot.
+| Meaning | Expression | Ready-made |
+|---|---|---|
+| No P-256 issuer under a root the platform ships, close to the browsers' change | `cert.isIssuer && root.isSystem && cert.key == "EC_P256"` | `DistrustCondition.P256_ISSUERS` |
+| No P-256 anywhere | `cert.key == "EC_P256"` | `DistrustCondition.P256_ANYWHERE` |
+
+**Version 1 has three facts, and each has few values.** So a condition has only 44 possible inputs: 11 key algorithms, issuer or
+leaf, system root or not. The compiler evaluates all 44 and writes down which are distrusted. That table is the compiled form.
+
+- The CEL compiler and runtime run where the condition is written: a build, a laptop, a server. The app holds the table.
+- The core reads and applies a table with no CEL dependency. So the lever is in every app, and Android needs no extra module.
+- No expression runs during a handshake, so none can fail or time out there. The work is one lookup per certificate tested,
+  for each of the two policies, and the walker's budgets already limit the certificates.
+- revokt knows exactly what a condition needs, so it can tell a path it tested in full from one it did not.
+
+**It is close to the browsers' change, not equal to it.** Chrome asks whether the root is in its own store. `root.isSystem` asks
+whether the platform ships it:
+
+- where the platform does not say (evaluation.md §5), a private root counts as shipped, so its chains can be rejected;
+- a public root that the app bundles and the platform does not ship is not covered. Such an app leaves `root.isSystem` out.
+
+Facts with many values (dates, numbers, names) cannot be tabled. They come later, with a runtime (§8).
+
+| Part | Holds | Depends on CEL |
+|---|---|---|
+| `revokt-engine` | the facts, the table, the two ready-made conditions, the rules and the finding | no |
+| `revokt-cel`, new, optional, JVM 17 | the compiler, over `dev.cel:cel`; at first only revokt's own build runs it (§11) | yes; none of its types is in revokt's API |
 
 webpki has the same lever at a coarser grain: the caller passes the signature algorithms it accepts. Firefox and Chrome
-compile the decision in.
+compile the decision in. None of them has a policy language.
 
-## 3. API
+## 3. Writing, compiling and loading
+
+### The facts
+
+| Fact | Type | Value |
+|---|---|---|
+| `cert.key` | string | the key's algorithm, a `KeyAlgorithm` name |
+| `cert.isIssuer` | bool | true for every certificate on the path but the first |
+| `root.isSystem` | bool | whether the platform ships the path's root |
+
+`KeyAlgorithm` is `RSA`, `EC_P256`, `EC_P384`, `EC_P521`, `EC_OTHER`, `EC_UNNAMED`, `ED25519`, `ED448`, `ML_DSA`, `SLH_DSA` or
+`UNKNOWN`, and growable. It comes from the certificate's public key, never from a signature algorithm: `ecdsa-with-SHA256` names
+a hash, not a curve.
+
+| The key's `AlgorithmIdentifier` | `cert.key` |
+|---|---|
+| An EC algorithm (`id-ecPublicKey`, `id-ecDH`, `id-ecMQV`) and a named curve | that curve, or `EC_OTHER` for a valid OID not listed above |
+| An EC algorithm with explicit parameters, such as P-256 written out in full, or with none or NULL | `EC_UNNAMED` |
+| An RSA-PSS key | `RSA` |
+| A valid algorithm OID revokt does not know | `UNKNOWN` |
+| A malformed OID, EC parameters of any other form, or trailing data | none: the key is unreadable |
+
+An unreadable key makes the test incomplete (§4). It is never `UNKNOWN` or `EC_OTHER`. `Cert` reads some of these cases as an
+empty OID or a null curve today, so the facts need their own reader.
+
+**A fact can be uncertain on a certificate revokt can read.** Then revokt evaluates the whole expression once for each consistent
+set of values and takes the OR of the answers. It never expands one comparison on its own.
+
+| Uncertain | Values tried |
+|---|---|
+| `EC_UNNAMED` | every `EC_*` value, itself included |
+| Anchor origin `UNKNOWN` | `root.isSystem` true and false |
+
+So a P-256 key written out in full is distrusted by `cert.key == "EC_P256"` and by its negation. The **effective table** is the
+table after this step. It is computed once, when the condition is made.
+
+### The language
+
+`&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. No macros, functions or regular
+expressions. More can be allowed later without breaking a condition. `RevoktCel.compile` throws `IllegalArgumentException` for:
+
+- anything that does not parse, type-check to bool or fit 4 KiB, a misspelt fact included;
+- a string literal that is not a `KeyAlgorithm` name. CEL itself accepts `cert.key == "EC_P265"`, which would never match;
+- an evaluation error on any of the 44 inputs;
+- a condition whose effective table is empty or full. `cert.key != "EC_UNNAMED"` is true for 40 of the 44 inputs, and would still
+  distrust every key.
+
+### The compiled form
+
+JSON text, read by the core's strict parser:
+
+```json
+{"conditionFormat":1,"facts":1,
+ "expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"",
+ "distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+```
+
+- `conditionFormat` names the purpose and the layout. An exemption in CEL (#81) gets its own type and its own first member, so
+  one can never be loaded as the other.
+- `facts` is the version of the fact table. The compiler writes the lowest one that has every fact and name the expression uses.
+- `distrusts` maps an algorithm to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`.
+- `expression` is for people reading the JSON and for `toString()`. revokt never evaluates it and cannot tell whether it matches
+  the table. It has no getter, since a later format may not have it.
+
+`DistrustCondition.parse` does not trust the compiler. It throws `IllegalArgumentException` for more than 16 KiB, a missing or
+unknown member, a format or `facts` version it cannot apply, an unknown or repeated name, and an effective table that is empty or
+full. Format 1 stays readable for good.
+
+**When revokt learns a new algorithm**, `facts` goes up, and the new `KeyAlgorithm` records what older versions called it:
+`EC_OTHER` for a curve, `UNKNOWN` for anything else. revokt classifies a key by the condition's own version. So
+`cert.key == "EC_OTHER"` still matches a brainpool key after revokt gives that curve a name.
+
+**Two conditions are equal** when their format, `facts` and tables are, however they were written. Conditions of different
+formats are never equal.
+
+### API
 
 ```kotlin
-public enum class KeyScope {           // growable
-    /** Every certificate that issues, on a path to a root the platform ships or whose origin is unknown. As the browsers do. */
-    SYSTEM_ISSUERS,
-    /** Every certificate that issues, whatever the root. */
-    ISSUERS,
-    /** Every certificate on the path, the server's own included. */
-    ALL,
+// revokt-engine
+public class DistrustCondition private constructor(…) {
+    public fun toJson(): String
+    public companion object {
+        @JvmField public val P256_ISSUERS: DistrustCondition
+        @JvmField public val P256_ANYWHERE: DistrustCondition
+        @JvmStatic public fun parse(json: String): DistrustCondition
+    }
 }
-
-public enum class KeyAlgorithm {       // growable
-    RSA, EC_P256, EC_P384, EC_P521, EC_OTHER, EC_UNNAMED, ED25519, ED448, ML_DSA, SLH_DSA, UNKNOWN,
-}
+public enum class KeyAlgorithm { … }   // growable
 
 // RevoktPolicy
-public val distrustedKeys: Map<KeyScope, Set<KeyAlgorithm>>
+public val distrustCondition: DistrustCondition?
 // RevoktPolicy.Builder
-public fun distrustKeys(scope: KeyScope, algorithms: Collection<KeyAlgorithm>): Builder   // replaces that scope's set; empty clears it
+public fun distrustWhen(condition: DistrustCondition?): Builder   // replaces the condition; null clears it
 
-// Finding, growable
-public class DistrustedKey { val certSha256: ByteArray; val algorithm: KeyAlgorithm; val scope: KeyScope; val onReportedPath: Boolean }
+// Finding: one per certificate, built as the others are
+public class DistrustedCertificate private constructor(…) : Finding() {
+    public val certSha256: ByteArray   // a fresh copy at each read
+    public val key: KeyAlgorithm
+    public val isIssuer: Boolean
+    public val onReportedPath: Boolean
+}
+
+// revokt-cel, once it is public
+public object RevoktCel { @JvmStatic public fun compile(expression: String): DistrustCondition }
 ```
 
-The browsers' change, and then the emergency lever:
+- A policy has **one** condition; `||` joins several. So there are no names to manage or replace.
+- The table is not public API. `revokt-cel` builds a condition through a `@RevoktInternalApi` factory. 1.0 promises the class,
+  format 1 and the facts, not how a condition is applied.
+
+### On Android and on the JVM
 
 ```kotlin
-policy.newBuilder().distrustKeys(KeyScope.SYSTEM_ISSUERS, listOf(KeyAlgorithm.EC_P256)).build()
-policy.newBuilder().distrustKeys(KeyScope.ALL, listOf(KeyAlgorithm.EC_P256)).build()
+// Both, with no new dependency
+val condition = DistrustCondition.P256_ISSUERS
+// An app's own, on a JVM with the public revokt-cel
+val condition = RevoktCel.compile("""cert.isIssuer && !(cert.key in ["RSA", "EC_P384", "ML_DSA"])""")
+// An app's own, on Android or a JVM without it: the text of RevoktCel.compile(…).toJson(), made in the build or on a server
+val condition = DistrustCondition.parse(json)
+
+revokt.policy = revokt.policy.newBuilder().distrustWhen(condition).build()
 ```
 
-**Reading the key.** The algorithm comes from the certificate's public key, never from a signature algorithm:
-`ecdsa-with-SHA256` names a hash, not a curve.
-- The curve is read from the parameters, for `id-ecPublicKey`, `id-ecDH` and `id-ecMQV` alike.
-- `EC_OTHER` is a named curve not listed above. It matches only when listed.
-- `EC_UNNAMED` is a key whose parameters do not name a curve, such as P-256 written out in full. It matches whenever any `EC_*`
-  value is listed, because it may be that curve.
-- `UNKNOWN` is a well-formed key with an algorithm revokt does not know. It matches only when listed.
-- An RSA-PSS key is `RSA`.
-- A key that does not decode makes the test incomplete. It is not `UNKNOWN`.
-
-**Findings.** One per certificate, algorithm and scope. The getters return copies that cannot be changed.
+`parse` is in the first version, so an app released then can already take a condition compiled later. An app release fixes only
+the facts, the algorithm names and the formats it can read.
 
 ## 4. Rules
 
-| `Rule` | Class | Layer | Exemptable | Both presets | `BasicReason` | Fires when a restriction is configured and |
+| `Rule` | Class | Layer | Exemptable | Both presets | `BasicReason` | Fires when a condition is configured and |
 |---|---|---|---|---|---|---|
-| `DISTRUSTED_KEY` | `EVIDENCE` | none | yes, by an explicit `exempt()` | reject | `UNSPECIFIED` | it hits on the reported path |
-| `KEY_UNCHECKED` | `UNEVALUABLE` | none | no | reject | `UNDETERMINED_REVOCATION_STATUS` | there is no reported path that was tested in full |
+| `POLICY` | `EVIDENCE` | none | yes, by an explicit `exempt()` | reject | `UNSPECIFIED` | a certificate on the reported path is distrusted |
+| `POLICY_UNCHECKED` | `UNEVALUABLE` | none | no | reject | `UNDETERMINED_REVOCATION_STATUS` | there is no reported path that was tested in full |
 
 - With nothing configured neither fires.
-- **`KEY_UNCHECKED` starts true and is cleared only by a full test.** A missing path, a preload terminal, an unreadable
-  certificate, a clock or walker failure all leave it set. For revocation, `DEFAULT` allows what it cannot evaluate, which is
-  right when a missing answer usually means an honest server. Here a forger chooses the chain's shape.
+- **`POLICY_UNCHECKED` starts true and is cleared only by a full test.** A missing path, an unreadable certificate, a clock or
+  walker failure all leave it set, with the exception below. For revocation, `DEFAULT` allows what it cannot
+  evaluate, which is right when a missing answer usually means an honest server. Here a forger chooses the chain's shape.
 - It is an exception to goal 3, which the consumer opts into. An app that prefers to connect sets its outcome to allow.
 - It is not exemptable at first, because `exemptAnchors` would cover it silently. `false` to `true` stays possible later.
-- An operator whose private CA is hit exempts `DISTRUSTED_KEY` by anchor or host. **The exemption covers every restriction the policy
-  has**, on that anchor or host: the restrictions are one rule. An app that needs a narrower exception uses `SYSTEM_ISSUERS`, which
-  leaves private CAs alone.
+- An operator whose private CA is hit exempts `POLICY` by anchor or host. **The exemption covers the whole condition**, on that
+  anchor or host. An app that needs a narrower exception writes `root.isSystem`, which leaves private CAs alone.
+
+**What a full test is.** The reported path is in date (evaluation.md §3), and every position on it has an answer. A certificate or
+key revokt cannot read, and the issuers missing above a preload certificate, could be anything. If the effective table distrusts
+no key in that position, the answer is "clean" all the same. Otherwise the test is incomplete.
+
+| Condition | Path that ends at a preload certificate |
+|---|---|
+| Either ready-made one | incomplete: the missing root may be P-256 |
+| `!cert.isIssuer && cert.key == "EC_P256"` | full: no issuer can match |
+
+A hit on a certificate revokt can read stands beside an incomplete test, and both rules fire (evaluation.md §2). A `POLICY` that
+fired also stands when the search among certificates that are not strict DER takes the reported path away (evaluation.md §3).
+
+**Another path can clear a hit.** A P-256 issuer cross-signed by a system root and an added one passes `P256_ISSUERS` through the
+added root. On Android the platform must first accept that path for this host (evaluation.md §3). Elsewhere revokt's own checks
+are all there is. `P256_ANYWHERE` is stronger: only a path with no P-256 key at all clears it.
+
+**A hit on the leaf ends the search for another path** only when the leaf is distrusted under both values of `root.isSystem`.
+Otherwise another root can give another answer.
 
 **When it does not apply.** Before `start()` and after `close()` only the platform's checks run, as for every rule.
 
-**Android's plain delegate** cannot always name the path (`NO_ISSUER(PLATFORM_ONLY)`). Those chains are `KEY_UNCHECKED`.
-`validate()` warns when a restriction meets that binding.
+**Android's plain delegate** cannot always name the path (`NO_ISSUER(PLATFORM_ONLY)`). Those chains are `POLICY_UNCHECKED`.
+`validate()` warns when a condition meets that binding.
 
 ## 5. Turning it on
 
-1. **Shadow first.** Put the restriction on `shadowPolicy`. The cost is the number of events whose enforced verdict accepts and
-   whose shadow verdict rejects with `DISTRUSTED_KEY` or `KEY_UNCHECKED`, counted apart. `RevoktEvent.host` names the site.
-   `shadowWouldRejects` counts winning rules only and is not that number.
-2. **Then the policy.** The setter takes effect at the next full handshake.
-3. **Changes delivered to a running app must be authenticated**, tightening ones included: a forged change can clear a
-   restriction or cut the app off, and an old one can be replayed. The signature must not depend on the algorithm in doubt. revokt provides no channel and
-   publishes no emergency feed.
-4. **Open connections and resumed sessions.** Neither validates a certificate again. The setter invalidates the client sessions
-   of the contexts revokt built and still holds, as far as the provider allows. An app that needs certainty closes its
-   connection pool and builds new clients over a new `Revokt` instance, because `sslContext()` returns the same context again.
+`P256_ISSUERS` is for the change the browsers make in March. `P256_ANYWHERE` is for a real break, and is the example here.
+
+**Before**
+
+1. Release the app with the code that receives an instruction, checks it and calls the setter. The instruction is a flag that
+   names a ready-made condition, or a condition's JSON.
+2. Sign the exact bytes together with their purpose, the app and a revision number. The key ships in the app and does not depend
+   on the algorithm in doubt. Sign tightening changes too: a forged one can cut the app off, and an old one can be replayed.
+3. **Keep the recovery channel reachable under the new condition.** `P256_ANYWHERE` also rejects a server with a P-256 key, so the
+   channel's own chain, leaf included, must have none. Test it with the condition enforced.
+4. Measure in the shadow, with the same code on Android and the JVM. The shadow chooses its own path (evaluation.md §6).
+
+   ```kotlin
+   revokt.shadowPolicy = revokt.policy.newBuilder().distrustWhen(DistrustCondition.P256_ANYWHERE).build()
+   revokt.addListener(object : RevoktListener {
+       override fun onVerdict(event: RevoktEvent) {
+           val shadow = event.shadowVerdict
+           if (event.verdict is Verdict.Rejected || shadow !is Verdict.Rejected) return
+           val exempted = shadow.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
+           for (rule in listOf(Rule.POLICY, Rule.POLICY_UNCHECKED)) {
+               if (rule in shadow.rules && rule !in exempted) count(rule, event.host)
+           }
+       }
+   }, executor)
+   ```
+
+   `shadow.rules` holds exempted rules too, hence the filter. `status().shadowWouldRejects` counts winning rules only and is not
+   this number. `status().droppedEvents` says how many events the listener missed.
+
+**During**
+
+1. Check the signature and the purpose. Refuse a revision that is lower, or equal with other content. To undo a change, sign a
+   newer one.
+2. Build the policy from `revokt.policy.newBuilder()`, on one thread. `distrustWhen` **replaces** the condition in force, so the
+   new one must cover it. `P256_ANYWHERE` covers `P256_ISSUERS`. Look at the exemptions for `POLICY`: they still apply.
+3. Set `revokt.policy`. If `parse` or the setter throws, the old policy stays. Report it.
+4. Once it is set, store the instruction and its revision in one atomic write; revokt stores neither. At each start the app sets
+   it before its first connection. If the stored one cannot be read, it uses a condition compiled into the app.
+5. Check that `state` says `STARTED` and `ENFORCE`. In any other state nothing is rejected.
+6. **Replace the connections.** The setter reaches new full handshakes only. Open connections and resumed sessions are not checked
+   again, and a client that is merely rebuilt can get the same memoised `sslContext()`, with its sessions. So stop the clients and
+   close their pools, close the `Revokt` instance, then start a new one with the new policy and build clients over it. Keep this
+   order: two instances cannot share a store, and a client that outlives `close()` has only the platform's checks.
+7. Connect to a host known to be hit and expect `POLICY`.
+
+revokt provides no channel and publishes no emergency feed.
 
 ## 6. The presets
 
-The restriction is opt-in at first. The browsers' date is not a reason to change `DEFAULT` by itself: revokt would also reject
-chains Chrome accepts, namely private CAs on platforms that do not mark their roots and every chain it cannot follow. After
-measurements from the shadow, a later decision can put `SYSTEM_ISSUERS` with `EC_P256` in a preset, in a release and never by the clock.
+The condition is opt-in at first. The browsers' date is not a reason to change `DEFAULT` by itself: revokt would also reject
+chains Chrome accepts (§2) and every chain it cannot follow. After measurements from the shadow, a later decision can put
+`P256_ISSUERS` in a preset, in a release and never by the clock. The core holds that condition, so a preset would not need CEL.
 
 ## 7. If P-256 breaks: what else changes
 
@@ -130,50 +288,91 @@ measurements from the shadow, a later decision can put `SYSTEM_ISSUERS` with `EC
 - **Key exchange.** The app disables P-256 groups in its TLS stack (`jdk.tls.namedGroups`; Android's platform stack has no
   such setting).
 
-## 8. CEL
+## 8. Later facts, and the runtime they need
 
-CEL comes after M4, for conditions nobody predicted. It gets its own rules and its own findings, so an exemption for a key
-restriction never lifts a CEL condition. What is settled:
+| Possible fact | From | Fits the table |
+|---|---|---|
+| `cert.spkiSha256`, `cert.rsaBits` | the parser | no |
+| `leaf.notBefore`, and the root's distrust date, which can be absent | M4 | no |
+| what CT verified | M3, only after the path is chosen | not decided: it cannot take part in choosing the path |
 
-- An optional module. The JVM artifact compiles and evaluates; the Android one evaluates compiled expressions only, because
-  `dev.cel:runtime-android` has no compiler. That runtime and its dependencies are about 5 MB of jars before shrinking.
-- A condition that rejects and one that exempts are different types.
-- A fact that can be absent is an optional, never an empty default. An error while evaluating rejects, or does not exempt.
+None is designed here. The first one that does not fit needs `conditionFormat` 2, which carries an expression, and a module that
+evaluates it: `revokt-cel` on the JVM and a new `revokt-cel-android`. That module brings its own loader. `DistrustCondition.parse`
+refuses format 2, so an app without the module finds out before it sets a policy.
 
-What its spec must settle before any code, from the review of the first draft:
+**What the Android module would add:** 0.38 MB of dex (0.18 MB zipped) shrunk with R8 9.0.32, 4.2 MB (1.6 MB) not shrunk. Measured
+for minSdk 28 with `dev.cel:runtime-android` 0.16.0, its dependencies (Guava, protobuf-javalite and RE2/J are the large ones) and
+only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answers on a JVM. It has not run on a device.
 
-- a versioned compiled format that names its purpose, its fact schema and its operators, checked again on load without
-  trusting whoever compiled it;
-- a bound on total work: conditions times certificates times paths times two policies;
-- how a condition says which facts it needs, so that evaluation.md §2's completeness works for it;
-- whether `EC_P256` in an expression also matches `EC_UNNAMED`, as it does here;
-- how two conditions are compared for the shadow.
+**What format 2 must follow**, from trials with that runtime:
 
-## 9. Tests
+- It carries only CEL's `Expr` message, not the type and reference maps. On load revokt walks the tree and accepts only listed
+  functions, known facts and literals of the right type.
+- 4 KiB, 128 nodes, no macros, and one budget per policy for all certificates and paths of an evaluation. 127 nodes took 1.3 µs per
+  certificate on a desktop JVM, and 6 µs with an unknown fact. ART is still to be measured.
+- §3's facts keep §3's rule for uncertainty, so no `POLICY` hit turns into `POLICY_UNCHECKED`. Any other fact revokt could not read
+  is given to CEL as unknown. An unknown answer, an error or a spent budget is incomplete.
+- A fact that can be absent is a CEL optional, never an empty default. Equality is by the compiled bytes.
 
-- `KeyAlgorithmTest`: every value; explicit parameters equal to P-256; `id-ecDH` with a named curve; a key that does not decode.
-- `DistrustedKeyTest`: P-256 as leaf, intermediate and root, per scope; cross-signed with a clean RSA path; two paths that share
-  an intermediate, one to a `SYSTEM` and one to an `ADDED` root; an anchor leaf.
-- `KeyUncheckedTest`: every path status, a preload terminal, an unreadable certificate, a throwing clock, no L1/L2 data; each
-  rejects in `DEFAULT` with a restriction and is unchanged without.
+## 9. Costs of this choice
+
+- **Version 1 can say little more than a fixed setter could.** It adds combinations, `!` and one text form for remote delivery.
+  CEL earns its place with the facts of §8.
+- **An app in the field has the facts of its release.** "Distrust this one CA key" is not possible in version 1.
+- **Mistakes move from the Kotlin compiler to `RevoktCel.compile`.** §3's checks refuse a misspelt name, but not a valid condition
+  that says the wrong thing, nor a table edited by hand that no longer matches its text.
+- **A finding names the certificate, not the part of the condition that matched.** With one setter per scope it could.
+- **A new build dependency.** `dev.cel:cel` 0.16.0 and what it needs are 8 MB of jars, ANTLR and SnakeYAML among them, and it is
+  below 1.0. It stays out of the app unless a JVM app compiles at run time.
+- **Format 2 on Android is heavier.** Its runtime is marked `@Beta`, and protobuf-javalite holds the same class names as
+  protobuf-java, so an app that has protobuf-java cannot add it as it is.
+
+## 10. Tests
+
+- `KeyAlgorithmTest`: every row of §3's table, from real SPKIs.
+- `DistrustConditionTest`: each refusal of §3; `toJson` and `parse` round trip; equality; the effective table for `EC_UNNAMED` and
+  an `UNKNOWN` origin, apart and together, also under `!`, and for an expression that is false for every set of values.
+- A fuzz target for `DistrustCondition.parse`, in the same PR as the parser.
+- `RevoktCelTest`: the two ready-made conditions equal their compiled expressions; each refusal of §3; for generated
+  expressions, the table equals direct CEL evaluation on all 44 inputs.
+- `ConditionGoldenTest`: the JSON of every release still loads and gives the same answer for a fixed set of SPKIs, one of them on
+  a curve that a test-only newer `facts` version names.
+- `PolicyPathTest`: P-256 as leaf, intermediate and root; cross-signed with a clean RSA path; two paths that share
+  an intermediate, one to a `SYSTEM` and one to an `ADDED` root; an anchor leaf; a leaf hit that depends on the root.
+- `AlternativePathTest`, on each Android image: a `<domain-config>` that allows only one of two cross-signed roots.
+- `PolicyUncheckedTest`: every path status; a preload terminal, an unreadable certificate and an unreadable key, each with both
+  rows of §4's table; an expired issuer; a path taken away after a hit; a throwing clock; no L1/L2 data; each rejects in `DEFAULT` with a condition where §4 says so, and is unchanged without.
 - The properties of [evaluation.md §7](evaluation.md#7-what-can-and-cannot-be-promised).
 - `AnchorOriginTest`: a marked store, a store with no marks, an unreadable store, a custom trust manager; on each JDK and image.
-- Benchmarks: no restriction (no measurable change), and one.
+- Benchmarks: no condition (no measurable change), and one.
 
-## 10. Work split
+## 11. Work split
 
-1. evaluation.md §9 items 1 to 4. For policies without a restriction only `onReportedPath` and the treatment of expired paths
+The first version is items 1 to 6, all needed for March. No published module depends on CEL yet.
+
+1. evaluation.md §9 items 1 to 4 and 6. For policies without a condition only `onReportedPath` and the treatment of expired paths
    change.
-2. `KeyAlgorithm` and the facts from `Cert` and the platform path's certificates.
+2. `KeyAlgorithm`, its reader, and the facts from `Cert` and the platform path's certificates.
 3. Anchor origin and `systemAnchors()`.
-4. `distrustKeys`, both rules and the finding.
+4. `DistrustCondition` with `parse` and its fuzz target, the two ready-made conditions, `distrustWhen`, both rules and the
+   finding. The compiler, unpublished, as the build-time check that the two conditions equal their expressions.
 5. The shadow's own run.
-6. Session invalidation.
-7. The guide: "distrust an algorithm today".
+6. The guide: §5's runbook, tried once from end to end.
+7. **The release right after, before M5 starts:** `revokt-cel` is published with `RevoktCel.compile`, so an app writes its own
+   conditions. The compiler exists from item 4; this adds its messages, documentation and API review.
+8. Later, when someone needs them: a command line over `compile`, and a setter that invalidates client sessions. Until then §5
+   replaces the instance.
 
-## 11. Open decisions
+**The date.** An app needs a revokt release with items 1 to 6, its own release and time in the shadow, all before 2027-03-15.
 
-1. **What the guide recommends first.** `SYSTEM_ISSUERS`, as the browsers do (recommended), with `ALL` as the step for a
-   practical attack.
-2. **A chain revokt cannot check while a restriction is on.** Reject (recommended, §4), or allow and leave a way around it.
-3. **The presets.** Opt-in until measured (recommended, §6).
+## 12. Open decisions
+
+1. **How a condition reaches the app in version 1.** As a table (recommended, §2), or as an expression with the CEL runtime in the
+   app from the start: a module the app must have added before the emergency, and no more to say with these three facts.
+2. **`cert.spkiSha256` in version 1**, to distrust one CA key the same day. No (recommended): it brings the runtime, and the date
+   is close. It is the best reason for format 2.
+3. **What the guide recommends.** `P256_ISSUERS` for the March change and `P256_ANYWHERE` for a real break (recommended).
+4. **A chain revokt cannot check while a condition is on.** Reject (recommended, §4), or allow and leave a way around it.
+5. **The presets.** Opt-in until measured (recommended, §6).
+6. **The rules' names.** `POLICY` and `POLICY_UNCHECKED` (recommended): later facts are not about keys, and a rule's name is fixed
+   from 1.0. Or keep `DISTRUSTED_KEY` and `KEY_UNCHECKED`.

@@ -268,9 +268,10 @@ CA. Its design waits for the approved draft. What is fixed now:
 **Step D, held.** A list of revoked serial ranges per CA, when someone publishes one we may use. Its rule, dataset, number
 range, freshness and behaviour without data are designed with its format.
 
-**A key restriction's view** ([policy.md](policy.md)). The CA's key is an issuer's key and the leaf's is the server's, as on
+**A distrust condition's view** ([policy.md](policy.md)). The CA's key is an issuer's key and the leaf's is the server's, as on
 any path. Chrome's programme allows only ML-DSA-44 for cosigners, so a break of P-256 does not let anyone forge its public
-MTCs. A private MTC CA may use P-256, and `KeyScope.ISSUERS` catches it.
+MTCs. A private MTC CA may use P-256. `cert.isIssuer && cert.key == "EC_P256"` catches it; the ready-made `P256_ISSUERS` does not
+under an added root.
 
 ## 7. API additions
 

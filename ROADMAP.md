@@ -24,10 +24,10 @@ follows the critical path in
 | [0.2](#02-a-working-engine) | A minimal working `Revokt`: path walker, signed Mozilla feed, in-memory updates | 4 weeks | ✅ done, not released |
 | [0.3](#03-usable-in-apps) | Usable in apps: durable store, OkHttp and Ktor bindings, Android, WorkManager | 5 weeks | 🚧 in progress |
 | [M2: 0.4](#m2-04-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets | | ✅ built, not released |
-| [Key distrust](#distrusting-keys-by-algorithm) | "No P-256": an app stops trusting a kind of key | | 🚧 designed |
+| [Key distrust](#distrusting-keys-by-algorithm) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 designed |
 | [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 designed |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 designed |
-| [CEL](#cel) | Conditions an app writes itself | | ⏳ not started |
+| [CEL](#cel) | Conditions over dates and key hashes, and exemptions | | ⏳ not started |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
 | 1.0 | The API promise | | ⏳ after the rest |
 
@@ -130,7 +130,9 @@ The milestones below come before 1.0, in this order. Each has a design note in [
 
 ## Distrusting keys by algorithm
 
-An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. Chrome and
+An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. The rule is a
+CEL condition compiled to a small table, so the app needs no CEL library. Two ready-made conditions come first. The public
+compiler, for conditions an app writes itself, follows in the next release. Chrome and
 Firefox stop trusting P-256 CA keys in public chains on 2027-03-15.
 
 ## M5: Merkle Tree Certificates
@@ -144,7 +146,8 @@ A root is trusted only for certificates issued up to a date, from the dates Mozi
 
 ## CEL
 
-Conditions an app writes itself, in an optional module.
+Conditions over facts that do not fit a table, such as dates and key hashes, and exemptions written in CEL. They need a CEL
+runtime in the app, in an optional module.
 
 ## M3: Certificate Transparency
 
