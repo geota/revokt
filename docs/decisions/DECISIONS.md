@@ -2945,12 +2945,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **on Android the platform is asked about a path that is to answer the dates, as for
   a condition (B206).** Without it a server could lift a hit with a path the platform refuses.
   - A path the platform refused still lifts an L1 or L2 hit where no condition is set and no path ends at a root past its date, as it did without
-    the dates; it leaves `DISTRUST_UNCHECKED`. So bundling the dates turns no such acceptance into a rejection in `DEFAULT`.
+    the dates; under a condition no refused path is aggregated, dated or not; it leaves `DISTRUST_UNCHECKED`. So bundling the dates turns no such acceptance into a rejection in `DEFAULT`.
   - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the last certificate of a path the platform or the caller named is its root only
   when it is an anchor of the snapshot or signs itself (B207).** The design takes the last one for the anchor, but a delegate can
-  leave the root out, and a dated root would then go unseen. Android's exemption by anchor for either rule sees none on a
-  path the platform did not accept.
+  leave the root out, and a dated root would then go unseen. An exemption by anchor for either rule sees none on a
+  path the platform did not accept, or whose last certificate is not known to be the root; such a certificate is no hit either.
+  - Such a delegate leaves `DISTRUST_UNCHECKED`, which `DEFAULT` allows, and revokt does not ask it about the path with the root added. Only a
+    custom delegate can do it: Conscrypt (read at Android 9, 10, 11 and `main`) adds the anchors to every path it returns, and the network
+    security config's trust manager passes that on. It is core §10 residual 22.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the shadow keeps the enforced verdict's path under the dates (B208).** evaluation.md §6
   gave it a path of its own whenever the dates are loaded. No policy changes what the dates say, so the path would be the same.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the job and its jar (B209).**

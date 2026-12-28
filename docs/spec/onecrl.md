@@ -173,14 +173,15 @@ The job reads NSS's `master` commit and `lib/ckfw/builtins/certdata.txt` at it, 
 - Every root with a server date counts, whatever its trust bits. Certificates of one key agree on the date; one with neither a
   date nor server trust has no say.
 - The history's `departed` lists the dated roots that left `certdata.txt`, each with the last commit that held it
-  (`tools/distrust_history.py` finds them again from NSS's repository), since a root's date leaves with it. Its `corrections`
+  (`tools/distrust_history.py` finds them again from NSS's repository), since a root's date leaves with it. A root whose date
+  NSS withdrew before it left is not one of them. Its `corrections`
   override a key, last; a null date removes it. A `departed` key that is in `certdata.txt` again, a key twice in a list,
   and a correction that changes nothing fail, so neither list goes stale.
 - Against the previous release a key that is gone or a later date fails unless `corrections` names it. So when NSS drops a dated
   root, a person records it in `departed`, and when NSS takes a date back or moves it later, a correction that says the same agrees to
   it; that one changes nothing only once a release holds it. An earlier date or a new key passes.
 
-A failure here does not stop a denylist update: the jar then keeps the previous release's `distrust.json`, older `date` included, and the
+A failure here, a history file that cannot be read included, does not stop a denylist update: the jar then keeps the previous release's `distrust.json`, older `date` included, and the
 workflow's last job fails, naming the reason, for a person to look. With no previous release the whole run fails.
 
 The loader reads the file as it does the denylist's ("Loading" below applies, with `dataset = DISTRUST`), each file on its own: one absent, unread

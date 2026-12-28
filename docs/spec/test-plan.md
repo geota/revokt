@@ -1284,8 +1284,9 @@ tests; **live checks** are informational.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
     way back included.
 - **Distrust dates** (§4.2; onecrl.md §3 "The distrust dates"; 0.4 gates):
-  - `DistrustPathTest`: a leaf issued one millisecond before a root's date, at it, half a second and one after it, and with no
-    readable start → accepted, accepted, then `Rejected(DISTRUST)` in both presets; another certificate of the root's key → the
+  - `DistrustPathTest`: a leaf issued before a root's date, at it and a second after it → accepted, accepted, then
+    `Rejected(DISTRUST)` in both presets; the matcher alone, at the date, one millisecond and half a second after it and with no
+    readable start → no hit, a hit, a hit; through the evaluator, a start with a fraction or one that is no time → `NOT_DER` alone; another certificate of the root's key → the
     same; a dated intermediate under a root with no date → accepted; an anchor leaf → its own date; a path to a root with no date
     beside the dated one, in both orders → accepted; an expired certificate, decoys that spend the re-walk's budget, an
     unreadable issuer, a certificate that is not strict DER → the hit stands; an allowed or exempt OneCRL hit on the other
@@ -1296,17 +1297,22 @@ tests; **live checks** are informational.
     alone; a fallback path and a caller's `verifiedPath` → judged alone.
   - `DistrustPlatformTest`: as `PolicyPlatformPathTest` for the dates; a first path the platform did not name → unchecked until it
     accepts it; a OneCRL hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; a last certificate that is
-    neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too; an exempt anchor on a refused
+    neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date → no
+    hit and no anchor for an exemption; a delegate that leaves a dated root out → unchecked, nothing asked; under a condition, a refused path to
+    a dated root beside an expired one with a denylist hit → `Rejected(DENYLIST)`, in the shadow too; an exempt anchor on a refused
     path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its date spares, and where
     every rule rejects the dates accept nothing more.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
     the preload's or the server's other certificate of the root → accepted.
+  - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
+    verifies, its name in one encoding or two; any other, or a verifier that throws → none.
   - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
     denylist loaded beside it, and the reverse; absent → no generation and no warning.
-  - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the committed history → 33 dates, 7 and 26, byte-identical on a second
+  - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second
     run; every other form of the file, of a date or of the history → the job fails; a date gone or later than the previous
     release's → its file kept, with the reason; the same named in `corrections`, an earlier date, a new root → released; a failure of
-    the dates beside new denylist entries → released with the kept dates; no previous release → the job fails.
+    the dates, a missing history file included, beside new denylist entries → released with the kept dates; the job's own history
+    file → well formed; no previous release → the job fails.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with

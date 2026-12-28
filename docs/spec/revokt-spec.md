@@ -440,7 +440,7 @@ sealed class Finding {
     //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8), or (M2) the leaf is outside the profile and steps 4–6 gave PATH_BUDGET_EXCEEDED or NOT_DER (§5.1 step 3), or (M5) it is outside the profile and FOUND on an MTC path; derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
     //   terminalKind: TerminalKind? — null when the reported path is empty; else ANCHOR in M1; M2: PRELOAD for a preload-only path (a terminal of last resort), where anchorSha256 is null
     //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which demotes the first walk's Found only when no path is in date (onecrl.md §4 "In date")
-    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not; a one-certificate verifiedPath consults the snapshot read at entry for step 2's anchor test, and any verifiedPath under a policy with a distrust condition for its root's origin, or with the distrust dates to place its root (§4.2), and reports its id; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
+    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not, where neither a distrust condition nor the distrust dates are in force: the first reads the snapshot for the root's origin, the second to place the root (§4.2); a one-certificate verifiedPath always consults the snapshot read at entry, for step 2's anchor test; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
     //   usedFallback: Boolean — true whenever a fallback path was evaluated, Found or Budget
     //   pathsFound: Int — 1 when the decision found a path (step 2, the walk, or the fallback after a walk NotFound), else 0; M2: the number of distinct paths found, the first walk's and those the re-walk completes, compared by their certificates' DER (onecrl.md §4)
     //   reportedPathSha256s — DER hashes leaf → terminal of the reported path: the walk's path, else the fallback path (on a walk Budget too, with terminalKind and anchorSha256 following it, so issuerSpkiSha256s[0] stays the reported path's key), else empty
@@ -783,7 +783,8 @@ condition, whatever route it came by:
   answers the condition, also when it is reported for its L1 or L2 hit and that rule is allowed or exempt.
 - So there are at most two questions per policy with a condition, and the policy and the shadow policy share the answer for a path
   both ask about.
-- This holds for an L1 or L2 hit too, under such a policy. Without a condition nothing is asked, and any path the walk built counts.
+- This holds for an L1 or L2 hit too, under such a policy. Without a condition or the distrust dates (§4.2) nothing is asked, and any path the walk
+  built counts.
 - A chain the platform accepts only with what `verifiedChain` does not give it is rejected: the CT gap where the retry at no host
   fails too (android.md "The CT gap").
 - A delegate that names no path, and the JVM, have nothing to ask: there the path stands as the walker built it (§10
@@ -831,14 +832,15 @@ Two conditions are equal when their format, `facts` and `distrusts` are, whateve
 Mozilla trusts some roots only for certificates issued up to a date: a browser keeps the old certificates of a CA it is
 removing and refuses new ones. `DISTRUST` holds the roots of a platform's store to those dates. They are data, not policy: the
 file `/revokt/distrust.json` of the `revokt-denylist` jar ([onecrl.md §3](onecrl.md#3-the-bundled-denylist) "The distrust dates"),
-the `DISTRUST` generation. With no such generation nothing here applies, no rule below fires and nothing is paid for it
-(`DistrustPathTest`).
+the `DISTRUST` generation. With no such generation no rule below fires, and no path is tested for them, no certificate parsed and
+no question put to the platform (`DistrustPathTest`).
 
 **On a path** (`DistrustPathTest`, `DistrustUncheckedTest`). The dates are a path rule beside L1 and L2, asked about every path they
 test ([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two rules report it (§8):
 
 - **`DISTRUST`** fires when `Verdict.path` ends at a root the file lists and the leaf's `notBefore` is after the root's date. Equal is
-  not after; a fraction of a second after it is; a `notBefore` that cannot be read is. The root is matched by the SHA-256 of its
+  not after. The comparison is in milliseconds, and it takes a `notBefore` that cannot be read as after; no verdict turns on either
+  today, since a certificate with a fraction of a second or an unreadable time is not strict DER and fires `NOT_DER` (§9.2). The root is matched by the SHA-256 of its
   SPKI, so another certificate of the same key is the same root. Each root past its date that a found path ends at is one
   `Finding.PathHit`, with the root's `certSha256` and no `recordId`, after the L1 and L2 hits.
 - **`DISTRUST_UNCHECKED`** fires when there is a reported path and it was not held against the dates in full. It is set until such a
@@ -850,10 +852,11 @@ the anchor is held against its own date.
 
 **A full test** is of an aggregated path in date (onecrl.md §4 "In date"), whose leaf can be read and whose last certificate is the root
 the path ends at. The walker's paths and the PKIX fallback's always end at an anchor of the snapshot. The last certificate of a path the
-platform or the caller named counts as its root when it is such an anchor by canonical subject and key, or is self-signed, its
-own key verifying it, as a root that one Android `<domain-config>` alone trusts is. Any other can be an issuer whose own issuer was
+platform or the caller named counts as its root when it is such an anchor by canonical subject and key, or is self-signed: subject
+and issuer are one name, by their bytes or in canonical form, and its own key verifies it, as a root that one Android `<domain-config>` alone trusts is. Any other can be an issuer whose own issuer was
 left out, and that one can be a dated root (`DistrustPlatformTest`). A path that ends at a preload certificate has no root to test. A hit
-stands beside a test that is not full, and both rules then fire.
+on a root that is known stands beside a test that is not full, of a path out of date for example, and both rules then fire. A last
+certificate that is not known to be the root is no hit, whatever date its key has.
 
 **Which path is reported.** A path to a root past its date is not clean, so aggregation and the re-walk are those of onecrl.md §4,
 and another path to a root with no date, or a later one, lifts the hit. The differences are those a condition makes (§4.1 "On a
@@ -868,13 +871,16 @@ answers the dates, by the same question, put once for a policy that has both. Tw
 - Without a condition, a path the platform refused can still lift an L1 or L2 hit, as it does without the dates;
   `DISTRUST_UNCHECKED` then fires. It never lifts a hit of `DISTRUST`.
 - A first path the platform did not name, as after a failed step 4, is asked about when the dates could be asked about it in full,
-  whatever its root. So with the dates loaded such a chain costs one platform validation; one the platform named costs none.
+  whatever its root. So with the dates loaded such a chain costs one platform validation; one the platform named costs
+  none for itself. When that path has a hit, one of `DISTRUST` included, or a certificate that could not be read, another path that
+  could lift it is put to the platform, once.
 
 **Exemptions.** `DISTRUST` is exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`, and applies whatever the
 root's origin: a browser exempts a root the user added, but an app's own bundle of public roots looks the same here. An operator who
 means it writes `exempt(Rule.DISTRUST, Exemption.anchorIn(…))`. `DISTRUST_UNCHECKED` is exemptable too; `exemptAnchors` skips it, since
 it fires where there is no anchor to vouch for. An exemption of either sees no anchor when `Verdict.path` is not in date, or
-is one the platform was asked about and did not accept, so a server cannot choose the exempt anchor (`DistrustPlatformTest`).
+is one the platform was asked about and did not accept, or when its last certificate is not known to be the root, so a server
+cannot choose the exempt anchor (`DistrustPlatformTest`).
 
 **In the shadow.** The dates do not read the policy, so they alone never give the shadow a path of its own.
 
@@ -1928,7 +1934,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      OneCRL record as for a condition. The exemption says that anchor is fine, and the path to it is a real one.
   22. **A distrust date is only as good as what revokt sees and what the CA writes** (§4.2). In `DEFAULT` a chain whose root revokt
      cannot see, place or have the platform confirm is allowed with `DISTRUST_UNCHECKED`, so a CA with a dated root that can shape
-     its chains escapes the date there; `STRICT` rejects it. The date compared is the leaf's `notBefore`, which the CA writes, so
+     its chains escapes the date there; `STRICT` rejects it. The platform's own trust manager names the root of every path it
+     verifies, on Android 9 to the present, as Conscrypt is written; a custom delegate that returns a path without its root hides a dated
+     one in the same way, also where it would verify the whole path (`DistrustPlatformTest`). The date compared is the leaf's `notBefore`, which the CA writes, so
      a CA that backdates escapes it everywhere, as it does Firefox's check. An old file misses new dates; those it has stay in
      force. On the JVM and over a plain delegate residual 20 holds for `DISTRUST` too.
   23. **A dated root can be all revokt finds.** An honest chain to SSL.com TLS RSA Root CA 2022 through its Entrust cross-certificate, on
