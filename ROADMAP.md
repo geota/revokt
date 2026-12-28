@@ -130,8 +130,12 @@ The milestones below come before 1.0, in this order. Each has a design note in [
 
 ## M5: Merkle Tree Certificates
 
-They are X.509 certificates with a new kind of signature. Step A recognises one that the platform accepted and says that no
-source can tell whether it is revoked. Checking the signature and the revoked ranges waits for the standard and for data.
+Merkle Tree Certificates as X.509 certificates in the ordinary evaluation:
+
+- a certificate the platform verified under an MTC CA is recognised, and `MTC_UNCHECKED` says that revokt knows nothing
+  about its revocation (allowed in `DEFAULT`, rejected in `STRICT`);
+- revokt's own walk verifies the link;
+- a revocation answer, from CRLite or from a list of revoked ranges, once one is published for others to use.
 
 ## CEL
 

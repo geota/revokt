@@ -2814,3 +2814,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     a deliberate choice.
   - A denylist alone counts as a source, so an application with no CRLite but the denylist artifact is not warned.
   - upki, webpki, Firefox: no equivalent looked up.
+
+- 2026-12-27 (maintainer, step A of the Merkle Tree Certificate design; details by the lead, for the maintainer to confirm): **a Merkle Tree
+  Certificate the platform verified is `FOUND` and fires `MTC_UNCHECKED`: allowed in `DEFAULT`, rejected in `STRICT`,
+  exemptable (B188).** Until now it was `PARSE_FAILED`, a false reason, and a rejection no exemption could lift.
+  - It is an X.509 certificate in the ordinary flow. The plan of a separate credential type is dropped, with its
+    `credentialType`, `PathStatus.NOT_APPLICABLE` and the null `ExemptionContext.chain`, which is now non-null.
+  - Recognition needs both ends of a path of exactly two certificates that ends at an anchor: the leaf's two algorithm
+    fields and the anchor's critical MTC CA extension. The server chooses the first; only the trust store holds the
+    second. So a server cannot use the algorithm to skip CRLite under an ordinary anchor.
+  - The rule is a non-answer, never "good". The denylist, OneCRL, the CRLSet and the data rules apply as on any path. An
+    existing exemption of `NO_SCTS` does not cover it; `exemptAnchors` does.
+  - Beside a budget status that carries an MTC fallback path the rule fires too: no key is asked there either.
+  - A custom policy built on `DEFAULT` that rejects `PARSE_FAILED` rejected these certificates and now accepts them, until
+    it rejects `MTC_UNCHECKED` too. The changelog says so.
+  - revokt does not verify the link itself (step B), so only the platform's path or a `verifiedPath` is recognised.
+    Android at API 31 and API 37 refused the test certificate on 2026-12-27 (references.md "M5"), so no handshake there
+    reaches the rule yet.
+  - upki, webpki: no MTC code. `mozilla/crlite`: none, so no filter answers for one. BoringSSL, Chromium and Conscrypt
+    treat it as an X.509 certificate with another link check, and choose that check by the CA, as here.

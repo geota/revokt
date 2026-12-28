@@ -283,6 +283,7 @@ audit. Rows with a follow-up issue change when that issue lands.
 |---|---|---|---|---|---|---|---|
 | R1 | `NO_DATA` rejects in `DEFAULT` (exemptable) | `missing_data = Error` (`rustls-upki/src/lib.rs:259-267`) | No filter is `Success`, so it falls back to OCSP, as `NOT_COVERED` does (NSSTD:712-715) | stricter than Firefox | Matches upki | spec §8 | kept; the §8 table now cites both (#217) |
 | R2 | `ENGINE_ERROR` allows in `DEFAULT` | Hard fail (`rustls-upki/src/lib.rs:132-136`) | `FATAL_ERROR_LIBRARY_FAILURE` (NSSTD:716-720) | looser than both | ADR-0001; see Q21 | ADR-0001, spec §8 | kept |
+| R3 | A Merkle Tree Certificate the platform verified fires `MTC_UNCHECKED`, allowed in `DEFAULT`, rejected in `STRICT` and exemptable | No MTC code (rustls-webpki `65b61256cecb`, upki `0e5a125e7105`, src) | No revocation source for one (`mozilla/crlite` `eb3b48887546`, src; Firefox's own code not read). Chromium tests the CRLSet and its root store's revoked ranges (`cert_verify_proc_builtin.cc:746-762` at `7e7b34a1c788`, src) | looser than Chromium in `DEFAULT` | Chromium's ranges are not published for others; the certificate's status is unknown, and the rule says so | DECISIONS B188 | open until a source exists (M5) |
 
 ### Trust manager
 
@@ -345,6 +346,8 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 ## Log
 - 2026-12-27 (#629): L8 added, paths out of date at the L1/L2 layer, against rustls-webpki 0.103.17 and mozilla::pkix
   (`pkixcheck.cpp`, `pkixbuild.cpp` on Firefox main, read 2026-12-27).
+- 2026-12-27 (#ISSUE-MTC): R3 added, Merkle Tree Certificates, against Chromium at 7e7b34a1c788, rustls-webpki at
+  65b61256cecb, upki at 0e5a125e7105 and mozilla/crlite at eb3b48887546.
 - 2026-12-27 (#622): L7 added, the presented certificates and their anchors tested with no path. A mistagged `Extension` or `extnValue`
   is now `NOT_DER`, checked against rustls-webpki 0.103.17 (`src/cert.rs:136-142`, `src/x509.rs:35-39`) and the
   mozilla::pkix header NSS 3.135 installs (`pkixder.h:442-488`), so it is no divergence.
