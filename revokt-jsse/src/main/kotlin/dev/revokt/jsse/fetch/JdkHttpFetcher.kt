@@ -50,9 +50,12 @@ import javax.net.ssl.SSLSocketFactory
  *   No response cache is consulted. The fetcher sends `Accept-Encoding: gzip`, whatever the request's headers say, and
  *   inflates a gzip body; a body longer than [FetchRequest.maxBodyBytes], after inflating, throws before more than
  *   that is buffered. Any other `Content-Encoding` throws.
- * - **Time and interruption:** [FetchRequest.timeoutMillis] is the connect and the read timeout; the engine's
- *   `Future.get` stays the bound. An interrupt seen before connecting or between body reads disconnects and throws
- *   `InterruptedIOException`, the interrupt flag left set; a read blocked in the socket ends at the read timeout.
+ * - **Time and interruption:** [FetchRequest.timeoutMillis] is the connect and the read timeout, and the deadline of the
+ *   whole fetch: a daemon thread, one per fetch and gone with it, then closes the connection, so a peer that keeps
+ *   sending, in a proxy's `CONNECT`, the handshake, the headers or the body, cannot hold the fetch, which throws
+ *   `SocketTimeoutException`. An interrupt seen before connecting or between body reads disconnects and throws
+ *   `InterruptedIOException`, the interrupt flag left set; a read blocked in the socket ends at the deadline. A host name
+ *   lookup is the resolver's to bound: nothing can cut it short.
  *
  * Residuals the JDK gives no per-connection switch for: a default `CookieHandler` sees these requests, and the JDK's
  * transparent Negotiate or NTLM can answer a 401 from OS or JAAS credentials without asking any authenticator.

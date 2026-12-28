@@ -18,6 +18,7 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.preload.PreloadIndex
@@ -201,7 +202,9 @@ internal class Answered(
  *   is never read as a clean answer.
  * - **Step 8's L1/L2 layer:** [layerPaths] over the decision's found paths ([foundPaths], with the certificates this
  *   evaluation's decision holds), with the snapshot's L1/L2 evidence, and the re-walk when no found path is clean
- *   (onecrl.md §4), under its own guard so a throw in it leaves step 7 to run, and a throw in step 7 cannot erase its
+ *   (onecrl.md §4), or, on `NO_ISSUER` or `PARSE_FAILED` with no path, over the presented certificates and the
+ *   anchors that issued one. It has its own
+ *   guard, so a throw in it leaves step 7 to run, and a throw in step 7 cannot erase its
  *   hits (a hit needs no other dataset). It runs once a decision exists, and not at all when no L1/L2 dataset has a
  *   generation. It runs before step 7 because every path the re-walk completes adds its leaf-issuer key, which step 7
  *   queries; the decision it leaves (its reported path, keys and detail) is the evaluation's from then on.
@@ -352,6 +355,14 @@ private fun queryCrlite(
 }
 
 /**
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for an L1/L2 rule when that path is not
+ * in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another anchor, so a
+ * server could otherwise choose the anchor with an expired certificate.
+ */
+private fun PathDecision.pathFor(rule: Rule): Finding.Path =
+    if (inDate || rule !in PATH_LAYER_RULES.values) path else path.newBuilder().anchorSha256(null).build()
+
+/**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
  * registered in [policy], in `Rule.PRECEDENCE` order. The `PresentedChain` is built only once one is about to run, from the
  * decision's own parses so nothing is parsed twice.
@@ -383,7 +394,7 @@ private fun exempt(
                 .Builder()
                 .rule(rule)
                 .chain(presented)
-                .path(decision.path)
+                .path(decision.pathFor(rule))
                 .primedHost(input.host)
                 .nowMillis(now)
                 .dataStates(dataStates)

@@ -133,8 +133,10 @@ restarts (`AndroidStorageTest`; the deferred directory in `StoreOpenTest`).
 handshake over `HttpsURLConnection.getDefaultSSLSocketFactory()`, read at each fetch, a socket that is not an
 `SSLSocket` or comes with an endpoint identification algorithm set refused, https only, no redirect followed, no
 response cache, `Accept-Encoding: gzip` and the body inflated under `maxBodyBytes`, any other `Content-Encoding`
-refused, `timeoutMillis` as the connect and read timeout, the interrupt checks, and `Connection: close` with a
-disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator, which Android's libcore lacks. A
+refused, `timeoutMillis` as the connect and read timeout and as the deadline of the whole fetch, at which its
+connection is closed whatever the peer still sends (`AndroidFetcherDeviceTest`; a host name lookup, which nothing can
+cut short, is the resolver's to bound), the interrupt checks, and
+`Connection: close` with a disconnect after each fetch (`AndroidHttpFetcherTest`). It sets no authenticator, which Android's libcore lacks. A
 fetch over a socket factory revokt's `sslContext()` made throws `IOException` before any request, as on the JDK
 (trust-managers.md; `AndroidHttpFetcherTest` "android fetcher a socket factory from revokt's sslContext fails every
 fetch before any request").

@@ -4,6 +4,7 @@
 package dev.revokt.engine.crlset
 
 import dev.revokt.ChromeCrlSet
+import dev.revokt.RevoktLimits
 import dev.revokt.SignatureVerifier
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.store.GenerationNames
@@ -37,6 +38,11 @@ internal class CrlSetGeneration(
         path: List<PathMatchCertificate?>,
         index: Int,
     ): List<String?> = file.hits(path, index)
+
+    override fun hitsWithoutPath(
+        cert: PathMatchCertificate,
+        anyIssuer: ((PathMatchCertificate) -> Boolean) -> Boolean,
+    ): List<String?> = file.hitsWithoutPath(cert, anyIssuer)
 
     override fun toString(): String = "CrlSetGeneration(Sequence $sequence, version $version in $name)"
 }
@@ -79,7 +85,7 @@ internal class CrlSetStore(
         require(bytes.size <= maxCrxBytes) { "a CRX of ${bytes.size} bytes is over $maxCrxBytes" }
         val name = sha256Hex(bytes)
         val key = generationKey(name)
-        val stored = storage.read(key)
+        val stored = storage.read(key, maxCrxBytes)
         if (stored == null || sha256Hex(stored) != name) {
             if (!admit()) return null
             storage.write(key, bytes)
@@ -92,7 +98,7 @@ internal class CrlSetStore(
      * over [maxCrxBytes], does not re-hash to [name], or does not verify and parse as a CRLSet CRX.
      */
     fun load(name: String): StoreRead<CrlSetGeneration> {
-        val bytes = storage.read(generationKey(name)) ?: return StoreRead.Absent
+        val bytes = storage.read(generationKey(name), maxCrxBytes) ?: return StoreRead.Absent
         if (bytes.size > maxCrxBytes || sha256Hex(bytes) != name) return StoreRead.Malformed
         return when (val read = read(bytes)) {
             is CrlSetRead.Read -> StoreRead.Found(CrlSetGeneration(name, read.version, read.file))
@@ -147,7 +153,7 @@ internal class CrlSetStore(
         key: String,
         decode: (ByteArray) -> T?,
     ): StoreRead<T> {
-        val bytes = storage.read(key) ?: return StoreRead.Absent
+        val bytes = storage.read(key, RevoktLimits.MAX_JSON_BYTES) ?: return StoreRead.Absent
         return decode(bytes)?.let { StoreRead.Found(it) } ?: StoreRead.Malformed
     }
 

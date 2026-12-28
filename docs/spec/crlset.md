@@ -134,7 +134,11 @@ loaded CRLSet generation for each certificate it checks, and a certificate is a 
 - it is not the terminal, and its serial is listed under the parent that is the SHA-256 of the SPKI of the next
   certificate toward the terminal on that path. The serial is the INTEGER's content bytes as encoded; a serial whose
   first byte has its high bit set is never listed, and leading `00` bytes are removed down to one byte before the
-  comparison, which is byte for byte.
+  comparison, which is byte for byte. When no path was found (onecrl.md §4 "With no path") no next certificate is known,
+  so the serial counts when it is listed under the key of any other presented certificate, or of any anchor in the
+  snapshot, that verifies the certificate's signature, or that is its named issuer where the verifier cannot decide
+  (`NoPathLayerTest`, fixture (np3)). A serial is unique within its issuer only: this file lists serials such as `01` and `02` under public roots,
+  which a private CA's certificates also carry (`NoPathEvidenceTest`).
 
 A hit's `Finding.PathHit` has `rule` and `dataset` `CRLSET` and `recordId` `"BlockedSPKIs"`, `"LimitedSubjects"` or
 `"serials"`, the part of the file that matched (its other fields are the layer's). The first two clauses apply to the

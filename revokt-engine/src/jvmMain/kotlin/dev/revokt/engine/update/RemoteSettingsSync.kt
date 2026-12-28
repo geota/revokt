@@ -25,6 +25,7 @@ import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreLayout
+import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
 import dev.revokt.engine.walker.isFatal
 import dev.revokt.engine.walker.restoreInterrupt
@@ -113,6 +114,37 @@ internal class RemoteSettingsSync(
         read: SeedRead? = null,
         skip: Dataset? = null,
     ): Int = if (otherSyncs.isEmpty()) 0 else recover(nowMillis(), read, skip)
+
+    /**
+     * What the stored `updater.json`s say of the source, as its next sync would read them, for
+     * `RevoktState.signedSourceFailing` before one runs (spec §4, §7.1): the highest `consecutiveFailures` any file
+     * holds (B156), in the first dataset's record (`CRLITE`'s, the one a sync leaves the state) that says when data
+     * last verified ([UpdaterTransitions.lastVerifiedAtMillis]), else in any. Null when no file reads.
+     * A read that throws is logged and leaves its file out; a fatal error propagates. Reads no clock: the record is for
+     * the state alone, which reads no backoff, so none is kept.
+     */
+    @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
+    fun storedRecord(): UpdaterRecord? {
+        val records =
+            datasets.mapNotNull { d ->
+                try {
+                    (d.store.updater(nowMillis = 0) as? StoreRead.Found)?.value?.record
+                } catch (t: Throwable) {
+                    restoreInterrupt(t)
+                    if (isFatal(t)) throw t
+                    logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: reading updater.json at start threw", t)
+                    null
+                }
+            }
+        val timed = records.firstOrNull { UpdaterTransitions.lastVerifiedAtMillis(it, sourceId) != null }
+        val base = timed ?: records.firstOrNull() ?: return null
+        val source =
+            (base.sources[sourceId] ?: SourceRecord()).copy(
+                consecutiveFailures = records.maxOf { it.sources[sourceId]?.consecutiveFailures ?: 0 },
+                backoffUntilMillis = null,
+            )
+        return base.copy(sources = base.sources + (sourceId to source))
+    }
 
     /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {

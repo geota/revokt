@@ -151,7 +151,10 @@ internal class DirectoryStorage(
             }
         }
 
-    override fun read(name: String): ByteArray? {
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? {
         StoreKeys.requireKey(name)
         return guard.read {
             val base = existingBase()
@@ -159,7 +162,7 @@ internal class DirectoryStorage(
                 null
             } else {
                 try {
-                    readFile(resolve(base, name))
+                    readFile(resolve(base, name), maxBytes)
                 } catch (_: NoSuchFileException) {
                     null
                 }
@@ -239,9 +242,10 @@ internal class DirectoryStorage(
         }
         val lockFile = base.resolve(StoreKeys.LOCK)
         val deadline = System.nanoTime() + lockWaitMillis * NANOS_PER_MILLI
-        // One channel per `.lock` file in the process, keyed on its file key: closing any descriptor of the file drops
-        // the process's fcntl lock, so a second lock() here, through any path, waits for the first to close instead of
-        // opening `.lock` itself.
+        // One channel per `.lock` file in this class loader, keyed on its file key: closing any descriptor of the file
+        // drops the process's fcntl lock, so a second lock() here, through any path, waits for the first to close
+        // instead of opening `.lock` itself. A copy of this class in another loader has a table of its own and is not
+        // held back: each needs its own directory (JvmStorage.directory).
         val key =
             try {
                 awaitTurn(lockFile, deadline)
@@ -532,13 +536,19 @@ internal class DirectoryStorage(
             name: String,
         ): Path = name.split('/').fold(base, Path::resolve)
 
-        /** Reads [path] whole, opened with no link followed. */
-        private fun readFile(path: Path): ByteArray =
+        /** Reads [path], opened with no link followed: whole, or the first [maxBytes] + 1 bytes of a longer file. */
+        private fun readFile(
+            path: Path,
+            maxBytes: Long,
+        ): ByteArray =
             Files
                 .newInputStream(path, LinkOption.NOFOLLOW_LINKS)
                 .source()
                 .buffer()
-                .use { it.readByteArray() }
+                .use {
+                    val over = if (maxBytes == Long.MAX_VALUE) maxBytes else maxBytes + 1
+                    if (it.request(over)) it.readByteArray(over) else it.readByteArray()
+                }
 
         const val LOCK_WAIT_MILLIS: Long = 1_000
         const val LOCK_POLL_MILLIS: Long = 100
@@ -560,7 +570,7 @@ internal class DirectoryStorage(
                 LinkOption.NOFOLLOW_LINKS,
             )
 
-        /** The `.lock` file keys a lock() in this process holds or is taking; guarded by itself. */
+        /** The `.lock` file keys a lock() in this class loader holds or is taking; guarded by itself. */
         private val OPEN = HashSet<Any>()
 
         private fun leave(key: Any) {

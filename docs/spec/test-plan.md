@@ -143,7 +143,11 @@ tests; **live checks** are informational.
   file's; a root with the wrong mode never gets a probe written, and a temp file in a subdirectory that fails stays;
   `lock()`'s sweep deletes every temp file outside a nested root, the ones the walk meets after leaving one included,
   and none inside one; the contract tests run over both stores, refusing uppercase keys `.LOCK` and `.Lock`
-  (`JvmStorageContractTest`);
+  (`JvmStorageContractTest`), and reading under a cap: a file of the cap whole, one byte past it of a longer one; a
+  3 GiB (sparse) generation file, `current`, `updater.json` or CRX → malformed, a blob → a mismatch the next write heals,
+  `store.version` → `STORE_UNREADABLE` (`OversizedStoreFileTest`); an oversized `live` → a valid `previous` is served, and
+  with that oversized too the seed (`OversizedStoreRecoveryTest`); a blob whose size is not its record's → a mismatch, also
+  when the capped read of it re-hashes (`StoreLayoutTest`);
   [0.3] the public storage (`RevoktStorageTest`, `RevoktStoreTest`, `RevoktValidateTest`, `RevoktBuilderTest`):
   `JvmStorage.directory(…)` does no I/O and carries `STRICT` and `IN_MEMORY` unless given others, in each Java overload;
   `inMemory()`'s identity is the instance, so one value given to two instances throws at the second `start()` until
@@ -231,7 +235,14 @@ tests; **live checks** are informational.
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
-  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` not required, an unreadable or absent seed → `start()` succeeds with `SEED_UNREADABLE` on `warnings` (`RevoktLifecycleTest`); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher;
+  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` not required, an unreadable or absent seed → `start()` succeeds with `SEED_UNREADABLE` on `warnings` (`RevoktLifecycleTest`); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher; on the JDK
+  fetcher, over SunJSSE and Conscrypt, a peer that sends a byte every 50 ms, so that no read times out, in a handshake, in
+  the response headers, in a gzip header's file name (also as a flood), in a body with or without a length, in a proxy's
+  answer to `CONNECT` and in a handshake inside the tunnel, or one that asks for TLS 1.3 key updates without end and reads
+  no answer, so that the fetch blocks in a write → `SocketTimeoutException` at `timeoutMillis`, and neither the
+  fetch's thread nor its deadline's left behind (`JdkHttpFetcherDeadlineTest`, `FetchDeadlineTest`); [0.3] the handshake,
+  headers and gzip header cases end the same way on the OkHttp, Ktor and Android fetchers (`OkHttpFetcherDeadlineTest`,
+  `KtorHttpFetcherTest`, `AndroidHttpFetcherTest`);
   (h) lifecycle: `close()` with a live client under `STRICT` → subsequent handshakes succeed on the
   platform verdict, `evaluations` frozen, no events; `close()` before ready → `readyFuture()` fails with
   `IllegalStateException`; `ready` is false in `CREATED` even with `requiredDatasets` empty; a
@@ -459,7 +470,43 @@ tests; **live checks** are informational.
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never `NO_ISSUER`, `walkerReason = NO_CANDIDATE` and one `FallbackNotUsed`;
   **(pu3)** that leaf with (y)'s 254 decoys → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with `keyabilityClause =
   EXTENSION`; over `MAX_PRESENTED` → `PATH_BUDGET_EXCEEDED` without a walk; a leaf that is not strict DER (a UTCTime
-  `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(y2)** the same chain with 65 junk carrying the root's name and the
+  `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(np1)** leaf → X → I
+  → A with X an extKeyUsage-limited sub-CA of I, which the walker refuses, and I listed by the denylist, OneCRL or the
+  CRLSet → that rule fires in both presets, `rules` = {it, `NO_ISSUER`}, one `PathHit(I, onReportedPath = false)`, the
+  status, reason and empty reported path as without a listing; nothing listed → `NO_ISSUER` alone; **(np2)** the leaf and
+  an unrelated presented certificate listed → both hit; **(np3)** a CRLSet serial listed under the key that signed
+  the certificate, an anchor's that is not presented or a presented one's that is not next → `CRLSET`; under a presented
+  or anchor key that did not sign it, its own, or one neither presented nor an anchor's → no hit; under the
+  named issuer's key when the link is undecided (the verifier is `UNSUPPORTED`, throws, or is `INVALID` for an algorithm it may refuse) → `CRLSET`; **(np4)** a `STRUCTURE` or `OVERSIZE` leaf, or an unparsed
+  `verifiedPath` leaf, presented with a listed I → its rule beside `PARSE_FAILED`; **(np5)** the (pu1) leaf under X → the
+  same, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`; on a clean path with an unrelated listed certificate presented → no
+  hit; **(np6)** the (np4) leaf with I the last certificate within `MAX_PRESENTED`, or within `MAX_PRESENTED_BYTES`, →
+  rejected, and one past either → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, a hit within them kept, a
+  certificate over `MAX_CERT_BYTES` and the leaf spending no bytes; **(np7)** the (np1) chain one level up: X issued by a
+  listed anchor A that is not presented → `PathHit(A, onReportedPath = false)` and its rule, X or the leaf rejected by
+  the parser included; another anchor listed → no hit; X's signature undecided → a hit only for a listed anchor related
+  to X whose key family fits; X signed by A with SHA-1, SHA3-256, PSS of another salt or MGF1 hash, or a negative ECDSA
+  INTEGER, `INVALID` to the verifier and accepted by the JDK → a hit for A and none for an unrelated anchor; an undecided signature on a certificate the parser rejects, or a presented certificate
+  that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
+  key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
+  holder adds makes the verdict an accept, for each dataset and preset, one to three unlisted certificates out of date for the
+  listed one's name and key under another anchor included; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
+  expired or not yet valid, issued by the anchor B and not listed, before I or after it → the rule, with the path through I;
+  I_x in date, both ends included → accepted; **(id2)** (id1) with nothing listed → accepted, the path through I
+  reported; **(id3)** leaf → I_x → B alone with nothing listed → accepted, status, path and key as if in date, `REVOKED` for
+  the key still firing; **(id4)** (id3) with a listed certificate presented that the
+  walker refuses, or issued by a listed anchor → its rule, `onReportedPath = false`, and with a path in date → accepted; a certificate the parser
+  rejects counts for a listed anchor unless its key is ruled out, one that cannot be split for any; 20 certificates
+  out of date for I under another CA and 20 for that CA, which spend the re-walk's budget, before I → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, with
+  I's rule or A's when listed, and the same before no I with a listed I only the preload holds; (id3) with 40
+  preload certificates for I's name, all out of date → the re-walk completes, accepted; an
+  exempt `ONECRL` hit on the leaf does not hide a `DENYLIST` hit on I, and `anchorIn(B)` does not exempt `ONECRL` while
+  the reported path is the one out of date under B; **(id5)** a `PLATFORM`, verified or fallback path
+  through I_x → taken as it is, and I_x beside a listed `PLATFORM` path → rejected; **(id6)** an expired anchor or leaf →
+  no effect; **(id7)** a `PRELOAD` terminal out of date → no clean path, and an `ANCHOR` path out of date beside a listed
+  `PRELOAD` path → rejected; **(id8)** (B177) a path out of date does not stand for one hidden by a certificate that is not
+  strict DER, and leaf → I_x → B with I presented again under P, not strict DER, P only in the preload, and P or the anchor above it
+  listed → `NOT_DER`, a clean `PRELOAD` path beside it or not, and accepted with nothing listed; `InDateEvidenceTest` has (id1) and (id4) over the JDK's trust manager and TLS; **(y2)** the same chain with 65 junk carrying the root's name and the
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
@@ -668,7 +715,9 @@ tests; **live checks** are informational.
     `BACKOFF`, nothing fetched; the next poll is rescheduled from the explicit sync's outcome as from a scheduled one's
     (a fixed random source); `syncAsync()`'s future is completed on the io executor, and a consumer's `cancel()`
     neither cancels the sync nor corrupts a later call; `close()` with a pending `syncAsync()` completes it
-    exceptionally (the API-28 leg is the (h) row).
+    exceptionally (the API-28 leg is the (h) row); a clock's `InterruptedException` at a sync's clock read, the start
+    task's first sync's included → a `syncBlocking()` caller gets an `IllegalStateException` with it as cause, its own
+    interrupt flag clear.
   - `RevoktStateTest` (the rows over a signed seed or feed in `CrliteRuntimeStateTest`): `ready` false in `CREATED`
     even with `requiredDatasets` empty, and true once started (fixture (h)); `ready` true once the start task
     installs; `start()` returns `Unit`, with `validate()`'s
@@ -677,7 +726,11 @@ tests; **live checks** are informational.
     false`; a restart serving a stored seed generation past `rejectStaleAfter` → `SEED_PAST_REJECT_THRESHOLD` on `diagnostics`; a second process
     on the same directory → `STORE_LOCKED` on `warnings` and `storageFallback == true`; `lastSync` and
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
-    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; a `syncBlocking()` caller
+    `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; after three failed polls, a
+    restart whose first sync the due-time gate skips → both still set, from the store step's publish on, with
+    `lastSync == null`, until a sync succeeds or `resetState()` deletes the record; the count is the highest any
+    dataset's `updater.json` holds, the time `CRLITE`'s file's, else the first other dataset's that has one
+    (`OneCrlSeedRuntimeTest`), and one whose read throws leaves the start unharmed; a `syncBlocking()` caller
     reads its result on `state.value.lastSync`; a collector sees `CLOSED` after `close()`, with no warnings or
     diagnostics.
   - `RevoktTrustManagerTest` (SunJSSE over a local `SSLServerSocket` and the §9.1 chain generator; it also runs the
@@ -726,6 +779,17 @@ tests; **live checks** are informational.
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
     the interrupt, the waiter proceeds at `dataDeadline` while `close()` still waits for the loader, then returns
     once the loader stops.
+  - `ResumedSessionTest` [real loopback handshakes, each row on TLS 1.2 and 1.3; §8 "Resumed sessions",
+    trust-managers.md]: with nothing changed a second connection resumes (`evaluations` stays 1); the next connection is
+    refused after the leaf is published as `REVOKED`, after `OBSERVE` → `ENFORCE`, after `OFF` → `ENFORCE` and after a
+    stricter policy, and is evaluated after `start()`; the same for a handshake under way at the change, a socket factory
+    taken before it, `java.net.http` over one client, and Conscrypt; the key managers and the session timeout and cache
+    size are kept; after `close()` a session still resumes; a consumer's own context over the trust manager still resumes
+    (the residual). `CurrentContextTest` [a recording provider]: no lock is held while the provider makes a context; a
+    context made under an older view never replaces a newer one's; `init` during a replacement holds; a session limit is
+    written to the new context only when a consumer changed it; a null server session context is tolerated.
+    `PreloadIndexWiringTest`: without a seed, a connection opened between a reset's publish and its drop of the preload
+    set, the healing sync failing, leaves no session for the next connection.
   - `TrustManagerRegistryTest`: with `maxTrustManagers` instances live, the next distinct delegate →
     `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`, `trustManagerCount`
     unchanged; one of them dropped and its `WeakReference` cleared through the registry's reference seam (an
@@ -758,7 +822,12 @@ tests; **live checks** are informational.
     the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF` and
     `FAILED` leave it; with no fetching source, a seed re-check that ends `INSTALLED` or `UNCHANGED` writes it beside
     the attempt in one `updater.json` write, and a worker's or observer's re-check within the interval is skipped, the
-    seed archive not opened; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the
+    seed archive not opened; with a `seedFormat` 2 seed and no fetching source (`OneCrlSeedRuntimeTest`), a re-check
+    whose `ONECRL` part fails beside `CRLITE`'s success → the retry within the interval is due and installs the part,
+    and the next trigger is skipped; a restart is gated by the earlier of the two successes; an `ONECRL` store read
+    unresolved at start leaves every trigger due until a re-check resolves it; a seed without the part is gated by
+    `CRLITE`'s success alone, whatever the `ONECRL` store holds and also while it does not read; a re-check that read an
+    archive now carrying the part leaves the next trigger due even when `CRLITE`'s load ended it with a fatal error; the start task's skip: a restart within `POLL_INTERVAL` − 1 h of a successful sync → the
     start task runs no sync, nothing fetched or written, `pending` cleared, `lastSync == null` and `nextSyncAtMillis`
     the stored success + `POLL_INTERVAL` + the jitter; a restart `POLL_INTERVAL` − 1 h after it → the first sync runs;
     with two datasets, one success within the interval and one before it → the first sync runs, and with both within it
@@ -830,7 +899,12 @@ tests; **live checks** are informational.
     to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
     `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
-    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md).
+    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md); a new
+    connection resumes a TLS session until the enforcement changes, then handshakes anew, while a pooled connection is
+    used until it closes (§8 "Resumed sessions", "Established connections").
+  - `ResumedSessionDeviceTest` [emulator] (§8 "Resumed sessions"): over `sslContext(delegate)`, a second connection
+    resumes on TLS 1.2 and, from API 29, 1.3, and one after a policy change does not; the platform's cached client session
+    throws `UnsupportedOperationException` from `invalidate()`.
   - `KtorHttpFetcherTest` [JVM; Ktor's CIO engine against a loopback HTTPS server] (§4 `http`, §5.4): the (g) fetcher
     rows on this fetcher: a 401 or 407 is returned with its status and headers and no body (`FAILED` with `httpStatus`
     set); a Remote Settings 3xx is returned unfollowed (`FAILED`); a gzip body inflating past its cap throws before the
@@ -1021,7 +1095,9 @@ tests; **live checks** are informational.
     in its CN → `FAILED` (no CN fallback); a resumed connection to a host its session's certificate does not name →
     `FAILED` (the verifier is asked on resumption; the session is one a handshake on the default factory cached, and the
     TLS 1.2 server sees its session ID again, with no request). On the JVM `HttpsURLConnection` matches the name itself
-    first, so only the device shows the last two. Each row is an instance's first sync against a loopback server under
+    first, so only the device shows the last two. A handshake, response headers, a gzip header, a proxy's answer to
+    `CONNECT` and a handshake inside the tunnel that trickle in → the fetch ends with `SocketTimeoutException` soon after
+    `timeoutMillis`. Each other row is an instance's first sync against a loopback server under
     the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
@@ -1503,7 +1579,10 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   mozilla::pkix `BitStringWithNoUnusedBits`).
 - `SHAPE`: no element the parse ignored, no constructed `issuerUniqueID` or `subjectUniqueID`, no fourth element in
   `Certificate`, nothing after the version INTEGER in `[0]`, and no bytes after
-  `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`).
+  `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`); every element of `Extensions` tagged SEQUENCE and
+  every `extnValue` tagged OCTET STRING (webpki `nested_of_mut`, `expect_tag`; mozilla::pkix `NestedOf`,
+  `ExpectTagAndGetValue`). JDK 17, 21, 25 and 27 read an `Extension` tagged SET and an `extnValue` tagged `0x64`, `0xa4`
+  or `0xe4`.
 - `TIME`: both times `YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ` with a valid date and time and a year of 1970 or later, as
   webpki (`time.rs`) and mozilla::pkix (`TimeChoice`) read them, both of which reject an earlier year.
 - `ALGORITHM`: the outer `signatureAlgorithm` byte for byte the TBS `signature` (webpki `cert.rs`; mozilla::pkix compares
@@ -1513,8 +1592,8 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   `CheckSubjectPublicKeyInfo`; aws-lc and ring at webpki's signature verification).
 
 An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) and
-for `SHAPE`'s three structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
-after the version INTEGER in `[0]`) only: failing one, it is not strict DER (so a certificate followed by
+for `SHAPE`'s four structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
+after the version INTEGER in `[0]`, a mistagged `Extension` or `extnValue`) only: failing one, it is not strict DER (so a certificate followed by
 bytes is `NOT_DER`, `StrictDerTest`, `EvaluatorTest`); otherwise, as with no bytes at all, it stays
 `ParseFailed(STRUCTURE)`. Every certificate is held to the rule, the leaf, every issuer candidate and the anchors
 alike, as both references hold them; an issuer the parser rejects is dropped before either walk, as before, so one

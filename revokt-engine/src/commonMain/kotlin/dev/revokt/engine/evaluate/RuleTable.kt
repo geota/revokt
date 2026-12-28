@@ -24,7 +24,9 @@ import okio.ByteString
  *   the snapshot held a CRLite generation (an engine's `NO_DATA` is then its error, §4);
  * - [dataStates], whose `rules` the data-rule rows have already filled;
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
- * - [pathRules], the path-level evidence rules (L1/L2) with a hit on `Verdict.path` once the path aggregation found no
+ * - [pathRules], the path-level evidence rules (L1/L2) with a hit on a presented certificate, or on an
+ *   anchor that issued one, when no path was found
+ *   (onecrl.md §4 "With no path"), or on `Verdict.path` once the path aggregation found no
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
  *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the `PARSE_FAILED` it replaced;
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the

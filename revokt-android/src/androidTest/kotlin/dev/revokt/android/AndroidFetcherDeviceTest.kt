@@ -5,7 +5,9 @@ package dev.revokt.android
 
 import dev.revokt.CrliteChannel
 import dev.revokt.Enforcement
+import dev.revokt.FetchRequest
 import dev.revokt.MozillaRemoteSettings
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.SyncOutcome
@@ -28,20 +30,24 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
+import kotlin.concurrent.thread
 
 /**
  * `AndroidFetcherDeviceTest` of test-plan.md "0.3 Android, OkHttp and Ktor rows" [emulator] ((g), android.md "The
  * fetcher"): `AndroidHttpFetcher` on the platform's own `HttpsURLConnection` (AOSP `external/okhttp`). Each row is the
  * first sync of an instance whose Remote Settings base URL is a loopback server presenting a leaf under the test APK's
  * trusted [baseCa], so its outcome is the engine's: `FAILED`, with the response's status where the platform returned
- * one. No default `Authenticator` is set, and the default `ProxySelector` and hostname verifier are restored after each
+ * one, except the `timeoutMillis` rows, which call the fetcher itself. No default `Authenticator` is set, and the default `ProxySelector` and hostname verifier are restored after each
  * row.
  */
+@OptIn(RevoktInternalApi::class)
 class AndroidFetcherDeviceTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(120)
@@ -96,11 +102,13 @@ class AndroidFetcherDeviceTest {
         }
     }
 
-    private fun proxyAll(proxy: HttpProxy) {
+    private fun proxyAll(proxy: HttpProxy) = proxyAll(proxy.port)
+
+    private fun proxyAll(port: Int) {
         ProxySelector.setDefault(
             object : ProxySelector() {
                 override fun select(uri: URI?): List<Proxy> =
-                    listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress(loopback, proxy.port)))
+                    listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress(loopback, port)))
 
                 override fun connectFailed(
                     uri: URI?,
@@ -288,6 +296,52 @@ class AndroidFetcherDeviceTest {
         assertTrue(server.requests.single().startsWith("GET /v1/buckets/monitor/collections/changes/changeset"))
     }
 
+    @Test
+    fun timeoutMillisEndsAHandshakeThatTricklesIn() {
+        noProxy()
+        assertEndsAtTheDeadline(DripServer(DripServer.TLS_RECORD_HEADER, awaitRequest = false))
+    }
+
+    @Test
+    fun timeoutMillisEndsHeadersOrAGzipHeaderThatNeverEnd() {
+        noProxy()
+        assertEndsAtTheDeadline(DripServer("HTTP/1.1 200 OK\r\nX: ".toByteArray(), leaf = baseLeaf))
+        val gzip = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n".toByteArray() + DripServer.GZIP_FILE_NAME
+        assertEndsAtTheDeadline(DripServer(gzip, leaf = baseLeaf))
+    }
+
+    @Test
+    fun timeoutMillisEndsAProxysAnswerAndATunnelsHandshakeThatTrickleIn() {
+        for (server in listOf(
+            DripServer("HTTP/1.1 200 OK\r\nX: ".toByteArray()),
+            DripServer(DripServer.TLS_RECORD_HEADER, tunnel = true),
+        )) {
+            proxyAll(server.port)
+            assertEndsAtTheDeadline(server)
+        }
+    }
+
+    /** One `AndroidHttpFetcher` fetch from [server], through it when it is the proxy, ends soon after its 1 s timeout. */
+    private fun assertEndsAtTheDeadline(server: DripServer) {
+        server.closed()
+        val request =
+            FetchRequest
+                .Builder()
+                .url("https://127.0.0.1:${server.port}/x")
+                .maxBodyBytes(1024)
+                .timeoutMillis(1_000)
+                .build()
+        val thrown = AtomicReference<Throwable?>()
+        val worker =
+            thread(
+                isDaemon = true,
+            ) { thrown.set(runCatching { AndroidHttpFetcher().fetch(request) }.exceptionOrNull()) }
+        worker.join(TimeUnit.SECONDS.toMillis(DEADLINE_SECONDS))
+        assertTrue("still fetching: ${worker.stackTrace.take(12)}", !worker.isAlive)
+        assertTrue("threw ${thrown.get()}", thrown.get() is SocketTimeoutException)
+        assertTrue("the server was never reached", server.connections.get() > 0)
+    }
+
     /** Waits until [condition] holds, at most [WAIT_SECONDS]; the caller asserts what it waited for. */
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
@@ -296,6 +350,7 @@ class AndroidFetcherDeviceTest {
 
     private companion object {
         const val WAIT_SECONDS = 30L
+        const val DEADLINE_SECONDS = 10L
         const val POLL_MILLIS = 50L
     }
 }

@@ -255,9 +255,12 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
             return inner.names()
         }
 
-        override fun read(name: String): ByteArray? {
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? {
             failRead(name)?.let { throw it }
-            return if (hidden(name)) null else inner.read(name)
+            return if (hidden(name)) null else inner.read(name, maxBytes)
         }
 
         override fun delete(name: String) {

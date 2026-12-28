@@ -53,3 +53,6 @@ internal object StoreFixtures {
         }
     }
 }
+
+/** [body] as a signed record names it. */
+internal fun signedBlob(body: ByteArray): SignedBlob = SignedBlob(body.toByteString().sha256(), body.size.toLong())

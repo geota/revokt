@@ -89,6 +89,10 @@ internal class Cert private constructor(
     val presentedNamesAsServerLeaf: List<PresentedName>? by lazy { PresentedName.of(p, commonName = true) }
     val isCa: Boolean get() = issuer.isCa
 
+    /** Whether [millis] is in the validity period, both ends included (RFC 5280 §4.1.2.5); false when one is unread. */
+    fun validAt(millis: Long): Boolean =
+        notBefore != null && notAfter != null && millis >= notBefore && millis <= notAfter
+
     override fun toString(): String = "Cert(${bytesHash.hex()})"
 
     internal companion object {

@@ -223,6 +223,40 @@ class KtorHttpFetcherTest {
     }
 
     @Test
+    fun `timeoutMillis ends a handshake that trickles in`() =
+        endsAtTheDeadline(DripServer(DripServer.TLS_RECORD_HEADER, awaitRequest = false))
+
+    @Test
+    fun `timeoutMillis ends response headers or a gzip header that never end`() {
+        val tls = TestPki.serverContext(TestPki.loopback).serverSocketFactory
+        endsAtTheDeadline(DripServer("HTTP/1.1 200 OK\r\nX: ".encodeToByteArray(), factory = tls))
+        // CIO reads a body of no declared length only when the server says it will close.
+        val head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Encoding: gzip\r\n\r\n"
+        val gzip = head.encodeToByteArray() + DripServer.GZIP_FILE_NAME
+        endsAtTheDeadline(DripServer(gzip, factory = tls))
+        endsAtTheDeadline(DripServer(gzip, ByteArray(8192) { 'a'.code.toByte() }, gapMillis = 0, factory = tls))
+    }
+
+    /** Runs one fetch with a 500 ms timeout on a thread of its own, which must end within 5 s of a server that drips. */
+    private fun endsAtTheDeadline(server: DripServer) {
+        server.use {
+            val fetcher = fetcher()
+            val thrown = AtomicReference<Throwable?>()
+            val worker =
+                Thread {
+                    thrown.set(
+                        runCatching { fetcher.fetch(request(it.url, timeoutMillis = 500)) }.exceptionOrNull(),
+                    )
+                }
+            worker.isDaemon = true
+            worker.start()
+            worker.join(5_000)
+            assertTrue(!worker.isAlive, "still fetching: " + worker.stackTrace.take(8).joinToString(" < "))
+            assertTrue(thrown.get() is IOException, "threw ${thrown.get()}")
+        }
+    }
+
+    @Test
     fun `an interrupt while the body is read ends the fetch with InterruptedIOException, the flag left set`() {
         interruptMidBody(gzip = false)
     }

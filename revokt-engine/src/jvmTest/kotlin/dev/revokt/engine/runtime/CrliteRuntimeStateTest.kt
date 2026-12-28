@@ -291,4 +291,68 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
         fresh.startTask(loadSeed = false) { past }
         assertEquals(0, fresh.at(past).diagnostics.count { it.code == code }, "fresh when start() installed it")
     }
+
+    /** A server's success at [now], then three failed polls, each past the previous one's backoff: the restart's time. */
+    private fun failedThrice(server: Server): Long {
+        val runtime = runtime(source(Seed()), server = server)
+        runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = now)) { now }
+        assertEquals(SyncOutcome.INSTALLED, runtime.at().lastSync?.outcome)
+        server.overrides[monitor] = { _ -> response(503) }
+        val minute = 60_000L
+        for (t in listOf(5L, 25L, 60L)) {
+            assertEquals(SyncOutcome.FAILED, runtime.syncStep(now + t * minute).result.outcome)
+        }
+        assertTrue(runtime.at(now + hour).signedSourceFailing)
+        return now + 2 * hour
+    }
+
+    @Test
+    fun `a restart whose first sync the gate skips still has signedSourceFailing, since the last verified data`() {
+        val server = Server(ts = ts + hour)
+        val restart = failedThrice(server)
+        val fetched = server.fetcher.requests.size
+        val runtime = runtime(source(Seed()), server = server)
+        var atStoreStep: RevoktState? = null
+        val load = runtime.startSeed(soleSeed = false, nowMillis = restart)
+        val end = runtime.startTaskWithSync(load, { atStoreStep = runtime.at(restart) }) { restart }
+        assertTrue(end.skipped)
+        assertEquals(fetched, server.fetcher.requests.size)
+        for (state in listOf(assertNotNull(atStoreStep), runtime.at(restart))) {
+            assertTrue(state.signedSourceFailing)
+            assertEquals(now, state.signedSourceFailingSinceMillis)
+            assertNull(state.lastSync, "no sync ran")
+        }
+        // The next sync's own record replaces it.
+        server.overrides.clear()
+        assertNull(runtime.syncStep(restart + hour).result.failure)
+        assertFalse(runtime.at(restart + hour).signedSourceFailing)
+    }
+
+    @Test
+    fun `an updater json that does not read at start leaves the source not failing, and the start goes on`() {
+        val server = Server(ts = ts + hour)
+        val restart = failedThrice(server)
+        server.overrides.clear()
+        var throwing = false
+        storage.failRead = { name -> if (throwing && name == updaterKey) IOException("unreadable") else null }
+        val runtime = runtime(source(Seed()), server = server)
+        val load = runtime.startSeed(soleSeed = false, nowMillis = restart)
+        throwing = true
+        val end = runtime.startTaskWithSync(load) { restart }
+        assertNull(end.fatal)
+        assertFalse(runtime.at(restart).signedSourceFailing)
+        val read = recording.messages.count { "reading updater.json at start threw" in it.second }
+        assertEquals(1, read, "the start read it: ${recording.messages}")
+    }
+
+    @Test
+    fun `a reset forgets the failing source with its stored record`() {
+        val server = Server(ts = ts + hour)
+        val restart = failedThrice(server)
+        val runtime = runtime(source(Seed()), server = server)
+        runtime.startTask(runtime.startSeed(soleSeed = false, nowMillis = restart)) { restart }
+        assertTrue(runtime.at(restart).signedSourceFailing)
+        assertNull(runtime.reset { restart }.failure)
+        assertFalse(runtime.at(restart).signedSourceFailing)
+    }
 }

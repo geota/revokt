@@ -1119,7 +1119,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Declined: Robolectric in a JVM module (a second Robolectric setup outside the convention), and a test-only Android
   module. Neither reference has a Ktor binding or a Robolectric tier (B54).
 
-
 - 2026-11-30 (lead, #380; confirmed by the maintainer 2026-12-04): **`AndroidHttpFetcher` verifies the host with a port of
   OkHttp's `OkHostnameVerifier` (B65).** Android's `HttpsURLConnection` has no host match of its own: it asks the
   connection's `HostnameVerifier` on every new connection, resumed ones included (AOSP `external/okhttp`
@@ -2661,3 +2660,107 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     goes on to its other datasets (§6.5).
   - upki, webpki, Firefox and Chrome: no equivalent looked up. The rule is about `VirtualMachineError` on the JVM and
     about revokt's own two-dataset seed commit.
+
+- 2026-12-27 (lead, #622; found by an external review): **with no path, L1 and L2 test every presented certificate
+  and the anchors that issued one (B180).** `NO_ISSUER` and `PARSE_FAILED` allow in `DEFAULT`, and L1/L2 tested found paths only, so the holder of a
+  listed intermediate's key could issue a sub-CA revokt's issuer rules refuse and the platform accepts (an extKeyUsage
+  or name constraint the JDK does not enforce there, a self-issued CA past a `pathLenConstraint`), and every hit was
+  lost with the listed certificate in the handshake.
+  - The status, reason and `Verdict.path` stay; each hit is a `PathHit` off the reported path, and its rule fires beside
+    the status's. No clean-path rule applies.
+  - Every presented certificate counts, not only those linked by name: a name comparison that differs from the platform's
+    would reopen the hole. Accepted cost: an honest chain revokt cannot build that carries a listed certificate rejects.
+  - A CRLSet serial listed under another presented key or an anchor's counts only when that key verifies the
+    certificate, or it is the named issuer's and the verifier cannot decide. A serial is unique within its issuer only: the committed CRLSet lists
+    `01` to `05` under a public root, so without the check an honest private CA numbered from 1 was rejected, with
+    nothing listed. The platform verified the same link by signature, so the check gives an attacker nothing.
+  - A listed anchor that was not presented is the same hole one level up, reproduced on the JDK: its hits count when its
+    key verifies a presented certificate, one the parser rejects included. Where the verifier cannot decide, it must be
+    related to the certificate as a walker's candidate is and its key family must fit, so an unrelated listed anchor in
+    the store never rejects a chain whose certificates all read. A name is asked only there, and the canonical form is
+    SunJSSE's own.
+  - A presented certificate the parser rejects is verified by its envelope (TBS, algorithm, signature). Where that link
+    is undecided, or the certificate cannot be split or is over `MAX_CERT_BYTES`, every listed anchor in the store
+    counts, since nothing says who issued it. Accepted cost: a store that holds a listed anchor rejects a chain with no
+    path that carries such a certificate, whoever issued it.
+  - `INVALID` rules a key out only for what every verifier evaluates (PKCS#1 v1.5, the three PSS encodings and ECDSA, with
+    SHA-256, SHA-384 or SHA-512). Otherwise it may be a refusal of a signature the platform verifies (SHA-1, another PSS
+    salt), which would hide a listed key's own signature, so the link is undecided. The engine classifies this itself;
+    `VerifyResult` and a custom verifier's contract stay. Accepted cost: where two CAs share a name and one is listed, it
+    counts for what the other signed that way.
+  - At most `MAX_EXPLORED` distinct signatures are verified for this per decision; past that a link is undecided.
+  - Behind a leaf the parser rejects, a certificate past `MAX_PRESENTED` or `MAX_PRESENTED_BYTES` makes the status
+    `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for any other leaf, any hits kept.
+  - Supersedes B139's declined "testing every presented certificate when step 3 stops", whose reason, the references
+    fail only on certificates of a built path, holds only because they also fail without one; and, for presented
+    certificates, B167's "L1/L2 test only found paths". B129's clean-path aggregation is untouched wherever a path exists.
+  - An `Extension` not tagged SEQUENCE and an `extnValue` not tagged OCTET STRING are strict DER's `SHAPE`, so
+    `NOT_DER`: JDK 17, 21, 25 and 27 read them, and webpki and mozilla::pkix refuse them.
+  - Firefox, webpki: no equivalent; a chain with no path is `ERROR_UNKNOWN_ISSUER` or `UnknownIssuer`.
+
+- 2026-12-27 (lead, #629; found by an external review): **a path the walker built through a certificate that is out of date is
+  never the clean path, and with no path in date the presented certificates are tested too (B181).** The walker does not
+  check validity dates and the platform does. A server that presents its real chain, through a listed certificate, and an
+  expired certificate, not listed, for the same CA name and key was accepted: the platform took the real chain, and
+  revokt's walk or re-walk found the other one clean. Reproduced over the JDK's trust manager and TLS for the denylist,
+  OneCRL and the CRLSet, on both walks, with an expired and with a not yet valid certificate.
+  - In date: every certificate above the leaf, a preload terminal included and an anchor excepted, is inside its validity
+    period, both ends included, at the evaluation's one clock read. The platform's own path, a `verifiedPath` and a
+    fallback path are taken as they are.
+  - An anchor's dates are not looked at: the JDK's `PKIX` trust manager and Conscrypt do not check them by default.
+  - A path out of date is still a path. The walk does not refuse it, so a chain with nothing listed keeps its verdict,
+    status, path and key, on a device with a wrong clock too. Considered and not taken: refusing the certificate in the
+    walk, as the references do. The chain would end `NO_ISSUER`, which `STRICT` rejects, and lose its CRLite key.
+  - The first path being out of date starts the re-walk, as a hit does. A path in date is reported before one that is not.
+  - With no aggregated path in date none is the platform's, so a hit on any path found fires, and what was presented is
+    tested as with no path (B180). Without that, an expired certificate would hide a listed one that revokt's issuer
+    rules refuse, reproduced on the JDK with a `pathLenConstraint`. An undecided link and a certificate that
+    cannot be split count as in B180: without that, a listed root's key signed a CA certificate revokt cannot read with
+    SHA-1, and the expired one hid it on the JDK. Accepted cost: an honest chain is rejected with no path in date, such a
+    certificate presented and a listed anchor in the store, of a fitting key family where the certificate can be split.
+  - A hit on the leaf ends the search only at a path in date. Its rule may be exempt or allowed, and past a path out of
+    date the platform's own could carry a denylisted CA that nothing tested. The leaf's hits count on every path found.
+  - An exemption of an L1 or L2 rule does not see the anchor of a reported path that is not in date, so `anchorIn` does not
+    match it. A server could otherwise pick the exempt anchor with an expired certificate it issued. An honest private CA keeps
+    its exemption when the platform went around an expired intermediate, since the re-walk then finds and reports the path
+    in date. Accepted cost: with the device's clock wrong, `exempt(ONECRL, anchorIn(X))` does not hold for a listed certificate under X. Exemptions of
+    other rules, `exemptAnchors` among them, are unchanged.
+  - Accepted cost: with every path out of date by the device's clock, a chain is rejected when it carries a listed
+    certificate it does not use, or has a clean path beside a listed one.
+  - When the re-walk spends its budget with no path in date the status is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, any
+    hits kept, as for the first walk. Without it a server could hide a listed certificate that only the preload holds.
+    It fails closed, and no honest chain is near it: over the issuer corpus's CAs with real stores and Mozilla's preload, a
+    re-walk that never stops explores at most 20 candidates, and 71 of the 256 with nine extra certificates.
+  - B177's second look, with the certificates that are not strict DER as candidates, also runs when the reported path is
+    not in date, and only a path of the kind the re-walk stops at lets the decision stand. Otherwise the listed parent of
+    a re-encoded certificate, held only in the preload, stayed hidden behind the expired one, which a platform that
+    remembers or fetches issuers could use.
+  - Narrows B129's clean-path aggregation and B180's "every chain with a path is unchanged".
+  - Firefox, webpki: both check each certificate's dates while they build, so such a path is never one of theirs. For an
+    anchor webpki has no dates to check; mozilla::pkix checks them (DIVERGENCES L8).
+
+- 2026-12-27 (lead, #624, for the maintainer to confirm): **`sslContext()` resumes no TLS session across a
+  change of the data, the policy or the enforcement (B182).** A resumed handshake never calls the trust manager, so a
+  leaf revoked after a first connection was accepted for up to 24 h (SunJSSE) or 8 h (Conscrypt), and the server chooses
+  whether to offer resumption. §8 and the README claimed otherwise.
+  - The façade makes a new provider context, whose session cache is empty, at the first connection after a change. The
+    rule compares the published settings object, `generationEpoch` and the preload set the indexes hold; `close()` and
+    `OFF` trigger nothing. No lock is held while the provider makes the context.
+  - The cost, after a change, is a full handshake for every connection to a host opened before one of them has cached a
+    session. A setter call with the same value counts as a change. `generationEpoch` also advances on an unchanged poll
+    of the preload, so with it expect one change or more per 6 h poll. TLS 1.3 adds no round trip, TLS 1.2 adds one.
+  - Considered and not taken: invalidating the cached sessions (Conscrypt's throw `UnsupportedOperationException`, and
+    SunJSSE caches a TLS 1.3 ticket that arrives on an open connection after the sweep); replacing only when an accept
+    could become a reject (every new generation can do that, and a wrong comparison of two policies fails open); turning
+    resumption off (every connection would pay).
+  - `STALE` reached by time alone and a rebuilt anchor snapshot do not end resumption: such a session lasts until the
+    next change or its own expiry.
+  - Not covered: a consumer's own context over `revokt.trustManager`, a connection being opened at the moment of the
+    change, and a persistent session cache attached to Conscrypt's session context. No public API was added for them.
+  - Behaviour that changes: the socket factory `sslContext()` hands out is revokt's, no longer the provider's class, so a
+    provider call that needs its own factory (`Conscrypt.setUseEngineSocket`, `setNamedGroups`) refuses it. The sockets are
+    the provider's.
+  - Firefox (`8524747`) clears its session cache and tokens when a verification preference changes, `security.pki.crlite_mode`
+    among them (`nsNSSComponent.cpp`); no clear on new CRLite or OneCRL data was found. rustls (`2ca1df7`) partitions a
+    resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
+    resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.

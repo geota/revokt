@@ -195,9 +195,6 @@ public class CrliteRuntime internal constructor(
             crlSetSync,
         ).also { snapshot.publish(emptySnapshot(crlite, true, 0, it)) }
 
-    /** The due-time gate over the store's `updater.json` and the schedule's jitter source (spec §5.1). */
-    private val gate = SyncGate(store.takeIf { crliteSyncs }, random, logger, updater?.otherSyncs.orEmpty(), crlSetSync)
-
     /** The fetching source's id, for its entry in `updater.json`. */
     private val sourceId: String? = client?.source?.sourceId
 
@@ -263,6 +260,9 @@ public class CrliteRuntime internal constructor(
     private val oneCrlSeed =
         OneCrlSeedStep(seed, store, updater, active, engine, verifier, seedPolicy, snapshot, logger, sticky, seedAges)
 
+    /** The due-time gate over the stored `updater.json`s and the schedule's jitter source (spec §5.1). */
+    private val gate = SyncGate(store.takeIf { crliteSyncs }, random, logger, updater, crlSetSync, oneCrlSeed)
+
     /** The bundled denylist's step and the generation it loaded (onecrl.md §3); [reset]'s empty swap keeps it. */
     internal val denylist =
         DenylistStep(snapshot, logger, { emptySnapshot(crlite, pending = false, epoch = it, others = others) }) {
@@ -273,7 +273,11 @@ public class CrliteRuntime internal constructor(
     @Volatile
     private var lastSync: SyncResult? = null
 
-    /** The last `updater.json` a sync wrote, for `RevoktState.signedSourceFailing` (§7.1); null before one. */
+    /**
+     * The last `updater.json` a sync wrote, for `RevoktState.signedSourceFailing` (§7.1); before one, what the stored
+     * files said at the start task's store step ([RemoteSettingsSync.storedRecord]), so the condition survives a restart
+     * whose first sync the due-time gate skips; null with neither.
+     */
     @Volatile
     private var updaterRecord: UpdaterRecord? = null
 
@@ -400,7 +404,7 @@ public class CrliteRuntime internal constructor(
     ): SeedStep {
         var passed: PassedHeader? = null
         val header = loader?.checkHeader { passed = it }
-        oneCrlSeed.beginAttempt(enabled = header == null)
+        oneCrlSeed.beginAttempt(enabled = header == null, carries = passed?.seedFormat == 2)
         val ok = loader != null && header == null
         // The header's result first, before the store probes below, which a backend may hold: validation meanwhile
         // already reads this attempt's format (#580 review); then the decode decisions, as a copy of it.
@@ -535,6 +539,8 @@ public class CrliteRuntime internal constructor(
             }
         // The CRLSet's own pointer (crlset.md); one that does not run here stays unresolved for its first sync.
         fatal = fatal ?: logger.guarded(CRLSET_THREW) { counters.storeFailures(crlSetSync?.recover() ?: 0) }
+        // The source's health as the last process left it (spec §4 `signedSourceFailing`), before the publish below.
+        fatal = fatal ?: logger.guarded(RECORDS_THREW) { updaterRecord = updater?.storedRecord() }
         val reportFatal = logger.guarded("the start task's NO_DATA report threw", ::reportNoData)
         fatal = fatal ?: reportFatal
         // The install's publish (spec §4 `state`), before the first sync's fetches.
@@ -569,7 +575,7 @@ public class CrliteRuntime internal constructor(
                         if (!clockRead) logger.safeLog(LogLevel.ERROR, "the clock threw before the first sync", t)
                     }
                 // What a caller that joined the first sync gets: the fatal error, whichever of the two it was.
-                notRun = fatal ?: t
+                notRun = fatal ?: forCallers(t)
             }
         }
         val pendingFatal = logger.guarded("the start task could not clear pending", ::clearPending)
@@ -662,7 +668,7 @@ public class CrliteRuntime internal constructor(
             run.updater?.let { updaterRecord = it }
             gate.noteSuccess(nowMillis, run.updater)
             report(run, logger, counters)
-            openGate(run.updater)
+            snapshot.openSeedGate(run.updater)
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
@@ -699,7 +705,7 @@ public class CrliteRuntime internal constructor(
     ): SyncStep =
         try {
             // One read for both parts; each part's store is re-read, and its seed re-checked, on its own.
-            val read = loader.read()
+            val read = loader.read().also(oneCrlSeed::noteRead)
             val crlite =
                 if (storeReadUnresolved && reRead(nowMillis, read) != null) {
                     SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
@@ -803,7 +809,7 @@ public class CrliteRuntime internal constructor(
         var recovery: Recovery? = null
         var oneCrlUnresolved = true
         // One read of the seed for both parts' re-runs (onecrl.md §2).
-        val read = loader?.takeIf { !attempt.headerFailed }?.let { it.read() }
+        val read = loader?.takeIf { !attempt.headerFailed }?.let { it.read().also(oneCrlSeed::noteRead) }
         // Only a fatal error escapes recover(). Write everything, then publish once: the ONECRL store must read first;
         // CRLite's re-run writes its blobs and generation file, OneCRL's part writes between CRLite's prepare and its
         // publish (an unresolved one stops it), and that publish's swap is the commit; close() wins before the OneCRL
@@ -1008,13 +1014,6 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * Opens the live seed generation's `STALE` gate (spec §8: "until a sync attempt has completed since the seed was
-     * installed", `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`, both in [record], which the sync wrote; null when
-     * it wrote none, which is no attempt): published again with the gate open and `generationEpoch++`.
-     */
-    private fun openGate(record: UpdaterRecord?) = snapshot.openSeedGate(record)
-
-    /**
      * What the loader does with a seed load's end: the warning for a load that did not install. Returns whether the
      * store read stays unresolved: after an install that failed before the publish. The live seed's `<ts>` is
      * [SeedAges.noteServed]'s, from the generation [recover] leaves served. `Skipped` is [recover]'s, which then loads the
@@ -1097,7 +1096,7 @@ public class CrliteRuntime internal constructor(
                     nowMillis ?: Long.MIN_VALUE,
                     policy.signedSourceFailingAfterMillis,
                 )
-        val since = record?.let { it.sources[id]?.lastVerifiedAtMillis ?: it.seedInstalledAtMillis }
+        val since = record?.let { UpdaterTransitions.lastVerifiedAtMillis(it, id) }
         // The sticky codes, then the last sync's CAP_NEAR_LIMIT: true until a sync that does not raise it.
         val warnings = if (started) sticky.values + sync?.warnings.orEmpty() else emptyList()
         return RevoktState
@@ -1123,6 +1122,9 @@ public class CrliteRuntime internal constructor(
     public fun anyPending(): Boolean =
         snapshot.snapshot.datasets.values
             .any { it.pending }
+
+    /** The published snapshot's `generationEpoch`, which every publish advances (spec §8 "Resumed sessions"). */
+    public fun generationEpoch(): Long = snapshot.snapshot.generationEpoch
 
     /**
      * The [Evaluator] over this runtime's generation reference (spec §4 `revokt.evaluator`): [lifecycle] and [anchors]
@@ -1366,6 +1368,9 @@ private const val OTHERS_THREW = "the start task's other datasets threw"
 /** The log line of a throw from the start task's step for the CRLSet source. */
 private const val CRLSET_THREW = "the start task's CRLSet step threw"
 
+/** What a throw while reading the source's stored records is logged as. */
+private const val RECORDS_THREW = "reading the source's stored records threw"
+
 /**
  * The storage a runtime's layout runs on (spec §3): [target], the configured one until `openStore()` replaces it with
  * the in-memory fallback. Only `openStore()` locks the configured one; this one has no lock and no identity of its own.
@@ -1373,7 +1378,10 @@ private const val CRLSET_THREW = "the start task's CRLSet step threw"
 private class ActiveStorage(
     @Volatile var target: StorageBackend,
 ) : StorageBackend {
-    override fun read(name: String): ByteArray? = target.read(name)
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? = target.read(name, maxBytes)
 
     override fun write(
         name: String,
