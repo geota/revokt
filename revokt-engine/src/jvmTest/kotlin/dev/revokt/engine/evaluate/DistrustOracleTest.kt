@@ -1,0 +1,302 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
+
+package dev.revokt.engine.evaluate
+
+import dev.revokt.Dataset
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import dev.revokt.engine.walker.PlatformPaths
+import dev.revokt.engine.walker.StepFour
+import dev.revokt.engine.walker.bytesHash
+import okio.ByteString.Companion.toByteString
+import org.junit.jupiter.api.Timeout
+import java.security.cert.CertificateException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Spec §4.2 "Which path counts", stated a second time ([Oracle]) and compared with the evaluator over every combination of
+ * one to three paths of one leaf: each in date or not, past its root's date or not, listed by OneCRL or not, accepted by the
+ * platform or not, in every order; under no condition and under one that hits no path, the first or the second. The platform names the first path, with its root or without, or fails, or has no host.
+ */
+@Timeout(180)
+class DistrustOracleTest : NoPathFixtures() {
+    /** One path to its own root. [placed] is false for a path the platform names that ends below an issuer revokt lacks. */
+    private data class Way(
+        val inDate: Boolean,
+        val dated: Boolean,
+        val listed: Boolean,
+        val accepted: Boolean,
+        val placed: Boolean = true,
+    )
+
+    private enum class Mode { NAMED, FAILS, NO_HOST }
+
+    private data class Outcome(
+        val reported: Int,
+        val rules: Set<Rule>,
+        val asked: List<Int>,
+    )
+
+    /** The rule, step by step as §4.2 numbers it. [distrusted] is the path the condition hits, [NO_PATH] for none. */
+    private class Oracle(
+        private val ways: List<Way>,
+        private val named: Boolean,
+        private val distrusted: Int?,
+        private val dates: Boolean,
+    ) {
+        private val condition = distrusted != null
+        private val asked = ArrayList<Int>()
+        private val confirmed = HashSet<Int>()
+        private val asks = condition || dates
+
+        /** The condition hits [i]'s root, which is on the path only when the platform named it. */
+        private fun policy(i: Int) = i == distrusted && ways[i].placed
+
+        private fun dated(i: Int) = dates && ways[i].dated && ways[i].placed
+
+        private fun full(i: Int) = ways[i].inDate && ways[i].placed
+
+        private fun hit(i: Int) = ways[i].listed || dated(i) || policy(i)
+
+        private fun clean(i: Int) = ways[i].inDate && !hit(i) && (!dates || ways[i].placed)
+
+        private fun ask(i: Int) {
+            asked += i
+            if (ways[i].accepted) confirmed += i
+        }
+
+        /** 2, up to the end of the re-walk: the paths found. */
+        private fun search(): List<Int> {
+            if (named || !asks) confirmed += 0
+            if (clean(0)) {
+                if (0 !in confirmed) ask(0)
+                if (0 in confirmed || !dates) return listOf(0)
+            }
+            val found = mutableListOf(0)
+            for (i in 1 until ways.size) {
+                found += i
+                if (!clean(i)) continue
+                if (!asks) return found
+                if (asked.none { it > 0 }) ask(i)
+                if (i in confirmed) return found
+            }
+            return found
+        }
+
+        /** 1: the aggregated paths, and the one reported as without the dates. */
+        private fun aggregated(found: List<Int>) =
+            found.filter { !asks || !(condition || found.any(::dated)) || it == 0 || it in confirmed }
+
+        private fun plain(found: List<Int>): Int {
+            val live = aggregated(found).filter { ways[it].inDate }
+            return live.firstOrNull { !hit(it) }
+                ?: live.firstOrNull()
+                ?: aggregated(found).firstOrNull(::hit)
+                ?: found.firstOrNull { ways[it].listed }
+                ?: 0
+        }
+
+        /** 2, after the re-walk: the first path if it is still reported, then those past their date. */
+        private fun lastQuestions(found: List<Int>) {
+            val firstOpen = 0 !in confirmed && 0 !in asked && ways[0].inDate
+            if (asks && firstOpen && plain(found) == 0) ask(0)
+            for (i in found.drop(1).filter { dates && full(it) && dated(it) }) {
+                if (asked.size < 2 && confirmed.none(::full)) ask(i)
+            }
+        }
+
+        private fun lists(
+            found: List<Int>,
+            plain: Int,
+        ) = if (found.any { it in aggregated(found) && ways[it].inDate }) {
+            ways[plain].listed
+        } else {
+            found.any { ways[it].listed }
+        }
+
+        /** 3 and 4: whether `DISTRUST` fires. */
+        private fun distrusts(
+            found: List<Int>,
+            plain: Int,
+            reported: Int,
+        ): Boolean {
+            if (dated(plain) || dated(reported)) return true
+            return aggregated(found).none { ways[it].inDate } && found.any { full(it) && dated(it) }
+        }
+
+        fun outcome(): Outcome {
+            val found = search()
+            lastQuestions(found)
+            val plain = plain(found)
+            val held = found.filter { dates && it in confirmed && full(it) }
+            val reported = held.firstOrNull().takeIf { held.all(::dated) } ?: plain
+            val tested = plain in confirmed && ways[plain].inDate
+            val rules =
+                setOfNotNull(
+                    Rule.ONECRL.takeIf { lists(found, plain) },
+                    Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
+                    Rule.POLICY.takeIf { policy(plain) || policy(reported) },
+                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && held.none(::clean) },
+                    Rule.POLICY_UNCHECKED.takeIf { condition && !tested },
+                )
+            return Outcome(reported, rules, asked)
+        }
+    }
+
+    /** The certificates of three paths, and the policy whose condition distrusts the root at [distrusted] of them. */
+    private inner class Chains(
+        private val distrusted: Int?,
+    ) {
+        private val cw = ConditionWorld()
+        private val roots = List(PATHS) { if (it == distrusted) cw.root("R$it", cw.p256()) else cw.root("R$it") }
+        private val unrelated = cw.root("Unrelated")
+        private val ca = cw.ca("I", roots[0])
+        private val end = cw.leaf(ca)
+        private val live = roots.map { cw.cross(ca, it) }
+        private val old = roots.map { cw.expired { cw.cross(ca, it) } }
+        val policy =
+            if (distrusted == null) RevoktPolicy.DEFAULT else RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS)
+
+        private fun certificate(
+            ways: List<Way>,
+            i: Int,
+        ) = if (ways[i].inDate) live[i] else old[i]
+
+        /** The evaluator's outcome over [ways] for this policy, enforced and as [shadow] beside a policy with no condition. */
+        fun evaluated(
+            ways: List<Way>,
+            mode: Mode,
+            dates: Boolean,
+            shadow: Boolean,
+        ): Outcome {
+            val certs = ways.indices.map { certificate(ways, it) }
+            val byHash = certs.withIndex().associate { (i, c) -> c.bytesHash to i }
+            val anchors = roots.filterIndexed { i, _ -> i >= ways.size || ways[i].placed }
+            val f = cw.fixture(listOf(end) + certs, anchors)
+            val asked = ArrayList<Int>()
+            val first = listOfNotNull(end, certs[0], roots[0].takeIf { ways[0].placed }).map { it.der }
+            val paths =
+                PlatformPaths { _, path ->
+                    when {
+                        path != null -> {
+                            val i = byHash.getValue(path[1].toByteString().sha256())
+                            asked += i
+                            path.takeIf { ways[i].accepted }
+                        }
+
+                        mode == Mode.NAMED -> {
+                            first
+                        }
+
+                        else -> {
+                            null
+                        }
+                    } ?: throw CertificateException("not for this host")
+                }
+            val lists =
+                layers(
+                    Dataset.ONECRL to
+                        listing(
+                            *certs
+                                .filterIndexed {
+                                    i,
+                                    _,
+                                    ->
+                                    ways[i].listed
+                                }.toTypedArray(),
+                        ),
+                )
+            val past = roots.filterIndexed { i, _ -> i < ways.size && ways[i].dated } + unrelated
+            val host = "h.test".takeIf { mode != Mode.NO_HOST }
+            val run =
+                Run(
+                    f.presented,
+                    if (shadow) RevoktPolicy.DEFAULT else policy,
+                    if (dates) lists.distrusting(*past.toTypedArray()) else lists,
+                    host = host,
+                    origins = cw.origins(anchors),
+                ) { decideOver(f, stepFour = StepFour(host, paths))(it) }
+            val e = run.evaluate(keepAnswers = true)
+            val reported = e.detail().reportedPathSha256s[1].let(byHash::getValue)
+            val verdict: Verdict = if (shadow) assertNotNull(e.shadow(policy.form)) else e.verdict
+            val anchor = verdict.path.anchorSha256?.toByteString()
+            // The shadow's own path shows in its anchor alone.
+            val shown =
+                if (anchor ==
+                    null
+                ) {
+                    reported
+                } else {
+                    roots.indexOfFirst { it.bytesHash == anchor }.takeIf { it >= 0 }
+                }
+            return Outcome(shown ?: 0, verdict.rules, asked)
+        }
+    }
+
+    private val conditions = listOf(null, NO_PATH, 0, 1).associateWith { Chains(it) }
+
+    private fun each(check: (List<Way>, Mode) -> Unit) {
+        val flags = listOf(false, true)
+        val all =
+            flags.flatMap { a -> flags.flatMap { b -> flags.flatMap { c -> flags.map { d -> Way(a, b, c, d) } } } }
+        // The platform's own path is in date and not asked about; one without its root has none that could have a date.
+        val named =
+            flags.flatMap { listed ->
+                flags.map { Way(true, it, listed, false) } + Way(true, false, listed, false, placed = false)
+            }
+        for (mode in Mode.entries) {
+            val firsts = (if (mode == Mode.NAMED) named else all).map { listOf(it) }
+            val seconds = firsts.flatMap { ways -> all.map { ways + it } }
+            val thirds = seconds.flatMap { ways -> all.map { ways + it } }
+            for (ways in firsts + seconds + thirds) check(ways, mode)
+        }
+    }
+
+    @Test
+    fun `every combination of up to three paths gives what the rule says, enforced and in the shadow`() {
+        var compared = 0
+        each { ways, mode ->
+            for ((distrusted, chains) in conditions) {
+                val at = "$mode distrusted=$distrusted $ways"
+                val expected = Oracle(ways, mode == Mode.NAMED, distrusted, dates = true).outcome()
+                assertEquals(expected, chains.evaluated(ways, mode, dates = true, shadow = false), at)
+                assertTrue(expected.asked.size <= 2, at)
+                if (distrusted != null) {
+                    val shadow = chains.evaluated(ways, mode, dates = true, shadow = true)
+                    assertEquals(expected.rules, shadow.rules, "shadow $at")
+                    assertEquals(expected.reported, shadow.reported, "shadow $at")
+                }
+                compared++
+            }
+        }
+        assertEquals(41_496, compared)
+    }
+
+    @Test
+    fun `dates that touch no path of the chain change nothing but DISTRUST_UNCHECKED`() {
+        each { ways, mode ->
+            if (ways.none { it.dated }) {
+                for (chains in conditions.values) {
+                    val with = chains.evaluated(ways, mode, dates = true, shadow = false)
+                    val without = chains.evaluated(ways, mode, dates = false, shadow = false)
+                    assertEquals(without.rules, with.rules - Rule.DISTRUST_UNCHECKED, "$mode $ways")
+                    assertEquals(without.reported, with.reported, "$mode $ways")
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val PATHS = 3
+        const val NO_PATH = -1
+    }
+}

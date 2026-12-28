@@ -113,6 +113,10 @@ internal fun decideVerified(
             reportedPathSha256s = hashes,
         )
     val queried = leaf.takeIf { !gated }
+    val placed =
+        lazy(LazyThreadSafetyMode.NONE) {
+            placedAsRoot(parses.last()?.let(index::cert), index, verifier)
+        }
     return PathDecision(
         base.build(),
         detail,
@@ -123,7 +127,7 @@ internal fun decideVerified(
         parses.toList(),
         certs,
         mtc = mtc,
-        placed = { placedAsRoot(path.last(), index, verifier) },
+        placed = { placed.value },
     )
 }
 

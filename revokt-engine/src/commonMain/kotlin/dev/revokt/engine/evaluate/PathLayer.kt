@@ -84,6 +84,9 @@ internal fun pathLayer(
     return tester.result()
 }
 
+/** The paths one policy may put to the platform (spec §4.1 "On Android", §4.2 "Which path counts"). */
+private const val MAX_QUESTIONS = 2
+
 /** What one `Finding.PathHit` is for: the rule, the certificate's DER hash and the record. */
 private typealias HitKey = Triple<Rule, ByteString, String?>
 
@@ -117,20 +120,7 @@ internal class PathTester(
 ) {
     private val tested = tested(rules.evidence)
     private val found = LinkedHashMap<HitKey, Dataset>()
-    private val paths = ArrayList<FoundPath>()
-    private val incomplete = ArrayList<Boolean>()
-
-    /** The hits made on each path. */
-    private val made = ArrayList<Set<HitKey>>()
-
-    /** The hits that count on each path: those [made] on it and the leaf's [kept] ones. */
-    private val hitsOnPath = ArrayList<Set<HitKey>>()
-
-    /** The condition's answer for each path. */
-    private val answers = ArrayList<ConditionAnswer>()
-
-    /** The distrust dates' answer for each path. */
-    private val dates = ArrayList<DateAnswer>()
+    private val paths = ArrayList<TestedPath>()
     private var failure: Throwable? = null
 
     private val leafHits = HashSet<HitKey>()
@@ -143,8 +133,8 @@ internal class PathTester(
      */
     val worthSearching: Boolean
         get() =
-            leafHits.isEmpty() && !answers.first().leafAlways &&
-                (hitOn(0) || answers.first().unread || dates.first().unread)
+            leafHits.isEmpty() && !paths.first().condition.leafAlways &&
+                paths.first().let { it.hit || it.condition.unread || it.dates.unread }
 
     /** The paths added so far, in the order found. */
     val size: Int get() = paths.size
@@ -157,20 +147,8 @@ internal class PathTester(
                 failed = true
                 if (failure == null) failure = problem
             }
-        paths += path
-        incomplete += failed
-        made += hits
-        hitsOnPath += hits + kept
-        answers += condition(path)
-        dates += dates(path)
-        return path.inDate && !failed && !hitOn(paths.lastIndex) && asked(paths.lastIndex)
+        return TestedPath(path, hits, hits + kept, failed, condition(path), dates(path)).also(paths::add).clean
     }
-
-    /**
-     * Whether the condition's test of [path] is complete and the dates' is as far as a path of its kind allows: one that
-     * ends at a preload certificate never has a root to test.
-     */
-    private fun asked(path: Int): Boolean = answers[path].complete && !dates[path].unread
 
     private fun condition(path: FoundPath): ConditionAnswer {
         val condition = rules.condition ?: return ConditionAnswer.NO_CONDITION
@@ -194,140 +172,184 @@ internal class PathTester(
         kept = leafHits.toSet()
     }
 
-    /** The L1/L2 rules with a hit on [path]. */
-    private fun rulesOn(path: Int): Set<Rule> = hitsOnPath[path].mapTo(HashSet()) { it.first }
+    /** The paths the platform named or accepted; null where there is nobody to ask, so that every path counts as one. */
+    private var confirmed: MutableSet<Int>? = null
 
-    /** Whether [path] carries a hit, the condition's and the dates' included. */
-    private fun hitOn(path: Int): Boolean =
-        hitsOnPath[path].isNotEmpty() || answers[path].hits.isNotEmpty() || dates[path].passed != null
+    /** From here on only the paths given to [confirm] are confirmed (spec §4.1 "On Android", §4.2 "Which path counts"). */
+    fun confirmedOnly() {
+        confirmed = HashSet()
+    }
 
-    /**
-     * The paths that may not answer the condition or the dates: the platform, which can be asked, has not accepted them
-     * (spec §4.1 "On Android", §4.2).
-     */
-    private val unconfirmed = HashSet<Int>()
+    /** The platform named or accepted [path]. */
+    fun confirm(path: Int) {
+        confirmed?.add(path)
+    }
 
-    /** Whether the first path is one the platform has not refused, set by [firstConfirmation]. */
-    var firstConfirmed: Boolean
-        get() = 0 !in unconfirmed
-        set(value) {
-            if (value) unconfirmed -= 0 else unconfirmed += 0
-        }
+    fun isConfirmed(path: Int): Boolean = confirmed?.contains(path) != false
+
+    /** Whether [path] is confirmed and was held against the dates in full, whatever they say of it. */
+    private fun held(path: Int): Boolean = rules.dates != null && isConfirmed(path) && paths[path].dates.complete
+
+    /** Whether the first path was held against the dates in full, so that only the platform's word on it is missing. */
+    val firstHeldIfConfirmed: Boolean get() = rules.dates != null && paths.first().dates.complete
+
+    /** Whether the dates need no other path: a confirmed one was held against them in full. */
+    val anyHeld: Boolean get() = paths.indices.any(::held)
+
+    /** Whether [path] ends at a root past its date and is one to ask about for that: in date, its root known. */
+    fun datedInDate(path: Int): Boolean = paths[path].datedInDate
 
     /** Whether the condition or the dates, where in force, were asked about the first path in full. */
     val firstComplete: Boolean
         get() =
-            (rules.condition != null && answers.first().complete) || (rules.dates != null && dates.first().complete)
-
-    /** The paths that may be aggregated, null for all of them ([settle]). */
-    private var eligible: Set<Int>? = null
+            (rules.condition != null && paths.first().condition.complete) || firstHeldIfConfirmed
 
     /**
-     * Holds what the platform said (spec §4.1 "On Android", §4.2): of the paths past the first it accepted for this host
-     * only the one at [accepted], if any, so no other answers the condition or the dates. Under a condition no other is
-     * aggregated either. Without one that holds once a path ends at a root past its date, but for the others that carry a
-     * hit: they cannot be the clean one. The hits of a path left out are still found, and fire when no path is in date.
+     * The aggregated paths' indices: the `ANCHOR`-terminal ones, or every path when none ends at an anchor. Under a condition,
+     * or once a path ends at a root past its date, only the first and the confirmed ones are among them (§4.2).
      */
-    fun settle(accepted: Int?) {
-        val others = paths.indices.filter { it != 0 && it != accepted }
-        unconfirmed += others
-        if (rules.condition == null && dates.all { it.passed == null }) return
-        eligible = setOfNotNull(0, accepted) + others.filter { rules.condition == null && hitOn(it) }
-    }
-
-    /** The aggregated paths' indices: the `ANCHOR`-terminal ones, or every path when none ends at an anchor. */
     private fun aggregated(): List<Int> {
-        val all = paths.indices.filter { eligible?.contains(it) != false }
-        return all.filter { paths[it].terminal == TerminalKind.ANCHOR }.ifEmpty { all }
+        val confirmedOnly = rules.condition != null || paths.any { it.dates.passed != null }
+        val all = paths.indices.filter { !confirmedOnly || it == 0 || isConfirmed(it) }
+        return all.filter { paths[it].path.terminal == TerminalKind.ANCHOR }.ifEmpty { all }
     }
 
     /** Whether an aggregated path is in date. */
-    fun anyInDate(): Boolean = aggregated().any { paths[it].inDate }
+    fun anyInDate(): Boolean = aggregated().any { paths[it].path.inDate }
 
     /** Whether the last path added is in date, was tested throughout and carries no hit of a rule outside [rules]. */
     fun lastWithin(rules: Set<Rule>): Boolean =
-        paths.last().inDate && !incomplete.last() && rules.containsAll(rulesOn(paths.lastIndex))
+        paths.last().let { it.path.inDate && !it.incomplete && rules.containsAll(it.rules) }
 
     /** Whether any path carries an L1/L2 hit of a rule outside [rules]. */
-    fun anyBeyond(rules: Set<Rule>): Boolean = paths.indices.any { !rules.containsAll(rulesOn(it)) }
+    fun anyBeyond(rules: Set<Rule>): Boolean = paths.any { !rules.containsAll(it.rules) }
 
     /** The paths added, in the order found. */
-    fun paths(): List<FoundPath> = paths.toList()
+    fun paths(): List<FoundPath> = paths.map { it.path }
 
     /** The aggregation over the paths added so far; [PathLayerResult.NONE] when none was. */
     fun result(): PathLayerResult {
         if (paths.isEmpty()) return PathLayerResult.NONE
         val aggregated = aggregated()
-        val inDate = aggregated.filter { paths[it].inDate }
-        val passing = inDate.filter { !incomplete[it] && !hitOn(it) }
-        val clean = passing.firstOrNull(::asked) ?: passing.firstOrNull()
+        val inDate = aggregated.filter { paths[it].path.inDate }
+        val passing = inDate.filter { paths[it].passing }
+        val clean = passing.firstOrNull { paths[it].condition.complete } ?: passing.firstOrNull()
         // A PRELOAD path's L1/L2 hit counts beside ANCHOR paths only when no aggregated path is in date.
-        val reported =
+        val chosen =
             clean
-                ?: (inDate + aggregated).firstOrNull(::hitOn)
-                ?: paths.indices.firstOrNull { inDate.isEmpty() && hitsOnPath[it].isNotEmpty() }
+                ?: (inDate + aggregated).firstOrNull { paths[it].hit }
+                ?: paths.indices.firstOrNull { inDate.isEmpty() && paths[it].hits.isNotEmpty() }
                 ?: aggregated.first()
-        val answer = answers[reported]
-        val fired = if (clean != null) emptySet() else listRules(reported, inDate.isEmpty())
-        val passed = dates[reported].passed
-        val answers = reported in aggregated && reported !in unconfirmed
-        val distrustTested = rules.dates != null && dates[reported].complete && answers
+        // §4.2 "Which path counts", 3: the rules of the path it replaces stay.
+        val reported = pastDateInstead() ?: chosen
+        val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
+        val distrustTested = (reported in aggregated && held(reported)) || inDate.any { paths[it].clean && held(it) }
+        val shown = paths[reported]
         return PathLayerResult(
-            hits = pathHits(found) { it in made[reported] } + pastDate(passed),
+            hits = pathHits(found) { it in shown.made } + pastDate(paths, shown.dates.passed),
             reported = reported,
-            rules = fired + ownRules(reported, distrustTested),
+            rules = fired + paths[chosen].ownRules + shown.ownRules + dateRules(inDate.isEmpty(), distrustTested),
             failure = failure,
-            distrusted = distrusted(answer),
-            conditionTested = rules.condition != null && answer.complete && answers,
+            distrusted = distrusted(paths, shown.condition),
+            conditionTested = chosen in aggregated && conditionTested(chosen),
             distrustTested = distrustTested,
-            rootKnown = rootKnown(reported),
+            rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )
     }
 
-    /** Whether [path]'s last certificate may be shown as its anchor to an exemption of the dates' rules. */
-    private fun rootKnown(path: Int): Boolean = path !in unconfirmed && !dates[path].unread
+    /** The first confirmed path past its date, when no confirmed one was held against the dates and is not; else null. */
+    private fun pastDateInstead(): Int? {
+        val held = paths.indices.filter(::held)
+        return held.firstOrNull().takeIf { held.all { paths[it].dates.passed != null } }
+    }
+
+    private fun conditionTested(path: Int): Boolean =
+        rules.condition != null && paths[path].condition.complete && isConfirmed(path)
 
     /** The L1/L2 rules that fire where no path is clean: any path's when none is in date ([outOfDate]). */
     private fun listRules(
         reported: Int,
         outOfDate: Boolean,
-    ): Set<Rule> = if (outOfDate) paths.indices.flatMapTo(HashSet(), ::rulesOn) else rulesOn(reported)
+    ): Set<Rule> = if (outOfDate) paths.flatMapTo(HashSet()) { it.rules } else paths[reported].rules
 
-    /** The rules of the condition and of the dates for the [reported] path. */
-    private fun ownRules(
-        reported: Int,
-        distrustTested: Boolean,
+    /** What the dates say beside the reported path; with no aggregated path in date ([outOfDate]) any one in date counts. */
+    private fun dateRules(
+        outOfDate: Boolean,
+        tested: Boolean,
     ): Set<Rule> =
         setOfNotNull(
-            Rule.POLICY.takeIf { answers[reported].hits.isNotEmpty() },
-            Rule.DISTRUST.takeIf { dates[reported].passed != null },
-            Rule.DISTRUST_UNCHECKED.takeIf { rules.dates != null && !distrustTested },
+            Rule.DISTRUST.takeIf { outOfDate && paths.any { it.datedInDate } },
+            Rule.DISTRUST_UNCHECKED.takeIf { rules.dates != null && !tested },
         )
-
-    /** One finding for each root past its date that a path ends at, at its first occurrence. */
-    private fun pastDate(reported: ByteString?): List<Finding.PathHit> =
-        dates.mapNotNull { it.passed }.distinct().map {
-            Finding.PathHit
-                .Builder()
-                .rule(Rule.DISTRUST)
-                .dataset(Dataset.DISTRUST)
-                .certSha256(it.toByteArray())
-                .onReportedPath(it == reported)
-                .build()
-        }
-
-    /** One finding for each certificate the condition distrusts on a path, at its first occurrence. */
-    private fun distrusted(reported: ConditionAnswer): List<Finding.DistrustedCertificate> =
-        answers.flatMap { it.hits }.distinct().map {
-            Finding.DistrustedCertificate
-                .Builder()
-                .certSha256(it.cert.toByteArray())
-                .key(it.key)
-                .isIssuer(it.isIssuer)
-                .onReportedPath(it in reported.hits)
-                .build()
-        }
 }
+
+/**
+ * One path as [PathTester] tested it: the L1/L2 hits [made] on it, and [hits], those that count on it, with the leaf's kept
+ * ones; whether that test was [incomplete]; and the answers of the condition and of the distrust dates.
+ */
+private class TestedPath(
+    val path: FoundPath,
+    val made: Set<HitKey>,
+    val hits: Set<HitKey>,
+    val incomplete: Boolean,
+    val condition: ConditionAnswer,
+    val dates: DateAnswer,
+) {
+    /** The path carries a hit, the condition's and the dates' included. */
+    val hit: Boolean = hits.isNotEmpty() || condition.hits.isNotEmpty() || dates.passed != null
+
+    /** In date with no hit, and tested throughout by L1 and L2. */
+    val passing: Boolean = path.inDate && !incomplete && !hit
+
+    /**
+     * [passing], and every rule in force was asked about it: the dates as far as a path of its kind allows, since one that
+     * ends at a preload certificate never has a root to test.
+     */
+    val clean: Boolean = passing && condition.complete && !dates.unread
+
+    /** It ends at a root past its date, is in date itself, and that root is known. */
+    val datedInDate: Boolean = dates.passed != null && dates.complete
+
+    /** The L1/L2 rules with a hit on it. */
+    val rules: Set<Rule> get() = hits.mapTo(HashSet()) { it.first }
+
+    /** The rules of the condition and of the dates that hit it. */
+    val ownRules: Set<Rule> get() =
+        setOfNotNull(
+            Rule.POLICY.takeIf { condition.hits.isNotEmpty() },
+            Rule.DISTRUST.takeIf { dates.passed != null },
+        )
+}
+
+/** One finding for each root past its date that one of [paths] ends at, at its first occurrence. */
+private fun pastDate(
+    paths: List<TestedPath>,
+    reported: ByteString?,
+): List<Finding.PathHit> =
+    paths.mapNotNull { it.dates.passed }.distinct().map {
+        Finding.PathHit
+            .Builder()
+            .rule(Rule.DISTRUST)
+            .dataset(Dataset.DISTRUST)
+            .certSha256(it.toByteArray())
+            .onReportedPath(it == reported)
+            .build()
+    }
+
+/** One finding for each certificate the condition distrusts on one of [paths], at its first occurrence. */
+private fun distrusted(
+    paths: List<TestedPath>,
+    reported: ConditionAnswer,
+): List<Finding.DistrustedCertificate> =
+    paths.flatMap { it.condition.hits }.distinct().map {
+        Finding.DistrustedCertificate
+            .Builder()
+            .certSha256(it.cert.toByteArray())
+            .key(it.key)
+            .isIssuer(it.isIssuer)
+            .onReportedPath(it in reported.hits)
+            .build()
+    }
 
 /** Each L1/L2 dataset of [evidence] with its rule, in `Rule.PRECEDENCE` order. */
 private fun tested(evidence: Map<Dataset, PathEvidence>): List<Triple<Dataset, Rule, PathEvidence>> =
@@ -481,9 +503,9 @@ internal class Layered(
  * says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a path besides
  * the platform's (spec §4 `ChainSource`: paths from both).
  *
- * On Android a policy with a condition, or a chain with a path to a root past its date, counts another path than the first
- * only when the platform accepts it ([Asked]), and a first path the platform did not name answers the condition and the
- * dates only then too ([PathDecision.confirms]).
+ * On Android the platform is asked about paths it did not name ([Questions]): under a condition, or once a path ends at a
+ * root past its date, another path than the first counts only when it accepts it, and any path answers the condition
+ * and the dates only then (spec §4.2 "Which path counts").
  *
  * A decision with [PathDecision.unpathed] has no path: it keeps its status, and its presented certificates and the
  * anchors that issued one are tested instead ([unpathedLayer]).
@@ -496,24 +518,21 @@ internal fun layerPaths(
 ): Layered {
     val evidence = rules.evidence
     val first = if (rules.none) emptyList() else foundPaths(decision)
-    if (first.isEmpty()) {
-        val unpathed = decision.unpathed?.takeIf { evidence.isNotEmpty() }
-        return Layered(decision, unpathed?.let { unpathedLayer(it, evidence) } ?: PathLayerResult.NONE).also(publish)
-    }
+    if (first.isEmpty()) return withoutPath(decision, evidence).also(publish)
     val tester = PathTester(rules)
     first.forEach(tester::add)
-    val confirmFirst = firstConfirmation(decision, tester)
+    val questions = Questions(decision, rules, tester)
     val rewalk = decision.rewalk
     val settle = { layered: Layered -> besideNotStrict(layered, evidence).also(publish) }
     // The first path is the one path so far: a hit on it, or its dates, means no found path is clean. A first path in
     // date that only L1/L2 could not be tested on runs none: its ENGINE_ERROR stands (B170). A leaf hit ends the search
     // only on a path in date: its rule may be allowed or exempt, and past a path out of date the platform's may carry
-    // another.
+    // another. With the dates one more thing starts the search: the platform refuses that path.
     val settled = decision.inDate && !tester.worthSearching
     if (rewalk == null || settled) {
         publish(Layered(decision, tester.result()))
-        confirmFirst()
-        return settle(Layered(decision, tester.result()))
+        val done = questions.first() || !tester.firstHeldIfConfirmed
+        if (rewalk == null || done) return settle(Layered(decision, tester.result()))
     }
     tester.keepLeafHits()
     // The first path's evidence is the evaluation's before the re-walk starts, whatever the re-walk then does.
@@ -521,14 +540,13 @@ internal fun layerPaths(
     // DER hashes leaf → terminal of each path found → whether it is clean; the first path is not.
     val found = hashMapOf(decision.detail.reportedPathSha256s to false)
     var failure: Throwable? = null
-    val asked = rewalk.question?.takeIf { rules.asksPlatform }?.let { Asked(it, rewalk.stopsAt) }
     val end =
         try {
             rewalk
                 .run { path ->
                     found.getOrPut(path.certs.map { it.bytesHash }) {
                         val clean = tester.add(FoundPath(path.certs, path.terminal, rewalk.inDate(path)))
-                        clean && asked?.refuses(path, tester.size - 1) != true
+                        questions.ends(path, tester.size - 1, clean)
                     }
                 }.end
         } catch (t: Throwable) {
@@ -538,54 +556,95 @@ internal fun layerPaths(
             failure = t
             null
         }
-    asked?.settle(tester)
-    confirmFirst()
+    questions.last()
     val tested = tester.result()
     val result = tested.copy(failure = tested.failure ?: failure)
     val layered = Layered(rewalked(decision, tester, result.reported, end, rewalk.reads()), result)
     return settle(if (tester.anyInDate()) layered else noneInDate(layered, evidence, end))
 }
 
-/**
- * What puts the first path to the platform, when it did not name that path, a condition or the dates are to be answered
- * and the path is the reported one. Until it has accepted the path, a throw leaves them unanswered.
- */
-private fun firstConfirmation(
+private fun withoutPath(
     decision: PathDecision,
-    tester: PathTester,
-): () -> Unit {
-    val confirms = decision.confirms?.takeIf { tester.firstComplete } ?: return {}
-    tester.firstConfirmed = false
-    return { if (tester.result().reported == 0) tester.firstConfirmed = confirms() }
+    evidence: Map<Dataset, PathEvidence>,
+): Layered {
+    val unpathed = decision.unpathed?.takeIf { evidence.isNotEmpty() }
+    return Layered(decision, unpathed?.let { unpathedLayer(it, evidence) } ?: PathLayerResult.NONE)
 }
 
 /**
- * The platform's say in one policy's re-walk (spec §4.1 "On Android"): the first clean path of the kind the re-walk
- * [stopsAt] is put to it, and no other. One it refuses does not end the re-walk, so the hits and issuer keys of the
- * paths after it still count.
+ * The platform's say in one policy's path rules (spec §4.1 "On Android", §4.2 "Which path counts"): which paths are put to
+ * it, two at most, and which it confirmed, for [tester]. A path it refuses does not end the re-walk, so the hits and
+ * issuer keys of the paths after it still count. A throw leaves the path unconfirmed.
  */
-private class Asked(
-    private val question: PlatformQuestion,
-    private val stopsAt: TerminalKind,
+private class Questions(
+    decision: PathDecision,
+    private val rules: PathRules,
+    private val tester: PathTester,
 ) {
-    private var put = false
-    private var accepted: Int? = null
+    /** Asks about the first path; null when the platform named it, or there is nobody to ask. */
+    private val confirms = decision.confirms.takeIf { rules.asksPlatform }
+    private val question = decision.rewalk?.question.takeIf { rules.asksPlatform }
+    private val stopsAt = decision.rewalk?.stopsAt
+    private var left = MAX_QUESTIONS
+    private var firstAsked = false
+    private var otherAsked = false
+    private val others = HashMap<Int, WalkPath>()
 
-    /** Whether the clean [path], at [index] among the tester's, cannot end the re-walk. */
-    fun refuses(
-        path: WalkPath,
-        index: Int,
-    ): Boolean {
-        if (path.terminal != stopsAt) return false
-        if (!put) {
-            put = true
-            if (question.accepts(path.certs.map { it.der })) accepted = index
+    init {
+        if (confirms != null || question != null) {
+            tester.confirmedOnly()
+            if (confirms == null) tester.confirm(0)
         }
-        return accepted != index
     }
 
-    /** Leaves [tester] the paths that count. */
-    fun settle(tester: PathTester) = tester.settle(accepted)
+    /** Whether the first path is confirmed, asking about it when it was not named and can answer a rule. */
+    fun first(): Boolean {
+        if (confirms != null && !firstAsked && tester.firstComplete) {
+            firstAsked = true
+            put(0, confirms)
+        }
+        return tester.isConfirmed(0)
+    }
+
+    /** Whether [path], at [index] among the tester's, ends the re-walk: the first [clean] one is asked about. */
+    fun ends(
+        path: WalkPath,
+        index: Int,
+        clean: Boolean,
+    ): Boolean {
+        if (question == null) return clean
+        others[index] = path
+        if (clean && path.terminal == stopsAt && !otherAsked) {
+            otherAsked = true
+            ask(index, path)
+        }
+        return clean && tester.isConfirmed(index)
+    }
+
+    /** After the re-walk: the first path, if it is still reported, and then those past their root's date. */
+    fun last() {
+        if (question == null) return
+        if (tester.result().reported == 0) first()
+        for ((index, path) in others.entries.sortedBy { it.key }) {
+            if (left > 0 && !tester.anyHeld && tester.datedInDate(index)) ask(index, path)
+        }
+    }
+
+    private fun ask(
+        index: Int,
+        path: WalkPath,
+    ) {
+        val accepts = question ?: return
+        put(index) { accepts.accepts(path.certs.map { it.der }) }
+    }
+
+    private fun put(
+        index: Int,
+        accepted: () -> Boolean,
+    ) {
+        left--
+        if (accepted()) tester.confirm(index)
+    }
 }
 
 /**

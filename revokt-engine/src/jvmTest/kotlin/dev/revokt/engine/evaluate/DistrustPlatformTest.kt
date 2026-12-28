@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Exemption
 import dev.revokt.Finding
@@ -50,19 +51,21 @@ class DistrustPlatformTest : NoPathFixtures() {
     private fun refuse(): Nothing = throw CertificateException("not for this host")
 
     /** [presented] where the platform answers for it with [chain] and for any other path with [answer]. */
+    @Suppress("LongParameterList") // One evaluation's inputs, most of them defaulted.
     private fun run(
         presented: List<FixtureCert>,
         host: String? = "h.test",
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
         anchors: List<FixtureCert> = listOf(a, b),
         snapshot: GenerationSnapshot = dated,
+        engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
         chain: () -> List<ByteArray?>?,
         answer: (List<ByteArray>) -> List<ByteArray?>? = { refuse() },
     ): Evaluated {
         asked = 0
         val f = cw.fixture(presented, anchors)
         val paths = PlatformPaths { _, path -> if (path == null) chain() else answer(path.also { asked++ }) }
-        return Run(f.presented, policy, snapshot, host = host) { now ->
+        return Run(f.presented, policy, snapshot, engine, host) { now ->
             decideOver(f, stepFour = StepFour(host, paths))(now)
         }.evaluate(keepAnswers = true)
     }
@@ -91,8 +94,10 @@ class DistrustPlatformTest : NoPathFixtures() {
         val old = cw.expired { cw.cross(i, b) }
         for (presented in listOf(listOf(end, old, iB, i), listOf(end, i, old, iB))) {
             val e = run(presented, chain = { refuse() })
-            assertTrue(Rule.DISTRUST in e.rules(rejected = true))
-            assertEquals(hashes(end, i, a), e.detail().reportedPathSha256s)
+            // The platform verified none of them, so the report stays with the first and the date is unchecked besides.
+            assertEquals(setOf(Rule.DISTRUST, unchecked), e.rules(rejected = true))
+            assertEquals(hashes(end, presented[1], if (presented[1] === i) a else b), e.detail().reportedPathSha256s)
+            assertEquals(2, asked)
         }
     }
 
@@ -194,7 +199,11 @@ class DistrustPlatformTest : NoPathFixtures() {
         val rooted =
             run(listOf(end, iB), policy = RevoktPolicy.STRICT, chain = { ders(end, iB) }) { it }
         assertEquals(emptySet(), rooted.rules(rejected = false))
-        assertEquals(hashes(end, iB, b), rooted.detail().reportedPathSha256s)
+        assertEquals(
+            hashes(end, iB),
+            rooted.detail().reportedPathSha256s,
+            "dates that touch no path do not move the report",
+        )
         // One it cannot read is not one either.
         val unread = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = { ders(end, i) + UNREADABLE })
         assertTrue(unchecked in unread.rules(rejected = true))
@@ -238,14 +247,85 @@ class DistrustPlatformTest : NoPathFixtures() {
     }
 
     @Test
-    fun `a delegate that leaves out a dated root hides it, though it would verify the whole path`() {
-        // Spec §10 residual 22: Android's own trust manager always names the root, so only a custom delegate does this.
+    fun `a delegate that leaves out a dated root hides it only when it refuses the whole path`() {
+        // Android's own trust manager always names the root, so only a custom delegate does this.
         val chain = { ders(end, i) }
         val e = run(listOf(end, i), chain = chain) { it }
-        assertEquals(setOf(unchecked), e.rules(rejected = false))
-        assertEquals(0, asked)
-        val strict = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = chain) { it }
-        assertEquals(setOf(unchecked), strict.rules(rejected = true))
+        assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = true))
+        assertEquals(hashes(end, i, a), e.detail().reportedPathSha256s)
+        assertEquals(1, asked)
+        assertEquals(setOf(unchecked), run(listOf(end, i), chain = chain).rules(rejected = false))
+    }
+
+    @Test
+    fun `a refused first path does not end the search for a dated path the platform verifies`() {
+        val onlyA = { path: List<ByteArray> -> path.takeIf { it.last().contentEquals(a.der) } ?: refuse() }
+        for (presented in listOf(listOf(end, iB, i), listOf(end, i, iB))) {
+            for (host in listOf("h.test", null)) {
+                val e = run(presented, host, chain = { refuse() }, answer = onlyA)
+                assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = true))
+                assertEquals(hashes(end, i, a), e.detail().reportedPathSha256s)
+                assertEquals(2, asked)
+            }
+        }
+    }
+
+    @Test
+    fun `under a condition a dated path the platform verifies stands in for one out of date`() {
+        val old = cw.expired { cw.cross(i, a) }
+        val policy =
+            RevoktPolicy.DEFAULT
+                .distrusting(Conditions.P256_ISSUERS)
+                .newBuilder()
+                .rule(Rule.POLICY_UNCHECKED, Outcome.ALLOW)
+                .build()
+        val dates = layers().distrusting(b)
+        val e = run(listOf(end, old, iB), policy = policy, snapshot = dates, chain = { refuse() }) { it }
+        assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = true))
+        assertEquals(hashes(end, iB, b), e.detail().reportedPathSha256s)
+        val plain = run(listOf(end, old, iB), snapshot = dates, chain = { refuse() }) { it }
+        assertEquals(setOf(Rule.DISTRUST), assertIs<Verdict.Rejected>(plain.shadow(policy.form)).rules)
+    }
+
+    @Test
+    fun `dates of another root move no exemption to an anchor the platform refused`() {
+        // This host's configuration trusts I itself, which the snapshot lacks; it holds B, which signed I.
+        val exempt =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.NO_SCTS, Outcome.REJECT)
+                .exempt(Rule.NO_SCTS, Exemption.anchorIn(listOf(b.bytesHash.toByteArray())))
+                .build()
+        val chain = { ders(end, iB) }
+        for (snapshot in listOf(layers(), layers().distrusting(cw.root("C")))) {
+            val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
+            val e = run(listOf(end, iB), policy = exempt, snapshot = snapshot, engine = engine, chain = chain)
+            assertTrue(Rule.NO_SCTS in e.rules(rejected = true))
+            assertEquals(hashes(end, iB), e.detail().reportedPathSha256s)
+        }
+    }
+
+    @Test
+    fun `one clean path is asked about, so a refused one leaves the preload's unasked`() {
+        // Spec §10 residual 23: the store's other root is refused for this host, the preload's certificate would pass.
+        val c = cw.root("C")
+        val iC = cw.cross(i, c)
+        val f = cw.fixture(listOf(end, i, iB), listOf(a, b, c), preload = listOf(iC))
+        for ((passes, rules) in listOf(b to emptySet(), c to setOf(Rule.DISTRUST))) {
+            val paths =
+                PlatformPaths { _, path ->
+                    if (path == null) {
+                        ders(end, i, a)
+                    } else {
+                        path.takeIf { it.last().contentEquals(passes.der) } ?: refuse()
+                    }
+                }
+            val v =
+                Run(f.presented, RevoktPolicy.DEFAULT, dated, host = "h.test") { now ->
+                    decideOver(f, stepFour = StepFour("h.test", paths))(now)
+                }.evaluate().verdict
+            assertEquals(rules, v.rules)
+        }
     }
 
     @Test
@@ -387,9 +467,8 @@ class DistrustPlatformTest : NoPathFixtures() {
                 val e = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.REJECT))
                 if (e.verdict is Verdict.Accepted) {
                     accepted++
-                    val path = world.reported(e)
-                    assertTrue(path in world.valid, "$name: the platform does not verify it")
-                    assertTrue(!world.dated(path), "$name: dated")
+                    assertTrue(world.valid.any { !world.dated(it) }, "$name: the platform verifies no such path")
+                    assertTrue(!world.dated(world.reported(e)), "$name: dated")
                 }
                 // Where DEFAULT allows what it could not see, it says so.
                 val v = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.ALLOW)).verdict

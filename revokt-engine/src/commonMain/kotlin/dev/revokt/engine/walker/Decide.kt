@@ -444,6 +444,7 @@ private class Decider(
                 }
             }
         val ders = path.ders
+        var last: ParsedCertificate? = null
         val certs =
             ders.mapIndexed { i, der ->
                 // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
@@ -453,7 +454,12 @@ private class Decider(
                     notDerPath = it
                     return null
                 }
-                (parsed as? CertificateParse.Parsed)?.let { MatchKeys.of(it.certificate) }
+                last = (parsed as? CertificateParse.Parsed)?.certificate
+                last?.let(MatchKeys::of)
+            }
+        val placed =
+            lazy(LazyThreadSafetyMode.NONE) {
+                placedAsRoot(if (ders.size == 1) leaf else last?.let(index::cert), index, context.verifier)
             }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(
@@ -462,7 +468,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
-                placed = { placedAsRoot(ders.last(), index, context.verifier) }
+                this.placed = { placed.value }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },

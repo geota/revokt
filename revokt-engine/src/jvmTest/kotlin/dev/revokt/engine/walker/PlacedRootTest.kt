@@ -6,6 +6,8 @@ package dev.revokt.engine.walker
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.engine.evaluate.ConditionWorld
+import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.testing.SymName
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,7 +35,8 @@ class PlacedRootTest {
 
                 override fun unsupportedOids(): Set<String> = emptySet()
             }
-        return placedAsRoot(der, index, verifier)
+        val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed
+        return placedAsRoot(parsed?.let { index.cert(it.certificate) }, index, verifier)
     }
 
     @Test
