@@ -6,8 +6,7 @@ package dev.revokt
 /**
  * What an [Exemption] is asked about (spec §4, §8 exemptions): one fired, exemptable `REJECT` rule and the facts of the
  * evaluation that fired it. An output type, growable: new evidence (M3 SCTs, M4 the distrust record) lands as new
- * nullable properties. A value with a private constructor and an internal builder; equality is by content. M5 adds
- * `credentialType`, and with it a null [chain] for a non-X.509 credential; until then [chain] is never null.
+ * nullable properties. A value with a private constructor and an internal builder; equality is by content.
  */
 public class ExemptionContext private constructor(
     builder: Builder,
@@ -16,8 +15,8 @@ public class ExemptionContext private constructor(
     // fields are added (the class is growable).
     public val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
 
-    /** The presented chain; never null before M5, which makes it null for a non-X.509 credential. */
-    public val chain: PresentedChain? = requireNotNull(builder.chain) { "chain is not set" }
+    /** The presented chain; the caller's path on an evaluation of a `verifiedPath`. */
+    public val chain: PresentedChain = requireNotNull(builder.chain) { "chain is not set" }
 
     /**
      * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, for an L1/L2 [rule],
@@ -83,7 +82,7 @@ public class ExemptionContext private constructor(
 
         public fun rule(rule: Rule): Builder = apply { this.rule = rule }
 
-        public fun chain(chain: PresentedChain?): Builder = apply { this.chain = chain }
+        public fun chain(chain: PresentedChain): Builder = apply { this.chain = chain }
 
         public fun path(path: Finding.Path): Builder = apply { this.path = path }
 

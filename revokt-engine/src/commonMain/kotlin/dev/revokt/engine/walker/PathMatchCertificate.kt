@@ -9,7 +9,7 @@ import okio.ByteString.Companion.toByteString
 
 /**
  * The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md): the DER and raw SPKI SHA-256s, and
- * the exact subject and issuer Name TLVs and serial INTEGER content as encoded.
+ * the exact subject and issuer Name TLVs and serial INTEGER content as encoded; and what [mtcPath] reads.
  */
 internal interface PathMatchCertificate {
     val bytesHash: ByteString
@@ -17,6 +17,8 @@ internal interface PathMatchCertificate {
     val subjectRaw: ByteArray
     val issuerRaw: ByteArray
     val serial: ByteArray
+    val isMtc: Boolean
+    val isMtcCa: Boolean
 }
 
 /**
@@ -30,6 +32,8 @@ internal class MatchKeys private constructor(
     private val subject: ByteString,
     private val issuer: ByteString,
     private val serialBytes: ByteString,
+    override val isMtc: Boolean,
+    override val isMtcCa: Boolean,
 ) : PathMatchCertificate {
     override val subjectRaw: ByteArray get() = subject.toByteArray()
     override val issuerRaw: ByteArray get() = issuer.toByteArray()
@@ -43,6 +47,8 @@ internal class MatchKeys private constructor(
                 parsed.rawSubject().toByteString(),
                 parsed.rawIssuer().toByteString(),
                 parsed.rawSerial().toByteString(),
+                isMtc(parsed),
+                isMtcCa(parsed),
             )
     }
 }

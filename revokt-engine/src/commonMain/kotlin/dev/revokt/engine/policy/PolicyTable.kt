@@ -52,7 +52,7 @@ internal object PolicyTable {
             -> Outcome.REJECT
 
             Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED,
-            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
             -> Outcome.ALLOW
         }
 
@@ -63,7 +63,7 @@ internal object PolicyTable {
 
             Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA,
             Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS,
-            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.STALE,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
             -> Outcome.REJECT
         }
 
@@ -96,8 +96,8 @@ internal object PolicyTable {
     val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER)
 
     /**
-     * The minor that introduced [rule]: every M1 rule is 0.1's, every M2 rule 0.4's. Before 1.0 a rule may enter with
-     * `REJECT` and no `ALLOW` minor, `flippedIn` staying null (onecrl.md §5), as M2's do in the presets.
+     * The minor that introduced [rule]: every M1 rule is 0.1's, every M2 rule and `MTC_UNCHECKED` 0.4's. Before 1.0 a rule
+     * may enter with `REJECT` and no `ALLOW` minor, `flippedIn` staying null (onecrl.md §5), as those do in the presets.
      */
     fun introducedIn(rule: Rule): String =
         when (rule) {
@@ -105,7 +105,7 @@ internal object PolicyTable {
             Rule.NO_ISSUER, Rule.NOT_DER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED, Rule.STALE,
             -> "0.1"
 
-            Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA -> "0.4"
+            Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED -> "0.4"
         }
 
     /**

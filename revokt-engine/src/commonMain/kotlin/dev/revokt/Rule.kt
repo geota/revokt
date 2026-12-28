@@ -42,6 +42,12 @@ public enum class Rule(
     /** CRLite's `NOT_ENROLLED` for a key outside the preload keys (spec §4, §7.4; intermediates.md). */
     ISSUER_UNKNOWN_TO_MOZILLA(RuleClass.NON_ANSWER, Layer.CRLITE, true),
 
+    /**
+     * The certificate is a Merkle Tree Certificate on a path to a Merkle Tree CA the platform trusts, and no source
+     * revokt has says whether it is revoked (spec §5.1 "MTC path").
+     */
+    MTC_UNCHECKED(RuleClass.NON_ANSWER, null, true),
+
     STALE(RuleClass.DATA_QUALITY, null, true),
     ;
 

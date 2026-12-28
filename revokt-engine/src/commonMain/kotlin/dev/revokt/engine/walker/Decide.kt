@@ -47,7 +47,8 @@ import okio.ByteString.Companion.toByteString
  * what the L1/L2 layer tests instead on a `NO_ISSUER` or `PARSE_FAILED` decision with no path, or a chain cut at
  * step 3 behind a leaf the parser rejects, or beside a path that is not in date, and null on any other. [inDate] is
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
- * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
+ * fallback validated any other. After a re-walk it says whether any path aggregated is in date. [mtc]: [reportedPath] is an [mtcPath], whose keys
+ * and serial are here though step 7 does not ask CRLite.
  */
 @Suppress("LongParameterList") // One parameter per part of the decision.
 internal class PathDecision(
@@ -62,6 +63,7 @@ internal class PathDecision(
     val rewalk: Rewalk? = null,
     val unpathed: Unpathed<*>? = null,
     val inDate: Boolean = true,
+    val mtc: Boolean = false,
 )
 
 /**
@@ -124,7 +126,8 @@ internal class StepFour(
  *   cut included, as any leaf does, so step 8's L1/L2 layer tests the path found. Where any leaf's status would be
  *   `FOUND` or `NO_ISSUER` it is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, the path found, if any, kept as the reported path;
  *   `PATH_BUDGET_EXCEEDED` and `NOT_DER` stay. Its `keyabilityClause` (D8) is on every such exit, and it has no
- *   leaf-issuer key, serial or SCTs: it is never queried. `producerKeyable` gates the leaf only.
+ *   leaf-issuer key, serial or SCTs: it is never queried. `producerKeyable` gates the leaf only. A leaf whose reported
+ *   path is an [mtcPath] is not gated: it is decided as any leaf, with [PathDecision.mtc] set.
  * - **Step 4** (Android, host' known, [DecideContext.stepFour]): the platform's verified path at host' is
  *   `FOUND(PLATFORM)`; on a throw the null-host retry (the §5.2 CT gap); a path that is empty, holds a null or does
  *   not start with the presented leaf's bytes counts as a throw, since its leaf-issuer key would not be the presented
@@ -804,7 +807,8 @@ private class Decider(
      * The decision: [reported] is the reported path's DER hashes, leaf → terminal, empty when there is none; its last is
      * the anchor unless the terminal is `PRELOAD`, whose path has no anchor (§5.1 invariant). For a leaf outside the
      * keyability profile (step 3, B139) a `FOUND` or `NO_ISSUER` status is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, every
-     * exit carries its clause, and no key, serial or SCT is handed on, so step 7 queries nothing for it.
+     * exit carries its clause, and no key, serial or SCT is handed on, so step 7 queries nothing for it. On an [mtcPath]
+     * the profile does not apply: the clause is a detail only.
      */
     private fun result(
         draft: Draft,
@@ -812,15 +816,14 @@ private class Decider(
         reported: List<ByteString>,
         leaf: Cert?,
     ): PathDecision {
-        val clause = unkeyable
-        if (clause != null) {
-            draft.keyabilityClause = clause
-            if (draft.status == PathStatus.FOUND || draft.status == PathStatus.NO_ISSUER) {
-                draft.status = PathStatus.PARSE_FAILED
-                draft.reason = PathReason.PRODUCER_UNKEYABLE
-            }
+        val mtc = mtcPath(draft.reportedPath, draft.terminal)
+        val gated = unkeyable != null && !mtc
+        draft.keyabilityClause = unkeyable
+        if (gated && (draft.status == PathStatus.FOUND || draft.status == PathStatus.NO_ISSUER)) {
+            draft.status = PathStatus.PARSE_FAILED
+            draft.reason = PathReason.PRODUCER_UNKEYABLE
         }
-        val queried = leaf.takeIf { clause == null }
+        val queried = leaf.takeIf { !gated }
         val path =
             Finding.Path
                 .Builder()
@@ -862,7 +865,8 @@ private class Decider(
             } else {
                 null
             },
-            draft.inDate,
+            inDate = draft.inDate,
+            mtc = mtc,
         )
     }
 

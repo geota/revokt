@@ -186,7 +186,7 @@ class ExemptionStageTest {
         assertEquals(NOW, c.nowMillis)
         assertEquals(v.path, c.path)
         assertEquals(v.dataStates, c.dataStates)
-        val chain = c.chain!!
+        val chain = c.chain
         assertEquals(3, chain.size)
         presented.forEachIndexed { i, der -> assertContentEquals(der, chain.der(i), "certificate $i") }
         assertTrue(chain.parsed(0))
@@ -209,7 +209,7 @@ class ExemptionStageTest {
             dev.revokt.engine.walker
                 .WalkerFixture("pf", "", presented, honest.snapshot, honest.ok, honest.walk)
         val v = Run.of(f, policy, snapshot(noGeneration())).evaluate().verdict
-        val chain = recording.seen.single().chain!!
+        val chain = recording.seen.single().chain
         assertEquals(2, chain.size)
         assertFalse(chain.parsed(0))
         assertFalse(chain.parsed(1), "the evaluation stopped at the leaf")

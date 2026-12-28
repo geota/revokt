@@ -322,8 +322,8 @@ private class Outcomes(
  * Decision step 7 (spec §5.1, §4 "Status-to-rule mappings"): one `CrliteQuery(issuerSpkiHash, the leaf's rawSerial,
  * the leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, each asked of the one generation
  * [snapshot] holds, whatever is published meanwhile, and a `Finding.Crlite` per key. With no CRLite generation in the
- * snapshot nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key nothing is
- * queried.
+ * snapshot nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key, or on an MTC path
+ * (spec §5.1 step 3), nothing is queried.
  */
 @OptIn(RevoktInternalApi::class)
 private fun queryCrlite(
@@ -331,7 +331,8 @@ private fun queryCrlite(
     snapshot: GenerationSnapshot,
     acc: Accumulator,
 ) {
-    if (decision.issuerKeys.isEmpty()) return
+    // On an MTC path no published filter answers for the leaf, so MTC_UNCHECKED fires in place of an answer.
+    if (decision.issuerKeys.isEmpty() || decision.mtc) return
     val serial = requireNotNull(decision.serial) { "a decision with leaf-issuer keys carries the leaf's serial" }
     val generation = snapshot.crlite
     for (key in decision.issuerKeys) {
@@ -545,6 +546,7 @@ private class Accumulator(
             pathRules = layer.rules,
             crliteKeys = crlite.map { it.issuerSpkiSha256?.toByteString() },
             preloadKeys = preloadKeys,
+            mtc = decision?.mtc == true,
         )
 
     /**

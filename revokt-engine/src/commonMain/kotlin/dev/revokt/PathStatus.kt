@@ -3,7 +3,7 @@
 
 package dev.revokt
 
-/** The status of a verdict's path finding (spec §4). Growable; M5 adds `NOT_APPLICABLE`. */
+/** The status of a verdict's path finding (spec §4). Growable. */
 public enum class PathStatus {
     FOUND,
     NO_ISSUER,

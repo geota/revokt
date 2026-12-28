@@ -45,38 +45,38 @@ class RuleGrowabilityTest {
 
     @Test
     fun `a new rule with ALLOW, introduced in the current minor and appended to its class group, is allowed`() {
-        val head = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
+        val head = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
         assertEquals(emptyList(), problems(head, minor = "0.2"))
     }
 
     @Test
     fun `a new rule that rejects from 1_0, or carries an old introducedIn or a flippedIn, is rejected by name`() {
-        val rejecting = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t1.2\t-\t-\tALLOW\tREJECT")
+        val rejecting = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t1.2\t-\t-\tALLOW\tREJECT")
         assertOne(problems(rejecting, minor = "1.2"), "new rule NEW_ANSWER", "STRICT is REJECT", "from 1.0")
-        val old = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
+        val old = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
         assertOne(problems(old, minor = "0.2"), "new rule NEW_ANSWER", "introducedIn is 0.1")
-        val flipped = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
+        val flipped = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
         assertOne(problems(flipped, minor = "0.2"), "new rule NEW_ANSWER", "flippedIn.DEFAULT")
     }
 
     @Test
     fun `before 1_0 a new rule may ship REJECT in any preset, as M2's rules do (B131)`() {
         // The committed fixture against itself without the 0.4 rows: the diff this minor makes.
-        val m2Rules = setOf("DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA")
+        val rules04 = setOf("DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED")
         val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST")
         val before =
             committed.lines().filterNot { line ->
                 val cells = line.split("\t")
-                cells[0] in m2Rules || (cells.size == 4 && cells[1] in m2Datasets)
+                cells[0] in rules04 || (cells.size == 4 && cells[1] in m2Datasets)
             }.joinToString("\n")
         assertTrue(before != committed)
         assertEquals(emptyList(), problems(committed, minor = "0.4", base = before))
         // Any 0.x minor: the rule is not tied to M2's names or to the evidence class.
-        val early = addAfter(committed, "ISSUER_UNKNOWN_TO_MOZILLA", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tREJECT\tALLOW")
+        val early = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tREJECT\tALLOW")
         assertEquals(emptyList(), problems(early, minor = "0.2"))
         // From 1.0 the same rows break the one-minor rule, once per preset that rejects.
         val later = committed.replace("\t0.4\t", "\t1.1\t")
-        assertEquals(7, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
+        assertEquals(8, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
         // A REJECT row still needs flippedIn null, and an outcome is ALLOW or REJECT.
         val flipped = addAfter(committed, "CRLSET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
         assertOne(problems(flipped, minor = "0.4"), "new rule NEW_EVIDENCE", "flippedIn.DEFAULT")

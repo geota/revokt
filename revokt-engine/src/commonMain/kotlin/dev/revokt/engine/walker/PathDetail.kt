@@ -16,9 +16,9 @@ import okio.ByteString
  * carries.
  *
  * - [walkerReason]: the walker's own `NoIssuerReason`, before the `UNSUPPORTED_ALGORITHM` label or `PLATFORM_ONLY`
- *   promotion; [keyabilityClause]: the first failing §9.2 clause of a `PRODUCER_UNKEYABLE` leaf; [derClause]: the first
- *   failing strict-DER clause of a `NOT_DER` decision's leaf, or of the first certificate not strict DER on the path
- *   that remained.
+ *   promotion; [keyabilityClause]: the first failing §9.2 clause of a leaf outside the keyability profile;
+ *   [derClause]: the first failing strict-DER clause of a `NOT_DER` decision's leaf, or of the first certificate not
+ *   strict DER on the path that remained.
  * - [reportedPathSha256s]: the reported path's DER hashes, leaf to terminal (the walker's path, else the fallback
  *   path), and [terminalKind], null when it is empty, else [terminal]: `ANCHOR`, or (M2) `PRELOAD` for a walk's
  *   preload-only path that step 6's fallback did not replace (§7.4 "The walk").

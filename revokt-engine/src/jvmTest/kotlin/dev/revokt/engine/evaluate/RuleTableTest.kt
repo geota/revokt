@@ -17,6 +17,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The rule table of decision step 8 (spec §4 "Status-to-rule mappings", "Key aggregation (L3, M1)", "Path
@@ -152,6 +153,20 @@ class RuleTableTest {
         for (result in CrliteQueryResult.entries) {
             val got = fired(facts(results = listOf(result)))
             assertEquals(emptySet(), got intersect (pathLevel + Rule.ISSUER_UNKNOWN_TO_MOZILLA).toSet(), "$result")
+        }
+    }
+
+    @Test
+    fun `MTC_UNCHECKED fires on an MTC path alone, whatever its status`() {
+        assertEquals(setOf(Rule.MTC_UNCHECKED), fired(facts(results = emptyList()).copy(mtc = true)))
+        assertEquals(
+            setOf(Rule.PATH_BUDGET_EXCEEDED, Rule.MTC_UNCHECKED),
+            fired(facts(PathStatus.PATH_BUDGET_EXCEEDED, emptyList()).copy(mtc = true)),
+        )
+        for (status in PathStatus.entries) {
+            for (result in CrliteQueryResult.entries) {
+                assertTrue(Rule.MTC_UNCHECKED !in fired(facts(status, listOf(result))), "$status $result")
+            }
         }
     }
 

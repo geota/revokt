@@ -17,7 +17,7 @@ public class EvaluationRequest private constructor(
     builder: Builder,
 ) {
     // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
-    // fields are added (M3 adds tlsScts, M5 credentialType).
+    // fields are added (M3 adds tlsScts).
 
     /** The presented chain, leaf first, as sent; null when not set. */
     internal val presented: List<ByteString>? = builder.presented
