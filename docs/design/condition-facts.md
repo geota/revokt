@@ -49,9 +49,10 @@ leaf that has one is `NOT_DER` before a condition is asked. The CA writes `notBe
 block the key with no date. The CA/Browser Forum counts both end seconds of a lifetime, so more than its 200 days is `>=
 17280000`, not `>`.
 
-**The root.** `root.spkiSha256` is known when the path ends at an anchor that M4 can place (spec §4.2, `placedAsRoot`): one of the
-snapshot by name and key, or a certificate its own key signed. The walker's and the PKIX fallback's paths always do. It is unknown
-above a preload certificate. M4 already gives each path its placement, whether or not distrust dates are loaded.
+**The root.** `root.spkiSha256` and `root.certSha256` are known when the path ends at an anchor that M4 can place (spec §4.2,
+`placedAsRoot`): one of the snapshot by name and key, or a certificate its own key signed. The walker's and the PKIX fallback's paths
+always do. They are unknown above a preload certificate. M4 already gives each path its placement, whether or not distrust dates
+are loaded.
 
 **The host** is host' (spec §5.1), so it is lowercase and has lost one trailing dot. It never comes from a certificate.
 
@@ -173,8 +174,8 @@ compared with each other, and there is no arithmetic. All else of CEL stays refu
 
 ## 6. Exemptions
 
-An exemption in CEL says when a rule that fired is lifted. It is the four shipped helpers of `Exemption` in one text that an app
-can load as data:
+An exemption in CEL says when a rule that fired is lifted. It says what the four shipped helpers of `Exemption` say, in one text
+that an app can load as data:
 
 | CEL | Kotlin |
 |---|---|
@@ -206,8 +207,11 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 - **It must name something.** `compileExemption` and `parse` refuse one that lifts a rule for a host and a root that are both not
   listed, whatever the path's reason. That refuses `path.platformOnly` alone, `host.dns != "a.example"` and `root.certSha256 !=
   "<hash>"`.
-- **It sees what `ExemptionContext` shows for that rule.** The root is null, so unknown, on an empty path, above a preload
-  certificate, for `POLICY` and the path rules when the path is not in date, and for M4's rules in the further cases of spec §4.2.
+- **Its root is one M4 can place, for every rule.** `anchorIn` takes the path's last certificate as it is, for all but M4's
+  rules. So the engine must hand a compiled exemption the placement, which `ExemptionContext` does not show. The cost: an intermediate that a
+  `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host.
+- Where `ExemptionContext` shows no root, it is unknown too: an empty path, one that ends at a preload certificate, and the cases
+  spec §4.1 and §4.2 hide it in.
 - What can be exempted does not change. `POLICY_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `POLICY`
   still lifts the whole condition, so an exception for one root belongs in the condition (§1, last row).
 - **#81 asked for the presented chain. It is left out.** A server can add any certificate to what it sends, a private CA's
@@ -282,7 +286,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 | 3 | `root.spkiSha256`, `leaf.notBefore`, `leaf.lifetimeSeconds` | an unplaced and a missing root; one second on each side of every bound |
 | 4 | `cert.rsaBits` | 2,047, 2,048 and 2,049 bits under each identifier; a malformed modulus; a condition without the guard |
 | 5 | `host.dns`, `dnsWithin` | each row of §2's host table; every overload without a host; `evilcorp.example`; nested suffixes |
-| 6 | exemptions | each equals its Kotlin helper wherever the host is a valid name; no unknown value exempts; both tables' texts swapped |
+| 6 | exemptions | each equals its Kotlin helper wherever the host is a valid name and the root is placed; no unknown value exempts; both tables' texts swapped |
 
 For every step, the compiled table equals direct CEL evaluation, for generated expressions and a value from each group. Benchmarks
 run on ART as well as the JVM: no condition, one hash, and the largest table.
