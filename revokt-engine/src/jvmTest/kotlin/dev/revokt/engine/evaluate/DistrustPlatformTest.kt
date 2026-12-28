@@ -186,6 +186,14 @@ class DistrustPlatformTest : NoPathFixtures() {
         val below = cw.w.cert("below", cw.w.name("leaf.example"), name, cw.w.leafKey(), key)
         val v = run(listOf(below, forged), policy = RevoktPolicy.STRICT, chain = { ders(below, forged) })
         assertEquals(setOf(unchecked), v.rules(rejected = true))
+        // An anchor of the store is one though another CA signed it.
+        val crossed = run(listOf(end), policy = RevoktPolicy.STRICT, anchors = listOf(a, iB), chain = { ders(end, iB) })
+        assertEquals(emptySet(), crossed.rules(rejected = false))
+        // A path without its root is not the last word: one that ends at a root is looked for, and put to the platform.
+        val rooted =
+            run(listOf(end, iB), policy = RevoktPolicy.STRICT, chain = { ders(end, iB) }) { it }
+        assertEquals(emptySet(), rooted.rules(rejected = false))
+        assertEquals(hashes(end, iB, b), rooted.detail().reportedPathSha256s)
         // One it cannot read is not one either.
         val unread = run(listOf(end, i), policy = RevoktPolicy.STRICT, chain = { ders(end, i) + UNREADABLE })
         assertTrue(unchecked in unread.rules(rejected = true))

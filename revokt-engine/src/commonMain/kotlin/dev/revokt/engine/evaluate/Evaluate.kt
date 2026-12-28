@@ -148,10 +148,10 @@ internal class Evaluated(
     }
 
     /**
-     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, and `POLICY_UNCHECKED` when [policy]
-     * has a condition and `DISTRUST_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path, the CRLite findings and one `EngineError(BOUNDARY)`; no data
-     * states, since computing them may be what threw. For a shadow with a path of its own, the path is the first
-     * walk's, with nothing found on it.
+     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, `POLICY_UNCHECKED` when [policy] has a
+     * condition and `DISTRUST_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path,
+     * the CRLite findings and one `EngineError(BOUNDARY)`; no data states, since computing them may be
+     * what threw. For a shadow with a path of its own, the path is the first walk's, with nothing found on it.
      */
     @OptIn(RevoktInternalApi::class)
     private fun caught(
