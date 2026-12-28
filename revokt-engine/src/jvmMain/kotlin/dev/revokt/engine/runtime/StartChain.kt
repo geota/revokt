@@ -214,6 +214,16 @@ internal class BundledStep<T>(
     }
 }
 
+/** The step of [loader]'s file: a bad one is [sticky]'s `SEED_UNREADABLE` for its dataset, [empty] a reset's snapshot. */
+internal fun <T> bundledStep(
+    loader: BundledLoader<T>,
+    snapshot: SnapshotRef,
+    logger: RevoktLogger,
+    sticky: StickyWarnings,
+    empty: (Long) -> GenerationSnapshot,
+): BundledStep<T> =
+    BundledStep(loader, snapshot, logger, empty) { sticky.add(WarningCode.SEED_UNREADABLE, loader.dataset, it) }
+
 /**
  * The bundled files' step (onecrl.md §3 "Loading"), on the `start()` caller before the lifecycle flip: the denylist's,
  * then the distrust dates'. Each keeps its own completed outcome for this instance, and a nonfatal read failure raises

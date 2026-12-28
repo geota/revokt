@@ -462,7 +462,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
-                placed = { placedAsRoot(certs.last(), ders.last(), index, context.verifier) }
+                placed = { placedAsRoot(ders.last(), index, context.verifier) }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },

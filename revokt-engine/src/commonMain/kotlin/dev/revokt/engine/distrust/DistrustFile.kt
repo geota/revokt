@@ -46,7 +46,7 @@ internal class DistrustFile private constructor(
 
         private val MEMBERS = setOf("distrustFormat", "date", "inputs", "anchors")
         private val ENTRY = setOf("spkiSha256", "distrustAfter")
-        private const val HASH_HEX = 64
+        private val HASH = Regex("[0-9a-f]{64}")
         private const val MILLIS = 1_000L
 
         /**
@@ -87,7 +87,7 @@ internal class DistrustFile private constructor(
                 val entry = entries[i] as? JsonObject ?: malformed("anchors[$i] is not an object")
                 if (entry.keys.toSet() != ENTRY) malformed("the members of anchors[$i] are not exactly $ENTRY")
                 val hex = (entry["spkiSha256"] as? JsonString)?.value
-                if (hex == null || hex.length != HASH_HEX || !hex.all { it in '0'..'9' || it in 'a'..'f' }) {
+                if (hex == null || !HASH.matches(hex)) {
                     malformed("the spkiSha256 of anchors[$i] is not 64 lowercase hex")
                 }
                 // Lowercase hex of equal length orders as its bytes do.

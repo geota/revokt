@@ -24,7 +24,10 @@ internal class PathRules(
     val dates: DistrustFile? = null,
 ) {
     /** Whether no path rule is in force, so there is nothing to test. */
-    val none: Boolean get() = evidence.isEmpty() && condition == null && dates == null
+    val none: Boolean get() = evidence.isEmpty() && !asksPlatform
+
+    /** Whether a rule in force counts only a path the platform accepts, where it can be asked (spec §4.1, §4.2). */
+    val asksPlatform: Boolean get() = condition != null || dates != null
 }
 
 /** One certificate the condition distrusts, by its DER hash [cert], with its [key] and place on the path. */

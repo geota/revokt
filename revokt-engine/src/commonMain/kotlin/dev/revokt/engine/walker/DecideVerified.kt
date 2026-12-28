@@ -123,7 +123,7 @@ internal fun decideVerified(
         parses.toList(),
         certs,
         mtc = mtc,
-        placed = { placedAsRoot(certs.last(), path.last(), index, verifier) },
+        placed = { placedAsRoot(path.last(), index, verifier) },
     )
 }
 

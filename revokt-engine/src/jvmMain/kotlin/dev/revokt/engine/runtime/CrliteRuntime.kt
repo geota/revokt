@@ -33,7 +33,6 @@ import dev.revokt.SyncResult
 import dev.revokt.WarningCode
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
-import dev.revokt.engine.denylist.BundledLoader
 import dev.revokt.engine.denylist.DenylistLoader
 import dev.revokt.engine.distrust.DistrustLoader
 import dev.revokt.engine.evaluate.dataStates
@@ -268,13 +267,10 @@ public class CrliteRuntime internal constructor(
     private val gate = SyncGate(store.takeIf { crliteSyncs }, random, logger, updater, crlSetSync, oneCrlSeed)
 
     /** The bundled files' steps and the generations they loaded (onecrl.md §3); [reset]'s empty swap keeps both. */
-    internal val denylist = bundled(DenylistLoader)
-    internal val distrust = bundled(DistrustLoader)
+    internal val denylist = bundledStep(DenylistLoader, snapshot, logger, sticky, ::cleared)
+    internal val distrust = bundledStep(DistrustLoader, snapshot, logger, sticky, ::cleared)
 
-    private fun <T> bundled(loader: BundledLoader<T>): BundledStep<T> =
-        BundledStep(loader, snapshot, logger, { emptySnapshot(crlite, pending = false, epoch = it, others = others) }) {
-            sticky.add(WarningCode.SEED_UNREADABLE, loader.dataset, it)
-        }
+    private fun cleared(epoch: Long) = emptySnapshot(crlite, pending = false, epoch = epoch, others = others)
 
     /** How the last sync ended ([syncStep]), for `RevoktState.lastSync`; null before the first. */
     @Volatile

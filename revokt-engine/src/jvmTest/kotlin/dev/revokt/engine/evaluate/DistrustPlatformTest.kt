@@ -307,12 +307,11 @@ class DistrustPlatformTest : NoPathFixtures() {
     }
 
     private fun worlds(check: (World, String, Mode, Boolean) -> Unit) {
-        for (loose in listOf(false, true)) {
-            for (mode in Mode.entries) {
-                for (seed in 1L..WORLDS) {
-                    val world = World(seed, mode, loose)
-                    if (world.valid.isNotEmpty()) check(world, "loose=$loose $mode seed=$seed", mode, loose)
-                }
+        val kinds = listOf(false, true).flatMap { loose -> Mode.entries.map { loose to it } }
+        for ((loose, mode) in kinds) {
+            for (seed in 1L..WORLDS) {
+                val world = World(seed, mode, loose)
+                if (world.valid.isNotEmpty()) check(world, "loose=$loose $mode seed=$seed", mode, loose)
             }
         }
     }

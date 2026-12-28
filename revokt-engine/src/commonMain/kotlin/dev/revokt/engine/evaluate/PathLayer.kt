@@ -271,25 +271,14 @@ internal class PathTester(
                 ?: paths.indices.firstOrNull { inDate.isEmpty() && hitsOnPath[it].isNotEmpty() }
                 ?: aggregated.first()
         val answer = answers[reported]
-        val fired =
-            when {
-                clean != null -> emptySet()
-                inDate.isEmpty() -> paths.indices.flatMapTo(HashSet(), ::rulesOn)
-                else -> rulesOn(reported)
-            }
+        val fired = if (clean != null) emptySet() else listRules(reported, inDate.isEmpty())
         val passed = dates[reported].passed
         val answers = reported in aggregated && reported !in unconfirmed
         val distrustTested = rules.dates != null && dates[reported].complete && answers
-        val own =
-            setOfNotNull(
-                Rule.POLICY.takeIf { answer.hits.isNotEmpty() },
-                Rule.DISTRUST.takeIf { passed != null },
-                Rule.DISTRUST_UNCHECKED.takeIf { rules.dates != null && !distrustTested },
-            )
         return PathLayerResult(
             hits = pathHits(found) { it in made[reported] } + pastDate(passed),
             reported = reported,
-            rules = fired + own,
+            rules = fired + ownRules(reported, distrustTested),
             failure = failure,
             distrusted = distrusted(answer),
             conditionTested = rules.condition != null && answer.complete && answers,
@@ -297,6 +286,23 @@ internal class PathTester(
             confirmed = reported !in unconfirmed,
         )
     }
+
+    /** The L1/L2 rules that fire where no path is clean: any path's when none is in date ([outOfDate]). */
+    private fun listRules(
+        reported: Int,
+        outOfDate: Boolean,
+    ): Set<Rule> = if (outOfDate) paths.indices.flatMapTo(HashSet(), ::rulesOn) else rulesOn(reported)
+
+    /** The rules of the condition and of the dates for the [reported] path. */
+    private fun ownRules(
+        reported: Int,
+        distrustTested: Boolean,
+    ): Set<Rule> =
+        setOfNotNull(
+            Rule.POLICY.takeIf { answers[reported].hits.isNotEmpty() },
+            Rule.DISTRUST.takeIf { dates[reported].passed != null },
+            Rule.DISTRUST_UNCHECKED.takeIf { rules.dates != null && !distrustTested },
+        )
 
     /** One finding for each root past its date that a path ends at, at its first occurrence. */
     private fun pastDate(reported: ByteString?): List<Finding.PathHit> =
@@ -515,11 +521,7 @@ internal fun layerPaths(
     // DER hashes leaf → terminal of each path found → whether it is clean; the first path is not.
     val found = hashMapOf(decision.detail.reportedPathSha256s to false)
     var failure: Throwable? = null
-    val asked =
-        rewalk.question
-            ?.takeIf {
-                rules.condition != null || rules.dates != null
-            }?.let { Asked(it, rewalk.stopsAt) }
+    val asked = rewalk.question?.takeIf { rules.asksPlatform }?.let { Asked(it, rewalk.stopsAt) }
     val end =
         try {
             rewalk
