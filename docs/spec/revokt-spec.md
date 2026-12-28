@@ -1970,6 +1970,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      Android 14 and older, or through Apple IST CA 8 - G1's GeoTrust certificate, on Android 9 and 10, is rejected with the dates and
      no `INTERMEDIATES` generation (§4.2; `DistrustOldStoreTest`). With one it is still rejected on Android when the store has another clean path
      that comes first and that the platform refuses for this host: one clean path is asked about, and the preload's is not (`DistrustPlatformTest`).
+     Where step 4 fails and the policy allows `ONECRL` or `CRLSET`, an expired path to a dated root rejects a chain whose only path in date
+     ends at an undated root and carries such a hit: only a clean path is asked about.
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist and its distrust dates are project-attested and availability-only: they can add a
   `DENYLIST` or `DISTRUST` hit or leave one out, and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its
