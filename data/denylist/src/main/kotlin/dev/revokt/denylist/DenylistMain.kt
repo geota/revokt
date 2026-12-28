@@ -34,8 +34,16 @@ fun main(args: Array<String>) {
     exitProcess(run(DenylistJob(HttpsFetch(), pins, history(parsed), STDERR), parsed))
 }
 
-/** The bytes of `--history`, `distrust-history.json`. */
-internal fun history(args: Map<String, String>): ByteArray = Files.readAllBytes(Path.of(args.getValue("--history")))
+/** Reads `--history`, `distrust-history.json`; one that cannot be read fails the dates, not the denylist ([Distrust]). */
+internal fun history(args: Map<String, String>): () -> ByteArray =
+    {
+        val file = args.getValue("--history")
+        try {
+            Files.readAllBytes(Path.of(file))
+        } catch (e: IOException) {
+            fail("the distrust history $file cannot be read: ${e::class.java.name}", e)
+        }
+    }
 
 /** Runs [job] with [args] and reports on stderr: 0 when the outputs are written, 1 otherwise. */
 internal fun run(

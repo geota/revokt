@@ -298,6 +298,9 @@ path layer"), each kept byte for byte:
 - `nss-b6ab982f/certdata.txt` and `nss-b6ab982f/COPYING`: NSS's root list and licence at
   `b6ab982fbe6e7c7716317371648bab5045c5e0ec` (`mozilla/nss` `master` on 2026-12-27; SHA-256 `7feb7e59…` and `a20c1a32…`), for the
   distrust dates; 166 roots, 7 dated. MPL-2.0, which `REUSE.toml` annotates.
+- `nss-b6ab982f/distrust-history.json`: revokt's own `data/denylist/distrust-history.json` as it was for that commit, 26 departed
+  roots. The job's file changes when NSS drops a dated root, which the recorded `certdata.txt` still holds, so the tests over the
+  recorded inputs read this copy. A newer NSS snapshot comes with the history of its day.
 
 They are test inputs only, read by no main source set. The jar the check path builds from them (`testDenylistJar`)
 carries their licences in `META-INF/LICENSE-DATA` exactly as a released jar does, and is never published. The build

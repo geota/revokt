@@ -185,7 +185,6 @@ internal object DenylistArtifact {
                     classpath = test.runtimeClasspath
                     mainClass.set(TEST_JOB_MAIN)
                     inputs.dir(corpus).withPropertyName("corpus")
-                    inputs.file(history).withPropertyName("history")
                     outputDir.set(layout.buildDirectory.dir("test-denylist"))
                     val out = outputDir
                     argumentProviders.add(
@@ -199,8 +198,6 @@ internal object DenylistArtifact {
                                 out.get().asFile.absolutePath,
                                 "--licence-pins",
                                 DataArtifacts.licencePins(),
-                                "--history",
-                                history.asFile.absolutePath,
                             )
                         },
                     )

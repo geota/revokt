@@ -38,8 +38,7 @@ class DenylistJobTest {
             },
         )
     private val version = "2026.12.06"
-    private val history: ByteArray =
-        Files.readAllBytes(Path.of(requireNotNull(System.getProperty("revokt.distrustHistory"))))
+    private val history = { RecordedInputs(corpus).history }
 
     private fun job(overrides: Map<String, ByteArray> = emptyMap()) =
         DenylistJob(RecordedInputs(corpus, overrides), RecordedInputs.PINS, history)

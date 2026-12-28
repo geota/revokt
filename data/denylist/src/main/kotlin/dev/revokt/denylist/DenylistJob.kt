@@ -95,14 +95,14 @@ internal class PreviousRelease(
  * [fetch], verifies the `.crate` against its index checksum, reads Chromium's list and checks webpki's against its pin
  * ([WebpkiPin]), writes the union as compact JSON, and
  * accepts the file only when the engine's own loader ([DenylistFile.parse]) loads it to exactly that union and date.
- * [Distrust] writes the distrust dates beside it, from NSS and [history], `distrust-history.json`'s bytes.
+ * [Distrust] writes the distrust dates beside it, from NSS and what [history] reads, `distrust-history.json`.
  * The output is a function of the inputs it names and the version alone, so a rebuild from them is byte-identical.
  * [licencePins] holds the SHA-256 of each input's licence text the maintainer approved, by input name (B173).
  */
 internal class DenylistJob(
     private val fetch: Fetch,
     private val licencePins: Map<String, String>,
-    private val history: ByteArray,
+    private val history: () -> ByteArray,
     private val log: (String) -> Unit = {},
 ) {
     /**

@@ -87,16 +87,25 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("missing in", out.stderr)
 
+    def test_a_date_nss_withdrew_before_the_root_left_is_not_brought_back(self):
+        self.commit(certdata(A="", B="241130235959Z"))
+        self.commit(certdata(A="", B=""))
+        self.commit(certdata(A=""))
+        self.commit(certdata(A="", C=""))
+        out = self.run_tool()
+        self.assertEqual((out.returncode, json.loads(out.stdout)), (0, []), out.stderr)
+
     def test_a_date_of_another_form_fails(self):
         self.commit(certdata(A="20241130235959Z"))
         self.commit(certdata(A=""))
         self.assertIn("is not YYMMDDHHMMSSZ", self.run_tool().stderr)
 
-    def test_the_committed_history_is_sorted_and_whole(self):
+    def test_each_entry_of_the_committed_history_is_whole_and_in_order(self):
         departed = json.loads(COMMITTED.read_text())["departed"]
         keys = [e["spkiSha256"] for e in departed]
         self.assertEqual(keys, sorted(set(keys)))
-        self.assertEqual(len(keys), 26)
+        for entry in departed:
+            self.assertEqual(sorted(entry), ["distrustAfter", "nssCommit", "reason", "spkiSha256"])
 
 
 if __name__ == "__main__":

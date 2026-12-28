@@ -4,7 +4,7 @@
 
 NSS drops a root some time after its date, and the date with it, while platform stores keep the root. This script walks
 every version of `lib/ckfw/builtins/certdata.txt` a clone of NSS holds, from the newest commit back, and lists each key
-that once had a `CKA_NSS_SERVER_DISTRUST_AFTER` date and is no longer in the file: the `departed` list of
+that is no longer in the file and had a `CKA_NSS_SERVER_DISTRUST_AFTER` date in the last version that held it: the `departed` list of
 `data/denylist/distrust-history.json`, sorted by key. Per entry:
 - `spkiSha256`: the SHA-256 of the root's SubjectPublicKeyInfo;
 - `distrustAfter`: the last date NSS held for it, in seconds since the epoch;
@@ -122,7 +122,8 @@ def departed(clone: Path, head: str) -> list[dict]:
     commits = git(clone, "log", "--format=%H", head, "--", CERTDATA).decode().split()
     if not commits:
         raise HistoryError(f"{clone} holds no {CERTDATA} at {head}")
-    now = roots(git(clone, "show", f"{commits[0]}:{CERTDATA}").decode("utf-8"))
+    # The keys met so far, walking back: a key not among them was last held by the commit at hand.
+    seen = set(roots(git(clone, "show", f"{commits[0]}:{CERTDATA}").decode("utf-8")))
     out: dict[str, dict] = {}
     newer = commits[0]
     for commit in commits[1:]:
@@ -130,7 +131,11 @@ def departed(clone: Path, head: str) -> list[dict]:
         if FIRST_DATED not in text:
             break
         for key, (label, after) in roots(text).items():
-            if after is not None and key not in now and key not in out:
+            if key in seen:
+                continue
+            seen.add(key)
+            # A root whose date NSS withdrew before it left has none to keep.
+            if after is not None:
                 reason = f"{label}: left certdata.txt in {newer[:12]}"
                 out[key] = {"spkiSha256": key, "distrustAfter": after, "nssCommit": commit, "reason": reason}
         newer = commit

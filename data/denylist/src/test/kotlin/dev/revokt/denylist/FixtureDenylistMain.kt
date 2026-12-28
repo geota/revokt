@@ -10,15 +10,15 @@ import kotlin.system.exitProcess
 
 /**
  * The check path's job (`writeTestDenylist`): `--corpus <corpus/denylist> --version YYYY.MM.DD --out <dir>
- * --history <file> [--previous <jar>]`. The same [DenylistJob] and [run] as `writeDenylist`, over [RecordedInputs] instead of the network.
+ * --licence-pins <name=hex,...> [--previous <jar>]`. The same [DenylistJob] and [run] as `writeDenylist`, over [RecordedInputs] instead of the network.
  */
 fun main(args: Array<String>) {
     val parsed =
-        DenylistArgs.parse(args, setOf("--corpus", "--version", "--out", "--licence-pins", "--history"))
+        DenylistArgs.parse(args, setOf("--corpus", "--version", "--out", "--licence-pins"))
             ?: exitProcess(2)
     val pins = DenylistArgs.pins(parsed.getValue("--licence-pins")) ?: exitProcess(2)
     val inputs = RecordedInputs(Path.of(parsed.getValue("--corpus")))
-    val status = run(DenylistJob(inputs, pins, history(parsed), STDERR), parsed)
+    val status = run(DenylistJob(inputs, pins, { inputs.history }, STDERR), parsed)
     if (status == 0 && inputs.unanswered.isNotEmpty()) {
         System.err.println("denylist: the job asked for URLs the recorded inputs do not hold: ${inputs.unanswered}")
         exitProcess(1)
@@ -29,7 +29,7 @@ fun main(args: Array<String>) {
 /**
  * The inputs fixture (dl3) records (test-plan.md, references.md "M2: OneCRL, the denylist and the path layer"): Chromium's
  * `.inc` and `LICENSE` at [COMMIT] rustls-webpki [VERSION]'s `.crate`, and NSS's `certdata.txt` and `COPYING` at
- * [NSS_COMMIT], kept byte for byte in [corpus], served as Gitiles, crates.io and GitHub serve them. Gitiles' `main`, NSS's
+ * [NSS_COMMIT], kept byte for byte in [corpus] beside the history that went with them ([history]), served as Gitiles, crates.io and GitHub serve them. Gitiles' `main`, NSS's
  * refs and the sparse index are ours: the fields the job reads, with the
  * index's real checksums for the release, the release before it and the pre-release after it. Any other URL is a 404,
  * recorded in [unanswered]. [overrides] replaces a URL's body, for tests.
@@ -39,6 +39,9 @@ class RecordedInputs(
     private val overrides: Map<String, ByteArray> = emptyMap(),
 ) : Fetch {
     val unanswered: MutableList<String> = mutableListOf()
+
+    /** `data/denylist/distrust-history.json` as it was for NSS at [NSS_COMMIT]: a later one may name roots that commit holds. */
+    val history: ByteArray get() = Files.readAllBytes(corpus.resolve("nss-b6ab982f/distrust-history.json"))
 
     private fun base64(path: String) = Base64.getEncoder().encode(Files.readAllBytes(corpus.resolve(path)))
 

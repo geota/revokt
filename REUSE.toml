@@ -79,3 +79,9 @@ path = ["corpus/denylist/nss-b6ab982f/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "Mozilla Foundation and the NSS contributors"
 SPDX-License-Identifier = "MPL-2.0"
+
+[[annotations]]
+path = ["corpus/denylist/nss-b6ab982f/distrust-history.json"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 revokt contributors"
+SPDX-License-Identifier = "Apache-2.0"

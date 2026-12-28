@@ -134,7 +134,7 @@ internal class DistrustOutput(
 internal class Distrust(
     private val fetch: Fetch,
     private val licencePins: Map<String, String>,
-    private val history: ByteArray,
+    private val history: () -> ByteArray,
     private val log: (String) -> Unit,
 ) {
     fun build(
@@ -168,6 +168,7 @@ internal class Distrust(
         val certdata = fetch.get(Nss.fileUrl(commit, Nss.CERTDATA), DenylistJob.MAX_TEXT)
         val copying = fetch.get(Nss.fileUrl(commit, Nss.COPYING), DenylistJob.MAX_TEXT)
         DenylistJob.checkLicence(copying, Nss.NAME, "NSS's COPYING at $commit", licencePins)
+        val history = history()
         val kept = DistrustHistory.parse(history)
         val roots = Nss.roots(certdata)
         val dates = dates(roots, kept, last)

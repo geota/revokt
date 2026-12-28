@@ -15,12 +15,12 @@ import kotlin.test.assertTrue
 import kotlin.test.fail as testFail
 
 /**
- * onecrl.md §3 "The distrust dates": the job over NSS's recorded `certdata.txt` and the committed history gives exactly
+ * onecrl.md §3 "The distrust dates": the job over NSS's recorded `certdata.txt` and the history recorded with it gives exactly
  * the 33 dates, each rule of the job fails it, and a failure keeps the last release's file while the denylist goes on.
  */
 class DistrustJobTest {
     private val corpus = Path.of(requireNotNull(System.getProperty("revokt.denylistCorpus")))
-    private val history = Files.readAllBytes(Path.of(requireNotNull(System.getProperty("revokt.distrustHistory"))))
+    private val history = RecordedInputs(corpus).history
     private val certdata = Files.readAllBytes(corpus.resolve("nss-b6ab982f/certdata.txt"))
     private val certdataUrl = Nss.fileUrl(RecordedInputs.NSS_COMMIT, Nss.CERTDATA)
     private val version = "2026.12.28"
@@ -30,10 +30,11 @@ class DistrustJobTest {
         certdata: ByteArray = this.certdata,
         history: ByteArray = this.history,
         overrides: Map<String, ByteArray> = emptyMap(),
+        read: () -> ByteArray = { history },
     ) = DenylistJob(
         RecordedInputs(corpus, mapOf(certdataUrl to certdata) + overrides),
         RecordedInputs.PINS,
-        history,
+        read,
     )
 
     private fun fails(
@@ -64,7 +65,7 @@ class DistrustJobTest {
         after: String,
     ) = """{"spkiSha256":"$key","distrustAfter":$after,"nssCommit":"${"0a".repeat(20)}","reason":"a test"}"""
 
-    /** The committed history with [corrections]. */
+    /** The recorded history with [corrections]. */
     private fun corrected(vararg corrections: String): ByteArray =
         history
             .decodeToString()
@@ -96,6 +97,13 @@ class DistrustJobTest {
         assertTrue(g2 in text, text)
         assertEquals(7, roots.count { it.after != null })
         assertEquals(26, DistrustHistory.parse(history).departed.size)
+    }
+
+    @Test
+    fun `the history the released job reads is well formed`() {
+        // Not against the recorded NSS commit: a root that left NSS since is in this file and still in that commit.
+        val file = requireNotNull(System.getProperty("revokt.distrustHistory"))
+        assertTrue(DistrustHistory.parse(history(mapOf("--history" to file))()).departed.isNotEmpty())
     }
 
     @Test
@@ -302,6 +310,7 @@ class DistrustJobTest {
             "refs" to job(overrides = refused),
             "certdata" to job(certdata = ByteArray(0)),
             "history" to job(history = ByteArray(0)),
+            "no history" to job(read = history(mapOf("--history" to corpus.resolve("none.json").toString()))),
             "licence" to job(overrides = mapOf(Nss.fileUrl(RecordedInputs.NSS_COMMIT, Nss.COPYING) to ByteArray(3))),
         )
         ) {
