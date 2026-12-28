@@ -631,7 +631,8 @@ tests; **live checks** are informational.
   its own key, the `DEBUG` line's `anchorSnapshotId` the entry snapshot's; the same leaf when it is not an anchor →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, an anchor at its
   head gated like any leaf; `STRICT.newBuilder().build().newBuilder()` keeps `STRICT`'s preset; `signedSourceFailingAfterMillis(-1)` and
-  `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`; a policy that is an `ERROR` under
+  `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`, and so do a duration of
+  −1 ns and an infinite one in every policy and `Staleness` method that takes one, Java and Kotlin; a policy that is an `ERROR` under
   `validate(ENFORCE)` has only `WARNING`s under `validate(OFF)`; a `PresentedChain` whose second certificate does not
   parse → `size = 2`, `parsed(1) = false`, `der(1)` its bytes and its other fields empty; two `Verdict`s that differ
   only in `elapsedNanos` or `generationEpoch`, and two `SyncResult`s that differ only in `cause`, are equal;

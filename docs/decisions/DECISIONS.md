@@ -2733,3 +2733,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Every call is refused, one that passes only nulls too: it would set the platform's default trust manager.
   - The replacement of #624 no longer keeps a consumer's own managers for later contexts; only a forwarded `init` needed it.
   - upki, webpki, Firefox: not applicable (no JSSE context).
+
+- 2026-12-27 (builder's reading, API review batch A, for the lead to confirm): **every duration of a policy follows `awaitData`'s rule (B184).** Whole
+  milliseconds, truncated toward zero; any negative one, an infinite one and one beyond `Long` milliseconds throw
+  `IllegalArgumentException`. The sign was read after the conversion, so −1 ns became 0 and passed.
+  - The choice is the infinite `kotlin.time.Duration`, which clamped to `Long.MAX_VALUE` ms and passed, while the Java
+    overflow threw. Now both throw. For "never", `rejectStaleAfter` takes null, `clearStaleness` removes the entry, and
+    the millis forms still take `Long.MAX_VALUE`.
+  - upki, webpki, Firefox: no equivalent looked up.

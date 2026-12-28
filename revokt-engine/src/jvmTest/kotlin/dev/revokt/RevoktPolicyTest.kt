@@ -29,6 +29,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * `RevoktPolicy`, its `Builder` and `Staleness` as spec §4 declares them and §8 fills the presets (#123). The builder
@@ -393,6 +394,42 @@ class RevoktPolicyTest {
             val e = assertFailsWith<IllegalArgumentException> { RevoktPolicy.DEFAULT.newBuilder().overflow() }
             assertTrue(name in e.message!! && e.cause is ArithmeticException, "$name: $e")
         }
+    }
+
+    @Test
+    fun `a negative duration under a millisecond and an infinite one throw, in each form that takes one`() {
+        val infinite = kotlin.time.Duration.INFINITE
+
+        fun builder() = RevoktPolicy.DEFAULT.newBuilder()
+        val bad =
+            listOf<Pair<String, () -> Any>>(
+                "signedSourceFailingAfter" to { builder().signedSourceFailingAfter(Duration.ofNanos(-1)) },
+                "signedSourceFailingAfter" to { builder().signedSourceFailingAfter((-1).nanoseconds) },
+                "signedSourceFailingAfter" to { builder().signedSourceFailingAfter(infinite) },
+                "signedSourceFailingAfter" to { builder().signedSourceFailingAfter(-infinite) },
+                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, Duration.ofNanos(-1)) },
+                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, (-1).nanoseconds) },
+                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, infinite) },
+                "staleAfter" to { Staleness.of(Duration.ofNanos(-1), null) },
+                "staleAfter" to { Staleness.of((-1).nanoseconds, null) },
+                "staleAfter" to { Staleness.of(infinite, null) },
+                "rejectStaleAfter" to { Staleness.of(Duration.ZERO, Duration.ofNanos(-1)) },
+                "rejectStaleAfter" to { Staleness.of(0.days, (-1).nanoseconds) },
+                "rejectStaleAfter" to { Staleness.of(0.days, infinite) },
+            )
+        val accepted = ArrayList<Int>()
+        bad.forEachIndexed { i, (name, call) ->
+            try {
+                call()
+                accepted += i
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().startsWith(name), "$i: $e")
+            }
+        }
+        assertEquals(emptyList(), accepted, "accepted cases")
+        // A positive one truncates toward zero.
+        assertEquals(Staleness.ofMillis(0, 1), Staleness.of(Duration.ofNanos(999_999), Duration.ofNanos(1_999_999)))
+        assertEquals(Staleness.ofMillis(0, 1), Staleness.of(999_999.nanoseconds, 1_999_999.nanoseconds))
     }
 
     @Test

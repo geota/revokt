@@ -50,8 +50,8 @@ public class Staleness private constructor(
         ): Staleness = Staleness(staleAfter, rejectStaleAfter)
 
         /**
-         * [staleAfter] and [rejectStaleAfter] in whole milliseconds; a duration beyond `Long` milliseconds throws
-         * `IllegalArgumentException`.
+         * [staleAfter] and [rejectStaleAfter] in whole milliseconds, truncated toward zero. Any negative duration, a
+         * sub-millisecond one included, and one beyond `Long` milliseconds throw `IllegalArgumentException`.
          */
         @JvmStatic
         public fun of(
@@ -67,20 +67,42 @@ public class Staleness private constructor(
     }
 }
 
-/** [staleAfter] and [rejectStaleAfter] in whole milliseconds (Kotlin only; Java uses the `java.time` overload). */
+/**
+ * [staleAfter] and [rejectStaleAfter] in whole milliseconds (Kotlin only; Java uses the `java.time` overload), under that
+ * overload's rule, so an infinite duration throws too.
+ */
 @JvmSynthetic
 public fun Staleness.Companion.of(
     staleAfter: kotlin.time.Duration,
     rejectStaleAfter: kotlin.time.Duration?,
-): Staleness = ofMillis(staleAfter.inWholeMilliseconds, rejectStaleAfter?.inWholeMilliseconds)
+): Staleness =
+    ofMillis(
+        durationMillis("staleAfter", staleAfter),
+        rejectStaleAfter?.let { durationMillis("rejectStaleAfter", it) },
+    )
 
-/** [d] in whole milliseconds; an overflow of `toMillis()` is an argument error, as a negative value is. */
+/**
+ * [d] in whole milliseconds, truncated toward zero. The sign is read before the conversion, which turns a negative
+ * duration under a millisecond into 0; an overflow of `toMillis()` is an argument error, as a negative value is.
+ */
 internal fun durationMillis(
     name: String,
     d: Duration,
-): Long =
-    try {
+): Long {
+    require(!d.isNegative) { "$name is non-negative, got $d" }
+    return try {
         d.toMillis()
     } catch (e: ArithmeticException) {
         throw IllegalArgumentException("$name does not fit in Long milliseconds: $d", e)
     }
+}
+
+/** The `kotlin.time` form, under the same rule: the only one past `Long` milliseconds is infinite, which would clamp. */
+internal fun durationMillis(
+    name: String,
+    d: kotlin.time.Duration,
+): Long {
+    require(!d.isNegative()) { "$name is non-negative, got $d" }
+    require(d.isFinite()) { "$name is finite, got $d" }
+    return d.inWholeMilliseconds
+}
