@@ -2697,7 +2697,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - An `Extension` not tagged SEQUENCE and an `extnValue` not tagged OCTET STRING are strict DER's `SHAPE`, so
     `NOT_DER`: JDK 17, 21, 25 and 27 read them, and webpki and mozilla::pkix refuse them.
   - Firefox, webpki: no equivalent; a chain with no path is `ERROR_UNKNOWN_ISSUER` or `UnknownIssuer`.
-<<<<<<< HEAD
 
 - 2026-12-27 (lead, #629; found by an external review): **a path the walker built through a certificate that is out of date is
   never the clean path, and with no path in date the presented certificates are tested too (B181).** The walker does not
@@ -2740,10 +2739,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Firefox, webpki: both check each certificate's dates while they build, so such a path is never one of theirs. For an
     anchor webpki has no dates to check; mozilla::pkix checks them (DIVERGENCES L8).
 
-||||||| b8c47263
-
-=======
-
 - 2026-12-27 (lead, #624, for the maintainer to confirm): **`sslContext()` resumes no TLS session across a
   change of the data, the policy or the enforcement (B182).** A resumed handshake never calls the trust manager, so a
   leaf revoked after a first connection was accepted for up to 24 h (SunJSSE) or 8 h (Conscrypt), and the server chooses
@@ -2769,5 +2764,3 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     among them (`nsNSSComponent.cpp`); no clear on new CRLite or OneCRL data was found. rustls (`2ca1df7`) partitions a
     resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
     resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.
-
->>>>>>> origin/main
