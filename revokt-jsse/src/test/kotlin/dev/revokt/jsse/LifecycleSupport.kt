@@ -11,6 +11,7 @@ import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
+import dev.revokt.SystemAnchors
 import dev.revokt.jsse.fetch.TestPki
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -75,9 +76,10 @@ internal class FakePlatformTrust(
 
 /**
  * A platform trust over [TestPki]'s recording delegate, which accepts [TestPki]'s chain, whose anchor set is [anchors]
- * (the trust store's state under test, read on each snapshot build).
+ * (the trust store's state under test, read on each snapshot build), and the roots it ships [system].
  */
 internal class ScriptedTrust(
+    @Volatile var system: SystemAnchors? = null,
     @Volatile var anchors: () -> List<X509Certificate> = { listOf(TestPki.ca) },
 ) : PlatformTrust {
     private val delegate: X509TrustManager = TestPki.recordingTrustManager()
@@ -108,6 +110,8 @@ internal class ScriptedTrust(
     override fun pathBuilder(): PathBuilderFallback = fallback
 
     override fun anchors(delegate: X509TrustManager): List<X509Certificate> = anchors()
+
+    override fun systemAnchors(): SystemAnchors? = system
 }
 
 /** [TestPki]'s chain, which [ScriptedTrust]'s delegate accepts. */

@@ -3,7 +3,9 @@
 
 package dev.revokt.android
 
+import android.os.StrictMode
 import dev.revokt.DiagnosticCode
+import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.Exemption
 import dev.revokt.LogLevel
@@ -18,6 +20,7 @@ import dev.revokt.jsse.Revokt
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -25,6 +28,9 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.security.Provider
+import java.security.Security
+import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 import org.junit.Rule as JUnitRule
 
@@ -81,6 +87,45 @@ class AndroidPlatformTrustTest {
         assertEquals(delegate.acceptedIssuers.toList(), trust.anchors(delegate))
     }
 
+    /** Runs [block] with an `AndroidCAStore` that holds [entries] (alias to certificate, null for an unreadable one). */
+    private fun withCaStore(
+        entries: Map<String, X509Certificate?>,
+        block: () -> Unit,
+    ) {
+        CaStoreSpi.entries = entries
+        val provider =
+            object : Provider("TestCaStore", 1.0, "test") {
+                init {
+                    put("KeyStore.AndroidCAStore", CaStoreSpi::class.java.name)
+                }
+            }
+        Security.addProvider(provider)
+        try {
+            block()
+        } finally {
+            Security.removeProvider(provider.name)
+        }
+    }
+
+    @Test
+    fun `the shipped roots are AndroidCAStore's system entries, not the user's`() {
+        val (system, user) = AndroidPlatformTrust().defaultDelegate().acceptedIssuers
+        val policy = StrictMode.getThreadPolicy()
+        withCaStore(mapOf("system:1.0" to system, "user:2.0" to user)) {
+            val shipped = checkNotNull(AndroidPlatformTrust().systemAnchors())
+            assertEquals(listOf(system), shipped.certificates)
+            assertTrue(shipped.complete)
+        }
+        withCaStore(mapOf("system:1.0" to system, "system:3.0" to null)) {
+            val shipped = checkNotNull(AndroidPlatformTrust().systemAnchors())
+            assertEquals(listOf(system), shipped.certificates)
+            assertFalse(shipped.complete)
+        }
+        withCaStore(mapOf("user:2.0" to user)) { assertNull(AndroidPlatformTrust().systemAnchors()) }
+        assertNull("no such store", AndroidPlatformTrust().systemAnchors())
+        assertEquals("the thread's policy is restored", policy.toString(), StrictMode.getThreadPolicy().toString())
+    }
+
     @Test
     fun `a JvmPlatformTrust on an Android runtime is R PLATFORM_TRUST_MISMATCH`() {
         val builder = builder().platformTrust(JvmPlatformTrust())
@@ -128,6 +173,50 @@ class AndroidPlatformTrustTest {
         assertTrue(revokt.validate(Enforcement.ENFORCE).none { it.code == CODE })
         revokt.policy = default
         assertTrue(revokt.validate(Enforcement.ENFORCE).none { it.code == CODE })
+    }
+
+    @Test
+    fun `a condition over a plain delegate warns, whichever policy has it, and over the platform's does not`() {
+        val condition =
+            DistrustCondition.parse(
+                """{"conditionFormat":1,"facts":1,"expression":"p","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}""",
+            )
+        val base =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .requiredDatasets(emptySet())
+        val logged = ArrayList<String>()
+        val revokt =
+            builder()
+                .policy(base.build())
+                .enforcement(Enforcement.OBSERVE)
+                .logger { level, message, _ ->
+                    if (level == LogLevel.WARN) synchronized(logged) { logged += message }
+                }.open()
+        val code = DiagnosticCode.CONDITION_ON_PLAIN_DELEGATE
+
+        fun found() = revokt.validate(Enforcement.ENFORCE).filter { it.code == code }
+        val anchors = AndroidPlatformTrust().defaultDelegate().acceptedIssuers
+        // Held, since the instance holds its trust managers weakly.
+        val held = arrayListOf(revokt.trustManager(ExtendedDelegate({ emptyList() }, anchors)))
+        val withCondition =
+            base
+                .build()
+                .newBuilder()
+                .distrustWhen(condition)
+                .build()
+        revokt.policy = withCondition
+        assertTrue("the platform's kind of delegate", found().isEmpty())
+        revokt.policy = base.build()
+        held += revokt.trustManager(PlainDelegate { anchors })
+        assertTrue("no condition", found().isEmpty())
+        revokt.shadowPolicy = withCondition
+        assertTrue("$logged", synchronized(logged) { logged.any { "shadowPolicy: WARNING $code" in it } })
+        assertTrue("the shadow's, not the policy's", found().isEmpty())
+        revokt.policy = withCondition
+        assertEquals(Severity.WARNING, found().single().severity)
+        assertTrue(found().single().message, PlainDelegate::class.java.name in found().single().message)
+        assertEquals(2, held.size)
     }
 
     @Test

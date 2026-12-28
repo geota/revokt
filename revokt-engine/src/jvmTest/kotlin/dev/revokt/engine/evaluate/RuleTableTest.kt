@@ -157,6 +157,15 @@ class RuleTableTest {
     }
 
     @Test
+    fun `POLICY fires from the path rules and POLICY_UNCHECKED on its own fact, whatever the status`() {
+        assertEquals(setOf(Rule.POLICY), fired(facts().copy(pathRules = setOf(Rule.POLICY))))
+        for (status in PathStatus.entries) {
+            val f = facts(status, emptyList())
+            assertEquals(fired(f) + Rule.POLICY_UNCHECKED, fired(f.copy(policyUnchecked = true)), "$status")
+        }
+    }
+
+    @Test
     fun `MTC_UNCHECKED fires on an MTC path alone, whatever its status`() {
         assertEquals(setOf(Rule.MTC_UNCHECKED), fired(facts(results = emptyList()).copy(mtc = true)))
         assertEquals(

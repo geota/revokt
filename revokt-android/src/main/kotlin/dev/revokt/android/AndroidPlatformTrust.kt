@@ -8,6 +8,8 @@ import android.os.StrictMode
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktInternalApi
+import dev.revokt.SystemAnchors
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -41,6 +43,8 @@ private const val AUTH_TYPE = "UNKNOWN"
  * - [anchors] is the delegate's `getAcceptedIssuers()` (a null array the empty set), read under
  *   `StrictMode.allowThreadDiskReads()` whatever the delegate and the thread, the previous policy restored in a
  *   `finally` (spec §5.1 "Anchor snapshot"); the index build runs outside, in the caller.
+ * - [systemAnchors] are the `system:` entries of the `AndroidCAStore` key store, those a user disabled left out, read under
+ *   `StrictMode.allowThreadDiskReads()` as [anchors] is; null when the store cannot be read or has none.
  * - `canonicalSubject` is the interface default, `X500Principal.getName(CANONICAL)`.
  */
 public class AndroidPlatformTrust : PlatformTrust {
@@ -105,6 +109,23 @@ public class AndroidPlatformTrust : PlatformTrust {
                 StrictMode.setThreadPolicy(previous)
             }
         return issuers?.toList().orEmpty()
+    }
+
+    @OptIn(RevoktInternalApi::class)
+    override fun systemAnchors(): SystemAnchors? {
+        val previous = StrictMode.allowThreadDiskReads()
+        return try {
+            val store = KeyStore.getInstance("AndroidCAStore")
+            store.load(null)
+            SystemAnchors.read(store) { it.startsWith("system:") }
+        } catch (
+            // A store that cannot be read, whatever it throws, does not say which roots ship.
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
+        ) {
+            null
+        } finally {
+            StrictMode.setThreadPolicy(previous)
+        }
     }
 
     override fun toString(): String = "AndroidPlatformTrust"

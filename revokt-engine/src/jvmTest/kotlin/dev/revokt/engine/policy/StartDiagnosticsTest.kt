@@ -106,7 +106,15 @@ class StartDiagnosticsTest {
     @Test
     fun `the rules that entered rejecting at 0_4 raise no RULE_FLIPPED_THIS_MINOR (onecrl md section 5)`() {
         val entered =
-            listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)
+            listOf(
+                Rule.DENYLIST,
+                Rule.ONECRL,
+                Rule.CRLSET,
+                Rule.POLICY,
+                Rule.POLICY_UNCHECKED,
+                Rule.ISSUER_UNKNOWN_TO_MOZILLA,
+                Rule.MTC_UNCHECKED,
+            )
         // Had their rows recorded the REJECT as this minor's flip, the presets would raise it for each one they reject.
         val asFlipped: (Preset, Rule) -> String? = { _, rule -> PolicyTable.CURRENT_MINOR.takeIf { rule in entered } }
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {

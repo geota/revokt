@@ -22,6 +22,8 @@ import dev.revokt.engine.runtime.seedArchiveUnreadable
 import dev.revokt.policyDiagnostic
 import dev.revokt.validatePolicy
 import kotlinx.coroutines.Dispatchers
+import java.security.cert.X509Certificate
+import javax.net.ssl.X509TrustManager
 
 /**
  * `Revokt.validate(enforcement)` (spec §4) for [policy], the published one or the one a setter would publish: the
@@ -46,6 +48,7 @@ internal fun validateConfiguration(
         noFetchingSource(config, localSources) +
         noDataAtFlip(policy, enforcement, started, config.runtime.seedArchiveUnreadable()) +
         strictOnAndroid(config, policy) +
+        conditionOnPlainDelegate(config, policy) +
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 }
@@ -66,6 +69,7 @@ internal fun validateShadow(
         noRevocationSource(config, policy) +
         noFetchingSource(config, localSources) +
         strictOnAndroid(config, policy) +
+        conditionOnPlainDelegate(config, policy) +
         validatePolicy(policy, Enforcement.OBSERVE)
 }
 
@@ -164,6 +168,41 @@ private fun strictOnAndroid(
         )
     } else {
         emptyList()
+    }
+
+/**
+ * `CONDITION_ON_PLAIN_DELEGATE` (spec §4, android.md): on `AndroidPlatformTrust`, a policy with a distrust condition
+ * while the delegate of a live trust manager is plain, a `WARNING` under every enforcement.
+ */
+private fun conditionOnPlainDelegate(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> {
+    val applies = policy.distrustCondition != null && AndroidRuntime.isAndroidPlatformTrust(config.platformTrust)
+    val delegates = if (applies) config.trustManagers.livePublished().map { it.platformDelegate } else emptyList()
+    val plain = delegates.firstOrNull { !namesItsPath(it) }
+    return listOfNotNull(
+        plain?.let {
+            diagnostic(
+                DiagnosticCode.CONDITION_ON_PLAIN_DELEGATE,
+                Severity.WARNING,
+                null,
+                "the policy has a distrust condition, and the delegate ${it.javaClass.name} does not name the path " +
+                    "it verified: a chain whose intermediate the platform completes and revokt cannot is " +
+                    "POLICY_UNCHECKED, which rejects (spec §4.1); use the platform's own trust manager, or one with " +
+                    "the 3-argument checkServerTrusted",
+            )
+        },
+    )
+}
+
+/** Whether [delegate] has the public 3-argument `checkServerTrusted` that `X509TrustManagerExtensions` looks for. */
+private fun namesItsPath(delegate: X509TrustManager): Boolean =
+    delegate.javaClass.methods.any { m ->
+        m.name == "checkServerTrusted" &&
+            m.parameterTypes.contentEquals(
+                arrayOf(Array<X509Certificate>::class.java, String::class.java, String::class.java),
+            )
     }
 
 /**

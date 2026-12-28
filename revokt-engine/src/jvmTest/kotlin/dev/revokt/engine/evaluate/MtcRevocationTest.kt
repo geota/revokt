@@ -163,7 +163,7 @@ class MtcRevocationTest {
                     null,
                     now,
                     platformOnly = true,
-                    stepFour = StepFour("h.test", PlatformPaths { platform.map { it.der } }),
+                    stepFour = StepFour("h.test", PlatformPaths { _, _ -> platform.map { it.der } }),
                 ),
             )
         }.evaluate().verdict

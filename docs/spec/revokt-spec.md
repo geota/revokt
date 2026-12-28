@@ -45,7 +45,8 @@ Not normative: [core-rationale.md §1](../design/core-rationale.md#1-problem-and
    candidates for one certificate, or more verifying junk overall, than any honest chain has (§5.1).
    And `NO_DATA` rejects in `DEFAULT`, only after the consumer has promised local data and
    `validate()`/`start()` have confirmed it is loadable (§4; an unreadable sole seed fails `start()`). And `NOT_DER`
-   rejects a chain that is not strict DER, as webpki and Firefox do (§9.2).
+   rejects a chain that is not strict DER, as webpki and Firefox do (§9.2). A policy with a distrust condition (§4.1) opts
+   into one more: `POLICY_UNCHECKED` rejects a chain on which revokt could not ask it.
 4. **Pure-Kotlin engine**, `commonMain`, enforced by a CI-only native compile; 1.0 ships `jvm()` only.
 5. **Per-handshake cost**: p95 under 1 ms with the JIT warm and the signature memo populated; first
    contact with an honest chain performs at most depth + 1 signature verifications (§5.1).
@@ -112,6 +113,7 @@ interface PlatformTrust {
     fun isSameTrustConfiguration(delegate: X509TrustManager, hostname1: String?, hostname2: String?): Boolean   // RevoktTrustManager's answer; JVM: the delegate's public method of that name, else true (`RevoktTrustManagerTest`); Android: android.md
     fun pathBuilder(): PathBuilderFallback
     fun anchors(delegate: X509TrustManager): List<X509Certificate>    // getAcceptedIssuers()
+    fun systemAnchors(): SystemAnchors? = null    // the roots the platform ships, for root.isSystem (§4.1); null = it does not say
     fun canonicalSubject(nameDer: ByteArray): String? = dev.revokt.canonicalSubject(nameDer) }   // the internal expect, qualified. JvmPlatformTrust and AndroidPlatformTrust are final; an override changes which certificates are related, and an issuer it misclassifies is left to the PKIX fallback (§5.1 deferral rule, §10 residual 1)
 ```
 
@@ -329,7 +331,7 @@ suspend fun Revokt.sync(): SyncResult; fun syncAsync(): CompletableFuture<SyncRe
 suspend fun resetState(); fun resetStateBlocking(); fun resetStateAsync(): CompletableFuture<Void>   // STARTED only; runs on the loader after any in-flight install; deletes every key names() lists except store.version (never `.lock`; updater.json included: the rollback watermark restarts from the seed's timestamp, or from zero with SeedSource.none(), §10) while the published generation stays served (DataState.pending stays false while a generation is published), re-runs the loader start task (the seed) as with no generation loaded, into a private reference, and swaps old → new atomically (generationEpoch++ then): that swap, at CRLITE's publish and before its pointer flip, is the reset's commit; a delete that throws, or a re-run left unresolved before the commit, keeps the live generation and fails the call (`ResetStateTest`), and so does a swap that throws, whether evaluations can read the new snapshot by then (it stays served) or not (the old one stays; `OneGenerationTest`); only when no local source yields a generation does it publish the empty snapshot (generationEpoch++); an evaluation that read the old snapshot finishes on the old generation, whose answers a reset does not end (step 7 never queries without a generation); a concurrent handshake is never NO_DATA while the previous generation existed; schedules the first sync before completing; anchor snapshots keep their anchors untouched, and [M2] a reset that leaves no `INTERMEDIATES` generation unpublishes the preload set, every index republished with none under a new `AnchorSnapshot.id` (§7.4)
 var revokt.enforcement: Enforcement                     // @Volatile, read once per handshake (that one value drives step 0, step 4 and RevoktEvent.enforced); the enforcement and policy setters serialise under one lock and validate the (enforcement, policy) pair that will be published; the enforcement and the (policy, policyEpoch) pair are published together as one @Volatile holder, which a handshake reads once, so its event never carries a combination no setter published (`RevoktSettersTest` "a handshake's event never carries an (enforcement, policyEpoch) pair that was never published"); either setter called from start()'s own thread throws IllegalStateException (`RevoktSettersTest` "a setter called on start()'s own thread throws IllegalStateException"); start() reads the holder again just before its flip, and a setter call from another thread that changed whether the seed loads synchronously (§4 S bullet) makes start() throw IllegalStateException, the instance staying CREATED (`RevoktSettersTest` "a setter call during start() that changes the sole-seed decision makes start() throw, and it stays CREATED"); setter runs validate(); throws IllegalStateException with the same messages; allowed in any lifecycle state, takes effect at the next handshake in STARTED; in STARTED a flip to ENFORCE with outcome(NO_DATA) == REJECT and a required dataset whose DataState has generationId == null, pending == false and a SEED_UNREADABLE/STORE_UNREADABLE warning for its sole local source is refused with ERROR NO_DATA_AT_FLIP (V bullet below); while pending == true the flip is accepted
 var revokt.policy: RevoktPolicy                         // runtime-replaceable with the enforcement setter's contract (runs validate(enforcement), throws on ERROR, any lifecycle state, next handshake); the per-rule kill switch for non-exemptable rules; under pkixFallback(false) the setter also runs build()'s R check and throws IllegalStateException for a policy whose outcome(NO_ISSUER) == ALLOW, under every enforcement, leaving the policy and policyEpoch unchanged (`RevoktSettersTest` "under pkixFallback(false) a policy allowing NO_ISSUER is refused under any enforcement"); the setter runs the NO_DATA_AT_FLIP check against (current enforcement, new policy) and is refused under the same conditions; the setter recomputes and publishes RevoktState.ready (awaitReady() must not hang after a change that empties requiredDatasets); flow step 0's needsData is recomputed at the next handshake; the setter publishes (policy, policyEpoch) as one @Volatile pair, read once per handshake (at flow step 0 when it runs, else at step 2) and threaded through steps 3, 7, 8, the exemptions, like enforcement; policyEpoch (public on RevoktEvent; process-local, not stable across processes, like AnchorSnapshot.id) lets OBSERVE would-rejects be attributed across policy changes
-var revokt.shadowPolicy: RevoktPolicy?                  // builder shadowPolicy(p) too; default null. The measurement path from DEFAULT to STRICT (or to a new rule's REJECT) without OBSERVE: on every evaluation, after the enforced verdict is final, decision steps 7–8 are re-run under the shadow policy over the same path status, CRLite results and generation snapshot (no second walk, no second engine query; the shadow policy's own requiredDatasets, staleness map, outcomes and exemptions apply; a throwing shadow exemption is not exempt plus a shadow-only EngineError), yielding RevoktEvent.shadowVerdict and RevoktStatus.shadowWouldRejects: Map<Rule, Long> keyed by the shadow verdict's rule; the shadow never throws, never waits (step 0 is the enforced policy's) and never changes the enforced verdict; shadowPolicy is published and read once at flow step 0 or 2 beside the policy pair, threaded through step 3a; the setter takes the same lock as the two setters; the shadow is validated under OBSERVE semantics (its diagnostics are WARNINGs, never thrown and never copied to RevoktState.diagnostics, logged at WARN through RevoktLogger by the setter: a shadow must be measurable on a fleet that has not yet shipped the seed STRICT would require); the shadow runs under ENFORCE and OBSERVE (not OFF, where steps 2–4 do not run), after the enforced catch boundary has closed, under its own boundary (§5.5), and touches nothing but shadowWouldRejects and RevoktEvent.shadowVerdict (never fired, exempted, the per-dataset maps or event priority); it computes its own data rules from the same generation snapshot under its own requiredDatasets and staleness map
+var revokt.shadowPolicy: RevoktPolicy?                  // builder shadowPolicy(p) too; default null. The measurement path from DEFAULT to STRICT (or to a new rule's REJECT) without OBSERVE: on every evaluation, after the enforced verdict is final, decision steps 7–8 are re-run under the shadow policy over the same path status, CRLite results and generation snapshot (no second walk, no second engine query; when either policy has a distrust condition the two can report different paths, so the path rules run again for the shadow, §4.1 "In the shadow"; the shadow policy's own requiredDatasets, staleness map, outcomes and exemptions apply; a throwing shadow exemption is not exempt plus a shadow-only EngineError), yielding RevoktEvent.shadowVerdict and RevoktStatus.shadowWouldRejects: Map<Rule, Long> keyed by the shadow verdict's rule; the shadow never throws, never waits (step 0 is the enforced policy's) and never changes the enforced verdict; shadowPolicy is published and read once at flow step 0 or 2 beside the policy pair, threaded through step 3a; the setter takes the same lock as the two setters; the shadow is validated under OBSERVE semantics (its diagnostics are WARNINGs, never thrown and never copied to RevoktState.diagnostics, logged at WARN through RevoktLogger by the setter: a shadow must be measurable on a fleet that has not yet shipped the seed STRICT would require); the shadow runs under ENFORCE and OBSERVE (not OFF, where steps 2–4 do not run), after the enforced catch boundary has closed, under its own boundary (§5.5), and touches nothing but shadowWouldRejects and RevoktEvent.shadowVerdict (never fired, exempted, the per-dataset maps or event priority); it computes its own data rules from the same generation snapshot under its own requiredDatasets and staleness map
 fun revokt.validate(enforcement: Enforcement): List<PolicyDiagnostic>   // the setter throws iff any ERROR; validateOrThrow(enforcement) for Java, IllegalStateException iff any ERROR; the configuration's codes first, in the order the V bullets below list them, then the policy's own, then IO_DISPATCHER_UNCONFINED (`RevoktValidateTest`)
 fun revokt.status(): RevoktStatus                       // cheap snapshot; counters monotonic since build() for unevaluated, since start() for every other
 val revokt.state: StateFlow<RevoktState>                // slow-changing fields only; Java: RevoktListener.onStateChanged. CREATED until start(); published by start() once its lock is released, by the loader once the start task's store step has installed or served what it could (before the first sync's fetches) and at each sync's end (before the sync() calls that joined it complete, so a caller reads its result on state), and by close() once it is done; a start task that ends within awaitData has published its final state when start() returns; a publish reads no clock of its own, its ages and time-based conditions are at the step's clock reading (`RevoktStateTest`, `CrliteRuntimeStateTest`)
@@ -372,12 +374,13 @@ enum class Rule(val ruleClass: RuleClass, val layer: Layer?, val exemptable: Boo
     NOT_ENROLLED(NON_ANSWER, CRLITE, true), NO_SCTS(NON_ANSWER, CRLITE, true), NOT_COVERED(NON_ANSWER, CRLITE, false),
                                                                         /* M2: ISSUER_UNKNOWN_TO_MOZILLA(NON_ANSWER, CRLITE, true), §7.4; M5: MTC_UNCHECKED(NON_ANSWER, null, true), §5.1 "MTC path"; M3: CT_UNVERIFIED */
     STALE(DATA_QUALITY, null, true);   // Rule.NO_DATA is driven by requiredDatasets, never by CrliteQueryResult.NO_DATA. The two data rules (NO_DATA, STALE) are exemptable: under STRICT a feed outage must not take down traffic under a private anchor the operator already exempted from CRLite; ExemptionContext carries path.anchorSha256 and host for the data rules too (the walk still runs)
+                                                                        /* §4.1: POLICY(EVIDENCE, null, true) after CRLSET, POLICY_UNCHECKED(UNEVALUABLE, null, false) after NOT_DER */
     companion object { @JvmField val PRECEDENCE: List<Rule> = entries }                 // declaration order; a test asserts entries == entries.sortedBy { it.ruleClass }
 }
 enum class Outcome { ALLOW, REJECT }                     // closed
 enum class Enforcement { ENFORCE, OBSERVE, OFF }         // closed. OFF: platform only; steps 2–4 do not run; no events; evaluations does not advance, unevaluated[OFF] does
 enum class Severity { WARNING, ERROR }                   // closed
-enum class DiagnosticCode /* a configuration diagnostic, one per B/R/V/S bullet whose producer is built */ { EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET, NO_REVOCATION_SOURCE }   // growable; a bullet's code joins its enum when its producer is built
+enum class DiagnosticCode /* a configuration diagnostic, one per B/R/V/S bullet whose producer is built */ { EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET, NO_REVOCATION_SOURCE, CONDITION_ON_PLAIN_DELEGATE }   // growable; a bullet's code joins its enum when its producer is built
 enum class WarningCode /* a runtime condition, found by a sync, the seed load or the store, not by reading the configuration */ { CAP_NEAR_LIMIT, SEED_UNREADABLE, SEED_CHANNEL_MISMATCH, STORE_UNREADABLE, STORE_MIGRATED, STORE_NEWER_LAYOUT, STORE_LOCKED }   // growable; a bullet's code joins its enum when its producer is built; internal in 0.2 with RevoktWarning, SyncResult, SyncOutcome and SyncFailure, public from 0.3, which sync() returns (§11)
 enum class EngineErrorProducer { BOUNDARY, ENGINE, EXEMPTION }   // growable; exactly these three in M1
 enum class Layer { PATH, CRLITE }                        // growable; M2: DENYLIST (L1), ONECRL, CRLSET (L2) (onecrl.md §4); M3: CT (L4); M4: DISTRUST (L5)
@@ -404,10 +407,12 @@ class RevoktWarning private constructor(…) { val code: WarningCode; val datase
 class RevoktPolicy private constructor(…) {           // newBuilder() on any policy, keeping the preset it derives from; no from-scratch builder; companion object { @JvmField val DEFAULT; @JvmField val STRICT }; fun exemption(rule: Rule): Exemption?
     fun outcome(rule: Rule): Outcome; val requiredDatasets: Set<Dataset>; fun staleness(dataset: Dataset): Staleness?
     val signedSourceFailingAfterMillis: Long   // plus a java.time accessor
+    val distrustCondition: DistrustCondition?            // §4.1; null in both presets
     class Builder {                                      // every method returns Builder; build() returns RevoktPolicy and runs the build()-time checks below; every duration and millis argument, Staleness's factories' included, follows awaitData's rule: whole milliseconds, truncated toward zero, and IllegalArgumentException for any negative one (a sub-millisecond one included), an infinite one, and one beyond Long milliseconds
         fun rule(rule: Rule, outcome: Outcome): Builder                       //
         fun exempt(rule: Rule, exemption: Exemption): Builder                 // a second call for the same rule replaces the first; clearExemption(rule)
         fun exemptAnchors(sha256s: Collection<ByteArray>): Builder             // = exempt(rule, anchorIn(sha256s)) for every exemptable rule that is not EVIDENCE, is not marked "empty path" in the §8 table, and whose outcome in the builder at this call is REJECT; applied at its call position over the rule set as it stands then (a later rule() or exempt() on the same builder wins, so a narrower explicit exempt() written after it is kept): EVIDENCE rules (M2 ONECRL, M4 DISTRUST) need an explicit exempt(), so an M1 call never widens to evidence on upgrade, while a non-EVIDENCE rule that flips to REJECT in a later minor (M3 CT_UNVERIFIED) is covered by a call made after the flip, as a private CA wants; the "empty path" rule (NO_ISSUER; a column of the golden fixture, so a future rule must declare it) fire only on an empty reported path, where anchorIn can never match (use hostSuffixIn, platformOnly), whereas M2's ISSUER_UNKNOWN_TO_MOZILLA fires on a Found path and is covered; sha256s are of each anchor's DER as revokt reads it, its getEncoded() (§5.3)
+        fun distrustWhen(condition: DistrustCondition?): Builder              // §4.1; replaces the condition the builder holds, null removes it; a derived policy keeps its own; no preset has one and it reads no dataset (`RevoktPolicyTest`)
         fun requiredDatasets(set: Set<Dataset>): Builder
         fun staleness(dataset: Dataset, s: Staleness): Builder; fun clearStaleness(dataset: Dataset): Builder   // clearing a required dataset's entry → validate() WARNING STALENESS_CLEARED_FOR_REQUIRED_DATASET
         fun rejectStaleAfter(dataset: Dataset, d: java.time.Duration?): Builder; fun rejectStaleAfterMillis(dataset: Dataset, millis: Long?): Builder   // null clears only the reject threshold; the loud flag stays; on a dataset with no entry, creates one with staleAfter = rejectStaleAfter
@@ -434,7 +439,7 @@ sealed class Finding {
     //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8), or (M2) the leaf is outside the profile and steps 4–6 gave PATH_BUDGET_EXCEEDED or NOT_DER (§5.1 step 3), or (M5) it is outside the profile and FOUND on an MTC path; derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
     //   terminalKind: TerminalKind? — null when the reported path is empty; else ANCHOR in M1; M2: PRELOAD for a preload-only path (a terminal of last resort), where anchorSha256 is null
     //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which demotes the first walk's Found only when no path is in date (onecrl.md §4 "In date")
-    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not; a one-certificate verifiedPath consults the snapshot read at entry for step 2's anchor test and reports its id; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
+    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not; a one-certificate verifiedPath consults the snapshot read at entry for step 2's anchor test, and any verifiedPath under a policy with a distrust condition for its root's origin, and reports its id; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
     //   usedFallback: Boolean — true whenever a fallback path was evaluated, Found or Budget
     //   pathsFound: Int — 1 when the decision found a path (step 2, the walk, or the fallback after a walk NotFound), else 0; M2: the number of distinct paths found, the first walk's and those the re-walk completes, compared by their certificates' DER (onecrl.md §4)
     //   reportedPathSha256s — DER hashes leaf → terminal of the reported path: the walk's path, else the fallback path (on a walk Budget too, with terminalKind and anchorSha256 following it, so issuerSpkiSha256s[0] stays the reported path's key), else empty
@@ -448,6 +453,7 @@ sealed class Finding {
         val stale: Boolean                               // loud flag: ageMillis > staleAfter
         val rules: Set<Rule>                             // the data rules that fired for this dataset: NO_DATA, STALE }
     /* M2: class PathHit : Finding() { val rule: Rule; val dataset: Dataset; val certSha256: ByteArray; val onReportedPath: Boolean; val recordId: String? }  // one per (rule, certificate, record), onecrl.md §4; M4: certSha256 == anchorSha256 */
+    class DistrustedCertificate : Finding() { val certSha256: ByteArray; val key: KeyAlgorithm; val isIssuer: Boolean; val onReportedPath: Boolean }   // §4.1 "On a path"
     class UnsupportedAlgorithm : Finding() { val oid: String; val where: Layer; val outcomeDepended: Boolean }
     class VerifierError : Finding() { val oid: String; val message: String }   // a verifier or algorithm failure only: oid is the signature algorithm whose verification failed; never the PKIX fallback, which is FallbackNotUsed
     class FallbackNotUsed : Finding() { val reason: FallbackReason }   // exactly one ⇔ the step-5 walk ended NotFound or Budget and usedFallback == false (§5.1 decision step 6); named "not used" because a FAILED fallback did run
@@ -518,7 +524,7 @@ budget, CT, distrust or `STRICT` rejection is never triaged as a revocation.
 every evaluated key's non-answer or `ENGINE_ERROR` fires (conservative; only adversarial chains have
 a second verifying key). On `Budget`, only `REVOKED` fires from CRLite. **Path aggregation (L1/L2 at
 M2, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer); L5 at M4)**: the path-level evidence rules
-(`DENYLIST`, `ONECRL`, `CRLSET`, `DISTRUST`) fire only when **every** found path, after the
+(`DENYLIST`, `ONECRL`, `CRLSET`, `POLICY` as §4.1 "On a path" says, `DISTRUST`) fire only when **every** found path, after the
 exhaustive re-walk, carries a hit of one of them (Chrome's builder discards a path that fails and keeps searching;
 a clean alternative path, one in date with no such hit, is an allow; a path the walk built is in date when every certificate above the leaf but an anchor is inside its validity period at the evaluation's clock read, and when no aggregated path is, a hit on any found path or presented certificate fires (onecrl.md §4 "In date"); **a `PRELOAD`-terminal path is never the clean alternative**: when any `ANCHOR`-terminal path exists, `PRELOAD` paths are excluded from this aggregation (they stay in `issuerSpkiSha256s` for L3), and only when no `ANCHOR` path exists is the rule evaluated over the `PRELOAD` paths (for `DISTRUST`, which is per anchor, a `PRELOAD`-only outcome is the §5.1 invariant's unevaluable finding, never an allow), so a retired-root certificate in Mozilla's preload cannot shadow a OneCRL hit on the live anchor); every hit is a `Finding.PathHit` (`onReportedPath` says whether it lies on `Verdict.path`), and a hit on a non-reported path fires no rule by itself;
 when they fire, `Verdict.path` is the first hit path, one in date before any other, and the rules fired are those with a hit on it, otherwise `Verdict.path` is the first clean path. **The
@@ -608,6 +614,10 @@ remaining a subsequence.
 - S `RULE_FLIPPED_THIS_MINOR`: for every rule with `flippedIn == current minor` whose outcome in the consumer's policy is `REJECT` by inheritance (the policy and the preset it derives from both reject it; an explicit `REJECT` equal to the preset's counts, since it enforces the flipped rule all the same) → `WARNING` on `RevoktState.diagnostics` (a runtime signal that this build enforces a newly flipped rule; a rule in its grace minor is visible only in `fired`).
 - V `NO_DATA_AT_FLIP` (the one state-dependent V code): in `STARTED`, `validate(ENFORCE)` (the enforcement setter, and the policy setter against the current enforcement) returns `ERROR` when `outcome(NO_DATA) == REJECT` and a required dataset has `generationId == null`, `pending == false` and a `SEED_UNREADABLE`/`STORE_UNREADABLE` warning for its sole local source (for `ONECRL`, a seed fault of the whole archive, which is reported once as `CRLITE`'s, counts as its own, onecrl.md §2); while `pending == true` the flip is accepted and the dataset becomes `NO_DATA` if the start task finds nothing, which `validate()` cannot see.
 - V `STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION`: `outcome(NO_ISSUER) == REJECT` on `AndroidPlatformTrust` with no `NO_ISSUER` exemption → `WARNING` citing the §5.2 gap.
+- V `CONDITION_ON_PLAIN_DELEGATE`: the policy has a distrust condition (§4.1) and, on `AndroidPlatformTrust`, the delegate of a live
+  trust manager is plain (android.md): it does not name the path it verified, so a chain revokt cannot complete is
+  `POLICY_UNCHECKED` → `WARNING`, for a shadow policy too. It is found when a setter or `validate()` runs after the trust manager
+  is made (`AndroidPlatformTrustTest`).
 - V `BUDGET_ALLOWS`: `outcome(PATH_BUDGET_EXCEEDED) == ALLOW` → `WARNING` (re-opens the stuffing evasion).
 - V `IO_DISPATCHER_UNCONFINED`: `ioDispatcher` is exactly
   `Dispatchers.Unconfined` → `WARNING` under both enforcements (fetches would run on the loader thread, defeating the
@@ -638,6 +648,173 @@ remaining a subsequence.
 - `NOT_STARTED` is not a warning: a trust manager or `sslContext()` obtained before `start()` runs step 1 only until `start()` and counts `unevaluated[NOT_STARTED]` (creating trust managers before `start()` is the recommended main-thread pattern, so it cannot be a stuck alert).
 - R `CHANNEL_UNSET`: no `channel` configured while a CRLite source (a seed included, the default `bundled()` too) is; `build()`'s message names the code, and no `PolicyDiagnostic` carries an R code. R `PLATFORM_TRUST_MISMATCH`: Android runtime with a non-Android `platformTrust`; an Android runtime (also for auto-detection and R `CIO_ON_ANDROID`) is one where `android.os.Build` resolves with `Build.VERSION.SDK_INT > 0`, which Robolectric passes and a plain JVM fails (`AndroidPlatformTrustTest`). R `STORAGE_UNSET`: `AndroidPlatformTrust` with no explicit `storage` (§3). R `CIO_ON_ANDROID`: on an Android runtime, `http` is `revokt-ktor-core`'s fetcher over a client whose engine is Ktor's CIO engine (§5.4; `KtorCioRefusalTest`).
 - Runtime warnings on `SyncResult.warnings` (`WarningCode`): `CAP_NEAR_LIMIT` (a body or record count above half the `RevoktLimits` constant, not the overridden value, the signed size notwithstanding; the §9 live check warns on it). Why a sync stopped is its `SyncFailure`, never a warning: `SCHEMA_REJECTED` (a verified changeset whose records fail the collection schema), `ATTACHMENT_OVER_CAP` (a signed record over the cap, §5.1 limits table), `INDEX_INCONSISTENT` (§3.2's over-cap built index and §6.5's index-name collision), `FORMAT_UNSUPPORTED` (§3.2). `SyncResult.failure`, `httpStatus` and `cause` say where and why without parsing `message`.
+
+### 4.1 Distrust conditions
+
+A `DistrustCondition` says which keys on a certificate path are distrusted. The engine reads it as a table, from JSON; an
+optional compiler from a CEL expression, `revokt-cel`, is to come. A policy takes one with `RevoktPolicy.Builder.distrustWhen`.
+The engine holds no condition of its own, and a policy without one never fires the two rules below.
+
+```kotlin
+// revokt-engine, commonMain
+class DistrustCondition private constructor(…) { fun toJson(): String; companion object { @JvmStatic fun parse(json: String): DistrustCondition } }   // equals and hashCode below; toString() shows the expression
+enum class KeyAlgorithm { RSA, EC_P256, EC_P384, EC_P521, EC_OTHER, EC_UNNAMED, ED25519, ED448, ML_DSA, SLH_DSA, UNKNOWN }   // growable
+```
+
+**The facts**, asked about each certificate on a path. `facts` version 1 has these three, so a condition has 44 possible inputs:
+
+| Fact | Type | Value |
+|---|---|---|
+| `cert.key` | string | the `KeyAlgorithm` name of the certificate's public key |
+| `cert.isIssuer` | bool | true for every certificate on the path but the first |
+| `root.isSystem` | bool | whether the platform ships the path's root |
+
+**`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
+`KeyAlgorithmJdkTest`):
+
+| The key's `AlgorithmIdentifier` | `KeyAlgorithm` |
+|---|---|
+| `id-ecPublicKey`, `id-ecDH` or `id-ecMQV`, and a named curve | the curve's name, or `EC_OTHER` for a valid OID that is not P-256, P-384 or P-521 |
+| one of those three with explicit parameters, NULL or none | `EC_UNNAMED` |
+| `rsaEncryption`, `id-RSASSA-PSS`, or X.509's `rsa` (`2.5.8.1.1`, which the JDK reads as an RSA key) | `RSA` |
+| Ed25519; Ed448; ML-DSA-44, 65 or 87; one of the 12 SLH-DSA sets | `ED25519`; `ED448`; `ML_DSA`; `SLH_DSA` |
+| any other valid OID, an arc over 2^63 included | `UNKNOWN` |
+| a malformed OID, malformed EC parameters, or trailing data | none: the key is unreadable |
+
+Explicit parameters are well-formed when they have the ASN.1 structure of RFC 3279's `ECParameters`: the fields of it, of
+`FieldID` and of `Curve`, each with its tag. No value is checked, and the field's own parameters, which RFC 3279 leaves to
+the field type, are one element of any tag, unread: such a key is `EC_UNNAMED` whatever they hold. An OID is malformed when
+it is empty, ends inside an arc or has an arc with a leading `80` octet.
+
+**Uncertain facts.** `EC_UNNAMED` can be any curve, and it may be unknown whether the platform ships a root. A condition then
+distrusts the certificate when it is true for at least one consistent set of values: every `EC_*` name for `EC_UNNAMED`, and
+both values of `root.isSystem`. The whole condition is evaluated for each set, never one comparison alone, so a P-256 key
+written out in full is distrusted by `cert.key == "EC_P256"` and by its negation. The table after this step is the **effective
+table** (`DistrustConditionTest`).
+
+**Where a root comes from.** The anchor snapshot (§5.1) carries an index of the roots the platform ships, read from
+`PlatformTrust.systemAnchors()`, so the question can be asked of any certificate a path ends at, in the snapshot or not
+(`AnchorOriginTest`). A build reads them when the policy or the shadow policy has a condition; otherwise the first evaluation
+under a condition set later does. A delegate can go on trusting a root the platform has since dropped, as the JDK's does after an
+upgrade in place, and that is not an added root: one that an earlier read of the instance named is `UNKNOWN` once a read does not
+name it, and after a build that read none, or one read that failed or was not complete, no root is `ADDED` for the life of the
+instance, a rebuild included (`ConditionEvidenceTest`, `AnchorOriginTest`). An evaluation reads one snapshot, so a refresh while it
+runs does not change its answer (`EvaluatorTest`).
+
+The cost is that a private CA the user added then stays `UNKNOWN` until the app makes a new instance, in practice until its process
+restarts, and a condition on shipped roots distrusts that CA's keys as it does a shipped root's (`ConditionEvidenceTest`). A condition
+in the policy or the shadow policy that the instance starts with avoids this for a condition set late. It does not help when a read
+fails: only an exemption of the CA's anchor from `POLICY` does.
+
+| Origin | `root.isSystem` | When |
+|---|---|---|
+| `SYSTEM` | true | the root is one the platform ships |
+| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance |
+| `UNKNOWN` | both are tried | anything else: the certificate is neither, the platform shipped it before, a build of this instance did not read the shipped roots, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
+
+A root is matched by its canonical subject (`PlatformTrust.canonicalSubject`, else the subject's bytes) and its exact public
+key, not by its bytes as a whole: Android can report the server's copy of a root it ships. A last certificate in neither place can
+be a path without its root, a root shipped since the snapshot, a Merkle Tree Certificate authority the list does not name, or an
+anchor of one `<domain-config>`, so it is not taken for an added root (`PolicyPlatformAttackTest`, `ConditionAttackRouteTest`). The
+cost: a condition on shipped roots can reject a private CA trusted for one domain alone, until the app exempts its anchor from
+`POLICY`. On the JVM the shipped roots are the
+entries of `${java.home}/lib/security/cacerts` whose alias carries the JDK's ` [jdk` mark (`JvmPlatformTrustTest`); on
+Android, [android.md](android.md)'s. Neither depends on the delegate, nor on any dataset revokt loads. A rebuild of the snapshot
+publishes a change in the shipped roots alone, once a condition has asked for them (`RefreshAnchorsTest`).
+
+**On a path** (`PolicyPathTest`, `PolicyUncheckedTest`; `PolicyPropertyTest`, over generated chains; `ConditionEvidenceTest`, over
+the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2, asked about every path they test
+([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two rules report it (§8):
+
+- **`POLICY`** fires when the condition distrusts a certificate on `Verdict.path`. Each certificate it distrusts, on any path found,
+  is one `Finding.DistrustedCertificate`, with `onReportedPath` true when that answer was given on `Verdict.path`: one
+  intermediate can be distrusted under a root the platform ships and not under one the user added.
+- **`POLICY_UNCHECKED`** fires unless `Verdict.path` was tested in full. It is set from the start and only such a test clears it, so
+  no path, whatever the status, an unreadable certificate, and a throw before, during or after the walk all leave it set. For
+  revocation `DEFAULT` allows what it could not evaluate; here a forger chooses the chain's shape.
+
+**A full test** is of an aggregated path in date (onecrl.md §4 "In date") on which every position has an answer. A certificate or key that
+cannot be read, and the issuers missing above a preload certificate, could be anything: the test is full all the same when the
+effective table distrusts no key in that position. So on a path that ends at a preload certificate a condition on the leaf
+alone is tested in full, and one on issuers is not; the missing root's origin is unknown. A distrusted certificate stands beside
+what could not be tested, and both rules then fire. A leaf that is itself an anchor is asked about as a leaf.
+
+**Which path is reported.** A path with a distrusted certificate is not clean, so aggregation and the re-walk are those of
+onecrl.md §4, with these differences:
+
+- Between paths in date with no hit, the first one tested in full is reported before any other. One the condition could not be
+  asked about in full is still reported before one with a hit: an unknown answer never moves the report to a path OneCRL lists.
+- The re-walk also runs when a certificate or key on the first path cannot be read, but not for a preload certificate's missing
+  issuers alone: the first walk has shown that no path reaches an anchor.
+- A distrusted leaf ends the search, as a listed one does, only when the condition distrusts it whatever the root's origin.
+- With no aggregated path in date, `POLICY` fires for `Verdict.path` alone, not for a hit on any path, and `POLICY_UNCHECKED` fires,
+  also when a path that is not aggregated is reported for its L1 or L2 hit and is itself in date and tested in full.
+- With no path at all nothing presented is tested with the condition: a certificate on no path is not evidence, and
+  `POLICY_UNCHECKED` fires already.
+- The search among certificates that are not strict DER reads L1 and L2 only. When it takes the reported path away, a `POLICY` that
+  fired stays, its findings marked off the path, and `POLICY_UNCHECKED` fires.
+
+`POLICY` is exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`, and the exemption covers the
+whole condition for that anchor or host. As for an L1 or L2 rule, it sees no anchor when `Verdict.path` is not in date.
+`POLICY_UNCHECKED` is not exemptable; a consumer that prefers to connect sets its outcome to `ALLOW`.
+
+**On Android** (`PolicyPlatformPathTest`, `PolicyPlatformAttackTest`; `ConditionRouteTest`, through a trust manager;
+`AlternativePathDeviceTest`, on Conscrypt). The platform may refuse a path revokt built, by its algorithm constraints, or because
+a `<domain-config>` gives the host other anchors, and a server chooses what revokt can build. So when the policy has a
+condition and the delegate names its path (android.md "Another path"), only a path the platform verified for this host answers the
+condition, whatever route it came by:
+
+- The path decision step 4 took from the platform is one. Any other is put to the platform: a path besides the first, and a first
+  path that is the walk's, the PKIX fallback's or an anchor leaf, because step 4 failed, had no host', or set the platform's
+  path aside as not strict DER.
+- revokt passes the path's certificates to `platformTrust.verifiedChain(delegate, …, host')`. The answer must be the same path, each
+  certificate equal by bytes, but for the root, which may be another certificate with the same canonical subject and key. A throw,
+  or any other answer, is a refusal, and so is none from a delegate that named a path, or threw, for the presented chain. With
+  no host' the question is put at no host; there is no retry.
+- A first path the platform refuses stays reported, and `POLICY_UNCHECKED` fires, beside `POLICY` when the path has a distrusted
+  certificate: an exemption of `POLICY` for that path's anchor does not accept the chain. It is asked about only when it is
+  reported and tested in full. A path that ends at a preload certificate is always refused, since the platform's goes on to a root.
+- Of the other paths the first in date, clean, tested in full and of the kind the re-walk stops at is asked about, and no other. One
+  the platform refuses, and any not asked about, is not aggregated: the first path's hit stands. Their issuer keys are still
+  queried, their hits are findings, and with no path in date their L1 and L2 hits fire as onecrl.md §4 says. Such a path never
+  answers the condition, also when it is reported for its L1 or L2 hit and that rule is allowed or exempt.
+- So there are at most two questions per policy with a condition, and the policy and the shadow policy share the answer for a path
+  both ask about.
+- This holds for an L1 or L2 hit too, under such a policy. Without a condition nothing is asked, and any path the walk built counts.
+- A chain the platform accepts only with what `verifiedChain` does not give it is rejected: the CT gap where the retry at no host
+  fails too (android.md "The CT gap").
+- A delegate that names no path, and the JVM, have nothing to ask: there the path stands as the walker built it (§10
+  residual 20).
+
+**In the shadow** (`ShadowConditionTest`, `PolicyPropertyTest`). When `policy` or `shadowPolicy` has a condition, each chooses its own
+path: the shadow runs the path rules again from the walk's own decision, before any re-walk, under its own condition and a
+fresh re-walk budget, and shares the walk's signature memo. It asks CRLite only about a leaf-issuer key the enforced
+verdict did not ask about, on the same generation. `shadowVerdict` is the verdict its policy would give alone, so
+`shadowWouldRejects` counts what turning the condition on would reject. With no condition on either side the path is the same,
+and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set beside `ENGINE_ERROR` when it has a condition
+(`ShadowEvaluateTest`).
+
+**The compiled form** is JSON text:
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+```
+
+- `facts` is the version of the facts and of the classification of keys the table was made with.
+- `distrusts` maps a `KeyAlgorithm` name to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`: the
+  certificate's position, and whether the platform ships the root (`SYSTEM`) or not (`ADDED`). It holds the condition's answers
+  as evaluated, before the step for uncertain facts.
+- `expression` is for people. revokt never evaluates it and does not check that it matches the table.
+- `toJson()` writes one line of ASCII with the members, algorithms and positions in the order above, so equal text can be tested
+  for.
+
+`DistrustCondition.parse` throws `IllegalArgumentException` for text or a `toJson()` over 16 KiB, text §7.1's JSON parser refuses, a
+missing or unknown member, a member of the wrong type, a `conditionFormat` or `facts` other than 1, an unknown or repeated
+name, an algorithm with no position, and an effective table that distrusts nothing or every one of the 44 inputs. It reads
+members, algorithms and positions in any order (`DistrustConditionTest`). A condition a release wrote keeps its answers in later ones
+(`ConditionGoldenTest`). The format is not promised before 1.0.
+
+Two conditions are equal when their format, `facts` and `distrusts` are, whatever their expressions.
 
 ## 5. Trust manager [M1]
 
@@ -678,7 +855,7 @@ budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGE
 ```
 checkServerTrusted(chain, authType, socket|engine|host|none)
   1. platform.checkServerTrusted(...)                                 // authoritative; throws → done. Under OFF: return here.
-     Android 3-arg overload (OkHttp's chain cleaner, which runs lazily: when a pin matches, when consumer code reads handshake.peerCertificates, or for HTTP/2 coalescing eligibility; so seconds or minutes after the socket overload): compute chainHash and host' first; if the **acceptance memo** holds (chainHash, host') (a per-trust-manager LRU of `ACCEPTANCE_MEMO_ENTRIES` entries with the `ACCEPTANCE_MEMO_TTL` absolute TTL, written **only** at flow step 2 of a Socket or SSLEngine overload whose flow step 1 returned, never by a 3-arg call or by `Revokt.evaluate`; keyed without the anchor snapshot id, since the platform's acceptance does not depend on revokt's snapshot and the retry re-validates under the platform's current trust store, so a `refreshAnchors()` cannot empty it; live in every lifecycle state and under every `Enforcement`, since it records platform acceptance only and OkHttp's cleaner runs after `close()` for connections made before it), step 1 is the extension call with host' and, on a throw, the null-host retry of decision step 4 (that overload enforced CT with the TLS SCTs and the pins, so the retry re-validates nothing the platform has not accepted for this chain and host); otherwise step 1 is the extension call with host' only, and its returned list is this call's step-4 result. At most two platform validations per 3-arg call, the second only the null-host retry; the retry is never applied to a chain and host no socket or engine overload has accepted, which a direct 3-arg caller (a consumer's own `X509TrustManagerExtensions`) therefore never obtains.
+     Android 3-arg overload (OkHttp's chain cleaner, which runs lazily: when a pin matches, when consumer code reads handshake.peerCertificates, or for HTTP/2 coalescing eligibility; so seconds or minutes after the socket overload): compute chainHash and host' first; if the **acceptance memo** holds (chainHash, host') (a per-trust-manager LRU of `ACCEPTANCE_MEMO_ENTRIES` entries with the `ACCEPTANCE_MEMO_TTL` absolute TTL, written **only** at flow step 2 of a Socket or SSLEngine overload whose flow step 1 returned, never by a 3-arg call or by `Revokt.evaluate`; keyed without the anchor snapshot id, since the platform's acceptance does not depend on revokt's snapshot and the retry re-validates under the platform's current trust store, so a `refreshAnchors()` cannot empty it; live in every lifecycle state and under every `Enforcement`, since it records platform acceptance only and OkHttp's cleaner runs after `close()` for connections made before it), step 1 is the extension call with host' and, on a throw, the null-host retry of decision step 4 (that overload enforced CT with the TLS SCTs and the pins, so the retry re-validates nothing the platform has not accepted for this chain and host); otherwise step 1 is the extension call with host' only, and its returned list is this call's step-4 result. At most two platform validations of the presented chain per 3-arg call, the second only the null-host retry; the retry is never applied to a chain and host no socket or engine overload has accepted, which a direct 3-arg caller (a consumer's own `X509TrustManagerExtensions`) therefore never obtains.
   0. readiness (after step 1; waiting overloads only, under needsData): dataReady.get(max(0, dataDeadline − now)), TimeoutException = proceed; the anchor snapshot needs no wait, it exists before any handshake can go past step 1 (§5.1 "Anchor snapshot")
      needsData = requiredDatasets.isNotEmpty() && (outcome(NO_DATA) == REJECT || outcome(NO_ISSUER) == REJECT), from the (policy, policyEpoch) pair read once here when step 0 runs   // NO_ISSUER is here because from M2 the preload is data that can turn NO_ISSUER into Found
   2. gen = generationSnapshot (one @Volatile read: epoch, dataStates and, for CRLITE, the prepared generation and its coverageEnd; threaded through decide and steps 3 and 3a; every issuer key's query of this evaluation goes to that generation and to no other, §3.2 "Ownership")
@@ -689,7 +866,7 @@ checkServerTrusted(chain, authType, socket|engine|host|none)
      index = trustManager.candidateIndex (the one @Volatile read of the anchor snapshot per handshake; its id is anchorSnapshotId; decision step 1 uses this reference and performs no read of its own)
      walk = decide(chain, index)                                    // decision steps 1–6, freshly on every eligible call; the VERIFIED-only signature memo is shared across calls
   3. verdict = evaluate(walk, gen, policy)                                                            // decision steps 7–8; the enforced catch boundary closes here: the verdict is final before any event work
-  3a. shadowVerdict = evaluate(walk, gen, shadowPolicy) under its own boundary (the §5.5 catch rule) when set, skipped (null) when verdict carries EngineError(BOUNDARY)   // after the enforced boundary closed: a throw yields a shadow Verdict carrying Finding.EngineError(BOUNDARY) and never touches `verdict`; counters (`rejects`/`wouldRejects`/`fired`/`exempted`, per-dataset and per-reason maps from `verdict`; `shadowWouldRejects` from `shadowVerdict`) are applied by `apply()` here, after 3a, never inside `evaluate`. Runs on every eligible trust-manager call and in `Revokt.evaluate`; `Evaluator.evaluate` evaluates the enforced policy only, `shadowVerdict` null
+  3a. shadowVerdict = evaluate(walk, gen, shadowPolicy) under its own boundary (the §5.5 catch rule) when set, skipped (null) when verdict carries EngineError(BOUNDARY); when either policy has a distrust condition it starts from the walk as step 2 left it, not from the enforced verdict's path (§4.1 "In the shadow")   // after the enforced boundary closed: a throw yields a shadow Verdict carrying Finding.EngineError(BOUNDARY) and never touches `verdict`; counters (`rejects`/`wouldRejects`/`fired`/`exempted`, per-dataset and per-reason maps from `verdict`; `shadowWouldRejects` from `shadowVerdict`) are applied by `apply()` here, after 3a, never inside `evaluate`. Runs on every eligible trust-manager call and in `Revokt.evaluate`; `Evaluator.evaluate` evaluates the enforced policy only, `shadowVerdict` null
   3b. emit event, all of it (the chain hash, the leaf serial, the clock read, the enqueue) under one catch, so a non-fatal throw counts listenerFailures and never reaches step 4 (`RevoktListenerTest`); each listener's drain submission (executor.execute) runs under its own try/catch; a throw (RejectedExecutionException after shutdown, or any Throwable other than a VirtualMachineError except StackOverflowError, as §5.5) counts listenerFailures, removes that listener and clears its cursor; the ring entry is untouched, so droppedEvents/droppedRejectedEvents are unaffected; nothing here changes the verdict or step 4
   4. if enforcement == ENFORCE && verdict is Rejected throw RevoktCertificateException(verdict)
 ```
@@ -746,7 +923,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    On a throw (the §5.2 CT gap): retry `verifiedChain(delegate, chain, null)` (Conscrypt's `checkCT`
    needs a host; NSC pins cannot exist without a `<domain-config>`, which already forbids the null-host
    call; step 1 has enforced both) → `Found(PLATFORM)`; only if
-   that also throws continue to step 5. **The null-host retry is available only when the
+   that also throws continue to step 5. [§4.1 "On Android"] A policy with a distrust condition may put two more calls at step 8,
+   about paths the platform did not name, and a shadow policy with one, two more. **The null-host retry is available only when the
    application's network security config has no `<domain-config>`**: AOSP `RootTrustManager`
    throws `CertificateException("Domain specific configurations require that the hostname be
    provided")` on a null hostname otherwise (Appendix A); the 0.3 probe confirms behaviour per image,
@@ -804,7 +982,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
    the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose M2 paths only L1/L2 read, and none on an MTC path, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
-8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
+8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
    `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
    `Verdict.rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
@@ -832,7 +1010,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
 | Overload | Who calls it | Waits? | Before readiness |
 |---|---|---|---|
 | `(chain, authType, Socket)` | OkHttp, HttpsURLConnection, Ktor OkHttp/Android; Conscrypt's `ConscryptEngineSocket` forwards here | yes | waits |
-| `(chain, authType, String host)` 3-arg | OkHttp's Android chain cleaner, lazily after the socket overload (flow step 1) | yes | its step 1 is flow step 1's (the acceptance memo; at most two platform validations); the last validation's returned list is the call's return value and its step-4 result; declared on the final `RevoktTrustManager` in `revokt-jsse` (`revokt-android` cannot subclass it); where `verifiedChain` returns null (the JVM; an Android plain delegate, [android.md](android.md)), its flow step 1 is the delegate's 2-arg call, host' is its `host` argument, and it returns `platformTrust.cleanedChain(…)`; `isSameTrustConfiguration` is `platformTrust`'s |
+| `(chain, authType, String host)` 3-arg | OkHttp's Android chain cleaner, lazily after the socket overload (flow step 1) | yes | its step 1 is flow step 1's (the acceptance memo; at most two platform validations of the presented chain, and two of paths it did not name for each policy with a distrust condition, §4.1); the last validation's returned list is the call's return value and its step-4 result; declared on the final `RevoktTrustManager` in `revokt-jsse` (`revokt-android` cannot subclass it); where `verifiedChain` returns null (the JVM; an Android plain delegate, [android.md](android.md)), its flow step 1 is the delegate's 2-arg call, host' is its `host` argument, and it returns `platformTrust.cleanedChain(…)`; `isSameTrustConfiguration` is `platformTrust`'s |
 | `(chain, authType, SSLEngine)` | `java.net.http`, Netty, Ktor Java | no | seed if loaded; until the start task has installed a generation or ended (the seed, then the first sync) the dataset is `pending` and `NO_DATA` does not fire (allow), so the Android seed load never rejects on a non-waiting overload; `NO_DATA` only once the start task found nothing local; the anchor snapshot always exists in `STARTED` |
 | `(chain, authType)` 2-arg | Ktor CIO, casts to `X509TrustManager` | no | as above; step 5 runs via `reconstruct` |
 
@@ -1441,6 +1619,8 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
 | `STALE` | data quality | allow; never fires (`rejectStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
 | [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`; `anchorIn` on `ExemptionContext.path.anchorSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
+| `POLICY` | evidence | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject (same) | n/a: its distrust decisions are compiled in | n/a (same) | n/a: webpki's caller passes the signature algorithms it accepts | the policy's distrust condition, on the reported path (§4.1); fires only with a condition; `REJECT` from 0.4 (onecrl.md §5) |
+| `POLICY_UNCHECKED` | unevaluable; opted into with a condition (goal 3) | reject | reject | n/a | n/a | n/a | a condition is set and the reported path was not tested in full, or there is none (§4.1); not exemptable; `REJECT` from 0.4 (onecrl.md §5) |
 | [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
 | [M5] `MTC_UNCHECKED` | non-answer | allow | reject (exemptable) | n/a (accepts no MTC) | n/a (a revoked-range list in its root store, not published for others) | n/a (accepts no MTC) | an MTC path, whose certificate no source revokt has can answer for (§5.1 "MTC path"); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT` | evidence | allow | reject (ships `ALLOW` for one minor in `STRICT`) | reject | reject | n/a | L4: CT policy verified and not met |
@@ -1661,6 +1841,15 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist rejects eMudhra's "EM DV TLS CA - G3B"
      itself. The §8 enterprise recipe's `NO_ISSUER` exemption with `hostSuffixIn(corpDomains)` and `platformOnly()`
      is unchanged. The same certificate is missed when the only paths revokt finds are out of date (onecrl.md §4 "In date").
+  20. **Another path can satisfy a distrust condition** (§4.1). An alternative path is one the walker built: signatures, names,
+     CA constraints and dates are checked, and the platform's algorithm constraints are not repeated on it. On Android the platform is asked about every path it did not
+     name; on the JVM and over a plain delegate there is nothing to ask. There a server that
+     presents a distrusted issuer and a cross-certificate for it under another root is accepted when that path is clean, though
+     the platform may have validated the first. The cross-certificate is real: its issuer signed that name and key. A
+     condition that holds for every root and position leaves only a path with no such key.
+  21. **An exemption by anchor moves with the report.** A hit on one path can move `Verdict.path` to another under an anchor the
+     policy exempts from another rule, `NO_SCTS` for example, and a rejection becomes an acceptance. This holds for a new
+     OneCRL record as for a condition. The exemption says that anchor is fine, and the path to it is a real one.
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist is project-attested and availability-only: it can add a
   `DENYLIST` hit and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its

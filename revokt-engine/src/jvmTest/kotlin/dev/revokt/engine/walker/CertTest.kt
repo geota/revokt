@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.KeyAlgorithm
 import dev.revokt.KeyabilityClause
 import dev.revokt.RevoktInternalApi
 import dev.revokt.canonicalSubject
@@ -12,6 +13,7 @@ import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.parse.DerReader
 import dev.revokt.engine.parse.HeaderSite
+import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParseContext
@@ -64,6 +66,28 @@ class CertTest {
 
     private fun resource(path: String): ByteArray =
         checkNotNull(javaClass.getResourceAsStream(path)) { "missing fixture $path" }.use { it.readBytes() }
+
+    @Test
+    fun `the key's algorithm is read from the certificate and from a platform path's match keys`() {
+        val seen = HashSet<KeyAlgorithm?>()
+        for ((name, der) in corpus) {
+            val p = WalkerCerts.parse(der)
+            val expected = KeyAlgorithmReader.read(p.rawSpki())
+            assertEquals(expected, Cert.of(p, ::canonicalSubject).algorithm, name)
+            assertEquals(expected, MatchKeys.of(p).algorithm, name)
+            seen += expected
+        }
+        assertTrue(seen.containsAll(listOf(KeyAlgorithm.RSA, KeyAlgorithm.EC_P256, KeyAlgorithm.EC_P384)), "$seen")
+        // A key revokt cannot read has none: an EC key whose curve OID is empty.
+        val spki =
+            TestDer.seq(
+                TestDer.seq(TestDer.oid("1.2.840.10045.2.1"), TestDer.tlv(0x06)),
+                TestDer.tlv(0x03, byteArrayOf(0)),
+            )
+        val unread = WalkerCerts.parse(TestCert(spki = spki).der)
+        assertNull(Cert.of(unread, ::canonicalSubject).algorithm)
+        assertNull(MatchKeys.of(unread).algorithm)
+    }
 
     @Test
     fun `cert fields equal the parser's view on the committed corpus chains`() {

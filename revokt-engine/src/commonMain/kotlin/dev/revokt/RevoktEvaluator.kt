@@ -37,7 +37,8 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
  *   cross-call memo and PKIX fallback, null under `pkixFallback(false)`), `anchorSnapshotId` being the snapshot's id.
  * - **`verifiedPath`** is trusted without re-verification ([decideVerified]): no walk, `source = PLATFORM`, and the
  *   path is both the reported path and the exemptions' chain. Only a one-certificate path consults the snapshot (step
- *   2's anchor-by-bytes test), so `anchorSnapshotId` is its id there and 0 for a longer path. When a request carries
+ *   2's anchor-by-bytes test), so `anchorSnapshotId` is its id there, and
+ *   where the policy has a condition, which asks for the root's origin, and 0 for a longer path without one. When a request carries
  *   both, the verified path wins and the walk is skipped, as on the trust-manager flow where a platform-verified chain
  *   (step 4) makes the walk unnecessary; `EvaluationRequest` has already checked that it starts with the presented
  *   leaf (the maintainer's decision on #195).
@@ -81,6 +82,7 @@ internal class RevoktEvaluator(
                 policy(),
                 source = request.chainSource,
                 preload = indexed.preload,
+                origins = indexed.shipped,
             )
         return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis).verdict
     }
@@ -88,15 +90,16 @@ internal class RevoktEvaluator(
     /**
      * A trust manager's flow steps 2 and 3 (spec §5.1) once flow step 1 accepted the chain: decision steps 1 to 8 over
      * [indexed], the trust manager's one anchor-snapshot read, with step 6's `PLATFORM_ONLY` promotion, since the
-     * platform accepted the chain. [certificates] are the presented chain (leaf first), which `decide` reads inside
-     * the catch boundary (spec §5.5, §5.3): a throw reading the leaf is the verdict's `ENGINE_ERROR`, one reading an
-     * issuer drops that candidate, and neither escapes. [host] is the host as the overload found it, normalised here, once, to
-     * host'. The generation is read once, as in [evaluate], the policy is [form], the caller's one read of its policy pair
-     * (by default one read of the policy supplier), and the time is one read of the clock.
-     * No lifecycle check: the trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing:
-     * that is the caller's (B32), which reads the decision's detail for the counters that `Verdict` does not carry.
-     * With [shadow] the result keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`).
-     * [snapshot] is the caller's one generation read. [platform] is decision step 4's platform call (Android).
+     * platform accepted the chain. [certificates] are the presented chain (leaf first), which `decide` reads inside the
+     * catch boundary (spec §5.5, §5.3): a throw reading the leaf is the verdict's `ENGINE_ERROR`, one reading an issuer
+     * drops that candidate, and neither escapes. [host] is the host as the overload found it, normalised here, once, to
+     * host'. The generation is read once, as in [evaluate], the policy is [form], the caller's one read of its policy
+     * pair (by default one read of the policy supplier), and the time is one read of the clock. No lifecycle check: the
+     * trust manager read the lifecycle before flow step 2. Counts nothing and emits nothing: that is the caller's
+     * (B32), which reads the decision's detail for the counters that `Verdict` does not carry. With [shadow] the result
+     * keeps step 7's answers for the caller's shadow policy (`Evaluated.shadow`). [snapshot] is the caller's one
+     * generation read. [platform] is the platform's calls (Android): decision step 4's and the question about another
+     * path.
      */
     @Suppress("LongParameterList") // One read of each handshake input.
     fun handshake(
@@ -109,7 +112,15 @@ internal class RevoktEvaluator(
         platform: PlatformPaths? = null,
     ): Evaluated {
         val hostPrime = normalisedHost(host)
-        val input = EvaluationInput(certificates, hostPrime, snapshot, form, preload = indexed.preload)
+        val input =
+            EvaluationInput(
+                certificates,
+                hostPrime,
+                snapshot,
+                form,
+                preload = indexed.preload,
+                origins = indexed.shipped,
+            )
         return run(
             Route.TRUST_MANAGER,
             input,
@@ -117,7 +128,7 @@ internal class RevoktEvaluator(
             verified = false,
             nowMillis = null,
             keepAnswers = shadow,
-            stepFour = if (platform != null && hostPrime != null) StepFour(hostPrime, platform) else null,
+            stepFour = platform?.let { StepFour(hostPrime, it) },
         )
     }
 
@@ -135,6 +146,7 @@ internal class RevoktEvaluator(
         keepAnswers: Boolean = false,
         stepFour: StepFour? = null,
     ): Evaluated {
+        val asksOrigin = input.policy.distrustCondition != null
         val evaluated =
             evaluate(
                 input,
@@ -142,7 +154,7 @@ internal class RevoktEvaluator(
                 clock = if (nowMillis != null) ({ nowMillis }) else clock,
                 decide = { now ->
                     if (verified) {
-                        deciders.verified(input.presented, indexed.index, indexed.snapshot)
+                        deciders.verified(input.presented, indexed.index, indexed.snapshot, asksOrigin)
                     } else {
                         deciders.presented(
                             input.certificates,
@@ -158,7 +170,11 @@ internal class RevoktEvaluator(
         val detail =
             evaluated.decision?.detail?.toString()
                 ?: "no decision, anchorSnapshotId=${
-                    if (verified) verifiedAnchorSnapshotId(input.presented, indexed.snapshot) else indexed.snapshot.id
+                    if (verified) {
+                        verifiedAnchorSnapshotId(input.presented, indexed.snapshot, asksOrigin)
+                    } else {
+                        indexed.snapshot.id
+                    }
                 }"
         val reason = verdict.path.reason?.let { "($it)" } ?: ""
         logger.safeLog(LogLevel.DEBUG, "${route.label}: ${verdict.path.status}$reason: $detail")
@@ -181,5 +197,5 @@ internal class RevoktEvaluator(
 /** [RevoktEvaluator]'s two decision routes: [decide] for a presented chain, [decideVerified] for a verified path. */
 internal class Deciders(
     val presented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
-    val verified: (List<ByteArray>, CandidateIndex, AnchorSnapshot) -> PathDecision = ::decideVerified,
+    val verified: (List<ByteArray>, CandidateIndex, AnchorSnapshot, Boolean) -> PathDecision = ::decideVerified,
 )

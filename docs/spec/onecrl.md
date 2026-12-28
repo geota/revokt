@@ -234,7 +234,8 @@ Firefox defers an end-entity error while it tests OneCRL on every issuer candida
 the leaf's own validity (`src/verify_cert.rs:66-75`).
 
 **Hits.** Each (rule, certificate, record) that hits is one `Finding.PathHit` (§4): `rule` and `dataset` the layer's,
-`certSha256` the SHA-256 of the certificate's DER, `onReportedPath` whether the certificate lies on `Verdict.path`, and
+`certSha256` the SHA-256 of the certificate's DER, `onReportedPath` whether this hit was made on `Verdict.path` (a CRLSet
+serial hit depends on the path's parent key, so its certificate can lie on `Verdict.path` with the hit made on another), and
 `recordId` the OneCRL record's `id` (null for the denylist; [crlset.md](crlset.md) for CRLSet). A certificate on several
 found paths gives one finding per (rule, certificate, record). PathHits are ordered by path in the order found, then
 leaf to terminal, then by rule precedence (`PathLayerTest`); with no path, in presented order, then the anchors in snapshot order, then by
@@ -282,13 +283,13 @@ mozilla::pkix (`pkixcheck.cpp`, `CheckIssuerIndependentProperties`) and webpki (
 each certificate as they build, so a path out of date is never one of theirs. revokt cannot refuse it: the platform has
 accepted the chain, and a chain with nothing listed must not fail on revokt's reading of the clock.
 
-**Aggregation.** A path is **clean** when it is in date and carries no hit of any path-level evidence rule (L1, L2 and,
-from M4, L5).
+**Aggregation.** A path is **clean** when it is in date and carries no hit of any path-level evidence rule (L1, L2, a policy's
+distrust condition and, from M4, L5). What the condition adds, for a policy that has one, is in core §4.1 "On a path".
 The paths aggregated are the `ANCHOR`-terminal ones, or the `PRELOAD`-terminal ones when no `ANCHOR` path was found (§4
 step 8). When one of them is clean no path-level rule fires and `Verdict.path` is the first clean one; when none is,
 `Verdict.path` is the first path with a hit, one in date before any other, and each path-level rule with a hit on it
 fires, a hit elsewhere firing no rule by itself unless no path is in date (`PathLayerTest`, fixtures (pl1) to (pl4)).
-When none is clean and none has a hit, `Verdict.path` is the first path found. Whether a path is clean never depends on the policy: an
+When none is clean and none has a hit, `Verdict.path` is the first path found. Whether a path is clean never depends on the policy but for its condition: an
 `ALLOW` outcome or an exemption applies afterwards, to the rules fired on `Verdict.path` (§8). Firefox reaches the same
 outcome by building around a listed issuer and rejecting a listed leaf (`pkixbuild.cpp:95-123, 205-210, 288-303`), Chrome by
 discarding a path that fails and trying more (BoringSSL `pki/path_builder.cc:1016-1033` at `3ee9d4fa`), and webpki by
@@ -299,7 +300,8 @@ and none on the leaf: a leaf hit lies on every path, so the rule fires at once, 
 (`pkixbuild.cpp:354-358`). A CRLSet serial hit on the leaf stops it too, though it depends on the path's parent key:
 another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkRobustnessTest`).
 Past a first path that is not in date the search goes on whatever hits the leaf, since the leaf's rule may be allowed or
-exempt while the platform's path carries another rule's hit; the leaf's hits then count on every path found (`InDateLayerTest`). A
+exempt while the platform's path carries another rule's hit; the leaf's hits then count on every path found, and their
+`onReportedPath` is still false when only another path made them (`InDateLayerTest`). A
 first path in date that is incomplete with no hit runs none; its `ENGINE_ERROR` stands
 (`RewalkRobustnessTest`). It does not run for a fallback path or an `Evaluator.evaluate` `verifiedPath`, which are
 evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED` only when the paths found

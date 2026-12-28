@@ -41,12 +41,11 @@ eligible only if the **platform accepts it for this host**. revokt passes its ce
 the answer must be the same path, its root compared as in §5. So the anchors of a `<domain-config>` hold for the alternative too.
 
 - An alternative the platform did not confirm is not eligible. The first path stays the reported one, and its hit stands.
-- One alternative is asked about per policy, the first that would be in group 1 below. The two policies share an answer.
-- The same holds when the first path was reconstructed because step 4 failed (the CT gap, [android.md](../spec/android.md)). The
-  question usually fails there too.
+- One alternative is asked about per policy at most, the first that would be in group 1 below. The two policies share an answer.
+- A first path the platform did not name is asked about too: after a failed step 4 (the CT gap, [android.md](../spec/android.md)),
+  with no host, or where the platform's own path is not strict DER. Refused, it stays reported and the condition is unchecked.
 
-Two residuals stay (§7): a reconstructed **first** path is not confirmed, and the JVM and Android's plain delegate have nothing to
-ask, so there an alternative stays as the walker built it.
+One residual stays (§7): the JVM and Android's plain delegate have nothing to ask, so there a path stays as the walker built it.
 
 **Reported** is the first eligible path in the first of these groups that is not empty:
 
@@ -120,8 +119,8 @@ the question can be asked of any terminal, also one that is not in the snapshot 
 | `AnchorOrigin` | Meaning |
 |---|---|
 | `SYSTEM` | the platform ships it as a trusted root |
-| `ADDED` | the platform says which roots it ships, and this is not one |
-| `UNKNOWN` | the platform does not say |
+| `ADDED` | the platform says which roots it ships, and this is not one but an anchor of the snapshot |
+| `UNKNOWN` | the platform does not say, or the certificate is in neither place |
 
 - **Source.** `PlatformTrust.systemAnchors(): SystemAnchors?`, a default method returning null. It holds the roots read and
   `complete`, false when an entry could not be read. On the JVM the roots are the
@@ -130,7 +129,8 @@ the question can be asked of any terminal, also one that is not in the snapshot 
   bytes as a whole: Android can report the server's copy of a root it ships, and a
   byte match would call that `ADDED`.
 - When `complete` is false a match is still `SYSTEM`, and everything else is `UNKNOWN`.
-- The index is rebuilt with the snapshot, also when only the marks changed. An unreadable terminal is `UNKNOWN`.
+- The index is read for a condition only, and rebuilt with the snapshot, also when only the marks changed. A root an earlier read
+  named, and after a build without a read or a read that was not complete every root it does not name, is `UNKNOWN`: a delegate can trust a root the platform dropped. An unreadable terminal is `UNKNOWN`.
 - A store that cannot be read, or holds no marked entry (Linux distributions replace `cacerts`), gives `UNKNOWN` for all.
 - **It does not depend on revokt's data.** A distrust list, a preload set or a missing file never changes the answer, so
   adding data cannot change what an unrelated rule applies to.
@@ -162,7 +162,7 @@ already true of a new OneCRL record today. An exemption by anchor says "this anc
 
 **A residual, already there today.** An alternative path is one the walker built: signatures, names, CA constraints and the
 dates are checked. The platform's other rules are not repeated on it: algorithm constraints, and Android's anchors per
-domain. On Android §3 closes this for a policy with a condition, except for a reconstructed first path and the plain delegate. The
+domain. On Android §3 closes this for a policy with a condition, except for the plain delegate. The
 platform did accept the presented chain. This goes to the spec's §10.
 
 Promised, and each a property to test on the generated chains of §9.1:
@@ -175,7 +175,8 @@ Promised, and each a property to test on the generated chains of §9.1:
 - With no exemptions, every rule rejecting, CT not in force and the data rules' answers held fixed, adding a path rule never turns
   a rejection into an acceptance. CT is excluded because it reads the reported path: a new hit can move the report to an anchor
   where CT does not apply, or to another issuer key.
-- Among the completed paths, a preload path is never reported when a path ends at an anchor.
+- Among the completed paths, a preload path is reported beside one that ends at an anchor only when no anchor path is in date and the
+  preload path has the L1 or L2 hit (B181). It never answers a condition then: `POLICY_UNCHECKED` fires.
 - An incomplete test is never reported as complete.
 - The shadow never changes the enforced verdict, its findings or its counters.
 

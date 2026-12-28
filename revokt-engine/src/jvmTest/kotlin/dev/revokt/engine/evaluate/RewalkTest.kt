@@ -142,7 +142,7 @@ class RewalkTest {
                         null,
                         now,
                         platformOnly = true,
-                        stepFour = StepFour("h.test", PlatformPaths { platform }),
+                        stepFour = StepFour("h.test", PlatformPaths { _, _ -> platform }),
                     ),
                 )
             }

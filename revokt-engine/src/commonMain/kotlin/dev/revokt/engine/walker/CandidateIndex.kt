@@ -48,7 +48,7 @@ internal class CandidateIndex private constructor(
         if (preload.isEmpty()) null else PreloadCandidates(preload, canonicaliser),
     )
 
-    private val canonicaliser: (ByteArray) -> String? get() = anchorPart.canonicaliser
+    internal val canonicaliser: (ByteArray) -> String? get() = anchorPart.canonicaliser
 
     /** The parsed anchors in snapshot order, each exact-byte duplicate after the first removed. */
     val store: List<Cert> get() = anchorPart.store

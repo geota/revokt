@@ -13,6 +13,7 @@ public final class dev/revokt/android/AndroidPlatformTrust : dev/revokt/Platform
 	public fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
 	public fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
 	public fun requiresExtendedDelegate ()Z
+	public fun systemAnchors ()Ldev/revokt/SystemAnchors;
 	public fun toString ()Ljava/lang/String;
 	public fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
 }

@@ -223,8 +223,8 @@ class NoPathLayerTest : NoPathFixtures() {
     @Test
     fun `step 4 with no usable platform path, as a plain Android delegate has, tests the presented certificates`() {
         val f = fixture(ders(leaf, refused, h.intermediate))
-        val none = PlatformPaths { null }
-        val failing = PlatformPaths { error("the platform's call fails") }
+        val none = PlatformPaths { _, _ -> null }
+        val failing = PlatformPaths { _, _ -> error("the platform's call fails") }
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate))
         for (paths in listOf(none, failing)) {
             val decide = decideOver(f, stepFour = StepFour("h.test", paths))

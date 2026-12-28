@@ -31,9 +31,10 @@ import kotlin.time.TimeSource
 
 /**
  * The shadow policy's re-run of decision steps 7 and 8 (`Evaluated.shadow`; spec §4 `shadowPolicy`, §5.1 flow step 3a,
- * §5.5): over the enforced evaluation's path, CRLite answers, generation snapshot and clock read, under the shadow's own
- * data rules, outcomes and exemptions and its own boundary; skipped when the enforced boundary caught a throw. The
- * handshake wiring (counters, events) is `ShadowHandshakeTest`, and the `Revokt` setter `ShadowPolicyTest`.
+ * §5.5): over the enforced evaluation's path, CRLite answers, generation snapshot and clock read, under the shadow's
+ * own data rules, outcomes and exemptions and its own boundary; skipped when the enforced boundary caught a throw. The
+ * handshake wiring (a shadow with a condition is `ShadowConditionTest`; counters, events) is `ShadowHandshakeTest`, and
+ * the `Revokt` setter `ShadowPolicyTest`.
  */
 @Timeout(60)
 class ShadowEvaluateTest {
@@ -279,6 +280,26 @@ class ShadowEvaluateTest {
             assertEquals(evaluated.verdict.crlite, shadow.crlite)
             assertEquals(emptyMap(), shadow.dataStates)
         }
+    }
+
+    @Test
+    fun `a throw outside step 8's catch leaves a shadow with a condition POLICY_UNCHECKED too`() {
+        val enforced = RevoktPolicy.DEFAULT.form
+        val answers = StubEngine.always(CrliteQueryResult.REVOKED)
+        val evaluated =
+            evaluate(
+                EvaluationInput(honest.presented, null, snapshot().servedBy(answers), enforced),
+                "StubEngine",
+                { NOW },
+                { now -> Run.decideFixture(honest, null, now) },
+                timeSource = FailingAfter(1, StackOverflowError("deep")),
+                keepAnswers = true,
+            )
+        val shadow = evaluated.shadow(RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS).form)
+        assertEquals(Rule.POLICY_UNCHECKED, assertIs<Verdict.Rejected>(shadow).rule, "DEFAULT allows ENGINE_ERROR")
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.POLICY_UNCHECKED), shadow.rules)
+        assertEquals(evaluated.verdict.path, shadow.path)
+        assertNull(shadow.crlite, "the enforced answers are for the enforced path")
     }
 
     @Test

@@ -14,6 +14,12 @@ Android, OkHttp and Ktor rows").
   `pathBuilder` is the platform PKIX `CertPathBuilder`, through `PkixPathBuilderFallback`;
   `PlatformTrust.canonicalSubject` defaults to `X500Principal.getName(CANONICAL)` (`AndroidPlatformTrustTest`; the
   fallback on the device, `AndroidTrustManagerDeviceTest`).
+- **Shipped roots.** `systemAnchors()` ([spec](revokt-spec.md) §4.1 "Where a root comes from") holds the `system:` entries of the
+  `AndroidCAStore` key store, read under `StrictMode.allowThreadDiskReads()`: the store lists no root the user disabled. It is
+  null when the store cannot be read or has none (`AndroidPlatformTrustTest`; on the device, `AndroidTrustManagerDeviceTest`).
+  The delegate's `getAcceptedIssuers()` is the base configuration's, so a private CA that only a `<domain-config>` trusts is in
+  neither list and its origin is unknown: a condition on shipped roots can reject its hosts, and `Exemption.anchorIn` with its
+  digest for `POLICY` lets them pass (`ConditionAttackRouteTest`).
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
   `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, "UNKNOWN", host')`, called at decision step 4; its last
   element is the anchor (`AndroidTrustManagerDeviceTest`). The authType is `UNKNOWN`, as `Revokt.evaluate` passes: the
@@ -21,6 +27,11 @@ Android, OkHttp and Ktor rows").
   that is empty, holds a null or does not start with the presented leaf's bytes is a failed step 4, as a throw is (the
   null-host retry, then step 5); otherwise the path is read as `Evaluator.evaluate` reads a verified path, its
   leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`).
+- **Another path.** Under a policy with a distrust condition revokt also passes `verifiedChain` the certificates of a path the platform did not name,
+  leaf first and root last, at host' (core §4.1 "On Android"). `X509TrustManagerExtensions` answers with that same path when the
+  host's anchors hold its root, whichever paths it verified before; for a host whose `<trust-anchors>` do not, it throws or answers
+  with another (`AlternativePathDeviceTest`, on API 31 and API 37). In the CT gap below the question throws too, so with a
+  `<domain-config>`, where the call at no host fails, a condition rejects the chain. A delegate whose class is not public has a 3-arg method the extensions cannot call, which is a throw.
 - **The CT gap** (Conscrypt): `checkCT` runs only when `host != null && isCTVerificationRequired(host)`, and the
   hostname-only call passes no TLS SCT data. Under Android 16's CT enforcement, a chain that passed flow step 1 on SCTs
   from the TLS extension can therefore throw at decision step 4; the flow then takes the null-host retry and, if that

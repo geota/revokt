@@ -171,14 +171,15 @@ public class RevoktTrustManager internal constructor(
      *   (chain hash, host'), read before that call, a throw from it takes the null-host retry,
      *   `verifiedChain(delegate, chain, null)`, as decision step 4 does: one of this instance's Socket or SSLEngine
      *   overloads already had the platform accept this chain at this host, with the TLS SCTs and the pins. Without a
-     *   memo hit, or with no host', the throw propagates. The last call's list is the return value and decision step 4's
-     *   result, so at most two platform validations run, the second only the null-host retry. When the retry throws too,
-     *   the first throw propagates, the retry's suppressed on it.
-     * - **Where `verifiedChain` is null** (the JVM, an Android plain delegate), flow step 1 is the delegate's 2-arg call,
-     *   host' comes from [host], and the return is `platformTrust.cleanedChain(…)`: the presented chain on the JVM,
-     *   where OkHttp cleans it itself, and on Android the path OkHttp's `BasicCertificateChainCleaner` builds, or a
-     *   `CertificateException`. Its anchors are this instance's anchor snapshot's, through a view of the delegate whose
-     *   `getAcceptedIssuers()` answers them; before the instance has a snapshot, the delegate's own, read at the call.
+     *   memo hit, or with no host', the throw propagates. The last call's list is the return value and decision step
+     *   4's result, so at most two platform validations of the chain run, the second only the null-host retry. When the
+     *   retry throws too, the first throw propagates, the retry's suppressed on it.
+     * - **Where `verifiedChain` is null** (the JVM, an Android plain delegate), flow step 1 is the delegate's 2-arg
+     *   call, host' comes from [host], and the return is `platformTrust.cleanedChain(…)`: the presented chain on the
+     *   JVM, where OkHttp cleans it itself, and on Android the path OkHttp's `BasicCertificateChainCleaner` builds, or
+     *   a `CertificateException`. Its anchors are this instance's anchor snapshot's, through a view of the delegate
+     *   whose `getAcceptedIssuers()` answers them; before the instance has a snapshot, the delegate's own, read at the
+     *   call.
      *
      * Either way the return value is flow step 1's: a throw propagates unchanged and nothing else runs, and the path is
      * built in every lifecycle state and under every `Enforcement` (`PlainDelegateChainTest`, `AcceptanceMemoTest`).
@@ -200,12 +201,20 @@ public class RevoktTrustManager internal constructor(
         val platform: PlatformChain
         if (verified != null) {
             result = verified
-            // Decision step 4's result is this call's last validation: no further platform call.
-            platform = PlatformChain { stepHost -> verified.takeIf { stepHost != null } }
+            // Decision step 4's result is this call's last validation; another path is a call of its own.
+            platform =
+                PlatformChain { stepHost, path ->
+                    if (path == null) {
+                        verified.takeIf { stepHost != null }
+                    } else {
+                        // This delegate named its path above, so no answer is a refusal, as an empty path is.
+                        trust.verifiedChain(delegate, path.toTypedArray(), stepHost).orEmpty()
+                    }
+                }
         } else {
             delegate.checkServerTrusted(chain, authType)
             result = trust.cleanedChain(cleaning.delegate(anchors, delegate), certificates, host)
-            platform = PlatformChain { null }
+            platform = PlatformChain { _, _ -> null }
         }
         afterPlatform(chain, host, waits = true, platform = platform.takeIf { owner.config.androidRuntime })
         return result
@@ -465,8 +474,9 @@ private class RefreshLauncher(
 }
 
 /**
- * Decision step 4's platform call for [chain] (spec §5.1, Android): `platformTrust.verifiedChain(delegate, chain,
- * host')`, at host' and then, after a throw, at no host; null off Android, where step 4 does not run.
+ * The platform's calls for [chain] (spec §5.1, Android): `platformTrust.verifiedChain(delegate, chain, host')`,
+ * decision step 4's, at host' and then, after a throw, at no host, and the same call for another path revokt asks about
+ * (§4.1); null off Android, where neither runs.
  */
 private fun stepFour(
     config: RevoktConfig,
@@ -476,7 +486,7 @@ private fun stepFour(
     if (!config.androidRuntime) return null
     val certificates = certificatesOf(chain)
     val trust = config.platformTrust
-    return PlatformChain { host -> trust.verifiedChain(delegate, certificates, host) }
+    return PlatformChain { host, path -> trust.verifiedChain(delegate, path?.toTypedArray() ?: certificates, host) }
 }
 
 /**

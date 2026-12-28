@@ -347,7 +347,7 @@ class InDateLayerTest : NoPathFixtures() {
         val e = evaluate(listOf(h.leaf, expired, h.intermediate), Dataset.CRLSET to underExpired)
         assertRejected(e, Rule.CRLSET)
         assertEquals(hashes(h.leaf, h.intermediate, h.root), e.detail().reportedPathSha256s)
-        assertEquals(listOf(hit(Rule.CRLSET, h.leaf, true)), hits(e.verdict))
+        assertEquals(listOf(hit(Rule.CRLSET, h.leaf, false)), hits(e.verdict))
     }
 
     @Test
@@ -389,12 +389,12 @@ class InDateLayerTest : NoPathFixtures() {
     fun `walker (id5) the platform's path, a verified path and a fallback path are taken as they are`() {
         val f = fixture(ders(h.leaf, h.intermediate, expired), listOf(h.root, b), h.w.ok)
         val old = hashes(h.leaf, expired, b)
-        val step = StepFour("h.test") { ders(h.leaf, expired, b) }
+        val step = StepFour("h.test") { _, _ -> ders(h.leaf, expired, b) }
         val platform = Run(f.presented, snapshot = listsNothing(), decide = decideOver(f, stepFour = step)).evaluate()
         assertEquals(old, platform.detail().reportedPathSha256s)
         assertNull(platform.detail().rewalkEnd)
         // A listed certificate on the platform's path: the walk's alternative must be in date.
-        val listed = StepFour("h.test") { ders(h.leaf, h.intermediate, h.root) }
+        val listed = StepFour("h.test") { _, _ -> ders(h.leaf, h.intermediate, h.root) }
         val hit = Run(f.presented, snapshot = layers(listsI), decide = decideOver(f, stepFour = listed)).evaluate()
         assertRejected(hit, Rule.ONECRL)
         assertEquals(ChainSource.MIXED, hit.verdict.path.source)

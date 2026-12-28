@@ -22,6 +22,7 @@ import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.preload.PreloadIndex
+import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PresentedCertificates
@@ -36,7 +37,8 @@ import kotlin.time.TimeSource
  * One evaluation's inputs besides the engine and the decision (spec §5.1 flow step 2): the [certificates] presented,
  * leaf first; [host] as host' (already normalised, so it is never normalised twice); the [snapshot] and [policy] read
  * once for this handshake; and the chain's [source], which a path the evaluation never reached reports. [preload] is
- * the preload set the index read at flow step 2 holds (spec §7.4 "The preload set"), null when it holds none.
+ * the preload set the index read at flow step 2 holds (spec §7.4 "The preload set"), null when it holds none, and
+ * [origins] the roots the platform ships, from the same index (§4.1), read only for a condition.
  *
  * A trust manager's certificates are read from the platform's on demand, by `decide` (spec §5.3), so inside the
  * catch boundary (§5.5).
@@ -48,6 +50,7 @@ internal class EvaluationInput(
     val policy: PolicyForm,
     val source: ChainSource = ChainSource.RECONSTRUCTED,
     val preload: PreloadIndex? = null,
+    val origins: Lazy<AnchorOrigins> = lazyOf(AnchorOrigins.NONE),
 ) {
     constructor(
         presented: List<ByteArray>,
@@ -56,7 +59,14 @@ internal class EvaluationInput(
         policy: PolicyForm,
         source: ChainSource = ChainSource.RECONSTRUCTED,
         preload: PreloadIndex? = null,
-    ) : this(ByteChain(presented), host, snapshot, policy, source, preload)
+        origins: Lazy<AnchorOrigins> = lazyOf(AnchorOrigins.NONE),
+    ) : this(ByteChain(presented), host, snapshot, policy, source, preload, origins)
+
+    /** The path rules [policy] has in force over this evaluation's snapshot (spec §4 "Path aggregation"). */
+    fun pathRules(policy: PolicyForm): PathRules =
+        policy.distrustCondition
+            ?.let { PathRules(snapshot.pathEvidence, it, origins.value) }
+            ?: PathRules(snapshot.pathEvidence)
 
     /**
      * The `INTERMEDIATES` generation as the index holds it, `Verdict.dataStates[INTERMEDIATES]`'s source (spec §7.4 "The
@@ -106,12 +116,14 @@ internal class Evaluated(
     /**
      * Decision steps 7 and 8 again under [policy], the shadow policy (spec §4 `shadowPolicy`, §5.1 flow step 3a), over
      * this evaluation's path, its CRLite results and its generation snapshot: no second walk, no second engine query,
-     * and the same clock read. [policy]'s own `requiredDatasets`, staleness map, outcomes and exemptions apply, so its
-     * data rules are its own. It runs under its own boundary, which covers all of it: a throwing shadow exemption is
-     * not exempt and adds a shadow-only `EngineError(EXEMPTION)`; any other throw short of a fatal error (§5.5) adds an
-     * `EngineError(BOUNDARY)`, inside step 8 to the rules fired so far, elsewhere to a verdict of `ENGINE_ERROR` alone
-     * ([caught]); none of it touches [verdict]. Null, with nothing run, when [verdict] carries `EngineError(BOUNDARY)`
-     * or the evaluation kept no answers.
+     * and the same clock read. When either policy has a distrust condition (§4.1) the two can report different paths,
+     * so the path rules run again from the first walk's decision, under [policy]'s condition and fresh budgets, and
+     * CRLite is asked only about a key this evaluation did not ask about. [policy]'s own `requiredDatasets`, staleness
+     * map, outcomes and exemptions apply, so its data rules are its own. It runs under its own boundary, which covers
+     * all of it: a throwing shadow exemption is not exempt and adds a shadow-only `EngineError(EXEMPTION)`; any other
+     * throw short of a fatal error (§5.5) adds an `EngineError(BOUNDARY)`, inside step 8 to the rules fired so far,
+     * elsewhere to a verdict of `ENGINE_ERROR` alone ([caught]); none of it touches [verdict]. Null, with nothing run,
+     * when [verdict] carries `EngineError(BOUNDARY)` or the evaluation kept no answers.
      */
     fun shadow(policy: PolicyForm): Verdict? {
         val a = answered ?: return null
@@ -120,9 +132,13 @@ internal class Evaluated(
         return try {
             val start = a.timeSource.markNow()
             val acc = Accumulator(a.engineName)
-            acc.decision = a.decision
-            acc.crlite += a.crlite
-            acc.layer = a.layer
+            if (a.ownPath(policy)) {
+                testPaths(a.walked, a.input, policy, acc, a.crlite)
+            } else {
+                acc.decision = a.decision
+                acc.crlite += a.crlite
+                acc.layer = a.layer
+            }
             val dataStates = dataStates(a.input.snapshot, policy, a.now, a.input.intermediates)
             decideOutcome(a.input, policy, a.now, dataStates, a.published, acc, start, a.chainOf)
         } catch (t: Throwable) {
@@ -132,8 +148,10 @@ internal class Evaluated(
     }
 
     /**
-     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR` alone, at [policy]'s outcome, with the
-     * path, the CRLite findings and one `EngineError(BOUNDARY)`; no data states, since computing them may be what threw.
+     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, and `POLICY_UNCHECKED` when [policy]
+     * has a condition, at its outcomes, with the path, the CRLite findings and one `EngineError(BOUNDARY)`; no data
+     * states, since computing them may be what threw. For a shadow with a path of its own, the path is the first
+     * walk's, with nothing found on it.
      */
     @OptIn(RevoktInternalApi::class)
     private fun caught(
@@ -141,22 +159,27 @@ internal class Evaluated(
         policy: PolicyForm,
         t: Throwable,
     ): Verdict {
-        val path = a.decision.path
+        val own = a.ownPath(policy)
+        val decision = if (own) a.walked else a.decision
+        val path = decision.path
         val error =
             Finding.EngineError
                 .Builder()
                 .message("caught ${described(t)}")
                 .producer(EngineErrorProducer.BOUNDARY)
                 .build()
-        val crlite = a.crlite.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: a.crlite.firstOrNull()
-        val rules = setOf(Rule.ENGINE_ERROR)
-        val findings = listOf(path) + a.decision.findings + a.crlite + a.layer.hits + error
+        val answers = if (own) emptyList() else a.crlite
+        val crlite = answers.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: answers.firstOrNull()
+        val rules = setOfNotNull(Rule.ENGINE_ERROR, Rule.POLICY_UNCHECKED.takeIf { policy.distrustCondition != null })
+        val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
+        val hits = if (own) emptyList() else a.layer.hits
+        val findings = listOf(path) + decision.findings + answers + hits + error
         val epoch = a.input.snapshot.generationEpoch
-        return if (policy.outcome(Rule.ENGINE_ERROR) == Outcome.REJECT) {
+        return if (rule != null) {
             Verdict.Rejected
                 .Builder()
                 .rules(rules)
-                .rule(Rule.ENGINE_ERROR)
+                .rule(rule)
                 .findings(findings)
                 .path(path)
                 .crlite(crlite)
@@ -177,20 +200,29 @@ internal class Evaluated(
 
 /**
  * Decision step 7's answers, which a shadow re-reads (spec §5.1 flow step 3a): the [input], the clock read [now], the
- * [decision], its CRLite findings in key order ([crlite]), the L1/L2 [layer] (whose hits and aggregation never read the
- * policy, onecrl.md §4) and whether a generation was [published]; with the engine's name and the seams step 8 needs.
+ * [decision], its CRLite findings in key order ([crlite]), the path rules' [layer], the decision as it was before any
+ * path rule ran ([walked]) and whether a generation was [published]; with the engine's name and the seams step 8 needs.
  */
+@Suppress("LongParameterList") // What step 7 left, each part read by the shadow.
 internal class Answered(
     val input: EvaluationInput,
     val now: Long,
     val decision: PathDecision,
+    val walked: PathDecision,
     val crlite: List<Finding.Crlite>,
     val layer: PathLayerResult,
     val published: Boolean,
     val engineName: String,
     val timeSource: TimeSource,
     val chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain,
-)
+) {
+    /**
+     * Whether a shadow under [policy] chooses its own path: L1/L2 never read the policy (onecrl.md §4), so without a
+     * condition on either side the path is the same.
+     */
+    fun ownPath(policy: PolicyForm): Boolean =
+        input.policy.distrustCondition != null || policy.distrustCondition != null
+}
 
 /**
  * Decision steps 1 to 8 inside spec §5.5's one catch boundary.
@@ -200,14 +232,14 @@ internal class Answered(
  * - **Steps 1 to 6:** [decide], given the clock read. A throw reports the path `NOT_WALKED`. A decision with no
  *   leaf-issuer key whose status fires no rule of its own (`FOUND`, `NOT_WALKED`) is the boundary's error, so no keys
  *   is never read as a clean answer.
- * - **Step 8's L1/L2 layer:** [layerPaths] over the decision's found paths ([foundPaths], with the certificates this
- *   evaluation's decision holds), with the snapshot's L1/L2 evidence, and the re-walk when no found path is clean
- *   (onecrl.md §4), or, on `NO_ISSUER` or `PARSE_FAILED` with no path, over the presented certificates and the
- *   anchors that issued one. It has its own
- *   guard, so a throw in it leaves step 7 to run, and a throw in step 7 cannot erase its
- *   hits (a hit needs no other dataset). It runs once a decision exists, and not at all when no L1/L2 dataset has a
- *   generation. It runs before step 7 because every path the re-walk completes adds its leaf-issuer key, which step 7
- *   queries; the decision it leaves (its reported path, keys and detail) is the evaluation's from then on.
+ * - **Step 8's path rules, L1/L2 and the policy's condition:** [layerPaths] over the decision's found paths
+ *   ([foundPaths], with the certificates this evaluation's decision holds), with the snapshot's L1/L2 evidence, and the
+ *   re-walk when no found path is clean (onecrl.md §4), or, on `NO_ISSUER` or `PARSE_FAILED` with no path, over the
+ *   presented certificates and the anchors that issued one. It has its own guard, so a throw in it leaves step 7 to
+ *   run, and a throw in step 7 cannot erase its hits (a hit needs no other dataset). It runs once a decision exists,
+ *   and not at all when no L1/L2 dataset has a generation and the policy has no condition. It runs before step 7
+ *   because every path the re-walk completes adds its leaf-issuer key, which step 7 queries; the decision it leaves
+ *   (its reported path, keys and detail) is the evaluation's from then on.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
  *   verdict ([verdict]). The exemptions' `PresentedChain` is built by [chainOf] (a test seam), and only once an
@@ -246,34 +278,56 @@ internal fun evaluate(
                 "a $status decision with no leaf-issuer key: no keys is never a clean answer"
             }
         }
-        acc.decision?.let { decision ->
-            guarded(acc) {
-                // Each stage is published as it completes, so a later throw keeps the evidence already confirmed.
-                layerPaths(decision, input.snapshot.pathEvidence) {
-                    acc.decision = it.decision
-                    acc.layer = it.result
-                }
-                acc.layer.failure?.let { throw it }
-            }
-        }
-        // Step 7 over the keys of the decision the layer left, every path the re-walk completed included, even when an
-        // earlier stage recorded the boundary's error: that error stands beside the answers.
-        acc.decision?.let { decision ->
-            guarded(acc) { queryCrlite(decision, input.snapshot, acc) }
-        }
     }
+    val walked = acc.decision
+    if (walked != null) testPaths(walked, input, input.policy, acc)
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
     // No answers to keep after the boundary caught a throw: then the shadow is skipped (spec §5.1 flow step 3a).
     val answered =
         if (keepAnswers && now != null && !acc.boundaryError) {
             decision?.let {
-                Answered(input, now, it, acc.crlite, acc.layer, published, engineName, timeSource, chainOf)
+                Answered(
+                    input,
+                    now,
+                    it,
+                    walked ?: it,
+                    acc.crlite,
+                    acc.layer,
+                    published,
+                    engineName,
+                    timeSource,
+                    chainOf,
+                )
             }
         } else {
             null
         }
     return Evaluated(verdict, decision, answered)
+}
+
+/**
+ * Step 8's path rules under [policy] over [walked], the decision of steps 1 to 6, then step 7, into [acc]. Step 7 asks
+ * about the keys of the decision the path rules left, every path the re-walk completed included, even when they
+ * recorded the boundary's error: that error stands beside the answers. [known] are answers this evaluation already has.
+ */
+private fun testPaths(
+    walked: PathDecision,
+    input: EvaluationInput,
+    policy: PolicyForm,
+    acc: Accumulator,
+    known: List<Finding.Crlite> = emptyList(),
+) {
+    acc.decision = walked
+    guarded(acc) {
+        // Each stage is published as it completes, so a later throw keeps the evidence already confirmed.
+        layerPaths(walked, input.pathRules(policy)) {
+            acc.decision = it.decision
+            acc.layer = it.result
+        }
+        acc.layer.failure?.let { throw it }
+    }
+    guarded(acc) { queryCrlite(acc.decision ?: walked, input.snapshot, acc, known) }
 }
 
 /**
@@ -295,13 +349,14 @@ private fun decideOutcome(
     val decision = acc.decision
     val path = decision?.path ?: notWalked(input)
     val preloadKeys = input.preload?.set?.keys
-    val pre = fire(acc.facts(path.status, published, dataStates, preloadKeys), policy)
+    val hasCondition = policy.distrustCondition != null
+    val pre = fire(acc.facts(path.status, published, dataStates, preloadKeys, hasCondition), policy)
     if (now != null && decision != null && !acc.boundaryError) {
         guarded(acc) { exempt(pre, input, policy, decision, now, dataStates, acc, chainOf) }
     }
     // An exemption that threw, or a throw the boundary caught while they ran, fires ENGINE_ERROR, which is not
     // exemptable, so one more pass over the table is the whole of it.
-    val facts = acc.facts(path.status, published, dataStates, preloadKeys)
+    val facts = acc.facts(path.status, published, dataStates, preloadKeys, hasCondition)
     return verdict(
         Outcomes(fire(facts, policy), acc.exempted),
         path,
@@ -319,23 +374,29 @@ private class Outcomes(
 )
 
 /**
- * Decision step 7 (spec §5.1, §4 "Status-to-rule mappings"): one `CrliteQuery(issuerSpkiHash, the leaf's rawSerial,
- * the leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, each asked of the one generation
- * [snapshot] holds, whatever is published meanwhile, and a `Finding.Crlite` per key. With no CRLite generation in the
- * snapshot nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key, or on an MTC path
- * (spec §5.1 step 3), nothing is queried.
+ * Decision step 7 (spec §5.1, §4 "Status-to-rule mappings"): one `CrliteQuery(issuerSpkiHash, the leaf's rawSerial, the
+ * leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, each asked of the one generation [snapshot]
+ * holds, whatever is published meanwhile, and a `Finding.Crlite` per key. With no CRLite generation in the snapshot
+ * nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key, or on an MTC path (spec
+ * §5.1 step 3), nothing is queried. A key among [known] keeps that answer.
  */
 @OptIn(RevoktInternalApi::class)
 private fun queryCrlite(
     decision: PathDecision,
     snapshot: GenerationSnapshot,
     acc: Accumulator,
+    known: List<Finding.Crlite>,
 ) {
     // On an MTC path no published filter answers for the leaf, so MTC_UNCHECKED fires in place of an answer.
     if (decision.issuerKeys.isEmpty() || decision.mtc) return
     val serial = requireNotNull(decision.serial) { "a decision with leaf-issuer keys carries the leaf's serial" }
     val generation = snapshot.crlite
     for (key in decision.issuerKeys) {
+        val asked = known.firstOrNull { it.issuerSpkiSha256?.toByteString() == key }
+        if (asked != null) {
+            acc.crlite += asked
+            continue
+        }
         val result =
             generation?.prepared?.query(
                 CrliteQuery
@@ -356,12 +417,18 @@ private fun queryCrlite(
 }
 
 /**
- * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for an L1/L2 rule when that path is not
- * in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another anchor, so a
- * server could otherwise choose the anchor with an expired certificate.
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for an L1/L2 rule or `POLICY` when that
+ * path is not in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another
+ * anchor, so a server could otherwise choose the anchor with an expired certificate.
  */
 private fun PathDecision.pathFor(rule: Rule): Finding.Path =
-    if (inDate || rule !in PATH_LAYER_RULES.values) path else path.newBuilder().anchorSha256(null).build()
+    if (inDate ||
+        (rule != Rule.POLICY && rule !in PATH_LAYER_RULES.values)
+    ) {
+        path
+    } else {
+        path.newBuilder().anchorSha256(null).build()
+    }
 
 /**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
@@ -416,10 +483,10 @@ private fun exempt(
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
- * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s in
- * their order (onecrl.md §4 "Hits"), the data states in `Dataset` order, the engine errors (the engine's, the
- * boundary's, the exemptions', each in the order they occurred) and one `Exempted` per exempted rule, in
- * `Rule.PRECEDENCE` order.
+ * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s
+ * in their order (onecrl.md §4 "Hits"), its `DistrustedCertificate`s in theirs (§4.1), the data states in `Dataset`
+ * order, the engine errors (the engine's, the boundary's, the exemptions', each in the order they occurred) and one
+ * `Exempted` per exempted rule, in `Rule.PRECEDENCE` order.
  */
 @OptIn(RevoktInternalApi::class)
 private fun verdict(
@@ -439,6 +506,7 @@ private fun verdict(
             acc.decision?.let { addAll(it.findings) }
             addAll(acc.crlite)
             addAll(acc.layer.hits)
+            addAll(acc.layer.distrusted)
             addAll(facts.dataStates.values)
             addAll(acc.engineErrors(Rule.ENGINE_ERROR in facts.crliteRules, facts.crlitePublished))
             Rule.PRECEDENCE.filter { it in outcomes.exempted }.forEach {
@@ -535,6 +603,7 @@ private class Accumulator(
         published: Boolean,
         dataStates: Map<Dataset, Finding.DataState>,
         preloadKeys: Set<ByteString>?,
+        hasCondition: Boolean,
     ): RuleFacts =
         RuleFacts(
             pathStatus = status,
@@ -547,6 +616,8 @@ private class Accumulator(
             crliteKeys = crlite.map { it.issuerSpkiSha256?.toByteString() },
             preloadKeys = preloadKeys,
             mtc = decision?.mtc == true,
+            // Set until a full test clears it, so a missing path or a throw leaves it set.
+            policyUnchecked = hasCondition && !layer.conditionTested,
         )
 
     /**

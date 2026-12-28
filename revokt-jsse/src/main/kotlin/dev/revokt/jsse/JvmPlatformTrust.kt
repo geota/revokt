@@ -6,6 +6,9 @@ package dev.revokt.jsse
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktInternalApi
+import dev.revokt.SystemAnchors
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.security.KeyStore
@@ -30,6 +33,9 @@ import javax.net.ssl.X509TrustManager
  *   declares one, else true, as `X509TrustManagerExtensions` answers for such a delegate (`RevoktTrustManagerTest`).
  * - [pathBuilder] is one [PkixPathBuilderFallback], `CertPathBuilder("PKIX")` over the snapshot's anchors.
  * - [anchors] is the delegate's `getAcceptedIssuers()`; a null array is the empty set.
+ * - [systemAnchors] are the entries of the JDK's own `lib/security/cacerts` whose alias carries the ` [jdk` mark the JDK
+ *   gives the roots it ships, whatever store the delegate reads; null when that file cannot be read, or has no such entry,
+ *   as one a Linux distribution replaced.
  * - `canonicalSubject` is the interface default, `X500Principal.getName(CANONICAL)`.
  *
  * The default `platformTrust` off Android (spec §4).
@@ -99,7 +105,25 @@ public class JvmPlatformTrust : PlatformTrust {
         val issuers: Array<X509Certificate>? = delegate.acceptedIssuers
         return issuers?.toList().orEmpty()
     }
+
+    override fun systemAnchors(): SystemAnchors? =
+        System.getProperty("java.home")?.let { jdkAnchors(File(it, "lib/security/cacerts")) }
 }
+
+/** The roots the JDK marks as its own in [cacerts], as the JDK's `AnchorCertificates` finds them; null when it has none. */
+@OptIn(RevoktInternalApi::class)
+internal fun jdkAnchors(cacerts: File): SystemAnchors? =
+    try {
+        val store = KeyStore.getInstance("JKS")
+        // No password: the certificates are read without the integrity check, as the JDK reads this file itself.
+        cacerts.inputStream().use { store.load(it, null) }
+        SystemAnchors.read(store) { " [jdk" in it }
+    } catch (
+        // A store that cannot be read, whatever it throws, does not say which roots ship.
+        @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
+    ) {
+        null
+    }
 
 /** [delegate]'s public `boolean isSameTrustConfiguration(String, String)`, or null when it declares none. */
 private fun sameTrustConfigurationMethod(delegate: X509TrustManager): Method? =

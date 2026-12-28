@@ -27,6 +27,9 @@ public enum class Rule(
     /** A certificate of the path is listed in the Chrome CRLSet (L2, crlset.md, onecrl.md §4). */
     CRLSET(RuleClass.EVIDENCE, Layer.CRLSET, false),
 
+    /** The policy's [DistrustCondition] distrusts a certificate of the path (spec §4.1); exemptable by `exempt()`. */
+    POLICY(RuleClass.EVIDENCE, null, true),
+
     PATH_BUDGET_EXCEEDED(RuleClass.UNEVALUABLE, Layer.PATH, false),
 
     /** Driven by `requiredDatasets`, never by [CrliteQueryResult.NO_DATA]. */
@@ -35,6 +38,9 @@ public enum class Rule(
     PARSE_FAILED(RuleClass.UNEVALUABLE, Layer.PATH, false),
     NO_ISSUER(RuleClass.UNEVALUABLE, Layer.PATH, true),
     NOT_DER(RuleClass.UNEVALUABLE, Layer.PATH, false),
+
+    /** The policy has a [DistrustCondition], and there is no reported path that was tested in full (spec §4.1). */
+    POLICY_UNCHECKED(RuleClass.UNEVALUABLE, null, false),
     NOT_ENROLLED(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NO_SCTS(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NOT_COVERED(RuleClass.NON_ANSWER, Layer.CRLITE, false),

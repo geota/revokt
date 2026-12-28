@@ -4,6 +4,7 @@
 package dev.revokt.engine.policy
 
 import dev.revokt.Dataset
+import dev.revokt.DistrustCondition
 import dev.revokt.Exemption
 import dev.revokt.Outcome
 import dev.revokt.Rule
@@ -12,8 +13,8 @@ import dev.revokt.RuleClass
 /**
  * A policy as decide and evaluate read it (spec §3, §8): the public `RevoktPolicy` (jvmMain) compiles to it, so
  * commonMain never sees `java.time`. One row per rule, an outcome for every rule and an exemption where one is
- * registered, plus the required datasets, the staleness map and `signedSourceFailingAfter` in milliseconds. Every
- * input is copied into a read-only collection.
+ * registered, plus the required datasets, the staleness map, `signedSourceFailingAfter` in milliseconds and the
+ * distrust condition (spec §4.1). Every input is copied into a read-only collection.
  *
  * [preset] is the preset the policy derives from (spec §4 "Growability contract": `newBuilder()` only from a preset).
  */
@@ -24,6 +25,7 @@ internal class PolicyForm(
     requiredDatasets: Set<Dataset>,
     staleness: Map<Dataset, StalenessTable>,
     val signedSourceFailingAfterMillis: Long,
+    val distrustCondition: DistrustCondition? = null,
 ) {
     val outcomes: Map<Rule, Outcome> = buildMap { putAll(outcomes) }
 

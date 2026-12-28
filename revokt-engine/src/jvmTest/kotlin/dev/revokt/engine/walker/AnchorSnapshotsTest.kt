@@ -122,23 +122,6 @@ class AnchorSnapshotsTest {
         assertNotEquals(one.sha256.toByteString(), build(a).snapshot.sha256.toByteString())
     }
 
-    /** A published intermediates generation [id] whose preload set is [certificates]. */
-    private fun preload(
-        id: String,
-        vararg certificates: X509Certificate,
-    ): PreloadIndex {
-        val pem = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
-        val bodies =
-            certificates.map {
-                ("-----BEGIN CERTIFICATE-----\n" + pem.encodeToString(it.encoded) + "\n-----END CERTIFICATE-----\n")
-                    .encodeToByteArray()
-            }
-        val set = PreloadSet.build(id, bodies, 1L shl 20)
-        val generation =
-            DatasetGeneration(id, Freshness.LAST_VERIFIED_POLL, false, 1, null, false, true, preload = set)
-        return PreloadIndex.of(generation)
-    }
-
     @Test
     fun `anchors M2 a build holds the preload set it is given, and withPreload swaps it under a new id`() {
         val a = PkixPki.root("Snapshot Root Preload").x509
@@ -331,4 +314,21 @@ class AnchorSnapshotsTest {
 
         fun nullCertificate(): X509Certificate = javaNull()
     }
+}
+
+/** A published intermediates generation [id] whose preload set is [certificates]. */
+internal fun preload(
+    id: String,
+    vararg certificates: X509Certificate,
+): PreloadIndex {
+    val pem = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
+    val bodies =
+        certificates.map {
+            ("-----BEGIN CERTIFICATE-----\n" + pem.encodeToString(it.encoded) + "\n-----END CERTIFICATE-----\n")
+                .encodeToByteArray()
+        }
+    val set = PreloadSet.build(id, bodies, 1L shl 20)
+    val generation =
+        DatasetGeneration(id, Freshness.LAST_VERIFIED_POLL, false, 1, null, false, true, preload = set)
+    return PreloadIndex.of(generation)
 }
