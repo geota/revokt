@@ -35,6 +35,15 @@ internal const val MTC_CA_EXTENSION: String = "1.3.6.1.5.5.7.1.38"
 /** The critical extension that makes a CA a Merkle Tree CA; revokt never reads its value. */
 internal val MTC_CA: ByteArray = TestDer.extension(MTC_CA_EXTENSION, TestDer.seq(), critical = true)
 
+/** A `Validity` that holds at [NOW], and one that ended before it. */
+internal val IN_DATE: ByteArray = validity("250101000000Z", "350101000000Z")
+internal val OUT_OF_DATE: ByteArray = validity("250101000000Z", "270101000000Z")
+
+private fun validity(
+    from: String,
+    to: String,
+): ByteArray = TestDer.seq(TestDer.tlv(0x17, from.encodeToByteArray()), TestDer.tlv(0x17, to.encodeToByteArray()))
+
 /** BoringSSL's Merkle Tree CA and a certificate it issued (`corpus/mtc`, docs/dev/corpus.md). */
 internal object BoringMtc {
     val ca: ByteArray by lazy { pem("ca_cert.pem") }
@@ -51,26 +60,31 @@ internal object BoringMtc {
 
 /**
  * A Merkle Tree CA and a certificate under it, of one [FixtureWorld]. The leaf's issuer name is a RELATIVE-OID value, as
- * a real one's is, so it is outside the keyability profile; with [keyable] it is an ordinary string.
+ * a real one's is, so it is outside the keyability profile; with [keyable] it is an ordinary string. [caValidity] and
+ * [leafValidity] are `Validity` TLVs, in date by default.
  */
 internal class MtcWorld(
     keyable: Boolean = false,
     leafAlgorithm: String = MTC_PROOF,
     caExtensions: List<ByteArray> = listOf(MTC_CA),
     leafExtensions: List<ByteArray> = emptyList(),
+    caValidity: ByteArray = IN_DATE,
+    leafValidity: ByteArray = IN_DATE,
 ) {
     val w: FixtureWorld = FixtureWorld()
     val caName: ByteArray = w.name("mtc", if (keyable) FixtureWorld.UTF8_STRING else RELATIVE_OID)
-    val ca: FixtureCert = w.cert("MTC CA", caName, caName, extensions = caExtensions)
+    val ca: FixtureCert = w.withValidity(caValidity) { w.cert("MTC CA", caName, caName, extensions = caExtensions) }
     val leaf: FixtureCert =
-        w.cert(
-            "MTC",
-            w.name("leaf.example"),
-            caName,
-            key = w.leafKey(),
-            sigOid = leafAlgorithm,
-            extensions = leafExtensions,
-        )
+        w.withValidity(leafValidity) {
+            w.cert(
+                "MTC",
+                w.name("leaf.example"),
+                caName,
+                w.leafKey(),
+                sigOid = leafAlgorithm,
+                extensions = leafExtensions,
+            )
+        }
     val path: List<ByteArray> = listOf(leaf.der, ca.der)
 
     private companion object {

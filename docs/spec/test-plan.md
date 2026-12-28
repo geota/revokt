@@ -1250,7 +1250,7 @@ tests; **live checks** are informational.
     leaf, no `MTC_UNCHECKED`; the data rules beside it.
   - `MtcRevocationTest`: a denylist, OneCRL or CRLSet hit on the MTC or its CA → `Rejected` in both presets; with no
     platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path, one with an MTC
-    path's certificates included → as for any leaf.
+    path's certificates included → as for any leaf; the MTC or its CA expired by revokt's clock → the same verdict.
   - `MtcExemptionTest`: `STRICT` with `exemptAnchors(mtcCa)` accepts its certificates and no other CA's; an exemption of
     `NO_SCTS` covers none.
   - `MtcRouteTest` [Robolectric]: the socket, engine and three-argument overloads with a host, and `evaluate` with a

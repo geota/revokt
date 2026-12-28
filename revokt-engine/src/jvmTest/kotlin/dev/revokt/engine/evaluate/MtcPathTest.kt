@@ -183,11 +183,14 @@ class MtcPathTest {
     }
 
     @Test
-    fun `each algorithm field of the leaf counts`() {
-        // No route reaches this: a certificate whose two algorithms differ is not strict DER.
+    fun `each algorithm field of the leaf counts, and an unread certificate is no end of an MTC path`() {
+        // No route reaches these: a leaf whose two algorithms differ is not strict DER, and an unread leaf has no path.
         val m = MtcWorld(keyable = true)
         val path = m.path.map { WalkerCerts.cert(it) }
         assertTrue(mtcPath(path))
+        // A position whose certificate could not be read says nothing.
+        assertFalse(mtcPath(listOf(null, path[1])))
+        assertFalse(mtcPath(listOf(path[0], null)))
         val mtc = TestDer.seq(TestDer.oid(MTC_PROOF))
         val ordinary = TestDer.seq(TestDer.oid("1.2.840.10045.4.3.2"))
         for ((tbs, outer) in listOf(mtc to ordinary, ordinary to mtc)) {

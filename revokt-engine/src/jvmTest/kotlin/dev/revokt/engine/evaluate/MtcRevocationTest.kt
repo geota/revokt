@@ -101,6 +101,38 @@ class MtcRevocationTest {
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
     }
 
+    @Test
+    fun `the dates of a platform MTC path change nothing, with a hit or without one`() {
+        for (route in PlatformRoute.entries) {
+            for (listed in listOf(null, 0, 1)) {
+                fun verdict(
+                    ca: ByteArray,
+                    leaf: ByteArray,
+                ): Verdict {
+                    val m = MtcWorld(caValidity = ca, leafValidity = leaf)
+                    val hit =
+                        listed?.let { byKey(WalkerCerts.cert(m.path[it])) } ?: PathEvidence { _, _ -> emptyList() }
+                    val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
+                    val rig = mtcRig(listOf(m.ca.der), generation = layers(Dataset.DENYLIST to hit), engine = engine)
+                    val v = route.evaluate(rig, m.path)
+                    assertEquals(emptyList(), engine.queries)
+                    assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
+                    return v
+                }
+                val expected = setOfNotNull(Rule.MTC_UNCHECKED, Rule.DENYLIST.takeIf { listed != null })
+                val dates = listOf(IN_DATE, OUT_OF_DATE)
+                for ((ca, leaf) in dates.flatMap { a -> dates.map { a to it } }) {
+                    val v = verdict(ca, leaf)
+                    val at = "$route, listed $listed, CA in date ${ca === IN_DATE}, leaf ${leaf === IN_DATE}"
+                    assertEquals(expected, v.rules, at)
+                    assertEquals(listed != null, v is Verdict.Rejected, at)
+                    assertEquals(PathStatus.FOUND, v.path.status, at)
+                    assertEquals(ChainSource.PLATFORM, v.path.source, at)
+                }
+            }
+        }
+    }
+
     /** A certificate like this one whose key is no certificate's here. */
     private fun PathMatchCertificate.issuerless(): PathMatchCertificate =
         object : PathMatchCertificate by this {

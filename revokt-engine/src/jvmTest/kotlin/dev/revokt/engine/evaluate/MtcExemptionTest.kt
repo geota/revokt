@@ -47,4 +47,23 @@ class MtcExemptionTest {
             assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
         }
     }
+
+    @Test
+    fun `an exemption by the anchor still finds an MTC path that is out of date, since the platform verified it`() {
+        // A path revokt built, out of date, shows an exemption of ONECRL no anchor (onecrl.md §4 "In date").
+        for (dates in listOf(IN_DATE, OUT_OF_DATE)) {
+            val m = MtcWorld(caValidity = dates, leafValidity = dates)
+            val anchor = Exemption.anchorIn(listOf(m.ca.bytesHash.toByteArray()))
+            val policy =
+                RevoktPolicy.DEFAULT
+                    .newBuilder()
+                    .exempt(Rule.ONECRL, anchor)
+                    .build()
+            for (route in PlatformRoute.entries) {
+                val rig = mtcRig(listOf(m.ca.der), policy, onecrl(m.ca))
+                val v = assertIs<Verdict.Accepted>(route.evaluate(rig, m.path), "$route")
+                assertEquals(setOf(Rule.ONECRL, Rule.MTC_UNCHECKED), v.rules)
+            }
+        }
+    }
 }
