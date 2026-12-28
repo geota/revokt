@@ -1280,6 +1280,7 @@ tests; **live checks** are informational.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
+    `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
     way back included.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,

@@ -21,4 +21,12 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     systemProperty("junit.jupiter.execution.timeout.default", "60 s")
+    // GuideConditionsTest compiles the guide's examples; the path reaches it without entering the cache key.
+    jvmArgumentProviders.add(GuideFile(rootProject.file("docs/guide/distrusting-keys.md")))
+}
+
+class GuideFile(
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) val guide: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> = listOf("-Drevokt.guide=${guide.absolutePath}")
 }
