@@ -444,7 +444,7 @@ private class Decider(
                 }
             }
         val ders = path.ders
-        var last: ParsedCertificate? = null
+        var last = parses[0]
         val certs =
             ders.mapIndexed { i, der ->
                 // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
@@ -459,7 +459,7 @@ private class Decider(
             }
         val placed =
             lazy(LazyThreadSafetyMode.NONE) {
-                placedAsRoot(if (ders.size == 1) leaf else last?.let(index::cert), index, context.verifier)
+                placedAsRoot(last, index, context.verifier)
             }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(

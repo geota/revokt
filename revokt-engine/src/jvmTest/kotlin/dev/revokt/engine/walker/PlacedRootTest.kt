@@ -36,7 +36,7 @@ class PlacedRootTest {
                 override fun unsupportedOids(): Set<String> = emptySet()
             }
         val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed
-        return placedAsRoot(parsed?.let { index.cert(it.certificate) }, index, verifier)
+        return placedAsRoot(parsed?.certificate, index, verifier)
     }
 
     @Test

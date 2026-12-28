@@ -115,7 +115,7 @@ internal fun decideVerified(
     val queried = leaf.takeIf { !gated }
     val placed =
         lazy(LazyThreadSafetyMode.NONE) {
-            placedAsRoot(parses.last()?.let(index::cert), index, verifier)
+            placedAsRoot(parses.last(), index, verifier)
         }
     return PathDecision(
         base.build(),
