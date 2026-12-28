@@ -2841,10 +2841,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     only.
   - webpki has the same lever at a coarser grain: the caller passes the signature algorithms it accepts. Firefox and
     Chrome compile the decision in. None has a policy language.
-- 2026-12-27 (lead, CEL milestone; the signing keys await the maintainer's answer): **`dev.cel:cel` 0.15.0, its four signing keys each
-  pinned to one version (B190).** 0.16.0 (2026-12-15) is under two weeks old. No signer has a fingerprint its project
+- 2026-12-27 (lead, CEL milestone; the maintainer accepted the four keys on 2026-12-28): **`dev.cel:cel` 0.15.0, its four signing
+  keys each pinned to one version (B190).** 0.16.0 (2026-12-15) is under two weeks old. No signer has a fingerprint its project
   publishes, so CONTRIBUTING §3's check cannot be met literally, as for Conscrypt; the evidence is in
-  `docs/dev/deps.md`. It adds about 8.3 MB of jars, Guava, protobuf-java, ANTLR and SnakeYAML among them, to
+  `docs/dev/deps.md`. What remains: a takeover of a signer's key and of their Maven Central account before that release
+  would not be noticed. An update of any of the four needs a new check. It adds about 8.3 MB of jars, Guava, protobuf-java, ANTLR and SnakeYAML among them, to
   `revokt-cel` alone. No reference has the dependency.
 - 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **how a key is classified (B191).**
   - X.509's `rsa` (`2.5.8.1.1`) is `RSA`, not `UNKNOWN`: JDK 17, 21, 25 and 27 each read such a key as an RSA key, so
