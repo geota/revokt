@@ -19,7 +19,8 @@ It arrives in the same chain, through the same trust manager, and gets the same 
 |---|---|---|
 | A | Recognise an MTC path, so that it gets an honest answer instead of `PARSE_FAILED` | now: before February 2027 if possible, and before 1.0 |
 | B | Verify the link from an MTC to its CA in the walker | held: an Android release that accepts MTCs, and the draft approved by the IESG |
-| C | Reject revoked serial ranges | held: a published list that third parties may use |
+| C | Ask CRLite about an MTC | held: Mozilla's query scheme merged and MTCs in its published filters (§3, §4) |
+| D | Reject revoked serial ranges | held: a published list that third parties may use |
 
 Landmark distribution is not planned at all (§2).
 
@@ -35,7 +36,7 @@ Step A gives:
 - a true reason when there is no revocation answer, and a way for a `STRICT` user to exempt it.
 
 Step A does not give:
-- **An answer to "is this MTC revoked?"** No source revokt can use has one (§3, §4).
+- **An answer to "is this MTC revoked?"** No data published today has one; CRLite is expected to (step C, §3, §4).
 - **Transparency.** Android's verifier checks the CA's own signature and no mirror (§3). revokt cannot add that
   without a list of trusted mirrors.
 - **Landmark-relative certificates.** A server should send one only to a client that has announced the landmark in the
@@ -91,8 +92,16 @@ opens to CAs in Q3 2027.
 | [Android](https://blog.google/security/post-quantum-security-on-android/) | "Android is adding Merkle Tree Certificates"; no date | 2026-12-10 |
 
 **Firefox and CRLite.** A GitHub code search of Firefox found no MTC verifier; the tree was not read in full.
-`mozilla/crlite` at `eb3b48887546` has no MTC code. CRLite's coverage comes from CT logs, and an MTC is in none, so
-**CRLite cannot answer for an MTC**.
+`mozilla/crlite` at `eb3b48887546` has no MTC code, so **no filter published today answers for an MTC**.
+
+It is planned. CRLite's maintainer opened [clubcard-crlite #38](https://github.com/mozilla/clubcard-crlite/issues/38) on
+2026-12-14, with a proof of concept, and calls it "relatively straightforward". It is a proposal: not merged, no date.
+- An MTC has no SCTs, so coverage is judged by its place in the issuance log, which its serial number gives, in place
+  of SCT timestamps. The interval is exact, with no merge-delay margin.
+- The block is `SHA256("crlite/mtc-ca/v1\0" || ca_id)` in place of the issuer key's hash. The coverage key is the first
+  30 bytes of the block and the log number. The key is `SHA256(block || DER serial)`.
+- The filter format stays V4. A client that does not know the scheme reads such a filter and sees unknown log IDs.
+- The caller must have verified the MTC proof first: only that authenticates the log number and the index.
 
 **webpki and upki.** webpki at `65b61256cecb` has none. A contributed implementation
 ([#547](https://github.com/rustls/webpki/pull/547)) was closed on 2026-12-03 because of its size and upkeep. upki
@@ -138,7 +147,11 @@ without an app release, which is why step A should not wait.
 **Steps A and B need no new data.** The CA certificate comes from the platform's trust store, through
 `getAcceptedIssuers()` or the path the platform returns.
 
-**Step C needs a list that does not exist for us.** Chrome's ranges ship inside its root store, for Chrome. Mozilla
+**Step C needs no new dataset.** The CRLite filters revokt already syncs would carry the MTC blocks. The CAs publish CRLs
+to build them from: the draft says CRLs apply unchanged (§7.5, §12.7), and Chrome's policy has a CRL profile signed by
+the CA's cosigner key (§2.4.3.3).
+
+**Step D needs a list that does not exist for us.** Chrome's ranges ship inside its root store, for Chrome. Mozilla
 has published none. If Mozilla publishes them in Remote Settings, the existing sync, signature check, rollback guard
 and store apply unchanged, and it becomes one more dataset.
 
@@ -149,7 +162,7 @@ and store apply unchanged, and it becomes one more dataset.
 | Denylist | Works: matches the CA's or the leaf's key |
 | OneCRL | Works for the leaf by issuer and serial, and for the CA by subject and key. A record that names an *unsigned* CA certificate by issuer and serial would be ambiguous, since RFC 9925 allows a shared placeholder as the issuer name; Mozilla would have to use subject and key |
 | CRLSet | Works: the CA's key, or the CA's key with the leaf's serial |
-| CRLite | No answer, ever |
+| CRLite | No answer today. Planned by Mozilla in the same filter format (§3) |
 | CT log list (M3) | Does not apply. The CT rule skips an MTC path, as Chrome does |
 | Distrust dates (M4) | Would work by anchor and `notBefore`. Chrome bounds the serial numbers instead, in the CA certificate |
 
@@ -219,8 +232,8 @@ as for any leaf. The path rules of [evaluation.md](evaluation.md) apply as on an
 | `MTC_UNCHECKED` | `NON_ANSWER` | yes | allow | reject | `UNDETERMINED_REVOCATION_STATUS` |
 
 It is not `NO_SCTS`. An app may have exempted `NO_SCTS` because it checks ordinary certificates another way, and that
-exemption must not silently cover a different kind of certificate. The rule keeps its meaning after step C, for a CA
-the ranges do not cover.
+exemption must not silently cover a different kind of certificate. The rule keeps its meaning after step C, for an MTC
+the filters do not cover.
 
 | Case | Result |
 |---|---|
@@ -245,7 +258,14 @@ CA. Its design waits for the approved draft. What is fixed now:
 - The primitives exist: for this note, a short program over SHA-256 and `JcaSignatureVerifier` verified the ML-DSA-44
   cosignature of a BoringSSL test certificate on JDK 25 and 27.
 
-**Step C, held.** A list of revoked serial ranges per CA, when someone publishes one we may use. Its rule, dataset, number
+**Step C, held.** On an MTC path the leaf is looked up by #38's scheme, once it is merged.
+- Revoked fires the same rule as for any leaf. Not enrolled or not covered fires `MTC_UNCHECKED`. Good fires nothing.
+- It is asked only where the link was verified: by the platform, as in step A, or by step B's walk.
+- The log number and index come only from the leaf's serial, which must be at least 2^48 and minimal DER.
+- It is not built on the proposal: block and key labels can still change, and a wrong label would read as "not covered" for
+  every MTC with nothing to show it. A real published filter and a known revoked MTC are its acceptance test.
+
+**Step D, held.** A list of revoked serial ranges per CA, when someone publishes one we may use. Its rule, dataset, number
 range, freshness and behaviour without data are designed with its format.
 
 **A key restriction's view** ([policy.md](policy.md)). The CA's key is an issuer's key and the leaf's is the server's, as on
@@ -268,7 +288,7 @@ public class ExemptionContext {
 - `CredentialType`, `EvaluationRequest.credentialType`, `ExemptionContext.credentialType`,
   `RevoktEvent.credentialType` and `PathStatus.NOT_APPLICABLE` are not added. None exists in the code today.
 
-**No reservation is needed for later.** `Rule`, `Layer`, `Dataset` and `PathReason` are growable, so step C adds
+**No reservation is needed for later.** `Rule`, `Layer`, `Dataset` and `PathReason` are growable, so step D adds
 constants. If a credential that is not X.509 ever appears, `EvaluationRequest.Builder` can still grow a method.
 
 ## 8. Android
@@ -286,7 +306,7 @@ constants. If a credential that is not X.509 ever appears, `EvaluationRequest.Bu
 - The leaf is parsed under the existing 262,144-byte cap, checked before the parse. The test certificate with three
   cosignatures is 6,140 bytes.
 - Step A costs one fact read at each parse, and one comparison per path.
-- Steps B and C set their limits with their designs.
+- Steps B to D set their limits with their designs.
 
 ## 10. Tests
 
@@ -316,7 +336,8 @@ proof decoder.
    2.
 5. *Held:* the `MTCProof` decoder and the CA extension parser, with fuzzing.
 6. *Held:* the inclusion proof, the signed message, the link check in `verifyOnce`, the memo key. After 5.
-7. *Held:* the revoked ranges dataset and rule. Needs only 2, and a source.
+7. *Held:* the CRLite query for an MTC. Needs only 2, and #38 merged with a published filter that covers MTCs.
+8. *Held:* the revoked ranges dataset and rule. Needs only 2, and a source.
 
 ## 12. Differences found between today's spec and code
 
@@ -365,9 +386,13 @@ No behaviour in the code contradicts the spec here. The plan is what must be cor
    relying party.
    (b) Yes, with a list of our own, which makes this project a root programme.
    **Recommended: (a)**, looked at again if Mozilla or Android publishes a list for others.
-6. **Which source for step C?**
+6. **Which source for step D?**
    (a) Wait for Mozilla's, in Remote Settings.
    (b) Extract Chrome's ranges from its root store component. The policy text forbids using its cosigner lists
    elsewhere, and says nothing we found that permits this.
    (c) A list maintained by revokt.
    **Recommended: (a).**
+7. **When to build step C, the CRLite query?**
+   (a) When #38 is merged and a published filter covers MTCs. The work is one query path over data revokt already has.
+   (b) Now, on the proposal. Its labels can change without notice.
+   **Recommended: (a)**, with the issue watched.
