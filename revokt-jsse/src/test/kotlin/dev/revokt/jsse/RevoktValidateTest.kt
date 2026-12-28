@@ -7,6 +7,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
@@ -48,6 +49,8 @@ class RevoktValidateTest {
     private fun quiet(): Revokt.Builder = bare().seed(SOME_SEED)
 
     private val inMemory = Seen(DiagnosticCode.IN_MEMORY_STORE_WITH_FETCHING_SOURCE, Severity.WARNING)
+
+    private val noSource = Seen(DiagnosticCode.NO_REVOCATION_SOURCE, Severity.WARNING)
 
     @Test
     fun `both presets with a seed and Mozilla's source give no ERROR and only the in-memory store warning`() {
@@ -101,13 +104,35 @@ class RevoktValidateTest {
                 .newBuilder()
                 .rule(Rule.NO_DATA, Outcome.ALLOW)
                 .build()
-        assertEquals(emptyList(), bare().policy(allows).seen(Enforcement.ENFORCE))
+        assertEquals(listOf(noSource), bare().policy(allows).seen(Enforcement.ENFORCE))
         val nothingRequired =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .build()
-        assertEquals(emptyList(), bare().policy(nothingRequired).seen(Enforcement.ENFORCE))
+        assertEquals(listOf(noSource), bare().policy(nothingRequired).seen(Enforcement.ENFORCE))
+    }
+
+    @Test
+    fun `no source of revocation data, and no NO_DATA to reject for it, warns NO_REVOCATION_SOURCE`() {
+        val nothingRequired =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .requiredDatasets(emptySet())
+                .build()
+        for (enforcement in Enforcement.entries) {
+            assertEquals(listOf(noSource), bare().policy(nothingRequired).seen(enforcement), "$enforcement")
+        }
+        // Any one source ends it.
+        for ((what, builder) in listOf(
+            "seed" to bare().seed(SOME_SEED),
+            "Remote Settings" to bare().remoteSettings(remoteSettings()),
+            "CRLSet" to bare().crlSet(ChromeCrlSet.FULL),
+        )) {
+            assertFalse(noSource in builder.policy(nothingRequired).seen(Enforcement.ENFORCE), what)
+        }
+        // NO_DATA rejects: its own code says it, and nothing passes unchecked.
+        assertFalse(noSource in bare().seen(Enforcement.ENFORCE))
     }
 
     @Test
@@ -126,9 +151,9 @@ class RevoktValidateTest {
                 "fetching source, $enforcement",
             )
         }
-        // No CRLite source at all: nothing to lose.
+        // No CRLite source at all: no data to lose, and the code for no source instead.
         assertEquals(
-            emptyList(),
+            listOf(noSource),
             Revokt
                 .builder()
                 .seed(SeedSource.none())

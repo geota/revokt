@@ -377,7 +377,7 @@ enum class Rule(val ruleClass: RuleClass, val layer: Layer?, val exemptable: Boo
 enum class Outcome { ALLOW, REJECT }                     // closed
 enum class Enforcement { ENFORCE, OBSERVE, OFF }         // closed. OFF: platform only; steps 2–4 do not run; no events; evaluations does not advance, unevaluated[OFF] does
 enum class Severity { WARNING, ERROR }                   // closed
-enum class DiagnosticCode /* a configuration diagnostic, one per B/R/V/S bullet whose producer is built */ { EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET }   // growable; a bullet's code joins its enum when its producer is built
+enum class DiagnosticCode /* a configuration diagnostic, one per B/R/V/S bullet whose producer is built */ { EXEMPTION_ON_EVIDENCE_RULE, STALE_REJECTS_WITHOUT_THRESHOLD, EXEMPT_ON_ALLOW, BUDGET_ALLOWS, EVIDENCE_LOWERED_BELOW_PRESET, STALENESS_CLEARED_FOR_REQUIRED_DATASET, CHANNEL_UNSET, NO_DATA_REJECTS_WITHOUT_LOCAL_DATA, NO_REQUIRED_DATASETS, IN_MEMORY_STORE_WITH_FETCHING_SOURCE, FORMAT_UNSUPPORTED, NO_FETCHING_SOURCE, IO_DISPATCHER_UNCONFINED, SEED_PAST_REJECT_THRESHOLD, UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP, RULE_FLIPPED_THIS_MINOR, NO_DATA_AT_FLIP, CIO_ON_ANDROID, STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION, PLATFORM_TRUST_MISMATCH, STORAGE_UNSET, NO_REVOCATION_SOURCE }   // growable; a bullet's code joins its enum when its producer is built
 enum class WarningCode /* a runtime condition, found by a sync, the seed load or the store, not by reading the configuration */ { CAP_NEAR_LIMIT, SEED_UNREADABLE, SEED_CHANNEL_MISMATCH, STORE_UNREADABLE, STORE_MIGRATED, STORE_NEWER_LAYOUT, STORE_LOCKED }   // growable; a bullet's code joins its enum when its producer is built; internal in 0.2 with RevoktWarning, SyncResult, SyncOutcome and SyncFailure, public from 0.3, which sync() returns (§11)
 enum class EngineErrorProducer { BOUNDARY, ENGINE, EXEMPTION }   // growable; exactly these three in M1
 enum class Layer { PATH, CRLITE }                        // growable; M2: DENYLIST (L1), ONECRL, CRLSET (L2) (onecrl.md §4); M3: CT (L4); M4: DISTRUST (L5)
@@ -561,7 +561,9 @@ remaining a subsequence.
   over a repaired seed too, reads the header again); `start()` evaluates the code for `ONECRL` again right
   after its header read, before any decode, and throws on its `ERROR` as on step 1's (`OneCrlSeedSourceTest`). With `requiredDatasets` empty, `NO_DATA` can never
   fire and readiness never waits for data; V `NO_REQUIRED_DATASETS`: a CRLite source configured and
-  `CRLITE ∉ requiredDatasets` → `WARNING` (data loss would be silent). V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`:
+  `CRLITE ∉ requiredDatasets` → `WARNING` (data loss would be silent). V `NO_REVOCATION_SOURCE`: no `CRLITE`, `ONECRL`, `CRLSET` or `DENYLIST`
+  source, local or fetching, and `requiredDatasets` empty or `outcome(NO_DATA) == ALLOW` → `WARNING` under every
+  enforcement (no certificate is checked, and no rule says so; `RevoktValidateTest`). V `IN_MEMORY_STORE_WITH_FETCHING_SOURCE`:
   an in-memory store, the default or an explicit `RevoktStorage.inMemory()`, with a fetching source → `WARNING` under
   every enforcement (a full re-download per restart, no crash recovery); a `JvmStorage.directory(…)` store never fires it
   (`RevoktValidateTest`).

@@ -70,9 +70,10 @@ class FakeRevoktTest {
     }
 
     @Test
-    fun `the preset validates clean, starts with no channel and is ready once started`() {
+    fun `the preset validates with no source as its one warning, starts with no channel and is ready once started`() {
         val revokt = FakeRevokt.builder().open()
-        assertEquals(emptyList(), revokt.validate(Enforcement.ENFORCE))
+        val diagnostics = revokt.validate(Enforcement.ENFORCE).map { it.code to it.severity }
+        assertEquals(listOf(DiagnosticCode.NO_REVOCATION_SOURCE to Severity.WARNING), diagnostics)
         revokt.start()
         assertTrue(revokt.state.value.ready)
         assertEquals(emptyMap(), revokt.state.value.dataStates, "no CRLite source, so no dataset")

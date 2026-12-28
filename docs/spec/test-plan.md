@@ -839,7 +839,7 @@ tests; **live checks** are informational.
 - **0.3 test-kit rows** (0.3 gates; each group is one test class in `revokt-testing`'s test set; testing.md):
   - `FakeRevoktTest` [JVM; SunJSSE over a local `SSLServerSocket`, certificates minted by the module's test PKI and
     checked by `JcaSignatureVerifier`]: two `builder()` calls → distinct builders, each with its own in-memory store
-    and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` empty, `build()` and `start()`
+    and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` only V `NO_REVOCATION_SOURCE`, `build()` and `start()`
     succeed with no `channel`, and `state.value.ready` is true after `start()`; a second `build()` of one builder →
     throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
     verdict; the preset with a `channel` and a seed added → `start()` succeeds under `ENFORCE` and `OBSERVE` with

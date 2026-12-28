@@ -2757,3 +2757,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     none is, as B180 has it, and on a path that is `NOT_DER` only the leaf is, as before.
   - An exemption can now match where it did not. It only sees certificates of the path the caller says was verified.
   - upki, webpki, Firefox: not applicable (no exemptions over a chain).
+
+- 2026-12-27 (builder's reading, API review batch A, for the lead to confirm): **a configuration that checks nothing warns `NO_REVOCATION_SOURCE` (B187).** With
+  no seed, Remote Settings, CRLSet source or bundled denylist, and `requiredDatasets` empty or `NO_DATA` allowed,
+  `validate()` returned nothing.
+  - A new code, since none fits: `NO_REQUIRED_DATASETS` says a CRLite source is configured, `NO_FETCHING_SOURCE` that a
+    dataset has a local one, and `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` that every handshake is rejected. The enum is
+    growable.
+  - Not emitted where `NO_DATA` rejects, whose own code covers it. A `WARNING` under every enforcement, never an `ERROR`:
+    an application may want the path rules only. A shadow policy gets it too, since it depends on the policy.
+  - `FakeRevokt`'s preset gets it: it configures no source, and `setRevoked` is not one. Hiding it there would take a
+    special case in production code.
+  - A denylist alone counts as a source, so an application with no CRLite but the denylist artifact is not warned.
+  - upki, webpki, Firefox: no equivalent looked up.

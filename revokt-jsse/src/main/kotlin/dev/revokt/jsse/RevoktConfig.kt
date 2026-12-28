@@ -171,6 +171,21 @@ internal class RevoktConfig(
 
     /** Whether a CRLite source is configured, a seed included. */
     val hasCrliteSource: Boolean get() = hasLocalSource(Dataset.CRLITE) || hasFetchingSource(Dataset.CRLITE)
+
+    /** Whether any dataset that lists revoked or distrusted certificates has a source; `INTERMEDIATES` lists none. */
+    val hasRevocationSource: Boolean
+        get() =
+            Dataset.entries.any { dataset ->
+                when (dataset) {
+                    Dataset.CRLITE, Dataset.ONECRL, Dataset.CRLSET, Dataset.DENYLIST -> {
+                        hasLocalSource(dataset) || hasFetchingSource(dataset)
+                    }
+
+                    Dataset.INTERMEDIATES -> {
+                        false
+                    }
+                }
+            }
 }
 
 /** The spec §4 R checks that read the builder alone, in the order `Revokt.Builder.build()` documents them. */
