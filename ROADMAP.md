@@ -3,7 +3,7 @@
 
 # Roadmap
 
-**Current focus**: distrusting keys by algorithm (P-256), after M2's data sources. M3 to M5 and CEL come before 1.0.
+**Current focus**: recognising Merkle Tree Certificates (M5, step A), after M2's data sources. M3 to M5 and CEL come before 1.0.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any
@@ -24,11 +24,11 @@ follows the critical path in
 | [0.2](#02-a-working-engine) | A minimal working `Revokt`: path walker, signed Mozilla feed, in-memory updates | 4 weeks | ✅ done, not released |
 | [0.3](#03-usable-in-apps) | Usable in apps: durable store, OkHttp and Ktor bindings, Android, WorkManager | 5 weeks | 🚧 in progress |
 | [M2: 0.4](#m2-04-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets | | ✅ built, not released |
-| [Key distrust](#distrusting-keys-by-algorithm) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 designed |
 | [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 designed |
+| [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 designed |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 designed |
-| [CEL](#cel) | Conditions over dates and key hashes, and exemptions | | ⏳ not started |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
+| [More CEL](#more-cel) | Conditions over dates and key hashes, and exemptions | | ⏳ not started |
 | 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
@@ -128,31 +128,31 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 
 The milestones below come before 1.0, in this order. Each has a design note in [docs/design](docs/design/README.md).
 
-## Distrusting keys by algorithm
-
-An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. The rule is a
-CEL condition compiled to a small table, so the app needs no CEL library. Two ready-made conditions come first. The public
-compiler, for conditions an app writes itself, follows in the next release. Chrome and
-Firefox stop trusting P-256 CA keys in public chains on 2027-03-15.
-
 ## M5: Merkle Tree Certificates
 
 They are X.509 certificates with a new kind of signature. Step A recognises one that the platform accepted and says that no
 source can tell whether it is revoked. Checking the signature and the revoked ranges waits for the standard and for data.
 
+## CEL
+
+An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. The rule is a
+CEL condition that the new `revokt-cel` compiles to a small table, so the app needs no CEL library. The engine holds no condition
+of its own; the guide has tested P-256 examples to paste. Chrome and Firefox stop trusting P-256 CA keys in public chains on
+2027-03-15.
+
 ## M4: distrust
 
 A root is trusted only for certificates issued up to a date, from the dates Mozilla compiles into Firefox.
-
-## CEL
-
-Conditions over facts that do not fit a table, such as dates and key hashes, and exemptions written in CEL. They need a CEL
-runtime in the app, in an optional module.
 
 ## M3: Certificate Transparency
 
 CT policy checking from the SCTs in the certificate, over Mozilla's log list, with separate rules for what cannot be checked and
 for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
+
+## More CEL
+
+Conditions over facts that do not fit a table, such as dates and key hashes, and exemptions written in CEL. They need a CEL
+runtime in the app, in an optional module.
 
 ## 1.0
 

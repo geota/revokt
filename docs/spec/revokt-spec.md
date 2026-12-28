@@ -1671,11 +1671,11 @@ About 14 weeks. **M2** (0.4): preloading as a second candidate set, exhaustive r
 hits, OneCRL including anchors and its seed, denylist, CRLSet, `NOT_ENROLLED` split, the §5.2 residual closed,
 the walk of a leaf outside the keyability profile (§5.1 step 3), the eMudhra suite (§7.4); the M2 rules ship `REJECT` from 0.4, and the one-minor rule binds from 1.0 (onecrl.md §5). Then, before 1.0 and in
 this order, each promoted from its design note when it starts: the rules for choosing a path
-([evaluation.md](../design/evaluation.md)) and distrusting keys by algorithm with a CEL condition
-([policy.md](../design/policy.md)), its public compiler in the release after; recognising Merkle
+([evaluation.md](../design/evaluation.md)); recognising Merkle
 Tree Certificates (**M5**, step A, [merkle-tree-certificates.md](../design/merkle-tree-certificates.md): they are X.509 certificates and take the
-ordinary flow, so the `credentialType` and `NOT_APPLICABLE` that §4 reserves are dropped); per-anchor distrust (**M4**,
-[distrust.md](../design/distrust.md)); CEL conditions over facts that need a runtime, and CEL exemptions; CT (**M3**, [certificate-transparency.md](../design/certificate-transparency.md)).
+ordinary flow, so the `credentialType` and `NOT_APPLICABLE` that §4 reserves are dropped); distrusting keys by algorithm with a CEL condition and its compiler, `revokt-cel`
+([policy.md](../design/policy.md)); per-anchor distrust (**M4**, [distrust.md](../design/distrust.md)); CT (**M3**,
+[certificate-transparency.md](../design/certificate-transparency.md)); CEL conditions over facts that need a runtime, and CEL exemptions.
 
 ## 12. Approach 1 vs approach 2 for crema
 
