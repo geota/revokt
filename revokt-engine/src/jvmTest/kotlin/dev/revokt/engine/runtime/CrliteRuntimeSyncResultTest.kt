@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -238,5 +239,16 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         assertSame(clock, end.notRun)
         assertNull(end.fatal)
         assertNull(end.nextAtMillis)
+    }
+
+    @Test
+    fun `a start task whose clock is interrupted before the first sync says so with an ISE, the interrupt kept`() {
+        val runtime = runtime(seed = null, server = Server())
+        val clock = InterruptedException("clock")
+        val end = runtime.startTaskWithSync(loadSeed = false) { throw clock }
+        assertTrue(Thread.interrupted(), "the loader's interrupt is restored")
+        assertSame(clock, assertIs<IllegalStateException>(end.notRun).cause)
+        assertNull(end.firstSync)
+        assertNull(end.fatal)
     }
 }

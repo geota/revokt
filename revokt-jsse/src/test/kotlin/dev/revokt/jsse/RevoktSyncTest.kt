@@ -505,9 +505,21 @@ class RevoktSyncTest {
 
     @Test
     fun `a call joined to a start task whose first sync never ran fails with the clock's throwable`() {
+        val clockError = IllegalStateException("clock")
+        assertSame(clockError, joinedFirstSyncFailure(clockError))
+    }
+
+    @Test
+    fun `a call joined to a start task whose clock was interrupted fails with an ISE, as a later sync's does`() {
+        val interrupted = InterruptedException("clock")
+        assertSame(interrupted, assertIs<IllegalStateException>(joinedFirstSyncFailure(interrupted)).cause)
+        assertFalse(Thread.currentThread().isInterrupted, "the caller's thread was not interrupted")
+    }
+
+    /** What `syncBlocking()` throws when it joined a first sync whose clock read held, then threw [clockError]. */
+    private fun joinedFirstSyncFailure(clockError: Exception): Throwable? {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val clockError = IllegalStateException("clock")
         val loaderClock =
             object : Clock {
                 @Volatile var loaderReads = 0
@@ -528,13 +540,14 @@ class RevoktSyncTest {
         val held = bare().awaitDataMillis(0).also { it.clock = loaderClock }.openKeepingClock(feed)
         held.start()
         assertTrue(entered.await(10, TimeUnit.SECONDS))
-        val joined = held.syncAsync()
+        val joined = Waiter { held.syncBlocking() }
+        joined.awaitWaiting()
         release.countDown()
-        val failure = assertFailsWith<ExecutionException> { joined.get(10, TimeUnit.SECONDS) }
-        assertSame(clockError, failure.cause)
+        val failure = joined.outcome().exceptionOrNull()
         assertEquals(0, feed.requests.get(), "no first sync ran")
         timer.awaitCount(1)
         assertEquals(15 * minute, timer.entries.single().delayMillis, "the schedule goes on")
+        return failure
     }
 
     @Test

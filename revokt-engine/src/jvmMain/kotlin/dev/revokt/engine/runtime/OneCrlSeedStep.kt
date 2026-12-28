@@ -84,6 +84,37 @@ internal class OneCrlSeedStep(
     /** Whether the `ONECRL` dataset is this step's own (only the seed supplies it), not a fetching source's. */
     val owns: Boolean get() = seedOnly != null
 
+    /** The chain `sync()`'s seed re-check loads the part into ([recheck]): none beside a fetching source's updater. */
+    private val rechecked: DatasetChain? = seedOnly.takeIf { source == null }
+
+    /**
+     * Whether the last read of the seed that opened carried the part: from the header at each `start()` attempt
+     * ([beginAttempt]), then from each re-check's or reset's read ([noteRead]). A read that opens no archive changes
+     * nothing.
+     */
+    @Volatile
+    private var carried = false
+
+    /**
+     * The part as a dataset the seed re-check syncs, for the due-time gate (spec §5.1): null while the seed carries
+     * none, since a re-check then has nothing to load for it and writes no success.
+     */
+    val gated: DatasetChain? get() = rechecked?.takeIf { carried }
+
+    /**
+     * Whether the part, while the seed carries it, leaves every trigger due whatever its stored success (spec §5.1):
+     * its store read is unresolved, or its store step served no `live`.
+     */
+    val held: Boolean get() = gated?.let { it.unresolved || it.servedNoLive } == true
+
+    /**
+     * Notes whether [read], a re-check's or a reset's one read of the seed, carries the part ([carried]): called as soon
+     * as it was read, since a fault of either store can end the step before the part's own.
+     */
+    fun noteRead(read: SeedRead) {
+        if (read is SeedRead.Read) carried = read.oneCrl != null
+    }
+
     /**
      * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL`, and it left an
      * `ONECRL` generation published ([decoded]): the start task then runs it no more. Set only once that check passes, so
@@ -97,9 +128,14 @@ internal class OneCrlSeedStep(
     /**
      * A `start()` attempt begins (spec §4 S bullet): a retry after a decode that published nothing loads the part again,
      * and one beside a published part keeps it ([loadedSynchronously]); [enabled] is whether its header passed, so that
-     * the store step's re-runs read the seed ([DatasetChain.seedEnabled]) only then, as `CRLITE`'s do.
+     * the store step's re-runs read the seed ([DatasetChain.seedEnabled]) only then, as `CRLITE`'s do. [carries] is
+     * whether that header names a `seedFormat` with the part.
      */
-    fun beginAttempt(enabled: Boolean) {
+    fun beginAttempt(
+        enabled: Boolean,
+        carries: Boolean,
+    ) {
+        carried = carries
         if (snapshot.snapshot.datasets[Dataset.ONECRL]?.generationId == null) loadedSynchronously = false
         chain?.seedEnabled = enabled
     }
@@ -296,8 +332,8 @@ internal class OneCrlSeedStep(
      * The seed re-check of the part with no fetching source (spec §4 `sync`), when only the seed supplies it, over [read],
      * the read both parts' re-checks share, whatever the `CRLITE` part's store did: while its store read is unresolved
      * the chain runs again first (its failures counted through [count]), and a read that stays unresolved ends the part
-     * `FAILED` with `STORE_FAILED`, loading nothing; otherwise the loader's re-check ([SeedLoader.load]'s `sync`). Null
-     * when there is no such part.
+     * `FAILED` with `STORE_FAILED`, loading nothing; otherwise the loader's re-check ([SeedLoader.load]'s `sync`), whose
+     * written success lets the due-time gate skip again. Null when there is no such part.
      */
     fun recheck(
         nowMillis: Long,
@@ -313,7 +349,9 @@ internal class OneCrlSeedStep(
                 return Dataset.ONECRL to failed
             }
         }
-        return Dataset.ONECRL to loader.load(nowMillis, sync = true, read = read)
+        val load = loader.load(nowMillis, sync = true, read = read)
+        load.written?.let { chain.noteSuccess(nowMillis, it) }
+        return Dataset.ONECRL to load
     }
 
     /**
