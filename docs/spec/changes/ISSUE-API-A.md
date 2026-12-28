@@ -5,3 +5,5 @@
   - **`sslContext()` (trust-managers.md "No second `init`"; B183):** `init` on the returned context throws
     `KeyManagementException`. Before, it replaced revokt's trust manager for every client sharing the context
     (`CurrentContextTest`).
+  - **`OkHttpClient.revoktTrustManager()` (§4):** null too when the wired socket factory is paired with another revokt
+    trust manager. Before, it named a trust manager that no handshake ran (`RevoktOkHttpTest`).

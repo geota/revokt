@@ -877,8 +877,8 @@ tests; **live checks** are informational.
     `HandshakeEvaluationTest`'s) under `ENFORCE` fails the call with `RevoktCertificateException` in the cause chain
     and sends nothing; under `OBSERVE` the call succeeds with one event; a later `sslSocketFactory(...)` replaces
     revokt (`evaluations` stays 0) and `revoktTrustManager()` is null; `revoktTrustManager()` is also null for a
-    client whose socket factory was replaced while its revokt trust manager was kept, and for one whose factory is a
-    consumer wrapper around the wired one; two clients over the default delegate count once; an HTTP/2 request
+    client whose socket factory was replaced while its revokt trust manager was kept, for one that pairs a wired factory
+    with another revokt trust manager, and for one whose factory is a consumer wrapper around the wired one; two clients over the default delegate count once; an HTTP/2 request
     to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
     `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so

@@ -246,6 +246,21 @@ class RevoktOkHttpTest {
     }
 
     @Test
+    fun `revoktTrustManager is null for a wired factory paired with another revokt trust manager`() {
+        val revokt = builder().started()
+        val wired = OkHttpClient.Builder().revokt(revokt, delegate()).build()
+        val manager = assertNotNull(wired.revoktTrustManager())
+        // Another instance's, and another delegate's of the same instance: the factory's handshakes run neither.
+        for (other in listOf(builder().started().trustManager(delegate()), revokt.trustManager(delegate()))) {
+            val mixed = wired.newBuilder().sslSocketFactory(wired.sslSocketFactory, other).build()
+            assertSame(other, mixed.x509TrustManager)
+            assertNull(mixed.revoktTrustManager())
+        }
+        val again = wired.newBuilder().sslSocketFactory(wired.sslSocketFactory, manager).build()
+        assertSame(manager, again.revoktTrustManager(), "the pair as wired")
+    }
+
+    @Test
     fun `a wired client's socket factory as HttpsURLConnection's default fails JdkHttpFetcher's build() and fetch`() {
         // #480: ContextSocketFactory records itself, so the HttpsURLConnection fetchers refuse it too
         // (trust-managers.md).

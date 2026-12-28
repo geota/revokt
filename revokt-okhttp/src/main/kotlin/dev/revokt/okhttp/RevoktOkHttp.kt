@@ -46,7 +46,7 @@ public fun OkHttpClient.Builder.revokt(
     // returns that same instance.
     val context = revokt.sslContext(delegate)
     val trustManager = if (delegate == null) revokt.trustManager else revokt.trustManager(delegate)
-    return sslSocketFactory(ContextSocketFactory(context), trustManager)
+    return sslSocketFactory(ContextSocketFactory(context, trustManager), trustManager)
 }
 
 /**
@@ -57,10 +57,11 @@ public fun OkHttpClient.Builder.revokt(
 public fun OkHttpClient.withRevokt(revokt: Revokt): OkHttpClient = newBuilder().revokt(revokt).build()
 
 /**
- * This client's `x509TrustManager` when it is revokt's and its `sslSocketFactory` is the one [revokt] wired, else null
- * (spec §4), for a startup assertion that no later `sslSocketFactory(...)` replaced the wiring. It fails closed: a
- * client whose factory was replaced while its revokt trust manager was kept answers null, and so does one whose
- * factory is the consumer's own wrapper around the wired one, even where that wrapper still delegates to revokt's.
+ * This client's `x509TrustManager` when it is revokt's and its `sslSocketFactory` is one [revokt] wired over that same
+ * trust manager, else null (spec §4), for a startup assertion that no later `sslSocketFactory(...)` replaced the wiring.
+ * It fails closed: a client whose factory was replaced while its revokt trust manager was kept answers null, as does
+ * one that pairs a wired factory with another revokt trust manager, and one whose factory is the consumer's own wrapper
+ * around the wired one, even where that wrapper still delegates to revokt's.
  */
 public fun OkHttpClient.revoktTrustManager(): RevoktTrustManager? {
     val manager = x509TrustManager as? RevoktTrustManager ?: return null
@@ -73,5 +74,5 @@ public fun OkHttpClient.revoktTrustManager(): RevoktTrustManager? {
             // A cleartext-only client, whose getter throws: no TLS, so no revokt.
             return null
         }
-    return manager.takeIf { factory is ContextSocketFactory }
+    return manager.takeIf { factory is ContextSocketFactory && factory.trustManager === it }
 }
