@@ -19,7 +19,11 @@ public class ExemptionContext private constructor(
     /** The presented chain; never null before M5, which makes it null for a non-X.509 credential. */
     public val chain: PresentedChain? = requireNotNull(builder.chain) { "chain is not set" }
 
-    /** The verdict's path finding; for an empty reported path its `anchorSha256` is null. */
+    /**
+     * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, for an L1/L2 [rule],
+     * when the reported path runs through an expired or not yet valid certificate, since it is not the platform's. A custom
+     * predicate that matches a missing anchor matches in these cases too.
+     */
     public val path: Finding.Path = requireNotNull(builder.path) { "path is not set" }
 
     /**

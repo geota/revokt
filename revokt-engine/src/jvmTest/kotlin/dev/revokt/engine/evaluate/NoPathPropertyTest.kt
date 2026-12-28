@@ -73,6 +73,7 @@ class NoPathPropertyTest {
     private fun attack(
         rng: SplitMix64,
         anchor: Boolean,
+        spares: Boolean,
     ): Attack {
         val h = Honest()
         val w = h.w
@@ -123,9 +124,29 @@ class NoPathPropertyTest {
                     leaf(rng, h, parent, emptyList())
                 }
             }
+        if (spares) added += spares(rng, h, listed)
         val rest = rng.shuffled(added.map { it.der } + if (anchor) emptyList() else listOf(listed.der))
         return Attack(h, listed, listOf(leaf) + rest)
     }
+
+    /** One to three more certificates for [listed]'s name and key, not listed and not in date, under the other anchor. */
+    private fun spares(
+        rng: SplitMix64,
+        h: Honest,
+        listed: FixtureCert,
+    ): List<FixtureCert> {
+        val dates = listOf("250101000000Z" to "270101000000Z", "270201000000Z" to "290101000000Z")
+        return List(rng.nextInt(1, 4)) { n ->
+            val (from, to) = dates[rng.nextInt(2)]
+            val validity = TestDer.seq(TestDer.tlv(0x17, TestDer.ascii(from)), TestDer.tlv(0x17, TestDer.ascii(to)))
+            h.w.withValidity(validity) { h.w.cert("T$n", listed.subject, other(h).subject, listed.key, other(h).key) }
+        }
+    }
+
+    private val others = HashMap<Honest, FixtureCert>()
+
+    /** A second anchor of [h]'s world, never listed. */
+    private fun other(h: Honest): FixtureCert = others.getOrPut(h) { h.w.root("B", "Root B") }
 
     /** The parent's key, or none at all unless [sure]: a link that does not matter to the property may be broken. */
     private fun signer(
@@ -177,8 +198,9 @@ class NoPathPropertyTest {
         evidence: Pair<Dataset, PathEvidence>,
         policy: RevoktPolicy,
     ): Verdict {
+        val anchors = listOfNotNull(h.root, others[h]).map { it.der }
         val f =
-            WalkerFixture("np", "", presented, listOf(h.root.der), h.w.ok, ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND))
+            WalkerFixture("np", "", presented, anchors, h.w.ok, ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND))
         return Run.of(f, policy, layers(evidence)).evaluate().verdict
     }
 
@@ -189,10 +211,20 @@ class NoPathPropertyTest {
     @Test
     fun `nor does anything it adds under a listed anchor that is not presented`() = assertRejected(anchor = true)
 
-    private fun assertRejected(anchor: Boolean) {
+    /** onecrl.md §4 "In date": the spares give the chain clean paths, but none in date. */
+    @Test
+    fun `nor do certificates out of date for the listed one's name and key, under another anchor`() {
+        assertRejected(anchor = false, spares = true)
+        assertRejected(anchor = true, spares = true)
+    }
+
+    private fun assertRejected(
+        anchor: Boolean,
+        spares: Boolean = false,
+    ) {
         val seen = HashMap<PathStatus, Int>()
         for (seed in 1L..WORLDS) {
-            val attack = attack(SplitMix64(seed), anchor)
+            val attack = attack(SplitMix64(seed), anchor, spares)
             for (evidence in evidence(attack.honest, attack.listed)) {
                 for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
                     seen.merge(rejected(seed, attack, evidence, policy), 1, Int::plus)
@@ -203,6 +235,7 @@ class NoPathPropertyTest {
         for (status in listOf(PathStatus.FOUND, PathStatus.NO_ISSUER, PathStatus.PARSE_FAILED)) {
             assertTrue(seen.getOrDefault(status, 0) > WORLDS / 4, "$status is generated: $seen")
         }
+        others.clear()
     }
 
     /** The status [attack]'s chain is rejected with, as the honest chain is; fails when it is accepted. */

@@ -14,7 +14,7 @@ import dev.revokt.verify.verifyClassified
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
-/** What the L1/L2 layer tests on a decision that found no path (onecrl.md §4 "With no path"). */
+/** What the L1/L2 layer tests when no path was found (onecrl.md §4 "With no path"), or none in date ("In date"). */
 internal interface Unpathed<C : PathMatchCertificate> {
     /** Every presented certificate the parser reads, in presented order, read on first use. */
     val presented: List<C>
@@ -90,7 +90,8 @@ internal class PresentedUnpathed(
         }
 
     override fun issuedPresented(anchor: Cert): Boolean =
-        presented.any { mayHaveIssued(it, anchor) } || rejected.any { it == null || issued(it, anchor) { true } }
+        presented.any { mayHaveIssued(it, anchor) } ||
+            rejected.any { it == null || issued(it, anchor) { true } }
 
     /** Whether [parent]'s key signed [child]; when that is undecided, whether it can have and they are [related]. */
     private fun issued(
