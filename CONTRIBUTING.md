@@ -906,14 +906,17 @@ PGP fingerprint, a Gradle `trusted-key` snippet, `gh attestation verify`).
        maintainer finds out how it arose; the lane stays blocked until then.
   - **The denylist** (`revokt-denylist`, onecrl.md §3) is built by the same workflow's `denylist` job, read-only, and
     released by its `denylist-publish` job under the same switch, branch and environment, as `denylist-YYYY.MM.DD`. The
-    build job reads Chromium's `main` through Gitiles and rustls-webpki's newest release from crates.io (B173),
+    build job reads Chromium's `main` through Gitiles, rustls-webpki's newest release from crates.io (B173) and, for the
+    distrust dates in the same jar, NSS's `master` from GitHub (B199),
     verifies the `.crate` against the index checksum, and checks the file with the engine's own loader
     (`:revokt-denylist:verifyDenylistJar`, data/denylist/README.md); it releases only when the entries differ from the
     last release's, whose jar, fetched by release and asset id, must verify by both attestations from the commit its tag
     names first (`denylist_previous.sh`), the newest `denylist-*` tag being that release's. A release that drops
     entries fails unless a maintainer's dispatch names exactly them (`denylist-allow-removal`, B173). The publish job attests
-    the jar under SLSA provenance and `docs/attestation/denylist-v1.md` after checking the previous release is still the one
-    compared with, then drafts, reads back, claims the tag and publishes as the seed job does.
+    the jar under SLSA provenance and `docs/attestation/denylist-v2.md` after checking the previous release is still the one
+    compared with, then drafts, reads back, claims the tag and publishes as the seed job does. A failed rule of the distrust
+    dates keeps the last release's dates in the jar and fails the run's last job, `denylist-held`: read its reason in the
+    `denylist` job's warning, then change `data/denylist/distrust-history.json` in a PR (data/denylist/README.md).
 - The `0.x` promise: no compatibility promise before 1.0, but the API dumps are committed and every
   non-additive diff needs `!`, so the history shows every break on purpose.
 

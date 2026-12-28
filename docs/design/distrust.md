@@ -3,7 +3,8 @@
 
 # Per-anchor distrust dates (M4)
 
-Status: a design, not normative. Path selection, incomplete tests, anchor origin and the shadow are
+Status: built; the rules are the spec's §4.2 and onecrl.md §3. This is the design, not normative; B204 and B206 to B209 say where
+the build differs. Path selection, incomplete tests, anchor origin and the shadow are
 [evaluation.md](evaluation.md)'s. Section numbers are [the spec](../spec/revokt-spec.md)'s unless they name another
 file.
 
@@ -174,6 +175,9 @@ What remains is an app with the distrust file and no `INTERMEDIATES` generation,
 server that sends the Entrust cross-certificate and not another one. The two servers I tried under this root
 (`www.ssl.com` and SSL.com's test site) send the self-signed root instead. Others may not.
 
+**Found while building:** this search kept only certificates that CCADB marks for server authentication, and CCADB leaves the
+mark blank under a removed root. With those counted there are 79 certificates and three cases; core §4.2 lists them.
+
 So an exception for Mozilla's keys is not worth having. The narrowest fix, if a real server turns up, is to ship
 `336cd76b`'s DER as one named extra candidate for the re-walk: it must verify like any other certificate, so it can
 only find a real path. That is decision 3.
@@ -239,6 +243,8 @@ Needs evaluation.md §9 first.
 5. The spec: §5.1's "`DISTRUST`-unevaluable", §8's rows, §10's residual, and the exemption recipe.
 
 ## 10. Open decisions
+
+Each recommended answer was taken (B199 to B203, for the maintainer to confirm).
 
 1. **Whose dates.** Mozilla's (recommended). Chrome's are signed and arrive fast, but need verified SCTs, assume
    Chrome's own store, and constrain 44 roots, some undated at Mozilla. SCT dates wait for the CT design.

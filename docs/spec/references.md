@@ -835,6 +835,20 @@ Appendix A of the spec: what was verified against live sources and reference cod
     held 12 records citing Mozilla bug 2083382 for the eMudhra compromise: six by subject and key ("EM DV/OV/EV TLS
     CA - G3B" and "- G3C") and six by issuer "emSign Root TLS CA - G3" and serial; the corpus intermediates hold none
     of those subjects.
+- **M4: distrust dates** (core §4.2, onecrl.md §3; read 2026-12-27 and 2026-12-28):
+  - **NSS** at `b6ab982fbe6e7c7716317371648bab5045c5e0ec`, `lib/ckfw/builtins/certdata.txt` (SHA-256 `7feb7e59…`): 166 certificates and
+    as many trust objects; `CKA_NSS_SERVER_DISTRUST_AFTER` holds a date in 7, `CK_FALSE` in 158, and is absent from one (Entrust Root
+    Certification Authority - G4). 26 more keys had a date in an earlier commit and are gone (`tools/distrust_history.py`).
+  - **Firefox** at `75dd3802`: `security/certverifier/NSSCertDBTrustDomain.cpp` compares the leaf's `notBefore` with the date of the
+    root's exact certificate (lines 1186 to 1287) and exempts a root the user added (1346 to 1363).
+  - **Chromium** at `28653eed`: `net/cert/cert_verify_proc_builtin.cc` compares verified SCT times (lines 899 to 1021) and
+    exempts locally trusted roots (1024 to 1029).
+  - **OpenJDK** at `946c7a77`: `sun/security/validator/EntrustTLSPolicy.java` and `ChunghwaTLSPolicy.java` compare the leaf's `notBefore`
+    by the root's fingerprint; `java.security` lines 1480 to 1512 list the CAs.
+  - **CCADB**'s exports of 2026-10-25 (revokt-corpus `issuer/ccadb-all`), as of 2026-12-25: 79 live CA certificates issued by a dated
+    key, three of them for a key that leads to a root with no date (`tools/distrust_cross_signs.py`).
+  - **AOSP** `ca-certificates` at `pie-release`, `android10-release` and `android14-release`, read 2026-12-28: DigiCert Global Root G2 and G3
+    in all three; the GeoTrust and VeriSign roots in the first two.
 - **M2: OneCRL, the denylist and the path layer** (onecrl.md; read 2026-12-06 through the GitHub contents API and the
   local cargo registry):
   - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`):
