@@ -26,7 +26,8 @@ class DistrustHistoryFuzzTest {
             try {
                 val history = DistrustHistory.parse(data)
                 check((history.departed.keys + history.corrections.keys).all { isLowerHex(it, 64) }) { "a bad key" }
-                val dates = history.departed.values + history.corrections.values.filterNotNull()
+                val dates =
+                    history.departed.values + history.corrections.values.flatMap { listOfNotNull(it.after, it.answers) }
                 check(dates.all { it in 1..DistrustFile.MAX_SECONDS }) { "a date out of range" }
             } catch (_: DenylistJobException) {
                 // Refused.

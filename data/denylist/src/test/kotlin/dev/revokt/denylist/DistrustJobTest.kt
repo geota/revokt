@@ -65,6 +65,13 @@ class DistrustJobTest {
         after: String,
     ) = """{"spkiSha256":"$key","distrustAfter":$after,"nssCommit":"${"0a".repeat(20)}","reason":"a test"}"""
 
+    /** A correction to [after] of a date that is [answers]. */
+    private fun correction(
+        key: String,
+        after: String,
+        answers: String,
+    ) = entry(key, after).replace(",\"nssCommit\"", ",\"answers\":$answers,\"nssCommit\"")
+
     /** The recorded history with [corrections]. */
     private fun corrected(vararg corrections: String): ByteArray =
         history
@@ -214,13 +221,18 @@ class DistrustJobTest {
         )
         val c = "c".repeat(64)
         assertEquals(mapOf(a to 5L, c to 9L), dates(entry(c, "9"), ""))
-        assertEquals(mapOf(a to 4L, b to 7L), dates("", "${entry(a, "4")},${entry(b, "7")}"))
-        assertEquals(mapOf(a to 5L), dates(entry(c, "9"), entry(c, "null")), "a null date removes the root")
+        assertEquals(mapOf(a to 4L, b to 7L), dates("", "${correction(a, "4", "5")},${correction(b, "7", "null")}"))
+        assertEquals(mapOf(a to 5L), dates(entry(c, "9"), correction(c, "null", "9")), "a null date removes the root")
         for (key in listOf(a, b)) fails("in NSS's certdata.txt again") { dates(entry(key, "5"), "") }
-        fails("changes nothing") { dates("", entry(a, "5")) }
-        fails("changes nothing") { dates("", entry(b, "null")) }
+        fails("changes nothing") { dates("", correction(a, "5", "5")) }
+        fails("changes nothing") { dates("", correction(b, "null", "null")) }
+        fails("answers 6, and the date is 5 now") { dates("", correction(a, "4", "6")) }
+        fails("answers null, and the date is 5 now") { dates("", correction(a, "4", "null")) }
+        fails("answers is not a date or null") { dates("", correction(a, "4", "0")) }
+        fails("not exactly") { dates("", entry(a, "4")) }
+        fails("not exactly") { dates(correction(c, "9", "9"), "") }
         fails("not above") { dates("${entry(c, "9")},${entry(c, "9")}", "") }
-        fails("not above") { dates("", "${entry(b, "9")},${entry(a, "9")}") }
+        fails("not above") { dates("", "${correction(b, "9", "null")},${correction(a, "9", "5")}") }
         fails("has no date") { dates(entry(c, "null"), "") }
         for (after in listOf(
             "0",
@@ -263,7 +275,7 @@ class DistrustJobTest {
         for (loose in listOf(later, gone)) {
             val now = Nss.roots(loose).associate { it.spkiSha256 to it.after }
             val moved = before.filter { now[it.spkiSha256] != it.after }.map { it.spkiSha256 }.sorted()
-            val agreed = job(loose, corrected(*moved.map { entry(it, "${now[it]}") }.toTypedArray()))
+            val agreed = job(loose, corrected(*moved.map { correction(it, "${now[it]}", "${now[it]}") }.toTypedArray()))
             val out = agreed.build(version, last)
             assertNull(out.distrust.held)
             assertTrue(out.publish)
@@ -284,13 +296,33 @@ class DistrustJobTest {
         assertNull(job().build(version, fewer).distrust.held)
         assertTrue(job().build(version, fewer).publish)
         // A correction that names the root lets it go, and equal dates release nothing.
-        val dropped = job(history = corrected(entry(ENTRUST_G2, "null"))).build(version, last)
+        val dropped = job(history = corrected(correction(ENTRUST_G2, "null", "1733011199"))).build(version, last)
         assertNull(dropped.distrust.held)
         assertEquals(32, dropped.distrust.entries)
         assertTrue(dropped.publish)
         val same = job().build(version, last)
         assertNull(same.distrust.held)
         assertFalse(same.publish)
+    }
+
+    @Test
+    fun `a correction left behind does not undo a date NSS sets again`() {
+        val entrust = "\\062\\064\\061\\061\\063\\060\\062\\063\\065\\071\\065\\071\\132"
+        val attribute = "CKA_NSS_SERVER_DISTRUST_AFTER"
+        val dated = "$attribute MULTILINE_OCTAL\n$entrust\nEND\n"
+        val gone = edited { it.replace(dated, "$attribute CK_BBOOL CK_FALSE\n") }
+        val now = Nss.roots(gone).associate { it.spkiSha256 to it.after }
+        val moved = Nss.roots(certdata).filter { now[it.spkiSha256] != it.after }.map { it.spkiSha256 }
+        val agreed = corrected(*moved.sorted().map { correction(it, "null", "null") }.toTypedArray())
+        // Released without the date; then NSS has it again, and nobody took the correction out.
+        val second = job(gone, agreed).build(version, last)
+        assertNull(second.distrust.held)
+        val third = job(history = agreed).build("2027.01.04", second.released())
+        assertTrue("answers null, and the date is" in third.distrust.held.orEmpty(), third.distrust.held)
+        // Without it the date is released again.
+        val reviewed = job().build("2027.01.04", second.released())
+        assertNull(reviewed.distrust.held)
+        assertEquals(33, reviewed.distrust.entries)
     }
 
     @Test

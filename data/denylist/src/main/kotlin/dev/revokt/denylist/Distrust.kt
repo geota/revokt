@@ -23,14 +23,21 @@ import java.util.TreeMap
 
 /**
  * `data/denylist/distrust-history.json` (onecrl.md §3 "The distrust dates"), which people keep: [departed], the dated
- * roots NSS no longer holds, and [corrections], the maintainer's word on a key, null for no date.
+ * roots NSS no longer holds, and [corrections], the maintainer's word on a key.
  */
 internal class DistrustHistory private constructor(
     val departed: Map<String, Long>,
-    val corrections: Map<String, Long?>,
+    val corrections: Map<String, Correction>,
 ) {
+    /** The date a key gets, null for none, while the job reads [answers] for it, null for no date: another value needs another look. */
+    class Correction(
+        val after: Long?,
+        val answers: Long?,
+    )
+
     companion object {
         private val LISTS = setOf("departed", "corrections")
+        private const val ANSWERS = "answers"
         private val ENTRY = setOf("spkiSha256", "distrustAfter", "nssCommit", "reason")
         private val REASON = Regex("""[\x20-\x7e]{1,200}""")
 
@@ -48,23 +55,28 @@ internal class DistrustHistory private constructor(
                 fail("the distrust history's members are not exactly $LISTS")
             }
             val departed =
-                list(root["departed"], "departed").mapValues {
-                    it.value
-                        ?: fail("a departed root has no date")
+                list(root["departed"], "departed", ENTRY) { e, at ->
+                    date(e, "distrustAfter", at) ?: fail("a departed root has no date")
                 }
-            return DistrustHistory(departed, list(root["corrections"], "corrections"))
+            val corrections =
+                list(root["corrections"], "corrections", ENTRY + ANSWERS) { e, at ->
+                    Correction(date(e, "distrustAfter", at), date(e, ANSWERS, at))
+                }
+            return DistrustHistory(departed, corrections)
         }
 
-        private fun list(
+        private fun <T> list(
             value: JsonValue?,
             name: String,
-        ): Map<String, Long?> {
+            members: Set<String>,
+            read: (JsonObject, String) -> T,
+        ): Map<String, T> {
             val entries = value as? JsonArray ?: fail("the distrust history's $name is not an array")
-            val out = LinkedHashMap<String, Long?>()
+            val out = LinkedHashMap<String, T>()
             var last = ""
             for (i in 0 until entries.size) {
                 val e = entries[i] as? JsonObject
-                if (e == null || e.keys.toSet() != ENTRY) fail("the members of $name[$i] are not exactly $ENTRY")
+                if (e == null || e.keys.toSet() != members) fail("the members of $name[$i] are not exactly $members")
                 val key = (e["spkiSha256"] as? JsonString)?.value.orEmpty()
                 val commit = (e["nssCommit"] as? JsonString)?.value.orEmpty()
                 val reason = (e["reason"] as? JsonString)?.value.orEmpty()
@@ -72,15 +84,23 @@ internal class DistrustHistory private constructor(
                 if (key <= last) fail("$name[$i]'s spkiSha256 is not above the one before it")
                 if (!isLowerHex(commit, 40)) fail("$name[$i]'s nssCommit is not 40 lowercase hex")
                 if (!REASON.matches(reason)) fail("$name[$i]'s reason is not one line of ASCII")
-                val after = e["distrustAfter"]
-                val seconds = (after as? JsonInteger)?.toLongOrNull()
-                if (after != JsonNull && (seconds == null || seconds !in 1..DistrustFile.MAX_SECONDS)) {
-                    fail("$name[$i]'s distrustAfter is not a date or null")
-                }
-                out[key] = seconds
+                out[key] = read(e, "$name[$i]")
                 last = key
             }
             return out
+        }
+
+        private fun date(
+            entry: JsonObject,
+            member: String,
+            at: String,
+        ): Long? {
+            val value = entry[member]
+            val seconds = (value as? JsonInteger)?.toLongOrNull()
+            if (value != JsonNull && (seconds == null || seconds !in 1..DistrustFile.MAX_SECONDS)) {
+                fail("$at's $member is not a date or null")
+            }
+            return seconds
         }
     }
 }
@@ -191,7 +211,8 @@ internal class Distrust(
         /**
          * The date of each key: NSS's, then the departed roots', then the corrections. The lists never go stale: a
          * departed root NSS holds again, and a correction that changes nothing, fail the job. One that says what NSS says
-         * changes something while the [last] release says otherwise: it lets NSS's own looser date through ([compare]).
+         * changes something while the [last] release says otherwise: it lets NSS's own looser date through ([compare]). A
+         * correction answers one value of NSS's or the departed list's, and fails the job once that is another one.
          */
         fun dates(
             roots: List<Nss.Root>,
@@ -216,8 +237,24 @@ internal class Distrust(
                 }
                 out[key] = after
             }
+            correct(out, history, last)
+            return out
+        }
+
+        /** Applies the corrections of [history] to [out]. */
+        private fun correct(
+            out: TreeMap<String, Long>,
+            history: DistrustHistory,
+            last: DistrustFile?,
+        ) {
             val released = last?.anchors?.entries?.associate { it.key.hex() to it.value / 1_000 }
-            for ((key, after) in history.corrections) {
+            for ((key, correction) in history.corrections) {
+                val after = correction.after
+                if (out[key] != correction.answers) {
+                    fail(
+                        "the correction of $key answers ${correction.answers}, and the date is ${out[key]} now: review it",
+                    )
+                }
                 val agreed = released == null || released[key] == after
                 if (out[key] == after &&
                     agreed
@@ -226,7 +263,6 @@ internal class Distrust(
                 }
                 if (after == null) out.remove(key) else out[key] = after
             }
-            return out
         }
 
         /** A key of the last release that is gone, or whose date is later, needs a correction that names it. */

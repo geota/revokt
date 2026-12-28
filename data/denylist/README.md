@@ -25,7 +25,9 @@ weekly when the entries change. An app bundles the jar itself, and `start()` rea
   must load too and be older; the run releases only when the entries of either file differ, and fails when it drops an entry of the
   previous release's unless `-Prevokt.denylistAllowRemoval=<hex,...>` names exactly the dropped ones (B173);
 - each input's licence must be the text pinned by SHA-256 in build-logic (`DataArtifacts.DENYLIST_LICENCE_PINS`); a
-  changed notice fails the run with both hashes until the maintainer reviews and re-pins it.
+  changed notice fails the run with both hashes until the maintainer reviews and re-pins it. A re-pin of NSS's notice needs a run
+  whose dates succeed: until a release carries the new notice, a run that would hold the last release's dates fails as a whole, since that
+  release has the old one.
 
 **The distrust dates** (onecrl.md §3 "The distrust dates") come from NSS's `certdata.txt` at `master`'s commit and from
 [`distrust-history.json`](distrust-history.json). `Nss.kt` reads the first by a strict grammar; `Distrust.kt` has the rules. When one
@@ -34,8 +36,9 @@ fails, the jar keeps the previous release's `distrust.json`, `build/denylist/hel
 What to do then:
 
 - *a date is gone or later than the last release's*: read the NSS commit. A root that left the file: run the script below, and add
-  its entry to `departed`. A date that NSS moved or took back on purpose: add a `corrections` entry with the new date, or null, and the
-  reason; take the correction out again once a release holds it.
+  its entry to `departed`. A date that NSS moved or took back on purpose: add a `corrections` entry with the new date, or null, the
+  value of NSS's it `answers` and the reason; take the correction out again once a release holds it.
+- *a correction answers another value*: NSS changed the date since. Read the commit, then change the entry or take it out.
 - *a departed key is in `certdata.txt` again*: take it out of `departed`.
 - *a line is not of the grammar*: NSS changed the file's form. Read the change, then extend `Nss.kt`.
 
