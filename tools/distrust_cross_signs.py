@@ -7,8 +7,9 @@ the distrust date then rejects a chain the browser accepts, unless another certi
 when a key is added to `distrust.json`, and look at each case it prints before the release.
 
 It reads CCADB's exports, which are not in this repository (https://www.ccadb.org/resources, or `issuer/ccadb-all` of
-revokt-corpus): the all-records CSV and the PEM CSVs. A case is a live, unrevoked CA certificate for server
-authentication, issued directly by a key of `distrust.json`, whose own key is, or through its other certificates leads
+revokt-corpus): the all-records CSV and the PEM CSVs. A case is a live, unrevoked CA certificate that CCADB does not say
+is for something else than server authentication (it derives those bits from the root, so under a removed root they are
+blank), issued directly by a key of `distrust.json`, whose own key is, or through its other certificates leads
 to, a root of `certdata.txt` with server trust and no date.
 
   uv run --no-project python -I tools/distrust_cross_signs.py --dates distrust.json --certdata certdata.txt
@@ -84,7 +85,7 @@ def main(argv: list[str]) -> int:
 
     def live(r: dict) -> bool:
         return (r["Revocation Status"] == "Not Revoked" and r["Valid To (GMT)"] >= today
-                and "Server Authentication" in r["Derived Trust Bits"])
+                and (not r["Derived Trust Bits"] or "Server Authentication" in r["Derived Trust Bits"]))
 
     issuers: dict[str, set[str]] = {}
     for fingerprint, r in records.items():
@@ -108,12 +109,12 @@ def main(argv: list[str]) -> int:
     direct = [f for f, r in records.items()
               if live(r) and f in key and key[f] not in dated and key.get(r["Parent SHA-256 Fingerprint"].lower()) in dated]
     cases = [(f, undated_above(key[f])) for f in sorted(direct)]
-    print(f"{len(dated)} dated keys, {len(undated)} undated roots, {len(direct)} live server CA certificates issued by a dated key")
+    print(f"{len(dated)} dated keys, {len(undated)} undated roots, {len(direct)} live CA certificates issued by a dated key")
     for fingerprint, found in cases:
         if found:
             r = records[fingerprint]
             print(f"case {fingerprint}: {r['Certificate Name']}, issued by {r['Parent Certificate Name']}, "
-                  f"valid to {r['Valid To (GMT)']}; leads to {', '.join(sorted(found))}")
+                  f"valid to {r['Valid To (GMT)']}, bits {r['Derived Trust Bits'] or 'unknown'}; leads to {', '.join(sorted(found))}")
     return 0
 
 

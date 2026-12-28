@@ -170,7 +170,7 @@ internal class Distrust(
         DenylistJob.checkLicence(copying, Nss.NAME, "NSS's COPYING at $commit", licencePins)
         val kept = DistrustHistory.parse(history)
         val roots = Nss.roots(certdata)
-        val dates = dates(roots, kept)
+        val dates = dates(roots, kept, last)
         log("nss $commit: ${roots.size} roots, ${roots.count { it.after != null }} dated; ${dates.size} dates in all")
         val inputs = DistrustInputs(commit, sha256(certdata).hex(), sha256(history).hex())
         val file = fileBytes(version, inputs, dates)
@@ -189,11 +189,13 @@ internal class Distrust(
 
         /**
          * The date of each key: NSS's, then the departed roots', then the corrections. The lists never go stale: a
-         * departed root NSS holds again, and a correction that changes nothing, fail the job.
+         * departed root NSS holds again, and a correction that changes nothing, fail the job. One that says what NSS says
+         * changes something while the [last] release says otherwise: it lets NSS's own looser date through ([compare]).
          */
         fun dates(
             roots: List<Nss.Root>,
             history: DistrustHistory,
+            last: DistrustFile? = null,
         ): SortedMap<String, Long> {
             val out = TreeMap<String, Long>()
             for ((key, same) in roots.groupBy { it.spkiSha256 }) {
@@ -213,8 +215,14 @@ internal class Distrust(
                 }
                 out[key] = after
             }
+            val released = last?.anchors?.entries?.associate { it.key.hex() to it.value / 1_000 }
             for ((key, after) in history.corrections) {
-                if (out[key] == after) fail("the correction of $key changes nothing: remove it from the history")
+                val agreed = released == null || released[key] == after
+                if (out[key] == after &&
+                    agreed
+                ) {
+                    fail("the correction of $key changes nothing: remove it from the history")
+                }
                 if (after == null) out.remove(key) else out[key] = after
             }
             return out

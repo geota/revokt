@@ -250,6 +250,24 @@ class DistrustJobTest {
             assertTrue(ENTRUST_G2 in out.distrust.held.orEmpty())
             assertFalse(out.publish, "neither file is new")
         }
+        // NSS's own later date, or none, is let through by a correction that says the same, which is stale a release later.
+        val before = Nss.roots(certdata).filter { it.after != null }
+        for (loose in listOf(later, gone)) {
+            val now = Nss.roots(loose).associate { it.spkiSha256 to it.after }
+            val moved = before.filter { now[it.spkiSha256] != it.after }.map { it.spkiSha256 }.sorted()
+            val agreed = job(loose, corrected(*moved.map { entry(it, "${now[it]}") }.toTypedArray()))
+            val out = agreed.build(version, last)
+            assertNull(out.distrust.held)
+            assertTrue(out.publish)
+            assertTrue(
+                "changes nothing" in
+                    agreed
+                        .build("2027.01.04", out.released())
+                        .distrust.held
+                        .orEmpty(),
+            )
+            assertNull(job(loose).build("2027.01.04", out.released()).distrust.held)
+        }
         // An earlier date and a new root pass.
         val earlier = job(edited { it.replace(entrust, entrust.replaceFirst("\\064", "\\063")) }).build(version, last)
         assertNull(earlier.distrust.held)
