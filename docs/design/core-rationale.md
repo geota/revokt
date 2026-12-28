@@ -309,6 +309,9 @@ A leaf that is not strict DER is still not walked: G3B's time-bad leaves are `NO
 With no path to walk to, the layers test every presented certificate, and the anchors that issued one, instead (onecrl.md §4 "With no path", B180). The
 references need no such rule, since they reject a chain they cannot build.
 
+Nor do they need the rule for a path out of date (onecrl.md §4 "In date", B181): they refuse the certificate while they
+build. revokt runs after the platform has accepted the chain, so it keeps the path, and only stops counting it as clean.
+
 **Residual 15, the references.** mozilla::pkix evaluates that one path as well: it checks revocation only for the
 issuer of the path it built, and a failing check ends the search. webpki goes on past a revoked path to the next
 candidate, so it accepts the attacker's path in either order. M2's candidate order, presented certificates before the

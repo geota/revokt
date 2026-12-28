@@ -239,21 +239,67 @@ found paths gives one finding per (rule, certificate, record). PathHits are orde
 leaf to terminal, then by rule precedence (`PathLayerTest`); with no path, in presented order, then the anchors in snapshot order, then by
 rule precedence.
 
-**Aggregation.** A path is **clean** when it carries no hit of any path-level evidence rule (L1, L2 and, from M4, L5).
+**In date** (`InDateLayerTest`, fixtures (id1) to (id8); `NoPathPropertyTest`; `InDateEvidenceTest`, over the JDK's trust manager and TLS;
+B181). The walker does not look at validity dates, and the platform does. So without this rule a server could present its
+real chain, through a listed certificate, and an expired certificate, not listed, for the same CA name and key: the
+platform takes the real chain, and the path through the expired one would be the clean path.
+- **The rule.** A path the walk or the re-walk built is in date when every certificate above the leaf, a `PRELOAD`
+  terminal included and an anchor excepted, has a `notBefore` and a `notAfter` the parser read, and the clock lies
+  between them, both ends included (RFC 5280 §4.1.2.5). Expired and not yet valid are the same here. The leaf is on
+  every path, so its dates tell no path from another and are not looked at.
+- **An anchor's dates** are not looked at, as the platforms do not by default: the JDK's `PKIX` trust manager and
+  Conscrypt validate the certificates below the anchor only, and a store may hold an expired root on purpose.
+- **The clock** is the evaluation's one read (§5.1): the request's `nowMillis`, else the builder's `clock`. A clock that
+  throws is `ENGINE_ERROR(BOUNDARY)` before any walk (§5.5), so no path is judged by it.
+- **Paths taken as they are.** A `PLATFORM` chain, a `verifiedPath`, step 2's anchor leaf and a fallback path are in date
+  whatever their certificates say: the platform, the caller or the platform's own path builder validated them, perhaps
+  by another clock.
+- **What it changes.** A path out of date is never clean, and is not preferred over one in date ("Aggregation"). It is
+  still a path: with nothing listed the verdict, its status, its path and the keys L3 queries are what they would be
+  without this rule, except that a path in date found by the re-walk is reported in its place and its key is queried too.
+- **No path in date.** When no path aggregated is in date, the platform's path is none of them, since the platform
+  accepted the chain. Each rule with a hit on any path found then fires, a `PRELOAD` path's included, and what was
+  presented is tested as "With no path" says, beside those hits, so an expired certificate cannot stand in for a listed
+  one that revokt's issuer rules refuse either. A certificate the parser rejects and an
+  undecided link count as they do there. The cost: an honest chain is rejected when it has no path in date, carries such a
+  certificate, and the store holds a listed anchor, of a key family that fits where the certificate can be split.
+- **No path in date, and the re-walk's budget spent.** The status is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for a
+  first walk that finds no path within its budget: no reported path, every hit kept with `onReportedPath` false and its
+  rule beside it, the leaf-issuer keys still queried. Otherwise a server could hide a listed certificate that only the
+  preload holds, by spending the budget on expired certificates before the re-walk reaches it. An honest chain does not
+  come near the budget, on a wrong clock either: over 3,960 CA certificates of the issuer corpus, with the JDK 21 or the
+  AOSP store and Mozilla's 1,903 preload certificates, a re-walk that never stops explores at most 20 candidates with the
+  leaf and its CA presented, and 71 of the 256 with nine more certificates of the CAs above it.
+- **A wrong device clock** can put every path out of date though the platform, on another clock or a lenient trust
+  manager, accepted the chain. No L1 or L2 rule fires for that alone, and a path the walk found stays `FOUND` within the budget: L1 and L2 reject the chain only when a certificate
+  that was presented, that lies on a path found, or that is an anchor which issued a presented one, is listed. The cost:
+  a chain that carries a listed certificate it does not use, or has a clean path beside a listed one, is then rejected.
+  A chain only the PKIX fallback can build is another matter, and not this rule's: the fallback checks dates itself, so
+  under a wrong clock it finds no path and the chain ends `NO_ISSUER`, which `DEFAULT` allows and `STRICT` rejects.
+
+mozilla::pkix (`pkixcheck.cpp`, `CheckIssuerIndependentProperties`) and webpki (`src/verify_cert.rs:391-392`) check the dates of
+each certificate as they build, so a path out of date is never one of theirs. revokt cannot refuse it: the platform has
+accepted the chain, and a chain with nothing listed must not fail on revokt's reading of the clock.
+
+**Aggregation.** A path is **clean** when it is in date and carries no hit of any path-level evidence rule (L1, L2 and,
+from M4, L5).
 The paths aggregated are the `ANCHOR`-terminal ones, or the `PRELOAD`-terminal ones when no `ANCHOR` path was found (§4
 step 8). When one of them is clean no path-level rule fires and `Verdict.path` is the first clean one; when none is,
-`Verdict.path` is the first path with a hit and each path-level rule with a hit on it fires, a hit elsewhere firing no
-rule by itself (`PathLayerTest`, fixtures (pl1) to (pl4)). Whether a path is clean never depends on the policy: an
+`Verdict.path` is the first path with a hit, one in date before any other, and each path-level rule with a hit on it
+fires, a hit elsewhere firing no rule by itself unless no path is in date (`PathLayerTest`, fixtures (pl1) to (pl4)).
+When none is clean and none has a hit, `Verdict.path` is the first path found. Whether a path is clean never depends on the policy: an
 `ALLOW` outcome or an exemption applies afterwards, to the rules fired on `Verdict.path` (§8). Firefox reaches the same
 outcome by building around a listed issuer and rejecting a listed leaf (`pkixbuild.cpp:95-123, 205-210, 288-303`), Chrome by
 discarding a path that fails and trying more (BoringSSL `pki/path_builder.cc:1016-1033` at `3ee9d4fa`), and webpki by
 treating a distrusted key as a non-fatal error that moves to the next candidate (`src/error.rs:363-381`).
 
-**The re-walk** (`RewalkTest`, fixtures (pl5) to (pl8)). It runs only when no found path is clean and the hit is not on
-the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox rejects a listed leaf after building
+**The re-walk** (`RewalkTest`, fixtures (pl5) to (pl8)). It runs only when the first path is not in date, or has a hit
+and none on the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox rejects a listed leaf after building
 (`pkixbuild.cpp:354-358`). A CRLSet serial hit on the leaf stops it too, though it depends on the path's parent key:
-another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkRobustnessTest`). A
-first path that is incomplete with no hit runs none, since the trigger is a hit; its `ENGINE_ERROR` stands
+another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkRobustnessTest`).
+Past a first path that is not in date the search goes on whatever hits the leaf, since the leaf's rule may be allowed or
+exempt while the platform's path carries another rule's hit; the leaf's hits then count on every path found (`InDateLayerTest`). A
+first path in date that is incomplete with no hit runs none; its `ENGINE_ERROR` stands
 (`RewalkRobustnessTest`). It does not run for a fallback path or an `Evaluator.evaluate` `verifiedPath`, which are
 evaluated alone. On a `PLATFORM` chain it is decision step 5's walk, and the verdict's `source` is `MIXED` only when the paths found
 include one from the walk besides the platform's (`RewalkTest`, fixture (pl5)). It walks as step 5
@@ -263,17 +309,19 @@ path, as each reference stops at its first valid one. It yields every `PRELOAD` 
 the first walk keeps one because it reports one ([intermediates.md](intermediates.md) "The walk"). After a first walk
 whose path is `PRELOAD`, which ended with every candidate explored and no anchor reached, no `ANCHOR` path exists, so
 the re-walk stops at the first clean `PRELOAD` path instead (fixture (pl9); B150). It ends otherwise when the candidates are exhausted or a budget
-is spent (`rewalkEnd`, §4), and a spent budget never demotes the first walk's `Found`: the aggregation runs over the
-paths completed so far. `pathsFound` is the number of distinct paths found, paths compared by
+is spent (`rewalkEnd`, §4), and while an aggregated path is in date a spent budget never demotes the first walk's `Found`: the
+aggregation runs over the paths completed so far. With none in date it is `PATH_BUDGET_EXCEEDED` ("In date"). `pathsFound` is the number of distinct paths found, paths compared by
 their certificates' DER leaf to terminal, so the first walk's path, which the re-walk yields again, counts once
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.
 
 **Certificates that are not strict DER** (`WalkerPreloadHiddenHitTest`; B177). The walker skips them (§5.1), and
 re-encoding a certificate's unsigned envelope takes no key, so on a chain whose every path ends at a preload certificate
-it can cut the path at one below a listed certificate. Therefore, when the first walk's path is `PRELOAD` and a presented
+it can cut the path at one below a listed certificate. Beside a path out of date ("In date") it can likewise hide the
+platform's path, and with it a listed certificate that only the preload holds, or a listed anchor above one. Therefore,
+when the first walk's path is `PRELOAD`, or the reported path is not in date, and a presented
 certificate or an anchor is not strict DER, the paths are found once more, as the re-walk finds them but with those
-certificates as candidates, and each is tested with L1 and L2. When one carries no path-level rule beyond those already
+certificates as candidates, and each is tested with L1 and L2. When one in date, of the kind the re-walk stops at (`PRELOAD` after a `PRELOAD` first walk, else `ANCHOR`), carries no path-level rule beyond those already
 fired, a clean one where none fired, the decision stands, so a copy presented beside the honest certificate rejects
 nothing. When none does and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path ends at
 an anchor: no reported path, `pathsFound` 0, and each hit a `PathHit` with `onReportedPath` false. Unlike step 6's exit
@@ -287,7 +335,10 @@ form (B171).
 
 **Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
 `Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
-evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. When
+`Verdict.path` is not in date ("In date") it is not the platform's, so an exemption of an L1 or L2 rule sees it without its
+anchor and `anchorIn` does not match either: a server could otherwise present an expired certificate the exempt anchor
+issued beside a chain to another anchor. `Verdict.path` itself keeps the anchor, and other rules' exemptions see it. `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 

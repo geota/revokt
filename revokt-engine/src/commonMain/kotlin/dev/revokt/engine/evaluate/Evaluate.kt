@@ -18,6 +18,7 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.preload.PreloadIndex
@@ -354,6 +355,14 @@ private fun queryCrlite(
 }
 
 /**
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for an L1/L2 rule when that path is not
+ * in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another anchor, so a
+ * server could otherwise choose the anchor with an expired certificate.
+ */
+private fun PathDecision.pathFor(rule: Rule): Finding.Path =
+    if (inDate || rule !in PATH_LAYER_RULES.values) path else path.newBuilder().anchorSha256(null).build()
+
+/**
  * Step 8's exemptions (spec §4 `Exemption`, §8): one call per fired, exemptable `REJECT` rule with an exemption
  * registered in [policy], in `Rule.PRECEDENCE` order. The `PresentedChain` is built only once one is about to run, from the
  * decision's own parses so nothing is parsed twice.
@@ -385,7 +394,7 @@ private fun exempt(
                 .Builder()
                 .rule(rule)
                 .chain(presented)
-                .path(decision.path)
+                .path(decision.pathFor(rule))
                 .primedHost(input.host)
                 .nowMillis(now)
                 .dataStates(dataStates)

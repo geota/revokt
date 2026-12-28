@@ -2698,6 +2698,47 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `NOT_DER`: JDK 17, 21, 25 and 27 read them, and webpki and mozilla::pkix refuse them.
   - Firefox, webpki: no equivalent; a chain with no path is `ERROR_UNKNOWN_ISSUER` or `UnknownIssuer`.
 
+- 2026-12-27 (lead, #629; found by an external review): **a path the walker built through a certificate that is out of date is
+  never the clean path, and with no path in date the presented certificates are tested too (B181).** The walker does not
+  check validity dates and the platform does. A server that presents its real chain, through a listed certificate, and an
+  expired certificate, not listed, for the same CA name and key was accepted: the platform took the real chain, and
+  revokt's walk or re-walk found the other one clean. Reproduced over the JDK's trust manager and TLS for the denylist,
+  OneCRL and the CRLSet, on both walks, with an expired and with a not yet valid certificate.
+  - In date: every certificate above the leaf, a preload terminal included and an anchor excepted, is inside its validity
+    period, both ends included, at the evaluation's one clock read. The platform's own path, a `verifiedPath` and a
+    fallback path are taken as they are.
+  - An anchor's dates are not looked at: the JDK's `PKIX` trust manager and Conscrypt do not check them by default.
+  - A path out of date is still a path. The walk does not refuse it, so a chain with nothing listed keeps its verdict,
+    status, path and key, on a device with a wrong clock too. Considered and not taken: refusing the certificate in the
+    walk, as the references do. The chain would end `NO_ISSUER`, which `STRICT` rejects, and lose its CRLite key.
+  - The first path being out of date starts the re-walk, as a hit does. A path in date is reported before one that is not.
+  - With no aggregated path in date none is the platform's, so a hit on any path found fires, and what was presented is
+    tested as with no path (B180). Without that, an expired certificate would hide a listed one that revokt's issuer
+    rules refuse, reproduced on the JDK with a `pathLenConstraint`. An undecided link and a certificate that
+    cannot be split count as in B180: without that, a listed root's key signed a CA certificate revokt cannot read with
+    SHA-1, and the expired one hid it on the JDK. Accepted cost: an honest chain is rejected with no path in date, such a
+    certificate presented and a listed anchor in the store, of a fitting key family where the certificate can be split.
+  - A hit on the leaf ends the search only at a path in date. Its rule may be exempt or allowed, and past a path out of
+    date the platform's own could carry a denylisted CA that nothing tested. The leaf's hits count on every path found.
+  - An exemption of an L1 or L2 rule does not see the anchor of a reported path that is not in date, so `anchorIn` does not
+    match it. A server could otherwise pick the exempt anchor with an expired certificate it issued. An honest private CA keeps
+    its exemption when the platform went around an expired intermediate, since the re-walk then finds and reports the path
+    in date. Accepted cost: with the device's clock wrong, `exempt(ONECRL, anchorIn(X))` does not hold for a listed certificate under X. Exemptions of
+    other rules, `exemptAnchors` among them, are unchanged.
+  - Accepted cost: with every path out of date by the device's clock, a chain is rejected when it carries a listed
+    certificate it does not use, or has a clean path beside a listed one.
+  - When the re-walk spends its budget with no path in date the status is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, any
+    hits kept, as for the first walk. Without it a server could hide a listed certificate that only the preload holds.
+    It fails closed, and no honest chain is near it: over the issuer corpus's CAs with real stores and Mozilla's preload, a
+    re-walk that never stops explores at most 20 candidates, and 71 of the 256 with nine extra certificates.
+  - B177's second look, with the certificates that are not strict DER as candidates, also runs when the reported path is
+    not in date, and only a path of the kind the re-walk stops at lets the decision stand. Otherwise the listed parent of
+    a re-encoded certificate, held only in the preload, stayed hidden behind the expired one, which a platform that
+    remembers or fetches issuers could use.
+  - Narrows B129's clean-path aggregation and B180's "every chain with a path is unchanged".
+  - Firefox, webpki: both check each certificate's dates while they build, so such a path is never one of theirs. For an
+    anchor webpki has no dates to check; mozilla::pkix checks them (DIVERGENCES L8).
+
 - 2026-12-27 (lead, #624, for the maintainer to confirm): **`sslContext()` resumes no TLS session across a
   change of the data, the policy or the enforcement (B182).** A resumed handshake never calls the trust manager, so a
   leaf revoked after a first connection was accepted for up to 24 h (SunJSSE) or 8 h (Conscrypt), and the server chooses

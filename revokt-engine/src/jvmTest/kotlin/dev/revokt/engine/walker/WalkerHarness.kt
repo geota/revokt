@@ -145,7 +145,7 @@ internal object WalkerHarness {
             .build()
 
     const val SNAPSHOT_ID: Long = 41
-    const val NOW: Long = 1_780_000_000_000
+    const val NOW: Long = 1_800_000_000_000
 
     /** Runs [f] and asserts its expected Walk column. */
     fun check(f: WalkerFixture): Walk {
