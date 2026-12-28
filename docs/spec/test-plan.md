@@ -634,7 +634,9 @@ tests; **live checks** are informational.
   `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`, and so do a duration of
   −1 ns and an infinite one in every policy and `Staleness` method that takes one, Java and Kotlin; a policy that is an `ERROR` under
   `validate(ENFORCE)` has only `WARNING`s under `validate(OFF)`; a `PresentedChain` whose second certificate does not
-  parse → `size = 2`, `parsed(1) = false`, `der(1)` its bytes and its other fields empty; two `Verdict`s that differ
+  parse → `size = 2`, `parsed(1) = false`, `der(1)` its bytes and its other fields empty; an exemption over a
+  `verifiedPath` of three certificates reads all three as parsed, the ones behind an issuer the parser rejects included,
+  and none behind a leaf it rejects (`EvaluatorTest`); two `Verdict`s that differ
   only in `elapsedNanos` or `generationEpoch`, and two `SyncResult`s that differ only in `cause`, are equal;
   `validate()` with `ioDispatcher = Dispatchers.Unconfined` → V `IO_DISPATCHER_UNCONFINED`, a `WARNING` under both
   enforcements, and none for `Dispatchers.IO`; `RevoktLoggers.jul()` logs `DEBUG` at `FINE`, `INFO` at `INFO`, `WARN` at `WARNING` and `ERROR` at `SEVERE`;

@@ -17,9 +17,9 @@ import okio.ByteString.Companion.toByteString
  * fields revokt's own parser read from it, read once when the chain is built, so the chain is plain data. A certificate
  * revokt did not parse (it rejected it, or the evaluation stopped before reading it) keeps its [der] and has [parsed]
  * false; its [subject], [issuer], [spkiSha256] and [serial] are empty arrays and its [dnsNames] empty, so nothing
- * matches it. A value type: equality is by each certificate's bytes and [parsed] flag, which determine every other
- * field, and `ByteArray` getters return fresh copies. An index outside `0 until size` throws
- * `IndexOutOfBoundsException`.
+ * matches it. On an evaluation of `EvaluationRequest.verifiedPath` it is that path instead, leaf to anchor. A value type:
+ * equality is by each certificate's bytes and [parsed] flag, which determine every other field, and `ByteArray` getters
+ * return fresh copies. An index outside `0 until size` throws `IndexOutOfBoundsException`.
  */
 public class PresentedChain private constructor(
     builder: Builder,

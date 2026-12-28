@@ -11,3 +11,5 @@
     became 0, and so does an infinite `kotlin.time.Duration`, which became `Long.MAX_VALUE` ms (`RevoktPolicyTest`).
   - **`MozillaRemoteSettings.Builder.build()` (§4; B185):** throws for a `collection` of a dataset no Remote Settings sync
     reads, for no pinned root and for a pin that is not 32 bytes (`MozillaRemoteSettingsTest`).
+  - **`PresentedChain` on a `verifiedPath` (§4; B186):** every certificate the parser reads is shown to the exemptions as
+    parsed, where only the leaf and its issuer were. None is behind a leaf the parser rejects (`EvaluatorTest`).

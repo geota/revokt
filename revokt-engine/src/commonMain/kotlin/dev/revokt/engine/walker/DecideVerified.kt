@@ -85,7 +85,10 @@ internal fun decideVerified(
     notStrict?.let { return notDer(base, snapshotId, it, findings, parses) }
     // Step 2: only a leaf that is an anchor by bytes in the snapshot read at entry skips the keyability check.
     val unkeyable = if (path.size == 1 && index.isAnchorBytes(leaf)) null else leaf.keyabilityClause
-    val key = leafIssuerKey(leaf, issuers, parses)
+    // The exemptions see every certificate read, as they see a presented chain's. A leaf not read, and a path that is not
+    // strict DER, returned above.
+    issuers.forEachIndexed { i, r -> parses[i + 1] = (r as? CertificateParse.Parsed)?.certificate }
+    val key = leafIssuerKey(leaf, issuers)
     // A leaf outside the keyability profile keeps the path for L1/L2, as step 4's does, and is never queried (B170).
     val keys = if (unkeyable == null) listOfNotNull(key) else emptyList()
     val hashes = path.map { it.toByteString().sha256() }
@@ -117,17 +120,15 @@ internal fun decideVerified(
 }
 
 /**
- * The verified path's leaf-issuer key: the SPKI hash of its second certificate ([issuers]' first), kept in [parses], or
- * the [leaf]'s own for a one-certificate path; null when revokt cannot parse the second certificate.
+ * The verified path's leaf-issuer key: the SPKI hash of its second certificate ([issuers]' first), or the [leaf]'s own
+ * for a one-certificate path; null when revokt cannot parse the second certificate.
  */
 private fun leafIssuerKey(
     leaf: Cert,
     issuers: List<CertificateParse>,
-    parses: Array<ParsedCertificate?>,
 ): ByteString? {
     if (issuers.isEmpty()) return leaf.spkiHash
     val issuer = (issuers[0] as? CertificateParse.Parsed)?.certificate ?: return null
-    parses[1] = issuer
     return issuer.rawSpki().toByteString().sha256()
 }
 

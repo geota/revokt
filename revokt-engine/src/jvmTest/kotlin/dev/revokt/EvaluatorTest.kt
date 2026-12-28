@@ -8,7 +8,9 @@ import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.evaluate.engineErrors
 import dev.revokt.engine.evaluate.generation
+import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.served
+import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
@@ -367,8 +369,40 @@ class EvaluatorTest {
         val chain = assertIs<PresentedChain>(seen.single().chain)
         assertEquals(3, chain.size, "the reported path, not the presented chain")
         h.path.forEachIndexed { i, c -> assertContentEquals(c.der, chain.der(i)) }
-        assertEquals(listOf(true, true, false), List(3) { chain.parsed(it) }, "the leaf and the issuer were read")
+        assertEquals(listOf(true, true, true), List(3) { chain.parsed(it) }, "every certificate was read")
+        assertContentEquals(h.root.keyHash.toByteArray(), chain.spkiSha256(2))
         assertEquals("leaf.example", seen.single().host)
+    }
+
+    @Test
+    fun `a verified path's exemptions see each certificate read, and none behind a leaf that was not`() {
+        val seen = ArrayList<ExemptionContext>()
+        val policy =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.NOT_DER, Outcome.ALLOW)
+                .exempt(Rule.NO_DATA) {
+                    seen += it
+                    false
+                }.build()
+        val rig = EvaluatorRig(honest, policy = policy, generation = snapshot(noGeneration()))
+
+        fun parsed(vararg path: ByteArray): List<Boolean> {
+            seen.clear()
+            rig.evaluate(EvaluationRequest.Builder().verifiedPath(path.toList()).build())
+            val chain = assertIs<PresentedChain>(seen.single().chain)
+            return List(chain.size) { chain.parsed(it) }
+        }
+        val unread = nestedInSequence(h.root.der)
+        val unreadLeaf = nestedInSequence(h.leaf.der)
+        assertEquals(listOf(true, true, true), parsed(h.leaf.der, h.intermediate.der, h.root.der))
+        assertEquals(
+            listOf(true, true, false, true),
+            parsed(h.leaf.der, h.intermediate.der, unread, h.root.der),
+            "an issuer not read",
+        )
+        assertEquals(listOf(false, false, false), parsed(unreadLeaf, h.intermediate.der, h.root.der), "a leaf not read")
+        assertEquals(listOf(true, false, false), parsed(h.leaf.der, h.intermediate.der, garbage(40)), "NOT_DER")
     }
 
     @Test

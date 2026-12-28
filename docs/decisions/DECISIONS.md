@@ -2749,3 +2749,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - They throw from `build()`, not from the setter, as the class's other checks do. An empty `allowedDomains` still
     builds and still fails closed.
   - upki, webpki, Firefox: no equivalent looked up.
+
+- 2026-12-27 (builder's reading, API review batch A, for the lead to confirm): **on a `verifiedPath` the exemptions see every certificate revokt read (B186).**
+  Only the leaf and its issuer were shown as parsed, so an exemption that looks for a private CA higher up did not match,
+  while the testing factories and a presented chain show all of them.
+  - A certificate behind an issuer the parser rejects is shown, as in a presented chain. Behind a leaf the parser rejects
+    none is, as B180 has it, and on a path that is `NOT_DER` only the leaf is, as before.
+  - An exemption can now match where it did not. It only sees certificates of the path the caller says was verified.
+  - upki, webpki, Firefox: not applicable (no exemptions over a chain).
