@@ -112,25 +112,27 @@ internal class StoreLayout(
         return generationPrefix + name
     }
 
-    /** Whether the blob of [sha256] is stored, re-hashed against its key. */
-    fun blob(sha256: ByteString): BlobState {
-        val stored = storage.read(blobKey(sha256)) ?: return BlobState.ABSENT
-        return if (stored.toByteString().sha256() == sha256) BlobState.MATCH else BlobState.MISMATCH
+    /** Whether the blob [signed] names is stored: of its signed size, which caps the read, and re-hashed to its key. */
+    fun blob(signed: SignedBlob): BlobState {
+        val stored = storage.read(blobKey(signed.sha256), signed.size) ?: return BlobState.ABSENT
+        val matches = stored.size.toLong() == signed.size && stored.toByteString().sha256() == signed.sha256
+        return if (matches) BlobState.MATCH else BlobState.MISMATCH
     }
 
-    /** The blob of [sha256], re-hashed against its key: its bytes on a match, null when it is absent or mismatches. */
-    fun readBlob(sha256: ByteString): ByteArray? = checkedBlob(sha256)?.bytes
-
-    /** The blob [signed] names, re-hashed against its key and of its signed size: its bytes, or null. */
-    fun readBlob(signed: SignedBlob): ByteArray? = readBlob(signed.sha256)?.takeIf { it.size.toLong() == signed.size }
+    /** The blob [signed] names, of its signed size and re-hashed against its key: its bytes, or null. */
+    fun readBlob(signed: SignedBlob): ByteArray? = checkedBlob(signed)?.bytes
 
     /**
-     * Load's step 3 (spec §6.5) for one blob: the blob of [sha256] read and re-hashed against its key, as the
-     * [GenerationFiles.Checked] value that holds the immutable copy hashed, which Load hands to the engine without
-     * copying or hashing it again; null when it is absent or mismatches.
+     * Load's step 3 (spec §6.5) for one blob: the blob [signed] names, of its signed size and re-hashed against its key,
+     * as the [GenerationFiles.Checked] value that holds the immutable copy hashed, which Load hands to the engine
+     * without copying or hashing it again; null when it is absent or mismatches. The size is checked because a capped
+     * read of a longer file may itself re-hash.
      */
-    fun checkedBlob(sha256: ByteString): GenerationFiles.Checked? =
-        storage.read(blobKey(sha256))?.let { GenerationFiles.Checked.check(it, sha256) }
+    fun checkedBlob(signed: SignedBlob): GenerationFiles.Checked? =
+        storage
+            .read(blobKey(signed.sha256), signed.size)
+            ?.takeIf { it.size.toLong() == signed.size }
+            ?.let { GenerationFiles.Checked.check(it, signed.sha256) }
 
     /**
      * Stores [bytes] under the key of their SHA-256, unless that key already holds them: an existing blob is re-hashed
@@ -138,7 +140,7 @@ internal class StoreLayout(
      */
     fun putBlob(bytes: ByteArray): BlobWrite {
         val sha256 = bytes.toByteString().sha256()
-        val state = blob(sha256)
+        val state = blob(SignedBlob(sha256, bytes.size.toLong()))
         if (state == BlobState.MATCH) return BlobWrite.REUSED
         storage.write(blobKey(sha256), bytes)
         return if (state == BlobState.ABSENT) BlobWrite.WRITTEN else BlobWrite.REWRITTEN
@@ -159,7 +161,7 @@ internal class StoreLayout(
         require(bytes.size <= generationCap) { "a generation file of ${bytes.size} bytes is over $generationCap" }
         val name = GenerationFileJson.name(bytes)
         val key = generationKey(name)
-        val stored = storage.read(key)
+        val stored = storage.read(key, generationCap)
         if (stored == null || GenerationFileJson.name(stored) != name) storage.write(key, bytes)
         return name
     }
@@ -171,7 +173,7 @@ internal class StoreLayout(
      * content; a storage read that fails throws.
      */
     fun readGeneration(name: String): StoreRead<GenerationFile> {
-        val bytes = storage.read(generationKey(name)) ?: return StoreRead.Absent
+        val bytes = storage.read(generationKey(name), generationCap) ?: return StoreRead.Absent
         val file =
             GenerationFileJson
                 .read(bytes, name, generationCap)
@@ -217,12 +219,12 @@ internal class StoreLayout(
                 key.removePrefix(prefix).takeIf { key.startsWith(prefix) && GenerationNames.isSha256Hex(it) }
             }
 
-    /** [key]'s file through [decode], whose null means malformed. */
+    /** [key]'s file through [decode], whose null means malformed, as it is for one over the cap they share. */
     private fun <T> read(
         key: String,
         decode: (ByteArray) -> T?,
     ): StoreRead<T> {
-        val bytes = storage.read(key) ?: return StoreRead.Absent
+        val bytes = storage.read(key, RevoktLimits.MAX_JSON_BYTES) ?: return StoreRead.Absent
         return decode(bytes)?.let { StoreRead.Found(it) } ?: StoreRead.Malformed
     }
 

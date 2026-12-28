@@ -64,7 +64,10 @@ class OneCrlStartCommitTest {
             }
         }
 
-        override fun read(name: String): ByteArray? {
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? {
             if (heldRead) hold(name)
             return files[name]?.copyOf()
         }

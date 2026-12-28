@@ -2661,3 +2661,40 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     goes on to its other datasets (§6.5).
   - upki, webpki, Firefox and Chrome: no equivalent looked up. The rule is about `VirtualMachineError` on the JVM and
     about revokt's own two-dataset seed commit.
+
+- 2026-12-27 (lead, #622; found by an external review): **with no path, L1 and L2 test every presented certificate
+  and the anchors that issued one (B180).** `NO_ISSUER` and `PARSE_FAILED` allow in `DEFAULT`, and L1/L2 tested found paths only, so the holder of a
+  listed intermediate's key could issue a sub-CA revokt's issuer rules refuse and the platform accepts (an extKeyUsage
+  or name constraint the JDK does not enforce there, a self-issued CA past a `pathLenConstraint`), and every hit was
+  lost with the listed certificate in the handshake.
+  - The status, reason and `Verdict.path` stay; each hit is a `PathHit` off the reported path, and its rule fires beside
+    the status's. No clean-path rule applies.
+  - Every presented certificate counts, not only those linked by name: a name comparison that differs from the platform's
+    would reopen the hole. Accepted cost: an honest chain revokt cannot build that carries a listed certificate rejects.
+  - A CRLSet serial listed under another presented key or an anchor's counts only when that key verifies the
+    certificate, or it is the named issuer's and the verifier cannot decide. A serial is unique within its issuer only: the committed CRLSet lists
+    `01` to `05` under a public root, so without the check an honest private CA numbered from 1 was rejected, with
+    nothing listed. The platform verified the same link by signature, so the check gives an attacker nothing.
+  - A listed anchor that was not presented is the same hole one level up, reproduced on the JDK: its hits count when its
+    key verifies a presented certificate, one the parser rejects included. Where the verifier cannot decide, it must be
+    related to the certificate as a walker's candidate is and its key family must fit, so an unrelated listed anchor in
+    the store never rejects a chain whose certificates all read. A name is asked only there, and the canonical form is
+    SunJSSE's own.
+  - A presented certificate the parser rejects is verified by its envelope (TBS, algorithm, signature). Where that link
+    is undecided, or the certificate cannot be split or is over `MAX_CERT_BYTES`, every listed anchor in the store
+    counts, since nothing says who issued it. Accepted cost: a store that holds a listed anchor rejects a chain with no
+    path that carries such a certificate, whoever issued it.
+  - `INVALID` rules a key out only for what every verifier evaluates (PKCS#1 v1.5, the three PSS encodings and ECDSA, with
+    SHA-256, SHA-384 or SHA-512). Otherwise it may be a refusal of a signature the platform verifies (SHA-1, another PSS
+    salt), which would hide a listed key's own signature, so the link is undecided. The engine classifies this itself;
+    `VerifyResult` and a custom verifier's contract stay. Accepted cost: where two CAs share a name and one is listed, it
+    counts for what the other signed that way.
+  - At most `MAX_EXPLORED` distinct signatures are verified for this per decision; past that a link is undecided.
+  - Behind a leaf the parser rejects, a certificate past `MAX_PRESENTED` or `MAX_PRESENTED_BYTES` makes the status
+    `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for any other leaf, any hits kept.
+  - Supersedes B139's declined "testing every presented certificate when step 3 stops", whose reason, the references
+    fail only on certificates of a built path, holds only because they also fail without one; and, for presented
+    certificates, B167's "L1/L2 test only found paths". B129's clean-path aggregation is untouched wherever a path exists.
+  - An `Extension` not tagged SEQUENCE and an `extnValue` not tagged OCTET STRING are strict DER's `SHAPE`, so
+    `NOT_DER`: JDK 17, 21, 25 and 27 read them, and webpki and mozilla::pkix refuse them.
+  - Firefox, webpki: no equivalent; a chain with no path is `ERROR_UNKNOWN_ISSUER` or `UnknownIssuer`.

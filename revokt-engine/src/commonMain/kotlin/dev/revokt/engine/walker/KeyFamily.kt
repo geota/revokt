@@ -4,12 +4,13 @@
 package dev.revokt.engine.walker
 
 /**
- * The key families of spec §3 "Verifier contract", used only to order candidates in [CandidateIndex.related] (§5.1): a
- * candidate whose key can have produced the child's signature algorithm is tried first. Never a filter, so a table gap
+ * The key families of spec §3 "Verifier contract". They order candidates in [CandidateIndex.related] (§5.1): a
+ * candidate whose key can have produced the child's signature algorithm is tried first. With no path they also rule out
+ * an issuer whose key cannot have ([Unpathed]). An OID outside the tables is compatible with everything, so a table gap
  * costs verifications, not soundness.
  *
  * - [RSA]: the key `rsaEncryption`, the signatures RSA PKCS#1 v1.5 and `id-RSASSA-PSS`. An `id-RSASSA-PSS` key is
- *   [UNKNOWN]: the verifier refuses it (spec §3), so it has no family to be ordered by.
+ *   [UNKNOWN]: the verifier refuses it (spec §3), and the platform, which may not, lets it make any RSA signature.
  * - [EC]: the key `id-ecPublicKey`, the ECDSA signatures.
  * - [EDDSA], [ML_DSA], [SLH_DSA]: one OID names both the key and the signature, so a key is compatible with exactly
  *   its own OID.
@@ -56,7 +57,7 @@ internal enum class KeyFamily {
 
         fun ofSignature(signatureOid: String): KeyFamily = SIGNATURES[signatureOid] ?: SAME_OID[signatureOid] ?: UNKNOWN
 
-        /** Whether [candidate]'s key can have produced a [signatureOid] signature, as far as ordering is concerned. */
+        /** Whether [candidate]'s key can have produced a [signatureOid] signature, as far as the tables know. */
         fun compatible(
             candidate: Cert,
             signatureOid: String,

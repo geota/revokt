@@ -67,6 +67,16 @@ abstract class RevoktStorageContract {
     }
 
     @Test
+    fun `a read under a cap returns a file of the cap whole, and one byte past the cap of a longer one`() {
+        store.write("k", byteArrayOf(1, 2, 3, 4, 5))
+        assertContentEquals(byteArrayOf(1, 2, 3, 4, 5), store.read("k", 6))
+        assertContentEquals(byteArrayOf(1, 2, 3, 4, 5), store.read("k", 5))
+        assertContentEquals(byteArrayOf(1, 2, 3, 4), store.read("k", 3))
+        assertContentEquals(byteArrayOf(1), store.read("k", 0))
+        assertNull(store.read("absent", 3))
+    }
+
+    @Test
     fun `an empty file is a file`() {
         store.write("empty", byteArrayOf())
         assertContentEquals(byteArrayOf(), store.read("empty"))

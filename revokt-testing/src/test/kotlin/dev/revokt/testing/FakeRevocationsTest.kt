@@ -439,7 +439,10 @@ class FakeRevocationsTest {
         /** Writes and deletes so far. */
         val changes = AtomicInteger()
 
-        override fun read(name: String): ByteArray? = files[name]?.copyOf()
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? = files[name]?.copyOf()
 
         override fun write(
             name: String,

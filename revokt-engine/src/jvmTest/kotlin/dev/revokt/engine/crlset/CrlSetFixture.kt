@@ -136,10 +136,13 @@ internal class FaultyStorage(
     var afterWrite: (String) -> Unit = {}
     var fault: () -> Throwable = { IllegalStateException("injected store fault") }
 
-    override fun read(name: String): ByteArray? {
+    override fun read(
+        name: String,
+        maxBytes: Long,
+    ): ByteArray? {
         if (readFails.remove(name)) throw fault()
         onRead(name)
-        return inner.read(name)
+        return inner.read(name, maxBytes)
     }
 
     override fun write(

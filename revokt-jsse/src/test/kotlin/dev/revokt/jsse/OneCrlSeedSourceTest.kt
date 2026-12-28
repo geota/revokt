@@ -256,7 +256,10 @@ class OneCrlSeedSourceTest {
     private class OneCrlReadFails : dev.revokt.engine.store.StorageBackend {
         private val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
-        override fun read(name: String): ByteArray? {
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? {
             if (name == "onecrl/all/current") throw java.io.IOException("the disk refused $name")
             return files[name]?.copyOf()
         }

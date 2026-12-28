@@ -43,8 +43,11 @@ import okio.ByteString.Companion.toByteString
  * [Cert]s, or the [MatchKeys] of a `PLATFORM` or fallback path's own certificates, which may be neither presented
  * nor anchors; null at a position decide could not parse, and empty when there is no reported path. [rewalk] is
  * step 5's walk again for step 8's re-walk (onecrl.md §4), on a decision whose path a walk or the platform found, and
- * null wherever the re-walk never runs (a fallback path, a verified path, step 2's anchor leaf, no path).
+ * null wherever the re-walk never runs (a fallback path, a verified path, step 2's anchor leaf, no path). [unpathed] is
+ * what the L1/L2 layer tests instead on a `NO_ISSUER` or `PARSE_FAILED` decision with no path, or a chain cut at
+ * step 3 behind a leaf the parser rejects, and null on any other.
  */
+@Suppress("LongParameterList") // One parameter per part of the decision.
 internal class PathDecision(
     val path: Finding.Path,
     val detail: PathDetail,
@@ -55,6 +58,7 @@ internal class PathDecision(
     val parses: List<ParsedCertificate?>,
     val reportedPath: List<PathMatchCertificate?> = emptyList(),
     val rewalk: Rewalk? = null,
+    val unpathed: Unpathed<*>? = null,
 )
 
 /**
@@ -106,7 +110,8 @@ internal class StepFour(
  * - **Step 2:** a leaf equal by bytes to a parsed anchor is `FOUND` with the path `[leaf]`, keyed by its own SPKI.
  * - **Step 3:** the leaf is parsed once (§5.5): over `MAX_CERT_BYTES` is `PARSE_FAILED(OVERSIZE)` (checked before the
  *   parse), not strict DER (§9.2, [StrictDer]) `NOT_DER` with its clause, before step 2 (an anchor is held to the same
- *   rule), unparseable `PARSE_FAILED(STRUCTURE)` when its TLVs are strict DER; none of these is walked. Then more than `MAX_PRESENTED` certificates or more than
+ *   rule), unparseable `PARSE_FAILED(STRUCTURE)` when its TLVs are strict DER; none of these is walked,
+ *   and a `PARSE_FAILED` one with certificates past the next limits ends as they say. Then more than `MAX_PRESENTED` certificates or more than
  *   `MAX_PRESENTED_BYTES` of encodings as presented ([PresentedCertificates.encodedSize], measured without parsing) is
  *   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with no walk. Only then are the other certificates read and parsed; one
  *   the parser rejects, or whose read throws (anything but a fatal error), is dropped and counted in
@@ -294,6 +299,13 @@ private fun parseFailedDraft(reason: ParseReason): Draft =
             parseReason(reason)
     }
 
+/** The statuses `DEFAULT` allows with no path, on which L1 and L2 test what was presented (onecrl.md §4). */
+private val ALLOWED_WITHOUT_PATH = setOf(PathStatus.NO_ISSUER, PathStatus.PARSE_FAILED)
+
+/** Step 3's presented cut, with no walk. */
+private fun budgetDraft(): Draft =
+    Draft(PathStatus.PATH_BUDGET_EXCEEDED).apply { reason = PathReason.EXPLORATION_BUDGET }
+
 /** What step 6 found beyond the strict-DER walk and fallback: a path only through a certificate that is not, or a spent budget. */
 private sealed interface NotStrict {
     class Path(
@@ -324,6 +336,9 @@ private class Decider(
     /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
     private var unkeyable: KeyabilityClause? = null
 
+    /** The indices of the chain beside a leaf the parser rejects, once step 3 stopped at one that is not `NOT_DER`. */
+    private var besideLeaf: List<Int>? = null
+
     /** The first walk's verification memo, which the re-walk shares (onecrl.md §4). */
     private val memo: VerificationMemo = HashMap()
 
@@ -334,9 +349,8 @@ private class Decider(
         // parser checks MAX_CERT_BYTES before it parses.
         val leaf =
             when (val r = chain.parse(0)) {
-                // Unparseable: NOT_DER when its TLVs fail a strict-DER encoding clause, else PARSE_FAILED.
                 is CertificateParse.Failed -> {
-                    return stopped(unparsedDraft(r, chain.bytes(0)))
+                    return unparsedLeaf(r, presentedCut)
                 }
 
                 is CertificateParse.Parsed -> {
@@ -367,6 +381,20 @@ private class Decider(
             is Walk.NotFound -> notFound(walk, leaf)
             is Walk.Budget -> budget(walk, leaf)
         }
+    }
+
+    /**
+     * Step 3's exit for a leaf the parser rejects: `NOT_DER` when its TLVs fail a strict-DER encoding clause; else
+     * `PARSE_FAILED`, or the budget status when a certificate is past the presented limits and so would go untested.
+     */
+    private fun unparsedLeaf(
+        failed: CertificateParse.Failed,
+        presentedCut: Boolean,
+    ): PathDecision {
+        val draft = unparsedDraft(failed, chain.bytes(0))
+        if (draft.status == PathStatus.NOT_DER) return stopped(draft)
+        val beside = besideUnparsedLeaf(chain, presentedCut).also { besideLeaf = it }
+        return stopped(if (beside.size < chain.size - 1) budgetDraft() else draft)
     }
 
     /**
@@ -490,7 +518,7 @@ private class Decider(
     /** Step 3's `Budget(EXPLORATION_BUDGET)` without a walk: no CRLite query and no `FallbackNotUsed`. */
     private fun presentedCut(leaf: Cert): PathDecision =
         result(
-            base(PathStatus.PATH_BUDGET_EXCEEDED).apply { reason = PathReason.EXPLORATION_BUDGET },
+            budgetDraft(),
             keys = emptyList(),
             reported = emptyList(),
             leaf = leaf,
@@ -647,20 +675,6 @@ private class Decider(
             notUsed = (fallback as? Fallback.NotUsed)?.reason,
         )
     }
-
-    /**
-     * [read] of an issuer, or null when it throws anything but a fatal error (§5.5): that candidate is dropped, as
-     * webpki skips a candidate whose parse fails and NSS ignores an unusable intermediate, so one bad issuer never
-     * costs the leaf its verdict. An interrupt is kept ([absorb]).
-     */
-    @Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
-    private inline fun <T> issuer(read: () -> T): T? =
-        try {
-            read()
-        } catch (t: Throwable) {
-            absorb(t)
-            null
-        }
 
     /**
      * Step 6's PKIX fallback: `DISABLED` with none configured, `SKIPPED` over `FALLBACK_MAX_PRESENTED`, else one
@@ -835,10 +849,51 @@ private class Decider(
             parses.toList(),
             draft.reportedPath,
             draft.rewalk,
+            // The status as it leaves here, so no exit without a path can forget it.
+            if (reported.isEmpty() && (draft.status in ALLOWED_WITHOUT_PATH || besideLeaf != null)) {
+                val issued = besideLeaf ?: (1 until chain.size)
+                PresentedUnpathed(chain, issued, index, context.verifier, candidates.takeIf { besideLeaf == null })
+            } else {
+                null
+            },
         )
     }
 
     private fun WalkPath.hashes(): List<ByteString> = certs.map { it.bytesHash }
+}
+
+/**
+ * [read] of an issuer, or null when it throws anything but a fatal error (§5.5): that candidate is dropped, as
+ * webpki skips a candidate whose parse fails and NSS ignores an unusable intermediate, so one bad issuer never
+ * costs the leaf its verdict. An interrupt is kept ([absorb]).
+ */
+@Suppress("TooGenericExceptionCaught") // §5.5's rule: every throwable but a fatal error is caught
+internal inline fun <T> issuer(read: () -> T): T? =
+    try {
+        read()
+    } catch (t: Throwable) {
+        absorb(t)
+        null
+    }
+
+/**
+ * The indices of [chain] after a leaf the parser rejects that step 3's limits leave (onecrl.md §4 "With no path"): those
+ * within `MAX_PRESENTED`, in order while they fit `MAX_PRESENTED_BYTES`; all of them without the [cut]. The leaf is read
+ * already and one over `MAX_CERT_BYTES` is never parsed, so neither spends the bytes: a server cannot push the rest past
+ * the limit with one large certificate.
+ */
+private fun besideUnparsedLeaf(
+    chain: PresentedCertificates,
+    cut: Boolean,
+): List<Int> {
+    val all = 1 until chain.size
+    if (!cut) return all.toList()
+    var bytes = 0L
+    return all.takeWhile { i ->
+        val size = issuer { chain.encodedSize(i) } ?: 0
+        if (size <= RevoktLimits.MAX_CERT_BYTES) bytes += size
+        i < RevoktLimits.MAX_PRESENTED && bytes <= RevoktLimits.MAX_PRESENTED_BYTES
+    }
 }
 
 /** A decision's path as [Decider] builds it: the public finding's [status] and [reason], and the detail beside it. */

@@ -334,7 +334,10 @@ class ResetStateTest {
 
         @Volatile var failing = false
 
-        override fun read(name: String): ByteArray? = files[name]?.copyOf()
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? = files[name]?.copyOf()
 
         override fun write(
             name: String,

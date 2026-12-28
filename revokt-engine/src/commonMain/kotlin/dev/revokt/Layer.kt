@@ -5,7 +5,8 @@ package dev.revokt
 
 /**
  * The layer that produces a rule (spec §4). Growable: M3 adds `CT` (L4), M4 `DISTRUST` (L5). [DENYLIST] is L1 and
- * [ONECRL] and [CRLSET] are L2, the path layer that tests every certificate of every found path (onecrl.md §4).
+ * [ONECRL] and [CRLSET] are L2, the path layer that tests every certificate of every found path, or the presented ones
+ * and the anchors that issued one when a chain has none (onecrl.md §4).
  */
 public enum class Layer {
     PATH,

@@ -20,8 +20,15 @@ public interface StorageBackend {
      * The content of [name], or null when no file has that key. A read that fails throws; it never returns null, which
      * the loader takes to mean the file is absent (spec §6.5, #236). The array is the caller's own: the backend keeps no
      * reference to it, so nothing it does later changes it.
+     *
+     * Of a file longer than [maxBytes] it reads and returns the first `maxBytes + 1` bytes only. So a file damaged into
+     * any length costs no more memory than a sound one, and the caller, which refuses anything over its cap, takes it
+     * for malformed rather than absent (spec §6.5). The engine passes a cap at every read.
      */
-    public fun read(name: String): ByteArray?
+    public fun read(
+        name: String,
+        maxBytes: Long = Long.MAX_VALUE,
+    ): ByteArray?
 
     /** Replaces [name] with [bytes] atomically and durably before returning; [read] sees it only when complete. */
     public fun write(

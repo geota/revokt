@@ -74,11 +74,13 @@ class StoreLayoutTest {
         assertEquals(emptySet(), oneCrl.blobNames())
     }
 
+    private val signed = SignedBlob(StoreFixtures.sha256(fullBytes), fullBytes.size.toLong())
+
     @Test
     fun `an existing matching blob is reused, not rewritten`() {
-        assertEquals(BlobState.ABSENT, layout.blob(StoreFixtures.sha256(fullBytes)))
+        assertEquals(BlobState.ABSENT, layout.blob(signed))
         assertEquals(BlobWrite.WRITTEN, layout.putBlob(fullBytes))
-        assertEquals(BlobState.MATCH, layout.blob(StoreFixtures.sha256(fullBytes)))
+        assertEquals(BlobState.MATCH, layout.blob(signed))
         val writes = storage.writes.size
         assertEquals(BlobWrite.REUSED, layout.putBlob(fullBytes.copyOf()))
         assertEquals(writes, storage.writes.size)
@@ -89,22 +91,37 @@ class StoreLayoutTest {
         val sha = StoreFixtures.sha256(fullBytes)
         layout.putBlob(fullBytes)
         storage.write(layout.blobKey(sha), byteArrayOf(3, 0, 1, 2, 4))
-        assertEquals(BlobState.MISMATCH, layout.blob(sha))
+        assertEquals(BlobState.MISMATCH, layout.blob(signed))
         val writes = storage.writes.size
         assertEquals(BlobWrite.REWRITTEN, layout.putBlob(fullBytes))
         assertEquals(writes + 1, storage.writes.size)
         assertContentEquals(fullBytes, storage.read(layout.blobKey(sha)))
-        assertEquals(BlobState.MATCH, layout.blob(sha))
+        assertEquals(BlobState.MATCH, layout.blob(signed))
     }
 
     @Test
     fun `readBlob returns a blob's bytes only when they re-hash to its key`() {
         val sha = StoreFixtures.sha256(fullBytes)
-        assertNull(layout.readBlob(sha))
+        assertNull(layout.readBlob(signed))
         layout.putBlob(fullBytes)
-        assertContentEquals(fullBytes, layout.readBlob(sha))
+        assertContentEquals(fullBytes, layout.readBlob(signed))
         storage.write(layout.blobKey(sha), byteArrayOf(3, 0, 1, 2, 4))
-        assertNull(layout.readBlob(sha))
+        assertNull(layout.readBlob(signed))
+    }
+
+    @Test
+    fun `a blob of another size than its record's is refused, also when the capped read of it re-hashes`() {
+        // The stored file is the signed body and one byte more, and the record's size is one short of the body.
+        val short = SignedBlob(signed.sha256, signed.size - 1)
+        storage.write(layout.blobKey(signed.sha256), fullBytes + 9)
+        assertEquals(BlobState.MISMATCH, layout.blob(short))
+        assertNull(layout.checkedBlob(short))
+        assertNull(layout.readBlob(short))
+        // And a whole file that re-hashes, beside a record that declares more.
+        val long = SignedBlob(signed.sha256, signed.size + 1)
+        layout.putBlob(fullBytes)
+        assertEquals(BlobState.MISMATCH, layout.blob(long))
+        assertNull(layout.checkedBlob(long))
     }
 
     @Test

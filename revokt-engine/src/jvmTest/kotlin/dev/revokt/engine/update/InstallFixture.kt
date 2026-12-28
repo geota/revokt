@@ -37,9 +37,12 @@ internal open class InstallFixture {
         val writes = mutableListOf<String>()
         val deletes = mutableListOf<String>()
 
-        override fun read(name: String): ByteArray? {
+        override fun read(
+            name: String,
+            maxBytes: Long,
+        ): ByteArray? {
             failRead(name)?.let { throw it }
-            return inner.read(name).also { onRead(name) }
+            return inner.read(name, maxBytes).also { onRead(name) }
         }
 
         override fun names(): Set<String> {

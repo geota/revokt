@@ -207,7 +207,7 @@ internal class CrliteDatasetSync(
              * failure. The failure that ends the sync, or null.
              */
             fun fetch(r: CrliteRecord): SyncResult? {
-                if (stored { store.blob(r.attachment.sha256) } == BlobState.MATCH) return null
+                if (stored { store.blob(r.blob()) } == BlobState.MATCH) return null
                 val bytes = attachment(r) { return it }
                 val write = stored { store.putBlob(bytes) }
                 if (write == BlobWrite.REWRITTEN && r.attachment.sha256.hex() !in reads.countedBlobs) storeFailures++
@@ -217,7 +217,7 @@ internal class CrliteDatasetSync(
             /** [r]'s body for [buildIndex], which reads each once, from its blob, re-hashed. Its encoding is noted. */
             fun bytes(r: CrliteRecord): ByteArray {
                 val bytes =
-                    stored { checkNotNull(store.readBlob(r.attachment.sha256)) { "the blob of ${r.id} is gone" } }
+                    stored { checkNotNull(store.readBlob(r.blob())) { "the blob of ${r.id} is gone" } }
                 encodings[r.id] = encoding(bytes)
                 return bytes
             }

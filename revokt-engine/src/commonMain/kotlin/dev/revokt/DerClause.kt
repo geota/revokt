@@ -22,7 +22,8 @@ internal enum class DerClause {
 
     /**
      * An element X.509's DER grammar has no place for: bytes the parse ignored, a constructed unique id, a fourth element
-     * in `Certificate`, an element after the version INTEGER in `[0]`, or bytes after `Certificate`.
+     * in `Certificate`, an element after the version INTEGER in `[0]`, bytes after `Certificate`, or, in a certificate
+     * the parser rejects, an `Extension` not tagged SEQUENCE or an `extnValue` not tagged OCTET STRING.
      */
     SHAPE,
 

@@ -16,6 +16,10 @@ internal object StoreVersion {
     const val CURRENT: Int = 1
 
     private const val MAX_DIGITS = 9
+
+    /** The longest file [parse] accepts. */
+    const val MAX_BYTES: Long = MAX_DIGITS.toLong()
+
     private const val RADIX = 10
 
     /** The version [bytes] hold, or null when they are not exactly `[1-9][0-9]{0,8}`; never throws. */

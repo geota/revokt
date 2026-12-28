@@ -125,7 +125,8 @@ internal class CandidateIndex private constructor(
     fun isPreloadBytes(c: Cert): Boolean =
         preloadPart != null && c.bytesHash in preloadPart.bytes && c.bytesHash !in anchorBytes
 
-    private fun isRelated(
+    /** Whether [candidate] is related to [child], as the class doc says. */
+    fun isRelated(
         candidate: Cert,
         child: Cert,
     ): Boolean =
