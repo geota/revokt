@@ -69,6 +69,7 @@ verifier; non-JVM targets in 1.0.
 | `revokt-engine` `jvmMain` | jvm | `KotlinRevocationEngine` (the default engine) and its CRLite evaluation, the updater state machine and sync, the Remote Settings protocol and `MozillaRemoteSettings`, `RevoktStorage` (`@RevoktInternalApi` in 0.2; [0.3] a sealed type built by its factories), `RevoktStorage.inMemory()` and the store layout, `OwnershipCheck` and `NewerLayout`, the seed loader and archive reader, JVM-only until a second target is planned (the native compile checks the common parts only), `Staleness`, `RevoktPolicy` and its `Builder` (the public policy surface, with `java.time` members), `JvmStorage`, `actual canonicalSubject` (`X500Principal.getName(CANONICAL)`), `SeedSource` (`none`, `of`, `fromResource`, `bundled`), `SeedOpener` and `JvmSeedSource`, `JcaSignatureVerifier(provider)`, `PkixPathBuilderFallback`, `PlatformTrust` (both `@RevoktInternalApi` in 0.2), the `Rule → BasicReason` map (`java.security.cert`, so jvmMain; total over `Rule.entries`, asserted by the 0.1 golden fixture) and `RevoktCertificateException` beside it, `RevoktLoggers.jul()` | JDK |
 | `revokt-jsse` | jvm | `Revokt` facade and `Builder`, `RevoktTrustManager`, `JvmPlatformTrust`, `X509Certificate` adapters, `JdkHttpFetcher` (HttpsURLConnection over the platform's default TLS, the default `http` on the JVM; never on Android, §4) | `revokt-engine` |
 | `revokt-bc` *(optional)* | jvm | BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, composite OIDs and BC-only curves | `revokt-engine`, bcprov |
+| `revokt-cel` *(optional)* | jvm | `RevoktCel.compile`, the distrust-condition compiler (§4.1); for an app's tests, or a JVM that compiles at run time | `revokt-engine`, dev.cel:cel |
 | `revokt-okhttp` | jvm | `RevoktOkHttp.install(builder, revokt, delegate?)`, `OkHttpClient.Builder.revokt(…)`, `OkHttpClient.withRevokt(…)`, `OkHttpClient.revoktTrustManager()`, OkHttp-backed `HttpFetcher` | `revokt-jsse`, OkHttp 4.12+ / 5.x |
 | `revokt-ktor-core` | jvm | Ktor-backed `HttpFetcher` (refuses CIO on Android: R `CIO_ON_ANDROID`, §4) | `revokt-jsse`, ktor-client-core |
 | `revokt-ktor-okhttp`, `-ktor-cio`, `-ktor-java`, `-ktor-android` | jvm | One adapter per engine, no Ktor plugin (§5.4; Ktor's Android engine is a JVM artifact) | `revokt-ktor-core`, that engine; `revokt-ktor-okhttp` also `revokt-okhttp`, its OkHttp excluded for the engine's (`verifyPublishedOkHttp`) |
@@ -84,7 +85,7 @@ verifier; non-JVM targets in 1.0.
 **Dependency scopes**: `revokt-engine` is `api` in `revokt-jsse` and `revokt-jsse` is `api` in every binding (their types cross the builder signatures); `revokt-clubcard` `implementation` (MPL containment); Okio `implementation`;
 kotlinx-coroutines **`api`** (in signatures); `androidx.profileinstaller` `api` (android); AndroidX
 Lifecycle `compileOnly` with a `Class.forName` guard; OkHttp and Ktor engines `api` in their own
-binding only; bcprov `api` in `revokt-bc` only; no kotlinx-serialization.
+binding only; bcprov `api` in `revokt-bc` only; dev.cel `implementation`, in `revokt-cel` only (no CEL type is in its API); no kotlinx-serialization.
 
 **Seams are interfaces injected through the builder.** Any interface member added after 1.0 has a
 default body; an abstract addition is a major. One functional type per member.
@@ -651,14 +652,16 @@ remaining a subsequence.
 
 ### 4.1 Distrust conditions
 
-A `DistrustCondition` says which keys on a certificate path are distrusted. The engine reads it as a table, from JSON; an
-optional compiler from a CEL expression, `revokt-cel`, is to come. A policy takes one with `RevoktPolicy.Builder.distrustWhen`.
-The engine holds no condition of its own, and a policy without one never fires the two rules below.
+A `DistrustCondition` says which keys on a certificate path are distrusted. An app writes it in CEL; `revokt-cel` compiles it to
+a table; the engine reads the table with no CEL dependency. A policy takes one with `RevoktPolicy.Builder.distrustWhen`. The
+engine holds no condition of its own, and a policy without one never fires the two rules below.
 
 ```kotlin
 // revokt-engine, commonMain
 class DistrustCondition private constructor(…) { fun toJson(): String; companion object { @JvmStatic fun parse(json: String): DistrustCondition } }   // equals and hashCode below; toString() shows the expression
 enum class KeyAlgorithm { RSA, EC_P256, EC_P384, EC_P521, EC_OTHER, EC_UNNAMED, ED25519, ED448, ML_DSA, SLH_DSA, UNKNOWN }   // growable
+// revokt-cel
+object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition }
 ```
 
 **The facts**, asked about each certificate on a path. `facts` version 1 has these three, so a condition has 44 possible inputs:
@@ -793,6 +796,13 @@ verdict did not ask about, on the same generation. `shadowVerdict` is the verdic
 `shadowWouldRejects` counts what turning the condition on would reject. With no condition on either side the path is the same,
 and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set beside `ENGINE_ERROR` when it has a condition
 (`ShadowEvaluateTest`).
+
+**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals.
+`RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
+does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
+mixed types included; that is nested over 250 levels deep; that holds a string literal that is not a `KeyAlgorithm` name;
+whose evaluation fails on one of the 44 inputs; or whose compiled form
+`parse` refuses.
 
 **The compiled form** is JSON text:
 

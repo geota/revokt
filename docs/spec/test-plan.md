@@ -1147,7 +1147,9 @@ tests; **live checks** are informational.
   - `consumers/android-consumer` [its own build, AGP 8.10.0, minSdk 28, compileSdk 37] (§3, §11): an app depending on
     every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
     `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of
-    each in the debug APK), links them through R8 in the minified release build, and passes lint with `NewApi` fatal.
+    each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
+    `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition with the published `revokt-cel` and
+    compares it with the JSON the app's sources hold (§4.1).
   - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
@@ -1239,7 +1241,7 @@ tests; **live checks** are informational.
     `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for it; a known-interception SPKI on the path → no rule and no finding;
     a key of Chromium's compiled-in `kSPKIBlockList` absent from the file → no `CRLSET` hit (it is a `DENYLIST` hit,
     onecrl.md §3).
-- **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`):
+- **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`, so without `revokt-cel`):
   - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
     the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
     off the path; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a

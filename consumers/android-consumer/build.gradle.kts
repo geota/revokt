@@ -5,8 +5,8 @@ import java.util.zip.ZipFile
 
 // An Android app on the floor (spec §3, §11, Appendix A; test-plan.md `consumers/android-consumer`): the catalog's
 // agp-floor, minSdk 28, lint NewApi fatal, checkAarMetadata on. `check` dexes every published artifact an Android app
-// would use (verifyDex reads the debug APK), links them through R8 in the minified release build, and runs lint. Java
-// sources, so no Kotlin Gradle plugin.
+// would use (verifyDex reads the debug APK), links them through R8 in the minified release build, runs lint, and runs the
+// unit test that compiles a distrust condition with revokt-cel. Java sources, so no Kotlin Gradle plugin.
 plugins {
     alias(libs.plugins.android.application.floor)
 }
@@ -56,6 +56,9 @@ dependencies {
     implementation("dev.revokt:revokt-ktor-core")
     implementation("dev.revokt:revokt-ktor-okhttp")
     implementation("dev.revokt:revokt-ktor-android")
+    // The app reads a compiled DistrustCondition; only its unit test holds the CEL compiler (spec §4.1).
+    testImplementation("dev.revokt:revokt-cel")
+    testImplementation(libs.junit4)
 }
 
 // One class per artifact, as its dex type descriptor. A dex file stores every type descriptor in its string table, so
@@ -75,7 +78,7 @@ val expectedTypes =
 
 val verifyDex =
     tasks.register("verifyDex") {
-        description = "Fails unless the debug APK's dex files hold a class of every published artifact."
+        description = "Fails unless the debug APK's dex files hold a class of every published artifact, and none of CEL's."
         group = "verification"
         dependsOn("assembleDebug")
         val apkDir = layout.buildDirectory.dir("outputs/apk/debug")
@@ -98,6 +101,8 @@ val verifyDex =
                 "classes*.dex lack $missing: an artifact was not dexed. Check the dependency list in " +
                     "consumers/android-consumer/build.gradle.kts against the published modules (spec §3)."
             }
+            val cel = listOf("Ldev/cel/", "Ldev/revokt/cel/").filter { type -> texts.any { it.contains(type) } }
+            check(cel.isEmpty()) { "classes*.dex hold $cel: the CEL compiler belongs in the unit test only (spec §4.1)" }
             logger.lifecycle("android-consumer: ${dexBytes.size} dex file(s) hold every artifact (${expected.size})")
         }
     }

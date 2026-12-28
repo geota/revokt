@@ -17,9 +17,9 @@ import kotlin.jvm.JvmStatic
  * Which keys on a certificate path are distrusted (spec §4.1 "Distrust conditions"), as a table over the algorithm of a
  * certificate's key, whether the certificate is an issuer, and whether the platform ships the path's root.
  *
- * An app holds a condition as the text [toJson] writes and reads it with [parse]. An optional compiler from a CEL
- * expression, `revokt-cel`, is to come. Two conditions are equal when their tables are, whatever their expressions.
- * Immutable.
+ * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
+ * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
+ * tables are, whatever their expressions. Immutable.
  */
 public class DistrustCondition private constructor(
     private val expression: String,
@@ -114,7 +114,7 @@ public class DistrustCondition private constructor(
         }
 
         /**
-         * A compiler's way in: the condition whose table holds [distrusts]' answer for every input, or
+         * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answer for every input, or
          * [IllegalArgumentException] where [parse] would refuse it.
          */
         @RevoktInternalApi

@@ -42,6 +42,7 @@ includeBuild("build-logic")
 rootProject.name = "revokt"
 
 include(":revokt-bc")
+include(":revokt-cel")
 include(":revokt-clubcard")
 include(":revokt-engine")
 include(":revokt-jsse")

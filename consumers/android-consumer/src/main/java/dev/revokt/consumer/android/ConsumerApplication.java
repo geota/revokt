@@ -3,6 +3,7 @@
 package dev.revokt.consumer.android;
 
 import android.app.Application;
+import dev.revokt.DistrustCondition;
 import dev.revokt.SeedSource;
 import dev.revokt.android.AndroidHttpFetcher;
 import dev.revokt.android.AndroidPlatformTrust;
@@ -31,6 +32,16 @@ import okhttp3.OkHttpClient;
  * (fatal) reads each call. The fixture builds the app; nothing runs it.
  */
 public final class ConsumerApplication extends Application implements Revokt.Provider {
+    /** A distrust condition as an app holds it (spec §4.1): pasted from the unit test that compiles it. */
+    static final String CONDITION_JSON =
+            "{\"conditionFormat\":1,\"facts\":1,"
+                    + "\"expression\":\"cert.isIssuer && !(cert.key in [\\\"RSA\\\", \\\"EC_P384\\\", \\\"ML_DSA\\\"])\","
+                    + "\"distrusts\":{"
+                    + "\"EC_P256\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"EC_P521\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
+                    + "\"EC_OTHER\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"EC_UNNAMED\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
+                    + "\"ED25519\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"ED448\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
+                    + "\"SLH_DSA\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"UNKNOWN\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"]}}";
+
     private Revokt revokt;
 
     @Override
@@ -67,6 +78,9 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
                         });
         new KtorHttpFetcher(ktor);
         RevoktKtorOkHttp.revokt(new HttpClientConfig<OkHttpConfig>(), revokt, null);
+
+        // revokt-engine reads a compiled condition with no CEL in the app.
+        DistrustCondition.parse(CONDITION_JSON);
     }
 
     @Override

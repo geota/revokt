@@ -22,6 +22,9 @@
 "area/bc":
   - changed-files:
       - any-glob-to-any-file: ["revokt-bc/**"]
+"area/cel":
+  - changed-files:
+      - any-glob-to-any-file: ["revokt-cel/**"]
 "area/android":
   - changed-files:
       - any-glob-to-any-file: ["revokt-android/**"]
