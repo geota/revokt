@@ -19,6 +19,7 @@ internal object StrictDer {
     private const val OCTET_STRING = 0x04
     private const val SEQUENCE = 0x30
     private const val VERSION = 0xa0
+    private const val EXTENSIONS = 0xa3
     private const val CERTIFICATE_ELEMENTS = 3
     private const val SET = 0x31
     private const val CONSTRUCTED = 0x20
@@ -54,8 +55,8 @@ internal object StrictDer {
 
     /**
      * The first failing clause of bytes the parser rejects: an encoding clause (HEADER, BOOLEAN, INTEGER, BIT_STRING), or
-     * SHAPE for bytes after the top-level element, a fourth element in `Certificate` or an element after the version
-     * INTEGER in `[0]`, which webpki (`TrailingData`) and mozilla::pkix (`der::End`) reject too. Null when their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when
+     * SHAPE for bytes after the top-level element, a fourth element in `Certificate`, an element after the version
+     * INTEGER in `[0]`, or a mistagged `Extension` or `extnValue`, which webpki and mozilla::pkix reject too. Null when their TLVs are strict DER and only the X.509 grammar failed (`PARSE_FAILED(STRUCTURE)`), or when
      * there are no bytes at all (a platform certificate whose `getEncoded()` gave none), which hold no encoding to judge.
      */
     fun encodingViolation(der: ByteArray): DerClause? {
@@ -69,7 +70,7 @@ internal object StrictDer {
      * Walks [der] as one top-level TLV, adding each failing encoding clause to [failed]: a header that is not
      * single-octet, definite and minimal; universal tag 0 (end-of-contents, BER's only); a constructed universal type other
      * than SEQUENCE and SET; a BOOLEAN, INTEGER
-     * or BIT STRING whose content is not DER; bytes after the element, or a `Certificate` [overfull] (SHAPE). [walked] holds the input offsets of the
+     * or BIT STRING whose content is not DER; bytes after the element, or a `Certificate` that is [overfull] or has a [mistaggedExtension] (SHAPE). [walked] holds the input offsets of the
      * OCTET STRING contents also descended into.
      */
     private fun encoding(
@@ -84,7 +85,11 @@ internal object StrictDer {
             if (top.hasMore()) failed += DerClause.SHAPE
             visit(der, certificate, failed)
             if (certificate.tag and CONSTRUCTED != 0) {
-                if (certificate.tag == SEQUENCE && overfull(top.child(certificate))) failed += DerClause.SHAPE
+                if (certificate.tag == SEQUENCE &&
+                    (overfull(top.child(certificate)) || mistaggedExtension(top.child(certificate)))
+                ) {
+                    failed += DerClause.SHAPE
+                }
                 walk(der, top.child(certificate), walked, failed)
             }
         } catch (_: DerException) {
@@ -111,6 +116,28 @@ internal object StrictDer {
         val version = first.child(first.readAny(HeaderSite.VERSION))
         if (version.hasMore()) version.readAny(HeaderSite.VERSION_INTEGER)
         return version.hasMore()
+    }
+
+    /**
+     * Whether an element of the TBS's `Extensions`, in `Certificate`'s content [r], is not tagged SEQUENCE, or its
+     * `extnValue` is not tagged OCTET STRING. The JDK reads an `Extension` tagged SET and an `extnValue` tagged 4 in
+     * another class; webpki (`nested_of_mut`, `expect_tag`) and mozilla::pkix (`NestedOf`, `ExpectTagAndGetValue`)
+     * reject both.
+     */
+    private fun mistaggedExtension(r: DerReader): Boolean {
+        val tbs = r.readOptional(SEQUENCE, HeaderSite.TBS)?.let { r.child(it) } ?: return false
+        while (tbs.hasMore() && tbs.peekTag() != EXTENSIONS) tbs.readAny(HeaderSite.TBS)
+        val wrapper = tbs.readOptional(EXTENSIONS, HeaderSite.EXTENSIONS_WRAPPER)?.let { tbs.child(it) } ?: return false
+        val list = wrapper.readOptional(SEQUENCE, HeaderSite.EXTENSIONS)?.let { wrapper.child(it) } ?: return false
+        while (list.hasMore()) {
+            val extension = list.readAny(HeaderSite.EXTENSION)
+            if (extension.tag != SEQUENCE) return true
+            val e = list.child(extension)
+            if (e.hasMore()) e.readAny(HeaderSite.EXTENSION_OID)
+            e.readOptional(BOOLEAN, HeaderSite.EXTENSION_CRITICAL)
+            if (e.hasMore() && e.peekTag() != OCTET_STRING) return true
+        }
+        return false
     }
 
     /** Visits every TLV under [root], depth first with an explicit stack (no recursion, spec §9.2 D5). */

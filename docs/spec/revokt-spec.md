@@ -128,7 +128,7 @@ SHA-2, Ed25519/448, ML-DSA-44/65/87 (RFC 9881), SLH-DSA, composite as drafts set
 is never in `unsupportedOids()` and is `INVALID`, as `sha1WithRSAEncryption` is. Key OIDs:
 `rsaEncryption`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA; an `id-RSASSA-PSS` key is outside
 them, so `INVALID` under every provider.
-Key families (ordering only, used by `CandidateIndex.related()`, §5.1): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
+Key families (they order `CandidateIndex.related()`, §5.1, and rule out an issuer in onecrl.md §4 "With no path"): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
 ECDSA; EdDSA, ML-DSA, SLH-DSA, composite: key OID equals signature OID; unknown compatible with
 everything. Composite signatures are delegated to a provider owning the composite OID (BC; Conscrypt 2.7.0 and
 2.8.0 register 15 of them, Appendix A) or `UNSUPPORTED`.
@@ -706,7 +706,9 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    `PARSE_FAILED(OVERSIZE)` (checked before the parse), and a leaf the parser marks
    `producerKeyable == false` (the conservative keyability profile of §9.2, a function of the signed `tbsCertificate` alone; D8) → `PARSE_FAILED(PRODUCER_UNKEYABLE)` with its `keyabilityClause`:
    the leaf is never queried (counters zero; why, and the D8 gap: §10 item 8).
-   Walk and fallback do not run. `producerKeyable` gates the leaf only: an issuer candidate is never dropped for it.
+   Walk and fallback do not run. [M2] Behind a `STRUCTURE` or `OVERSIZE` leaf L1 and L2 still test the other presented
+   certificates, and when one of those is past `MAX_PRESENTED` or `MAX_PRESENTED_BYTES` the result is
+   `Budget(EXPLORATION_BUDGET)`, not `PARSE_FAILED` (onecrl.md §4 "With no path"). `producerKeyable` gates the leaf only: an issuer candidate is never dropped for it.
    `presented.size > MAX_PRESENTED` or summed DER > `MAX_PRESENTED_BYTES`, both over the raw presented chain before any candidate is dropped (`MAX_PRESENTED` bounds parsing, §10) → `Budget(EXPLORATION_BUDGET)` without a walk.
    - **[M2] A `PRODUCER_UNKEYABLE` leaf is walked.** From M2 such a leaf goes on through steps 4–6 as any leaf does (the
      presented cut above included), so the L1/L2 layers test the paths found at step 8 ([onecrl.md](onecrl.md) §4;
@@ -716,7 +718,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
        no hit, and `STRICT` still rejects it;
      - where it would be `PATH_BUDGET_EXCEEDED` (the presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or `NOT_DER`
        (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability: only junk reaches
-       the budget. L1/L2 test only found paths (§10 residual 19).
+       the budget. L1/L2 test nothing on these two statuses, which both presets reject.
 
      Step 7 queries no key for it, and the leaf stays "never queried". An L1/L2 hit fires its evidence rule, which
      comes before `PARSE_FAILED` in `Rule.PRECEDENCE`. In M1 nothing reads the paths, so the leaf stops here.
@@ -783,7 +785,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
    the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose M2 paths only L1/L2 read, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
-8. Rules fire from the path status, the CRLite results, the L1/L2 path evidence [M2] (onecrl.md §4), the `DataState`s
+8. Rules fire from the path status, the CRLite results, the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
+   `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
    `Verdict.rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
    increment once on it;
@@ -1171,7 +1174,9 @@ anchors (onecrl.md §4). A certificate on a found path that decide could not par
 throws, is an incomplete check, never a clean path: the boundary's `ENGINE_ERROR` fires beside the confirmed hits,
 which are the completed results of the matcher calls that returned (a call that throws contributes none of its
 records), the readable certificates and the other matchers are still tested, and an unavailable certificate never
-makes the next readable certificate its issuer.
+makes the next readable certificate its issuer. With no path, on `NO_ISSUER` or `PARSE_FAILED`, the layer tests every
+presented certificate the parser reads, and every anchor that issued one (onecrl.md §4 "With no path"): one that does not parse is not tested, and a
+matcher that throws is the same `ENGINE_ERROR`, neither hiding another certificate's hit.
 SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
 and `Evaluator.evaluate` (which throws `IllegalStateException` outside `STARTED`, §4, before any boundary) catch `Throwable` (every `VirtualMachineError` except `StackOverflowError` is rethrown; a `LinkageError` from a bad R8 config or a `StackOverflowError` is not a policy reject) into `ENGINE_ERROR`; the boundary closes at flow step 3, before event emission; **fired rules accumulate**: a throw after step 7 answered adds `ENGINE_ERROR` to the rules fired so far (`REVOKED` included) rather than replacing them, so a late failure is allow-safe by construction; `Verdict.path.status = NOT_WALKED` when
 the exception preceded the walk; the data rules and `dataStates`, computed before the boundary, are
@@ -1406,9 +1411,9 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `PATH_BUDGET_EXCEEDED` | unevaluable; one of goal 3's two stated exceptions | **reject** | reject | reject: exhaustion is `ERROR_UNKNOWN_ISSUER` | n/a | reject: webpki's budget error is fatal | decision steps 3, 5, 6 |
 | `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
-| `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139) |
+| `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139), and with no path so does one on any presented certificate (onecrl.md §4) |
 | `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6, 8 |
-| `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6 |
+| `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6; [M2] an L1/L2 hit on any presented certificate fires the evidence rule ahead of it (onecrl.md §4) |
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
@@ -1503,7 +1508,10 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      SCTs are not verified in M1: a forged covered SCT on a key
      outside a filter's universe gets an arbitrary answer, a residual.
   8. **Kept, with `PRODUCER_UNKEYABLE` widened.** `PARSE_FAILED` on the leaf allows in
-     `DEFAULT`, so a strict-DER leaf the Kotlin parser rejects is unchecked; one that is not strict DER is `NOT_DER`. The §9.2 differential parser oracle (D1, a 0.1 gate) is the mitigation.
+     `DEFAULT`, so a strict-DER leaf the Kotlin parser rejects has no revocation check; one that is not strict DER is `NOT_DER`. The §9.2 differential parser oracle (D1, a 0.1 gate) is the mitigation.
+     [M2] L1 and L2 still test the certificates presented with it and the anchors that issued one (onecrl.md §4 "With no
+     path"), and a chain past `MAX_PRESENTED` or `MAX_PRESENTED_BYTES` is `PATH_BUDGET_EXCEEDED`, as any other leaf's is.
+     Beside a certificate that cannot be read, this leaf included, every listed anchor in the snapshot counts.
 
      A leaf outside the §9.2 keyability profile is `PARSE_FAILED(PRODUCER_UNKEYABLE)` and is never queried (D8). That
      covers two kinds of leaf:
@@ -1539,6 +1547,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      candidate (§5.1 "PKIX fallback contract", Appendix A). It runs at most once per decision, only after a
      walk `NotFound` or `Budget`, and only on a chain of at most `FALLBACK_MAX_PRESENTED` (8) presented certificates,
      which bounds its presented input. `pkixFallback(false)` removes it where the policy allows (item 1).
+     [M2] With no path, L1 and L2 verify at most another `MAX_EXPLORED` signatures (onecrl.md §4 "With no path").
   10. **Coverage gap, every preset**: a certificate issued after the live filter's coverage `high`
      is `NOT_COVERED` and allowed; Firefox goes to OCSP there, revokt does not; with no ceiling in
      `DEFAULT` an update blackout leaves every newer certificate unchecked. The only closures are
@@ -1569,8 +1578,10 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
   15. **Constrained sub-CA.** The holder of an unconstrained CA key under a real anchor, which is any public CA, can
      certify a recovered key, and the walker then reports only that benign key whenever its path comes first in
      candidate order, the store's anchors and then the presented order, which the server controls: with the honest
-     intermediate presented after it too (fixtures (o) and (ar), "no limit, an unconstrained CA"). Such a key holder
-     can mint a fresh leaf for the name anyway. M2's candidate order, presented certificates before the preload, does
+     intermediate presented after it too (fixtures (o) and (ar), "no limit, an unconstrained CA"). While its CA is not
+     itself distrusted, such a key holder can mint a fresh leaf for the name anyway. Once the CA is listed by L1 or L2
+     that no longer holds, and it must not escape the listing: every path through the listed certificate carries the
+     hit, and with no path the layer tests it as presented (onecrl.md §4 "With no path"). M2's candidate order, presented certificates before the preload, does
      not close this: a preloaded honest intermediate comes after the attacker's presented one. The same order also
      picks between two SPKI encodings of one honest issuer key (an RSA key with NULL or with absent parameters): both
      verify the leaf and terminate without any attacker CA, CRLite keys by the hash of the SPKI's bytes, and only the
@@ -1580,9 +1591,10 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      presented first), under §5.1 "Why this is sound"; neither RFC 5280 self-issued exemption applies (from
      `pathLenConstraint`, and from the name constraints on a self-issued intermediate).
      **What a refusal means for the verdict.** A `NotFound` caused by these rules is `NO_ISSUER`, which `DEFAULT`
-     allows unchecked and `STRICT` rejects (§8). So a revoked leaf under a self-issued key-rollover CA that relies on
+     allows with no CRLite check and `STRICT` rejects (§8); [M2] L1 and L2 still test every presented certificate, so a
+     key holder cannot use a sub-CA these rules refuse to hide its own listed one (`NoPathEvidenceTest`). So a revoked leaf under a self-issued key-rollover CA that relies on
      the RFC 5280 exemption, under an EKU-limited issuer, or under an issuer whose nameConstraints refuse it (an
-     excluded directoryName subtree refuses every certificate), is accepted under `DEFAULT` without a revocation
+     excluded directoryName subtree refuses every certificate), is accepted under `DEFAULT` without a CRLite
      check; the same holds for a fallback path that spends the comparison bound. The walker test chains of
      github.com, letsencrypt.org, www.google.com and www.mozilla.org stay `Found` under the JDK verifier
      (`HonestCorpusWalkTest`). On the bindings the platform validates the chain first (step 1). How mozilla::pkix and
@@ -1609,7 +1621,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
   19. [M2] **An omitted listed intermediate on the Android plain delegate.** Where `verifiedChain` returns null,
      the platform may accept a chain whose missing OneCRL-listed intermediate is not in the preload (residual 6). If
      the fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path,
-     L1/L2 test nothing: for a keyable leaf the `NO_ISSUER` rule allows in `DEFAULT` and rejects in `STRICT`
+     L1/L2 test the presented certificates and the anchors that issued one (onecrl.md §4 "With no path"), and the
+     omitted one is neither: with no other hit, for a keyable leaf the `NO_ISSUER` rule allows in `DEFAULT` and rejects in `STRICT`
      (`EmudhraSuiteTest`). Android with the updated Conscrypt blocklist rejects eMudhra's "EM DV TLS CA - G3B"
      itself. The §8 enterprise recipe's `NO_ISSUER` exemption with `hostSuffixIn(corpDomains)` and `platformOnly()`
      is unchanged.

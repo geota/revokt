@@ -59,7 +59,7 @@ internal fun decideVerified(
         when (val r = CertificateParser.parse(path[0])) {
             is CertificateParse.Failed -> {
                 derViolation(path[0])?.let { return notDer(base, snapshotId, it, emptyList(), parses) }
-                return parseFailed(base, snapshotId, r.reason, emptyList(), parses)
+                return parseFailed(base, snapshotId, r.reason, path, parses)
             }
 
             is CertificateParse.Parsed -> {
@@ -149,12 +149,16 @@ private fun notDer(
         parses.toList(),
     )
 
-/** A `PARSE_FAILED` decision for a verified leaf the parser rejects: no key, no reported path, nothing queried. */
+/**
+ * A `PARSE_FAILED` decision for a verified leaf the parser rejects: no key, no reported path, nothing queried. The rest
+ * of [path] is left to the L1/L2 layer (onecrl.md §4 "With no path"): it holds its own anchor, so no snapshot is read,
+ * and it is ordered, so a certificate's issuer is the next one and nothing is verified.
+ */
 private fun parseFailed(
     base: Finding.Path.Builder,
     snapshotId: Long,
     reason: ParseReason,
-    findings: List<Finding>,
+    path: List<ByteArray>,
     parses: Array<ParsedCertificate?>,
 ): PathDecision =
     PathDecision(
@@ -166,8 +170,9 @@ private fun parseFailed(
         emptyList(),
         null,
         emptyList(),
-        findings,
+        emptyList(),
         parses.toList(),
+        unpathed = VerifiedUnpathed(path),
     )
 
 /**

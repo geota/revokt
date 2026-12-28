@@ -164,14 +164,68 @@ chain, step 2's anchor leaf, a fallback path, and every path the re-walk complet
 certificate from the leaf to the terminal is tested, the anchor or a `PRELOAD` terminal included, with the bytes the path
 holds: presented, the anchor snapshot's or the preload's, and on a `PLATFORM` or fallback path the platform's or the
 fallback's own certificates, which may be neither presented nor anchors. Each L1 and L2 dataset with a generation is
-tested; a dataset with none tests nothing, and a hit needs no other dataset. On the Android plain delegate, if the
-fallback does not complete a path and the decision ends `NO_ISSUER(PLATFORM_ONLY)` with no usable path, L1/L2 test
-nothing (§10 residual 19, `EmudhraSuiteTest`).
+tested; a dataset with none tests nothing, and a hit needs no other dataset.
+
+**With no path** (`NoPathLayerTest` and `NoPathAnchorTest`, fixtures (np1) to (np7); `NoPathPropertyTest`; `NoPathEvidenceTest`, over the JDK's
+trust manager and TLS; B180). When the decision ends `NO_ISSUER` or `PARSE_FAILED` with no path to test, L1 and L2 test
+every presented certificate the parser reads, and every anchor that issued a presented one, on every binding. Without
+this the holder of a listed CA's key could issue a sub-CA that revokt's issuer rules refuse and the platform accepts,
+and the listed certificate, presented in the same handshake or held as an anchor, would be tested by nothing.
+- **Which certificates.** All of them, the leaf included, not only those a name links to the leaf: the platform found
+  its path by its own rules, and a name comparison that differs from the platform's would reopen the hole. An honest
+  chain revokt cannot build that also carries a listed certificate it does not use is rejected; that cost is accepted.
+- **The outcome.** Each hit is a `PathHit` with `onReportedPath` false, and its rule fires beside the status's own. The
+  status, its reason and `Verdict.path` do not change. No clean-path rule applies: there is no path that could be clean.
+- **A CRLSet serial** needs its parent's key ([crlset.md](crlset.md)). With no path no certificate is known to be the
+  parent, and a serial is unique within its issuer only, so a serial listed under the key of another presented
+  certificate or of an anchor in the snapshot counts when that key verifies the certificate's signature, or may have
+  made it ("undecided" below).
+- **An anchor that was not presented** is listed in vain unless it is looked for: the platform needs no copy of it. Each
+  anchor in the snapshot is tested, without the serial clause, as a found path's terminal is, and a hit counts only when
+  the anchor's key verifies a presented certificate, so a listed anchor that merely is in the store rejects nothing.
+  A certificate the parser rejects is verified too, by its envelope alone: the TBS bytes, the outer
+  `signatureAlgorithm` and the signature. It names no issuer to compare, so an undecided link to it counts when the key's
+  family fits; and one whose envelope does not read either, or that is over `MAX_CERT_BYTES`, may be any anchor's, so
+  beside it every listed anchor in the snapshot counts. With every
+  presented certificate readable an unrelated listed anchor never rejects. The remaining cost, accepted: a store that
+  holds a listed anchor rejects a chain with no path that carries such an unreadable certificate, whoever issued it.
+- **An undecided link** is one where the verifier answers `UNSUPPORTED` or throws, one past the bound below, or one where
+  its `INVALID` may be a refusal. §3 has the verifier answer `INVALID` for much it never evaluates, and the platform
+  verifies some of it: JDK 17, 21, 25 and 27 by default accept a CA certificate signed with SHA-1, with SHA3-256, with
+  PSS on another salt length or MGF1 hash, or under an `id-RSASSA-PSS` key, and an ECDSA value whose INTEGER is negative
+  (`NoPathEvidenceTest`). `INVALID` therefore says that another key signed only for RSA PKCS#1 v1.5 and ECDSA with
+  SHA-256, SHA-384 or SHA-512 and no parameters, and for §3's three PSS encodings, under an `rsaEncryption` key or one on
+  P-256, P-384 or P-521, an ECDSA value being in range and strict DER (`EvaluableTest`). An undecided issuer counts only
+  if it is related to the certificate as a candidate is (§5.1: raw or canonical subject, or SKI; the canonical form is the
+  one SunJSSE compares) and its key's family (§3) can have made the signature. Every link the platform accepted passes
+  both. The cost: a listed CA whose name an unlisted one also bears counts for what the other signed that way.
+- **One known difference.** `revokt-bc` refuses an RSA modulus divisible by 3, which the JDK does not, and that counts as
+  "another key". It matters only for a listed CA whose own modulus has that factor, which its key holder cannot choose later.
+- **The bound.** Only a listed serial's parents and the listed anchors are verified, at most `MAX_EXPLORED` signatures
+  per decision, apart from the walk's; past that every link is undecided. A key whose family cannot have made the
+  signature is not verified, and a repeated certificate is verified once, so repeats spend nothing.
+- **Behind a leaf the parser rejects**, where step 3's presented cut never ran, the same limits bound what is parsed:
+  the certificates within `MAX_PRESENTED`, in order while their encodings fit `MAX_PRESENTED_BYTES`. The leaf and any
+  certificate over `MAX_CERT_BYTES`, which is never parsed, do not count toward the bytes. When a certificate is past
+  either limit the decision ends `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` in place of `PARSE_FAILED`, as any other
+  leaf's chain does there, and the certificates within the limits are still tested. They serve this layer only: the
+  exemptions' `PresentedChain` and the `DEBUG` line are as without it.
+- **A caller's `verifiedPath`** whose leaf does not parse is ordered and holds its anchor: the next certificate is the
+  parent, nothing is verified, and no snapshot is read.
+- **One failure hides nothing.** A certificate that does not parse is not tested, and a matcher that throws is the
+  boundary's `ENGINE_ERROR` beside every other hit (§5.5).
+- **What stays untested.** A certificate that was not presented, such as an intermediate the server omits and the
+  platform finds elsewhere (§10 residual 19, `EmudhraSuiteTest`); and a chain that ends `NOT_DER`, or `PATH_BUDGET_EXCEEDED`
+  with a leaf the parser reads, which both presets reject.
+
+This is stricter than the references, which test only the certificates of a path they build and fail when there is none:
+revokt's `DEFAULT` allows `NO_ISSUER` and `PARSE_FAILED`, so it must look at the certificates itself.
 
 **A leaf outside the keyability profile** (`PathLayerTest`, fixtures (pu1) to (pu3); B139) is walked like any leaf,
 so the layer tests its paths. Its status stays `PARSE_FAILED(PRODUCER_UNKEYABLE)` where any leaf's would be `FOUND` or
-`NO_ISSUER`, and no key is queried for it, so the re-walk adds no key for L3 (§5.1 decision step 3). A leaf that is
-not strict DER, does not parse or is oversize has no path, and the layer tests nothing for it.
+`NO_ISSUER`, and no key is queried for it, so the re-walk adds no key for L3 (§5.1 decision step 3). With no
+path found it is tested as "With no path" says, as is the chain of a leaf that does not parse or is oversize. A leaf
+that is not strict DER is `NOT_DER`, and the layer tests nothing for its chain.
 
 Firefox defers an end-entity error while it tests OneCRL on every issuer candidate (`pkixbuild.cpp:291-303, 344-357`;
 `NSSCertDBTrustDomain.cpp:476-513`). Chrome parses such a leaf and checks its CRLSet on every path
@@ -182,7 +236,8 @@ the leaf's own validity (`src/verify_cert.rs:66-75`).
 `certSha256` the SHA-256 of the certificate's DER, `onReportedPath` whether the certificate lies on `Verdict.path`, and
 `recordId` the OneCRL record's `id` (null for the denylist; [crlset.md](crlset.md) for CRLSet). A certificate on several
 found paths gives one finding per (rule, certificate, record). PathHits are ordered by path in the order found, then
-leaf to terminal, then by rule precedence (`PathLayerTest`).
+leaf to terminal, then by rule precedence (`PathLayerTest`); with no path, in presented order, then the anchors in snapshot order, then by
+rule precedence.
 
 **Aggregation.** A path is **clean** when it carries no hit of any path-level evidence rule (L1, L2 and, from M4, L5).
 The paths aggregated are the `ANCHOR`-terminal ones, or the `PRELOAD`-terminal ones when no `ANCHOR` path was found (§4
@@ -232,7 +287,7 @@ form (B171).
 
 **Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
 `Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
-evidence rules (§4; `RevoktPolicyTest`). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 
