@@ -28,6 +28,7 @@ internal class AlgorithmId(
  */
 internal object VerifierInput {
     private const val SEQUENCE = 0x30
+    private const val INTEGER = 0x02
     private const val OBJECT_IDENTIFIER = 0x06
     private const val BIT_STRING = 0x03
 
@@ -47,6 +48,32 @@ internal object VerifierInput {
             fields.requireEnd("SubjectPublicKeyInfo")
             algorithm
         }
+
+    /**
+     * The INTEGER contents `(r, s)` of the DER `Ecdsa-Sig-Value` (RFC 3279 §2.2.3) [der], or null for anything else: a
+     * SEQUENCE of exactly two INTEGERs and nothing after it, every length minimal and definite, every INTEGER minimal
+     * two's complement (a redundant leading `00` is not) and non-negative. Stricter than SunEC, which verifies a
+     * negative INTEGER read as unsigned (spec Appendix A, revision 54).
+     */
+    fun ecdsaSignature(der: ByteArray): Pair<ByteArray, ByteArray>? {
+        val context = ParseContext()
+        return read(der, context) { outer ->
+            val fields = outer.child(outer.read(SEQUENCE, HeaderSite.SIGNATURE_VALUE))
+            outer.requireEnd("Ecdsa-Sig-Value")
+            val r = integer(der, fields)
+            val s = integer(der, fields)
+            fields.requireEnd("Ecdsa-Sig-Value")
+            if (context.nonMinimal.isEmpty() && r != null && s != null) r to s else null
+        }
+    }
+
+    private fun integer(
+        der: ByteArray,
+        fields: DerReader,
+    ): ByteArray? {
+        val content = fields.read(INTEGER, HeaderSite.SIGNATURE_VALUE).content
+        return if (Keyability.minimalInteger(der, content) && der[content.start] >= 0) content.bytes(der) else null
+    }
 
     private fun algorithm(
         der: ByteArray,
@@ -81,10 +108,11 @@ internal object VerifierInput {
 
     private fun <T> read(
         der: ByteArray,
+        context: ParseContext = ParseContext(),
         block: (DerReader) -> T?,
     ): T? =
         try {
-            block(DerReader(der, 0, der.size, ParseContext()))
+            block(DerReader(der, 0, der.size, context))
         } catch (_: DerException) {
             null
         }

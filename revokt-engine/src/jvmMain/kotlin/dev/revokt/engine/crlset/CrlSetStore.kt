@@ -39,6 +39,11 @@ internal class CrlSetGeneration(
         index: Int,
     ): List<String?> = file.hits(path, index)
 
+    override fun hitsWithoutPath(
+        cert: PathMatchCertificate,
+        anyIssuer: ((PathMatchCertificate) -> Boolean) -> Boolean,
+    ): List<String?> = file.hitsWithoutPath(cert, anyIssuer)
+
     override fun toString(): String = "CrlSetGeneration(Sequence $sequence, version $version in $name)"
 }
 

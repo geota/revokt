@@ -470,7 +470,26 @@ tests; **live checks** are informational.
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never `NO_ISSUER`, `walkerReason = NO_CANDIDATE` and one `FallbackNotUsed`;
   **(pu3)** that leaf with (y)'s 254 decoys → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with `keyabilityClause =
   EXTENSION`; over `MAX_PRESENTED` → `PATH_BUDGET_EXCEEDED` without a walk; a leaf that is not strict DER (a UTCTime
-  `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(y2)** the same chain with 65 junk carrying the root's name and the
+  `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(np1)** leaf → X → I
+  → A with X an extKeyUsage-limited sub-CA of I, which the walker refuses, and I listed by the denylist, OneCRL or the
+  CRLSet → that rule fires in both presets, `rules` = {it, `NO_ISSUER`}, one `PathHit(I, onReportedPath = false)`, the
+  status, reason and empty reported path as without a listing; nothing listed → `NO_ISSUER` alone; **(np2)** the leaf and
+  an unrelated presented certificate listed → both hit; **(np3)** a CRLSet serial listed under the key that signed
+  the certificate, an anchor's that is not presented or a presented one's that is not next → `CRLSET`; under a presented
+  or anchor key that did not sign it, its own, or one neither presented nor an anchor's → no hit; under the
+  named issuer's key when the link is undecided (the verifier is `UNSUPPORTED`, throws, or is `INVALID` for an algorithm it may refuse) → `CRLSET`; **(np4)** a `STRUCTURE` or `OVERSIZE` leaf, or an unparsed
+  `verifiedPath` leaf, presented with a listed I → its rule beside `PARSE_FAILED`; **(np5)** the (pu1) leaf under X → the
+  same, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`; on a clean path with an unrelated listed certificate presented → no
+  hit; **(np6)** the (np4) leaf with I the last certificate within `MAX_PRESENTED`, or within `MAX_PRESENTED_BYTES`, →
+  rejected, and one past either → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, a hit within them kept, a
+  certificate over `MAX_CERT_BYTES` and the leaf spending no bytes; **(np7)** the (np1) chain one level up: X issued by a
+  listed anchor A that is not presented → `PathHit(A, onReportedPath = false)` and its rule, X or the leaf rejected by
+  the parser included; another anchor listed → no hit; X's signature undecided → a hit only for a listed anchor related
+  to X whose key family fits; X signed by A with SHA-1, SHA3-256, PSS of another salt or MGF1 hash, or a negative ECDSA
+  INTEGER, `INVALID` to the verifier and accepted by the JDK → a hit for A and none for an unrelated anchor; an undecided signature on a certificate the parser rejects, or a presented certificate
+  that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
+  key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
+  holder adds makes the verdict an accept, for each dataset and preset; **(y2)** the same chain with 65 junk carrying the root's name and the
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
@@ -1516,7 +1535,10 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   mozilla::pkix `BitStringWithNoUnusedBits`).
 - `SHAPE`: no element the parse ignored, no constructed `issuerUniqueID` or `subjectUniqueID`, no fourth element in
   `Certificate`, nothing after the version INTEGER in `[0]`, and no bytes after
-  `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`).
+  `Certificate` (webpki `TrailingData`, mozilla::pkix `der::End`); every element of `Extensions` tagged SEQUENCE and
+  every `extnValue` tagged OCTET STRING (webpki `nested_of_mut`, `expect_tag`; mozilla::pkix `NestedOf`,
+  `ExpectTagAndGetValue`). JDK 17, 21, 25 and 27 read an `Extension` tagged SET and an `extnValue` tagged `0x64`, `0xa4`
+  or `0xe4`.
 - `TIME`: both times `YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ` with a valid date and time and a year of 1970 or later, as
   webpki (`time.rs`) and mozilla::pkix (`TimeChoice`) read them, both of which reject an earlier year.
 - `ALGORITHM`: the outer `signatureAlgorithm` byte for byte the TBS `signature` (webpki `cert.rs`; mozilla::pkix compares
@@ -1526,8 +1548,8 @@ other `extnValue` is opaque, as in webpki and mozilla::pkix, which parse no othe
   `CheckSubjectPublicKeyInfo`; aws-lc and ring at webpki's signature verification).
 
 An input the parser rejects is checked for the encoding clauses (`HEADER`, `BOOLEAN`, `INTEGER`, `BIT_STRING`) and
-for `SHAPE`'s three structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
-after the version INTEGER in `[0]`) only: failing one, it is not strict DER (so a certificate followed by
+for `SHAPE`'s four structural forms (bytes after its top-level element, a fourth element in `Certificate`, an element
+after the version INTEGER in `[0]`, a mistagged `Extension` or `extnValue`) only: failing one, it is not strict DER (so a certificate followed by
 bytes is `NOT_DER`, `StrictDerTest`, `EvaluatorTest`); otherwise, as with no bytes at all, it stays
 `ParseFailed(STRUCTURE)`. Every certificate is held to the rule, the leaf, every issuer candidate and the anchors
 alike, as both references hold them; an issuer the parser rejects is dropped before either walk, as before, so one

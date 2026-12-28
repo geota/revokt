@@ -199,6 +199,38 @@ class StrictDerTest {
                 TestCert(version = tlv(0xa0, tlv(0x02, bytes(2)), tlv(0x05))).der,
                 DerClause.SHAPE,
             ),
+            // An element of Extensions that is not a SEQUENCE, and an extnValue that is not an OCTET STRING: the JDK
+            // reads both, and webpki (nested_of_mut, expect_tag) and mozilla::pkix (NestedOf, ExpectTagAndGetValue)
+            // reject them.
+            Triple(
+                "an Extension tagged SET",
+                TestCert(extensions = listOf(tlv(0x31, TestDer.oid("1.2.3.4"), tlv(0x04)))).der,
+                DerClause.SHAPE,
+            ),
+            Triple(
+                "an extnValue tagged [4] constructed",
+                TestCert(extensions = listOf(seq(TestDer.oid("1.2.3.4"), tlv(0xa4, tlv(0x04))))).der,
+                DerClause.SHAPE,
+            ),
+            Triple(
+                "an extnValue tagged [APPLICATION 4] after critical",
+                TestCert(
+                    extensions = listOf(seq(TestDer.oid("1.2.3.4"), tlv(0x01, bytes(0xff)), tlv(0x64, tlv(0x04)))),
+                ).der,
+                DerClause.SHAPE,
+            ),
+            Triple(
+                "a SET-tagged Extension after a good one, and a unique id",
+                TestCert(
+                    uniqueIds = tlv(0x81, bytes(0)),
+                    extensions =
+                        listOf(
+                            TestDer.extension("1.2.3.5", tlv(0x05)),
+                            tlv(0x31, TestDer.oid("1.2.3.4"), tlv(0x04)),
+                        ),
+                ).der,
+                DerClause.SHAPE,
+            ),
             // Times: YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ, a valid date, from 1970 (webpki time.rs, pkixder.cpp TimeChoice).
             Triple(
                 "a UTCTime without seconds",

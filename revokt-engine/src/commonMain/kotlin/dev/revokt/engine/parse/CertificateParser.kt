@@ -113,6 +113,13 @@ internal class ParsedCertificate(
             .keys
 }
 
+/** A signature as a verifier takes it: the `AlgorithmIdentifier` TLV, the signed [tbs] and the signature's bits. */
+internal class SignedBytes(
+    val algorithm: ByteArray,
+    val tbs: ByteArray,
+    val signature: ByteArray,
+)
+
 internal sealed class CertificateParse {
     class Parsed(
         val certificate: ParsedCertificate,
@@ -165,6 +172,56 @@ internal object CertificateParser {
         der: ByteArray,
         ctx: ParseContext,
     ): ParsedCertificate {
+        val frame = frame(der, ctx)
+        val tbsBytes = frame.tbs.reencoded()
+        val tbsReader = DerReader(tbsBytes, 0, tbsBytes.size, ctx)
+        val tbsTlv = tbsReader.read(SEQUENCE, HeaderSite.TBS)
+        val tbs = parseTbs(tbsBytes, tbsReader.child(tbsTlv), tbsTlv, ctx)
+        val extensionFields = extensionFields(tbsBytes, tbs.extensions, ctx)
+        return ParsedCertificate(
+            der,
+            tbsBytes,
+            tbs,
+            EnvelopeFields(
+                frame.tbs.presented,
+                frame.tbs.indefinite,
+                frame.algorithm.presented.tlv,
+                frame.signature.presented.content,
+                signatureBits(frame.signature.content),
+                AlgorithmIdentifiers.mismatch(der, frame.algorithm, tbs.signature.bytes(tbsBytes)),
+            ),
+            ctx.nonMinimal.toList(),
+            ctx.ignored.toList(),
+            extensionFields,
+            ctx.steps,
+        )
+    }
+
+    /**
+     * What [der]'s signature covers when [parse] rejects its TBS: the envelope alone, read as [parse] reads it, with the
+     * outer algorithm, which the JDK requires to equal the TBS's. Null when the envelope does not read either.
+     */
+    fun signed(der: ByteArray): SignedBytes? {
+        if (der.size > RevoktLimits.MAX_CERT_BYTES) return null
+        return try {
+            val frame = frame(der, ParseContext())
+            SignedBytes(frame.algorithm.reencoded(), frame.tbs.reencoded(), signatureBits(frame.signature.content))
+        } catch (_: DerException) {
+            null
+        }
+    }
+
+    /** `Certificate`'s three elements. */
+    private class Frame(
+        val tbs: UnsignedElement,
+        val algorithm: UnsignedElement,
+        val signature: UnsignedElement,
+    )
+
+    private fun frame(
+        der: ByteArray,
+        ctx: ParseContext,
+    ): Frame {
         val top = DerReader(der, 0, der.size, ctx)
         val certificate = top.read(SEQUENCE, HeaderSite.CERTIFICATE)
         top.requireEnd("Certificate")
@@ -193,28 +250,7 @@ internal object CertificateParser {
         ) {
             fail("${end - signature.presented.tlv.end} trailing bytes after signatureValue")
         }
-        val tbsBytes = tbsElement.reencoded()
-        val tbsReader = DerReader(tbsBytes, 0, tbsBytes.size, ctx)
-        val tbsTlv = tbsReader.read(SEQUENCE, HeaderSite.TBS)
-        val tbs = parseTbs(tbsBytes, tbsReader.child(tbsTlv), tbsTlv, ctx)
-        val extensionFields = extensionFields(tbsBytes, tbs.extensions, ctx)
-        return ParsedCertificate(
-            der,
-            tbsBytes,
-            tbs,
-            EnvelopeFields(
-                tbsElement.presented,
-                tbsElement.indefinite,
-                algorithm.presented.tlv,
-                signature.presented.content,
-                signatureBits(signature.content),
-                AlgorithmIdentifiers.mismatch(der, algorithm, tbs.signature.bytes(tbsBytes)),
-            ),
-            ctx.nonMinimal.toList(),
-            ctx.ignored.toList(),
-            extensionFields,
-            ctx.steps,
-        )
+        return Frame(tbsElement, algorithm, signature)
     }
 
     /**
