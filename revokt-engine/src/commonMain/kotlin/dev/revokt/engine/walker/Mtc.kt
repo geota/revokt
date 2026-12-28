@@ -3,7 +3,6 @@
 
 package dev.revokt.engine.walker
 
-import dev.revokt.TerminalKind
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParsedCertificate
 
@@ -30,10 +29,9 @@ internal fun isMtcCa(p: ParsedCertificate): Boolean =
         ?.critical == true
 
 /**
- * Whether the path [certs], leaf to [terminal], is an MTC path (spec §5.1 step 3): a Merkle Tree Certificate directly
- * under a Merkle Tree CA that is an anchor. Both ends are asked, since the leaf alone is chosen by the server.
+ * Whether the path [certs], leaf to anchor, is an MTC path (spec §5.1 step 3): a Merkle Tree Certificate directly under a
+ * Merkle Tree CA. Both ends are asked, since the leaf alone is chosen by the server. Only for a path the platform or the
+ * caller verified: revokt cannot verify the link, so a path it built itself never is one.
  */
-internal fun mtcPath(
-    certs: List<PathMatchCertificate?>,
-    terminal: TerminalKind,
-): Boolean = certs.size == 2 && terminal == TerminalKind.ANCHOR && certs[0]?.isMtc == true && certs[1]?.isMtcCa == true
+internal fun mtcPath(certs: List<PathMatchCertificate?>): Boolean =
+    certs.size == 2 && certs[0]?.isMtc == true && certs[1]?.isMtcCa == true

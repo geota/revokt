@@ -91,7 +91,7 @@ internal fun decideVerified(
     val key = leafIssuerKey(leaf, issuers)
     // The L1/L2 layer tests the caller's path as given: the leaf, then each issuer this parse read (null where none).
     val certs = listOf(leaf) + issuers.map { r -> (r as? CertificateParse.Parsed)?.certificate?.let(MatchKeys::of) }
-    val mtc = mtcPath(certs, TerminalKind.ANCHOR)
+    val mtc = mtcPath(certs)
     val gated = unkeyable != null && !mtc
     // A leaf outside the keyability profile keeps the path for L1/L2, as step 4's does, and is never queried (B170).
     val keys = if (gated) emptyList() else listOfNotNull(key)

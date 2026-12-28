@@ -22,7 +22,6 @@ import dev.revokt.engine.walker.PresentedReads
 import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.Unpathed
 import dev.revokt.engine.walker.absorb
-import dev.revokt.engine.walker.mtcPath
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
@@ -491,9 +490,9 @@ private fun pathless(
 /**
  * [decision] after a re-walk that ended [end] (null when it threw), with [tester]'s paths found, [reported] the index of
  * the reported one, and the presented chain's [reads] as they stand after it. It is in date when an
- * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's. Whether
- * the reported path is an [mtcPath] is asked again, and with it whether the keyability profile applies (spec §5.1
- * step 3).
+ * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's. An
+ * MTC path stays one only while it is the reported path: one the re-walk found was not verified by the platform (spec
+ * §5.1 step 3).
  */
 private fun rewalked(
     decision: PathDecision,
@@ -507,7 +506,7 @@ private fun rewalked(
     // Every path past the first is the re-walk's, of the walker's own certificates, leaf and issuer at least.
     fun key(i: Int): ByteString? = if (i == 0) decision.issuerKeys.firstOrNull() else paths[i].certs[1]?.spkiHash
     val path = paths[reported]
-    val mtc = mtcPath(path.certs, path.terminal)
+    val mtc = decision.mtc && reported == 0
     val gated = decision.detail.keyabilityClause != null && !mtc
     val keys =
         if (gated) {

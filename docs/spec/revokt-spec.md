@@ -727,20 +727,20 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    - **[M5] MTC path.** A Merkle Tree Certificate (MTC, references.md "M5") names its issuer in a form Mozilla's
      producer does not read, so its leaf fails the profile. The reported path is an MTC path when all of these hold
      (`MtcPathTest`):
-     - it holds exactly two certificates and ends at an anchor;
+     - the platform or the caller verified it: it is step 4's path or a `verifiedPath`;
+     - it holds exactly two certificates, the second its anchor;
      - the leaf's outer `signatureAlgorithm` and its TBS `signature` are both `id-alg-mtcProof`
        (`1.3.6.1.5.5.7.6.67`) with no parameters;
      - the anchor holds the extension `1.3.6.1.5.5.7.1.38` exactly once, marked critical. Its content is not judged,
        since the platform verified the link.
 
      The server chooses the leaf's algorithm, so the leaf alone is never enough: under any other anchor, or on a longer
-     path, every check is as for any leaf. On an MTC path the keyability gate does not apply, so a status that
-     would be `FOUND` is `FOUND`; a budget status that carries a fallback path keeps its own. The path keeps its issuer
-     key, step 7 queries no key, and `MTC_UNCHECKED` fires at step 8 on either status: no source revokt has says whether
-     the certificate is revoked. L1, L2 and the data rules are as on any path (`MtcRevocationTest`). When the re-walk
-     (onecrl.md §4) reports another path, that path is asked again. The walk cannot verify an MTC's link, so only a path
-     from step 4 or a `verifiedPath` is one in practice; every other route ends as for any unkeyable leaf
-     (`MtcRouteTest`).
+     path, every check is as for any leaf. On an MTC path the keyability gate does not apply, so its status is
+     `FOUND`. The path keeps its issuer key, step 7 queries no key, and `MTC_UNCHECKED` fires at step 8: no source revokt
+     has says whether the certificate is revoked. L1, L2 and the data rules are as on any path (`MtcRevocationTest`).
+     revokt cannot verify an MTC's link itself, so a path from the walk, the re-walk (onecrl.md §4) or the fallback is
+     never an MTC path, whatever its certificates, and is decided as for any leaf. So is the decision when the re-walk
+     reports such a path in place of the platform's (`MtcRouteTest`, `MtcRevocationTest`).
 4. Android with `host' != null`: `platformTrust.verifiedChain(delegate, chain, host')` → `Found([chain'], source = PLATFORM)`;
    a `PLATFORM` chain of one certificate yields `leafKeys = {leaf.spkiHash}` as step 2 does.
    On a throw (the §5.2 CT gap): retry `verifiedChain(delegate, chain, null)` (Conscrypt's `checkCT`

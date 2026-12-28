@@ -1242,14 +1242,15 @@ tests; **live checks** are informational.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
-    `MTC_UNCHECKED` alone, allowed in `DEFAULT` and rejected in `STRICT`, no key queried, with an SCT list and an enrolled key too; the
+    `MTC_UNCHECKED` alone, allowed in `DEFAULT` and rejected in `STRICT`, no key queried, also with an SCT under a key enrolled in the test engine that would answer `REVOKED`; the
     leaf's algorithm under an ordinary anchor, the CA's extension over an ordinary leaf, the extension repeated or not
     critical, one of the leaf's two algorithms, parameters present, a path of one or three certificates → as for any
     leaf; a revoked leaf that carries the algorithm under an ordinary anchor → `REVOKED`; a leaf that is not strict DER →
-    `NOT_DER`; `PATH_BUDGET_EXCEEDED` with an MTC fallback path → both rules; the data rules beside it.
+    `NOT_DER`; the same certificates on a path from the walk or the fallback, a spent budget included → as for any
+    leaf, no `MTC_UNCHECKED`; the data rules beside it.
   - `MtcRevocationTest`: a denylist, OneCRL or CRLSet hit on the MTC or its CA → `Rejected` in both presets; with no
-    platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path → decided as that
-    path.
+    platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path, one with an MTC
+    path's certificates included → as for any leaf.
   - `MtcExemptionTest`: `STRICT` with `exemptAnchors(mtcCa)` accepts its certificates and no other CA's; an exemption of
     `NO_SCTS` covers none.
   - `MtcRouteTest` [Robolectric]: the socket, engine and three-argument overloads with a host, and `evaluate` with a

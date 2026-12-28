@@ -7,13 +7,14 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQueryResult
+import dev.revokt.EvaluatorRig
 import dev.revokt.KeyabilityClause
+import dev.revokt.NoIssuerReason
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.TerminalKind
 import dev.revokt.Verdict
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.TestCert
@@ -182,25 +183,48 @@ class MtcPathTest {
     }
 
     @Test
-    fun `only an anchor ends an MTC path, and each algorithm field of the leaf counts`() {
-        // No route reaches either today: the walk verifies no MTC's link, and two unequal algorithms are not DER.
+    fun `each algorithm field of the leaf counts`() {
+        // No route reaches this: a certificate whose two algorithms differ is not strict DER.
         val m = MtcWorld(keyable = true)
         val path = m.path.map { WalkerCerts.cert(it) }
-        assertTrue(mtcPath(path, TerminalKind.ANCHOR))
-        assertFalse(mtcPath(path, TerminalKind.PRELOAD))
+        assertTrue(mtcPath(path))
         val mtc = TestDer.seq(TestDer.oid(MTC_PROOF))
         val ordinary = TestDer.seq(TestDer.oid("1.2.840.10045.4.3.2"))
         for ((tbs, outer) in listOf(mtc to ordinary, ordinary to mtc)) {
             val leaf = TestCert(issuer = m.caName, spki = m.leaf.key.spki, tbsSignature = tbs, outerAlgorithm = outer)
-            assertFalse(mtcPath(listOf(WalkerCerts.cert(leaf.der), path[1]), TerminalKind.ANCHOR))
+            assertFalse(mtcPath(listOf(WalkerCerts.cert(leaf.der), path[1])))
         }
     }
 
     @Test
-    fun `an SCT extension changes nothing`() {
-        val scts = TestDer.extension(Oid.SCT_LIST, TestDer.tlv(0x04, TestDer.bytes(0, 0)))
-        assertMtc(MtcWorld(leafExtensions = listOf(scts)).path)
-        assertMtc(MtcWorld(keyable = true, leafExtensions = listOf(scts)).path)
+    fun `an MTC with an SCT list under an enrolled key is not asked about`() {
+        val scts = listOf(TestDer.extension(Oid.SCT_LIST, TestDer.tlv(0x04, ONE_SCT)))
+        for (route in PlatformRoute.entries) {
+            // Answers REVOKED for the CA's key alone, so a query would show in the verdict.
+            fun rig(m: MtcWorld): Pair<EvaluatorRig, StubEngine> {
+                val engine =
+                    StubEngine {
+                        if (it == m.ca.keyHash) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_ENROLLED
+                    }
+                return mtcRig(listOf(m.ca.der), engine = engine) to engine
+            }
+            // The control: under an ordinary anchor the same leaf is asked about, with its SCT, and is revoked.
+            val ordinary = MtcWorld(keyable = true, caExtensions = emptyList(), leafExtensions = scts)
+            val (asked, control) = rig(ordinary)
+            assertEquals(setOf(Rule.REVOKED), route.evaluate(asked, ordinary.path).rules, "$route")
+            assertEquals(
+                1,
+                control.queries
+                    .single()
+                    .scts.size,
+            )
+            for (keyable in listOf(true, false)) {
+                val m = MtcWorld(keyable, leafExtensions = scts)
+                val (rig, engine) = rig(m)
+                assertEquals(setOf(Rule.MTC_UNCHECKED), route.evaluate(rig, m.path).rules, "$route $keyable")
+                assertEquals(emptyList(), engine.queries)
+            }
+        }
     }
 
     @Test
@@ -240,7 +264,26 @@ class MtcPathTest {
     }
 
     @Test
-    fun `a spent budget whose fallback path is an MTC path keeps its status, and no key is asked`() {
+    fun `a path the walk or the fallback built is no MTC path, whatever its certificates`() {
+        for (keyable in listOf(true, false)) {
+            for (walked in listOf(true, false)) {
+                val m = MtcWorld(keyable)
+                // The walk's verifier stands in for one that verifies the link, which revokt does not have.
+                if (walked) m.w.verifies(m.leaf, m.ca.key)
+                val none = ExpectedWalk.notFound(NoIssuerReason.NO_CANDIDATE)
+                val f = m.w.fixture("mtc", "built", listOf(m.leaf), listOf(m.ca), none)
+                val fallback = if (walked) null else FakeFallback.finds(m.leaf, m.ca)
+                val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
+                val v = Run.of(f, engine = engine, fallback = fallback).evaluate().verdict
+                assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString(), "$keyable $walked")
+                assertEquals(if (keyable) emptySet() else setOf(Rule.PARSE_FAILED), v.rules, "$keyable $walked")
+                assertEquals(if (keyable) 1 else 0, engine.queries.size, "$keyable $walked")
+            }
+        }
+    }
+
+    @Test
+    fun `a spent budget whose fallback path has an MTC path's certificates fires no MTC_UNCHECKED`() {
         val m = MtcWorld()
         val w = m.w
         // Six certificates named like the CA that sign one another: the walk spends its budget among them.
@@ -255,9 +298,16 @@ class MtcPathTest {
         val v = Run.of(f, engine = engine, fallback = FakeFallback.finds(m.leaf, m.ca)).evaluate().verdict
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, v.path.reason)
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED, Rule.MTC_UNCHECKED), v.rules)
-        assertEquals(listOf(m.ca.keyHash), keys(v))
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.rules)
+        assertEquals(emptyList(), keys(v))
         assertEquals(emptyList(), engine.queries)
         assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
+    }
+
+    private companion object {
+        /** An SCT list of one item: version 0, a log id, a timestamp, no extensions, an empty signature. */
+        val ONE_SCT: ByteArray =
+            TestDer.bytes(0, 49, 0, 47, 0) + ByteArray(32) { 0x11 } + ByteArray(8) { 1 } +
+                TestDer.bytes(0, 0, 4, 3, 0, 0)
     }
 }

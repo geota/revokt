@@ -47,8 +47,9 @@ import okio.ByteString.Companion.toByteString
  * what the L1/L2 layer tests instead on a `NO_ISSUER` or `PARSE_FAILED` decision with no path, or a chain cut at
  * step 3 behind a leaf the parser rejects, or beside a path that is not in date, and null on any other. [inDate] is
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
- * fallback validated any other. After a re-walk it says whether any path aggregated is in date. [mtc]: [reportedPath] is an [mtcPath], whose keys
- * and serial are here though step 7 does not ask CRLite.
+ * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
+ * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
+ * step 7 does not ask CRLite.
  */
 @Suppress("LongParameterList") // One parameter per part of the decision.
 internal class PathDecision(
@@ -126,7 +127,7 @@ internal class StepFour(
  *   cut included, as any leaf does, so step 8's L1/L2 layer tests the path found. Where any leaf's status would be
  *   `FOUND` or `NO_ISSUER` it is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, the path found, if any, kept as the reported path;
  *   `PATH_BUDGET_EXCEEDED` and `NOT_DER` stay. Its `keyabilityClause` (D8) is on every such exit, and it has no
- *   leaf-issuer key, serial or SCTs: it is never queried. `producerKeyable` gates the leaf only. A leaf whose reported
+ *   leaf-issuer key, serial or SCTs: it is never queried. `producerKeyable` gates the leaf only. A leaf whose step-4
  *   path is an [mtcPath] is not gated: it is decided as any leaf, with [PathDecision.mtc] set.
  * - **Step 4** (Android, host' known, [DecideContext.stepFour]): the platform's verified path at host' is
  *   `FOUND(PLATFORM)`; on a throw the null-host retry (the §5.2 CT gap); a path that is empty, holds a null or does
@@ -444,6 +445,7 @@ private class Decider(
                 source = ChainSource.PLATFORM
                 pathsFound = 1
                 reportedPath = certs
+                mtc = mtcPath(certs)
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, afterPreload = false)
             },
@@ -807,8 +809,8 @@ private class Decider(
      * The decision: [reported] is the reported path's DER hashes, leaf → terminal, empty when there is none; its last is
      * the anchor unless the terminal is `PRELOAD`, whose path has no anchor (§5.1 invariant). For a leaf outside the
      * keyability profile (step 3, B139) a `FOUND` or `NO_ISSUER` status is `PARSE_FAILED(PRODUCER_UNKEYABLE)`, every
-     * exit carries its clause, and no key, serial or SCT is handed on, so step 7 queries nothing for it. On an [mtcPath]
-     * the profile does not apply: the clause is a detail only.
+     * exit carries its clause, and no key, serial or SCT is handed on, so step 7 queries nothing for it. On step
+     * 4's [mtcPath] the profile does not apply: the clause is a detail only.
      */
     private fun result(
         draft: Draft,
@@ -816,8 +818,7 @@ private class Decider(
         reported: List<ByteString>,
         leaf: Cert?,
     ): PathDecision {
-        val mtc = mtcPath(draft.reportedPath, draft.terminal)
-        val gated = unkeyable != null && !mtc
+        val gated = unkeyable != null && !draft.mtc
         draft.keyabilityClause = unkeyable
         if (gated && (draft.status == PathStatus.FOUND || draft.status == PathStatus.NO_ISSUER)) {
             draft.status = PathStatus.PARSE_FAILED
@@ -866,7 +867,7 @@ private class Decider(
                 null
             },
             inDate = draft.inDate,
-            mtc = mtc,
+            mtc = draft.mtc,
         )
     }
 
@@ -923,6 +924,9 @@ private class Draft(
     var reportedPath: List<PathMatchCertificate?> = emptyList()
     var rewalk: Rewalk? = null
     var inDate = true
+
+    /** Set by step 4 alone: the platform verified [reportedPath], and it is an [mtcPath]. */
+    var mtc = false
 }
 
 /**

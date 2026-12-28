@@ -37,8 +37,8 @@ import kotlin.test.assertIs
 
 /**
  * L1 and L2 on an MTC path (onecrl.md §4, spec §5.1 step 3 "MTC path"): each dataset's hit on the MTC or on its CA is
- * the verdict in both presets, and `MTC_UNCHECKED` never takes its place. Then the re-walk, whose reported path is asked
- * again whether it is an MTC path: a verifier that verifies the link stands in for one revokt does not have yet.
+ * the verdict in both presets, and `MTC_UNCHECKED` never takes its place. Then the re-walk: a path it
+ * found is never an MTC path, even with a verifier that verifies the link, which revokt does not have.
  */
 class MtcRevocationTest {
     private val leaf = WalkerCerts.cert(BoringMtc.leaf)
@@ -165,7 +165,7 @@ class MtcRevocationTest {
     }
 
     @Test
-    fun `an ordinary path the re-walk replaces with an MTC path is MTC_UNCHECKED`() {
+    fun `a re-walked path with an MTC path's certificates is decided as ordinary`() {
         for (keyable in listOf(true, false)) {
             val m = MtcWorld(keyable)
             val other = m.w.root("B", "Root B")
@@ -182,11 +182,16 @@ class MtcRevocationTest {
                     engine,
                 )
             assertIs<Verdict.Accepted>(v)
-            assertEquals(PathStatus.FOUND, v.path.status)
             assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
-            assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
-            assertEquals(m.ca.keyHash, keys(v).first())
-            assertEquals(emptyList(), engine.queries)
+            if (keyable) {
+                assertEquals(emptySet(), v.rules)
+                assertEquals(listOf(m.ca.keyHash, issuer.keyHash), keys(v))
+                assertEquals(2, engine.queries.size)
+            } else {
+                assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+                assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
+                assertEquals(emptyList(), engine.queries)
+            }
         }
     }
 

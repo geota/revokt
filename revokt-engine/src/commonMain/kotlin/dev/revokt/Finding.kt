@@ -51,7 +51,8 @@ public sealed class Finding {
 
         /**
          * The SHA-256 of every distinct leaf-issuer SPKI evaluated: walker keys in candidate order, then the fallback
-         * key if new; the first is the reported path's. Fresh copies.
+         * key if new; the first is the reported path's. When `Rule.MTC_UNCHECKED` fires CRLite was asked about none of
+         * them, and no [Crlite] finding names one. Fresh copies.
          */
         public val issuerSpkiSha256s: List<ByteArray> get() = issuerSpkis.map { it.toByteArray() }
 
