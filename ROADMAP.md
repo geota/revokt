@@ -155,8 +155,8 @@ for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
 
 ## More CEL
 
-Conditions over facts that do not fit a table, such as dates and key hashes, and exemptions written in CEL. They need a CEL
-runtime in the app, in an optional module.
+Conditions over more facts: one CA's key, RSA key length, a certificate's dates, and the host. Exemptions written in CEL. The app
+still needs no CEL library. The design is [condition-facts.md](docs/design/condition-facts.md).
 
 ## 1.0
 

@@ -2037,7 +2037,8 @@ Certificates (**M5**, [merkle-tree-certificates.md](../design/merkle-tree-certif
 recognised on a path the platform verified, with `MTC_UNCHECKED` (step A, §5.1 "MTC path"), and later the walk verifies the link and a
 revocation answer comes from CRLite or from a list of revoked ranges (never a `RevocationEngine`, §3.2); distrusting keys by algorithm with a CEL condition and its compiler, `revokt-cel`
 ([policy.md](../design/policy.md)); per-anchor distrust dates (**M4**, §4.2; design: [distrust.md](../design/distrust.md)); CT (**M3**,
-[certificate-transparency.md](../design/certificate-transparency.md)); CEL conditions over facts that need a runtime, and CEL exemptions.
+[certificate-transparency.md](../design/certificate-transparency.md)); CEL conditions over more facts, and CEL exemptions
+([condition-facts.md](../design/condition-facts.md)).
 
 ## 12. Approach 1 vs approach 2 for crema
 
