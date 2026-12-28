@@ -62,6 +62,8 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // Jazzer's scan of this large classpath fills Gradle's default 512 MB, and under load ran out before any input ran.
+    maxHeapSize = "1g"
     // Tests that read the root project's files (SpecStatusTaskTest, RuleGrowabilityTest, KeyExpiryTest): declared, so a
     // change to one re-runs them instead of leaving the task up to date.
     inputs.files(
