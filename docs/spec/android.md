@@ -27,7 +27,7 @@ Android, OkHttp and Ktor rows").
   that is empty, holds a null or does not start with the presented leaf's bytes is a failed step 4, as a throw is (the
   null-host retry, then step 5); otherwise the path is read as `Evaluator.evaluate` reads a verified path, its
   leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`).
-- **Another path.** Under a policy with a distrust condition revokt also passes `verifiedChain` the certificates of a path the platform did not name,
+- **Another path.** Under a policy with a distrust condition, or with the distrust dates loaded (core §4.2), revokt also passes `verifiedChain` the certificates of a path the platform did not name,
   leaf first and root last, at host' (core §4.1 "On Android"). `X509TrustManagerExtensions` answers with that same path when the
   host's anchors hold its root, whichever paths it verified before; for a host whose `<trust-anchors>` do not, it throws or answers
   with another (`AlternativePathDeviceTest`, on API 31 and API 37). In the CT gap below the question throws too, so with a
