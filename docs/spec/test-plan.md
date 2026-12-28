@@ -1296,12 +1296,19 @@ tests; **live checks** are informational.
     path rules → `DISTRUST_UNCHECKED`, allowed in `DEFAULT` and rejected in `STRICT`; each status with no path → that status's rule
     alone; a fallback path and a caller's `verifiedPath` → judged alone.
   - `DistrustPlatformTest`: as `PolicyPlatformPathTest` for the dates; a first path the platform did not name → unchecked until it
-    accepts it; a OneCRL hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; a last certificate that is
-    neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date → no
-    hit and no anchor for an exemption; a delegate that leaves a dated root out → unchecked, nothing asked; under a condition, a refused path to
-    a dated root beside an expired one with a denylist hit → `Rejected(DENYLIST)`, in the shadow too; an exempt anchor on a refused
-    path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its date spares, and where
-    every rule rejects the dates accept nothing more.
+    accepts it; a refused first path beside a dated one it verifies, in both orders and with no host → `DISTRUST`; under a condition, a
+    dated path it verifies beside one out of date → `DISTRUST`, one it refuses beside an expired path with a denylist hit → `DENYLIST`,
+    both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
+    hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
+    rejected; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
+    no hit and no anchor for an exemption; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
+    an exempt anchor on a refused path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its
+    date spares, and where every rule rejects the dates accept nothing more.
+  - `DistrustOracleTest`: §4.2 "Which path counts" stated again, against the evaluator: one to three paths in every order, each in date or
+    not, dated or not, listed or not, accepted or not, the platform naming the first (with its root or without), failing or with no host,
+    under no condition and one that hits no path, the first or the second, enforced and in the shadow → the same reported path, rules and
+    questions, two at most; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
     the preload's or the server's other certificate of the root → accepted.
   - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
@@ -1310,7 +1317,8 @@ tests; **live checks** are informational.
     denylist loaded beside it, and the reverse; absent → no generation and no warning.
   - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second
     run; every other form of the file, of a date or of the history → the job fails; a date gone or later than the previous
-    release's → its file kept, with the reason; the same named in `corrections`, an earlier date, a new root → released; a failure of
+    release's → its file kept, with the reason; the same named in `corrections`, an earlier date, a new root → released; a correction that answers another value,
+    a date NSS set again three releases on among them → held; a failure of
     the dates, a missing history file included, beside new denylist entries → released with the kept dates; the job's own history
     file → well formed; no previous release → the job fails.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,

@@ -2944,16 +2944,24 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   is a test input in `corpus/denylist`, in no published artifact.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **on Android the platform is asked about a path that is to answer the dates, as for
   a condition (B206).** Without it a server could lift a hit with a path the platform refuses.
+  - One rule in core §4.2 "Which path counts" says which path is asked about, aggregated and reported, for the dates and a condition. An
+    oracle test states it a second time.
   - A path the platform refused still lifts an L1 or L2 hit where no condition is set and no path ends at a root past its date, as it did without
-    the dates; under a condition no refused path is aggregated, dated or not; it leaves `DISTRUST_UNCHECKED`. So bundling the dates turns no such acceptance into a rejection in `DEFAULT`.
-  - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation.
+    the dates; it leaves `DISTRUST_UNCHECKED`. Under a condition no refused path is aggregated. So dates that touch no path found change nothing
+    but `DISTRUST_UNCHECKED`.
+  - The limit stays two questions per policy. A refused first path no longer ends the search, and what is left of the two goes to a path past
+    its date. After two refusals such a path is not asked about (core §10 residual 22), nor a second clean one, the preload's for
+    example (residual 23).
+  - With no aggregated path in date, a path in date past its root's date fires `DISTRUST` though the platform refused it. Otherwise one expired
+    certificate would hide a dated root wherever the platform refuses every question.
+  - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation, and two when it is refused.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the last certificate of a path the platform or the caller named is its root only
   when it is an anchor of the snapshot or signs itself (B207).** The design takes the last one for the anchor, but a delegate can
   leave the root out, and a dated root would then go unseen. An exemption by anchor for either rule sees none on a
   path the platform did not accept, or whose last certificate is not known to be the root; such a certificate is no hit either.
-  - Such a delegate leaves `DISTRUST_UNCHECKED`, which `DEFAULT` allows, and revokt does not ask it about the path with the root added. Only a
-    custom delegate can do it: Conscrypt (read at Android 9, 10, 11 and `main`) adds the anchors to every path it returns, and the network
-    security config's trust manager passes that on. It is core §10 residual 22.
+  - Only a custom delegate can leave the root out: Conscrypt (read at Android 9, 10, 11 and `main`) adds the anchors to every path it returns,
+    and the network security config's trust manager passes that on. revokt asks such a delegate about the path with a dated root, and
+    `DISTRUST` fires when it verifies it; when it refuses it, `DISTRUST_UNCHECKED` is left (core §10 residual 22).
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the shadow keeps the enforced verdict's path under the dates (B208).** evaluation.md §6
   gave it a path of its own whenever the dates are loaded. No policy changes what the dates say, so the path would be the same.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the job and its jar (B209).**
@@ -2963,5 +2971,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     no token and no API rate limit.
   - A correction that repeats what NSS says is not stale while the last release says otherwise. The design's rules 5 and 6 would else
     leave no way to accept a date NSS took back or moved later.
+  - A correction names the value it answers and fails once NSS has another, so one left behind cannot undo a date NSS sets again.
+  - A run that would hold the last release's dates after a re-pin of NSS's licence fails as a whole. The re-pin is a person's act, and the
+    failure names the licence.
   - Predicate version 2 replaces version 1 before any denylist was released.
   - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.

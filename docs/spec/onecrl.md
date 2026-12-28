@@ -175,14 +175,17 @@ The job reads NSS's `master` commit and `lib/ckfw/builtins/certdata.txt` at it, 
 - The history's `departed` lists the dated roots that left `certdata.txt`, each with the last commit that held it
   (`tools/distrust_history.py` finds them again from NSS's repository), since a root's date leaves with it. A root whose date
   NSS withdrew before it left is not one of them. Its `corrections`
-  override a key, last; a null date removes it. A `departed` key that is in `certdata.txt` again, a key twice in a list,
+  override a key, last; a null date removes it. Each names in `answers` the date it corrects, NSS's or the departed list's, null for
+  none, and fails once that is another one, so it never undoes a date NSS sets later. A `departed` key that is in `certdata.txt` again, a key twice in a list,
   and a correction that changes nothing fail, so neither list goes stale.
 - Against the previous release a key that is gone or a later date fails unless `corrections` names it. So when NSS drops a dated
   root, a person records it in `departed`, and when NSS takes a date back or moves it later, a correction that says the same agrees to
   it; that one changes nothing only once a release holds it. An earlier date or a new key passes.
 
 A failure here, a history file that cannot be read included, does not stop a denylist update: the jar then keeps the previous release's `distrust.json`, older `date` included, and the
-workflow's last job fails, naming the reason, for a person to look. With no previous release the whole run fails.
+workflow's last job fails, naming the reason, for a person to look. With no previous release the whole run
+fails, and so does one that would keep dates whose NSS licence is no longer the pinned one, as after a re-pin: the maintainer
+changed the pin and has to look.
 
 The loader reads the file as it does the denylist's ("Loading" below applies, with `dataset = DISTRUST`), each file on its own: one absent, unread
 or refused leaves the other loaded. Beside the members and their forms, it refuses an empty `anchors` and a `distrustAfter` that is not

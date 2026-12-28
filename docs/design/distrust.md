@@ -90,9 +90,10 @@ reviewed file in revokt's repository. When a rule below fails, the run reports i
    `reason`.
    - `departed`: roots no longer in `certdata.txt`. `nssCommit` is the last commit that held the date. The first
      version has the 26 roots, made by a script that walks NSS's history.
-   - `corrections`: the maintainer's override for a key, applied last. A null date removes the entry.
-5. **Conflicts fail.** A `departed` key found in `certdata.txt` again, a key twice in one list, or a correction that
-   changes nothing fails the run, so neither list goes stale.
+   - `corrections`: the maintainer's override for a key, applied last. A null date removes the entry. A further member, `answers`, is
+     the date it corrects, null for none.
+5. **Conflicts fail.** A `departed` key found in `certdata.txt` again, a key twice in one list, a correction that
+   changes nothing or one that `answers` another date than today's fails the run, so neither list goes stale.
 6. **Against the previous release**, verified by its attestation as the denylist job does. A key that is gone or a
    date that is later fails the run, unless `corrections` names it or `departed` now holds the same date. So when NSS
    drops a dated root, a person moves it to `departed`. An earlier date or a new key passes.

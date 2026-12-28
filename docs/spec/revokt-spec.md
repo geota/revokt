@@ -838,12 +838,14 @@ no question put to the platform (`DistrustPathTest`).
 **On a path** (`DistrustPathTest`, `DistrustUncheckedTest`). The dates are a path rule beside L1 and L2, asked about every path they
 test ([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two rules report it (§8):
 
-- **`DISTRUST`** fires when `Verdict.path` ends at a root the file lists and the leaf's `notBefore` is after the root's date. Equal is
+- **`DISTRUST`** fires when `Verdict.path` ends at a root the file lists and the leaf's `notBefore` is after the root's date ("Which path
+  counts" has one more case). Equal is
   not after. The comparison is in milliseconds, and it takes a `notBefore` that cannot be read as after; no verdict turns on either
   today, since a certificate with a fraction of a second or an unreadable time is not strict DER and fires `NOT_DER` (§9.2). The root is matched by the SHA-256 of its
   SPKI, so another certificate of the same key is the same root. Each root past its date that a found path ends at is one
   `Finding.PathHit`, with the root's `certSha256` and no `recordId`, after the L1 and L2 hits.
-- **`DISTRUST_UNCHECKED`** fires when there is a reported path and it was not held against the dates in full. It is set until such a
+- **`DISTRUST_UNCHECKED`** fires when there is a reported path, and neither it nor a clean path found was held against the dates in full
+  and, where the platform can be asked, confirmed. It is set until such a
   test clears it, so a throw leaves it set. With no path it does not fire: the path's own rule speaks (`NO_ISSUER`, for example).
 
 Only the root is tested, as Firefox, Chrome and the JDK do. A dated root that is an intermediate on the path, cross-signed by a root with
@@ -858,22 +860,36 @@ left out, and that one can be a dated root (`DistrustPlatformTest`). A path that
 on a root that is known stands beside a test that is not full, of a path out of date for example, and both rules then fire. A last
 certificate that is not known to be the root is no hit, whatever date its key has.
 
-**Which path is reported.** A path to a root past its date is not clean, so aggregation and the re-walk are those of onecrl.md §4,
-and another path to a root with no date, or a later one, lifts the hit. The differences are those a condition makes (§4.1 "On a
-path"): between paths in date with no hit, one tested in full is reported first; a leaf or root that cannot be read
-starts the re-walk, a preload certificate's missing root alone does not; with no aggregated path in date `DISTRUST`
-fires for `Verdict.path` alone and `DISTRUST_UNCHECKED` fires; and the search among certificates that are not strict DER reads L1 and L2 only.
-A condition and the dates each keep their own answer on a path.
+**Which path counts** (`DistrustPlatformTest`; `DistrustOracleTest`, which states this rule a second time and compares every combination
+of up to three paths). A path to a root past its date is not clean, so another path to a root with no date, or a later one, lifts the
+hit through the re-walk of onecrl.md §4. On Android the platform can be asked about a path, as for a condition (§4.1 "On Android"). A
+path is *confirmed* when the platform named it or verified it for this host; where there is nobody to ask, every path is.
 
-**On Android** (`DistrustPlatformTest`). As for a condition (§4.1 "On Android"), only a path the platform named or verified for this host
-answers the dates, by the same question, put once for a policy that has both. Two differences:
+1. **The paths aggregated.** Under a condition, or once a path found ends at a root past its date, they are the first path and the
+   confirmed ones. Otherwise they are those onecrl.md §4 aggregates, so a path the platform refused still lifts an L1 or L2 hit, as it
+   does without the dates. The report among them is chosen as without the dates, but that a path past its date is not clean.
+2. **The questions**, two per policy at most, a condition's included, and spent in this order:
+   - the first path, if the platform did not name it and it is clean. When it is refused the re-walk runs, for the dates alone;
+   - the first other path that is clean and in date;
+   - at the end, when no confirmed path was held against the dates in full: the first path, if it is unnamed, not asked about yet and
+     still reported, and then the paths in date past their root's date, in the order found.
+3. **The verdict on the dates.** When a confirmed path was held in full and its root is not past its date, no other path is a hit in its
+   place. When there is none, the first confirmed path past its date becomes `Verdict.path` and `DISTRUST` fires, beside every rule that
+   fired for the path it replaces. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
+4. **With no aggregated path in date** `DISTRUST` fires when `Verdict.path` ends at a root past its date, and also when any path found in
+   date does, refused or not, as an L1 or L2 rule does there; `DISTRUST_UNCHECKED` fires too. Otherwise an expired certificate would
+   hide a dated root where the platform verifies nothing revokt asks (the CT gap).
 
-- Without a condition, a path the platform refused can still lift an L1 or L2 hit, as it does without the dates;
-  `DISTRUST_UNCHECKED` then fires. It never lifts a hit of `DISTRUST`.
-- A first path the platform did not name, as after a failed step 4, is asked about when the dates could be asked about it in full,
-  whatever its root. So with the dates loaded such a chain costs one platform validation; one the platform named costs
-  none for itself. When that path has a hit, one of `DISTRUST` included, or a certificate that could not be read, another path that
-  could lift it is put to the platform, once.
+So dates that touch no path found change no other rule, nor `Verdict.path`: they add `DISTRUST_UNCHECKED` at most. A throw while the
+re-walk runs for the dates alone is an `ENGINE_ERROR` like any other. What two questions leave open: when the first path and one clean path
+are both refused, a path past its date that the platform would verify is not asked about, and `DISTRUST_UNCHECKED` alone fires (§10
+residual 22).
+
+A chain whose path the platform named, with a root not past its date, costs no question. One whose first path it did not name costs one, and
+a refusal a re-walk and at most one more. A path past its date costs one or two.
+
+A preload certificate's missing root does not start the re-walk by itself; a leaf or root that cannot be read does. The search among
+certificates that are not strict DER reads L1 and L2 only. A condition and the dates each keep their own answer on a path.
 
 **Exemptions.** `DISTRUST` is exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`, and applies whatever the
 root's origin: a browser exempts a root the user added, but an app's own bundle of public roots looks the same here. An operator who
@@ -895,7 +911,7 @@ platform store can lack it and reach an older, dated root that cross-signed it. 
   DigiCert root since before Android 9, so the re-walk ends at it.
 
 For the first two Mozilla's intermediates hold a certificate that leads to a root with no date, so with an `INTERMEDIATES` generation
-the re-walk lifts the hit. Without one, a server that sends only the certificate of the dated root is rejected (§10 residual 23).
+the re-walk lifts the hit, on Android when the platform verifies the first clean path found. Without one, a server that sends only the certificate of the dated root is rejected (§10 residual 23).
 
 ## 5. Trust manager [M1]
 
@@ -1449,7 +1465,7 @@ follows the JDK's TBS read, semantically lenient, at least as lenient as the pla
 leaf is parsed once at decision step 3; `PARSE_FAILED` applies to the leaf only; unparseable
 candidates are dropped, and so is a candidate whose read or parse throws anything short of a fatal error (as webpki
 and NSS skip one, §9.2 strict DER), so during path construction the boundary's `ENGINE_ERROR` comes from the leaf,
-not from one dropped issuer. Step 8's L1/L2 layer [M2] tests a found path's certificates as the evaluation holds
+not from one dropped issuer. The platform's word on another path (§4.1) reads the root of its answer again. Step 8's L1/L2 layer [M2] tests a found path's certificates as the evaluation holds
 them, those of a step-4 `PLATFORM` path or a validated fallback path included, which may be neither presented nor
 anchors (onecrl.md §4). A certificate on a found path that decide could not parse, or an evidence matcher that
 throws, is an incomplete check, never a clean path: the boundary's `ENGINE_ERROR` fires beside the confirmed hits,
@@ -1936,12 +1952,14 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      cannot see, place or have the platform confirm is allowed with `DISTRUST_UNCHECKED`, so a CA with a dated root that can shape
      its chains escapes the date there; `STRICT` rejects it. The platform's own trust manager names the root of every path it
      verifies, on Android 9 to the present, as Conscrypt is written; a custom delegate that returns a path without its root hides a dated
-     one in the same way, also where it would verify the whole path (`DistrustPlatformTest`). The date compared is the leaf's `notBefore`, which the CA writes, so
+     one when it refuses the whole path. Two questions are the limit: past a refused first path and a refused clean one, a dated path is not asked
+     about (`DistrustPlatformTest`). The date compared is the leaf's `notBefore`, which the CA writes, so
      a CA that backdates escapes it everywhere, as it does Firefox's check. An old file misses new dates; those it has stay in
      force. On the JVM and over a plain delegate residual 20 holds for `DISTRUST` too.
   23. **A dated root can be all revokt finds.** An honest chain to SSL.com TLS RSA Root CA 2022 through its Entrust cross-certificate, on
      Android 14 and older, or through Apple IST CA 8 - G1's GeoTrust certificate, on Android 9 and 10, is rejected with the dates and
-     no `INTERMEDIATES` generation (§4.2; `DistrustOldStoreTest`).
+     no `INTERMEDIATES` generation (§4.2; `DistrustOldStoreTest`). With one it is still rejected on Android when the store has another clean path
+     that comes first and that the platform refuses for this host: one clean path is asked about, and the preload's is not (`DistrustPlatformTest`).
 - Feed authenticity: every generation is verified against Mozilla's content-signature roots, from the feed or from a
   seed (§7.1); there is no unsigned source. The M2 denylist and its distrust dates are project-attested and availability-only: they can add a
   `DENYLIST` or `DISTRUST` hit or leave one out, and nothing else ([onecrl.md §3](onecrl.md#3-the-bundled-denylist)). The M2 CRLSet is verified by its
