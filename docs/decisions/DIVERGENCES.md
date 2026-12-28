@@ -346,7 +346,7 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 ## Log
 - 2026-12-27 (#629): L8 added, paths out of date at the L1/L2 layer, against rustls-webpki 0.103.17 and mozilla::pkix
   (`pkixcheck.cpp`, `pkixbuild.cpp` on Firefox main, read 2026-12-27).
-- 2026-12-27 (#ISSUE-MTC): R3 added, Merkle Tree Certificates, against Chromium at 7e7b34a1c788, rustls-webpki at
+- 2026-12-27 (#635): R3 added, Merkle Tree Certificates, against Chromium at 7e7b34a1c788, rustls-webpki at
   65b61256cecb, upki at 0e5a125e7105 and mozilla/crlite at eb3b48887546.
 - 2026-12-27 (#622): L7 added, the presented certificates and their anchors tested with no path. A mistagged `Extension` or `extnValue`
   is now `NOT_DER`, checked against rustls-webpki 0.103.17 (`src/cert.rs:136-142`, `src/x509.rs:35-39`) and the
