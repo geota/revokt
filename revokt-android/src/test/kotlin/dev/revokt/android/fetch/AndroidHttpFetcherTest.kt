@@ -26,6 +26,8 @@ import java.net.Authenticator
 import java.net.InetAddress
 import java.net.PasswordAuthentication
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPOutputStream
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
@@ -54,6 +56,7 @@ class AndroidHttpFetcherTest {
     private fun request(
         url: String,
         maxBodyBytes: Long = 1 shl 20,
+        timeoutMillis: Long = 10_000,
     ): FetchRequest =
         FetchRequest
             .Builder()
@@ -61,7 +64,7 @@ class AndroidHttpFetcherTest {
             .header("User-Agent", "revokt-test")
             .header("Accept-Encoding", "br")
             .maxBodyBytes(maxBodyBytes)
-            .timeoutMillis(10_000)
+            .timeoutMillis(timeoutMillis)
             .build()
 
     private fun FetchResponse.header(name: String): List<String> =
@@ -112,6 +115,37 @@ class AndroidHttpFetcherTest {
             }
         } finally {
             revokt.close()
+        }
+    }
+
+    @Test
+    fun `android fetcher timeoutMillis ends a handshake that trickles in`() =
+        endsAtTheDeadline(DripServer(DripServer.TLS_RECORD_HEADER, awaitRequest = false))
+
+    @Test
+    fun `android fetcher timeoutMillis ends response headers or a gzip header that never end`() {
+        val tls = TestPki.serverContext(TestPki.loopback).serverSocketFactory
+        endsAtTheDeadline(DripServer("HTTP/1.1 200 OK\r\nX: ".encodeToByteArray(), factory = tls))
+        val gzip = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n".encodeToByteArray() + DripServer.GZIP_FILE_NAME
+        endsAtTheDeadline(DripServer(gzip, factory = tls))
+        endsAtTheDeadline(DripServer(gzip, ByteArray(8192) { 'a'.code.toByte() }, gapMillis = 0, factory = tls))
+    }
+
+    /** Runs one fetch with a 500 ms timeout on a thread of its own, which must end within 5 s of a server that drips. */
+    private fun endsAtTheDeadline(server: DripServer) {
+        server.use {
+            val thrown = AtomicReference<Throwable?>()
+            val worker =
+                Thread {
+                    thrown.set(
+                        runCatching { fetcher.fetch(request(it.url, timeoutMillis = 500)) }.exceptionOrNull(),
+                    )
+                }
+            worker.isDaemon = true
+            worker.start()
+            worker.join(5_000)
+            assertTrue("still fetching: " + worker.stackTrace.take(8).joinToString(" < "), !worker.isAlive)
+            assertTrue("threw ${thrown.get()}", thrown.get() is SocketTimeoutException)
         }
     }
 

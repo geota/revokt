@@ -32,8 +32,10 @@ import javax.net.ssl.SSLSocketFactory
  * - **Responses:** a 3xx is returned unfollowed, with its status. No response cache is consulted. `Accept-Encoding:
  *   gzip` is sent whatever the request says, and a gzip body is inflated under [FetchRequest.maxBodyBytes]; any other
  *   `Content-Encoding` throws. `Connection: close` is sent and the connection disconnected after each fetch.
- * - **Time and interruption:** [FetchRequest.timeoutMillis] is the connect and the read timeout. An interrupt seen
- *   before connecting or between body reads disconnects and throws `InterruptedIOException`.
+ * - **Time and interruption:** [FetchRequest.timeoutMillis] is the connect and the read timeout, and the deadline of the
+ *   whole fetch, at which its connection is closed and it throws `SocketTimeoutException`; a host name lookup is
+ *   the resolver's to bound. An interrupt seen before connecting or between body reads disconnects and throws
+ *   `InterruptedIOException`.
  *
  * Residuals (§10 residual 12, `android.md`): Android's `HttpsURLConnection` answers a Basic challenge, a server's 401
  * or a proxy's 407, from the VM-global `Authenticator.getDefault()`, with no per-connection switch, so an app that sets

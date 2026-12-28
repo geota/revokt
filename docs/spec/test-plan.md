@@ -235,7 +235,14 @@ tests; **live checks** are informational.
   a signed `intermediates` changeset served on the `cert-revocations` URL → `FAILED` with
   `SCHEMA_REJECTED`, cursor, watermark and `lastVerified*` unchanged; a Remote Settings 3xx → `FAILED`; a gzip
   body inflating past its cap → `FAILED` before the cap is exceeded; a signed attachment whose size
-  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` not required, an unreadable or absent seed → `start()` succeeds with `SEED_UNREADABLE` on `warnings` (`RevoktLifecycleTest`); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher;
+  exceeds `MAX_FILTER_BYTES` → `FAILED` with `ATTACHMENT_OVER_CAP`, nothing advanced, not fetched; a test engine whose `formats` is `{V4}` with the v3 seed and no fetching source → `start()` throws `SEED_UNREADABLE` in the sole-seed `ENFORCE` configuration (V `FORMAT_UNSUPPORTED` cannot fire first, there is no fetching source); under `ENFORCE` with `NO_DATA` rejecting and `CRLITE` not required, an unreadable or absent seed → `start()` succeeds with `SEED_UNREADABLE` on `warnings` (`RevoktLifecycleTest`); a fetch answered 401 or 407 → `FAILED` with `httpStatus` set, on the JDK fetcher; [0.3] the same on the OkHttp fetcher, and on the Android fetcher for a 401, where a 407 is `FAILED` with no `httpStatus` with no proxy configured, and never a success through one (android.md); the JDK fetcher against a server whose certificate lacks the host's SAN → `FAILED` (endpoint identification); [0.3] the same on the Android fetcher; on the JDK
+  fetcher, over SunJSSE and Conscrypt, a peer that sends a byte every 50 ms, so that no read times out, in a handshake, in
+  the response headers, in a gzip header's file name (also as a flood), in a body with or without a length, in a proxy's
+  answer to `CONNECT` and in a handshake inside the tunnel, or one that asks for TLS 1.3 key updates without end and reads
+  no answer, so that the fetch blocks in a write → `SocketTimeoutException` at `timeoutMillis`, and neither the
+  fetch's thread nor its deadline's left behind (`JdkHttpFetcherDeadlineTest`, `FetchDeadlineTest`); [0.3] the handshake,
+  headers and gzip header cases end the same way on the OkHttp, Ktor and Android fetchers (`OkHttpFetcherDeadlineTest`,
+  `KtorHttpFetcherTest`, `AndroidHttpFetcherTest`);
   (h) lifecycle: `close()` with a live client under `STRICT` → subsequent handshakes succeed on the
   platform verdict, `evaluations` frozen, no events; `close()` before ready → `readyFuture()` fails with
   `IllegalStateException`; `ready` is false in `CREATED` even with `requiredDatasets` empty; a
@@ -1025,7 +1032,9 @@ tests; **live checks** are informational.
     in its CN → `FAILED` (no CN fallback); a resumed connection to a host its session's certificate does not name →
     `FAILED` (the verifier is asked on resumption; the session is one a handshake on the default factory cached, and the
     TLS 1.2 server sees its session ID again, with no request). On the JVM `HttpsURLConnection` matches the name itself
-    first, so only the device shows the last two. Each row is an instance's first sync against a loopback server under
+    first, so only the device shows the last two. A handshake, response headers, a gzip header, a proxy's answer to
+    `CONNECT` and a handshake inside the tunnel that trickle in → the fetch ends with `SocketTimeoutException` soon after
+    `timeoutMillis`. Each other row is an instance's first sync against a loopback server under
     the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
     `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes

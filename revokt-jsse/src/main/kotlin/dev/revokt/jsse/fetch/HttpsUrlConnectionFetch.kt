@@ -22,11 +22,13 @@ import javax.net.ssl.SSLSocketFactory
  * revokt instance's `sslContext()` or revokt-okhttp's `.revokt(...)`: [RevoktSocketFactories], §10 "No
  * self-lockout"), behind [TlsOnlySocketFactory], which
  * refuses a plain socket and one with endpoint identification already set; the per-connection [hostnameVerifier]; no
- * redirect followed, no response cache; [FetchRequest.timeoutMillis] as the connect and read
- * timeout; the request's headers, then `Accept-Encoding: gzip` and `Connection: close`; a body read under
- * [FetchRequest.maxBodyBytes] after inflating, and any `Content-Encoding` but gzip refused; an interrupt seen before
- * connecting or between body reads throws `InterruptedIOException`; the connection is always disconnected.
- * [configure] adds the fetcher's own settings last, before the connection opens.
+ * redirect followed, no response cache; [FetchRequest.timeoutMillis] as the connect and read timeout, and as the
+ * [FetchDeadline] of everything from the connect, a host name lookup apart, to the end of the body, after which the
+ * connection is closed and the fetch throws `SocketTimeoutException`; the request's headers, then `Accept-Encoding:
+ * gzip` and `Connection: close`; a body read under [FetchRequest.maxBodyBytes] after inflating, and any
+ * `Content-Encoding` but gzip refused; an interrupt seen before connecting or between body reads throws
+ * `InterruptedIOException`; the connection is always disconnected. [configure] adds the fetcher's own settings last,
+ * before the connection opens.
  *
  * `@RevoktInternalApi`: revokt's own fetchers call it; it is no consumer surface.
  */
@@ -47,12 +49,25 @@ public object HttpsUrlConnectionFetch {
         val factory = notRevokts(fetcher, socketFactory())
         throwIfInterrupted()
         val connection = url.toURL().openConnection() as HttpsURLConnection
+        val timeout = request.timeoutMillis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        return FetchDeadline(timeout.toLong(), connection::disconnect).use { deadline ->
+            connection.sslSocketFactory = TlsOnlySocketFactory(factory, deadline)
+            deadline.bound { exchange(connection, request, hostnameVerifier, timeout, configure) }
+        }
+    }
+
+    /** Sends [request] on [connection] and reads the answer, then disconnects. */
+    private fun exchange(
+        connection: HttpsURLConnection,
+        request: FetchRequest,
+        hostnameVerifier: HostnameVerifier,
+        timeout: Int,
+        configure: (HttpsURLConnection) -> Unit,
+    ): FetchResponse {
         try {
-            connection.sslSocketFactory = TlsOnlySocketFactory(factory)
             connection.hostnameVerifier = hostnameVerifier
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-            val timeout = request.timeoutMillis.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             connection.connectTimeout = timeout
             connection.readTimeout = timeout
             for ((name, value) in request.headers) connection.setRequestProperty(name, value)

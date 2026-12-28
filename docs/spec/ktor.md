@@ -71,7 +71,7 @@ class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
   no body. The fetcher sends `Accept-Encoding: gzip` whatever the request's headers say, inflates a gzip or `x-gzip`
   body under `maxBodyBytes` and drops `Content-Encoding` and `Content-Length`; a longer body throws before more than the
   cap is buffered, and any other `Content-Encoding` throws, as `JdkHttpFetcher` does (§4) (`KtorHttpFetcherTest`).
-- **Time and interruption:** `timeoutMillis` bounds the whole fetch, the body read included. An interrupt before the
+- **Time and interruption:** `timeoutMillis` bounds the whole fetch, the handshake and the body read included. An interrupt before the
   request or while it runs cancels it and throws `InterruptedIOException`, the interrupt flag left set
   (`KtorHttpFetcherTest`, `KtorHttpFetcherMockTest`). The body is read on the fetch's own thread, also when Ktor
   runs `HttpStatement.execute`'s block on the engine's dispatcher (`io.ktor.client.statement.useEngineDispatcher`;

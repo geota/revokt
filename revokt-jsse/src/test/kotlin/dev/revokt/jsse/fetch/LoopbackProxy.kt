@@ -213,11 +213,17 @@ internal class LoopbackProxy : AutoCloseable {
 internal fun <T> withProxy(
     proxy: LoopbackProxy,
     block: () -> T,
+): T = withProxy(proxy.address, block)
+
+/** The same for an HTTP proxy at [address]. */
+internal fun <T> withProxy(
+    address: InetSocketAddress,
+    block: () -> T,
 ): T {
     val previous = ProxySelector.getDefault()
     ProxySelector.setDefault(
         object : ProxySelector() {
-            override fun select(uri: URI): List<Proxy> = listOf(Proxy(Proxy.Type.HTTP, proxy.address))
+            override fun select(uri: URI): List<Proxy> = listOf(Proxy(Proxy.Type.HTTP, address))
 
             override fun connectFailed(
                 uri: URI,
