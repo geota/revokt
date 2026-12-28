@@ -362,7 +362,7 @@ it can cut the path at one below a listed certificate. Beside a path out of date
 platform's path, and with it a listed certificate that only the preload holds, or a listed anchor above one. Therefore,
 when the first walk's path is `PRELOAD`, or the reported path is not in date, and a presented
 certificate or an anchor is not strict DER, the paths are found once more, as the re-walk finds them but with those
-certificates as candidates, and each is tested with L1 and L2. When one in date, of the kind the re-walk stops at (`PRELOAD` after a `PRELOAD` first walk, else `ANCHOR`), carries no path-level rule beyond those already
+certificates as candidates, and each is tested with L1 and L2, and beside a path out of date with the distrust dates (core §4.2). When one in date, of the kind the re-walk stops at (`PRELOAD` after a `PRELOAD` first walk, else `ANCHOR`), carries no path-level rule beyond those already
 fired, a clean one where none fired, the decision stands, so a copy presented beside the honest certificate rejects
 nothing. When none does and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path ends at
 an anchor: no reported path, `pathsFound` 0, and each hit a `PathHit` with `onReportedPath` false. Unlike step 6's exit

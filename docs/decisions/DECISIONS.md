@@ -2954,6 +2954,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     example (residual 23).
   - With no aggregated path in date, a path in date past its root's date fires `DISTRUST` though the platform refused it. Otherwise one expired
     certificate would hide a dated root wherever the platform refuses every question.
+  - A certificate that is not strict DER cannot hide a dated root behind an expired copy, or behind a path the platform refused when step 4
+    named the real one. Both are `NOT_DER`, as such a chain is alone, and not `DISTRUST`, so a policy that allows `NOT_DER` allows it, with the
+    hit as a finding, as for L1 and L2. What is left is core §10 residual 22.
   - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation, and two when it is refused.
 - 2026-12-28 (agent, M4; for the maintainer to confirm): **the last certificate of a path the platform or the caller named is its root only
   when it is an anchor of the snapshot or signs itself (B207).** The design takes the last one for the anchor, but a delegate can

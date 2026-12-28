@@ -1300,7 +1300,8 @@ tests; **live checks** are informational.
     dated path it verifies beside one out of date → `DISTRUST`, one it refuses beside an expired path with a denylist hit → `DENYLIST`,
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
     hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
-    rejected; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    rejected; the platform's own path not strict DER and dated, beside
+    one it refuses or an expired one → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
     an exempt anchor on a refused path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its
@@ -1308,7 +1309,10 @@ tests; **live checks** are informational.
   - `DistrustOracleTest`: §4.2 "Which path counts" stated again, against the evaluator: one to three paths in every order, each in date or
     not, dated or not, listed or not, accepted or not, the platform naming the first (with its root or without), failing or with no host,
     under no condition and one that hits no path, the first or the second, enforced and in the shadow → the same reported path, rules and
-    questions, two at most; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
+    questions, two at most; the same where some of the paths go through a certificate that is not strict DER, so that a dated root it hides
+    gives `NOT_DER`; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
+  - `DistrustEvidenceTest`, in `revokt-jsse`: over the JDK's trust manager and real handshakes, a CA certificate under a dated root that is
+    not strict DER, beside an expired one under a root with no date → `NOT_DER`, in both orders.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
     the preload's or the server's other certificate of the root → accepted.
   - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key

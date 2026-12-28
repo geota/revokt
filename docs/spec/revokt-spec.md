@@ -880,6 +880,15 @@ path is *confirmed* when the platform named it or verified it for this host; whe
    date does, refused or not, as an L1 or L2 rule does there; `DISTRUST_UNCHECKED` fires too. Otherwise an expired certificate would
    hide a dated root where the platform verifies nothing revokt asks (the CT gap).
 
+**Certificates that are not strict DER.** The walker skips them (§5.1), so a server could write its CA certificate that way and show revokt
+another path (`DistrustEvidenceTest`, over the JDK). Two rules prevent it, and either gives `NOT_DER` with the hit off the reported path:
+
+- With no aggregated path in date, the paths are found once more with those certificates in, as onecrl.md §4 says, for the dates as for
+  L1 and L2 and also when neither is loaded. One in date past its root's date is a hit; one in date that carries nothing new lets
+  the decision stand. A spent budget there is `PATH_BUDGET_EXCEEDED`.
+- When the platform named a path that step 4 set aside because it is not strict DER, and no confirmed path was held in full
+  and is clean or past its date, the root of the platform's path is held against the dates.
+
 So dates that touch no path found change no other rule, nor `Verdict.path`: they add `DISTRUST_UNCHECKED` at most. A throw while the
 re-walk runs for the dates alone is an `ENGINE_ERROR` like any other. What two questions leave open: when the first path and one clean path
 are both refused, a path past its date that the platform would verify is not asked about, and `DISTRUST_UNCHECKED` alone fires (§10
@@ -888,8 +897,7 @@ residual 22).
 A chain whose path the platform named, with a root not past its date, costs no question. One whose first path it did not name costs one, and
 a refusal a re-walk and at most one more. A path past its date costs one or two.
 
-A preload certificate's missing root does not start the re-walk by itself; a leaf or root that cannot be read does. The search among
-certificates that are not strict DER reads L1 and L2 only. A condition and the dates each keep their own answer on a path.
+A preload certificate's missing root does not start the re-walk by itself; a leaf or root that cannot be read does. A condition and the dates each keep their own answer on a path.
 
 **Exemptions.** `DISTRUST` is exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`, and applies whatever the
 root's origin: a browser exempts a root the user added, but an app's own bundle of public roots looks the same here. An operator who
@@ -1041,7 +1049,8 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
      only path is `PRELOAD` and whose fallback found none is `NOT_DER` when an `ANCHOR` path through a certificate that is
      not strict DER exists, and `PATH_BUDGET_EXCEEDED` when the search for one spends its budget; a `PRELOAD` path through
      such a certificate leaves its strict `PRELOAD` path standing (walker fixture (au)) unless step 8 finds that it hides
-     an L1/L2 hit (onecrl.md §4 "Certificates that are not strict DER").
+     an L1/L2 hit (onecrl.md §4 "Certificates that are not strict DER"). Beside a path the platform did not confirm it can hide a dated
+     root too (§4.2).
    - walk `NotFound`, the fallback was **skipped** (chain too long) and the platform accepted in
      step 1 (or step 1 did not run: the walker-only harness and `Evaluator.evaluate`) → `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` (the walk itself completed) and `FallbackNotUsed(SKIPPED)`.
    - walk `NotFound` and the fallback failed (`FallbackNotUsed(FAILED)`): on a trust-manager binding (and `Revokt.evaluate`, which always runs step 1), **any** such walk
@@ -1952,7 +1961,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      cannot see, place or have the platform confirm is allowed with `DISTRUST_UNCHECKED`, so a CA with a dated root that can shape
      its chains escapes the date there; `STRICT` rejects it. The platform's own trust manager names the root of every path it
      verifies, on Android 9 to the present, as Conscrypt is written; a custom delegate that returns a path without its root hides a dated
-     one when it refuses the whole path. Two questions are the limit: past a refused first path and a refused clean one, a dated path is not asked
+     one when it refuses the whole path. A path through a certificate that is not strict DER is never put to the platform: when
+     step 4 named none and the path reported is in date and refused, a dated root above such a certificate goes unseen. Two questions are the limit: past a refused first path and a refused clean one, a dated path is not asked
      about (`DistrustPlatformTest`). The date compared is the leaf's `notBefore`, which the CA writes, so
      a CA that backdates escapes it everywhere, as it does Firefox's check. An old file misses new dates; those it has stay in
      force. On the JVM and over a plain delegate residual 20 holds for `DISTRUST` too.
