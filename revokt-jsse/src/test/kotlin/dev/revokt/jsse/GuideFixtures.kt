@@ -68,7 +68,8 @@ internal object Guide {
         blocks.filter { it.language == "kotlin" }.associate { block ->
             val (file, region) =
                 checkNotNull(SNIPPET.matchEntire(block.before)) { "no source: ${block.text}" }.destructured
-            val source = root.resolve(file).readText()
+            // By lines: a Windows checkout has CRLF.
+            val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
             val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
             region to (block.text to tested.trimEnd())
         }
