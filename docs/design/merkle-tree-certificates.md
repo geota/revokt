@@ -13,16 +13,17 @@ against `main` at `e319a479`. Section numbers with a file name are that file's; 
 X.509: routed by `EvaluationRequest.credentialType`, evaluated by its own seam, with a null `ExemptionContext.chain`
 and `PathStatus.NOT_APPLICABLE`. In the current draft an MTC *is* an X.509 certificate with a new signature algorithm.
 It arrives in the same chain, through the same trust manager, and gets the same path. So all four of those are dropped
-(§7), and M5 becomes three steps:
+(§7), and M5 becomes four steps:
 
 | Step | What | When |
 |---|---|---|
-| A | Recognise an MTC path, so that it gets an honest answer instead of `PARSE_FAILED` | now: before February 2027 if possible, and before 1.0 |
+| A | Recognise an MTC path, so that it gets an honest answer instead of `PARSE_FAILED` | built, not yet merged (B188); before February 2027 if possible, and before 1.0 |
 | B | Verify the link from an MTC to its CA in the walker | held: an Android release that accepts MTCs, and the draft approved by the IESG |
 | C | Ask CRLite about an MTC | held: Mozilla's query scheme merged and MTCs in its published filters (§3, §4) |
 | D | Reject revoked serial ranges | held: a published list that third parties may use |
 
-Landmark distribution is not planned at all (§2).
+Landmark distribution is not planned at all (§2). Step A's spec text comes with its code. Where this note says "today", it means
+before step A.
 
 ## 2. What it does and does not protect against
 
@@ -202,7 +203,8 @@ draft -07):
 The run used classes compiled on 2026-12-24. The parser and keyability sources have not changed since; the walker has
 had small fixes.
 
-**Step A.** A found path is an **MTC path** when all of these hold:
+**Step A.** A path is an **MTC path** when all of these hold:
+- the platform or the caller verified it: it is step 4's path or a `verifiedPath`;
 - it has exactly two certificates, and ends at an anchor;
 - the leaf's `signatureAlgorithm` and TBS `signature` are both `1.3.6.1.5.5.7.6.67`, with no parameters;
 - the anchor has the extension `1.3.6.1.5.5.7.1.38` exactly once, marked critical.
@@ -212,18 +214,23 @@ tested because the leaf alone is chosen by the server: an algorithm identifier m
 content of the CA's extension is not judged, because the platform verified the link and revokt does not repeat it before
 step B. An anchor whose extension is missing, repeated or not critical gives an ordinary path.
 
-One internal function serves `Decide.result`, `decideVerified` and M3's CT rule. The anchor often was not presented, so
+**A path from the walk, the re-walk or the fallback is never one**, whatever its certificates: revokt cannot verify the link. It is
+decided as for any leaf, `PARSE_FAILED` when the leaf is outside the keyability profile.
+
+One internal function, `mtcPath`, serves decision step 4 and `decideVerified`, and `PathDecision.mtc` keeps the answer for step 7,
+the rule and M3's CT rule. The anchor often was not presented, so
 the function cannot read it from the presented chain: `Cert` and `MatchKeys` both keep one new fact from their own parse,
 whether the certificate is an MTC, an MTC CA or neither.
 
-The question is asked of the reported path. When a platform MTC path is replaced by a re-walked one, the answer is computed again.
+The question is asked of the reported path. When the re-walk reports another path in place of the platform's, it is no MTC path,
+one with the same kind of certificates included.
 
 **The decision needs a new state.** Today a `FOUND` decision without an issuer key is an internal error, and one with a key asks
 CRLite. An MTC path keeps its issuer key and says that CRLite does not apply. Both decision routes and step 7 read that.
 
 On an MTC path the keyability gate does not apply. The gate asks whether Mozilla's producer could have read the
-certificate, and the producer reads no MTCs. A status that would be
-`FOUND` stays `FOUND`; a budget status that carries a fallback path keeps its own. **CRLite is not asked**, and the rule
+certificate, and the producer reads no MTCs. The status is `FOUND`. A budget status is never an MTC path's, since only a fallback
+path stands beside one, so it fires its own rule without `MTC_UNCHECKED`. **CRLite is not asked**, and the rule
 **`MTC_UNCHECKED`** fires: no source revokt has can say whether this certificate is revoked. The data rules are computed
 as for any leaf. The path rules of [evaluation.md](evaluation.md) apply as on any path.
 
@@ -241,7 +248,7 @@ the filters do not cover.
 | The same through `EvaluationRequest.verifiedPath` | the same |
 | Any path rule's hit on either certificate | that rule, as today |
 | CRLite data required, absent and no longer pending | `NO_DATA` beside `MTC_UNCHECKED` |
-| No platform path: a plain Android delegate, a trust manager call without a host, a failed read of the path, or `presented` only | unchanged until step B: `PARSE_FAILED(PRODUCER_UNKEYABLE)`, or `NOT_DER` or a spent budget where today's flow ends there |
+| No platform path: a plain Android delegate, a trust manager call without a host, a failed read of the path, or `presented` only; a walked, re-walked or fallback path | unchanged until step B: `PARSE_FAILED(PRODUCER_UNKEYABLE)`, or `NOT_DER` or a spent budget where today's flow ends there |
 | The MTC algorithm under an ordinary anchor, or a longer path | not an MTC path; unchanged |
 | An ordinary leaf under an MTC CA | not an MTC path, so M3's CT rule applies to it |
 | The CA certificate does not parse | not an MTC path: `PARSE_FAILED`, no key asked; a path rule may add `ENGINE_ERROR` |
@@ -296,6 +303,9 @@ constants. If a credential that is not X.509 ever appears, `EvaluationRequest.Bu
 
 - Step A works through decision step 4, on any API level from 28 whose Conscrypt has the flag on, and only when the
   handshake gives revokt a host. Other devices reject an MTC or are never sent one.
+- **The probe's first run (2026-12-27).** The arm64 emulator images of API 31 (Conscrypt module 310727000) and API 37 (module
+  370399999) parse BoringSSL's test certificate and refuse it, "Trust anchor for certification path not found", with its CA in the
+  delegate's key store. So no handshake there reaches the rule yet. Other images were not run.
 - With a plain delegate there is no step 4, so the case waits for step B.
 - `X509TrustManagerExtensions` returns the CA certificate as the path's last element, and step A reads the extension
   from it.
@@ -317,18 +327,21 @@ Step A:
 - `MtcPathTest`: every row of §6's table, in both presets, through `verifiedPath` and through step 4.
 - `MtcPathTest` "an SCT extension changes nothing": an MTC with a valid SCT list, under a key enrolled in the test
   filter, still gives `MTC_UNCHECKED`, and CRLite is not asked.
+- `MtcPathTest`: the same certificates on a walked or a fallback path, a spent budget included, fire no `MTC_UNCHECKED`.
 - `MtcRouteTest`: socket, engine, the two-argument call, with and without a host, a failed platform path, and
   `verifiedPath`.
 - `MtcPathTest` "the leaf's algorithm alone is not enough", and the same for the anchor's extension alone.
 - `MtcRevocationTest`: denylist, OneCRL and CRLSet hits on the leaf and on the CA.
 - `MtcExemptionTest`: `exemptAnchors` over a private MTC CA under `STRICT`.
-- An emulator probe that records, for each image, whether the platform accepts an MTC from a CA the test installs.
+- An emulator probe, `MtcPlatformDeviceTest`, that records whether the image accepts an MTC from a CA the test installs (§8).
   **It is the trigger for step B.**
 
 Step B starts from BoringSSL's positive and negative sets and the draft's Appendix C vectors, with a fuzz target for the
 proof decoder.
 
 ## 11. Work split
+
+Items 1 to 3 are step A, built and not yet merged. The probe ran on two images (§8).
 
 1. **spec**: replace the M5 text (§12), and make `ExemptionContext.chain` non-null. Before the API review closes.
 2. **engine**: the MTC path test, the gate in `Decide.result` and `decideVerified`, fixtures, step A's tests. After 1.
@@ -342,7 +355,7 @@ proof decoder.
 
 ## 12. Differences found between today's spec and code
 
-No behaviour in the code contradicts the spec here. The plan is what must be corrected:
+No behaviour in the code contradicts the spec here. The plan is what must be corrected, which step A's change does:
 
 | Where | What it says | Correction |
 |---|---|---|
@@ -358,6 +371,8 @@ No behaviour in the code contradicts the spec here. The plan is what must be cor
 | [README.md](README.md) of this folder | no row for this note | add one |
 
 ## 13. Open decisions for the maintainer
+
+Decisions 1 to 3 are taken, each as recommended (B188). The others are open.
 
 1. **Drop the "separate credential" plan?**
    (a) Yes, and make `chain` non-null now. BoringSSL, Chrome and Conscrypt all treat an MTC as an X.509 certificate

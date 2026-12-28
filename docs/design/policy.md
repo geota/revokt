@@ -79,13 +79,17 @@ a hash, not a curve.
 |---|---|
 | An EC algorithm (`id-ecPublicKey`, `id-ecDH`, `id-ecMQV`) and a named curve | that curve, or `EC_OTHER` for a valid OID not listed above |
 | An EC algorithm with explicit parameters, such as P-256 written out in full, or with none or NULL | `EC_UNNAMED` |
-| An RSA-PSS key | `RSA` |
-| A valid algorithm OID revokt does not know | `UNKNOWN` |
+| `rsaEncryption`, an RSA-PSS key, or X.509's `rsa` (`2.5.8.1.1`), which the JDK reads as an RSA key | `RSA` |
+| Ed25519; Ed448; an ML-DSA set; an SLH-DSA set | `ED25519`; `ED448`; `ML_DSA`; `SLH_DSA` |
+| Any other valid OID, one with an arc over 2^63 included | `UNKNOWN` |
 | A malformed OID, malformed EC parameters, or trailing data | none: the key is unreadable |
 
-Explicit parameters are well-formed when they have the ASN.1 structure of `ECParameters`; an empty SEQUENCE does not. Their values
-are not checked. An unreadable key is judged by its position on the path (§4). It is never `UNKNOWN` or `EC_OTHER`.
-`Cert` reads some of these cases as an empty OID or a null curve today, so the facts need their own reader.
+**How deep the reader goes** (B191). Explicit parameters are well-formed when they have the structure of RFC 3279's
+`ECParameters`: its fields, those of `FieldID` and those of `Curve`, each with its tag. No value is checked, and the field's own
+parameters are one element of any tag, unread. An empty SEQUENCE is malformed, and so is SEC 1's extra `hash` field. An OID is
+malformed when it is empty, ends inside an arc or has an arc with a leading `80` octet. An unreadable key is judged by its
+position on the path (§4). It is never `UNKNOWN` or `EC_OTHER`. `Cert` reads some of these cases as an empty OID or a null curve,
+so the facts have their own reader, `KeyAlgorithmReader`.
 
 **A fact can be uncertain on a certificate revokt can read.** Then revokt evaluates the whole expression once for each consistent
 set of values and takes the OR of the answers. It never expands one comparison on its own.
@@ -103,11 +107,16 @@ table after this step. It is computed once, when the condition is made.
 `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. No macros, functions or regular
 expressions. More can be allowed later without breaking a condition. `RevoktCel.compile` throws `IllegalArgumentException` for:
 
-- anything that does not parse, type-check to bool or fit 4 KiB, a misspelt fact included;
+- anything that does not parse, type-check to bool or fit 4 KiB of UTF-8, a misspelt fact included;
+- anything else of CEL's. The check reads the parser's own tree, before the type checker rewrites names. The parser keeps repeated
+  unary operators, since by default CEL drops them in pairs and `--cert.isIssuer` would compile;
+- more than 250 levels of nesting;
+- a list of mixed types. CEL types its elements `dyn`, so `cert.key in [true, "RSA"]` would compile;
 - a string literal that is not a `KeyAlgorithm` name. CEL itself accepts `cert.key == "EC_P265"`, which would never match;
 - an evaluation error on any of the 44 inputs;
 - a condition whose effective table is empty or full. `cert.key != "EC_UNNAMED"` is true for 40 of the 44 inputs, and would still
-  distrust every key.
+  distrust every key;
+- a condition whose JSON would be over `parse`'s 16 KiB. So what `toJson()` writes always parses.
 
 ### The compiled form
 
@@ -121,23 +130,26 @@ JSON text, read by the core's strict parser. `p256-issuers`, wrapped here:
 
 `p256-anywhere` has `"distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}`.
 
-- `toJson()` writes one line, always with the same member and name order, so equal text can be tested for.
+- `toJson()` writes one line of ASCII, always with the same member and name order, so equal text can be tested for.
 - `conditionFormat` names the purpose and the layout. An exemption in CEL (#81) gets its own type and its own first member, so
   one can never be loaded as the other.
 - `facts` is the version of the fact table. The compiler writes the lowest one that has every fact and name the expression uses.
-- `distrusts` maps an algorithm to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`.
+- `distrusts` maps an algorithm to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`. It holds
+  the answers as evaluated, before the step for uncertain facts.
 - `expression` is for people reading the JSON and for `toString()`. revokt never evaluates it and cannot tell whether it matches
   the table. It has no getter, since a later format may not have it.
 
-`DistrustCondition.parse` does not trust the compiler. It throws `IllegalArgumentException` for more than 16 KiB, a missing or
-unknown member, a format or `facts` version it cannot apply, an unknown or repeated name, and an effective table that is empty or
-full. The format is not promised before 1.0. From 1.0, format 1 stays readable.
+`DistrustCondition.parse` does not trust the compiler. It throws `IllegalArgumentException` for a text or a `toJson()` over 16
+KiB, a missing or unknown member, a member of the wrong type, an algorithm with no position, a format or `facts` version it cannot
+apply, an unknown or repeated name, and an effective table that is empty or full. The format is not promised before 1.0. From 1.0,
+format 1 stays readable.
 
 **Each `facts` version keeps its complete classification of keys**, and revokt classifies a key by the condition's own version. So
 when revokt learns to tell a kind of key apart, an older condition still sees the old name: `EC_OTHER` for a newly named curve,
 `ML_DSA` for one of its parameter sets, `UNKNOWN` for an algorithm that had no name.
 
-**Two conditions are equal** when their format, `facts` and tables are, however they were written. Conditions of different
+**Two conditions are equal** when their format, `facts` and `distrusts` are, whatever their expressions. The effective tables are
+not compared: two conditions that differ only for `EC_UNNAMED` are not equal (B192). Conditions of different
 formats are never equal.
 
 ### API
@@ -284,11 +296,10 @@ Otherwise another root can give another answer.
    neither. Every start applies the newest before any traffic, so a crash here cannot bring the old condition back.
 4. **Set** `revokt.policy`. If `parse`, `build` or the setter throws, the old policy stays; report it. When the app starts and
    cannot read or apply the newest instruction, it talks to the recovery channel only.
-5. **Replace the connections.** The setter reaches new full handshakes only, and a client that is merely rebuilt can get the same
-   memoised `sslContext()` with its sessions. Stop the clients and close their pools, close the `Revokt` instance, start a new one
-   with the new policy, then build clients over it. Two instances cannot share a store, and a client that outlives `close()` has
-   only the platform's checks.
-6. **Verify** on the new instance: `STARTED`, `ENFORCE`, both rules' outcomes `REJECT`, the exemptions, and a fresh connection to a
+5. **Replace the connections.** The setter does not close open connections. Stop the clients' requests, close their pools, then go
+   on. A client over `revokt.sslContext()` resumes no TLS session made before the change (§8 "Resumed sessions"), so the
+   `Revokt` instance stays. A context the app built around `revokt.trustManager` can resume one for up to a day: replace it.
+6. **Verify**: `STARTED`, `ENFORCE`, both rules' outcomes `REJECT`, the exemptions, and a fresh connection to a
    test host with a P-256 key, which must fail with `POLICY`.
 
 revokt provides no channel and publishes no emergency feed.
@@ -342,9 +353,8 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
 - **Mistakes move from the Kotlin compiler to `RevoktCel.compile`.** §3's checks refuse a misspelt name, but not a valid condition
   that says the wrong thing. Nor does `parse` notice a table that no longer matches its text; the app's test does (§3).
 - **A finding names the certificate, not the part of the condition that matched.** With one setter per scope it could.
-- **A new build dependency.** `dev.cel:cel` 0.16.0 and what it needs are 8 MB of jars, ANTLR and SnakeYAML among them, and it is
-  below 1.0. It stays out of the app unless a JVM app compiles at run time.
-  Test classpaths get it too.
+- **A new build dependency.** `dev.cel:cel` 0.15.0 (B190) and what it needs are 8.3 MB of jars, ANTLR and SnakeYAML among them,
+  and it is below 1.0. It stays out of the app unless a JVM app compiles at run time. Test classpaths get it too.
 - **Format 2 on Android is heavier.** Its runtime is marked `@Beta`, and protobuf-javalite holds the same class names as
   protobuf-java, so an app that has protobuf-java cannot add it as it is.
 
@@ -389,24 +399,25 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
 
 ## 11. Work split
 
-The first version is items 1 to 7. It follows MTC step A and comes before M4.
+The first version is items 1 to 7. It follows MTC step A and comes before M4. The value and its compiler are built and not yet
+merged (B189 to B192): `KeyAlgorithm` and its reader, `DistrustCondition` with `parse`, their fuzz targets, `revokt-cel`, and the
+Android consumer's test. No policy takes a condition there. Left:
 
-1. evaluation.md §9 items 1 to 4 and 6. For policies without a condition these change only `onReportedPath` and the treatment of
-   expired paths. L1/L2 tests with no path (evaluation.md §4) change verdicts for every policy; they come from a separate fix that
-   lands first.
-2. `KeyAlgorithm`, its reader with a fuzz target, and the facts from `Cert` and the platform path's certificates.
+1. evaluation.md §9 items 1 to 3 and 5. For policies without a condition these change only `onReportedPath`. L1/L2 with no path
+   and the paths' dates, which change verdicts for every policy, are in `main` (B180, B181).
+2. The facts from `Cert` and the platform path's certificates, through the reader.
 3. Anchor origin and `systemAnchors()`.
-4. `DistrustCondition` with `parse` and its fuzz target, `distrustWhen`, both rules and the finding.
-5. `revokt-cel`, published and in the BOM, with `RevoktCel.compile`. After 4.
+4. `distrustWhen`, both rules and the finding.
+5. `revokt-cel`: merge what is built.
 6. The shadow's own run.
 7. The guide: the examples with `GuideExamplesTest` and the `ci.yml` change, and §5's runbook, tried once from end to end. After 5
    and 6.
-8. Later, when someone needs them: a command line over `compile`, and a setter that invalidates client sessions. Until then §5
-   replaces the instance.
+8. Later, when someone needs it: a command line over `compile`.
 
 **The date.** An app needs MTC step A done, a revokt release with items 1 to 7, its own release and time in the shadow, all before
 2027-03-15. That is 11 weeks from this decision (2026-12-27), so it is tight. If time runs short, only publishing `revokt-cel` can
-wait: the pasted examples need no compiler. An app that misses the date still accepts chains the browsers reject; nothing else fails.
+wait: the pasted examples need no compiler. An app that misses the date still accepts chains the browsers reject; nothing else
+fails.
 
 ## 12. Open decisions
 
@@ -418,6 +429,6 @@ wait: the pasted examples need no compiler. An app that misses the date still ac
 4. **A chain revokt cannot check while a condition is on.** Reject (recommended, §4), or allow and leave a way around it.
 5. **The rules' names.** `POLICY` and `POLICY_UNCHECKED` (recommended): later facts are not about keys, and a rule's name is fixed
    from 1.0. Or keep `DISTRUSTED_KEY` and `KEY_UNCHECKED`.
-6. **If Android's question about another path cannot be built** (evaluation.md §9 item 6). The hit stands (recommended). It then
+6. **If Android's question about another path cannot be built** (evaluation.md §9 item 5). The hit stands (recommended). It then
    rejects an honest chain whose platform path has a hit though the platform would accept a clean one. That needs an issuer
    certified twice, and the shadow counts it. Or accept what the walker built, as on the JVM.
