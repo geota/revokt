@@ -24,7 +24,7 @@ follows the critical path in
 | [0.1](#01-foundations) | The engine's foundations: certificate parser, filter decoder, rule model | 5 weeks | ✅ done |
 | [0.2](#02-a-working-engine) | A minimal working `Revokt`: path walker, signed Mozilla feed, in-memory updates | 4 weeks | ✅ done, not released |
 | [0.3](#03-usable-in-apps) | Usable in apps: durable store, OkHttp and Ktor bindings, Android, WorkManager | 5 weeks | 🚧 in progress |
-| [M2: 0.4 → 1.0](#m2-04--10-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets; the 1.0 API promise | | ⏳ not started |
+| [M2: 0.4 → 1.0](#m2-04--10-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets; the 1.0 API promise | | 🚧 built, not released |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | ⏳ not started |
 | [M4](#m4-distrust) | Per-anchor distrust | | ⏳ not started |
 | [M5](#m5-merkle-tree-certificates) | Merkle Tree Certificates | | ⏳ not started |
@@ -122,7 +122,7 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 
 - **Mozilla's intermediate preload set** as a second source of issuers, closing the Android gap where a server omits
   an intermediate.
-- **OneCRL**, including anchors; the bundled denylist; **Chrome CRLSets**.
+- **OneCRL**, including anchors; the bundled denylist; **Chrome CRLSets**, which an app opts in to.
 - **The 1.0 promise:** binary compatibility within a major, under the growability contract. From 1.0, a new rejecting
   rule ships as allow for one minor before it rejects; M2's own OneCRL, CRLSet and denylist rules are the exception,
   as the 0.4 → 1.0 transition.
