@@ -352,12 +352,13 @@ certificate-transparency-go v1.3.2 ("ct-go"). Firefox and Chromium cells are src
 | # | revokt | Chrome / ct-go | Firefox | Dir | Why | Decided by | Status |
 |---|---|---|---|---|---|---|---|
 | T1 | A list with a length that does not fit, an empty item, or bytes after it is ignored as a whole | Chrome the same (`ct_serialization.cc:251-264`); ct-go refuses it | keeps the items before the error | stricter than Firefox | one reading of a malformed list | B221 | open |
-| T2 | An item with bytes after its signature does not decode | ct-go the same | accepts it | stricter than Firefox | the corpus has none | B221 | open |
+| T2 | An item with bytes after its signature does not decode | Chrome ignores the bytes; ct-go the same as revokt | accepts it | stricter than both | the corpus has none | B221 | open |
 | T3 | With two SCT-list extensions, both are ignored | ct-go refuses | refuses the certificate (`pkixcert.cpp:301`) | looser than Firefox | an SCT that does not count, not a verdict on the certificate | B221 | open |
 | T4 | An SCT's time is at most `now` | Chrome allows 60 s more | the same, with the time cut to whole seconds (`MultiLogCTVerifier.cpp:166-174`) | stricter than Chrome | the design's rule | B222 | open |
 | T5 | With skipped bytes in the leaf's TBS, embedded SCTs are ignored | ct-go drops trailing bytes or refuses | refuses the certificate (CTO wants `[3]` and its SEQUENCE to end exactly) | different | what was signed is not known | B220 | open |
 | T6 | Non-minimal lengths in kept fields stay as they are; those of the TBS, `[3]` and its SEQUENCE are written anew | ct-go refuses them | the same as revokt for what its parser accepts (CTO:166-311) | looser than ct-go | revokt reads such certificates (§9.2) | §5.6 | kept |
-| T7 | `[3]` goes when the SCT list was the only extension | ct-go leaves an empty `[3]` | the same as revokt (CTO) | different from ct-go | X.509 allows no empty `Extensions` | §5.6 | kept |
+| T7 | `[3]` goes when the SCT list was the only extension | Chrome and ct-go leave an empty `[3]` | the same as revokt (CTO) | different from Chrome | X.509 allows no empty `Extensions` | §5.6 | kept |
+| T8 | A kept extension keeps its bytes, an explicit `critical FALSE` and a non-minimal OID arc included | Chrome the same; ct-go writes the extensions anew, without that FALSE and with minimal arcs | the same as revokt (CTO) | different from ct-go | a log that signs with ct-go's code signed other bytes, so its SCTs for such a certificate do not verify in revokt or a browser; none was found in the corpus | §5.6 | kept |
 
 ## Log
 - 2026-12-28: Added section 11, the strict SCT reader and the precertificate TBS.
