@@ -192,6 +192,7 @@ class ConditionValuesTest {
         val headless = FoundPath(listOf(null, of(i), of(a)), TerminalKind.ANCHOR)
         val answer = ask(issuers(a, START), cw.origins(listOf(a, b)), headless)
         assertEquals(listOf(true, true), answer.hits.values.toList())
+        assertEquals(false, ask(longLived(1), cw.origins(listOf(a, b)), headless).leafAlways, "no leaf ends the search")
         // With the root unknown the leaf's time still holds.
         val open = { second: Long, named: FixtureCert ->
             val path = FoundPath(listOf(leaf, iB, b).map(::of), TerminalKind.ANCHOR) { false }
