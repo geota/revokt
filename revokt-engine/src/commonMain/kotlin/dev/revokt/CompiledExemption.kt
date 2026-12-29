@@ -49,7 +49,7 @@ public class CompiledExemption private constructor(
         return answer == Answer.ALL
     }
 
-    /** The hash of the root the path ends at; null where there is none, it is not known to be one, or the path is out of date. */
+    /** The hash of the root the path ends at; null where there is none, the path is out of date, or it is not known to be one. */
     private fun ExemptionContext.root(): String? =
         path.anchorSha256
             ?.takeIf { rootPlaced() }
