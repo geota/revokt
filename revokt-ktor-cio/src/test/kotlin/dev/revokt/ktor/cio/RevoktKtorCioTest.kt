@@ -170,6 +170,17 @@ class RevoktKtorCioTest {
     }
 
     @Test
+    fun `a second host of the same server gets a handshake of its own`() {
+        val server = track(LoopbackHttps(TestPki.bothLoopbacks, mapOf("/ok" to respond(200, OK))))
+        val revokt = builder().started()
+        val client = track(HttpClient(CIO) { revokt(revokt, TestPki.recordingTrustManager()) })
+        assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
+        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(OK_TEXT, client.fetch(server.url("localhost", "/ok")))
+        assertEquals(2L, revokt.status().evaluations)
+    }
+
+    @Test
     fun `a rejected leaf fails a request under ENFORCE, and nothing reaches the server`() {
         val revokt = refusing().started()
         val server = server()

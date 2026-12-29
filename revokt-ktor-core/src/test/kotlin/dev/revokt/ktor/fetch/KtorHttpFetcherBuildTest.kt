@@ -179,6 +179,14 @@ class KtorHttpFetcherBuildTest {
                 .Builder()
                 .sslSocketFactory(TestPki.clientContext(trust).socketFactory, trust)
                 .build()
+        // Wired once, its TLS then replaced: the verifier revokt set asks OkHttp's default.
+        val replaced =
+            OkHttpClient()
+                .withRevokt(track(Revokt.builder().seed(SeedSource.none()).build()))
+                .newBuilder()
+                .sslSocketFactory(TestPki.clientContext(trust).socketFactory, trust)
+                .build()
+        track(builder(KtorHttpFetcher(track(HttpClient(OkHttp) { engine { preconfigured = replaced } }))).build())
         val cleartext = OkHttpClient.Builder().connectionSpecs(listOf(ConnectionSpec.CLEARTEXT)).build()
         track(builder(KtorHttpFetcher(track(HttpClient(OkHttp)))).build())
         track(builder(KtorHttpFetcher(track(HttpClient(OkHttp) { engine { preconfigured = cleartext } }))).build())

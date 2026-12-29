@@ -166,6 +166,18 @@ class RevoktKtorJavaTest {
     }
 
     @Test
+    fun `a second host of the same server gets a handshake of its own, which a condition on that host refuses`() {
+        val server = track(LoopbackHttps(TestPki.bothLoopbacks, mapOf("/ok" to respond(200, OK))))
+        val revokt = builder(policy = onHost("localhost")).started()
+        val client = track(HttpClient(Java) { revokt(revokt, TestPki.recordingTrustManager()) })
+        assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
+        val thrown = assertFailsWith<IOException> { client.fetch(server.url("localhost", "/ok")) }
+        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(1, server.hits("/ok"))
+    }
+
+    @Test
     fun `a rejected leaf fails a request under ENFORCE, and nothing reaches the server`() {
         val revokt = refusing().started()
         val server = server()

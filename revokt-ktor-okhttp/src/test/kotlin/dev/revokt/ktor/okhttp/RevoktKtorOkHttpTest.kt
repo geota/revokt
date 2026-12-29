@@ -64,7 +64,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * The Ktor OkHttp engine adapter (spec §5.4 in ktor.md, §5.1 "HTTP/2 coalescing"; test-plan.md `RevoktKtorOkHttpTest`)
+ * The Ktor OkHttp engine adapter (spec §5.4 in ktor.md, §5.1 "Shared connections"; test-plan.md `RevoktKtorOkHttpTest`)
  * over a loopback `MockWebServer` presenting [TestPki]'s leaf and CA, and a delegate that trusts that CA alone. A
  * rejecting configuration is [refusing]: a verifier that verifies no signature and no PKIX fallback, so the honest chain
  * the platform accepts is `NO_ISSUER(PLATFORM_ONLY)`, which `STRICT` rejects; it stands for a revoked leaf, since no
@@ -206,7 +206,7 @@ class RevoktKtorOkHttpTest {
     }
 
     @Test
-    fun `a condition on the host judges the handshake's host, and not a request coalesced onto its connection`() {
+    fun `a condition on the host refuses that host while another host's connection to the same server is open`() {
         val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         val revokt = builder(policy = onHost(TestPki.HOST_B)).started()
         val client =
@@ -216,16 +216,11 @@ class RevoktKtorOkHttpTest {
                     revokt(revokt, TestPki.recordingTrustManager())
                 },
             )
+        assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A)))
         val thrown = assertFailsWith<IOException> { client.fetch(server.at("/b", TestPki.HOST_B)) }
         assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
-        assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A)))
-        // The same request, now over the first host's connection (spec §5.1 "HTTP/2 coalescing").
-        assertEquals(OK_TEXT, client.fetch(server.at("/b", TestPki.HOST_B)))
         assertEquals(2L, revokt.status().evaluations)
-        val a = server.takeRequest(10, TimeUnit.SECONDS)
-        val b = server.takeRequest(10, TimeUnit.SECONDS)
-        assertEquals(listOf("/a", "/b"), listOf(a, b).map { it?.path })
-        assertEquals(listOf(0, 1), listOf(a, b).map { it?.sequenceNumber }, "one connection for both")
+        assertEquals(1, server.requestCount, "nothing is sent to the refused host")
     }
 
     @Test
@@ -345,26 +340,36 @@ class RevoktKtorOkHttpTest {
     }
 
     @Test
-    fun `an HTTP2 request to a second host coalesced onto the first host's connection is not re-evaluated`() {
-        val revokt = builder().started()
-        val events = revokt.events()
-        val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        val client =
-            track(
-                HttpClient(OkHttp) {
-                    engine { dns = loopbackDns(TestPki.HOST_A, TestPki.HOST_B) }
-                    revokt(revokt, TestPki.recordingTrustManager())
-                },
+    fun `a second host on the same address and certificate gets a handshake of its own, preconfigured or not`() {
+        for (preconfigure in listOf(false, true)) {
+            val revokt = builder().started()
+            val events = revokt.events()
+            val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            val client =
+                track(
+                    HttpClient(OkHttp) {
+                        engine {
+                            if (preconfigure) preconfigured = okhttp3.OkHttpClient()
+                            dns = loopbackDns(TestPki.HOST_A, TestPki.HOST_B)
+                        }
+                        revokt(revokt, TestPki.recordingTrustManager())
+                    },
+                )
+            for (path in listOf("/1", "/2")) {
+                for (host in listOf(TestPki.HOST_A, TestPki.HOST_B)) {
+                    assertEquals(OK_TEXT, client.fetch(server.at(path, host)))
+                }
+            }
+            val requests = List(4) { assertNotNull(server.takeRequest(10, TimeUnit.SECONDS)) }
+            assertEquals(
+                listOf("/1" to 0, "/1" to 0, "/2" to 1, "/2" to 1),
+                requests.map { it.path to it.sequenceNumber },
+                "a connection for each host, used again",
             )
-        assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A)))
-        assertEquals(OK_TEXT, client.fetch(server.at("/b", TestPki.HOST_B)))
-        val a = server.takeRequest(10, TimeUnit.SECONDS)
-        val b = server.takeRequest(10, TimeUnit.SECONDS)
-        assertEquals(0, a?.sequenceNumber)
-        assertEquals(1, b?.sequenceNumber, "the second host's request rode the first host's connection")
-        assertEquals(1L, revokt.status().evaluations, "one evaluation for the two hosts")
-        drainListeners()
-        assertEquals(TestPki.HOST_A, events.single().host, "the event is the handshake host's")
+            assertEquals(2L, revokt.status().evaluations, "one evaluation for each host")
+            drainListeners()
+            assertEquals(listOf<String?>(TestPki.HOST_A, TestPki.HOST_B), events.map { it.host })
+        }
     }
 
     @Test

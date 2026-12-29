@@ -29,6 +29,9 @@ import dev.revokt.okhttp.revokt
 import dev.revokt.okhttp.revoktTrustManager
 import dev.revokt.okhttp.withRevokt
 import okhttp3.CertificatePinner
+import okhttp3.ConnectionPool
+import okhttp3.ConnectionSpec
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -46,6 +49,7 @@ import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocketFactory
@@ -61,7 +65,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * The OkHttp binding (spec §4 OkHttp lines, §5.1 "HTTP/2 coalescing"; test-plan.md `RevoktOkHttpTest`) over a loopback
+ * The OkHttp binding (spec §4 OkHttp lines, §5.1 "Shared connections"; test-plan.md `RevoktOkHttpTest`) over a loopback
  * `MockWebServer` presenting [TestPki]'s leaf and CA, and a delegate that trusts that CA alone. A rejecting
  * configuration is [refusing]: a verifier that verifies no signature and no PKIX fallback, so the honest chain the
  * platform accepts is `NO_ISSUER(PLATFORM_ONLY)`, which `STRICT` rejects; it stands for a revoked leaf, since no
@@ -184,26 +188,53 @@ class RevoktOkHttpTest {
         return verdict.rule to found.map { it.restedOnUnknown }.toSet()
     }
 
+    /** A server for both hosts with one certificate, over HTTP/2. */
+    private fun twoHostServer(): MockWebServer =
+        server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+
+    private fun twoHostBuilder(): OkHttpClient.Builder =
+        OkHttpClient.Builder().dns(loopbackDns(TestPki.HOST_A, TestPki.HOST_B))
+
+    /** The handshakes [revokt] judges when [client] asks the first host and then the second. */
+    private fun handshakes(
+        revokt: Revokt,
+        client: OkHttpClient,
+    ): Int {
+        val server = twoHostServer()
+        val before = revokt.status().evaluations
+        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
+        assertEquals("ok", client.get("https://${TestPki.HOST_B}:${server.port}/b"))
+        return (revokt.status().evaluations - before).toInt()
+    }
+
     @Test
-    fun `a condition on the host judges the handshake's host, and not a request coalesced onto its connection`() {
-        val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+    fun `a condition on the host refuses that host while another host's connection to the same server is open`() {
+        val server = twoHostServer()
         val revokt = builder(policy = onHost(TestPki.HOST_B)).started()
-        val client =
-            OkHttpClient
-                .Builder()
-                .revokt(revokt, delegate())
-                .dns(loopbackDns(TestPki.HOST_A, TestPki.HOST_B))
-                .build()
+        val client = twoHostBuilder().revokt(revokt, delegate()).build()
+        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
         assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
-        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
-        // The same request, now over the first host's connection (spec §5.1 "HTTP/2 coalescing").
-        assertEquals("ok", client.get("https://${TestPki.HOST_B}:${server.port}/b"))
         assertEquals(2L, revokt.status().evaluations)
-        val a = server.takeRequest(10, TimeUnit.SECONDS)
-        val b = server.takeRequest(10, TimeUnit.SECONDS)
-        assertEquals(listOf("/a", "/b"), listOf(a, b).map { it?.path })
-        assertEquals(listOf(0, 1), listOf(a, b).map { it?.sequenceNumber }, "one connection for both")
+        assertEquals(1, server.requestCount, "nothing is sent to the refused host")
+        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
+        assertEquals(2L, revokt.status().evaluations, "the first host's connection is still in use")
+    }
+
+    @Test
+    fun `a condition on the host refuses a redirect to that host`() {
+        val revokt = builder(policy = onHost(TestPki.HOST_B)).started()
+        val server = MockWebServer()
+        server.useHttps(TestPki.serverContext(TestPki.twoHosts).socketFactory, false)
+        server.start(LOOPBACK, 0)
+        opened += server
+        val target = "https://${TestPki.HOST_B}:${server.port}/b"
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", target))
+        server.enqueue(MockResponse().setBody("ok"))
+        val client = twoHostBuilder().revokt(revokt, delegate()).build()
+        val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_A}:${server.port}/a") }
+        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -398,25 +429,176 @@ class RevoktOkHttpTest {
     }
 
     @Test
-    fun `an HTTP2 request to a second host coalesced onto the first host's connection is not re-evaluated`() {
+    fun `a second host on the same address and certificate gets a handshake, an evaluation and an event of its own`() {
         val revokt = builder().started()
         val events = revokt.events()
-        val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        val server = twoHostServer()
+        val client = twoHostBuilder().revokt(revokt, delegate()).build()
+        for (path in listOf("/1", "/2")) {
+            for (host in listOf(TestPki.HOST_A, TestPki.HOST_B)) {
+                assertEquals("ok", client.get("https://$host:${server.port}$path"))
+            }
+        }
+        val requests = List(4) { assertNotNull(server.takeRequest(10, TimeUnit.SECONDS)) }
+        assertEquals(listOf("/1" to 0, "/1" to 0, "/2" to 1, "/2" to 1), requests.map { it.path to it.sequenceNumber })
+        assertEquals(2L, revokt.status().evaluations, "one evaluation for each host")
+        drainListeners()
+        assertEquals(listOf<String?>(TestPki.HOST_A, TestPki.HOST_B), events.map { it.host })
+    }
+
+    @Test
+    fun `calls to one host at the same time share one HTTP2 connection`() {
+        val revokt = builder().started()
+        val server = twoHostServer()
+        val client = twoHostBuilder().revokt(revokt, delegate()).build()
+        val url = "https://${TestPki.HOST_A}:${server.port}/"
+        client.newCall(Request.Builder().url(url).build()).execute().use { unread ->
+            assertEquals(Protocol.HTTP_2, unread.protocol)
+            assertEquals("ok", client.get(url), "a second call while the first one's body is unread")
+        }
+        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1, client.connectionPool.connectionCount())
+    }
+
+    @Test
+    fun `OkHttp's own verifier set after revokt() lets the hosts share a connection again`() {
+        val revokt = builder().started()
+        val wired = twoHostBuilder().revokt(revokt, delegate())
+        assertEquals(2, handshakes(revokt, wired.build()))
+        val shared = wired.hostnameVerifier(OkHttpClient().hostnameVerifier).build()
+        assertEquals(1, handshakes(revokt, shared), "the second host rode the first one's connection")
+        assertNotNull(shared.revoktTrustManager())
+    }
+
+    @Test
+    fun `a verifier the app set stays, before revokt() or after it, and the hosts share no connection`() {
+        val revokt = builder().started()
+        val default = OkHttpClient().hostnameVerifier
+        val asked = Collections.synchronizedList(ArrayList<String>())
+        val own =
+            HostnameVerifier { host, session ->
+                asked += host
+                default.verify(host, session)
+            }
+        val clients =
+            listOf(
+                twoHostBuilder().hostnameVerifier(own).revokt(revokt, delegate()).build(),
+                twoHostBuilder().revokt(revokt, delegate()).hostnameVerifier(own).build(),
+                twoHostBuilder()
+                    .hostnameVerifier(own)
+                    .build()
+                    .newBuilder()
+                    .revokt(revokt, delegate())
+                    .build(),
+            )
+        for (client in clients) {
+            assertSame(own, client.hostnameVerifier)
+            asked.clear()
+            assertEquals(2, handshakes(revokt, client))
+            assertEquals(listOf(TestPki.HOST_A, TestPki.HOST_B), asked.toList())
+        }
+        assertSame(
+            own,
+            OkHttpClient
+                .Builder()
+                .hostnameVerifier(own)
+                .build()
+                .withRevokt(revokt)
+                .hostnameVerifier,
+        )
+    }
+
+    @Test
+    fun `newBuilder() keeps the hosts apart, and so does wiring twice or wiring a client another module made`() {
+        val revokt = builder().started()
+        val wired = twoHostBuilder().revokt(revokt, delegate()).build()
+        val clients =
+            listOf(
+                wired.newBuilder().build(),
+                wired.newBuilder().revokt(revokt, delegate()).build(),
+                twoHostBuilder()
+                    .build()
+                    .newBuilder()
+                    .revokt(revokt, delegate())
+                    .build(),
+            )
+        for (client in clients) assertEquals(2, handshakes(revokt, client))
+        assertSame(wired.hostnameVerifier, OkHttpClient().withRevokt(revokt).hostnameVerifier, "one for all clients")
+    }
+
+    @Test
+    fun `wiring leaves the builder's other settings, and later ones still apply`() {
+        val revokt = builder().started()
+        val plain = OkHttpClient()
+        val derived = plain.withRevokt(revokt)
+        assertSame(plain.connectionPool, derived.connectionPool)
+        assertSame(plain.dispatcher, derived.dispatcher)
+        val pool = ConnectionPool()
+        val dispatcher = Dispatcher()
+        val later =
+            OkHttpClient
+                .Builder()
+                .revokt(revokt)
+                .connectionPool(pool)
+                .dispatcher(dispatcher)
+                .addInterceptor { it.proceed(it.request()) }
+                .build()
+        assertSame(pool, later.connectionPool)
+        assertSame(dispatcher, later.dispatcher)
+        assertEquals(1, later.interceptors.size)
+        // No TLS at all: nothing to wire, and nothing to fail on.
+        val cleartext =
+            OkHttpClient
+                .Builder()
+                .connectionSpecs(listOf(ConnectionSpec.CLEARTEXT))
+                .revokt(revokt)
+                .build()
+        assertNull(cleartext.revoktTrustManager())
+    }
+
+    @Test
+    fun `a certificate for another name or another address still fails, and the right one passes`() {
+        val revokt = builder().started()
         val client =
             OkHttpClient
                 .Builder()
                 .revokt(revokt, delegate())
-                .dns(loopbackDns(TestPki.HOST_A, TestPki.HOST_B))
+                .dns(loopbackDns(TestPki.NAMED_HOST))
                 .build()
-        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
-        assertEquals("ok", client.get("https://${TestPki.HOST_B}:${server.port}/b"))
-        val a = server.takeRequest(10, TimeUnit.SECONDS)
-        val b = server.takeRequest(10, TimeUnit.SECONDS)
-        assertEquals(0, a?.sequenceNumber)
-        assertEquals(1, b?.sequenceNumber, "the second host's request rode the first host's connection")
-        assertEquals(1L, revokt.status().evaluations, "one evaluation for the two hosts")
-        drainListeners()
-        assertEquals(TestPki.HOST_A, events.single().host, "the event is the handshake host's")
+        val wrong =
+            listOf(
+                TestPki.wrongHost to TestPki.NAMED_HOST,
+                TestPki.loopback to TestPki.NAMED_HOST,
+                TestPki.wrongHost to "127.0.0.1",
+                TestPki.named to "127.0.0.1",
+            )
+        for ((leaf, host) in wrong) {
+            val server = server(leaf)
+            val e = assertFailsWith<SSLPeerUnverifiedException> { client.get("https://$host:${server.port}/") }
+            assertTrue("Hostname $host not verified" in e.message.orEmpty(), "${e.message}")
+            assertEquals(0, server.requestCount)
+        }
+        assertEquals("ok", client.get("https://${TestPki.NAMED_HOST}:${server(TestPki.named).port}/"))
+        assertEquals("ok", client.get("https://127.0.0.1:${server().port}/"))
+    }
+
+    @Test
+    fun `each host's pins are checked on its own handshake`() {
+        val revokt = builder().started()
+
+        fun pinned(second: X509Certificate): OkHttpClient =
+            twoHostBuilder()
+                .revokt(revokt, delegate())
+                .certificatePinner(
+                    CertificatePinner
+                        .Builder()
+                        .add(TestPki.HOST_A, CertificatePinner.pin(TestPki.ca))
+                        .add(TestPki.HOST_B, CertificatePinner.pin(second))
+                        .build(),
+                ).build()
+        assertEquals(2, handshakes(revokt, pinned(TestPki.ca)))
+        val e = assertFailsWith<SSLPeerUnverifiedException> { handshakes(revokt, pinned(TestPki.unrelated)) }
+        assertTrue("Certificate pinning failure" in e.message.orEmpty(), "${e.message}")
     }
 
     @Test

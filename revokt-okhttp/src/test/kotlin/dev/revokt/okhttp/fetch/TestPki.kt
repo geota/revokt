@@ -51,9 +51,12 @@ internal object TestPki {
     /** A leaf for [NAMED_HOST], which a test's base client resolves to `127.0.0.1` through its own `Dns`. */
     val named: Leaf = leaf(sanDns = NAMED_HOST)
 
+    /** A leaf for `localhost` and `127.0.0.1`, two hosts of one server for every client. */
+    val bothLoopbacks: Leaf = leaf(sanIp = byteArrayOf(127, 0, 0, 1), sanDns = "localhost")
+
     const val NAMED_HOST: String = "revokt.test"
 
-    /** Two hosts one leaf names, for HTTP/2 coalescing: [twoHosts] covers both. */
+    /** Two hosts one leaf names, which OkHttp by itself would serve over one HTTP/2 connection: [twoHosts] covers both. */
     const val HOST_A: String = "a.revokt.test"
     const val HOST_B: String = "b.revokt.test"
 
@@ -176,9 +179,12 @@ internal object TestPki {
         moreDns: List<String> = emptyList(),
     ): Leaf {
         val keys = ecKeys()
-        val ip = sanIp?.let { Der.tlv(0x87, it) }
-        val first = ip ?: Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
-        val san = moreDns.fold(first) { names, dns -> names + Der.tlv(0x82, dns.encodeToByteArray()) }
+        val ip = sanIp?.let { Der.tlv(0x87, it) } ?: ByteArray(0)
+        val san =
+            (listOfNotNull(sanDns) + moreDns).fold(ip) { names, dns ->
+                names +
+                    Der.tlv(0x82, dns.encodeToByteArray())
+            }
         return Leaf(
             keys,
             certificate(keys, "revokt test leaf", caKeys.private, "revokt test CA", ca = false, san = san),
