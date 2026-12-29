@@ -27,8 +27,8 @@ public fun interface Exemption {
          * Exempt when the reported path's anchor is one of [sha256s] (each the SHA-256 of an anchor's DER as revokt
          * reads it, §5.3), compared by content. [sha256s] is copied when the exemption is made, so a later change to an
          * array does not change what matches. A null `context.path.anchorSha256` never
-         * matches: an empty reported path, or one through an expired or not yet valid certificate, which a server could send to
-         * choose the anchor. So with a wrong clock it can match nothing, and a server should not send an old intermediate.
+         * matches: an empty reported path, or one that is out of date by revokt's clock (onecrl.md §4 "In date"), since a server could
+         * choose its anchor. So a server should not send an old intermediate.
          */
         @JvmStatic
         public fun anchorIn(sha256s: Collection<ByteArray>): Exemption {

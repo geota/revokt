@@ -105,7 +105,7 @@ public class RevoktPolicy private constructor(
          * whose outcome in this builder is `REJECT` now (spec §4). It applies at its call position: a later [rule] or
          * [exempt] on the same rule wins, and a rule raised to `REJECT` after the call is not covered. Each element of
          * [sha256s] is the SHA-256 of an anchor's DER as revokt reads it (§5.3); the set is copied now.
-         * As for `anchorIn`, a path through an expired or not yet valid certificate is not exempt.
+         * As for `anchorIn`, a reported path that is out of date (onecrl.md §4 "In date") is not exempt.
          */
         public fun exemptAnchors(sha256s: Collection<ByteArray>): Builder =
             apply {
