@@ -21,7 +21,9 @@ internal object TestSct {
         timestamp: Long = 100,
         extensions: ByteArray = ByteArray(0),
         signature: ByteArray = SIGNATURE,
-    ): ByteArray = concat(bytes(version), LOG_ID, u64(timestamp), u16(extensions), bytes(4, 3), u16(signature))
+        logId: ByteArray = LOG_ID,
+        algorithms: ByteArray = bytes(4, 3),
+    ): ByteArray = concat(bytes(version), logId, u64(timestamp), u16(extensions), algorithms, u16(signature))
 
     fun list(vararg items: ByteArray): ByteArray = u16(concat(*items.map(::u16).toTypedArray()))
 

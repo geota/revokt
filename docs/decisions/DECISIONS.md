@@ -3049,3 +3049,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **the guide takes a key's hash from revokt's own parser, through
   `revokt-testing` (B237).** `openssl` and the JDK's `PublicKey.getEncoded()` write an RSA key anew, with the NULL its certificate may lack, and
   that hash matches nothing.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **judging SCTs is core §5.7, and CtUnjudged's reasons are the design's four (B240).** The order of the
+  lines, the 32 checks per list, the 180 days and the "3 when in doubt" are the design's §6.3 and §6.4 unchanged.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's
+  `check` holds each PR to it. The list and the time are the corpus's own, of October 2026. One certificate with an SCT extension fails: a CA's
+  test certificate for a `.invalid` name with an empty list, which browsers refuse too.

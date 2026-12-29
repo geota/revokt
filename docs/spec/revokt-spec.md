@@ -93,7 +93,7 @@ default body; an abstract addition is a major. One functional type per member.
 
 ```kotlin
 interface SignatureVerifier {
-    fun verify(sigAlg: ByteArray, spki: ByteArray, message: ByteArray, signature: ByteArray): VerifyResult   // sigAlg: the signed TBS AlgorithmIdentifier
+    fun verify(sigAlg: ByteArray, spki: ByteArray, message: ByteArray, signature: ByteArray): VerifyResult   // message: the exact signed bytes; sigAlg: the AlgorithmIdentifier, a certificate's from its signed TBS
     fun unsupportedOids(): Set<String>                      // startup probe over the signature, key and curve OID tables
 }
 enum class VerifyResult { VERIFIED, INVALID, UNSUPPORTED }   // closed
@@ -119,8 +119,9 @@ interface PlatformTrust {
     fun canonicalSubject(nameDer: ByteArray): String? = dev.revokt.canonicalSubject(nameDer) }   // the internal expect, qualified. JvmPlatformTrust and AndroidPlatformTrust are final; an override changes which certificates are related, and an issuer it misclassifies is left to the PKIX fallback (§5.1 deferral rule, §10 residual 1)
 ```
 
-**Verifier contract.** The engine never hands the verifier a non-X.509 encoding and always passes
-the signed TBS `signature` field. An implementation must not modify its arguments: the engine passes a certificate's
+**Verifier contract.** The verifier gets the exact signed bytes, the signer's SPKI and an `AlgorithmIdentifier`, never a key or an
+algorithm in a non-X.509 encoding. For a certificate they are its TBS, the candidate issuer's key and the signed TBS `signature` field. For an SCT [M3]
+they are the bytes of §5.6, the log's key and ecdsa-with-SHA256, which the SCT names in TLS form. An implementation must not modify its arguments: the engine passes a certificate's
 own arrays, shared by every handshake on the anchor snapshot. `JcaSignatureVerifier(provider: Provider? = null)` selects
 `KeyFactory` by the SPKI key OID, creates `Signature`/`KeyFactory` per call, verifies `id-RSASSA-PSS` in three
 encodings (below), caches parsed `PublicKey`s by SPKI hash in an LRU of 1,024 entries holding only keys that
@@ -165,7 +166,7 @@ decoded the key and before `Signature` is called, the verifier decodes the signa
 - **High s** (s > n/2) stays accepted: Mozilla's `ct-logs` collection signature has s > n/2,
   and SEC 1 and NSS accept it.
 - **Scope:** every standalone ECDSA signature that reaches the verifier: a TLS chain's links, the x5u chain's links
-  (§7.1) and the content signature after its raw-to-DER conversion. A composite ML-DSA + ECDSA signature verifies as
+  (§7.1), the content signature after its raw-to-DER conversion, and [M3] an SCT's (§5.7). A composite ML-DSA + ECDSA signature verifies as
   one provider operation, so its ECDSA component is the owning provider's responsibility; both owning providers range-check it (BC's `ECDSASigner`, and BoringSSL under Conscrypt; Appendix A).
 
 **From OID to JCA service** (as `JcaSignatureVerifier`'s tables do). The probe and `verify` resolve each
@@ -1529,7 +1530,7 @@ Layers by milestone: **[M2] L1/L2** over every path the walker (or an exhaustive
 
 ### 5.6 SCTs and what a log signed [M3]
 An **SCT** is a log's signed promise to publish a certificate (RFC 6962 §3.2). To verify one, revokt reads the list that holds it and
-rebuilds the bytes the log signed. No rule uses this yet, so no verdict changes. CRLite keeps its own reading of the same bytes (§6.1, §9.2),
+rebuilds the bytes the log signed. §5.7 says what each SCT is worth. CRLite keeps its own reading of the same bytes (§6.1, §9.2),
 which is laxer and stays as it is.
 
 **The list.** An SCT list is a `SignedCertificateTimestampList`: a `u16` length, then items, each a `u16` length and its bytes.
@@ -1553,6 +1554,42 @@ Other types are allowed. For any other log the extensions are signed over and no
 
 **The precertificate TBS** is the leaf's `Cert.tbs` (§9.2) without its SCT-list extension (`PrecertTbsTest`). All other bytes stay as they are. The lengths of the TBS, of `[3]` and
 of the SEQUENCE in it are written anew, in minimal form. When no extension is left, `[3]` goes too.
+
+### 5.7 Judging SCTs [M3]
+What the SCTs of a connection are worth against the log list ([ct-logs.md](ct-logs.md)). No rule uses this yet, so no verdict changes.
+
+**Each SCT** (`SctJudgeTest`, `SctJudgeOracleTest`). There are two lists, the one embedded in the leaf and the one from the TLS extension (§5.6). Each
+is read in its order, and for each item the first line that matches decides:
+
+1. the same bytes as an earlier item of this list: **ignored**;
+2. it does not decode: **ignored**;
+3. its log is not in the list, which holds only the logs that count: **ignored**;
+4. it is from the future, its log is `tiled` and its extensions are not well-formed with one `leaf_index`, or it is embedded and the reported
+   path has one certificate, so no issuer: **ignored**;
+5. its log's key is not P-256: **unjudged**, `LOG_KEY`;
+6. it does not name SHA-256 (4) with ECDSA (3): **ignored**;
+7. it is embedded and the issuer, the second certificate of the reported path, cannot be read: **unjudged**, `ISSUER`;
+8. 32 signatures of this list were checked already: **unjudged**, `BUDGET`;
+9. its signature is checked under its log's key, over the bytes of §5.6. `VERIFIED` is **good**. `INVALID` without an error is **ignored**. `UNSUPPORTED`, or a
+   verifier that throws, is **unjudged**, `VERIFIER`.
+
+An ignored SCT counts for nothing. An unjudged one could have counted, and revokt does not know. Each list has its own 32 checks, so SCTs of one cannot
+use up the other's. The issuer's key hash is that of the reported path, never of another path or of a presented certificate that is not on it.
+
+**The policy** (`CtEvidenceTest`) is Firefox's, without the rule for retired logs, whose state the list does not carry. A set of SCTs meets it when either:
+
+- those from the TLS extension name at least 2 logs, of at least 2 operators; or
+- the embedded ones name at least N logs, of at least 2 operators. N is 2 when the leaf's `notAfter` is at most 180 days (15,552,000 seconds) after its
+  `notBefore`, else 3. N is also 3 when either date cannot be read or `notAfter` is before `notBefore`.
+
+SCTs of the two lists are never added up. Two SCTs of one log name one log. Operators are the list's of today.
+
+**What is known.** The policy is asked twice: of the good SCTs, and of the good and unjudged ones together. When only the second meets it, the SCTs were not
+judged, which is neither met nor not met. So a spent budget never turns SCTs that meet the policy into SCTs that do not.
+
+**One answer per signature.** Within one evaluation, its shadow included, a signature is checked once per SCT, delivery and, when embedded, issuer key. An answer
+that was already there still counts as one of the 32, so the outcome does not depend on it.
+The answers are bound to the leaf's SHA-256, and judging another leaf with them is an error (`CtEvidenceTest`).
 
 ## 6. CRLite engine [M1]
 
