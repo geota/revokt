@@ -14,7 +14,7 @@ import java.security.spec.ECGenParameterSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Spec §4.1 "`KeyAlgorithm`": the reader over the keys the JDK makes, and the RSA OID only X.509 names. */
+/** Spec §4.1 "`KeyAlgorithm`": the reader over the keys the JDK makes, and the RSA OIDs that only the JDK takes. */
 class KeyAlgorithmJdkTest {
     private fun spki(
         algorithm: String,
@@ -61,19 +61,18 @@ class KeyAlgorithmJdkTest {
     }
 
     @Test
-    fun `key algorithm 2 5 8 1 1 is RSA because the JDK reads such a key as one`() {
+    fun `key algorithms 2 5 8 1 1 and pkcs-1 are RSA because the JDK reads such a key as one`() {
         val rsa = VerifierInput.spkiAlgorithm(spki("RSA"))
         assertEquals(JcaAlgorithms.RSA_ENCRYPTION, rsa?.oid)
         val encoded = spki("RSA")
         // The key's BIT STRING, after the SEQUENCE header (4 bytes) and the 15-byte rsaEncryption AlgorithmIdentifier.
         val bits = encoded.copyOfRange(19, encoded.size)
-        val renamed = TestDer.seq(TestDer.seq(TestDer.oid("2.5.8.1.1"), TestDer.bytes(0x05, 0x00)), bits)
-        val certificate =
-            CertificateFactory
-                .getInstance(
-                    "X.509",
-                ).generateCertificate(ByteArrayInputStream(TestCert(spki = renamed).der))
-        assertEquals("RSA", certificate.publicKey.algorithm)
-        assertEquals(KeyAlgorithm.RSA, KeyAlgorithmReader.read(renamed))
+        for (oid in listOf("2.5.8.1.1", "1.2.840.113549.1.1")) {
+            val renamed = TestDer.seq(TestDer.seq(TestDer.oid(oid), TestDer.bytes(0x05, 0x00)), bits)
+            val der = TestCert(spki = renamed).der
+            val certificate = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der))
+            assertEquals("RSA", certificate.publicKey.algorithm, oid)
+            assertEquals(KeyAlgorithm.RSA, KeyAlgorithmReader.read(renamed), oid)
+        }
     }
 }

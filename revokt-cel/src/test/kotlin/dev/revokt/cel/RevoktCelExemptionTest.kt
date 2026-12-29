@@ -181,6 +181,17 @@ class RevoktCelExemptionTest {
         assertTrue("over 16384" in refusal(expression(199)), refusal(expression(199)))
     }
 
+    @Test
+    fun `cel comment ends at a line feed only`() {
+        val one = RevoktCel.compileExemption("host.dns == 'a.example'")
+        val rest = "|| host.dns == 'b.example'"
+        for (end in listOf("\r", "\u2028", "\u0085")) {
+            assertEquals(one, RevoktCel.compileExemption("host.dns == 'a.example' // x$end$rest"))
+        }
+        val both = RevoktCel.compileExemption("host.dns in ['a.example', 'b.example']")
+        assertEquals(both, RevoktCel.compileExemption("host.dns == 'a.example' // x\n$rest"))
+    }
+
     private class Input(
         val host: String,
         val root: String,

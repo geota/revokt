@@ -116,6 +116,21 @@ class CompiledExemptionStageTest : NoPathFixtures() {
 
     private val logs = CtFixtures.logs().copy(sourceTimestampMillis = NOW)
 
+    /** [presented] under a CA that no preload set holds. */
+    private fun unlisted(presented: List<FixtureCert>) =
+        Fires(a.bytesHash) { policy, host ->
+            val f = cw.fixture(presented, listOf(a))
+            val rig = EvaluatorRig(f, policy, engine = StubEngine.always(CrliteQueryResult.NOT_ENROLLED))
+            rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), noPreload())
+            rig.presented(f.presented, host)
+        }
+
+    private fun mtc(world: MtcWorld) =
+        Fires(world.ca.bytesHash) { policy, host ->
+            val request = EvaluationRequest.Builder().verifiedPath(world.path).host(host)
+            mtcRig(listOf(world.ca.der), policy).evaluate(request.build())
+        }
+
     /** Each rule that can be exempted, where it fires on a path in date but for the one that needs another. */
     private val firing: Map<Rule, Fires> =
         mapOf(
@@ -131,20 +146,8 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             Rule.DISTRUST_UNCHECKED to walked(layers().distrusting(cw.root("C")), presented = listOf(end, old)),
             Rule.NOT_ENROLLED to walked(engine = CrliteQueryResult.NOT_ENROLLED),
             Rule.NO_SCTS to walked(engine = CrliteQueryResult.NO_SCTS),
-            Rule.ISSUER_UNKNOWN_TO_MOZILLA to
-                Fires(a.bytesHash) { policy, host ->
-                    val f = cw.fixture(listOf(end, i), listOf(a))
-                    val rig = EvaluatorRig(f, policy, engine = StubEngine.always(CrliteQueryResult.NOT_ENROLLED))
-                    rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), noPreload())
-                    rig.presented(f.presented, host)
-                },
-            Rule.MTC_UNCHECKED to
-                MtcWorld().let { mtc ->
-                    Fires(mtc.ca.bytesHash) { policy, host ->
-                        val request = EvaluationRequest.Builder().verifiedPath(mtc.path).host(host)
-                        mtcRig(listOf(mtc.ca.der), policy).evaluate(request.build())
-                    }
-                },
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA to unlisted(listOf(end, i)),
+            Rule.MTC_UNCHECKED to mtc(MtcWorld()),
             Rule.CT_UNVERIFIED to walked(withLogs(logs), presented = listOf(unlogged, i)),
             Rule.CT_LIST_UNUSABLE to walked(withLogs(CtFixtures.logs(null)), presented = listOf(unlogged, i)),
             Rule.STALE to walked(snapshot(generation(40 * DAY))),
@@ -224,6 +227,95 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 assertEquals(emptyList(), lifted(v), "$rule")
             }
             assertEquals(listOf(rule), lifted(fires.evaluate(exempting(rule, hosted), host)), "$rule")
+        }
+    }
+
+    /** The rules whose exemptions see the anchor of a path out of date, but one: a Merkle Tree Certificate's is never one. */
+    private val seen: Map<Rule, Fires> =
+        listOf(end, old).let { out ->
+            mapOf(
+                Rule.NO_DATA to walked(snapshot(noGeneration()), presented = out),
+                Rule.NOT_ENROLLED to walked(engine = CrliteQueryResult.NOT_ENROLLED, presented = out),
+                Rule.NO_SCTS to walked(engine = CrliteQueryResult.NO_SCTS, presented = out),
+                Rule.ISSUER_UNKNOWN_TO_MOZILLA to unlisted(out),
+                Rule.STALE to walked(snapshot(generation(40 * DAY)), presented = out),
+            )
+        }
+
+    @Test
+    fun `on a path out of date the root is unknown for every other rule too, where anchorIn sees it`() {
+        val host = "api.corp.example"
+        val hash = a.bytesHash.hex()
+        val other = cw.root("Z").bytesHash.hex()
+        val but = compiled(listOf("*.corp.example"), listOf(other)) { within("corp.example") && root != other }
+        val either = compiled(listOf("*.corp.example"), listOf(hash)) { within("corp.example") || root == hash }
+        for ((rule, fires) in seen) {
+            fun lifts(exemption: Exemption): Boolean {
+                val v = fires.evaluate(exempting(rule, exemption), host)
+                assertTrue(rule in v.rules, "$rule fires: ${v.rules}")
+                return rule in lifted(v)
+            }
+            assertTrue(!lifts(rooted(a.bytesHash)), "$rule by its root")
+            assertTrue(!lifts(but), "$rule by any root but another")
+            assertTrue(lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
+            assertTrue(lifts(hosted) && lifts(either), "$rule by its host")
+        }
+    }
+
+    @Test
+    fun `a path that the platform or the caller verified counts as in date`() {
+        val fires = mtc(MtcWorld(caValidity = validity("250101000000Z", "260101000000Z")))
+        val v = fires.evaluate(exempting(Rule.MTC_UNCHECKED, rooted(fires.root)), "api.corp.example")
+        assertTrue(Rule.MTC_UNCHECKED in lifted(v), "${v.rules}")
+        val named = platform(listOf(end, old, a), exempting(Rule.NO_SCTS, rooted(a.bytesHash)))
+        assertEquals(listOf(Rule.NO_SCTS), lifted(named.verdict))
+    }
+
+    @Test
+    fun `an expired cross-certificate of the exempt root does not lift a rule for another root's chain`() {
+        val p = cw.root("Public")
+        val issuer = cw.ca("Public I", p)
+        val crossed = cw.expired { cw.cross(issuer, a) }
+        val leaf = cw.leaf(issuer)
+        val loose = cw.w.withOuterAlgorithm(issuer, DistrustPlatformTest.LOOSE)
+        for ((rule, answer) in mapOf(
+            Rule.NO_SCTS to CrliteQueryResult.NO_SCTS,
+            Rule.NOT_ENROLLED to CrliteQueryResult.NOT_ENROLLED,
+        )) {
+            for ((presented, snapshot) in listOf(
+                listOf(leaf, crossed, issuer) to layers(),
+                listOf(leaf, crossed, issuer) to onecrl(i),
+                listOf(leaf, loose, crossed) to onecrl(i),
+                listOf(leaf, crossed) to onecrl(i),
+            )) {
+                val policy = exempting(rule, rooted(a.bytesHash), RevoktPolicy.DEFAULT)
+                val run =
+                    cw.run(
+                        presented,
+                        listOf(a, p),
+                        policy,
+                        snapshot = snapshot,
+                        engine = StubEngine.always(answer),
+                    )
+                val v = run.evaluate().verdict
+                assertEquals(emptyList(), lifted(v), "${presented.map { it.label }} $rule")
+                assertIs<Verdict.Rejected>(v)
+            }
+        }
+    }
+
+    @Test
+    fun `a company server that still sends its expired intermediate needs a search, or the right order`() {
+        // Nothing to test on a path, then OneCRL and a list of CT logs, each of which starts the search.
+        val nothing = layers()
+        for (snapshot in listOf(nothing, onecrl(cw.root("Z")), withLogs(logs))) {
+            for ((presented, first) in listOf(listOf(end, old, i) to true, listOf(end, i, old) to false)) {
+                val policy = exempting(Rule.NO_SCTS, rooted(a.bytesHash), RevoktPolicy.DEFAULT)
+                val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
+                val run = cw.run(presented, listOf(a), policy, snapshot = snapshot, engine = engine)
+                val lifts = Rule.NO_SCTS in lifted(run.evaluate().verdict)
+                assertEquals(!(first && snapshot === nothing), lifts, "${presented.map { it.label }}")
+            }
         }
     }
 

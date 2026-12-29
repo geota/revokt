@@ -13,6 +13,7 @@ import dev.revokt.Freshness
 import dev.revokt.HttpFetcher
 import dev.revokt.KotlinRevocationEngine
 import dev.revokt.PathReason
+import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
@@ -22,9 +23,13 @@ import dev.revokt.VerifyResult
 import dev.revokt.engine.generation.DatasetGeneration
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
+import java.net.Socket
+import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -55,6 +60,7 @@ class ExemptionGuideTest : GuideFixtures() {
     private fun answering(
         rule: Rule,
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        feed: Boolean = true,
         configure: Revokt.Builder.() -> Unit = {},
     ): Revokt =
         starting {
@@ -62,7 +68,7 @@ class ExemptionGuideTest : GuideFixtures() {
             channel(CrliteChannel.COMPAT)
             revocationEngine(KotlinRevocationEngine())
             seed(ScriptedSeed({ TestSeed.bytes }).source)
-            remoteSettings(TestSeed.remoteSettings)
+            if (feed) remoteSettings(TestSeed.remoteSettings)
             http(HttpFetcher { throw IOException("offline") })
             configure()
         }.also {
@@ -124,6 +130,52 @@ class ExemptionGuideTest : GuideFixtures() {
         for ((json, works) in mapOf(companyJson to false, renewed to true, list to true)) {
             answering(Rule.NOT_ENROLLED, strictExceptCompany(json)).use { revokt ->
                 assertEquals(works, revokt.evaluate(company, "git.corp.example", moved) is Verdict.Accepted, json)
+            }
+        }
+    }
+
+    /** The rule a handshake with a server of [chain] ends with, for a client that asks for [host]; null when it completes. */
+    private fun handshake(
+        revokt: Revokt,
+        chain: List<X509Certificate>,
+        host: String,
+    ): Rule? {
+        var rule: Rule? = null
+        serving(chain) { port ->
+            val socket = Socket("127.0.0.1", port).apply { soTimeout = 30_000 }
+            (revokt.sslContext(trusted).socketFactory.createSocket(socket, host, port, true) as SSLSocket).use {
+                try {
+                    it.startHandshake()
+                    assertEquals(1, it.inputStream.read())
+                } catch (e: SSLException) {
+                    val causes = generateSequence<Throwable>(e) { t -> t.cause }
+                    rule =
+                        causes
+                            .filterIsInstance<RevoktCertificateException>()
+                            .first()
+                            .verdict
+                            ?.rule
+                }
+            }
+        }
+        return rule
+    }
+
+    @Test
+    fun `a public server cannot use an expired certificate of the company's root, over TLS`() {
+        val public = ca("Public Issuing CA", otherRoot)
+        val crossed = ca(public.name, privateRoot, keys = public.keys, days = EXPIRED).certificate
+        val server = leaf(public)
+        val attack = listOf(server, crossed, public.certificate)
+        assertTrue(accepts(trusted, attack))
+        // With Mozilla's feed revokt looks for a path in date past the expired one, and without it does not.
+        for (feed in listOf(true, false)) {
+            answering(Rule.NOT_ENROLLED, strictExceptCompany(companyJson), feed).use { revokt ->
+                val honest = listOf(server, public.certificate)
+                assertEquals(null, handshake(revokt, company, "git.corp.example"))
+                assertEquals(Rule.NOT_ENROLLED, handshake(revokt, company, "corp.example.test"))
+                assertEquals(Rule.NOT_ENROLLED, handshake(revokt, honest, "git.corp.example"))
+                assertEquals(Rule.NOT_ENROLLED, handshake(revokt, attack, "git.corp.example"), "feed: $feed")
             }
         }
     }
