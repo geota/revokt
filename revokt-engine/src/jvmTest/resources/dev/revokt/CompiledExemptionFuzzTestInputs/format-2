@@ -1,0 +1,1 @@
+{"exemptionFormat":2,"facts":1,"expression":"host.dns in [\"legacy.example\"]","axes":{"host.dns":[["legacy.example"]]},"exempts":"8"}

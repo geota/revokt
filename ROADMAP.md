@@ -3,8 +3,10 @@
 
 # Roadmap
 
-**Current focus**: [more CEL](#more-cel): exemptions written in CEL. Conditions on the host are built. Certificate Transparency (M3), CEL
-conditions, distrust dates (M4) and step A of M5 are built. All of them, and more CEL, come before 1.0.
+**Current focus**: the rest of the backlog, which is what is left before 1.0: the follow-ups of the distrust dates (#646), policy by host on shared HTTP/2
+connections (#672), a cleanup of the public API, a tested OCSP example for private CAs (#626), the Baseline Profile and `AWAIT_DATA` on devices
+([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates). Certificate Transparency (M3), all of CEL,
+distrust dates (M4) and step A of M5 are built.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any
@@ -29,7 +31,7 @@ follows the critical path in
 | [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 built, not released |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 built, not released |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 built, not released |
-| [More CEL](#more-cel) | Conditions over key hashes, RSA length, dates and the host, and exemptions | | 🚧 all but exemptions built, not released |
+| [More CEL](#more-cel) | Conditions over key hashes, RSA length, dates and the host, and exemptions | | 🚧 built, not released |
 | 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
@@ -159,8 +161,9 @@ too; revokt's trust managers do not get those. The [guide](docs/guide/certificat
 ## More CEL
 
 Conditions over more facts. Built: one CA's key, by its hash, so an app can block a CA before any list has it; the root's key, RSA key
-length, the start and lifetime of the server's certificate, and the host. To come: exemptions written in CEL. The app still needs
-no CEL library.
+length, the start and lifetime of the server's certificate, and the host; and exemptions written in CEL, by the host and the root's
+certificate. The app still needs no CEL library. The guides are [distrusting keys](docs/guide/distrusting-keys.md) and
+[exemptions](docs/guide/exemptions.md).
 The design is [condition-facts.md](docs/design/condition-facts.md).
 
 ## 1.0

@@ -81,7 +81,7 @@ a hash, not a curve.
 |---|---|
 | An EC algorithm (`id-ecPublicKey`, `id-ecDH`, `id-ecMQV`) and a named curve | that curve, or `EC_OTHER` for a valid OID not listed above |
 | An EC algorithm with explicit parameters, such as P-256 written out in full, or with none or NULL | `EC_UNNAMED` |
-| `rsaEncryption`, an RSA-PSS key, or X.509's `rsa` (`2.5.8.1.1`), which the JDK reads as an RSA key | `RSA` |
+| `rsaEncryption`, an RSA-PSS key, `pkcs-1` (`1.2.840.113549.1.1`) or X.509's `rsa` (`2.5.8.1.1`), which the JDK reads as RSA keys | `RSA` |
 | Ed25519; Ed448; an ML-DSA set; an SLH-DSA set | `ED25519`; `ED448`; `ML_DSA`; `SLH_DSA` |
 | Any other valid OID, one with an arc over 2^63 included | `UNKNOWN` |
 | A malformed OID, malformed EC parameters, or trailing data | none: the key is unreadable |

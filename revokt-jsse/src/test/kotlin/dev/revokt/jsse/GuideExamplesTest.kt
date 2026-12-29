@@ -157,6 +157,26 @@ class GuideExamplesTest : GuideFixtures() {
             refused = listOf(listOf(leaf(good, keys = short), good.certificate), listOf(leaf(weak), weak.certificate)),
             works = listOf(clean, publicP256Ca, p256Leaf),
         )
+        // The same under pkcs-1, one arc short of rsaEncryption, which the JDK reads as an RSA key.
+        val algorithm = Der.seq(Der.oid("1.2.840.113549.1.1"), Der.NULL)
+
+        fun renamed(keys: KeyPair) = KeyPair(Rewritten(keys.public as RSAPublicKey, algorithm), keys.private)
+        val hidden = ca("Hidden CA", publicRoot, keys = renamed(short))
+        val long = ca("Long CA", publicRoot, keys = renamed(rsaKeys()))
+        assertEquals(2_047, (hidden.certificate.publicKey as RSAPublicKey).modulus.bitLength())
+        starting().use { revokt ->
+            enforce(revokt, Guide.json("short-rsa"))
+            for (chain in listOf(
+                listOf(leaf(good, keys = renamed(short)), good.certificate),
+                listOf(leaf(hidden), hidden.certificate),
+            )) {
+                assertTrue(accepts(platform, chain), "the JDK accepts it")
+                // The leaf's key is outside CRLite's profile too, which DEFAULT allows.
+                val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform))
+                assertEquals(Rule.POLICY, v.rule)
+            }
+            assertIs<Verdict.Accepted>(revokt.evaluate(listOf(leaf(long), long.certificate), null, platform))
+        }
     }
 
     @Test
@@ -237,7 +257,7 @@ class GuideExamplesTest : GuideFixtures() {
         private val algorithm: ByteArray,
     ) : RSAPublicKey by key {
         override fun getEncoded(): ByteArray =
-            Der.seq(algorithm, key.encoded.let { it.copyOfRange(it.size - BIT_STRING_BYTES, it.size) })
+            Der.seq(algorithm, key.encoded.let { it.copyOfRange(RSA_ALGORITHM_END, it.size) })
     }
 
     @Test
@@ -337,6 +357,6 @@ class GuideExamplesTest : GuideFixtures() {
 
     private companion object {
         /** The BIT STRING of a 2,048-bit RSA key with the exponent 65537. */
-        const val BIT_STRING_BYTES = 275
+        const val RSA_ALGORITHM_END = 19
     }
 }

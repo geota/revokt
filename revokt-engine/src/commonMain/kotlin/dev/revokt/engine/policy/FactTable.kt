@@ -12,7 +12,7 @@ import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.json.JsonValue
 
 /**
- * The facts a table can depend on, in the order of its axes (spec §4.1 "The facts"). For one whose values are names
+ * The facts a table can depend on, in the order of its axes (spec §4.1 "The facts", §4.3), those of [CONDITION] or of [EXEMPTION]. For one whose values are names
  * [rank] gives the place of a name a group can list, by which names and groups are sorted, and null for any other text.
  * One whose values are whole numbers from 0 has a [last] one. A bool has neither.
  */
@@ -43,14 +43,24 @@ internal enum class Fact(
             if (it.startsWith(WITHIN)) HostName.isSuffix(it.removePrefix(WITHIN)) else HostName.isName(it)
         }
     }),
+    ROOT_CERT_SHA256("root.certSha256", ::hash),
+    PLATFORM_ONLY("path.platformOnly"),
     ;
 
     val isBool: Boolean get() = rank == null && last == null
+
+    companion object {
+        /** What a distrust condition can ask. */
+        val CONDITION: List<Fact> = entries - setOf(ROOT_CERT_SHA256, PLATFORM_ONLY)
+
+        /** What a compiled exemption can ask. */
+        val EXEMPTION: List<Fact> = listOf(HOST_DNS, ROOT_CERT_SHA256, PLATFORM_ONLY)
+    }
 }
 
 private const val WITHIN = "*."
 
-/** A hash as a condition writes it, which is also its place among others; null for any other text. */
+/** A hash as an expression writes it, which is also its place among others; null for any other text. */
 private fun hash(text: String): String? = text.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
 
 /**
@@ -89,6 +99,12 @@ internal data class Axis(
         suffixes.firstNotNullOfOrNull { byName[WITHIN + it] } ?: (size - 1)
 
     fun groupOf(value: Boolean): Int = if (value) 1 else 0
+
+    /** The group of [value], or every group where it is not known. */
+    fun <T : Any> tried(
+        value: T?,
+        group: (T) -> Int,
+    ): Iterable<Int> = if (value == null) all else listOf(group(value))
 
     /** The range of [value], which is 0 or more. */
     fun groupOf(value: Long): Int = starts.orEmpty().count { it <= value }
@@ -326,18 +342,19 @@ internal class FactTable(
         }
 
         /**
-         * The smallest table of what [answer] says of each combination of values, by the facts' ids. [literals] are those an
+         * The smallest table of what [answer] says of each combination of values of [facts], by their ids. [literals] are those an
          * expression has beside each fact. A bool it uses has any or none there; one that is no key of it has no axis, and is
          * false in each combination.
          *
          * @throws IllegalArgumentException for more than [MAX_COMBINATIONS], before [answer] is asked.
          */
         fun over(
+            facts: List<Fact>,
             literals: Map<String, Set<Any>>,
             answer: (Map<String, Any>) -> Boolean,
         ): FactTable {
-            val unused = Fact.entries.filter { it.isBool && it.id !in literals }
-            val axes = (Fact.entries - unused).map { Axis.over(it, literals[it.id].orEmpty()) }
+            val unused = facts.filter { it.isBool && it.id !in literals }
+            val axes = (facts - unused).map { Axis.over(it, literals[it.id].orEmpty()) }
             requireSize(axes)
             val answers =
                 BooleanArray(combinations(axes).toInt()) { index ->
@@ -353,19 +370,20 @@ internal class FactTable(
         }
 
         /**
-         * The table of the compiled form's members [axes] and [answers], the latter named [name] in messages.
+         * The table over [facts] of the compiled form's members [axes] and [answers], the latter named [name] in messages.
          *
          * @throws IllegalArgumentException for anything [axesJson] and [answersHex] of a [smallest] table do not write.
          */
         fun parse(
+            facts: List<Fact>,
             axes: JsonValue?,
             answers: JsonValue?,
             name: String,
         ): FactTable {
             require(axes is JsonObject) { "axes is not an object" }
-            val unknown = axes.keys.filter { id -> Fact.entries.none { it.id == id } }
+            val unknown = axes.keys.filter { id -> facts.none { it.id == id } }
             require(unknown.isEmpty()) { "axes names an unknown fact" }
-            val read = Fact.entries.filter { it.id in axes.keys }.map { axis(it, axes[it.id]) }
+            val read = facts.filter { it.id in axes.keys }.map { axis(it, axes[it.id]) }
             requireSize(read)
             require(answers is JsonString) { "$name is not a string" }
             val table = FactTable(read, bits(answers.value, combinations(read).toInt(), name))

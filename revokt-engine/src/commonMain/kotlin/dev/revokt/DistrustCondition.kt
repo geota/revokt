@@ -3,15 +3,9 @@
 
 package dev.revokt
 
-import dev.revokt.engine.json.CanonicalJson
-import dev.revokt.engine.json.Json
-import dev.revokt.engine.json.JsonInteger
-import dev.revokt.engine.json.JsonObject
-import dev.revokt.engine.json.JsonParseException
-import dev.revokt.engine.json.JsonString
-import dev.revokt.engine.json.JsonValue
 import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.policy.Axis
+import dev.revokt.engine.policy.CompiledForm
 import dev.revokt.engine.policy.Fact
 import dev.revokt.engine.policy.FactTable
 import dev.revokt.engine.policy.HostName
@@ -26,6 +20,9 @@ import kotlin.jvm.JvmStatic
  * path's first certificate, whether the platform ships the path's root and the hash of that root's key, and the DNS name
  * that the TLS stack or the caller gives for the handshake.
  *
+ * On a shared (coalesced) HTTP/2 connection the host is the one of the first
+ * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
+ *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
  * tables are, whatever their expressions. Immutable.
@@ -35,7 +32,7 @@ public class DistrustCondition private constructor(
     private val table: FactTable,
 ) {
     /** One line of ASCII JSON, always in the same order, that [parse] reads back to an equal condition. */
-    public fun toJson(): String = json(expression, table)
+    public fun toJson(): String = FORM.write(expression, table)
 
     /**
      * Whether a certificate with the key [key] is distrusted on a path with this [leaf] and [root] to [host], which is host'
@@ -96,14 +93,7 @@ public class DistrustCondition private constructor(
                 }
 
                 Fact.RSA_BITS -> {
-                    when (key.algorithm) {
-                        KeyAlgorithm.RSA -> axis.tried(key.rsaBits) { axis.groupOf(it.toLong()) }
-
-                        null -> axis.all
-
-                        // It has no such length, and parse() made sure that its answer is the same for any.
-                        else -> listOf(0)
-                    }
+                    rsaBits(axis, key)
                 }
 
                 Fact.NOT_BEFORE -> {
@@ -121,14 +111,26 @@ public class DistrustCondition private constructor(
                 Fact.HOST_DNS -> {
                     axis.tried(HostName.read(host), axis::groupOfHost)
                 }
+
+                // An exemption's, which no condition's table has.
+                Fact.ROOT_CERT_SHA256, Fact.PLATFORM_ONLY -> {
+                    axis.all
+                }
             }
         }
 
-    /** The group of [value], or every group where it is not known. */
-    private fun <T : Any> Axis.tried(
-        value: T?,
-        group: (T) -> Int,
-    ): Iterable<Int> = if (value == null) all else listOf(group(value))
+    private fun rsaBits(
+        axis: Axis,
+        key: KeyFacts,
+    ): Iterable<Int> =
+        when (key.algorithm) {
+            KeyAlgorithm.RSA -> axis.tried(key.rsaBits) { axis.groupOf(it.toLong()) }
+
+            null -> axis.all
+
+            // It has no such length, and parse() made sure that its answer is the same for any.
+            else -> listOf(0)
+        }
 
     override fun equals(other: Any?): Boolean = other is DistrustCondition && table == other.table
 
@@ -137,10 +139,7 @@ public class DistrustCondition private constructor(
     override fun toString(): String = "DistrustCondition($expression)"
 
     public companion object {
-        private const val FORMAT = 1L
-        private const val FACTS = 1L
-        private const val MAX_BYTES = 16 * 1024
-        private val MEMBERS = setOf("conditionFormat", "facts", "expression", "axes", "distrusts")
+        private val FORM = CompiledForm("condition", "conditionFormat", "distrusts", Fact.CONDITION)
         private val EC =
             listOf(
                 KeyAlgorithm.EC_P256,
@@ -162,23 +161,8 @@ public class DistrustCondition private constructor(
          */
         @JvmStatic
         public fun parse(json: String): DistrustCondition {
-            // A UTF-16 unit is at least one byte, so a longer text is refused before it is encoded.
-            require(json.length <= MAX_BYTES) { TOO_LONG }
-            val root =
-                try {
-                    Json.parse(json.encodeToByteArray(throwOnInvalidSequence = true), MAX_BYTES.toLong())
-                } catch (e: JsonParseException) {
-                    throw IllegalArgumentException("the condition is not JSON of at most 16 KiB: ${e.message}", e)
-                } catch (e: CharacterCodingException) {
-                    throw IllegalArgumentException("the condition is not well-formed Unicode", e)
-                }
-            require(root is JsonObject && root.keys.toSet() == MEMBERS) {
-                "the condition is not an object of exactly $MEMBERS"
-            }
-            require(isInteger(root["conditionFormat"], FORMAT)) { "conditionFormat is not $FORMAT" }
-            require(isInteger(root["facts"], FACTS)) { "facts is not $FACTS, the only version this release has" }
-            val expression = requireNotNull(root["expression"] as? JsonString) { "expression is not a string" }.value
-            val condition = DistrustCondition(expression, FactTable.parse(root["axes"], root["distrusts"], "distrusts"))
+            val (expression, table) = FORM.read(json)
+            val condition = DistrustCondition(expression, table)
             val answers = KeyAlgorithm.entries.associateWith(condition::everywhere)
             require(answers.values.any { it != Answer.NONE }) { "the condition distrusts nothing" }
             // An unnamed curve can be any, so it is distrusted wherever every other key is.
@@ -189,8 +173,6 @@ public class DistrustCondition private constructor(
             require(others.none { condition.table.changesWith(Fact.RSA_BITS, it.name) }) {
                 "only an RSA key has a cert.rsaBits: write cert.key == \"RSA\" && before the comparison"
             }
-            // Escaped, a text can grow: whatever toJson() writes, parse reads.
-            require(condition.toJson().length <= MAX_BYTES) { TOO_LONG }
             return condition
         }
 
@@ -208,23 +190,7 @@ public class DistrustCondition private constructor(
             expression: String,
             literals: Map<String, Set<Any>>,
             distrusts: (values: Map<String, Any>) -> Boolean,
-        ): DistrustCondition = parse(json(expression, FactTable.over(literals, distrusts)))
-
-        private const val TOO_LONG = "the condition is over 16 KiB"
-
-        private fun isInteger(
-            value: JsonValue?,
-            expected: Long,
-        ): Boolean = value is JsonInteger && value.toLongOrNull() == expected
-
-        private fun json(
-            expression: String,
-            table: FactTable,
-        ): String {
-            val quoted = CanonicalJson.write(JsonString(expression)).decodeToString()
-            return """{"conditionFormat":$FORMAT,"facts":$FACTS,"expression":$quoted,""" +
-                """"axes":${table.axesJson()},"distrusts":"${table.answersHex()}"}"""
-        }
+        ): DistrustCondition = parse(FORM.write(expression, FactTable.over(Fact.CONDITION, literals, distrusts)))
     }
 
     /** The answers for exactly the algorithm [key], over every value of the other facts. */

@@ -329,6 +329,7 @@ fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
 - It replaces an earlier exemption for `POLICY`. For several roots, pass all their hashes in one list.
 - Set it in the shadow policy too, so that you measure what you will enforce.
 - It does not help against `POLICY_UNCHECKED`, which cannot be exempted.
+- [Letting your company's servers through](exemptions.md) shows how to write one as text, for one domain too.
 
 ## What a refused user sees
 

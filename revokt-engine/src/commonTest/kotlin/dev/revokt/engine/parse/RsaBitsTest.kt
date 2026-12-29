@@ -12,7 +12,7 @@ class RsaBitsTest {
     private val nul = TestDer.bytes(0x05, 0x00)
     private val exponent = TestDer.tlv(0x02, TestDer.bytes(1, 0, 1))
     private val rsa = TestDer.oid("1.2.840.113549.1.1.1")
-    private val oids = listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "2.5.8.1.1")
+    private val oids = listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "1.2.840.113549.1.1", "2.5.8.1.1")
 
     /** A modulus of [bits] significant bits as DER writes it, with a `00` ahead of a set top bit. */
     private fun modulus(bits: Int): ByteArray {

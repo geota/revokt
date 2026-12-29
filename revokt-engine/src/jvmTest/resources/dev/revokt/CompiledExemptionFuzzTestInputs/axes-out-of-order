@@ -1,0 +1,1 @@
+{"exemptionFormat":1,"facts":1,"expression":"x","axes":{"root.certSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]],"host.dns":[["*.corp.example"]]},"exempts":"8"}

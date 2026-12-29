@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.revokt.consumer
 
+import dev.revokt.CompiledExemption
 import dev.revokt.Dataset
 import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
@@ -54,10 +55,12 @@ private fun testKit() {
     generatedWorld()
 }
 
-/** revokt-cel (spec §4.1): the compiler brings CEL at run time, and the condition it makes needs none to be read. */
+/** revokt-cel (spec §4.1, §4.3): the compiler brings CEL at run time, and what it makes needs none to be read. */
 private fun distrustCondition() {
     val condition = RevoktCel.compile("""cert.isIssuer && cert.key == "EC_P256"""")
     check(DistrustCondition.parse(condition.toJson()) == condition) { "the compiled condition does not round trip" }
+    val exemption = RevoktCel.compileExemption("""dnsWithin(host.dns, "corp.example")""")
+    check(CompiledExemption.parse(exemption.toJson()) == exemption) { "the compiled exemption does not round trip" }
 }
 
 /** The §9.1 generator is `@RevoktTestingApi`: a consumer opts in. */

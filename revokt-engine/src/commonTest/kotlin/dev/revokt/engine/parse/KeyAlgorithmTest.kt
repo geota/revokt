@@ -93,7 +93,7 @@ class KeyAlgorithmTest {
 
     @Test
     fun `key algorithm of every other known key`() {
-        for (oid in listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "2.5.8.1.1")) {
+        for (oid in listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "1.2.840.113549.1.1", "2.5.8.1.1")) {
             assertEquals(KeyAlgorithm.RSA, read(oid, nul), oid)
             assertEquals(KeyAlgorithm.RSA, read(oid), oid)
             assertEquals(KeyAlgorithm.RSA, read(oid, TestDer.seq()), oid)
@@ -111,6 +111,8 @@ class KeyAlgorithmTest {
                 "1.2.840.10040.4.1", // DSA
                 "1.3.101.110", // X25519
                 "1.2.840.10045.4.3.2", // a signature algorithm, ecdsa-with-SHA256
+                "1.2.840.113549.1", // pkcs, above RSA's
+                "1.2.840.113549.1.1.5", // a signature algorithm, sha1WithRSAEncryption
                 "$nist.16",
                 "$nist.32",
                 "1.3.6.1.5.5.7.6.45", // a composite ML-DSA key

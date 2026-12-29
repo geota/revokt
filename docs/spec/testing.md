@@ -112,7 +112,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
   (`TestOutputsTest`).
 - **Equality.** A factory's value equals the one revokt builds from the same properties (§4 equality, so
   `elapsedNanos` and `cause` aside), and the host of an `ExemptionContext` is normalised as revokt normalises it
-  (`TestOutputsTest`).
+  (`TestOutputsTest`). Its path's `anchorSha256` counts as the root the path ends at, so a `CompiledExemption` (core §4.3) can be asked about it.
 - **Checks.** A factory or `build()` throws `IllegalArgumentException` exactly where revokt's own builder does
   (`TestOutputsTest`):
   - `Rejected`: `rule` not in `rules`, or a `Finding.Exempted` for `rule`;
