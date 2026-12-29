@@ -294,8 +294,9 @@ val client =
   ([§8](docs/spec/revokt-spec.md#8-policy), "Resumed sessions").
 - **Every host gets its own connection.** By itself OkHttp can send a request for host B over the HTTP/2 connection of host A, if both have the same address and
   the certificate names both. revokt would not be asked about B. So `.revokt(...)` turns that off, at the cost of one more connection for each such host. If your
-  policy treats all hosts alike and you want the sharing back, call `hostnameVerifier(OkHttpClient().hostnameVerifier)` after `.revokt(...)`. A client you wire by
-  hand with `revokt.sslContext()` still shares ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "Shared connections").
+  policy and, on Android, your `<domain-config>` treat all hosts alike and you want the sharing back, call `hostnameVerifier(OkHttpClient().hostnameVerifier)` after
+  `.revokt(...)`. On OkHttp 5 an interceptor that sets that verifier with `Chain.withHostnameVerifier` turns it back on for its calls. A client you wire by hand with
+  `revokt.sslContext()` still shares ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "Shared connections").
 - **Your client as revokt's fetcher.** `http = OkHttpFetcher(baseClient)` sends revokt's requests through your client,
   and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
   OkHttp 5 an application interceptor's per-call overrides (`withCookieJar`, `withSslSocketFactory` and the rest) apply

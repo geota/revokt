@@ -162,6 +162,9 @@ fun ctExceptFor(hosts: List<String>): RevoktPolicy =
 A certificate without any SCTs then works for that host too. The exemption goes by the host name. Ktor's CIO engine
 does not tell revokt the host, so the exemption never works there.
 
+An `OkHttpClient` wired by hand with `sslContext()`, or with OkHttp's own `hostnameVerifier` set again, [shares connections](../../README.md#what-to-know-before-you-ship): a second host
+then gets the first one's verdict.
+
 ### Both
 
 This exempts a private root and a host:

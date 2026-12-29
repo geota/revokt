@@ -52,8 +52,9 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
 same four test classes, each asserting the overload its engine reaches and whether it waits). The first three name the host. CIO names none,
-so an exemption by host never matches there and a condition on `host.dns` takes the host for any (core §4.1 "The host"; the same four test classes). No engine
-sends a request over another host's connection; the OkHttp engine would, without the adapter (§5.1 "Shared connections").
+so an exemption by host never matches there and a condition on `host.dns` takes the host for any (core §4.1 "The host"; the same four test classes). The OkHttp
+engine would send a request over another host's connection without the adapter. CIO does with both an HTTP proxy and `pipelining`, which is off by default: the
+verdict is then the first host's. The other two engines never do (§5.1 "Shared connections").
 
 **The fetcher.** `revokt-ktor-core`'s fetcher over a client wired by any adapter above fails `Revokt.Builder.build()`
 under §4's self-lockout R, since its trust manager is a `RevoktTrustManager` (the adapter's test class, above).
@@ -88,7 +89,8 @@ class KtorHttpFetcher(client: HttpClient) : HttpFetcher   // revokt-ktor-core
   (`KtorHttpFetcherBuildTest`).
 - **The hostname verifier R:** an OkHttp engine whose `preconfigured` client replaces OkHttp's default
   `hostnameVerifier` fails `build()`, as `OkHttpFetcher`'s base client does (§4 `http`). The verifier that `.revokt(…)` sets counts as the
-  default: a client whose TLS was replaced afterwards still has it (`KtorHttpFetcherBuildTest`, `OkHttpFetcherBuildTest`).
+  default: a client whose TLS was replaced afterwards still has it. It is known by identity, through a record in revokt-jsse, not by its class name
+  (`KtorHttpFetcherBuildTest`, `OkHttpFetcherBuildTest`, `RevoktHostnameVerifiersTest`).
 - **At each fetch:** a client any of these R checks refuses (the self-lockout R, the hostname verifier R,
   `CIO_ON_ANDROID` below) fails the fetch with `IOException` before any request, for a fetcher that reached `build()`
   wrapped in another (`KtorHttpFetcherBuildTest`).

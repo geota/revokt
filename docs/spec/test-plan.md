@@ -927,7 +927,7 @@ tests; **live checks** are informational.
     client whose socket factory was replaced while its revokt trust manager was kept, for one that pairs a wired factory
     with another revokt trust manager, and for one whose factory is a consumer wrapper around the wired one; two clients over the default delegate count once; over HTTP/2 a second
     host with the first one's address and certificate gets a handshake, an evaluation and an event of its own, also after `newBuilder()`, after a
-    second `.revokt(…)` and with each host's pins, while calls to one host share a connection; OkHttp's default verifier set after `.revokt(…)`, or a client wired by hand with `sslContext(delegate)` → one evaluation for both;
+    second `.revokt(…)` and with each host's pins, while calls to one host share a connection; each first leg asserted to be HTTP/2, and a derived client asked while its parent's connection is open; OkHttp's default verifier set after `.revokt(…)`, or a client wired by hand with `sslContext(delegate)` → one evaluation for both;
     an app's own verifier set before or after stays, and is asked for each host; other builder settings, before and after, stay; a certificate for another name or
     address fails; a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
@@ -954,7 +954,8 @@ tests; **live checks** are informational.
     wired with revokt (as wired; revokt's socket factory with a plain trust manager; a bare `sslContext()` factory
     with a plain trust manager; a plain factory with revokt's trust manager), → `build()` throws
     `IllegalArgumentException`, and a fetch over it, wrapped, throws `IOException` before any request; a
-    `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws, and one with the verifier `.revokt(…)` set and other TLS builds; the OkHttp engine with no, a plain or
+    `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws, and so does one whose verifier only has the class name of revokt's; one with the verifier `.revokt(…)` set and other TLS builds
+    (`RevoktHostnameVerifiersTest` [JVM; revokt-jsse]: the record goes by identity, not `equals`); the OkHttp engine with no, a plain or
     a cleartext-only `preconfigured` client builds and fetches; CIO with the probe answering Android → `build()`
     throws naming `CIO_ON_ANDROID`, another engine on Android and CIO on the JVM build. A fetcher over a client wired by
     each adapter of §5.4 → `build()` throws `IllegalArgumentException`: a row of that adapter's test class.

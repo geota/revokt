@@ -234,6 +234,8 @@ Good to know, for both:
 
 - **The name is the one the connection was opened for**, never one from the certificate. Write names in lowercase, without a port.
 - **A server that your app reaches by its IP address has no name.** It is no host you can name, so `company-root` refuses that root there.
+- An `OkHttpClient` wired by hand with `sslContext()`, or with OkHttp's own `hostnameVerifier` set again, [shares connections](../../README.md#what-to-know-before-you-ship): a second host
+  then gets the first one's verdict.
 
 ### Which servers each P-256 example refuses
 
