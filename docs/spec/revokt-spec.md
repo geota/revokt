@@ -854,13 +854,15 @@ and `>=` compare numbers and times only.
 | `cert.rsaBits`, `leaf.lifetimeSeconds` | a whole number, 0 or more |
 | `leaf.notBefore` | `timestamp("2026-12-31T23:59:59Z")`: a real date from 1970 to 9999, whole seconds, `Z` |
 
-A condition whose answer for a key that is not RSA depends on `cert.rsaBits` is refused: it needs `cert.key == "RSA" &&` before the
-comparison.
+A condition whose answer for a key that is not RSA depends on `cert.rsaBits` is refused. `cert.key == "RSA" &&` before the
+comparison is the simplest way to avoid that, and any expression with such answers will do.
 
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
 does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
 mixed types included; that is nested over 250 levels deep, a fact, a literal, a list and `timestamp` each being one; whose literal is not
-in the form of the fact beside it; whose evaluation fails for a value; or whose compiled form `parse` refuses.
+in the form of the fact beside it; whose evaluation fails for a value; that has over 16,384 combinations; or whose compiled form `parse`
+refuses. The combinations are counted before the table is made as small as it can be, over the facts the expression uses: a bool has 2 values, `cert.key` 11, a hash one more
+than are named, and a number or time the ranges that its literals make, each literal starting one and ending it.
 
 **The compiled form** is JSON text:
 

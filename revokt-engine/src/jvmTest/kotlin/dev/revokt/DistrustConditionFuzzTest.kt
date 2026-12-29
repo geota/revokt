@@ -104,13 +104,14 @@ class DistrustConditionFuzzTest {
 
         private fun values(data: ByteArray): Boolean {
             val literals =
-                mapOf(
-                    "cert.key" to setOf("RSA"),
-                    "cert.rsaBits" to setOf(2_048L),
-                    "leaf.notBefore" to setOf(1_000L),
-                    "leaf.lifetimeSeconds" to setOf(60L),
-                    "root.spkiSha256" to setOf(ROOTS[0]),
-                )
+                BOOLS +
+                    mapOf(
+                        "cert.key" to setOf("RSA"),
+                        "cert.rsaBits" to setOf(2_048L),
+                        "leaf.notBefore" to setOf(1_000L),
+                        "leaf.lifetimeSeconds" to setOf(60L),
+                        "root.spkiSha256" to setOf(ROOTS[0]),
+                    )
             val condition =
                 try {
                     DistrustCondition.compiled("fuzz", literals) {

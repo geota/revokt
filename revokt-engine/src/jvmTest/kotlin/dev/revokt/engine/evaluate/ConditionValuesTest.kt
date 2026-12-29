@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.BOOLS
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.RevoktInternalApi
@@ -62,7 +63,7 @@ class ConditionValuesTest {
 
     /** `!cert.isIssuer && leaf.lifetimeSeconds >= [seconds]`. */
     private fun longLived(seconds: Long): DistrustCondition =
-        DistrustCondition.compiled("long", mapOf("leaf.lifetimeSeconds" to setOf(seconds))) {
+        DistrustCondition.compiled("long", BOOLS + mapOf("leaf.lifetimeSeconds" to setOf(seconds))) {
             it["cert.isIssuer"] == false && it.getValue("leaf.lifetimeSeconds") as Long >= seconds
         }
 
@@ -70,7 +71,7 @@ class ConditionValuesTest {
         bits: Long,
         issuersOnly: Boolean = false,
     ): DistrustCondition =
-        DistrustCondition.compiled("short", mapOf("cert.key" to setOf("RSA"), "cert.rsaBits" to setOf(bits))) {
+        DistrustCondition.compiled("short", BOOLS + mapOf("cert.key" to setOf("RSA"), "cert.rsaBits" to setOf(bits))) {
             it["cert.key"] == "RSA" && (it.getValue("cert.rsaBits") as Long) < bits &&
                 (!issuersOnly || it["cert.isIssuer"] == true)
         }
@@ -157,7 +158,7 @@ class ConditionValuesTest {
             second: Long,
         ) = DistrustCondition.compiled(
             "issuers",
-            mapOf("root.spkiSha256" to setOf(root.keyHash.hex()), "leaf.notBefore" to setOf(second)),
+            BOOLS + mapOf("root.spkiSha256" to setOf(root.keyHash.hex()), "leaf.notBefore" to setOf(second)),
         ) {
             it["cert.isIssuer"] == true && it["root.spkiSha256"] == root.keyHash.hex() &&
                 it.getValue("leaf.notBefore") as Long >= second

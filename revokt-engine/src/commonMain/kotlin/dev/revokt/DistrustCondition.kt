@@ -188,8 +188,9 @@ public class DistrustCondition private constructor(
         /**
          * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answers, or [IllegalArgumentException]
          * where [parse] would refuse it. [literals] has, by a fact's name, the values the expression compares it with: a
-         * String in the fact's form, or a Long, a time in seconds since 1970. `distrusts` is asked about a value of each
-         * fact by its name, the bools included; a hash the expression does not name is "".
+         * String in the fact's form, or a Long, a time in seconds since 1970; a bool fact the expression uses is a key too,
+         * whatever its set. `distrusts` is asked about a value of each fact by its name; a hash the expression does not name
+         * is "", and a bool that is no key is false.
          */
         @RevoktInternalApi
         public fun compiled(

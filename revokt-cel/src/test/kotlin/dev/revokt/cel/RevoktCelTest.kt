@@ -310,14 +310,24 @@ class RevoktCelTest {
     }
 
     @Test
-    fun `cel refuses more than 16384 combinations and says which facts have them`() {
-        val times = (1..60).joinToString(",") { "timestamp('2027-01-01T00:00:%02dZ')".format(it - 1) }
+    fun `cel counts the combinations of the facts an expression uses, and refuses more than 16384`() {
+        // 60 seconds in a row make 62 ranges and 70 numbers apart 141: 8,742 combinations.
+        val times = (0..59).joinToString(",") { "timestamp('2027-01-01T00:00:%02dZ')".format(it) }
         val lives = (1..70).joinToString(",") { "${it * 2}" }
-        val e =
-            assertFailsWith<IllegalArgumentException> {
-                RevoktCel.compile("leaf.notBefore in [$times] && leaf.lifetimeSeconds in [$lives]")
-            }
-        assertTrue("leaf.lifetimeSeconds has 141" in e.message.orEmpty(), e.message)
+        val both = "leaf.notBefore in [$times] && leaf.lifetimeSeconds in [$lives]"
+        RevoktCel.compile(both)
+        for ((fact, expression) in mapOf(
+            "cert.isIssuer" to "!cert.isIssuer && $both",
+            "root.isSystem" to "root.isSystem == true && $both",
+            "cert.key" to "cert.key == 'RSA' && $both",
+        )) {
+            val e = assertFailsWith<IllegalArgumentException>(fact) { RevoktCel.compile(expression) }
+            assertTrue(
+                "over 16384" in e.message.orEmpty() && "leaf.lifetimeSeconds has 141" in e.message.orEmpty(),
+                e.message,
+            )
+            assertTrue("$fact has" in e.message.orEmpty(), e.message)
+        }
     }
 
     @Test

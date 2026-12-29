@@ -36,6 +36,9 @@ internal enum class Fact(
     NOT_BEFORE("leaf.notBefore", last = 253_402_300_799),
     LIFETIME_SECONDS("leaf.lifetimeSeconds", last = Long.MAX_VALUE),
     ROOT_SPKI_SHA256("root.spkiSha256", ::hash),
+    ;
+
+    val isBool: Boolean get() = rank == null && last == null
 }
 
 /** A hash as a condition writes it, which is also its place among others; null for any other text. */
@@ -86,7 +89,7 @@ internal data class Axis(
     companion object {
         /**
          * The axis of [fact] that tells apart all that an expression with these [literals] beside the fact can. Each algorithm
-         * has a group once one is named, since `UNKNOWN`, which no group lists, can be the one.
+         * has a group once one is named, since `UNKNOWN`, which no group lists, can be the one. A bool has its two.
          */
         fun over(
             fact: Fact,
@@ -288,7 +291,8 @@ internal class FactTable(
 
         /**
          * The smallest table of what [answer] says of each combination of values, by the facts' ids. [literals] are those an
-         * expression has beside each fact.
+         * expression has beside each fact. A bool it uses has any or none there; one that is no key of it has no axis, and is
+         * false in each combination.
          *
          * @throws IllegalArgumentException for more than [MAX_COMBINATIONS], before [answer] is asked.
          */
@@ -296,12 +300,13 @@ internal class FactTable(
             literals: Map<String, Set<Any>>,
             answer: (Map<String, Any>) -> Boolean,
         ): FactTable {
-            val axes = Fact.entries.map { Axis.over(it, literals[it.id].orEmpty()) }
+            val unused = Fact.entries.filter { it.isBool && it.id !in literals }
+            val axes = (Fact.entries - unused).map { Axis.over(it, literals[it.id].orEmpty()) }
             requireSize(axes)
             val answers =
                 BooleanArray(combinations(axes).toInt()) { index ->
                     var rest = index
-                    val values = HashMap<String, Any>()
+                    val values = HashMap<String, Any>(unused.associate { it.id to false })
                     for (axis in axes.asReversed()) {
                         values[axis.fact.id] = axis.valueIn(rest % axis.size)
                         rest /= axis.size

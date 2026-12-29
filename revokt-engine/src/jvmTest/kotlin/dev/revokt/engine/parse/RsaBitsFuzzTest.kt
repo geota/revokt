@@ -30,7 +30,12 @@ class RsaBitsFuzzTest {
             val read = RsaBits.read(data)
             check(read == RsaBits.read(data)) { "the answer differs on a second read" }
             check(read == null || read in 1..data.size * 8) { "$read bits in ${data.size} bytes" }
-            val number = data.takeIf { it.isNotEmpty() }?.let(::BigInteger)?.takeIf { it.toByteArray().contentEquals(data) }
+            val number =
+                data
+                    .takeIf { it.isNotEmpty() }
+                    ?.let(
+                        ::BigInteger,
+                    )?.takeIf { it.toByteArray().contentEquals(data) }
             val bits = bits(TestDer.tlv(0x02, data), EXPONENT)
             val expected = number?.takeIf { it.signum() > 0 }?.bitLength()
             check(bits == expected) { "$bits, not $expected" }

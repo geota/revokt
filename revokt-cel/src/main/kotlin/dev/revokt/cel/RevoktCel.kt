@@ -128,7 +128,7 @@ public object RevoktCel {
         }
     }
 
-    /** The checked tree of [expression], whose literals go into [found] by the fact beside them. */
+    /** The checked tree of [expression], whose literals go into [found] by the fact beside them, a bool fact with none. */
     private fun check(
         expression: String,
         found: MutableMap<String, MutableSet<Any>>,
@@ -146,7 +146,7 @@ public object RevoktCel {
 
     /**
      * Every node under [root], the parser's tree, but those of a comparison [literals] has read, whose literals go into
-     * [found]. Refuses a node the language does not have, and a tree over [MAX_DEPTH], since the parser's own limit does
+     * [found], as each bool fact does with none. Refuses a node the language does not have, and a tree over [MAX_DEPTH], since the parser's own limit does
      * not count repeated unary operators.
      */
     private fun requireLanguage(
@@ -173,6 +173,7 @@ public object RevoktCel {
                         val used = foreign(expr)
                         require(used == null) { "a condition cannot use $used" }
                         nodes += expr
+                        factOf(expr)?.let { found.getOrPut(it) { HashSet() } }
                         operands(expr)
                     }
                 }

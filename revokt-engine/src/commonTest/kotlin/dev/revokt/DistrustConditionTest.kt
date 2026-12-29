@@ -185,6 +185,39 @@ class DistrustConditionTest {
     }
 
     @Test
+    fun `condition counts a bool only when the expression uses it`() {
+        // 128 ranges each: 16,384 combinations.
+        val bounds = (1L..126L).toSet()
+
+        fun compiled(vararg bools: String) =
+            DistrustCondition.compiled(
+                "x",
+                bools.associateWith { emptySet<Any>() } +
+                    mapOf("leaf.notBefore" to bounds, "leaf.lifetimeSeconds" to bounds),
+            ) {
+                assertEquals(listOf<Any?>(false, false), listOf(it["cert.isIssuer"], it["root.isSystem"]))
+                it["leaf.notBefore"] == 5L
+            }
+        assertTrue(""""axes":{"leaf.notBefore":[5,6]}""" in compiled().toJson())
+        for (bool in listOf("cert.isIssuer", "root.isSystem")) {
+            val e = assertFailsWith<IllegalArgumentException> { compiled(bool) }
+            assertTrue("32768 combinations, over 16384" in e.message.orEmpty(), e.message)
+        }
+    }
+
+    @Test
+    fun `condition parse takes 16384 combinations and refuses more before it reads the answers`() {
+        val starts = (1..127).joinToString(",", "[", "]")
+        // Neighbours differ along both axes, as in a smallest table.
+        val board = List(64) { "5".repeat(32) + "a".repeat(32) }.joinToString("")
+        val most = json("""{"leaf.notBefore":$starts,"leaf.lifetimeSeconds":$starts}""", "\"$board\"")
+        assertEquals(most, DistrustCondition.parse(most).toJson())
+        val over = json("""{"leaf.notBefore":[${starts.trim('[', ']')},128],"leaf.lifetimeSeconds":$starts}""", "0")
+        val e = assertFailsWith<IllegalArgumentException> { DistrustCondition.parse(over) }
+        assertTrue("16512 combinations, over 16384" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
     fun `condition parse reads 16 KiB of UTF-8 and no more`() {
         val one = """{"cert.key":[["RSA"]]}"""
         val empty = json(one, expression = "\"\"").length
@@ -308,13 +341,14 @@ class DistrustConditionTest {
     private fun values(matches: (Map<String, Any>) -> Boolean): DistrustCondition =
         DistrustCondition.compiled(
             "x",
-            mapOf(
-                "cert.key" to setOf("RSA"),
-                "cert.rsaBits" to setOf(2_048L),
-                "leaf.notBefore" to setOf(1_000L),
-                "leaf.lifetimeSeconds" to setOf(60L),
-                "root.spkiSha256" to setOf(A),
-            ),
+            BOOLS +
+                mapOf(
+                    "cert.key" to setOf("RSA"),
+                    "cert.rsaBits" to setOf(2_048L),
+                    "leaf.notBefore" to setOf(1_000L),
+                    "leaf.lifetimeSeconds" to setOf(60L),
+                    "root.spkiSha256" to setOf(A),
+                ),
             matches,
         )
 
@@ -415,9 +449,23 @@ class DistrustConditionTest {
         assertEquals(Answer.NONE, rooted.answer(root = B))
         assertEquals(Answer.SOME, rooted.answer())
         assertEquals(Answer.SOME, values { it["root.spkiSha256"] != A }.answer())
-        // One root has one key in the whole condition.
-        val two = """{"cert.key":[["RSA"]],"root.spkiSha256":[["$A","$B"]]}"""
-        assertEquals(Answer.NONE, DistrustCondition.parse(json(two, "\"8\"")).answer(KeyAlgorithm.ED448))
+        // One root has one key in the whole condition, so the first branch is never met.
+        val contradiction =
+            values {
+                val root = it["root.spkiSha256"]
+                (root == A && root != A) || (it["cert.key"] == "RSA" && root == A)
+            }
+        assertEquals(Answer.NONE, contradiction.answer(KeyAlgorithm.ED448))
+        assertEquals(Answer.SOME, contradiction.answer(KeyAlgorithm.RSA))
+        // Neither key, or both: two groups, each tried alone.
+        val hashes = mapOf("cert.key" to setOf("RSA"), "root.spkiSha256" to setOf(A, B))
+        val two =
+            DistrustCondition.compiled("x", hashes) {
+                val root = it["root.spkiSha256"]
+                if (it["cert.key"] == "RSA") root == A || root == B else root == A && root == B
+            }
+        assertEquals(Answer.NONE, two.answer(KeyAlgorithm.ED448))
+        assertEquals(Answer.SOME, two.answer(KeyAlgorithm.RSA))
     }
 
     @Test
