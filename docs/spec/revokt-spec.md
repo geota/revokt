@@ -679,10 +679,22 @@ object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition
 | `cert.isIssuer` | bool | true for every certificate on the path but the first |
 | `root.isSystem` | bool | whether the platform ships the path's root |
 | `cert.spkiSha256` | string | the SHA-256 of the certificate's whole `SubjectPublicKeyInfo` as encoded, in 64 lowercase hex digits |
+| `cert.rsaBits` | int | the significant bits of an RSA key's modulus; a key of another algorithm has none |
+| `leaf.notBefore` | timestamp | the start of the validity of the path's first certificate |
+| `leaf.lifetimeSeconds` | int | that certificate's `notAfter` minus its `notBefore`, in seconds |
+| `root.spkiSha256` | string | `cert.spkiSha256` of the path's root |
 
 A key hash names one encoding of a key, whatever certificate it is in. The same key in another encoding, an RSA key without its NULL
 parameters for one, has another hash. A reissued or cross-signed certificate is matched only when it has the key in the same bytes, so
 an author lists the hash of each one known (`GuideExamplesTest`).
+
+**`cert.rsaBits`** is read from every key whose `KeyAlgorithm` is `RSA`, whichever of its three identifiers it has (`RsaBitsTest`). The key is
+a BIT STRING with no unused bits that holds an `RSAPublicKey` and nothing else: a SEQUENCE of two INTEGERs with minimal lengths, the first
+one, the modulus, minimal and above zero. The length of any other is unknown.
+
+**The leaf's times** are whole seconds. A path has a leaf only if it is strict DER (§9.2), so its times have seconds, `Z` and a date from
+1970 on. The CA writes `notBefore`, and can write an earlier day than the one it signed on. RFC 5280 counts both end seconds as valid, so a
+certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
 
 **`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
 `KeyAlgorithmJdkTest`):
@@ -709,11 +721,14 @@ the condition is true for one of them:
 | the curve of an `EC_UNNAMED` key | every `EC_*` name |
 | the algorithm of a certificate that was read and whose key's algorithm was not | every `KeyAlgorithm` |
 | whether the platform ships the root | both values |
+| the RSA length, of an RSA key whose modulus was not read and of a key whose algorithm was not | every length |
+| a time of the leaf that was not read, and a lifetime below zero | every time, every lifetime |
+| the root's key, where the path's last certificate is not known to be its root (§4.2 "A full test") or was not read | every key |
 
-With two unknown facts every pair is tried. A fact has one value in the whole condition, never one for each comparison, so a P-256 key
+With more than one unknown fact every combination is tried. A fact has one value in the whole condition, never one for each comparison, so a P-256 key
 written out in full is distrusted by `cert.key == "EC_P256"` and by its negation, and nothing is distrusted by
 `cert.key == "EC_P256" && cert.key != "EC_P256"`. The key's hash is always known, since it is of the bytes. An author cannot ask whether
-a value is known (`DistrustConditionTest`; `DistrustConditionFuzzTest`, over generated tables).
+a value is known (`DistrustConditionTest`; `DistrustConditionFuzzTest`, over generated tables; `ConditionValuesTest`, on paths).
 
 **Where a root comes from.** The anchor snapshot (§5.1) carries an index of the roots the platform ships, read from
 `PlatformTrust.systemAnchors()`, so the question can be asked of any certificate a path ends at, in the snapshot or not
@@ -741,7 +756,7 @@ be a path without its root, a root shipped since the snapshot, a Merkle Tree Cer
 anchor of one `<domain-config>`, so it is not taken for an added root (`PolicyPlatformAttackTest`, `ConditionAttackRouteTest`). The
 cost: a condition on shipped roots can reject a private CA trusted for one domain alone, until the app exempts its anchor from
 `POLICY`; and where a `<domain-config>` trusts an intermediate, which is not self-signed, a condition on issuers gives
-`POLICY_UNCHECKED`, which no exemption lifts. On the JVM the shipped roots are the
+`POLICY_UNCHECKED`, which no exemption lifts, and one on the root's key takes that root for any, so it can be `POLICY`. On the JVM the shipped roots are the
 entries of `${java.home}/lib/security/cacerts` whose alias carries the JDK's ` [jdk` mark (`JvmPlatformTrustTest`); on
 Android, [android.md](android.md)'s. Neither depends on the delegate, nor on any dataset revokt loads. A rebuild of the snapshot
 publishes a change in the shipped roots alone, once something has asked for them: a condition, or a source of `CT_LOGS` (`RefreshAnchorsTest`).
@@ -763,7 +778,7 @@ the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2,
 **A full test** is of an aggregated path in date (onecrl.md §4 "In date") on which every position has an answer. A certificate that
 cannot be read could be anything, and so could the issuers missing above a preload certificate, or above the last certificate of a
 path the platform or the caller named when it is not known to be the root (§4.2 "A full test"): its own issuer can be the distrusted
-one. The test is full all the same when no value of any `cert.*` fact is distrusted in that position. So on such a path a condition on
+one. The test is full all the same when no value of any `cert.*` fact is distrusted in that position, under what is known of the leaf and the root. So on such a path a condition on
 the leaf alone is tested in full, and one on issuers is not. A distrusted certificate stands beside what could not be tested, and
 both rules then fire. A leaf that is itself an anchor is asked about as a leaf. What divides the two rules is whether a finding can
 name the certificate: one that was read, with a key that was not, is a hit of `POLICY`.
@@ -776,8 +791,8 @@ onecrl.md §4, with these differences:
 - The re-walk also runs when a certificate on the first path cannot be read, and when that path's last certificate is not known to be
   its root, if the condition can distrust one there. It does not run for a preload certificate's missing issuers alone: the first walk
   has shown that no path reaches an anchor.
-- A distrusted leaf ends the search, as a listed one does, only when the condition distrusts it under a root the platform ships and
-  under any other, each taken alone.
+- A distrusted leaf ends the search, as a listed one does, only when the condition distrusts it under every root, shipped or not and
+  whatever its key, each taken alone.
 - With no aggregated path in date, `POLICY` fires for `Verdict.path` alone, not for a hit on any path, and `POLICY_UNCHECKED` fires,
   also when a path that is not aggregated is reported for its L1 or L2 hit and is itself in date and tested in full.
 - With no path at all nothing presented is tested with the condition: a certificate on no path is not evidence, and
@@ -826,14 +841,26 @@ verdict did not ask about, on the same generation. `shadowVerdict` is the verdic
 and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set beside `ENGINE_ERROR` when it has a condition
 (`ShadowEvaluateTest`).
 
-**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. A string fact
-stands only directly beside a literal, on either side of `==` or `!=`, or before `in` and a list of literals, and a string literal
-stands only there. So each literal is checked against the fact beside it, and two string facts are never compared. Two bool facts can
-be: `cert.isIssuer == root.isSystem`.
+**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`, parentheses, and list, string, bool and
+whole-number literals and `timestamp("…")` of a string literal. A fact that is not a bool stands only directly beside a literal, on either
+side of a comparison, or before `in` and a list of literals, and a literal that is not a bool stands only there. So each literal is checked
+against the fact beside it, and two such facts are never compared. Two bool facts can be: `cert.isIssuer == root.isSystem`. `<`, `<=`, `>`
+and `>=` compare numbers and times only.
+
+| Beside | A literal is |
+|---|---|
+| `cert.key` | a `KeyAlgorithm` name |
+| `cert.spkiSha256`, `root.spkiSha256` | 64 lowercase hex digits |
+| `cert.rsaBits`, `leaf.lifetimeSeconds` | a whole number, 0 or more |
+| `leaf.notBefore` | `timestamp("2026-12-31T23:59:59Z")`: a real date from 1970 to 9999, whole seconds, `Z` |
+
+A condition whose answer for a key that is not RSA depends on `cert.rsaBits` is refused: it needs `cert.key == "RSA" &&` before the
+comparison.
+
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
 does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
-mixed types included; that is nested over 250 levels deep, a fact, a literal and a list each being one; whose literal beside `cert.key` is not a `KeyAlgorithm` name, or beside
-`cert.spkiSha256` not 64 lowercase hex digits; whose evaluation fails for a value; or whose compiled form `parse` refuses.
+mixed types included; that is nested over 250 levels deep, a fact, a literal, a list and `timestamp` each being one; whose literal is not
+in the form of the fact beside it; whose evaluation fails for a value; or whose compiled form `parse` refuses.
 
 **The compiled form** is JSON text:
 
@@ -844,20 +871,21 @@ mixed types included; that is nested over 250 levels deep, a fact, a literal and
 - `facts` is the version of the facts and of the classification of keys the table was made with.
 - `axes` holds each fact the answer depends on. A bool is `[false,true]`. A string fact has the groups of values that share their
   answers, one or more names in each. Every value no group lists is one more group, the last; the algorithm `UNKNOWN` is always in it and
-  never listed.
+  never listed. A number or time is cut into ranges, and lists where each but the first starts, which is at 0: `[2048]` is below 2048, and
+  2048 and up. A time is its seconds since 1970.
 - `distrusts` has one bit for each combination of groups, the facts in the order of the table above and the last changing fastest, as
   lowercase hex digits. The first bit is the highest of the first digit, and unused bits are 0. It holds the condition's answers as
   evaluated, before the rule for unknown values.
 - **The table is the smallest one with its answers.** Groups that share all their answers are one, a name that answers as the last group
-  does is not listed, and a fact that changes nothing has no axis. Names in a group are sorted, algorithms as in `KeyAlgorithm` and
+  does is not listed, two neighbouring ranges with the same answers are one, and a fact that changes nothing has no axis. Names in a group are sorted, algorithms as in `KeyAlgorithm` and
   hashes as text, and groups by their first name. So two conditions with the same answers have the same table.
 - `expression` is for people. revokt never evaluates it and does not check that it matches the table.
 - `toJson()` writes one line of ASCII with the members and facts in the order above, so equal text can be tested for.
 
 `DistrustCondition.parse` throws `IllegalArgumentException` for text or a `toJson()` over 16 KiB, text §7.1's JSON parser refuses, a
 missing, unknown or repeated member or fact, a member of the wrong type, a `conditionFormat` or `facts` other than 1, a value that is not
-in its fact's form or is listed twice, an empty group, more than 16,384 combinations, a `distrusts` that does not fit the axes or sets an
-unused bit, a table that is not the smallest one in its order, and a condition that distrusts nothing or everything, with
+in its fact's form or is listed twice, a range that starts at 0 or out of order, an empty group, more than 16,384 combinations, a `distrusts` that does not fit the axes or sets an
+unused bit, a table that is not the smallest one in its order, one whose answer for a key that is not RSA depends on `cert.rsaBits`, and a condition that distrusts nothing or everything, with
 `EC_UNNAMED` taken as any curve. It reads members and facts in any order (`DistrustConditionTest`). A condition a release wrote keeps its
 answers in later ones (`ConditionGoldenTest`). The format is not promised before 1.0.
 

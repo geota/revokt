@@ -1274,6 +1274,12 @@ tests; **live checks** are informational.
     `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
     key in each position → `POLICY` where one could be distrusted; a throw once the path was tested → `ENGINE_ERROR` alone; a dated path
     with an unreadable issuer in place of a tested one → not tested; no L1 or L2 generation.
+  - `ConditionValuesTest`: a CA's root blocked for leaves from a date on → one second before it accepted, at it and after it rejected; the
+    lifetime one second below, at and above a bound; a root by its key, under another certificate of that key too; a root that is not placed, and one above a
+    preload certificate → tried as every key, `restedOnUnknown`; a leaf distrusted under one root's key and not under another's → the other path is taken; a leaf time that
+    cannot be read, and a lifetime below zero → tried as every value; RSA lengths by position, and a modulus that cannot be read → a hit.
+  - `RsaBitsTest`: 2,047, 2,048 and 2,049 bits under each of the three RSA identifiers; each malformed key → no length. `RsaBitsFuzzTest`: never throws, and
+    a length read is `BigInteger`'s.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.
@@ -1295,7 +1301,8 @@ tests; **live checks** are informational.
     one host's configuration → rejected, accepted with an exemption of its anchor.
   - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
     an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
-    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other; equal
+    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other, and a number or time
+    at each bound named and one on each side; equal
     answers → the same table, others → another. `DistrustConditionFuzzTest`: for generated tables, each set of unknown
     values answers as every value tried one by one.
   - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
@@ -1311,6 +1318,7 @@ tests; **live checks** are informational.
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
+    a root blocked for new certificates, a short RSA key and a leaf valid for over 200 days → refused as the page says, and their neighbours accepted;
     the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
@@ -1441,8 +1449,8 @@ readers of what a disk can rot: `current`, `updater.json`, the generation file a
 re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFuzzTest`);
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
-the denylist JSON, preload DER; the distrust condition's key reader and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
-`DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
+the denylist JSON, preload DER; the distrust condition's key readers and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
+`RsaBitsFuzzTest`, `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
 (`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
 precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), and the CT log
 list's records (`CtLogRecordsFuzzTest`). **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
