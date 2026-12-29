@@ -1121,9 +1121,9 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
 7. Data: the data rules (`NO_DATA` for each required dataset with no generation and not `pending`,
    never with a generation installed from a seed for that dataset; `STALE`) were computed from the generation
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
-   the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose M2 paths only L1/L2 read, and none on an MTC path, step 3); `REVOKED` wins; every evaluated key
+   the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose paths only L1, L2 and CT (§5.7) read, and none on an MTC path, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
-8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the distrust dates (§4.2), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
+8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the distrust dates (§4.2), the CT answer for the reported path [M3] (§5.7, asked after step 7), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
    `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
    `Verdict.rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
@@ -1518,7 +1518,7 @@ records), the readable certificates and the other matchers are still tested, and
 makes the next readable certificate its issuer. With no path, on `NO_ISSUER` or `PARSE_FAILED`, the layer tests every
 presented certificate the parser reads, and every anchor that issued one (onecrl.md §4 "With no path"): one that does not parse is not tested, and a
 matcher that throws is the same `ENGINE_ERROR`, neither hiding another certificate's hit.
-SCTs: only `(log_id, timestamp)` is used. **One catch boundary**: steps 2–3
+SCTs: CRLite uses only `(log_id, timestamp)`; CT reads the whole SCT (§5.7). **One catch boundary**: steps 2–3
 and `Evaluator.evaluate` (which throws `IllegalStateException` outside `STARTED`, §4, before any boundary) catch `Throwable` (every `VirtualMachineError` except `StackOverflowError` is rethrown; a `LinkageError` from a bad R8 config or a `StackOverflowError` is not a policy reject) into `ENGINE_ERROR`; the boundary closes at flow step 3, before event emission; **fired rules accumulate**: a throw after step 7 answered adds `ENGINE_ERROR` to the rules fired so far (`REVOKED` included) rather than replacing them, so a late failure is allow-safe by construction; `Verdict.path.status = NOT_WALKED` when
 the exception preceded the walk; the data rules and `dataStates`, computed before the boundary, are
 on the verdict regardless. `ENGINE_ERROR` has exactly three producers (`EngineErrorProducer`): the
@@ -1598,8 +1598,8 @@ The answers are bound to the leaf's SHA-256, and judging another leaf with them 
 **Across handshakes** (`SctJudgeTest`, `SctJudgeOracleTest`, `CtExpiredPathTest`). A signature that was `VERIFIED` is kept in the walk's signature memo
 (§5.1 `CROSS_CALL_MEMO_ENTRIES`), and nothing else is. Its key is the SHA-256 of the log's SPKI, and that of the algorithm, the signature and the signed bytes, so another leaf, issuer, time,
 delivery or log key is another question. One found there costs budget as a check does, so no answer depends on what the memo holds.
-SCTs and the walk's links push each other out, the least recently used first. One handshake adds at most 32 SCTs from each list, and only real ones for its own leaf, so a server
-needs many certificates to empty the memo. The cost is then a first contact for the other sites, never another answer.
+SCTs and the walk's links push each other out, the least recently used first. One judgment adds at most 32 SCTs from each list, and only real ones for its own leaf. A shadow with a path of its own is a second judgment, which checks the embedded ones again when its issuer's key differs, so one handshake adds at most 96. A server
+therefore needs many certificates to empty the memo. The cost is then a first contact for the other sites, never another answer.
 
 **The decision** (`CtLayerTest`; `CtDecisionOracleTest`, over every combination; `CertificateTransparencyTest`, over a running instance).
 CT is a rule about the reported path: it reads `Verdict.path` after CRLite, under a guard of its own, and never changes which path is
@@ -1620,6 +1620,7 @@ reported. It runs under every policy, also one that allows its rules. The first 
 
 - **Row 3** excuses only a root known to be the user's or the app's. An `UNKNOWN` origin is judged as a shipped root is, and so is a path that
   ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
+  A public root that the app keeps in its own trust store and the platform does not ship, or no longer does since a JDK upgrade, counts as added, so CT does not judge it.
 - **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for an L1 or L2 rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).
   So under `STRICT` a private CA fails when the platform accepts its chain and revokt finds no path in date. Its operator then renews the intermediate,
   or the app exempts the rules by host.
@@ -1631,10 +1632,11 @@ reported. It runs under every policy, also one that allows its rules. The first 
 - **Row 8:** a server that sends more than 32 SCTs can turn `CT` into `CT_UNVERIFIED`, never into `MET`.
 - **Row 9:** an `X509TrustManager` is not shown the SCTs of the TLS extension, so `CT` never fires there. No caller can say which came by TLS yet.
 - `Finding.Ct` carries the reasons of the unjudged SCTs whatever its status. Beside it, each different failure of the verifier is one finding with
-  `where = CT`: `UnsupportedAlgorithm`, whose `outcomeDepended` is true exactly for `SCT_NOT_JUDGED`, or `VerifierError`. Any other throw is `ENGINE_ERROR` (§5.5).
+  `where = CT`: `UnsupportedAlgorithm`, whose `outcomeDepended` is true exactly for `SCT_NOT_JUDGED`, or `VerifierError`. Any other throw is `ENGINE_ERROR` (§5.5) beside the rules
+  already fired, the hash of the leaf included, which is made only when CT judges.
 
 **The shadow** (`CtShadowTest`). A shadow policy that reports the enforced path reuses its answer. One that chooses its own path (§4.1) is
-answered for that path, with the signatures already checked.
+answered for that path, with the signatures already checked, those of embedded SCTs only under the same issuer key.
 
 ## 6. CRLite engine [M1]
 
@@ -1871,7 +1873,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `POLICY_UNCHECKED` | unevaluable; opted into with a condition (goal 3) | reject | reject | n/a | n/a | n/a | a condition is set and the reported path was not tested in full, or there is none (§4.1); not exemptable; `REJECT` from 0.4 (onecrl.md §5) |
 | [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
 | [M5] `MTC_UNCHECKED` | non-answer | allow | reject (exemptable) | n/a (accepts no MTC) | n/a (a revoked-range list in its root store, not published for others) | n/a (accepts no MTC) | an MTC path, whose certificate no source revokt has can answer for (§5.1 "MTC path"); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
-| [M3] `CT` | evidence | allow | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject | reject | n/a | L4: every SCT was seen and judged, and they do not meet the policy (§5.7); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
+| [M3] `CT` | evidence | allow | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject | reject | n/a | L4: the SCTs, those of the TLS extension included, do not meet the policy, and would not if every unjudged one were good (§5.7); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable) | n/a | n/a | n/a | L4: the SCTs seen do not meet the policy, and some could not be judged or those of the TLS extension were not observed, which an `X509TrustManager` never can (§5.7); this is why it allows in `DEFAULT`; `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT_LIST_UNUSABLE` | non-answer | allow | reject (exemptable) | n/a: a list too old is not enforced | n/a (same) | n/a | L4: no log list, or one last verified 70 days ago or more (§5.7); fires only with a source of `CT_LOGS`; `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M4] `DISTRUST` | evidence | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject (same) | reject: the leaf's `notBefore` against the date compiled in; a root the user added is exempt | reject: its own dates, against verified SCTs; same exemption | n/a | L5: the reported path ends at a root past its date (§4.2); fires only with a `DISTRUST` generation; `REJECT` from 0.4 (onecrl.md §5) |
@@ -1900,6 +1902,8 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 - **`ENGINE_ERROR` allows in `DEFAULT`** and rejects in `STRICT`.
 - **[M3] `STRICT` without the log list gets no CT.** `MozillaRemoteSettings` brings the list. With a seed or other sources alone the three CT rules never fire, and
   `validate()` warns `CT_REJECTS_WITHOUT_LIST`. Neither preset requires `CT_LOGS`: `NO_DATA` would then reject private hosts too.
+- **[M3] Turning CT on over `DEFAULT`:** let `CT`, `CT_UNVERIFIED` and `CT_LIST_UNUSABLE` reject, and `NO_ISSUER` too: with no path found CT says nothing (§5.7 "The decision", row 1) and `NO_ISSUER` is
+  the only rule that fires.
 - **Exemptions** register per exemptable rule and run after policy mapping for fired `REJECT` rules only. **Enterprise-CA recipe under `STRICT`**: exempt `NO_SCTS`, `NOT_ENROLLED`, [M2] `ISSUER_UNKNOWN_TO_MOZILLA`, [M5] `MTC_UNCHECKED` (`MtcExemptionTest`), [M3] `CT_UNVERIFIED`, `CT_LIST_UNUSABLE` **and the data rules** (`NO_DATA`, `STALE`) with the same `anchorIn(privateCa)` (`RevoktPolicy.Builder.exemptAnchors(sha256s)` does exactly that, §4), and `NO_ISSUER` with `hostSuffixIn(corpDomains) and platformOnly()` (it fires only on an empty reported path, where `anchorIn` never matches; `platformOnly()` alone would exempt every chain the §5.2 intermediate-omission residual produces on Android, for every host, turning `STRICT` into `DEFAULT` for a revoked public leaf presented without its intermediate), so a feed outage never takes down traffic CRLite cannot evaluate anyway; CT does not judge a private CA the platform marks as added (§5.7), and where it cannot say, `CT` needs `exempt(CT, anchorIn(privateCa))` too ( on the JVM the supported private-CA delegate is a `TrustManagerFactory` over a merged `KeyStore`, never a hand-written `X509ExtendedTrustManager` composite, which passes `requiresExtendedDelegate()` but drops SunJSSE's constraints; call `refreshAnchors()` on rotation).
 - **[M2] `CRLSET`** fires on crlset.md's per-certificate hits through the L1/L2 layer (onecrl.md §4), an expired
   CRLSet included; neither preset requires the `CRLSET` dataset (`CrlSetEvaluateTest`).

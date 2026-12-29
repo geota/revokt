@@ -49,13 +49,18 @@ public class RevoktPolicy private constructor(
             distrustCondition?.let { ", distrustCondition=$it" }.orEmpty() + ")"
 
     public companion object {
-        /** Rejects the evidence, the path budget and missing data (§8). */
+        /**
+         * Rejects the evidence, the path budget and missing data (§8), but allows the three Certificate Transparency rules,
+         * whose findings and counters show what [STRICT] would reject (§5.7).
+         */
         @JvmField public val DEFAULT: RevoktPolicy = RevoktPolicy(PolicyForm.of(Preset.DEFAULT))
 
         /**
          * Rejects everything but `NOT_COVERED` (§8). Certificate Transparency is among it only where a source provides the log
          * list, as `MozillaRemoteSettings` does: with a seed or other sources alone the three CT rules never fire, and
          * `validate()` warns with [DiagnosticCode.CT_REJECTS_WITHOUT_LIST] (§5.7).
+         * They do not judge a chain to a root the app or the user added, a public root in the app's own trust store that the
+         * platform does not ship included.
          */
         @JvmField public val STRICT: RevoktPolicy = RevoktPolicy(PolicyForm.of(Preset.STRICT))
     }

@@ -24,6 +24,10 @@ import dev.revokt.engine.parse.producer.ProducerCorpus
 import dev.revokt.engine.walker.PathMatchCertificate
 import dev.revokt.verify.JcaSignatureVerifier
 import okio.ByteString.Companion.toByteString
+import java.math.BigInteger
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -185,6 +189,47 @@ class CtEvidenceTest {
         assertTrue(evidence(leaf(null), list(sct(Log.A1), sct(Log.B1)), path.take(1)).met)
     }
 
+    /** [signature] with n - s for s: other bytes, and as valid. */
+    private fun negated(signature: ByteArray): ByteArray {
+        val r = signature.copyOfRange(2, 4 + signature[3])
+        val s = BigInteger(signature.copyOfRange(r.size + 4, signature.size))
+        return TestDer.seq(r, TestDer.tlv(0x02, (P256_ORDER - s).toByteArray()))
+    }
+
+    @Test
+    fun `a signature written a second way is no second log`() {
+        val leaf = leaf(null)
+        val generator = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+        val keys = List(2) { generator.generateKeyPair() }
+        val logs = keys.map { it.public.encoded.toByteString() }
+
+        fun item(
+            log: Int,
+            signature: ByteArray,
+        ) = TestSct.item(timestamp = NOW, signature = signature, logId = logs[log].sha256().toByteArray())
+
+        fun signed(log: Int): ByteArray {
+            val unsigned = assertNotNull(SctReader.read(list(item(log, ByteArray(8))))).single()
+            val message = SctSignedData.tls(assertNotNull(unsigned.sct), leaf)
+            return Signature.getInstance("SHA256withECDSA").run {
+                initSign(keys[log].private)
+                update(message)
+                sign()
+            }
+        }
+        val listed = logs.mapIndexed { n, spki -> spki.sha256() to CtLog(spki, "Operator $n", false, p256 = true) }
+
+        fun judged(vararg items: ByteArray): CtEvidence {
+            val signatures = SctSignatures(JcaSignatureVerifier(), leaf.sha256())
+            return CtEvidence.of(leaf, path, list(*items), SctJudge(CtLogList(listed.toMap()), NOW, signatures))
+        }
+        val first = signed(0)
+        val again = negated(first)
+        assertNotEquals(first.toByteString(), again.toByteString())
+        assertTrue(judged(item(0, again), item(1, signed(1))).met, "it verifies")
+        assertFalse(judged(item(0, first), item(0, again)).couldMeet)
+    }
+
     @Test
     fun `each list has its own budget`() {
         val spent = List(32) { sct(Log.A1, Sig.INVALID, nonce = it) }
@@ -221,5 +266,10 @@ class CtEvidenceTest {
             assertTrue(under("$site-2").met, site)
             assertFalse(under("$site-3").couldMeet, site)
         }
+    }
+
+    private companion object {
+        /** The order of P-256's group. */
+        val P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
     }
 }

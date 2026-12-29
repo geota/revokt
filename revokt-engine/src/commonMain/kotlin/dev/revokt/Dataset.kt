@@ -18,6 +18,6 @@ public enum class Dataset {
     /** The dates after which Mozilla's store no longer trusts a root's new certificates, bundled beside the denylist. */
     DISTRUST,
 
-    /** Mozilla's list of Certificate Transparency logs (ct-logs.md). No rule reads it yet. */
+    /** Mozilla's list of Certificate Transparency logs (ct-logs.md), which [Rule.CT] is judged by. */
     CT_LOGS,
 }

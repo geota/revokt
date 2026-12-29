@@ -11,7 +11,10 @@ public enum class CtStatus {
     /** The verified SCTs meet the policy. */
     MET,
 
-    /** Every SCT was seen and judged, and they do not meet it: [Rule.CT]. */
+    /**
+     * The SCTs do not meet it, those of the TLS extension included, and would not if every one not judged were good:
+     * [Rule.CT].
+     */
     NOT_MET,
 
     /** There is no log list, or it is too old to use: [Rule.CT_LIST_UNUSABLE]. */

@@ -71,7 +71,7 @@ internal fun ctLayer(
     decision: PathDecision,
     input: EvaluationInput,
     nowMillis: Long,
-    signatures: SctSignatures,
+    signatures: Lazy<SctSignatures>,
 ): CtResult? {
     val generation = input.snapshot.datasets[Dataset.CT_LOGS] ?: return null
     val terminal = decision.detail.terminalKind
@@ -94,12 +94,12 @@ private fun judged(
     decision: PathDecision,
     input: EvaluationInput,
     nowMillis: Long,
-    signatures: SctSignatures,
+    signatures: Lazy<SctSignatures>,
 ): CtResult {
     val list = input.snapshot.usableCtLogs(nowMillis) ?: return CtResult(CtStatus.LIST_UNUSABLE)
     val leaf = checkNotNull(decision.parses.first()) { "a reported path has a leaf that was read" }
     val tls = input.tlsScts
-    val judge = SctJudge(list, nowMillis, signatures)
+    val judge = SctJudge(list, nowMillis, signatures.value)
     val evidence = CtEvidence.of(leaf, decision.reportedPath, tls?.toByteArray(), judge)
     val status =
         when {

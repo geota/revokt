@@ -5,12 +5,15 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.AnchorSnapshot
 import dev.revokt.CtStatus
 import dev.revokt.Dataset
 import dev.revokt.EvaluationRequest
 import dev.revokt.EvaluatorRig
 import dev.revokt.Exemption
 import dev.revokt.Finding
+import dev.revokt.Outcome
+import dev.revokt.PathBuilderFallback
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
@@ -29,6 +32,7 @@ import dev.revokt.engine.evaluate.CtFixtures.ct
 import dev.revokt.engine.evaluate.CtFixtures.finding
 import dev.revokt.engine.evaluate.CtFixtures.withLogs
 import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
 import dev.revokt.engine.walker.RewalkEnd
@@ -68,12 +72,14 @@ class CtExpiredPathTest {
         policy: RevoktPolicy = RevoktPolicy.STRICT,
         logs: DatasetGeneration = this.logs,
         tls: ByteString? = null,
+        host: String? = null,
     ): Verdict {
         val f = cw.fixture(listOf(bad, issuer), listOf(root))
         return Run(
             f.presented,
             policy,
             withLogs(logs),
+            host = host,
             origins = cw.origins(listOf(root), if (added) listOf(root) else emptyList()),
             tlsScts = tls,
         ) { Run.decideFixture(f, null, it) }.evaluate().verdict
@@ -122,25 +128,33 @@ class CtExpiredPathTest {
 
     @Test
     fun `a source of the list finds the path in date beside an expired one`() {
-        val good = leaf(Sig.VERIFIED)
         for ((list, unusable) in lists) {
-            for (policy in presets) {
-                for (order in listOf(listOf(old, i), listOf(i, old))) {
-                    // An added root: CT has no say.
-                    val excused = search(listOf(bad) + order, policy, added = listOf(root), logs = list)
-                    assertNull(ct(assertIs<Verdict.Accepted>(excused.verdict)))
-                    assertEquals(path(bad, i, root), excused.detail().reportedPathSha256s)
-                    // A shipped one: the path in date is judged.
-                    for ((leaf, usable) in listOf(good to CtStatus.MET, bad to CtStatus.TLS_SCTS_NOT_OBSERVED)) {
-                        val judged = search(listOf(leaf) + order, policy, logs = list)
-                        val status = unusable ?: usable
-                        assertEquals(finding(status), ct(judged.verdict))
-                        assertEquals(path(leaf, i, root), judged.detail().reportedPathSha256s)
-                        val accepts = policy == RevoktPolicy.DEFAULT || status == CtStatus.MET
-                        assertEquals(accepts, judged.verdict is Verdict.Accepted, "$status")
-                    }
-                }
+            for (order in listOf(listOf(old, i), listOf(i, old))) {
+                presets.forEach { assertFound(order, it, list, unusable) }
             }
+        }
+    }
+
+    /** [bad] and a good leaf under [order], with [list]: the path in date is reported, and excused or judged. */
+    private fun assertFound(
+        order: List<FixtureCert>,
+        policy: RevoktPolicy,
+        list: DatasetGeneration,
+        unusable: CtStatus?,
+    ) {
+        // An added root: CT has no say.
+        val excused = search(listOf(bad) + order, policy, added = listOf(root), logs = list)
+        assertNull(ct(assertIs<Verdict.Accepted>(excused.verdict)))
+        assertEquals(path(bad, i, root), excused.detail().reportedPathSha256s)
+        // A shipped one: the path in date is judged.
+        val leaves = listOf(leaf(Sig.VERIFIED) to CtStatus.MET, bad to CtStatus.TLS_SCTS_NOT_OBSERVED)
+        for ((leaf, usable) in leaves) {
+            val judged = search(listOf(leaf) + order, policy, logs = list)
+            val status = unusable ?: usable
+            assertEquals(finding(status), ct(judged.verdict))
+            assertEquals(path(leaf, i, root), judged.detail().reportedPathSha256s)
+            val accepts = policy == RevoktPolicy.DEFAULT || status == CtStatus.MET
+            assertEquals(accepts, judged.verdict is Verdict.Accepted, "$status")
         }
     }
 
@@ -265,13 +279,91 @@ class CtExpiredPathTest {
                 .build()
         assertIs<Verdict.Accepted>(evaluate(i, added = false, all))
         assertIs<Verdict.Rejected>(evaluate(old, added = false, all))
-        // One that does not ask about the anchor still lifts it.
-        val any =
-            RevoktPolicy.STRICT
+    }
+
+    @Test
+    fun `an exemption by host lifts each CT rule on a path out of date for that host alone`() {
+        val named = Exemption.hostIn(listOf("private.example"))
+        for ((rule, state) in mapOf(
+            Rule.CT to (logs to ByteString.EMPTY),
+            Rule.CT_UNVERIFIED to (logs to null),
+            Rule.CT_LIST_UNUSABLE to (CtFixtures.logs(null) to null),
+        )) {
+            val (list, tls) = state
+            val policy =
+                RevoktPolicy.STRICT
+                    .newBuilder()
+                    .exempt(rule, named)
+                    .build()
+            assertIs<Verdict.Accepted>(evaluate(old, added = false, policy, list, tls, "private.example"), "$rule")
+            for (host in listOf("other.example", null)) {
+                val v = evaluate(old, added = false, policy, list, tls, host)
+                assertEquals(rule, assertIs<Verdict.Rejected>(v, "$rule, $host").rule)
+            }
+        }
+    }
+
+    @Test
+    fun `a path the fallback found after a spent budget is judged beside PATH_BUDGET_EXCEEDED`() {
+        // More preload certificates of I's name and another key than one walk explores.
+        val decoys = List(257) { n -> cw.w.cert("D_$n", i.subject, root.subject, signer = root.key) }
+        val fallback =
+            object : PathBuilderFallback {
+                override fun build(
+                    chainDer: List<ByteArray>,
+                    anchors: AnchorSnapshot,
+                    nowMillis: Long,
+                ): List<ByteArray> = listOf(bad.der, i.der, root.der)
+            }
+        val f = cw.fixture(listOf(bad), listOf(root), preload = decoys)
+        val e =
+            Run(
+                f.presented,
+                RevoktPolicy.STRICT,
+                withLogs(logs),
+                origins = cw.origins(listOf(root)),
+                tlsScts = ByteString.EMPTY,
+            ) { Run.decideFixture(f, fallback, it) }.evaluate()
+        assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, e.verdict.path.status)
+        assertEquals(path(bad, i, root), e.detail().reportedPathSha256s)
+        assertEquals(finding(CtStatus.NOT_MET), ct(e.verdict))
+        assertEquals(setOf(Rule.CT, Rule.PATH_BUDGET_EXCEEDED), e.verdict.rules)
+        assertEquals(Rule.CT, assertIs<Verdict.Rejected>(e.verdict).rule)
+    }
+
+    /** OneCRL that lists [listed] and throws on the issuer in date. */
+    private fun throwing(vararg listed: FixtureCert): Pair<Dataset, DatasetGeneration> {
+        val lists = listing(*listed)
+        val evidence =
+            PathEvidence { path, n ->
+                check(path[n]?.bytesHash != i.bytesHash) { "matcher" }
+                lists.hits(path, n)
+            }
+        return Dataset.ONECRL to checkNotNull(layers(Dataset.ONECRL to evidence).datasets[Dataset.ONECRL])
+    }
+
+    @Test
+    fun `a path in date that could not be tested does not vouch for the expired one reported`() {
+        val added = cw.root("Added")
+        val expired = cw.expired { cw.cross(i, added) }
+        val rejecting =
+            RevoktPolicy.DEFAULT
                 .newBuilder()
-                .exempt(Rule.CT_UNVERIFIED) { true }
+                .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
+                .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(added.bytesHash.toByteArray())))
                 .build()
-        assertIs<Verdict.Accepted>(evaluate(old, added = false, any))
+        for (listed in listOf(emptyList(), listOf(expired))) {
+            val oneCrl = arrayOf(throwing(*listed.toTypedArray()))
+            val anchors = listOf(root, added)
+            val e = search(listOf(bad, expired, i), rejecting, listOf(added), anchors = anchors, others = oneCrl)
+            assertEquals(path(bad, expired, added), e.detail().reportedPathSha256s)
+            assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED), ct(e.verdict))
+            val rules =
+                setOf(Rule.CT_UNVERIFIED, Rule.ENGINE_ERROR) + listOfNotNull(Rule.ONECRL.takeIf { listed.any() })
+            assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict).rules)
+            // No exemption runs after a throw.
+            assertEquals(emptyList(), e.verdict.findings.filterIsInstance<Finding.Exempted>())
+        }
     }
 
     @Test

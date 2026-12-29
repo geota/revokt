@@ -218,7 +218,8 @@ private fun ctRejectsWithoutList(
                 Severity.WARNING,
                 Dataset.CT_LOGS,
                 "${rejecting.joinToString()} rejects and no source provides the Certificate Transparency log list, " +
-                    "so nothing is held to it: add remoteSettings(MozillaRemoteSettings.DEFAULT), or allow the rule",
+                    "so nothing is held to it: add remoteSettings(MozillaRemoteSettings.DEFAULT), or derive the " +
+                    "policy from RevoktPolicy.DEFAULT, which allows these rules",
             ),
         )
     }

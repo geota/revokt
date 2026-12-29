@@ -47,7 +47,7 @@ internal object CtFixtures {
         root: Root = Root.SHIPPED,
         issuer: PathMatchCertificate? = onPath("issuer"),
         mtc: Boolean = false,
-        status: PathStatus = PathStatus.FOUND,
+        parses: List<ParsedCertificate?> = listOf(leaf),
     ): PathDecision {
         val certs = listOf(onPath("leaf"), issuer, onPath(root.name))
         val keys = listOf(key(1))
@@ -55,7 +55,7 @@ internal object CtFixtures {
             path =
                 Finding.Path
                     .Builder()
-                    .status(status)
+                    .status(PathStatus.FOUND)
                     .source(ChainSource.RECONSTRUCTED)
                     .issuerSpkiSha256s(keys.map { it.toByteArray() })
                     .anchorSha256(certs.last()?.bytesHash?.toByteArray())
@@ -69,7 +69,7 @@ internal object CtFixtures {
             serial = byteArrayOf(1),
             scts = emptyList(),
             findings = emptyList(),
-            parses = listOf(leaf),
+            parses = parses,
             reportedPath = certs,
             mtc = mtc,
         )

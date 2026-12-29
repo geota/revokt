@@ -473,8 +473,9 @@ public sealed class Finding {
 
     /**
      * What the Certificate Transparency check found for `Verdict.path` (spec §5.7 "The decision"). Absent when it did not
-     * run: with no path, on one that ends at an anchor the user or the app added, for a Merkle Tree Certificate, with no
-     * source of the log list, and while the first list is still being fetched.
+     * run: with no path, on one in date that ends at an anchor the user or the app added, for a Merkle Tree Certificate,
+     * with no source of the log list, and while the first list is still being fetched. A path through an expired or not yet
+     * valid certificate is judged whatever anchor it ends at.
      */
     public class Ct private constructor(
         builder: Builder,

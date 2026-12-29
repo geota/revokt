@@ -232,7 +232,7 @@ internal class Answered(
     val crlite: List<Finding.Crlite>,
     val layer: PathLayerResult,
     val ct: CtResult?,
-    val signatures: SctSignatures,
+    val signatures: Lazy<SctSignatures>,
     val published: Boolean,
     val engineName: String,
     val timeSource: TimeSource,
@@ -307,9 +307,12 @@ internal fun evaluate(
         }
     }
     val walked = acc.decision
-    // A reported path has a leaf that was read; with none the CT layer asks for no answer.
-    val leaf = walked?.parses?.firstOrNull()?.der ?: ByteArray(0)
-    val signatures = SctSignatures(verifier, leaf.toByteString().sha256(), memo)
+    // Made only when the CT layer judges, in its guard, and then the shadow's too.
+    val signatures =
+        lazy {
+            val leaf = checkNotNull(walked?.parses?.first()) { "a reported path has a leaf that was read" }
+            SctSignatures(verifier, leaf.der.toByteString().sha256(), memo)
+        }
     if (walked != null && now != null) testPaths(walked, input, input.policy, acc, CtInputs(now, signatures))
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
@@ -341,7 +344,7 @@ internal fun evaluate(
 /** What the CT layer reads besides the evaluation's input: the clock read [now] and the [signatures] checked so far. */
 private class CtInputs(
     val now: Long,
-    val signatures: SctSignatures,
+    val signatures: Lazy<SctSignatures>,
 )
 
 /**

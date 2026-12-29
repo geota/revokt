@@ -4,6 +4,7 @@
 package dev.revokt.engine.ct
 
 import dev.revokt.CtUnjudged
+import dev.revokt.VerifyResult
 import dev.revokt.engine.ct.SctFixtures.Log
 import dev.revokt.engine.ct.SctFixtures.NOW
 import dev.revokt.engine.ct.SctFixtures.Scripted
@@ -16,10 +17,12 @@ import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
 import dev.revokt.engine.walker.SignatureMemo
 import dev.revokt.engine.walker.lruMap
+import okio.ByteString
 import org.junit.jupiter.api.Timeout
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -190,8 +193,20 @@ class SctJudgeOracleTest {
     @Test
     fun `what earlier evaluations verified changes no answer`() {
         val random = Random(2028)
-        val memo: SignatureMemo = lruMap(500)
-        var full = 0
+        val lru: SignatureMemo = lruMap(500)
+        var last: Pair<ByteString, ByteString>? = null
+        val memo =
+            object : SignatureMemo by lru {
+                override fun put(
+                    key: Pair<ByteString, ByteString>,
+                    value: VerifyResult,
+                ) {
+                    last = key
+                    lru.put(key, value)
+                }
+            }
+        val oldest = ByteString.EMPTY to ByteString.EMPTY
+        memo.put(oldest, VerifyResult.VERIFIED)
         repeat(CASES / 4) {
             val case = random.case()
             val budget = if (random.nextBoolean()) SctJudge.SIGNATURE_CHECKS else random.nextInt(4)
@@ -204,9 +219,10 @@ class SctJudgeOracleTest {
                     "$case",
                 )
             }
-            if (memo.size == 500) full++
         }
-        assertTrue(full > 100, "the memo evicted in $full cases")
+        assertEquals(500, memo.size)
+        assertNull(memo[oldest], "evicted")
+        assertEquals(VerifyResult.VERIFIED, memo[checkNotNull(last)], "and the newest kept")
     }
 
     @Test

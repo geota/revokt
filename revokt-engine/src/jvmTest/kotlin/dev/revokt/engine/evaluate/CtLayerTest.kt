@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.CrliteQueryResult
 import dev.revokt.CtStatus
 import dev.revokt.CtUnjudged
 import dev.revokt.EngineErrorProducer
@@ -32,6 +33,7 @@ import dev.revokt.engine.evaluate.CtFixtures.logs
 import dev.revokt.engine.evaluate.CtFixtures.path
 import dev.revokt.engine.evaluate.CtFixtures.withLogs
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.TestSct
 import dev.revokt.engine.walker.PathDecision
 import okio.ByteString
@@ -199,11 +201,45 @@ class CtLayerTest {
         }
     }
 
+    /** The leaf alone, whose read number [failing] throws. */
+    private inner class FailingRead(
+        private val failing: Int,
+    ) : AbstractList<ParsedCertificate?>() {
+        var reads = 0
+        override val size = 1
+
+        override fun get(index: Int): ParsedCertificate = if (++reads == failing) error("read") else good
+    }
+
     @Test
-    fun `a reported path is judged whatever its status`() {
-        val v = evaluate(path(bad, status = PathStatus.NOT_DER), tls = seen())
-        assertEquals(setOf(Rule.CT, Rule.NOT_DER), v.rules)
-        assertEquals(Rule.CT, assertIs<Verdict.Rejected>(v).rule)
+    fun `a throw as CT reads or hashes the leaf is the boundary's error beside a CRLite rejection`() {
+        fun evaluated(
+            parses: FailingRead,
+            snapshot: GenerationSnapshot,
+        ) = Run(
+            listOf(good.der),
+            RevoktPolicy.STRICT,
+            snapshot,
+            StubEngine.always(CrliteQueryResult.REVOKED),
+            origins = CtFixtures.origins,
+            clock = { SctFixtures.NOW },
+        ) { path(good, parses = parses) }.evaluate()
+        // The first read is the judge's, the second the hash's.
+        for (failing in 1..2) {
+            val parses = FailingRead(failing)
+            val v = assertIs<Verdict.Rejected>(evaluated(parses, withLogs()).verdict)
+            assertEquals(failing, parses.reads)
+            assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR), v.rules)
+            assertEquals(Rule.REVOKED, v.rule)
+            assertEquals(EngineErrorProducer.BOUNDARY, engineErrors(v).single().producer)
+            assertNull(ct(v))
+        }
+        // With no source of the list, or no list to use, nothing is hashed.
+        for (logs in listOf(null, logs(null))) {
+            val parses = FailingRead(1)
+            assertEquals(setOf(Rule.REVOKED), evaluated(parses, withLogs(logs)).verdict.rules - Rule.CT_LIST_UNUSABLE)
+            assertEquals(0, parses.reads)
+        }
     }
 
     @Test

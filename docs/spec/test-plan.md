@@ -1380,13 +1380,14 @@ tests; **live checks** are informational.
 - **M3: the CT rules** (§5.7 "The decision", "The shadow"):
   - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT` where
     TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT`;
-    the verifier's failures → findings of their own, any other throw → `ENGINE_ERROR`; `DEFAULT` accepts all of it.
+    the verifier's failures → findings of their own, any other throw, as the leaf is hashed too → `ENGINE_ERROR` beside a CRLite rejection; `DEFAULT` accepts all of it.
   - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
   - `CtExpiredPathTest`: a path with an expired intermediate to an added root → judged, and one in date beside it → reported and judged, or excused under an added root,
     in either order, with a list, none or a stale one, for both presets and a shadow; a first path in date → no search; a search that finds none or spends its budget →
-    the first path, and no rule but CT's, though `PATH_BUDGET_EXCEEDED` stays with L1 data beside the list; an exemption by anchor of each of the three rules → lifts it on a path in date, not on one out of date; a second evaluation → no signature checked again.
+    the first path, and no rule but CT's, though `PATH_BUDGET_EXCEEDED` stays with L1 data beside the list; an exemption by anchor of each of the three rules → lifts it on a path in date, not on one out of date; one by host → lifts each for that host alone; a path in date that could not be tested
+    → does not excuse the expired one reported; a path the fallback found after a spent budget → judged beside `PATH_BUDGET_EXCEEDED`; a second evaluation → no signature checked again.
   - `SctJudgeTest`, `SctJudgeOracleTest`: the memo across evaluations → another leaf, issuer, delivery, signature or log key is checked; `INVALID`, `UNSUPPORTED` and a throw
-    are never kept; a hit costs budget; 25,000 generated cases with a memo that evicts → the answers without one.
+    are never kept; a certificate's key and an SCT's never answer for each other; a hit costs budget; 25,000 generated cases with a memo that evicts → the answers without one.
   - `CtShadowTest`: a shared path → no second check; a path of the shadow's own under another issuer key → each SCT checked again; one policy's path
     at a shipped root and the other's at an added one → judged, and no finding; CT never changes the reported path.
   - `MtcPathTest`: no finding for an MTC, and one for each path that only resembles it. `EvaluatorTest`: a verified path consults the snapshot.

@@ -22,6 +22,7 @@ import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /** Spec §5.7 "Each SCT": its nine lines, their order, the budget, and one answer per signature. */
 class SctJudgeTest {
@@ -261,6 +262,19 @@ class SctJudgeTest {
         assertEquals(1, remembered(memo, scts, logs = rekeyed).second, "log key")
         assertEquals(6, memo.size)
         assertEquals(listOf("good") to 0, remembered(memo, scts))
+    }
+
+    @Test
+    fun `an SCT is never answered by a certificate the walk verified, nor a certificate by an SCT`() {
+        // The walk's key is the SHA-256 of a certificate, here of the very bytes the log signed.
+        val message = "leaf".encodeToByteArray() + key.spkiHash.toByteArray()
+        val walks = message.toByteString().sha256() to Log.A1.spki.sha256()
+        val memo: SignatureMemo = lruMap(100)
+        memo.put(walks, VerifyResult.VERIFIED)
+        assertEquals(listOf(IGNORED) to 1, remembered(memo, listOf(sct(Log.A1, Sig.INVALID))))
+        val fresh: SignatureMemo = lruMap(100)
+        assertEquals(listOf("good") to 1, remembered(fresh, listOf(sct(Log.A1))))
+        assertNull(fresh[walks])
     }
 
     @Test

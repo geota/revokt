@@ -30,6 +30,9 @@ internal class PathRules(
     /** Whether no path rule is in force, so there is nothing to test. */
     val none: Boolean get() = evidence.isEmpty() && !asksPlatform
 
+    /** Whether a first path, [inDate] or not, needs nothing: CT asks for a path in date only (B247). */
+    fun askNothing(inDate: Boolean): Boolean = none && (inDate || !ctLogs)
+
     /** Whether a rule in force counts only a path the platform accepts, where it can be asked (spec §4.1, §4.2). */
     val asksPlatform: Boolean get() = condition != null || dates != null
 }

@@ -289,6 +289,7 @@ platform takes the real chain, and the path through the expired one would be the
   every path, so its dates tell no path from another and are not looked at.
 - **An anchor's dates** are not looked at, as the platforms do not by default: the JDK's `PKIX` trust manager and
   Conscrypt validate the certificates below the anchor only, and a store may hold an expired root on purpose.
+- **The verdict's path** is in date only when it is so itself: one in date that could not be tested, beside the one reported, does not vouch for it (`CtExpiredPathTest`).
 - **The clock** is the evaluation's one read (§5.1): the request's `nowMillis`, else the builder's `clock`. A clock that
   throws is `ENGINE_ERROR(BOUNDARY)` before any walk (§5.5), so no path is judged by it.
 - **Paths taken as they are.** A `PLATFORM` chain, a `verifiedPath`, step 2's anchor leaf and a fallback path are in date

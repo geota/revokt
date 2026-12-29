@@ -556,6 +556,7 @@ class TestOutputsTest {
         assertEquals(emptySet(), TestOutputs.ct(CtStatus.MET).unjudged)
         assertEquals(Layer.PATH, TestOutputs.verifierError("1.2", "m").where)
         val thrown = TestOutputs.verifierError("1.2", "m", Layer.CT)
+        assertEquals(Layer.CT, thrown.where)
         assertEquals(thrown, rebuild(thrown))
     }
 
