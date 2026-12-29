@@ -1057,6 +1057,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **OkHttp** 5: `Handshake` has no member for it.
   - **Android** SDK sources 36.1 and 37.0: `ConscryptSession.getPeerSignedCertificateTimestamp()` belongs to a package-private interface; the extension is
     sent when `isCTVerificationEnabled(hostname)`, and `TrustManagerImpl` reads the list from the session itself.
-  - **Conscrypt** 2.7.0 and 2.8.0, by their byte code: the same package-private getter.
+    `X509TrustManagerExtensions` has the 5-arg `checkServerTrusted` in the API 36 `android.jar`, not in API 34's. `NetworkSecurityConfig` turns CT on by default for a target above 36
+    (`DEFAULT_ENABLE_CERTIFICATE_TRANSPARENCY`, in 36.1 and 37.0).
+  - **Conscrypt** 2.7.0 and 2.8.0, by their byte code: the same package-private getter. In 2.8.0 for the JVM `isCTVerificationEnabled` is false without a host name, the class `Conscrypt` has no
+    method that turns the check on, and `Platform.newDefaultCertificateTransparency` returns null.
   - **BouncyCastle** `bc-java` at `dbd56aea`: `TlsClient.processServerExtensions(Hashtable)` gets the ServerHello's extensions, and
     `CertificateEntry.getExtensions()` a TLS 1.3 certificate's; `ExtensionType.signed_certificate_timestamp` is the key.

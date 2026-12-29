@@ -86,14 +86,15 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   hosts on a configuration revokt cannot read (`AndroidTrustManagerDeviceTest`; `PlainDelegateChainTest` for the plain
   delegate).
 - AOSP's `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg
-  `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`. It would close the CT gap only with the TLS SCT
+  `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`, public in the SDK from API 36. It would close the CT gap only with the TLS SCT
   bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it (§5.7, row 9); an app with a TLS stack
   of its own can call it and then `Evaluator.evaluate` (trust-managers.md "The SCTs of the TLS extension"). The
   emulator matrix records, per API level, whether it is public (`AndroidTrustManagerDeviceTest` "the 5-arg probe").
 
 **Certificate Transparency** [M3] (§5.7). The three rules run on the path the platform names (`CtDeviceTest`).
-- Android 16 (API 36) and later can check CT themselves, in flow step 1, for a host whose network security config asks for it, and by default where the platform turns it on for the app's target level. A chain that fails there never reaches revokt.
-  Android's check can read the SCTs of the TLS extension. revokt's cannot, on any API level, and answers `CT_UNVERIFIED` for a server that sends its SCTs only so.
+- Android can check CT itself, in flow step 1: on Android 16 (API 36) where the app's network security config asks for it, and from Android 17 (API 37) by default for an app that targets it, unless
+  that config turns it off. Its own rules and exceptions for roots apply, and a chain that fails there never reaches revokt.
+  Android's check can read the SCTs of the TLS extension. revokt's trust managers get none, on any API level, and answer `CT_UNVERIFIED` for a server that sends its SCTs only so (§5.7, row 9).
 - `AndroidPlatformTrust` marks a root as added when it is an anchor of the default configuration that the system store does not ship. A CA that only a
   host's `<domain-config>` trusts is not among those anchors, so its origin is unknown and CT judges it (§5.7, row 3): under `STRICT` its hosts need
   `exempt(CT_UNVERIFIED, …)` and `exempt(CT_LIST_UNUSABLE, …)`, by host or with `anchorIn(privateCa)` (`CtDeviceTest`).

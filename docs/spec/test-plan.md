@@ -664,7 +664,7 @@ tests; **live checks** are informational.
   `verifiedPath` whose first certificate is not byte-equal to `presented[0]` → `IllegalArgumentException` (revision
   57); a one-certificate `verifiedPath` whose leaf is a snapshot anchor outside the keyability profile → `FOUND` under
   its own key, the `DEBUG` line's `anchorSnapshotId` the entry snapshot's; the same leaf when it is not an anchor →
-  `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, the entry snapshot's under a condition, an anchor at its
+  `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never queried; a longer `verifiedPath` → `anchorSnapshotId = 0` on the `DEBUG` line, the entry snapshot's under a condition, distrust dates or a source of `CT_LOGS`, an anchor at its
   head gated like any leaf; `STRICT.newBuilder().build().newBuilder()` keeps `STRICT`'s preset; `signedSourceFailingAfterMillis(-1)` and
   `signedSourceFailingAfter(Duration.ofSeconds(Long.MAX_VALUE))` → `IllegalArgumentException`, and so do a duration of
   −1 ns and an infinite one in every policy and `Staleness` method that takes one, Java and Kotlin; a policy that is an `ERROR` under
@@ -1102,11 +1102,12 @@ tests; **live checks** are informational.
     recorded per image as present and public or not (the nightly's step summary), and never called. The test APK's
     network security config trusts a build-minted CA in its base config and gives one host a `<domain-config>` with
     another as its own `<trust-anchors>`; "without a `<domain-config>`" is the platform's `RootTrustManager` over a key
-    store of the first CA. No test chain carries SCTs a CT log signed, so the CT gap is a delegate over the real
+    store of the first CA. No test chain carries SCTs of a log that Android's own CT check trusts, so the CT gap is a delegate over the real
     `RootTrustManager` whose handshake-time call validates at the peer host and whose hostname-only call throws.
   - `CtDeviceTest` [emulator] [M3] (§5.7): over the path the platform names. Under a CA that only a `<domain-config>` trusts, judged as a shipped root is: good embedded
-    SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; `Evaluator.evaluate` with that path and a TLS list → `MET`, with an empty one → `CT`. Under an added
-    root → no finding, with a list and without.
+    SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; `Evaluator.evaluate` with that path and a TLS list → `MET`, with an empty one → `CT`. On an instance that
+    judged such a chain so, one under an added root → accepted over a found path to that root, with no CT finding, with a list and without. The handshake is an engine's trust manager call, not a
+    TLS-only server's.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under `StrictMode.detectDiskReads()`
     (a listener penalty, so a violation fails its test with its stack rather than ending the run as `penaltyDeath()`
     would) reads nothing there: on a cold process (a service in a process of its own, killed before and after), with
@@ -1314,7 +1315,9 @@ tests; **live checks** are informational.
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
-  - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs; each row of its table → as it says.
+  - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs, and no two share a name; each row of its table, under `DEFAULT`, the guide's policy and
+    `STRICT` → these rules do as it says; a leaf revokt cannot read, one outside the profile with no path, and a clock that throws → accepted without `PARSE_FAILED` and `ENGINE_ERROR`, refused with them; the caller's
+    example under `DEFAULT`, with no source and while the first list is pending → allowed without `MET`; each arm of the joined exemption → exempts alone.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
     way back included.
 - **Distrust dates** (§4.2; onecrl.md §3 "The distrust dates"; 0.4 gates):
@@ -1398,10 +1401,11 @@ tests; **live checks** are informational.
   - `MtcPathTest`: no finding for an MTC, and one for each path that only resembles it. `EvaluatorTest`: a verified path consults the snapshot.
   - `CtCorpusTest` [with the large corpus]: `STRICT` accepts every public leaf above but the one, and answers `CT_UNVERIFIED` for the 141.
   - `EvaluationRequestTest`: `tlsScts` unset, empty and with bytes → three requests that differ, also after `newBuilder()`; a caller's later change of its
-    array → not seen; 65,537 bytes → accepted, one more → `build()` throws; `toString` shows a size and no bytes.
+    array → not seen; 65,537 bytes → accepted, one more → `build()` throws and the setter does not, until a shorter list replaces it; two lists of one length → unequal; `toString` shows a size and no bytes.
     `EvaluatorTest`: the same three through `evaluate`, for a verified path and a presented chain → `CT_UNVERIFIED`, `CT`, and `MET`; bytes that are no list → `CT`.
   - `TlsSctsTest` [TLS]: a Conscrypt server whose SCTs come only by the TLS extension, under a shipped root. A caller that reads them → `MET`; the same with none sent, or with
-    SCTs made for another leaf → `CT`; revokt's trust manager → `CT_UNVERIFIED`, refused under `STRICT` until exempt by host.
+    SCTs made for another leaf, received as sent → `CT`; revokt's trust manager, in a handshake that asks for them → `CT_UNVERIFIED`, refused until exempt by host. All under `STRICT` with `NOT_ENROLLED`,
+    `NO_SCTS`, `STALE` and `ISSUER_UNKNOWN_TO_MOZILLA` allowed. Under `STRICT` itself → `MET`, and refused with `NO_SCTS`.
   - `CertificateTransparencyTest`: a running instance under an added root → never judged, also by a policy set later; the first list held → accepted; a first sync
     without a list → `CT_LIST_UNUSABLE`.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,

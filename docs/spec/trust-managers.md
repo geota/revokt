@@ -120,24 +120,29 @@ with the same key managers and trust manager.
   session cache and never resumes. A context the consumer built around a trust manager is not covered ("a context the
   consumer built around the trust manager still resumes, the residual").
 
-**The SCTs of the TLS extension** [M3]. A server can send SCTs in its certificate or in the TLS extension
-`signed_certificate_timestamp` (RFC 6962 §3.3). No trust manager is shown the second kind, so on every client revokt wires, a server that sends its SCTs only
-so gets `CT_UNVERIFIED` with `TLS_SCTS_NOT_OBSERVED`, never `CT` (§5.7, row 9; `TlsSctsTest`). What each stack does, read in its source (references.md "M3: who sees the TLS extension"):
+**The SCTs of the TLS extension** [M3]. A server can send SCTs in its certificate, in the TLS extension
+`signed_certificate_timestamp`, or in a stapled OCSP response (RFC 6962 §3.3). revokt reads the first two, and takes no OCSP response. Its trust managers get no
+SCT bytes through the interfaces they implement. So on every client revokt wires, a server that sends its SCTs only by TLS or OCSP gets `CT_UNVERIFIED` with
+`TLS_SCTS_NOT_OBSERVED`, never `CT`, where no earlier row of §5.7 answers (row 9; `TlsSctsTest`). What each stack does, read in the versions that references.md "M3: who sees the TLS extension" names:
 
 | TLS stack | Asks for the extension | An app can read it |
 |---|---|---|
-| The JDK's (JSSE), and with it OkHttp and Ktor's OkHttp, Java and Android engines on the JVM | no | no |
+| The JDK's own provider (SunJSSE), also under OkHttp and Ktor's OkHttp, Java and Android engines | no | no |
 | Ktor's CIO engine | no | no |
-| Android's Conscrypt, under every HTTP client | when its own CT check is on for the host | no: Conscrypt checks the SCTs itself and its getter is not public |
-| Conscrypt as a library | when its own CT check is on | no: its getter is not public |
+| Android's own provider (Conscrypt), from API 36 | when its own CT check is on for the host | no: it hands the SCTs to its own trust manager alone, and the getter is not public |
+| Conscrypt as a library on the JVM | when its own CT check is on, for which it has no public setting | no: its getter is not public |
 | BouncyCastle's own TLS API (`org.bouncycastle.tls`), without its JSSE provider | when the app adds it | yes |
 
-- An app on a stack that shows the list does what a trust manager would: it lets its platform validate the chain, then calls `Evaluator.evaluate` with
-  `verifiedPath` (or `presented`, when its platform names no path), `host` and `tlsScts`, and closes the connection on `Rejected` (`TlsSctsTest`). `evaluate` enforces nothing, emits no event and advances no counter (§4).
+- An app on a stack that shows the list does what a trust manager and its TLS stack would. Before it sends any data, it lets its platform verify the chain and that the
+  certificate is for the host: `evaluate` checks neither. Then it calls `Evaluator.evaluate` on a started instance with `host`, `tlsScts` and `verifiedPath`, the path its platform verified with the
+  root at its end, which a Java `CertPath` leaves out. When its platform names no path it passes what the server sent as `presented`. It closes the connection on `Rejected` and on any
+  exception (`TlsSctsTest`). `evaluate` enforces nothing, emits no event and advances no counter (§4).
 - It passes the leaf's list only: in TLS 1.3 the extension of the first certificate entry, in TLS 1.2 that of the ServerHello.
 - It passes an empty list only when its client asked for the extension in a full handshake and the server sent none. A client that did not ask, or a resumed
   session whose first list is gone, passes null: an empty list there would turn `CT_UNVERIFIED` into `CT`.
-- Any other app allows `CT_UNVERIFIED`, or exempts it by host, for a server that sends its SCTs only by TLS (`TlsSctsTest`).
+- Any other app allows `CT_UNVERIFIED`, or exempts it by host, for a server that sends its SCTs only by TLS (`TlsSctsTest`). `STRICT` still rejects such a server
+  with `NO_SCTS`: CRLite reads the embedded SCTs alone (`TlsSctsTest`). An exemption by host needs the host: Ktor's CIO engine names none, so it never matches there, and on a coalesced HTTP/2
+  connection the host is the first one's (§5.1 "HTTP/2 coalescing").
 
 **Anchor refresh.** Every eligible call evaluates freshly over one generation, policy and anchor snapshot read;
 no path or verdict is reused across calls. The bounded VERIFIED-only signature memo and Android's independent
