@@ -35,6 +35,7 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
+import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.RewalkEnd
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.testing.FixtureCert
@@ -204,6 +205,41 @@ class CtExpiredPathTest {
                 val shadow = assertIs<Verdict.Accepted>(evaluated.shadow(RevoktPolicy.STRICT.form))
                 assertNull(ct(shadow))
             }
+        }
+    }
+
+    @Test
+    fun `a condition and CT both read the path in date that the search reports`() {
+        val shipped = listOf(root)
+        val p256 = cw.ca("P", root, cw.p256())
+        val expired = cw.expired { cw.cross(p256, root) }
+        val invalid = listOf(Log.A1, Log.B1).map { sct(it, Sig.INVALID, timestamp = NOW) }
+        val list = TestSct.extension(TestDer.tlv(0x04, TestSct.list(*invalid.toTypedArray())))
+        val name = cw.w.name("leaf.example")
+        val leaf = cw.w.cert("leaf", name, p256.subject, cw.w.leafKey(), p256.key, extensions = listOf(list))
+        val policy = RevoktPolicy.STRICT.distrusting(P256_ISSUERS)
+        val f = cw.fixture(listOf(leaf, expired, p256), shipped)
+
+        fun evaluated(origins: AnchorOrigins) =
+            Run(f.presented, policy, withLogs(logs), origins = origins) { Run.decideFixture(f, null, it) }.evaluate()
+
+        // The root's origin, and whether P-256 is distrusted under it by an unknown value; null where it is not.
+        for ((origins, rested) in listOf(
+            cw.origins(shipped) to false,
+            cw.origins(shipped, complete = false, added = shipped) to true,
+            cw.origins(shipped, added = shipped) to null,
+        )) {
+            val e = evaluated(origins)
+            assertEquals(path(leaf, p256, root), e.detail().reportedPathSha256s)
+            // Tested in full on the path found: no POLICY_UNCHECKED, as the expired one alone would give.
+            val rules = if (rested == null) emptySet() else setOf(Rule.POLICY, Rule.CT_UNVERIFIED)
+            assertEquals(rules, e.verdict.rules)
+            assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED).takeIf { rested != null }, ct(e.verdict))
+            val onPath =
+                e.verdict.findings
+                    .filterIsInstance<Finding.DistrustedCertificate>()
+                    .filter { it.onReportedPath }
+            assertEquals(listOfNotNull(rested), onPath.map { it.restedOnUnknown })
         }
     }
 
