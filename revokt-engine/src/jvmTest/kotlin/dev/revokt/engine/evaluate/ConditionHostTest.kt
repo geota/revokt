@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.BOOLS
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.RevoktInternalApi
@@ -37,7 +38,7 @@ class ConditionHostTest {
         matches: (host: String, root: Boolean) -> Boolean,
     ): DistrustCondition {
         val key = root?.keyHash?.hex()
-        val literals = mapOf("host.dns" to hosts.toSet(), "root.spkiSha256" to setOfNotNull(key))
+        val literals = BOOLS + mapOf("host.dns" to hosts.toSet(), "root.spkiSha256" to setOfNotNull(key))
         return DistrustCondition.compiled(name, literals) {
             it["cert.isIssuer"] == false && matches(it.getValue("host.dns") as String, it["root.spkiSha256"] == key)
         }
@@ -125,6 +126,17 @@ class ConditionHostTest {
             assertIs<Verdict.Rejected>(e.verdict, "$host")
             assertNull(e.detail().rewalkEnd, "$host")
         }
+    }
+
+    @Test
+    fun `another root lifts the leaf for this host though another host's leaf is distrusted under every root`() {
+        val mixed =
+            condition("mixed", "api.corp.example", "www.corp.example", root = b) { host, isB ->
+                host == "www.corp.example" || (host == "api.corp.example" && !isB)
+            }
+        assertIs<Verdict.Accepted>(run(mixed, "api.corp.example", leaf, i, iB).evaluate().verdict)
+        assertEquals(false, rested(run(mixed, "www.corp.example", leaf, i, iB).evaluate().verdict))
+        assertEquals(true, rested(run(mixed, null, leaf, i, iB).evaluate().verdict))
     }
 
     @Test

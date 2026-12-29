@@ -702,8 +702,8 @@ certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
 
 | host' | `host.dns` |
 |---|---|
-| ASCII labels of `a` to `z`, `0` to `9`, `-` and `_`, each 1 to 63 long, 253 characters in all with the dots, the last label not a number (digits alone, or `0x` and hex digits) | that name |
-| an IP address: four decimal numbers from 0 to 255 without leading zeros, or RFC 4291's text of an IPv6 address, which can be in `[` and `]` and have a zone after `%` | known to be no DNS name: equal to no name, within no suffix |
+| ASCII labels of `a` to `z`, `0` to `9`, `-` and `_`, each 1 to 63 long, 253 characters in all with the dots, the last label not a number (digits alone, or `0x` with only hex digits or nothing after it) | that name |
+| an IP address: four decimal numbers from 0 to 255 without leading zeros, or RFC 4291's text of an IPv6 address, which can be in `[` and `]` and have a zone of letters, digits and `-._~` after `%` | known to be no DNS name: equal to no name, within no suffix |
 | none, or anything else, such as `api.example.com:443`, `1.2.3` or a name that is not ASCII | unknown |
 
 - A condition and an exemption read one host' and match suffixes alike: for a name of the first row, `host.dns == "a.example"` is

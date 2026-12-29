@@ -73,7 +73,7 @@ internal class EvaluationInput(
     fun pathRules(policy: PolicyForm): PathRules {
         val ctLogs = Dataset.CT_LOGS in snapshot.datasets
         return policy.distrustCondition
-            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates, ctLogs) }
+            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates, ctLogs, host) }
             ?: PathRules(snapshot.pathEvidence, dates = snapshot.dates, ctLogs = ctLogs)
     }
 

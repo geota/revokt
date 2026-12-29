@@ -29,6 +29,7 @@ internal class PathRules(
     val origins: AnchorOrigins = AnchorOrigins.NONE,
     val dates: DistrustFile? = null,
     val ctLogs: Boolean = false,
+    /** host' (spec §5.1), which a condition can ask for. */
     val host: String? = null,
 ) {
     /** Whether no path rule is in force, so there is nothing to test. */

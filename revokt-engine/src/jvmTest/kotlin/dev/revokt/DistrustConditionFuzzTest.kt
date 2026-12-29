@@ -107,7 +107,7 @@ class DistrustConditionFuzzTest {
 
             fun compiled(literals: List<String>): DistrustCondition? =
                 try {
-                    DistrustCondition.compiled("hosts", mapOf("host.dns" to literals.toSet())) {
+                    DistrustCondition.compiled("hosts", BOOLS + mapOf("host.dns" to literals.toSet())) {
                         answer(decides(it.getValue("host.dns") as String), it.getValue("cert.isIssuer") as Boolean)
                     }
                 } catch (_: IllegalArgumentException) {

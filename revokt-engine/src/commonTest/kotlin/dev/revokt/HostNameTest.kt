@@ -164,7 +164,7 @@ class HostNameTest {
 
         fun name() = List(random.nextInt(1, 5)) { labels.random(random) }.joinToString(".")
         var both = 0
-        repeat(2_000) {
+        repeat(5_000) {
             val literal = name()
             val host = name().let { if (random.nextInt(4) == 0) "${it.uppercase()}." else it }
             val (equal, within) = conditions(literal)

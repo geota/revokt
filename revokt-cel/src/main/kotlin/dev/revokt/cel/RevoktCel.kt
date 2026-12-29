@@ -4,7 +4,9 @@
 package dev.revokt.cel
 
 import dev.cel.common.CelAbstractSyntaxTree
+import dev.cel.common.CelFunctionDecl
 import dev.cel.common.CelOptions
+import dev.cel.common.CelOverloadDecl
 import dev.cel.common.CelValidationException
 import dev.cel.common.ast.CelConstant
 import dev.cel.common.ast.CelExpr
@@ -12,6 +14,7 @@ import dev.cel.common.ast.CelExpr.ExprKind.Kind
 import dev.cel.common.types.SimpleType
 import dev.cel.compiler.CelCompilerFactory
 import dev.cel.runtime.CelEvaluationException
+import dev.cel.runtime.CelFunctionBinding
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
@@ -39,7 +42,8 @@ public object RevoktCel {
     private const val NOT_BEFORE = "leaf.notBefore"
     private const val LIFETIME_SECONDS = "leaf.lifetimeSeconds"
     private const val ROOT_SPKI_SHA256 = "root.spkiSha256"
-    private val STRINGS = setOf(KEY, SPKI_SHA256, ROOT_SPKI_SHA256)
+    private const val HOST_DNS = "host.dns"
+    private val STRINGS = setOf(KEY, SPKI_SHA256, ROOT_SPKI_SHA256, HOST_DNS)
     private val NUMBERS = setOf(RSA_BITS, LIFETIME_SECONDS)
 
     /** The facts that are compared with literals only. */
@@ -48,6 +52,11 @@ public object RevoktCel {
 
     private const val IN = "@in"
     private const val TIMESTAMP = "timestamp"
+    private const val DNS_WITHIN = "dnsWithin"
+    private const val DNS_WITHIN_ID = "dns_within_string_string"
+
+    /** What a table writes before the suffix of [DNS_WITHIN]. */
+    private const val WITHIN = "*."
     private val EQUALITY = setOf("_==_", "_!=_")
     private val ORDER = setOf("_<_", "_<=_", "_>_", "_>=_")
 
@@ -84,20 +93,44 @@ public object RevoktCel {
             .addVar(NOT_BEFORE, SimpleType.TIMESTAMP)
             .addVar(LIFETIME_SECONDS, SimpleType.INT)
             .addVar(ROOT_SPKI_SHA256, SimpleType.STRING)
-            .setResultType(SimpleType.BOOL)
+            .addVar(HOST_DNS, SimpleType.STRING)
+            .addFunctionDeclarations(
+                CelFunctionDecl.newFunctionDeclaration(
+                    DNS_WITHIN,
+                    CelOverloadDecl.newGlobalOverload(
+                        DNS_WITHIN_ID,
+                        SimpleType.BOOL,
+                        SimpleType.STRING,
+                        SimpleType.STRING,
+                    ),
+                ),
+            ).setResultType(SimpleType.BOOL)
             .build()
 
-    private val RUNTIME = CelRuntimeFactory.plannerRuntimeBuilder().build()
+    /** The host of a group is a name, or the text of a suffix that the table lists, which is within what its names are within. */
+    private val RUNTIME =
+        CelRuntimeFactory
+            .plannerRuntimeBuilder()
+            .addFunctionBindings(
+                CelFunctionBinding.fromOverloads(
+                    DNS_WITHIN,
+                    CelFunctionBinding.from(DNS_WITHIN_ID, String::class.java, String::class.java) { host, suffix ->
+                        host == suffix || host.endsWith(".$suffix")
+                    },
+                ),
+            ).build()
 
     /**
      * Compiles [expression], which is asked about each certificate on a path and is true for a distrusted one. It can use
      * `cert.key` (a [KeyAlgorithm] name), `cert.spkiSha256` (the SHA-256 of the certificate's `SubjectPublicKeyInfo`, as 64
      * lowercase hex digits), `cert.rsaBits` (the length of an RSA key), `cert.isIssuer`, `leaf.notBefore` and
      * `leaf.lifetimeSeconds` (when the first certificate starts to be valid, and its `notAfter` minus that),
-     * `root.spkiSha256` and `root.isSystem`, with `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`,
-     * parentheses, and list, string, whole-number and bool literals and `timestamp("2026-12-31T23:59:59Z")`. All but the
-     * two bools can only be compared with a literal, or looked up in a list of literals. The answer for a key that is not
-     * RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the comparison.
+     * `root.spkiSha256`, `root.isSystem` and `host.dns` (the DNS name the client asked for, in lowercase), with `&&`,
+     * `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`, parentheses, and list, string, whole-number and bool
+     * literals and `timestamp("2026-12-31T23:59:59Z")`. `dnsWithin(host.dns, "example.com")` is true for `example.com` and
+     * every name below it. All but the two bools can only be compared with a literal, or looked up in a list of literals.
+     * The answer for a key that is not RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the
+     * comparison.
      *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
      * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, a
@@ -167,7 +200,10 @@ public object RevoktCel {
                         val listed = expr.call().function() == IN && values.isNotEmpty()
                         val called = values.any { it.kind == Kind.CALL }
                         requireDepth(depth + 1 + (if (listed) 1 else 0) + if (called) 1 else 0)
-                        values.mapTo(found.getOrPut(fact) { HashSet() }) { valueOf(fact, it) }
+                        val isSuffix = expr.call().function() == DNS_WITHIN
+                        values.mapTo(found.getOrPut(fact) { HashSet() }) { literal ->
+                            valueOf(fact, literal).let { if (isSuffix) "$WITHIN$it" else it }
+                        }
                         emptyList()
                     } else {
                         val used = foreign(expr)
@@ -186,8 +222,8 @@ public object RevoktCel {
     }
 
     /**
-     * The fact that [expr] compares with literals or looks up in a list of them, and those; null for any other. Refuses an
-     * order of anything but a number or a time.
+     * The fact that [expr] compares with literals, looks up in a list of them or, for the host, asks [DNS_WITHIN] about,
+     * and those literals; null for any other. Refuses an order of anything but a number or a time.
      */
     private fun literals(expr: CelExpr): Pair<String, List<CelExpr>>? {
         val call = expr.takeIf { it.kind == Kind.CALL }?.call()
@@ -200,10 +236,18 @@ public object RevoktCel {
         val values =
             when (call?.function()) {
                 in EQUALITY, in ORDER -> args.filter(::isLiteral).takeIf { it.size == 1 }
+                DNS_WITHIN -> args.drop(1).takeIf { isDnsWithin(expr) }
                 IN -> args[1].takeIf { it.kind == Kind.LIST }?.list()?.elements()
                 else -> null
             }
         return if (fact != null && values != null) fact to values else null
+    }
+
+    /** Whether [expr] is `dnsWithin(host.dns, <a constant>)`. */
+    private fun isDnsWithin(expr: CelExpr): Boolean {
+        val call = expr.call()
+        val (host, suffix) = call.args().takeIf { it.size == 2 && !call.target().isPresent } ?: return false
+        return factOf(host) == HOST_DNS && suffix.kind == Kind.CONSTANT
     }
 
     /** A constant, or `timestamp` of one. */
@@ -245,10 +289,23 @@ public object RevoktCel {
             else -> {
                 val value = literal.takeIf { it.kind == Kind.CONSTANT }?.constant()?.let(::string)
                 require(value != null) { "$fact can only be compared with string literals" }
-                if (fact == KEY) {
-                    require(value in KEY_NAMES) { "$fact cannot be \"$value\", which is not one of $KEY_NAMES" }
-                } else {
-                    require(HASH.matches(value)) { "$fact cannot be \"$value\", which is not 64 lowercase hex digits" }
+                when (fact) {
+                    KEY -> {
+                        require(value in KEY_NAMES) { "$fact cannot be \"$value\", which is not one of $KEY_NAMES" }
+                    }
+
+                    // The rest of a name's form is the table's to check: only there would this one mean a suffix.
+                    HOST_DNS -> {
+                        require('*' !in value) {
+                            "$fact cannot be \"$value\", which is not a DNS name: use $DNS_WITHIN($fact, \"example.com\")"
+                        }
+                    }
+
+                    else -> {
+                        require(HASH.matches(value)) {
+                            "$fact cannot be \"$value\", which is not 64 lowercase hex digits"
+                        }
+                    }
                 }
                 value
             }
@@ -285,7 +342,11 @@ public object RevoktCel {
             }
 
             Kind.CALL -> {
-                expr.call().function().takeIf { it !in OPERATORS }
+                when (val name = expr.call().function()) {
+                    in OPERATORS -> null
+                    DNS_WITHIN -> "$name but as $name($HOST_DNS, \"example.com\")"
+                    else -> name
+                }
             }
 
             Kind.LIST -> {

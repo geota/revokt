@@ -117,6 +117,15 @@ class RevoktCelTest {
                     it.split(",").map { name -> name.trim('"') }
                 }
 
+        /** The one of [listed] that [host] belongs to: its own name, else the longest suffix around it. */
+        private fun entry(
+            listed: List<String>,
+            host: String,
+        ): String? {
+            val around = generateSequence(host) { it.substringAfter('.', "").ifEmpty { null } }
+            return (sequenceOf(host) + around.map { "*.$it" }).firstOrNull { it in listed }
+        }
+
         fun answer(input: Input): Boolean {
             var at = 0
 
@@ -132,19 +141,15 @@ class RevoktCelTest {
                 value: String?,
             ) = axis(groups.size + 1, groups.indexOfFirst { value in it }.let { if (it < 0) groups.size else it })
             keys?.let { names(it, input.key) }
-            if ("\"cert.isIssuer\":[false,true]" in axes) axis(2, if (input.isIssuer) 1 else 0)
-            if ("\"root.isSystem\":[false,true]" in axes) axis(2, if (input.isSystem) 1 else 0)
+            for ((bool, value) in listOf("cert.isIssuer" to input.isIssuer, "root.isSystem" to input.isSystem)) {
+                if ("\"$bool\":[false,true]" in axes) axis(2, if (value) 1 else 0)
+            }
             hashes?.let { names(it, input.hash) }
             for ((starts, value) in numbers.zip(listOf(input.bits, input.from, input.lifetime))) {
                 starts?.let { axis(it.size + 1, it.count { start -> start <= value }) }
             }
             roots?.let { names(it, input.root) }
-            hosts?.let { groups ->
-                // Its own name, else the suffixes around it from the longest.
-                val around = generateSequence(input.host) { h -> h.substringAfter('.', "").ifEmpty { null } }
-                val entry = (sequenceOf(input.host) + around.map { "*.$it" }).firstOrNull { it in groups.flatten() }
-                names(groups, entry)
-            }
+            hosts?.let { names(it, entry(it.flatten(), input.host)) }
             return hex[at / 4].digitToInt(16) and (8 shr at % 4) != 0
         }
     }
@@ -261,6 +266,10 @@ class RevoktCelTest {
                     """$hosts[["*.corp.example"]]},"distrusts":"8""",
                 "dnsWithin(host.dns, 'corp.example') && !dnsWithin(host.dns, 'a.corp.example')" to
                     """$hosts[["*.a.corp.example"],["*.corp.example"]]},"distrusts":"4""",
+                "!dnsWithin(host.dns, 'corp.example') && host.dns == 'evilcorp.example'" to
+                    """$hosts[["evilcorp.example"]]},"distrusts":"8""",
+                "!dnsWithin(host.dns, 'corp.example') && dnsWithin(host.dns, 'evilcorp.example')" to
+                    """$hosts[["*.evilcorp.example"]]},"distrusts":"8""",
                 "dnsWithin(host.dns, 'example') && host.dns == 'example'" to """$hosts[["example"]]},"distrusts":"8""",
             )
         for ((expression, tail) in compiled) assertCompiled(expression, tail)
@@ -328,7 +337,7 @@ class RevoktCelTest {
     fun `cel table equals direct evaluation for generated expressions over the host`() {
         var compiled = 0
         var nested = 0
-        for (seed in 0 until 600) {
+        for (seed in 0 until 1_200) {
             val generated = Generator(Random(seed), hosted = true).bool(4)
             val what = "seed $seed: ${generated.text}"
             // cel-java itself has no such function: the test's own, by the spec's words.
@@ -885,7 +894,7 @@ class RevoktCelTest {
         val BITS = listOf(2_048L, 3_072L)
         val TIMES = listOf(1_798_761_600L, 1_830_297_600L)
         val LIVES = listOf(17_280_000L)
-        val SUFFIXES = listOf("example", "corp.example", "a.corp.example", "b.example")
-        val NAMES = listOf("corp.example", "a.corp.example", "b.example", "c.example")
+        val SUFFIXES = listOf("example", "corp.example", "a.corp.example", "evilcorp.example")
+        val NAMES = listOf("corp.example", "a.corp.example", "evilcorp.example", "c.example")
     }
 }

@@ -36,10 +36,15 @@ internal enum class Fact(
     NOT_BEFORE("leaf.notBefore", last = 253_402_300_799),
     LIFETIME_SECONDS("leaf.lifetimeSeconds", last = Long.MAX_VALUE),
     ROOT_SPKI_SHA256("root.spkiSha256", ::hash),
+
+    /** `*.corp.example` is every name within `corp.example`, that one included. */
+    HOST_DNS("host.dns", { entry -> entry.takeIf { HostName.isName(it.removePrefix(WITHIN)) } }),
     ;
 
     val isBool: Boolean get() = rank == null && last == null
 }
+
+private const val WITHIN = "*."
 
 /** A hash as a condition writes it, which is also its place among others; null for any other text. */
 private fun hash(text: String): String? = text.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
@@ -64,6 +69,20 @@ internal data class Axis(
     val all: IntRange get() = 0 until size
 
     fun groupOf(name: String): Int = byName[name] ?: (size - 1)
+
+    /** The group of the host [name]: of its own entry, else of the longest suffix it is within, else the rest. */
+    fun groupOfHost(name: String): Int = byName[name] ?: groupWithin(HostName.suffixes(name))
+
+    /** The group the values of the entry [name] would be in without it. */
+    fun groupWithout(name: String): Int =
+        when {
+            fact != Fact.HOST_DNS -> size - 1
+            name.startsWith(WITHIN) -> groupWithin(HostName.suffixes(name.removePrefix(WITHIN)).drop(1))
+            else -> groupWithin(HostName.suffixes(name))
+        }
+
+    private fun groupWithin(suffixes: Sequence<String>): Int =
+        suffixes.firstNotNullOfOrNull { byName[WITHIN + it] } ?: (size - 1)
 
     fun groupOf(value: Boolean): Int = if (value) 1 else 0
 
@@ -101,6 +120,12 @@ internal data class Axis(
                 }
 
                 fact.rank != null -> {
+                    for (name in literals) {
+                        require(fact != Fact.HOST_DNS || fact.rank(name as String) != null) {
+                            "${fact.id} cannot be compared with \"$name\", which is not a DNS name: lowercase ASCII " +
+                                "labels, with no trailing dot, no port and no address"
+                        }
+                    }
                     Axis(fact, literals.map { it as String }.sorted().map(::listOf))
                 }
 
@@ -164,8 +189,8 @@ internal class FactTable(
 
     /**
      * The one table with these answers that has no group, name or axis to spare: groups whose answers are all equal are
-     * one, neighbouring ones for ranges, a name that answers as the rest does is not listed, and a fact that changes
-     * nothing has no axis.
+     * one, neighbouring ones for ranges, a name that would be answered the same without its entry is not listed, and a
+     * fact that changes nothing has no axis.
      */
     fun smallest(): FactTable {
         val merged = axes.indices.map(::merged)
@@ -174,8 +199,8 @@ internal class FactTable(
             kept.map { i ->
                 val axis = axes[i]
                 axis.copy(
-                    groups = axis.groups?.let { merged[i].dropLast(1).map { names(axis, it) } },
-                    starts = axis.starts?.let { starts -> merged[i].drop(1).map { starts[it.first() - 1] } },
+                    groups = axis.groups?.let { merged[i].dropLast(1).map { it.names } },
+                    starts = axis.starts?.let { starts -> merged[i].drop(1).map { starts[it.from - 1] } },
                 )
             }
         val strides = strides()
@@ -184,7 +209,7 @@ internal class FactTable(
                 var rest = index
                 var at = 0
                 for (k in kept.indices.reversed()) {
-                    at += merged[kept[k]][rest % small[k].size].first() * strides[kept[k]]
+                    at += merged[kept[k]][rest % small[k].size].from * strides[kept[k]]
                     rest /= small[k].size
                 }
                 answers[at]
@@ -192,36 +217,33 @@ internal class FactTable(
         return FactTable(small, out)
     }
 
+    /** A group of the smallest table, with the answers of the group [from] of this one, and the [names] it lists. */
+    private class Merged(
+        val from: Int,
+        val names: List<String> = emptyList(),
+    )
+
     /**
-     * The groups of axis [i] that share all their answers, together: in the order of their names, the rest last. Ranges
-     * keep their order, and only neighbours are together.
+     * The groups that axis [i] needs: in the order of their names, the rest last. Ranges keep their order, and only
+     * neighbours are together. Names are together if they share all their answers, but not with the rest: a host's entry can
+     * answer as the rest does and be needed, below a suffix that does not.
      */
-    private fun merged(i: Int): List<List<Int>> {
+    private fun merged(i: Int): List<Merged> {
         val axis = axes[i]
         val stride = strides()[i]
-        val slices = List(axis.size) { StringBuilder(answers.size / axis.size) }
-        for ((index, answer) in answers.withIndex()) slices[index / stride % axis.size].append(if (answer) '1' else '0')
-        if (axis.starts != null) {
-            val first = axis.all.filter { it == 0 || !slices[it].contentEquals(slices[it - 1]) }
-            return first.mapIndexed { n, from -> (from until (first.getOrNull(n + 1) ?: axis.size)).toList() }
-        }
-        val (rest, listed) =
-            axis.all
-                .groupBy { slices[it].toString() }
-                .values
-                .partition { axis.size - 1 in it }
-        return (if (axis.groups == null) listed else listed.sortedBy { rank(axis, names(axis, it).first()) }) + rest
+        val written = List(axis.size) { StringBuilder(answers.size / axis.size) }
+        for ((index, yes) in answers.withIndex()) written[index / stride % axis.size].append(if (yes) '1' else '0')
+        val slices = written.map { it.toString() }
+        if (axis.groups == null) return axis.all.filter { it == 0 || slices[it] != slices[it - 1] }.map { Merged(it) }
+        val rank = checkNotNull(axis.fact.rank)
+        return axis.groups
+            .flatten()
+            .filter { slices[axis.groupOf(it)] != slices[axis.groupWithout(it)] }
+            .sortedBy(rank)
+            .groupBy { slices[axis.groupOf(it)] }
+            .values
+            .map { Merged(axis.groupOf(it.first()), it) } + Merged(axis.size - 1)
     }
-
-    private fun names(
-        axis: Axis,
-        merged: List<Int>,
-    ): List<String> = merged.flatMap { axis.groups.orEmpty()[it] }.sortedBy { rank(axis, it) }
-
-    private fun rank(
-        axis: Axis,
-        name: String,
-    ): String = checkNotNull(axis.fact.rank?.invoke(name)) { "$name is no ${axis.fact.id}" }
 
     /** How far apart two neighbouring groups of each axis are. */
     private fun strides(): List<Int> = axes.indices.map { i -> axes.drop(i + 1).fold(1) { n, axis -> n * axis.size } }

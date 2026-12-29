@@ -14,6 +14,7 @@ import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.policy.Axis
 import dev.revokt.engine.policy.Fact
 import dev.revokt.engine.policy.FactTable
+import dev.revokt.engine.policy.HostName
 import dev.revokt.engine.policy.KeyFacts
 import dev.revokt.engine.policy.LeafFacts
 import dev.revokt.engine.policy.RootFacts
@@ -22,7 +23,8 @@ import kotlin.jvm.JvmStatic
 /**
  * Which certificates on a path are distrusted (spec §4.1 "Distrust conditions"), as a table over what a condition can ask:
  * the algorithm, the hash and the RSA length of a certificate's key, whether the certificate is an issuer, the dates of the
- * path's first certificate, and whether the platform ships the path's root and the hash of that root's key.
+ * path's first certificate, whether the platform ships the path's root and the hash of that root's key, and the DNS name of
+ * the host the client asked for.
  *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
@@ -36,9 +38,9 @@ public class DistrustCondition private constructor(
     public fun toJson(): String = json(expression, table)
 
     /**
-     * Whether a certificate with the key [key] is distrusted on a path with this [leaf] and [root], over every value a fact
-     * can have that revokt cannot tell (spec §4.1 "Unknown values"), `EC_UNNAMED` for any curve among them. [isIssuer] is
-     * always known.
+     * Whether a certificate with the key [key] is distrusted on a path with this [leaf] and [root] to [host], which is host'
+     * (spec §5.1) or null, over every value a fact can have that revokt cannot tell (spec §4.1 "Unknown values"),
+     * `EC_UNNAMED` for any curve among them. [isIssuer] is always known.
      */
     internal fun distrusts(
         key: KeyFacts,
@@ -114,6 +116,10 @@ public class DistrustCondition private constructor(
 
                 Fact.IS_SYSTEM, Fact.ROOT_SPKI_SHA256 -> {
                     root(axis)
+                }
+
+                Fact.HOST_DNS -> {
+                    axis.tried(HostName.read(host), axis::groupOfHost)
                 }
             }
         }
@@ -192,8 +198,10 @@ public class DistrustCondition private constructor(
          * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answers, or [IllegalArgumentException]
          * where [parse] would refuse it. [literals] has, by a fact's name, the values the expression compares it with: a
          * String in the fact's form, or a Long, a time in seconds since 1970; a bool fact the expression uses is a key too,
-         * whatever its set. `distrusts` is asked about a value of each fact by its name; a hash the expression does not name
-         * is "", and a bool that is no key is false.
+         * whatever its set. `distrusts` is asked about a value of each fact by its name; a hash or host the expression does
+         * not name is "", and a bool that is no key is false. The literal `*.corp.example` stands for `corp.example` and
+         * every name below it. It is also the value given for all of them that no name and no longer suffix among
+         * [literals] covers.
          */
         @RevoktInternalApi
         public fun compiled(

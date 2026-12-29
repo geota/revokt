@@ -3,6 +3,7 @@
 
 package dev.revokt
 
+import dev.revokt.engine.policy.HostName
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import kotlin.jvm.JvmStatic
@@ -56,7 +57,7 @@ public fun interface Exemption {
         @JvmStatic
         public fun hostSuffixIn(suffixes: Collection<String>): Exemption {
             val names = entries(suffixes, "hostSuffixIn")
-            return Exemption { context -> context.host?.let { hasSuffixIn(it, names) } == true }
+            return Exemption { context -> context.host?.let { HostName.suffixes(it).any(names::contains) } == true }
         }
 
         /**
@@ -85,21 +86,5 @@ public fun interface Exemption {
                     add(name)
                 }
             }
-
-        /**
-         * Whether [host] equals a suffix in [suffixes] or ends with `"." + suffix`. [host] itself, then what follows
-         * each of its dots, is looked up, so the cost is one lookup per label whatever the number of suffixes.
-         */
-        private fun hasSuffixIn(
-            host: String,
-            suffixes: Set<String>,
-        ): Boolean {
-            var dot = -1
-            do {
-                if (host.substring(dot + 1) in suffixes) return true
-                dot = host.indexOf('.', dot + 1)
-            } while (dot >= 0)
-            return false
-        }
     }
 }
