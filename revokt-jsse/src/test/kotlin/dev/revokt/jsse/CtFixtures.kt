@@ -9,9 +9,11 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.HttpFetcher
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.SystemAnchors
+import dev.revokt.Verdict
 import dev.revokt.engine.ct.CtLogRecords
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.json.Json
@@ -21,9 +23,13 @@ import java.io.IOException
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** Two invented CT logs of two operators, the list that names them, and SCTs they signed for real (spec §5.6, §5.7). */
 open class CtFixtures : EvidenceFixtures() {
@@ -41,16 +47,12 @@ open class CtFixtures : EvidenceFixtures() {
     @AfterTest
     fun closeAll() = opened.forEach { it.close() }
 
-    /**
-     * A started instance over [platform], of whose roots the JDK ships [shipped] alone. It has a source of the list, its
-     * first sync has failed, and the list is there when [listed].
-     */
-    internal fun running(
+    /** An instance over [platform], of whose roots the JDK ships [shipped] alone, with a source of the list. */
+    private fun building(
         platform: X509TrustManager,
-        shipped: Ca = root,
-        listed: Boolean = true,
-        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-        configure: Revokt.Builder.() -> Unit = {},
+        shipped: Ca,
+        policy: RevoktPolicy,
+        configure: Revokt.Builder.() -> Unit,
     ): Revokt =
         bare()
             .seed(ScriptedSeed({ TestSeed.bytes }).source)
@@ -67,12 +69,53 @@ open class CtFixtures : EvidenceFixtures() {
                 it.pollTimer = PollTimer { _, _, _ -> null }
             }.apply(configure)
             .build()
-            .also {
-                opened += it
-                it.start()
-                it.syncBlocking()
-                if (listed) it.publishLogs()
+            .also { opened += it }
+
+    /** What [ask] gets from an instance whose first sync has not ended, so that the first list is awaited. */
+    internal fun <T> awaitingTheList(
+        platform: X509TrustManager,
+        policy: RevoktPolicy,
+        ask: (Revokt) -> T,
+    ): T {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val held =
+            HttpFetcher {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+                throw IOException("offline")
             }
+        val revokt = building(platform, root, policy) { http(held) }
+        val starter = thread(isDaemon = true) { revokt.start() }
+        try {
+            assertTrue(entered.await(30, TimeUnit.SECONDS), "the first sync did not start")
+            return ask(revokt)
+        } finally {
+            release.countDown()
+            starter.join(30_000)
+        }
+    }
+
+    /** The verdict that ended a connection with [failure]. */
+    internal fun verdictOf(failure: Throwable?): Verdict? =
+        generateSequence(failure) { it.cause }.filterIsInstance<RevoktCertificateException>().first().verdict
+
+    /**
+     * A started instance over [platform], of whose roots the JDK ships [shipped] alone. It has a source of the list, its
+     * first sync has failed, and the list is there when [listed].
+     */
+    internal fun running(
+        platform: X509TrustManager,
+        shipped: Ca = root,
+        listed: Boolean = true,
+        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        configure: Revokt.Builder.() -> Unit = {},
+    ): Revokt =
+        building(platform, shipped, policy, configure).also {
+            it.start()
+            it.syncBlocking()
+            if (listed) it.publishLogs()
+        }
 
     /** The list of the two logs, as a sync that ended [ageMillis] ago left it. */
     internal fun Revokt.publishLogs(ageMillis: Long = 0) {

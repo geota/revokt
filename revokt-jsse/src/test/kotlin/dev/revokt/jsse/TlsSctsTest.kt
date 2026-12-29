@@ -14,21 +14,25 @@ import org.conscrypt.Conscrypt
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.net.InetAddress
+import java.net.Socket
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * A server that sends its SCTs in the TLS extension alone (spec §5.7, row 9; trust-managers.md "The SCTs of the TLS
@@ -145,14 +149,57 @@ class TlsSctsTest : CtFixtures() {
         val scts: ByteArray,
     )
 
-    /** What an app whose TLS stack shows the extension has once its platform accepted the chain at [port]. */
-    private fun handshake(port: Int): Seen {
+    /** [trust] under Conscrypt's TLS, as [validates]. */
+    private fun under(trust: X509ExtendedTrustManager) =
+        object : X509ExtendedTrustManager() {
+            override fun checkServerTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+                socket: Socket,
+            ) = trust.checkServerTrusted(chain, "UNKNOWN", socket)
+
+            override fun checkServerTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+                engine: SSLEngine,
+            ) = trust.checkServerTrusted(chain, "UNKNOWN", engine)
+
+            override fun checkServerTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+            ) = trust.checkServerTrusted(chain, "UNKNOWN")
+
+            override fun checkClientTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+                socket: Socket,
+            ) = error("a client")
+
+            override fun checkClientTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+                engine: SSLEngine,
+            ) = error("a client")
+
+            override fun checkClientTrusted(
+                chain: Array<X509Certificate>,
+                authType: String,
+            ) = error("a client")
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> = trust.acceptedIssuers
+        }
+
+    /** What a client that asks for the extension has once [trust] accepted the chain at [port]. */
+    private fun handshake(
+        port: Int,
+        trust: X509TrustManager = validates,
+    ): Seen {
         val context =
             SSLContext
                 .getInstance(
                     "TLS",
                     Conscrypt.newProvider(),
-                ).apply { init(null, arrayOf(validates), null) }
+                ).apply { init(null, arrayOf(trust), null) }
         val factory = context.socketFactory
         settings(factory).call("setCTVerificationEnabled", Boolean::class.java, true)
         return (factory.createSocket("localhost", port) as SSLSocket).use {
@@ -190,7 +237,9 @@ class TlsSctsTest : CtFixtures() {
         }
         for ((name, scts) in mapOf("none sent" to null, "another leaf's" to tlsList(leaf(issuing)))) {
             conscryptServer(scts) { port ->
-                for (request in handshake(port).asked()) {
+                val seen = handshake(port)
+                assertContentEquals(scts ?: ByteArray(0), seen.scts, name)
+                for (request in seen.asked()) {
                     val v = assertIs<Verdict.Rejected>(revokt.evaluator.evaluate(request), name)
                     assertEquals(CtStatus.NOT_MET to Rule.CT, ctStatus(v) to v.rule, name)
                 }
@@ -200,17 +249,34 @@ class TlsSctsTest : CtFixtures() {
 
     @Test
     fun `revokt's trust manager cannot see them, says so, and is exempt by host`() {
-        conscryptServer(tlsList(leaf)) { port ->
-            val revokt = running(platform, policy = strict)
-            val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, "localhost"))
+        val good = tlsList(leaf)
+        conscryptServer(good) { port ->
+            val refused =
+                assertFailsWith<SSLException> {
+                    handshake(
+                        port,
+                        under(running(platform, policy = strict).trustManager),
+                    )
+                }
+            val v = assertIs<Verdict.Rejected>(verdictOf(refused))
             assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, ctStatus(v) to v.rule)
-            assertNotNull(connect(revokt.sslContext(), port), "refused")
-            val exempt =
-                strict.newBuilder().exempt(
-                    Rule.CT_UNVERIFIED,
-                    Exemption.hostIn(listOf("localhost", "127.0.0.1")),
-                )
-            assertNull(connect(running(platform, policy = exempt.build()).sslContext(), port), "accepted")
+            val exempt = strict.newBuilder().exempt(Rule.CT_UNVERIFIED, Exemption.hostIn(listOf("localhost"))).build()
+            val seen = handshake(port, under(running(platform, policy = exempt).trustManager))
+            assertContentEquals(good, seen.scts, "the client asked and got them; the trust manager did not")
         }
+    }
+
+    @Test
+    fun `STRICT itself refuses that server whatever CT says, since CRLite reads the embedded SCTs alone`() {
+        val request =
+            EvaluationRequest
+                .Builder()
+                .host("localhost")
+                .tlsScts(tlsList(leaf))
+                .verifiedPath((chain + root.certificate).map { it.encoded })
+                .build()
+        val v = assertIs<Verdict.Rejected>(running(platform, policy = RevoktPolicy.STRICT).evaluator.evaluate(request))
+        assertEquals(CtStatus.MET, ctStatus(v))
+        assertTrue(Rule.NO_SCTS in v.rules, "${v.rules}")
     }
 }

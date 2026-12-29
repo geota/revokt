@@ -64,13 +64,15 @@ internal open class GuidePage(
 
     /** The guide's Kotlin by region name, and the same regions of the source file each block names. */
     val snippets: Map<String, Pair<String, String>> =
-        blocks.filter { it.language == "kotlin" }.associate { block ->
-            val (file, region) =
-                checkNotNull(SNIPPET.matchEntire(block.before)) { "no source: ${block.text}" }.destructured
-            // By lines: a Windows checkout has CRLF.
-            val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
-            val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
-            region to (block.text to tested.trimEnd())
+        buildMap {
+            for (block in blocks.filter { it.language == "kotlin" }) {
+                val (file, region) =
+                    checkNotNull(SNIPPET.matchEntire(block.before)) { "no source: ${block.text}" }.destructured
+                // By lines: a Windows checkout has CRLF.
+                val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
+                val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
+                check(put(region, block.text to tested.trimEnd()) == null) { "$region twice" }
+            }
         }
 
     fun json(name: String): String = conditions.getValue(name).json

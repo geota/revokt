@@ -11,6 +11,7 @@ import dev.revokt.Outcome
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.or
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 
@@ -18,12 +19,15 @@ import java.security.cert.X509Certificate
 // runs it.
 
 // region require
+// Revokt { ...; policy = RevoktPolicy.DEFAULT.requiringCt() }
 fun RevoktPolicy.requiringCt(): RevoktPolicy =
     newBuilder()
         .rule(Rule.CT, Outcome.REJECT)
         .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
         .rule(Rule.CT_LIST_UNUSABLE, Outcome.REJECT)
         .rule(Rule.NO_ISSUER, Outcome.REJECT)
+        .rule(Rule.PARSE_FAILED, Outcome.REJECT)
+        .rule(Rule.ENGINE_ERROR, Outcome.REJECT)
         .build()
 // endregion require
 
@@ -43,21 +47,47 @@ fun ctStatus(verdict: Verdict): CtStatus? =
 // endregion why
 
 // region private
-fun RevoktPolicy.withoutCtUnder(privateRoot: X509Certificate): RevoktPolicy {
-    val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
-    val root = Exemption.anchorIn(listOf(sha256))
-    return newBuilder()
+// Revokt { ...; policy = ctExceptUnder(privateRoot) }
+fun ctExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
+    val root = Exemption.anchorIn(listOf(sha256Of(privateRoot)))
+    return RevoktPolicy.DEFAULT
+        .requiringCt()
+        .newBuilder()
         .exempt(Rule.CT, root)
         .exempt(Rule.CT_UNVERIFIED, root)
         .exempt(Rule.CT_LIST_UNUSABLE, root)
         .build()
 }
+
+fun sha256Of(root: X509Certificate): ByteArray = MessageDigest.getInstance("SHA-256").digest(root.encoded)
 // endregion private
 
 // region host
-fun RevoktPolicy.withoutCtFor(hosts: List<String>): RevoktPolicy =
-    newBuilder().exempt(Rule.CT_UNVERIFIED, Exemption.hostIn(hosts)).build()
+// Revokt { ...; policy = ctExceptFor(listOf("api.example.com")) }
+fun ctExceptFor(hosts: List<String>): RevoktPolicy =
+    RevoktPolicy.DEFAULT
+        .requiringCt()
+        .newBuilder()
+        .exempt(Rule.CT_UNVERIFIED, Exemption.hostIn(hosts))
+        .build()
 // endregion host
+
+// region joined
+// Revokt { ...; policy = ctExcept(privateRoot, listOf("api.example.com")) }
+fun ctExcept(
+    privateRoot: X509Certificate,
+    hosts: List<String>,
+): RevoktPolicy {
+    val root = Exemption.anchorIn(listOf(sha256Of(privateRoot)))
+    return RevoktPolicy.DEFAULT
+        .requiringCt()
+        .newBuilder()
+        .exempt(Rule.CT, root)
+        .exempt(Rule.CT_UNVERIFIED, root or Exemption.hostIn(hosts)) // import dev.revokt.or
+        .exempt(Rule.CT_LIST_UNUSABLE, root)
+        .build()
+}
+// endregion joined
 
 // region ask
 // path: as your platform verified it, server first and root last. scts: as the extension held them.
@@ -79,5 +109,11 @@ fun mayConnect(
 // endregion ask
 
 // region offline
-fun RevoktPolicy.allowingNoCtList(): RevoktPolicy = newBuilder().rule(Rule.CT_LIST_UNUSABLE, Outcome.ALLOW).build()
+// Revokt { ...; policy = ctOnceThereIsAList() }
+fun ctOnceThereIsAList(): RevoktPolicy =
+    RevoktPolicy.DEFAULT
+        .requiringCt()
+        .newBuilder()
+        .rule(Rule.CT_LIST_UNUSABLE, Outcome.ALLOW)
+        .build()
 // endregion offline
