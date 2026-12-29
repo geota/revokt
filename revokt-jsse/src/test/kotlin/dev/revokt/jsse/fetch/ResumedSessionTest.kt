@@ -24,7 +24,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -70,7 +69,10 @@ class ResumedSessionTest {
             .build()
             .also { opened += it }
 
-    private fun server(protocol: String): Server = Server(protocol).also { opened += it }
+    private fun server(
+        protocol: String,
+        http: Boolean = false,
+    ): Server = Server(protocol, http).also { opened += it }
 
     private fun Revokt.context(): SSLContext = sslContext(TestPki.recordingTrustManager())
 
@@ -189,7 +191,7 @@ class ResumedSessionTest {
     fun `java net http's engines, over one client, do not resume across the change`() =
         onEach { protocol ->
             val revokt = revokt().apply { start() }
-            val server = server(protocol)
+            val server = server(protocol, http = true)
             val client = HttpClient.newBuilder().sslContext(revokt.context()).build()
             val request = HttpRequest.newBuilder(URI("https://127.0.0.1:${server.port}/")).build()
 
@@ -383,11 +385,12 @@ class ResumedSessionTest {
     }
 
     /**
-     * A loopback server on [protocol] alone presenting [TestPki.loopback]. Each connection gets byte 1, or, once it has
-     * sent a request, an empty HTTP response that closes it.
+     * A loopback server on [protocol] alone presenting [TestPki.loopback]. Each connection gets byte 1, or with
+     * [http], once it has sent a request, an empty HTTP response that closes it.
      */
     private class Server(
         protocol: String,
+        private val http: Boolean,
     ) : AutoCloseable {
         private val workers: ExecutorService =
             Executors.newCachedThreadPool { r -> Thread(r, "resumed-session-server").also { it.isDaemon = true } }
@@ -424,20 +427,11 @@ class ResumedSessionTest {
                 connection.use {
                     it.soTimeout = 10_000
                     it.startHandshake()
-                    it.soTimeout = QUIET_MILLIS
-                    val request =
-                        try {
-                            it.inputStream.read()
-                        } catch (
-                            @Suppress("SwallowedException") e: SocketTimeoutException,
-                        ) {
-                            NO_REQUEST
-                        }
-                    it.soTimeout = 10_000
-                    if (request == NO_REQUEST) {
-                        it.outputStream.write(1)
-                    } else {
+                    if (http) {
+                        it.inputStream.read()
                         it.outputStream.write(RESPONSE.encodeToByteArray())
+                    } else {
+                        it.outputStream.write(1)
                     }
                     it.outputStream.flush()
                     // Until the client closes, so its close_notify is read.
@@ -462,8 +456,6 @@ class ResumedSessionTest {
         }
 
         const val LOOPBACK = "127.0.0.1"
-        const val QUIET_MILLIS = 100
-        const val NO_REQUEST = -2
         const val RESPONSE = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     }
 }
