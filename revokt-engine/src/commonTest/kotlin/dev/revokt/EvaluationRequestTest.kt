@@ -177,9 +177,11 @@ class EvaluationRequestTest {
             assertEquals(r.tlsScts, r.newBuilder().build().tlsScts)
         }
         assertEquals(3, setOf(unset, none, some).size, "three different requests")
+        assertNotEquals(some, some.newBuilder().tlsScts(byteArrayOf(0, 1, 3)).build(), "as long, but not equal")
         assertEquals(unset, some.newBuilder().tlsScts(null).build(), "null takes them back")
         assertTrue(none.toString().endsWith("tlsScts=0 bytes)"), none.toString())
-        assertTrue(some.toString().endsWith("tlsScts=3 bytes)"), some.toString())
+        val shared = unset.toString().removeSuffix("tlsScts=not observed)")
+        assertEquals("${shared}tlsScts=3 bytes)", some.toString(), "nothing else in the text changed")
     }
 
     @Test
@@ -201,7 +203,9 @@ class EvaluationRequestTest {
                 .tlsScts
                 ?.size,
         )
-        val e = assertFailsWith<IllegalArgumentException> { builder.tlsScts(ByteArray(65_538)).build() }
-        assertEquals("tlsScts holds more than 65537 bytes, the most a TLS extension's SCT list can", e.message)
+        builder.tlsScts(ByteArray(65_538))
+        val e = assertFailsWith<IllegalArgumentException> { builder.build() }
+        assertEquals("tlsScts holds more than 65537 bytes, the most an SCT list and its length can", e.message)
+        assertNull(builder.tlsScts(null).build().tlsScts, "a later call replaces it")
     }
 }
