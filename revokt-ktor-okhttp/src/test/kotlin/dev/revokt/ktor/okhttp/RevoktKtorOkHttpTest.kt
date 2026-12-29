@@ -222,6 +222,10 @@ class RevoktKtorOkHttpTest {
         // The same request, now over the first host's connection (spec §5.1 "HTTP/2 coalescing").
         assertEquals(OK_TEXT, client.fetch(server.at("/b", TestPki.HOST_B)))
         assertEquals(2L, revokt.status().evaluations)
+        val a = server.takeRequest(10, TimeUnit.SECONDS)
+        val b = server.takeRequest(10, TimeUnit.SECONDS)
+        assertEquals(listOf("/a", "/b"), listOf(a, b).map { it?.path })
+        assertEquals(listOf(0, 1), listOf(a, b).map { it?.sequenceNumber }, "one connection for both")
     }
 
     @Test

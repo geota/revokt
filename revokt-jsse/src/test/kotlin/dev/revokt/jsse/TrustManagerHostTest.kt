@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Timeout
 import java.net.InetAddress
 import java.net.Socket
 import java.security.cert.X509Certificate
+import javax.net.ssl.ExtendedSSLSession
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLException
@@ -20,6 +22,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 /** Spec §4.1 "The host": the host each trust-manager overload, evaluation and handshake gives a condition. */
@@ -178,6 +181,56 @@ class TrustManagerHostTest : EvidenceFixtures() {
             assertAnswers(expected, "evaluate, $host") { revokt, _ -> rested(revokt.evaluate(chain, host, platform)) }
             assertAnswers(expected, "EvaluationRequest, $host") { revokt, _ ->
                 rested(revokt.evaluator.evaluate(request(host)))
+            }
+        }
+    }
+
+    /** A handshake over a socket made for [peer] that sends [sni]; its context, and the session's own SNI once it is done. */
+    private fun handshake(
+        context: SSLContext,
+        port: Int,
+        peer: String,
+        sni: String,
+        identification: String?,
+    ): List<String> {
+        val plain = Socket(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port)
+        return (context.socketFactory.createSocket(plain, peer, port, true) as SSLSocket).use {
+            it.soTimeout = TIMEOUT_MILLIS
+            it.sslParameters =
+                it.sslParameters.apply {
+                    serverNames = listOf(SNIHostName(sni))
+                    endpointIdentificationAlgorithm = identification
+                }
+            it.startHandshake()
+            (it.session as ExtendedSSLSession).requestedServerNames.map { name -> (name as SNIHostName).asciiName }
+        }
+    }
+
+    @Test
+    fun `where the peer host, the SNI and the certificate's name differ, a condition is asked about the peer host`() {
+        // With identification the JDK takes the SNI's name, which the certificate has, and never the peer host's.
+        for ((sni, identification) in listOf("www.example.com" to null, "localhost" to "HTTPS")) {
+            for ((named, expected) in listOf(
+                "api.example.com" to false,
+                "www.example.com" to null,
+                "localhost" to null,
+            )) {
+                under(condition("""[["$named"]]""", "8")) { revokt ->
+                    val context = revokt.sslContext(platform)
+                    serving(chain) { port ->
+                        if (expected == null) {
+                            assertEquals(listOf(sni), handshake(context, port, "api.example.com", sni, identification))
+                        } else {
+                            val e =
+                                assertFailsWith<SSLException>(named) {
+                                    handshake(context, port, "api.example.com", sni, identification)
+                                }
+                            val cause = generateSequence<Throwable>(e) { it.cause }
+                            val refused = cause.filterIsInstance<RevoktCertificateException>().first()
+                            assertEquals(expected, rested(assertNotNull(refused.verdict)), "$named, $sni")
+                        }
+                    }
+                }
             }
         }
     }

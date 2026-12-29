@@ -1280,12 +1280,13 @@ tests; **live checks** are informational.
     cannot be read, and a lifetime below zero → tried as every value; RSA lengths by position, and a modulus that cannot be read → a hit.
   - `RsaBitsTest`: 2,047, 2,048 and 2,049 bits under each of the three RSA identifiers; each malformed key → no length. `RsaBitsFuzzTest`: never throws, and
     a length read is `BigInteger`'s.
-  - `HostNameTest`: each row of §4.1's host table, at each limit; for generated names, `==` and `dnsWithin` in a table equal `hostIn` and `hostSuffixIn`.
+  - `HostNameTest`: each row of §4.1's host table, at each limit; for generated names, `==` and `dnsWithin` in a table equal `hostIn` and `hostSuffixIn`; both beside each other for each row.
     `HostNameFuzzTest`: never throws, an address read is one for the JDK, and every address the JDK writes is read.
   - `ConditionHostTest`: a condition for one host, for all but a suffix, and for a host and a root → on paths, for each row of the host table; `evilcorp.example` is
-    not within `corp.example`; the longest of nested suffixes counts; an unknown host → `POLICY` with `restedOnUnknown`, on the leaf ending the search, and lifted by
+    not within `corp.example`; an unknown host → `POLICY` with `restedOnUnknown`, on the leaf ending the search, and lifted by
     another root where the condition needs one; the shadow. Every trust-manager overload with a host and without one, `Revokt.evaluate` and an
-    `EvaluationRequest`; a TLS handshake over a socket (`TrustManagerHostTest`).
+    `EvaluationRequest`; a TLS handshake over a socket, one whose peer host, SNI and certificate name differ too (`TrustManagerHostTest`).
+    `ConditionHostDeviceTest` [emulator]: the socket's host in Conscrypt's handshake, not another name of the certificate.
   - `RevoktOkHttpTest`, `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`: a condition on the host refuses the named host in a handshake and no other;
     `RevoktKtorCioTest`: it refuses every server. A request coalesced onto another host's connection is not refused.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
@@ -1307,7 +1308,7 @@ tests; **live checks** are informational.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
     host with its own anchors → `POLICY_UNCHECKED`; a path without its root → `POLICY` and `POLICY_UNCHECKED`; a root shipped after `start()` → `POLICY`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
-  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
+  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the longest of nested suffixes counts; a suffix of 250 characters and of 251; the round trip; equality; every known value answers as written, and
     an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
     table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other, a number or time
     at each bound named and one on each side, and each host named, one below it and one that only ends alike; equal
