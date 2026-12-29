@@ -31,6 +31,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpProtocolVersion
 import kotlinx.coroutines.runBlocking
 import okhttp3.CertificatePinner
 import okhttp3.Dns
@@ -177,9 +178,13 @@ class RevoktKtorOkHttpTest {
         host: String = "127.0.0.1",
     ): String = "https://$host:$port$path"
 
-    private fun HttpClient.fetch(url: String): String =
+    private fun HttpClient.fetch(
+        url: String,
+        version: HttpProtocolVersion = HttpProtocolVersion.HTTP_1_1,
+    ): String =
         runBlocking {
             val response = get(url)
+            assertEquals(version, response.version)
             assertEquals(200, response.status.value)
             response.bodyAsText()
         }
@@ -216,7 +221,7 @@ class RevoktKtorOkHttpTest {
                     revokt(revokt, TestPki.recordingTrustManager())
                 },
             )
-        assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A)))
+        assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A), HttpProtocolVersion.HTTP_2_0))
         val thrown = assertFailsWith<IOException> { client.fetch(server.at("/b", TestPki.HOST_B)) }
         assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
@@ -357,7 +362,7 @@ class RevoktKtorOkHttpTest {
                 )
             for (path in listOf("/1", "/2")) {
                 for (host in listOf(TestPki.HOST_A, TestPki.HOST_B)) {
-                    assertEquals(OK_TEXT, client.fetch(server.at(path, host)))
+                    assertEquals(OK_TEXT, client.fetch(server.at(path, host), HttpProtocolVersion.HTTP_2_0))
                 }
             }
             val requests = List(4) { assertNotNull(server.takeRequest(10, TimeUnit.SECONDS)) }

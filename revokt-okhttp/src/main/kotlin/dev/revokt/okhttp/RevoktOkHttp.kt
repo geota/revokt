@@ -43,7 +43,9 @@ import javax.net.ssl.X509TrustManager
  *   that OkHttp does not share connections with (spec §5.1 "Shared connections"). It costs a further connection for each
  *   such host. A verifier of the app's own stays, and has the same effect. To share connections again, call
  *   `hostnameVerifier(OkHttpClient().hostnameVerifier)` after this. The second host then gets the first one's verdict,
- *   whatever a condition, an exemption or Android's `<domain-config>` says about it.
+ *   whatever a condition, an exemption or Android's `<domain-config>` says about it. On OkHttp 5 an application
+ *   interceptor that sets that default with `Chain.withHostnameVerifier` does the same for its calls. The host is the
+ *   URL's, not that of a `Host` header the app sets.
  */
 @JvmName("install")
 @JvmOverloads

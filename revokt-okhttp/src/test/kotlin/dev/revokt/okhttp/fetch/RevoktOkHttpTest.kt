@@ -38,6 +38,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.lang.ref.Reference
@@ -46,6 +47,8 @@ import java.net.InetAddress
 import java.net.Socket
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -58,6 +61,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -165,6 +169,13 @@ class RevoktOkHttpTest {
             response.body!!.string()
         }
 
+    /** [get], over HTTP/2: over HTTP/1.1 no two hosts could share a connection anyway. */
+    private fun OkHttpClient.getHttp2(url: String): String =
+        newCall(Request.Builder().url(url).build()).execute().use { response ->
+            assertEquals(Protocol.HTTP_2, response.protocol)
+            response.body!!.string()
+        }
+
     private fun revoktCause(t: Throwable?): RevoktCertificateException? =
         generateSequence(t) { it.cause }.filterIsInstance<RevoktCertificateException>().firstOrNull()
 
@@ -195,15 +206,16 @@ class RevoktOkHttpTest {
     private fun twoHostBuilder(): OkHttpClient.Builder =
         OkHttpClient.Builder().dns(loopbackDns(TestPki.HOST_A, TestPki.HOST_B))
 
-    /** The handshakes [revokt] judges when [client] asks the first host and then the second. */
+    /** The handshakes [revokt] judges when [client] asks the first host and [second] then asks the other. */
     private fun handshakes(
         revokt: Revokt,
         client: OkHttpClient,
+        second: OkHttpClient = client,
     ): Int {
         val server = twoHostServer()
         val before = revokt.status().evaluations
-        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
-        assertEquals("ok", client.get("https://${TestPki.HOST_B}:${server.port}/b"))
+        assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
+        assertEquals("ok", second.getHttp2("https://${TestPki.HOST_B}:${server.port}/b"))
         return (revokt.status().evaluations - before).toInt()
     }
 
@@ -212,7 +224,7 @@ class RevoktOkHttpTest {
         val server = twoHostServer()
         val revokt = builder(policy = onHost(TestPki.HOST_B)).started()
         val client = twoHostBuilder().revokt(revokt, delegate()).build()
-        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
+        assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
         assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
@@ -231,10 +243,18 @@ class RevoktOkHttpTest {
         val target = "https://${TestPki.HOST_B}:${server.port}/b"
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", target))
         server.enqueue(MockResponse().setBody("ok"))
-        val client = twoHostBuilder().revokt(revokt, delegate()).build()
+        val legs = Collections.synchronizedList(ArrayList<Protocol?>())
+        val client =
+            twoHostBuilder()
+                .revokt(revokt, delegate())
+                .addNetworkInterceptor { chain ->
+                    legs += chain.connection()?.protocol()
+                    chain.proceed(chain.request())
+                }.build()
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_A}:${server.port}/a") }
         assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
         assertEquals(1, server.requestCount)
+        assertEquals(listOf<Protocol?>(Protocol.HTTP_2), legs.toList(), "the redirect came over HTTP/2")
     }
 
     @Test
@@ -450,12 +470,26 @@ class RevoktOkHttpTest {
     fun `calls to one host at the same time share one HTTP2 connection`() {
         val revokt = builder().started()
         val server = twoHostServer()
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        server.dispatcher =
+            object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/held") {
+                        held.countDown()
+                        release.await(10, TimeUnit.SECONDS)
+                    }
+                    return MockResponse().setBody("ok")
+                }
+            }
         val client = twoHostBuilder().revokt(revokt, delegate()).build()
-        val url = "https://${TestPki.HOST_A}:${server.port}/"
-        client.newCall(Request.Builder().url(url).build()).execute().use { unread ->
-            assertEquals(Protocol.HTTP_2, unread.protocol)
-            assertEquals("ok", client.get(url), "a second call while the first one's body is unread")
-        }
+        val url = "https://${TestPki.HOST_A}:${server.port}"
+        val first = CompletableFuture.supplyAsync { client.getHttp2("$url/held") }
+        assertTrue(held.await(10, TimeUnit.SECONDS), "the first call's stream is open")
+        assertEquals("ok", client.getHttp2("$url/second"))
+        assertFalse(first.isDone, "the first call was still waiting for its answer")
+        release.countDown()
+        assertEquals("ok", first.get(10, TimeUnit.SECONDS))
         assertEquals(1L, revokt.status().evaluations)
         assertEquals(1, client.connectionPool.connectionCount())
     }
@@ -529,6 +563,13 @@ class RevoktOkHttpTest {
                     .build(),
             )
         for (client in clients) assertEquals(2, handshakes(revokt, client))
+        // The derived client has the parent's pool and socket factory: only the verifier keeps it off the connection the
+        // parent has open to the first host.
+        val derived = wired.newBuilder().build()
+        assertSame(wired.connectionPool, derived.connectionPool)
+        assertEquals(2, handshakes(revokt, wired, second = derived))
+        val sharing = wired.newBuilder().hostnameVerifier(OkHttpClient().hostnameVerifier).build()
+        assertEquals(1, handshakes(revokt, sharing, second = sharing.newBuilder().build()), "the control")
         assertSame(wired.hostnameVerifier, OkHttpClient().withRevokt(revokt).hostnameVerifier, "one for all clients")
     }
 

@@ -20,12 +20,16 @@ import io.ktor.client.engine.okhttp.OkHttp
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.io.IOException
+import java.net.URLClassLoader
 import java.security.KeyStore
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import javax.tools.ToolProvider
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -172,6 +176,39 @@ class KtorHttpFetcherBuildTest {
     }
 
     @Test
+    fun `a verifier that only has the name of revokt's fails build()`(
+        @TempDir dir: File,
+    ) {
+        val source = dir.resolve("dev/revokt/okhttp/PerHostVerifier.java")
+        source.parentFile.mkdirs()
+        source.writeText(
+            """
+            package dev.revokt.okhttp;
+            public final class PerHostVerifier implements javax.net.ssl.HostnameVerifier {
+                public boolean verify(String host, javax.net.ssl.SSLSession session) { return true; }
+            }
+            """.trimIndent(),
+        )
+        val compiler = ToolProvider.getSystemJavaCompiler()
+        assertEquals(0, compiler.run(null, null, null, "-d", dir.path, source.path))
+        // Not a child of this test's loader, which would find revokt-okhttp's own class first.
+        val loader = track(URLClassLoader(arrayOf(dir.toURI().toURL()), ClassLoader.getPlatformClassLoader()))
+        val named = loader.loadClass("dev.revokt.okhttp.PerHostVerifier").getConstructor().newInstance()
+        assertEquals(
+            OkHttpClient()
+                .withRevokt(plainRevokt())
+                .hostnameVerifier.javaClass.name,
+            named.javaClass.name,
+        )
+        val client = OkHttpClient.Builder().hostnameVerifier(named as HostnameVerifier).build()
+        val ktor = track(HttpClient(OkHttp) { engine { preconfigured = client } })
+        val e = assertFailsWith<IllegalArgumentException> { builder(KtorHttpFetcher(ktor)).build() }
+        assertTrue("hostnameVerifier" in e.message.orEmpty(), "the message names the rule: ${e.message}")
+    }
+
+    private fun plainRevokt(): Revokt = track(Revokt.builder().seed(SeedSource.none()).build())
+
+    @Test
     fun `an OkHttp engine with no preconfigured client, a plain one or a cleartext-only one builds and fetches`() {
         val trust = TestPki.recordingTrustManager()
         val tls =
@@ -182,7 +219,7 @@ class KtorHttpFetcherBuildTest {
         // Wired once, its TLS then replaced: the verifier revokt set asks OkHttp's default.
         val replaced =
             OkHttpClient()
-                .withRevokt(track(Revokt.builder().seed(SeedSource.none()).build()))
+                .withRevokt(plainRevokt())
                 .newBuilder()
                 .sslSocketFactory(TestPki.clientContext(trust).socketFactory, trust)
                 .build()
