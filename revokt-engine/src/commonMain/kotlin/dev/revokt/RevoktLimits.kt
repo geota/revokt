@@ -32,7 +32,8 @@ public object RevoktLimits {
     /** The PKIX fallback is skipped for longer presented chains. */
     internal val FALLBACK_MAX_PRESENTED: Int = 8
 
-    internal val CROSS_CALL_MEMO_ENTRIES: Int = 1_024
+    /** The `VERIFIED` signatures remembered per `Revokt`, the walk's and those of SCTs (spec §5.1, §5.7). */
+    internal val CROSS_CALL_MEMO_ENTRIES: Int = 4_096
 
     internal val ENGINE_CLOSE_DRAIN: Long = 5_000
 

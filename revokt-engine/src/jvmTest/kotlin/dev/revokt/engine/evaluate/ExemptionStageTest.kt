@@ -16,6 +16,7 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.and
+import dev.revokt.engine.ct.SctFixtures
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerHarness
@@ -118,6 +119,7 @@ class ExemptionStageTest {
                     engine.name,
                     { NOW },
                     { now -> Run.decideFixture(honest, null, now) },
+                    SctFixtures.Scripted(),
                 ).verdict
             assertEquals(Rule.valueOf(result.name), assertIs<Verdict.Rejected>(v).rule, "$result")
         }

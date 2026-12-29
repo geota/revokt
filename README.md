@@ -89,6 +89,7 @@ flowchart LR
 |---|---|---|
 | **OneCRL** | certificates on Mozilla's revocation list, mostly CAs' | with Mozilla's feed, or a seed that holds it |
 | **Mozilla's intermediates** | nothing by itself: they help revokt find the path when a server leaves one out | with Mozilla's feed |
+| **Certificate Transparency** | in `STRICT` only: public certificates without enough proofs of logging (SCTs), those the server sends by TLS not read yet; and all of them when the first fetch of the log list fails | with Mozilla's feed |
 | **Denylist** | keys that Chromium and rustls refuse outright | the `revokt-denylist` jar |
 | **Distrust dates** | certificates issued after the date Mozilla set for their root, such as Entrust's | the same jar |
 | **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
@@ -96,6 +97,9 @@ flowchart LR
 
 A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
 for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
+
+Certificate Transparency does not judge a chain to a root that the app or the user added. That includes a public root in the app's own
+trust store that the platform does not ship, or no longer does.
 
 ## Quickstart
 

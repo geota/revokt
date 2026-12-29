@@ -45,17 +45,17 @@ class RuleGrowabilityTest {
 
     @Test
     fun `a new rule with ALLOW, introduced in the current minor and appended to its class group, is allowed`() {
-        val head = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
+        val head = addAfter(committed, "CT_LIST_UNUSABLE", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tALLOW\tALLOW")
         assertEquals(emptyList(), problems(head, minor = "0.2"))
     }
 
     @Test
     fun `a new rule that rejects from 1_0, or carries an old introducedIn or a flippedIn, is rejected by name`() {
-        val rejecting = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t1.2\t-\t-\tALLOW\tREJECT")
+        val rejecting = addAfter(committed, "CT_LIST_UNUSABLE", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t1.2\t-\t-\tALLOW\tREJECT")
         assertOne(problems(rejecting, minor = "1.2"), "new rule NEW_ANSWER", "STRICT is REJECT", "from 1.0")
-        val old = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
+        val old = addAfter(committed, "CT_LIST_UNUSABLE", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.1\t-\t-\tALLOW\tALLOW")
         assertOne(problems(old, minor = "0.2"), "new rule NEW_ANSWER", "introducedIn is 0.1")
-        val flipped = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
+        val flipped = addAfter(committed, "CT_LIST_UNUSABLE", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t0.2\t-\tALLOW\tALLOW")
         assertOne(problems(flipped, minor = "0.2"), "new rule NEW_ANSWER", "flippedIn.DEFAULT")
     }
 
@@ -65,7 +65,7 @@ class RuleGrowabilityTest {
         val rules04 =
             setOf(
                 "DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED", "POLICY", "POLICY_UNCHECKED",
-                "DISTRUST", "DISTRUST_UNCHECKED",
+                "DISTRUST", "DISTRUST_UNCHECKED", "CT", "CT_UNVERIFIED", "CT_LIST_UNUSABLE",
             )
         val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST", "CT_LOGS")
         val before =
@@ -76,15 +76,15 @@ class RuleGrowabilityTest {
         assertTrue(before != committed)
         assertEquals(emptyList(), problems(committed, minor = "0.4", base = before))
         // Any 0.x minor: the rule is not tied to M2's names or to the evidence class.
-        val early = addAfter(committed, "MTC_UNCHECKED", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tREJECT\tALLOW")
+        val early = addAfter(committed, "CT_LIST_UNUSABLE", "NEW_ANSWER\tNON_ANSWER\tCRLITE\ttrue\tfalse\tUNDETERMINED_REVOCATION_STATUS\t0.2\t-\t-\tREJECT\tALLOW")
         assertEquals(emptyList(), problems(early, minor = "0.2"))
         // From 1.0 the same rows break the one-minor rule, once per preset that rejects.
         val later = committed.replace("\t0.4\t", "\t1.1\t")
-        assertEquals(15, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
+        assertEquals(18, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
         // A REJECT row still needs flippedIn null, and an outcome is ALLOW or REJECT.
-        val flipped = addAfter(committed, "DISTRUST", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
+        val flipped = addAfter(committed, "CT", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
         assertOne(problems(flipped, minor = "0.4"), "new rule NEW_EVIDENCE", "flippedIn.DEFAULT")
-        val unknown = addAfter(committed, "DISTRUST", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
+        val unknown = addAfter(committed, "CT", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
         assertOne(problems(unknown, minor = "0.4"), "new rule NEW_EVIDENCE: DEFAULT is DENY")
     }
 

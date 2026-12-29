@@ -3054,3 +3054,21 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's
   `check` holds each PR to it. The list and the time are the corpus's own, of October 2026. One certificate with an SCT extension fails: a CA's
   test certificate for a `.invalid` name with an empty list, which browsers refuse too.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a source of the log list makes every build read the platform's shipped roots, in `DEFAULT` too (B242).** They were
+  read for a distrust condition only. CT excuses a root only when it is known to be added, so without them every private CA would be judged, and a policy set later
+  would find them unread. A verified path consults the anchor snapshot for the same reason.
+- 2026-12-28 (team lead, M3; for the maintainer to confirm): **CT judges the reported path whatever its status, and an added root excuses only a path in date (B243).** The
+  design says "a reported path", and names no date. A server chooses which expired certificates it sends, so on such a path the root's origin counts as unknown, and an
+  exemption by anchor of a CT rule sees none, as for L1 and L2. The cost: under `STRICT` a private CA whose platform accepts a chain with an expired
+  intermediate is rejected when revokt finds no path in date, and only an exemption that does not ask about the anchor, or allowing the rule, lifts it.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the verifier's failures under CT are one finding for each different one (B244).** 64 SCTs with one cause would else give 64
+  findings. `VerifierError` gains `where`, as `UnsupportedAlgorithm` has, and it is `PATH` unless given.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the layer runs when all its rules allow (B245).** `DEFAULT` allows them, and the finding and the counters are how
+  an app sees what `STRICT` would reject before it switches. It costs the signature checks in each handshake.
+- 2026-12-28 (team lead, M3; for the maintainer to confirm): **the walk's `VERIFIED`-only memo also holds SCT signatures (B246).** Without it each handshake checked them anew, about 0.7 ms for two on a
+  Mac, in `DEFAULT` too, which nearly used up goal 5's 1 ms (warm p95 0.82 to 0.97 ms). With it a warm handshake costs about 0.01 ms more than without CT (p95 0.05 to 0.24 ms), and a first contact still about 0.7 ms. The key covers the whole question. The memo grows from 1,024 to 4,096 entries (about 1 MB when full), since a
+  leaf brings two or three SCTs beside about one link of its own. SCTs can push out links, and the reverse, at the price of a first contact.
+- 2026-12-28 (team lead, M3; for the maintainer to confirm): **a source of the CT log list starts the search for a path in date (B247).** Only when the first path is out of date,
+  and whatever the list's state: a private CA whose server sends its expired and its renewed intermediate must not be rejected by `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE`. L1/L2 data, a condition
+  and the distrust dates start it already. With the list alone a spent budget leaves the first path, where it is `PATH_BUDGET_EXCEEDED` otherwise: no evidence is loaded that expired
+  certificates could hide, and `DEFAULT` would reject what it accepts without the list.

@@ -121,6 +121,8 @@ class RevoktPolicyTest {
                 Rule.NO_SCTS,
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA,
                 Rule.MTC_UNCHECKED,
+                Rule.CT_UNVERIFIED,
+                Rule.CT_LIST_UNUSABLE,
                 Rule.STALE,
             ),
             exempted(policy),

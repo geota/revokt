@@ -14,6 +14,7 @@ import dev.revokt.PathStatus
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.ct.SctFixtures
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.WalkerHarness
@@ -202,6 +203,7 @@ class BoundaryTest {
                 run.engine.name,
                 run.clock,
                 run.decide,
+                SctFixtures.Scripted(),
                 chainOf = { _, _ ->
                     built++
                     error("chain bug")

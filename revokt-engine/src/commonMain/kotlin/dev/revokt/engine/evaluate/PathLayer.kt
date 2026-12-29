@@ -506,7 +506,8 @@ internal class Layered(
  * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk never
  * demotes the first walk's `Found` while an aggregated path is in date. When none is, the presented certificates are
  * tested too, and a spent budget is `PATH_BUDGET_EXCEEDED` ([noneInDate]). A `PRELOAD` path is then held against the
- * certificates that are not strict DER ([besideNotStrict]). The decision then reports the aggregation's path, its
+ * certificates that are not strict DER ([besideNotStrict]). With a source of the CT log list and no path rule in force
+ * the re-walk looks for a path in date alone, and one that finds none leaves the first path. The decision then reports the aggregation's path, its
  * terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each other path's in the order
  * found, each distinct key once (none for a leaf outside the keyability profile, which is never queried); `rewalkEnd`
  * says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a path besides
@@ -526,7 +527,7 @@ internal fun layerPaths(
     publish: (Layered) -> Unit = {},
 ): Layered {
     val evidence = rules.evidence
-    val first = if (rules.none) emptyList() else foundPaths(decision)
+    val first = if (rules.askNothing(decision.inDate)) emptyList() else foundPaths(decision)
     if (first.isEmpty()) return withoutPath(decision, evidence).also(publish)
     val tester = PathTester(rules)
     first.forEach(tester::add)
@@ -571,7 +572,7 @@ internal fun layerPaths(
     val tested = tester.result()
     val result = tested.copy(failure = tested.failure ?: failure)
     val layered = Layered(rewalked(decision, tester, result.reported, end, rewalk.reads()), result)
-    return settle(if (tester.anyInDate()) layered else noneInDate(layered, evidence, end))
+    return settle(if (tester.anyInDate()) layered else noneInDate(layered, rules, end))
 }
 
 private fun withoutPath(
@@ -663,15 +664,17 @@ private class Questions(
  * what was presented is tested as with no path ([unpathedLayer]), and each rule with a hit fires too. Without it
  * an expired certificate would still stand in for a listed one that revokt's own issuer rules refuse. When the re-walk
  * [end]ed on its budget, a path not reached may be the platform's, through a listed certificate only the preload holds,
- * so the status is `PATH_BUDGET_EXCEEDED`, as a first walk's that finds no path in its budget.
+ * so the status is `PATH_BUDGET_EXCEEDED`, as a first walk's that finds no path in its budget. With no path rule in force
+ * no hit can be hidden, so [layered] stands (B247).
  */
 private fun noneInDate(
     layered: Layered,
-    evidence: Map<Dataset, PathEvidence>,
+    rules: PathRules,
     end: RewalkEnd?,
 ): Layered {
+    if (rules.none) return layered
     val before = layered.result
-    val beside = layered.decision.unpathed?.let { unpathedLayer(it, evidence) } ?: return layered
+    val beside = layered.decision.unpathed?.let { unpathedLayer(it, rules.evidence) } ?: return layered
     // A certificate of a found path is presented too: its hit is one finding, the path's.
     val hits = together(before.hits, beside.hits)
     val problem = before.failure ?: beside.failure
@@ -810,8 +813,9 @@ private fun pathless(
 
 /**
  * [decision] after a re-walk that ended [end] (null when it threw), with [tester]'s paths found, [reported] the index of
- * the reported one, and the presented chain's [reads] as they stand after it. It is in date when an
- * aggregated path is: a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's. An
+ * the reported one, and the presented chain's [reads] as they stand after it. It is in date when the
+ * reported path is and an aggregated one is: a path in date that could not be tested does not vouch for one out of date, and
+ * a `PRELOAD` path reported for its hit beside `ANCHOR` paths out of date is not the platform's. An
  * MTC path stays one only while it is the reported path: one the re-walk found was not verified by the platform (spec
  * §5.1 step 3).
  */
@@ -859,7 +863,7 @@ private fun rewalked(
         if (reported == 0) decision.reportedPath else path.certs,
         decision.rewalk,
         decision.unpathed,
-        inDate = tester.anyInDate(),
+        inDate = path.inDate && tester.anyInDate(),
         mtc = mtc,
     )
 }

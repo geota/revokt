@@ -472,8 +472,51 @@ public sealed class Finding {
     }
 
     /**
+     * What the Certificate Transparency check found for `Verdict.path` (spec §5.7 "The decision"). Absent when it did not
+     * run: with no path, on one in date that ends at an anchor the user or the app added, for a Merkle Tree Certificate,
+     * with no source of the log list, and while the first list is still being fetched. A path through an expired or not yet
+     * valid certificate is judged whatever anchor it ends at.
+     */
+    public class Ct private constructor(
+        builder: Builder,
+    ) : Finding() {
+        public val status: CtStatus = requireNotNull(builder.status) { "status is not set" }
+
+        /** Why SCTs that could count were not judged, whatever the [status]; empty when all were. */
+        public val unjudged: Set<CtUnjudged> = builder.unjudged
+
+        /** A builder holding this finding's values. */
+        internal fun newBuilder(): Builder = Builder().status(status).unjudged(unjudged)
+
+        override fun equals(other: Any?): Boolean = other is Ct && status == other.status && unjudged == other.unjudged
+
+        override fun hashCode(): Int = listOf(status, unjudged).hashCode()
+
+        override fun toString(): String = "Ct(status=$status, unjudged=$unjudged)"
+
+        /** Builds a [Finding.Ct] for tests and fakes. */
+        @RevoktInternalApi
+        public class Builder {
+            internal var status: CtStatus? = null
+                private set
+            internal var unjudged: Set<CtUnjudged> = emptySet()
+                private set
+
+            public fun status(status: CtStatus): Builder = apply { this.status = status }
+
+            /** Sets a copy of [reasons], in declaration order. */
+            public fun unjudged(reasons: Set<CtUnjudged>): Builder =
+                apply { unjudged = buildSet { CtUnjudged.entries.filterTo(this) { it in reasons } } }
+
+            public fun build(): Ct = Ct(this)
+        }
+    }
+
+    /**
      * An algorithm OID a layer could not verify (spec §4, §5.1): the walk emits one per OID it met, on every outcome,
-     * with [outcomeDepended] true exactly when the path is `NO_ISSUER` with reason `UNSUPPORTED_ALGORITHM`.
+     * with [outcomeDepended] true exactly when the path is `NO_ISSUER` with reason `UNSUPPORTED_ALGORITHM`. The Certificate
+     * Transparency check emits one when the verifier does not support a log's signatures, true exactly when its status is
+     * `SCT_NOT_JUDGED` (§5.7).
      */
     public class UnsupportedAlgorithm private constructor(
         builder: Builder,
@@ -521,8 +564,8 @@ public sealed class Finding {
     }
 
     /**
-     * A verifier or algorithm failure the walk recorded (spec §3 "Verifier contract", §4, §5.1): the link counts as
-     * `INVALID`. Never the PKIX fallback, which is [FallbackNotUsed].
+     * A verifier or algorithm failure (spec §3 "Verifier contract", §4): one the walk recorded, whose link counts as
+     * `INVALID` (§5.1), or one of the Certificate Transparency check, whose SCT is not judged (§5.7). Never the PKIX fallback, which is [FallbackNotUsed].
      */
     public class VerifierError private constructor(
         builder: Builder,
@@ -532,15 +575,18 @@ public sealed class Finding {
 
         public val message: String = requireNotNull(builder.message) { "message is not set" }
 
+        /** The layer whose verification failed: `PATH` or `CT`. */
+        public val where: Layer = builder.where
+
         /** A builder holding this finding's values. */
-        internal fun newBuilder(): Builder = Builder().oid(oid).message(message)
+        internal fun newBuilder(): Builder = Builder().oid(oid).message(message).where(where)
 
         override fun equals(other: Any?): Boolean =
-            other is VerifierError && oid == other.oid && message == other.message
+            other is VerifierError && oid == other.oid && message == other.message && where == other.where
 
-        override fun hashCode(): Int = 31 * oid.hashCode() + message.hashCode()
+        override fun hashCode(): Int = listOf(oid, message, where).hashCode()
 
-        override fun toString(): String = "VerifierError(oid=$oid, message=$message)"
+        override fun toString(): String = "VerifierError(oid=$oid, message=$message, where=$where)"
 
         /** Builds a [Finding.VerifierError] for tests and fakes. */
         @RevoktInternalApi
@@ -549,10 +595,15 @@ public sealed class Finding {
                 private set
             internal var message: String? = null
                 private set
+            internal var where: Layer = Layer.PATH
+                private set
 
             public fun oid(oid: String): Builder = apply { this.oid = oid }
 
             public fun message(message: String): Builder = apply { this.message = message }
+
+            /** `PATH` when not set. */
+            public fun where(layer: Layer): Builder = apply { where = layer }
 
             public fun build(): VerifierError = VerifierError(this)
         }
@@ -560,12 +611,18 @@ public sealed class Finding {
         internal companion object {
             /**
              * A verifier throw as the walk records it (spec §5.1 decision list): [oid] is the child's own TBS signature
-             * OID, `""` when that `AlgorithmIdentifier` does not decode (`Cert.tbsSigOid`).
+             * OID, `""` when that `AlgorithmIdentifier` does not decode (`Cert.tbsSigOid`). Or as another layer does, [where].
              */
             fun of(
                 oid: String,
                 message: String,
-            ): VerifierError = Builder().oid(oid).message(message).build()
+                where: Layer = Layer.PATH,
+            ): VerifierError =
+                Builder()
+                    .oid(oid)
+                    .message(message)
+                    .where(where)
+                    .build()
         }
     }
 

@@ -17,16 +17,21 @@ import okio.ByteString
 /**
  * The path rules one policy has in force (spec §4 "Path aggregation"): [evidence], each L1/L2 dataset with a
  * generation, the policy's [condition] with the [origins] it asks about a root, and the distrust [dates] of roots, which
- * no policy changes.
+ * no policy changes. [ctLogs] says there is a source of the Certificate Transparency log list, which tests no path but
+ * judges the reported one, so it has one in date looked for (spec §5.7).
  */
 internal class PathRules(
     val evidence: Map<Dataset, PathEvidence>,
     val condition: DistrustCondition? = null,
     val origins: AnchorOrigins = AnchorOrigins.NONE,
     val dates: DistrustFile? = null,
+    val ctLogs: Boolean = false,
 ) {
     /** Whether no path rule is in force, so there is nothing to test. */
     val none: Boolean get() = evidence.isEmpty() && !asksPlatform
+
+    /** Whether a first path, [inDate] or not, needs nothing: CT asks for a path in date only (B247). */
+    fun askNothing(inDate: Boolean): Boolean = none && (inDate || !ctLogs)
 
     /** Whether a rule in force counts only a path the platform accepts, where it can be asked (spec §4.1, §4.2). */
     val asksPlatform: Boolean get() = condition != null || dates != null

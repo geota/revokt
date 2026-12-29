@@ -36,7 +36,7 @@ class RuleGoldenTest {
         for (rule in Rule.entries) {
             val expected =
                 when {
-                    rule == Rule.POLICY || rule == Rule.DISTRUST -> BasicReason.UNSPECIFIED
+                    rule == Rule.POLICY || rule == Rule.DISTRUST || rule == Rule.CT -> BasicReason.UNSPECIFIED
                     rule.ruleClass == RuleClass.EVIDENCE -> BasicReason.REVOKED
                     else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
                 }

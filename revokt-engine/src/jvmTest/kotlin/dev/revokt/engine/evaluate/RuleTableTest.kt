@@ -180,6 +180,16 @@ class RuleTableTest {
     }
 
     @Test
+    fun `each CT rule fires on the CT layer's answer alone, whatever the status`() {
+        for (rule in listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
+            for (status in PathStatus.entries) {
+                val f = facts(status, emptyList())
+                assertEquals(fired(f) + rule, fired(f.copy(ctRule = rule)), "$status")
+            }
+        }
+    }
+
+    @Test
     fun `ENGINE_ERROR has the engine, the boundary and a throwing exemption as producers`() {
         assertEquals(setOf(Rule.ENGINE_ERROR), fired(facts(results = listOf(CrliteQueryResult.ENGINE_ERROR))))
         assertEquals(setOf(Rule.ENGINE_ERROR), fired(facts(boundaryError = true)))

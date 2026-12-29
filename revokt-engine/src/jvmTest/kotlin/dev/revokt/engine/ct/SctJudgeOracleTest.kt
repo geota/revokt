@@ -4,6 +4,7 @@
 package dev.revokt.engine.ct
 
 import dev.revokt.CtUnjudged
+import dev.revokt.VerifyResult
 import dev.revokt.engine.ct.SctFixtures.Log
 import dev.revokt.engine.ct.SctFixtures.NOW
 import dev.revokt.engine.ct.SctFixtures.Scripted
@@ -14,10 +15,14 @@ import dev.revokt.engine.ct.SctFixtures.sct
 import dev.revokt.engine.ct.SctFixtures.sha256
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
+import dev.revokt.engine.walker.SignatureMemo
+import dev.revokt.engine.walker.lruMap
+import okio.ByteString
 import org.junit.jupiter.api.Timeout
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -145,6 +150,7 @@ class SctJudgeOracleTest {
     private fun judged(
         case: Case,
         budget: Int = SctJudge.SIGNATURE_CHECKS,
+        memo: SignatureMemo? = null,
     ): CtEvidence {
         val path =
             when (case.parent) {
@@ -155,7 +161,7 @@ class SctJudgeOracleTest {
         val embedded = case.embedded.ifEmpty { null }?.map { it.bytes() }
         val tls = case.tls.ifEmpty { null }?.let { TestSct.list(*it.map(Made::bytes).toTypedArray()) }
         val leaf = leaf(embedded, case.days)
-        val judge = SctJudge(SctFixtures.list, NOW, SctSignatures(Scripted(), leaf.sha256()), budget)
+        val judge = SctJudge(SctFixtures.list, NOW, SctSignatures(Scripted(), leaf.sha256(), memo), budget)
         return CtEvidence.of(leaf, path, tls, judge)
     }
 
@@ -182,6 +188,41 @@ class SctJudgeOracleTest {
         // Met, not known and not met, and each reason, all often enough to mean something.
         val expected = listOf(true to true, false to true, false to false) + CtUnjudged.entries
         assertTrue(expected.all { (seen[it] ?: 0) > CASES / 100 }, "$seen")
+    }
+
+    @Test
+    fun `what earlier evaluations verified changes no answer`() {
+        val random = Random(2028)
+        val lru: SignatureMemo = lruMap(500)
+        var last: Pair<ByteString, ByteString>? = null
+        val memo =
+            object : SignatureMemo by lru {
+                override fun put(
+                    key: Pair<ByteString, ByteString>,
+                    value: VerifyResult,
+                ) {
+                    last = key
+                    lru.put(key, value)
+                }
+            }
+        val oldest = ByteString.EMPTY to ByteString.EMPTY
+        memo.put(oldest, VerifyResult.VERIFIED)
+        repeat(CASES / 4) {
+            val case = random.case()
+            val budget = if (random.nextBoolean()) SctJudge.SIGNATURE_CHECKS else random.nextInt(4)
+            val alone = judged(case, budget)
+            // Twice: the second finds what the first left.
+            for (evidence in List(2) { judged(case, budget, memo) }) {
+                assertEquals(
+                    listOf(alone.met, alone.couldMeet, alone.unjudged, alone.failures.map { it.error }),
+                    listOf(evidence.met, evidence.couldMeet, evidence.unjudged, evidence.failures.map { it.error }),
+                    "$case",
+                )
+            }
+        }
+        assertEquals(500, memo.size)
+        assertNull(memo[oldest], "evicted")
+        assertEquals(VerifyResult.VERIFIED, memo[checkNotNull(last)], "and the newest kept")
     }
 
     @Test

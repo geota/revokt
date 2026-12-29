@@ -17,7 +17,7 @@ class RevoktLimitsTest {
         assertEquals(1L shl 20, RevoktLimits.MAX_PRESENTED_BYTES)
         assertEquals(256, RevoktLimits.MAX_EXPLORED)
         assertEquals(8, RevoktLimits.FALLBACK_MAX_PRESENTED)
-        assertEquals(1_024, RevoktLimits.CROSS_CALL_MEMO_ENTRIES)
+        assertEquals(4_096, RevoktLimits.CROSS_CALL_MEMO_ENTRIES)
         assertEquals(5_000, RevoktLimits.ENGINE_CLOSE_DRAIN)
         assertEquals(30_000, RevoktLimits.FETCH_TIMEOUT)
         assertEquals(60_000, RevoktLimits.ANCHOR_REFRESH_MIN_INTERVAL)

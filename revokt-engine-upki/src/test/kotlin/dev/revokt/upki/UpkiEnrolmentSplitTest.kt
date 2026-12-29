@@ -26,6 +26,7 @@ import dev.revokt.engine.preload.PreloadSet
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathDetail
 import dev.revokt.upki.UpkiFixtures.generation
+import dev.revokt.verify.JcaSignatureVerifier
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -111,6 +112,7 @@ class UpkiEnrolmentSplitTest {
             "engine",
             { now },
             { decision },
+            JcaSignatureVerifier(),
         ).verdict.rules
 
     @Test

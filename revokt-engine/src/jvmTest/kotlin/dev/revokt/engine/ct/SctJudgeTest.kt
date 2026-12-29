@@ -15,11 +15,14 @@ import dev.revokt.engine.ct.SctFixtures.sct
 import dev.revokt.engine.parse.SctReader
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
+import dev.revokt.engine.walker.SignatureMemo
+import dev.revokt.engine.walker.lruMap
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /** Spec §5.7 "Each SCT": its nine lines, their order, the budget, and one answer per signature. */
 class SctJudgeTest {
@@ -221,6 +224,76 @@ class SctJudgeTest {
         assertEquals(listOf("VERIFIER"), embedded(throwing, signatures = shared))
         assertEquals(listOf("VERIFIER"), embedded(throwing, signatures = shared))
         assertEquals(97, verifier.calls.size)
+    }
+
+    /** One evaluation of [scts] over [memo]; the answers, and how many signatures were checked. */
+    private fun remembered(
+        memo: SignatureMemo,
+        scts: List<ByteArray>,
+        signedLeaf: String = "leaf",
+        issuer: SctIssuer.Key? = key,
+        logs: CtLogList = list,
+        budget: Int = SctJudge.SIGNATURE_CHECKS,
+    ): Pair<List<String>, Int> {
+        val before = verifier.calls.size
+        val judge = SctJudge(logs, NOW, SctSignatures(verifier, leaf, memo), budget)
+        val bytes = signedLeaf.encodeToByteArray()
+        val answers =
+            if (issuer == null) {
+                judge.tls(items(scts)) { bytes }
+            } else {
+                judge.embedded(items(scts), issuer) { _, hash -> bytes + hash.toByteArray() }
+            }
+        val words = answers.map { if (it is SctAnswer.Good) "good" else text(it) }
+        return words to verifier.calls.size - before
+    }
+
+    @Test
+    fun `a later evaluation finds a verified signature, and any other question is asked anew`() {
+        val memo: SignatureMemo = lruMap(100)
+        val scts = listOf(sct(Log.A1))
+        assertEquals(listOf("good") to 1, remembered(memo, scts))
+        assertEquals(listOf("good") to 0, remembered(memo, scts))
+        assertEquals(1, remembered(memo, scts, signedLeaf = "another leaf").second, "leaf")
+        assertEquals(1, remembered(memo, scts, issuer = SctIssuer.Key("00".decodeHex().sha256())).second, "issuer")
+        assertEquals(1, remembered(memo, scts, issuer = null).second, "delivery")
+        assertEquals(1, remembered(memo, listOf(sct(Log.A1, nonce = 1))).second, "signature")
+        val rekeyed = CtLogList(mapOf(Log.A1.id to CtLog(Log.B1.spki, "Operator A", tiled = false, p256 = true)))
+        assertEquals(1, remembered(memo, scts, logs = rekeyed).second, "log key")
+        assertEquals(6, memo.size)
+        assertEquals(listOf("good") to 0, remembered(memo, scts))
+    }
+
+    @Test
+    fun `an SCT is never answered by a certificate the walk verified, nor a certificate by an SCT`() {
+        // The walk's key is the SHA-256 of a certificate, here of the very bytes the log signed.
+        val message = "leaf".encodeToByteArray() + key.spkiHash.toByteArray()
+        val walks = message.toByteString().sha256() to Log.A1.spki.sha256()
+        val memo: SignatureMemo = lruMap(100)
+        memo.put(walks, VerifyResult.VERIFIED)
+        assertEquals(listOf(IGNORED) to 1, remembered(memo, listOf(sct(Log.A1, Sig.INVALID))))
+        val fresh: SignatureMemo = lruMap(100)
+        assertEquals(listOf("good") to 1, remembered(fresh, listOf(sct(Log.A1))))
+        assertNull(fresh[walks])
+    }
+
+    @Test
+    fun `only a verified signature is kept for later`() {
+        val memo: SignatureMemo = lruMap(100)
+        for (sig in listOf(Sig.INVALID, Sig.UNSUPPORTED, Sig.THROWS)) {
+            val first = remembered(memo, listOf(sct(Log.A1, sig)))
+            assertEquals(1, first.second)
+            assertEquals(first, remembered(memo, listOf(sct(Log.A1, sig))), "$sig")
+            assertEquals(0, memo.size, "$sig")
+        }
+    }
+
+    @Test
+    fun `a signature found costs budget as a check does`() {
+        val memo: SignatureMemo = lruMap(100)
+        val two = listOf(sct(Log.A1), sct(Log.B1))
+        assertEquals(listOf("good", "good") to 2, remembered(memo, two))
+        assertEquals(listOf("good", "BUDGET") to 0, remembered(memo, two, budget = 1))
     }
 
     @Test

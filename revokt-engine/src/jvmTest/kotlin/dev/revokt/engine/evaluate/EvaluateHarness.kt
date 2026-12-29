@@ -24,7 +24,9 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
+import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
+import dev.revokt.engine.ct.SctFixtures
 import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -156,6 +158,7 @@ internal fun snapshot(crlite: DatasetGeneration? = generation()): GenerationSnap
  * snapshot given is evaluated with its `CRLITE` generation [engine]'s ([servedBy]).
  */
 @OptIn(RevoktTestingApi::class)
+@Suppress("LongParameterList") // What `evaluate` takes: the inputs, then its seams.
 internal class Run(
     val presented: List<ByteArray>,
     val policy: RevoktPolicy = RevoktPolicy.DEFAULT,
@@ -164,6 +167,9 @@ internal class Run(
     val host: String? = null,
     val clock: () -> Long = { NOW },
     val origins: AnchorOrigins = AnchorOrigins.NONE,
+    /** Checks the logs' signatures; the links are [decide]'s. */
+    val verifier: SignatureVerifier = SctFixtures.Scripted(),
+    val tlsScts: ByteString? = null,
     val decide: (Long) -> PathDecision,
 ) {
     val snapshot: GenerationSnapshot = snapshot.servedBy(engine)
@@ -174,10 +180,11 @@ internal class Run(
     /** The evaluation; [keepAnswers] keeps step 7's answers for `Evaluated.shadow`, as a shadowed handshake does. */
     fun evaluate(keepAnswers: Boolean = false): Evaluated =
         evaluate(
-            EvaluationInput(presented, host, snapshot, policy.form, origins = lazyOf(origins)),
+            EvaluationInput(presented, host, snapshot, policy.form, origins = lazyOf(origins), tlsScts = tlsScts),
             engine.name,
             clock,
             decide,
+            verifier,
             chainOf = { ders, parses ->
                 chainsBuilt++
                 PresentedChain.of(ders, parses)

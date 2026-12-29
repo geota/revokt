@@ -201,6 +201,7 @@ class ShadowPolicyTest {
             },
             "$atBuild",
         )
+        assertTrue(atBuild.any { " ${DiagnosticCode.CT_REJECTS_WITHOUT_LIST}: " in it }, "$atBuild")
         built.start()
         assertSame(RevoktPolicy.STRICT, built.shadowPolicy)
         // Through the setter, in STARTED: accepted, logged at WARN, never on the state's diagnostics.

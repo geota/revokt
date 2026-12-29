@@ -64,6 +64,27 @@ public final class dev/revokt/CrliteQueryResult : java/lang/Enum {
 	public static fun values ()[Ldev/revokt/CrliteQueryResult;
 }
 
+public final class dev/revokt/CtStatus : java/lang/Enum {
+	public static final field LIST_UNUSABLE Ldev/revokt/CtStatus;
+	public static final field MET Ldev/revokt/CtStatus;
+	public static final field NOT_MET Ldev/revokt/CtStatus;
+	public static final field SCT_NOT_JUDGED Ldev/revokt/CtStatus;
+	public static final field TLS_SCTS_NOT_OBSERVED Ldev/revokt/CtStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/CtStatus;
+	public static fun values ()[Ldev/revokt/CtStatus;
+}
+
+public final class dev/revokt/CtUnjudged : java/lang/Enum {
+	public static final field BUDGET Ldev/revokt/CtUnjudged;
+	public static final field ISSUER Ldev/revokt/CtUnjudged;
+	public static final field LOG_KEY Ldev/revokt/CtUnjudged;
+	public static final field VERIFIER Ldev/revokt/CtUnjudged;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/CtUnjudged;
+	public static fun values ()[Ldev/revokt/CtUnjudged;
+}
+
 public final class dev/revokt/Dataset : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Dataset;
 	public static final field CRLSET Ldev/revokt/Dataset;
@@ -82,6 +103,7 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field CHANNEL_UNSET Ldev/revokt/DiagnosticCode;
 	public static final field CIO_ON_ANDROID Ldev/revokt/DiagnosticCode;
 	public static final field CONDITION_ON_PLAIN_DELEGATE Ldev/revokt/DiagnosticCode;
+	public static final field CT_REJECTS_WITHOUT_LIST Ldev/revokt/DiagnosticCode;
 	public static final field EVIDENCE_LOWERED_BELOW_PRESET Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPTION_ON_EVIDENCE_RULE Ldev/revokt/DiagnosticCode;
 	public static final field EXEMPT_ON_ALLOW Ldev/revokt/DiagnosticCode;
@@ -260,6 +282,15 @@ public final class dev/revokt/Finding$Crlite : dev/revokt/Finding {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/revokt/Finding$Ct : dev/revokt/Finding {
+	public synthetic fun <init> (Ldev/revokt/Finding$Ct$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStatus ()Ldev/revokt/CtStatus;
+	public final fun getUnjudged ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/Finding$DataState : dev/revokt/Finding {
 	public synthetic fun <init> (Ldev/revokt/Finding$DataState$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -354,6 +385,7 @@ public final class dev/revokt/Finding$VerifierError : dev/revokt/Finding {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMessage ()Ljava/lang/String;
 	public final fun getOid ()Ljava/lang/String;
+	public final fun getWhere ()Ldev/revokt/Layer;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -406,6 +438,7 @@ public final class dev/revokt/KeyAlgorithm : java/lang/Enum {
 public final class dev/revokt/Layer : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Layer;
 	public static final field CRLSET Ldev/revokt/Layer;
+	public static final field CT Ldev/revokt/Layer;
 	public static final field DENYLIST Ldev/revokt/Layer;
 	public static final field DISTRUST Ldev/revokt/Layer;
 	public static final field ONECRL Ldev/revokt/Layer;
@@ -735,6 +768,9 @@ public final class dev/revokt/RevoktWarning {
 
 public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field CRLSET Ldev/revokt/Rule;
+	public static final field CT Ldev/revokt/Rule;
+	public static final field CT_LIST_UNUSABLE Ldev/revokt/Rule;
+	public static final field CT_UNVERIFIED Ldev/revokt/Rule;
 	public static final field Companion Ldev/revokt/Rule$Companion;
 	public static final field DENYLIST Ldev/revokt/Rule;
 	public static final field DISTRUST Ldev/revokt/Rule;

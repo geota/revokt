@@ -190,7 +190,7 @@ private fun parseFailed(
 
 /**
  * `anchorSnapshotId` on the verified-path route: [snapshot]'s id for a one-certificate path, whose leaf step 2 compares
- * with the snapshot's anchors, and for any path whose root a condition or the distrust dates ask about ([asksRoot]); 0 for
+ * with the snapshot's anchors, and for any path whose root a condition, the distrust dates or CT ask about ([asksRoot]); 0 for
  * a longer path with neither, which consults no snapshot ([PathDetail.anchorSnapshotId]).
  */
 internal fun verifiedAnchorSnapshotId(
