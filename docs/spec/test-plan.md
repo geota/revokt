@@ -1307,7 +1307,7 @@ tests; **live checks** are informational.
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
-    the page's hash of an RSA key with and without its NULL parameters → each blocks its own encoding alone; a file that is not one
+    the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.

@@ -121,33 +121,37 @@ class GuideExamplesTest : GuideFixtures() {
         }
     }
 
-    /** This key written without the NULL its RSA identifier should have, as some certificates have it. */
-    private class NoParameters(
+    /** This key under another [algorithm] identifier, as some certificates have it. */
+    private class Rewritten(
         private val key: RSAPublicKey,
+        private val algorithm: ByteArray,
     ) : RSAPublicKey by key {
-        override fun getEncoded(): ByteArray {
-            val bits = key.encoded.let { it.copyOfRange(it.size - BIT_STRING_BYTES, it.size) }
-            return Der.seq(Der.seq(Der.oid("1.2.840.113549.1.1.1")), bits)
-        }
+        override fun getEncoded(): ByteArray =
+            Der.seq(algorithm, key.encoded.let { it.copyOfRange(it.size - BIT_STRING_BYTES, it.size) })
     }
 
     @Test
     fun `the guide's hash is the one revokt matches, of the key's bytes as the certificate has them`() {
         val keys = rsaKeys()
-        val usual = ca("Blocked CA", publicRoot, keys = keys)
-        val bare = KeyPair(NoParameters(keys.public as RSAPublicKey), keys.private)
-        val other = ca("Blocked CA", publicRoot, keys = bare)
-        assertFalse(keyHash(other.certificate) == keyHash(usual.certificate), "two encodings, two hashes")
-        assertEquals(hex(sha256(bare.public.encoded)), keyHash(other.certificate))
-        val server = leaf(usual, keys = rsaLeafKeys)
+        val algorithms =
+            listOf(
+                Der.seq(Der.oid("1.2.840.113549.1.1.1")), // without its NULL
+                Der.seq(Der.oid("2.5.8.1.1"), Der.NULL), // X.509's own `rsa`
+            )
+        val written = algorithms.map { KeyPair(Rewritten(keys.public as RSAPublicKey, it), keys.private) }
+        val issuers = (listOf(keys) + written).map { ca("Blocked CA", publicRoot, keys = it) }
+        val hashes = issuers.map { keyHash(it.certificate) }
+        assertEquals(issuers.map { hex(sha256(it.keys.public.encoded)) }, hashes)
+        assertEquals(issuers.size, hashes.toSet().size, "each encoding has its own hash")
+        val server = leaf(issuers[0], keys = rsaLeafKeys)
         starting().use { revokt ->
-            for (blocked in listOf(usual, other)) {
+            for (blocked in issuers) {
                 enforce(revokt, blocking(blocked.certificate))
-                for (issuer in listOf(usual, other)) {
-                    val verdict = revokt.evaluate(listOf(server, issuer.certificate), null, platform)
-                    val expected = if (issuer === blocked) setOf(Rule.POLICY) else emptySet()
-                    assertEquals(expected, verdict.rules, "${issuer === usual} ${blocked === usual}")
-                }
+                val refused =
+                    issuers.filter {
+                        Rule.POLICY in revokt.evaluate(listOf(server, it.certificate), null, platform).rules
+                    }
+                assertEquals(listOf(blocked), refused)
             }
         }
     }

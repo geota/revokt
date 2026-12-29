@@ -2014,6 +2014,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      presents a distrusted issuer and a cross-certificate for it under another root is accepted when that path is clean, though
      the platform may have validated the first. The cross-certificate is real: its issuer signed that name and key. A
      condition that holds for every root and position leaves only a path with no such key.
+     A condition judges the path the trust manager names, so a custom one must return the path it verified, never the list the server
+     sent. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
+     platform names that copy as the root. Conscrypt names its store's copy.
   21. **An exemption by anchor moves with the report.** A hit on one path can move `Verdict.path` to another under an anchor the
      policy exempts from another rule, `NO_SCTS` for example, and a rejection becomes an acceptance. This holds for a new
      OneCRL record as for a condition. The exemption says that anchor is fine, and the path to it is a real one.

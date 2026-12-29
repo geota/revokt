@@ -128,6 +128,8 @@ Good to know:
 - **It is the hash of the key's exact bytes.** The same key can be written in more than one way, and each has another hash. Another
   certificate of the CA is blocked too only if it has the key in the same bytes. Take the hash from every certificate of the CA you
   know, and list each one.
+- **Someone who has a blocked root's private key can write that key in another way** and send it as a new copy of the root. That helps
+  them only if the platform then names their copy as the root, and Android's Conscrypt names the copy in its own store.
 - **A CA can have several keys**, and a new key has a new hash. Block each one.
 - **A server can still work through another CA.** If its CA is also signed by a CA you did not block, and revokt knows that path, the
   connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.
@@ -312,6 +314,8 @@ this happens to your servers. These cases are known:
 - **Android, a trust manager of your own.** If you give revokt a simple `X509TrustManager`, without the `checkServerTrusted` that also
   takes a host name, it cannot always name the path. Those servers are refused. `revokt.validate()` warns about this with
   `CONDITION_ON_PLAIN_DELEGATE`.
+- **A trust manager of your own that names a path.** A condition judges the path your trust manager names. So it must return the path it
+  verified, never the list the server sent.
 - **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
   restarts. Exempt your private CA if this must never affect it.
 
