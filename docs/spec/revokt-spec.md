@@ -470,7 +470,7 @@ sealed class Finding {
 class PresentedChain private constructor(…) { val size: Int; fun der(i: Int): ByteArray; fun parsed(i: Int): Boolean; fun subject(i: Int): ByteArray; fun issuer(i: Int): ByteArray; fun spkiSha256(i: Int): ByteArray /* SHA-256 of the SPKI TLV */; fun serial(i: Int): ByteArray /* rawSerial: INTEGER content bytes as encoded, sign byte and leading zeros preserved */; fun dnsNames(i: Int): List<String> }   // every presented certificate in presented order, so index i is AlgorithmIdMismatch.certIndex's (for a verifiedPath, that path, each certificate the parser reads parsed; only the leaf when the path is NOT_DER, and none when the leaf does not parse); an entry revokt did not parse keeps its raw der(i), has parsed(i) false, and empty subject, issuer, spkiSha256 and serial and an empty dnsNames, so nothing matches it; equality is by each entry's bytes and parsed flag; ByteArray getters return copies; an index outside 0 until size throws IndexOutOfBoundsException
 fun interface Exemption { fun isExempt(context: ExemptionContext): Boolean   // pure; runs after policy mapping for fired REJECT rules on exemptable rules; a throw = not exempt + Finding.EngineError(EXEMPTION)
     companion object {                                                        // shipped helpers, commonMain, in the same file as Exemption (a companion cannot straddle source sets; they need only ByteArray, String and okio.ByteString); the enterprise-CA and §5.2-gap cases without hand-written lambdas
-        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (null for an L1/L2 or [M3] CT rule when that path is not in date, onecrl.md §4 "Exemptions", §5.7; reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
+        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (null for every rule when that path is not in date, onecrl.md §4 "Exemptions"; reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
         @JvmStatic fun hostIn(hosts: Collection<String>): Exemption          // each entry normalised as host' (§5.1 flow step 2); matches context.host, which on an HTTP/2-coalesced connection is the host OkHttp handshook for (§5.1); an entry that is not ASCII (pass the A-label), is empty after normalisation, starts with '.' or holds a '*' throws IllegalArgumentException when the exemption is made; an empty or null context.host never matches
         @JvmStatic fun hostSuffixIn(suffixes: Collection<String>): Exemption // host' equals a suffix or ends with "." + suffix; private CAs serve many subdomains; entries normalised and checked as for hostIn
         @JvmStatic fun platformOnly(): Exemption } }                         // context.path.reason == PLATFORM_ONLY; a null host or anchorSha256 never matches hostIn/anchorIn
@@ -1049,21 +1049,14 @@ combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
 | Fact | Unknown |
 |---|---|
 | `host.dns` | where there is no host, or it is neither a DNS name nor an IP address |
-| `root.certSha256` | where `context.path.anchorSha256` is null, where the path's last certificate is not known to be its root (§4.2 "A full test"), and where the path is not in date (onecrl.md §4 "In date") |
+| `root.certSha256` | where `context.path.anchorSha256` is null, and where the path's last certificate is not known to be its root (§4.2 "A full test") |
 | `path.platformOnly` | never |
 
-- `anchorSha256` is null for a path that is empty or ends at a preload certificate, and wherever this spec hides it: on a path that is not
-  in date for `POLICY`, an L1, L2 or CT rule and the two rules of the dates, and for those two in the other cases §4.2 "Exemptions" names.
+- `anchorSha256` is null for a path that is empty or ends at a preload certificate, on one that is not in date (onecrl.md §4 "Exemptions", which
+  says what that costs), and for the two rules of the dates in the other cases §4.2 "Exemptions" names. `!=` and `!` do not lift there either.
 - The last certificate must be known to be the root for every rule, not only for those of the dates. So an intermediate that a
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host. revokt works out whether it is known only
   when a compiled exemption asks.
-- **The path must be in date for every rule**, also for those whose exemptions see `anchorSha256` on a path that is not. Such a path is not the
-  platform's: a server could put an expired cross-certificate of the exempt root before its own chain, and the root would lift a rule for
-  another root's certificate. `!=` and `!` do not lift there either. The path the platform names and a `verifiedPath` count as in date, so
-  `MTC_UNCHECKED` never fires on one that is not.
-- What that costs: with a wrong clock no exemption by root holds on a path the walker built. And a private CA's server that still sends its expired intermediate before the
-  renewed one is exempt only if revokt looks for a second path, which it does with a generation of the denylist, OneCRL or a CRLSet, a source of the CT log list, a
-  condition or the distrust dates. Mozilla's feed brings two of them. Without any, the first path counts, so the renewed certificate must come first (`CompiledExemptionStageTest`).
 - `NO_ISSUER` fires on an empty path, so an exemption of it that needs `root.certSha256` never lifts it.
 - `root.certSha256` names one certificate. A root renewed with the same key has another hash and is not exempt.
 
@@ -1071,7 +1064,7 @@ combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
 helpers it is made of. Elsewhere there are two differences, and one made of the four helpers' questions with `&&` and `||` alone never lifts more
 than they do (`CompiledExemptionTest`). With a negation in any form, `== false` too, it can: an IP address is outside every domain. `hostIn` and `hostSuffixIn` compare any text as it was listed, an IP address too, where a compiled exemption can
 name no address and takes any other text for an unknown host, so it does not match there. And `anchorIn` takes the path's last certificate as
-it is, for all but the rules of the dates, and on a path that is not in date too, for the rules that do not hide it there.
+it is, for all but the rules of the dates.
 
 **It must name something.** `compileExemption` and `parse` refuse an exemption that lifts a rule for a host and a root that are both not
 listed in its table, for either value of `path.platformOnly`, and one whose table lifts nothing. The table is checked, so it does not matter how the
@@ -1772,7 +1765,7 @@ reported. It runs under every policy, also one that allows its rules. The first 
   ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
   A public root that the app keeps in its own trust store and the platform does not ship counts as added under the same conditions (§4.1), so CT does not judge it. One the platform stops shipping
   while an instance runs is `UNKNOWN` to that instance, and added for one made later.
-- **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for an L1 or L2 rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).
+- **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for every rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).
   So under `STRICT` a private CA fails when the platform accepts its chain and revokt finds no path in date. Its operator then renews the intermediate,
   or the app exempts the rules by host.
 - **A path in date beside an expired one:** a server may send its expired and its renewed intermediate. So when the first path is out of date, a source of `CT_LOGS`
