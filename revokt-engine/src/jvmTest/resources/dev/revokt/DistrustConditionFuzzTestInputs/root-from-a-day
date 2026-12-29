@@ -1,0 +1,1 @@
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.spkiSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" && leaf.notBefore > timestamp(\"2026-12-31T23:59:59Z\")","axes":{"cert.isIssuer":[false,true],"leaf.notBefore":[1798761600],"root.spkiSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"distrusts":"20"}

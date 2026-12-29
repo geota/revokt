@@ -6,6 +6,10 @@ package dev.revokt
 import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.policy.Answer
+import dev.revokt.engine.policy.KeyFacts
+import dev.revokt.engine.policy.LeafFacts
+import dev.revokt.engine.policy.RootFacts
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,7 +37,8 @@ class ConditionGoldenTest {
                 Case(lines[0], lines.drop(1).associate { it.substringBefore(' ') to it.substringAfter(' ') })
             }
 
-    /** The answers for one key: as the leaf, then as an issuer, each under a shipped, an added and an unknown root. */
+    /** The answers for one key: as the leaf, then as an issuer, each under a shipped, an added and an unknown root. The
+     * keys have no RSA modulus, the leaf is [LEAF] and a known root's key is [ROOT]. */
     private fun answers(
         condition: DistrustCondition,
         spki: ByteArray,
@@ -42,14 +47,15 @@ class ConditionGoldenTest {
         val hash = spki.toByteString().sha256()
         return listOf(false, true).joinToString(" ") { isIssuer ->
             listOf(true, false, null).joinToString("") {
-                if (condition.distrusts(key, hash, isIssuer, it) == Answer.NONE) "-" else "x"
+                val root = RootFacts(it, ROOT.takeIf { _ -> it != null })
+                if (condition.distrusts(KeyFacts(key, hash) { null }, isIssuer, LEAF, root) == Answer.NONE) "-" else "x"
             }
         }
     }
 
     @Test
     fun `the JSON of every release loads, is written back the same, and gives the same answers`() {
-        assertEquals(4, cases.size)
+        assertEquals(7, cases.size)
         for (case in cases) {
             val condition = DistrustCondition.parse(case.json)
             assertEquals(case.json, condition.toJson())
@@ -74,6 +80,10 @@ class ConditionGoldenTest {
 
     private companion object {
         const val EC = "1.2.840.10045.2.1"
+
+        /** Valid from 2027-01-01T00:00:00Z for 200 days and a second, as RFC 5280 counts. */
+        val LEAF = LeafFacts(1_798_761_600_000, 1_798_761_600_000 + 17_280_000_000)
+        val ROOT = "0a".repeat(32).decodeHex()
 
         fun spki(
             oid: String,

@@ -68,6 +68,16 @@ internal object Conditions {
                 }.sorted().joinToString { "\"$it\"" }}]]},""" +
                 """"distrusts":"8"}""",
         )
+
+    /** `!cert.isIssuer && root.spkiSha256 == ... && leaf.notBefore >= ...`: [root]'s key, and [second] since 1970. */
+    fun dated(
+        root: FixtureCert,
+        second: Long,
+    ): DistrustCondition =
+        DistrustCondition.parse(
+            """{"conditionFormat":1,"facts":1,"expression":"dated","axes":{"cert.isIssuer":[false,true],""" +
+                """"leaf.notBefore":[$second],"root.spkiSha256":[["${root.keyHash.hex()}"]]},"distrusts":"20"}""",
+        )
 }
 
 /** This policy with [condition]. */
@@ -137,6 +147,13 @@ internal class ConditionWorld {
     fun p256SelfIssued(): FixtureCert = w.name("leaf.example").let { w.endEntity("self", it, it, P256_SPKI) }
 
     fun <T> expired(block: () -> T): T = w.withValidity(validity("250101000000Z", "270101000000Z"), block)
+
+    /** What [block] makes is valid from [from] to [to], each as a UTCTime. */
+    fun <T> valid(
+        from: String,
+        to: String,
+        block: () -> T,
+    ): T = w.withValidity(validity(from, to), block)
 
     private fun validity(
         from: String,

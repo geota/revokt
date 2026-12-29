@@ -8,6 +8,7 @@ import dev.cel.compiler.CelCompilerFactory
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
+import java.time.Instant
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,6 +23,10 @@ class RevoktCelTest {
         val isIssuer: Boolean,
         val isSystem: Boolean,
         val hash: String?,
+        val bits: Long = 0,
+        val from: Long = 0,
+        val lifetime: Long = 0,
+        val root: String? = null,
     ) {
         val facts =
             mapOf(
@@ -29,6 +34,10 @@ class RevoktCelTest {
                 "cert.isIssuer" to isIssuer,
                 "root.isSystem" to isSystem,
                 "cert.spkiSha256" to (hash ?: "f".repeat(64)),
+                "cert.rsaBits" to bits,
+                "leaf.notBefore" to Instant.ofEpochSecond(from),
+                "leaf.lifetimeSeconds" to lifetime,
+                "root.spkiSha256" to (root ?: "f".repeat(64)),
             )
     }
 
@@ -39,6 +48,27 @@ class RevoktCelTest {
             }
         }
 
+    /**
+     * A value on each side of every number and time an expression of [Generator.valued] names, and that itself, with a key
+     * of each kind it tells apart; a key that is not RSA has every length too, which no condition can tell.
+     */
+    private val valued =
+        listOf("RSA", "EC_P256", "ED448").flatMap { key ->
+            listOf(false, true).flatMap { issuer ->
+                listOf(false, true).flatMap { system ->
+                    near(BITS).flatMap { bits ->
+                        near(TIMES).flatMap { from ->
+                            near(LIVES).flatMap { life ->
+                                listOf(A, null).map { Input(key, issuer, system, null, bits, from, life, it) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    private fun near(literals: List<Long>): List<Long> = literals.flatMap { listOf(it - 1, it, it + 1) }
+
     /** The compiled form read by its definition (spec §4.1), apart from the engine's reader: the answer for an input. */
     private class Table(
         json: String,
@@ -47,6 +77,18 @@ class RevoktCelTest {
         private val hex = json.substringAfterLast("\"distrusts\":\"").removeSuffix("\"}")
         private val keys = groups("cert.key")
         private val hashes = groups("cert.spkiSha256")
+        private val roots = groups("root.spkiSha256")
+
+        /** The first values of a number's ranges but the first range's. */
+        private fun starts(fact: String): List<Long>? =
+            axes
+                .substringAfter("\"$fact\":[", "")
+                .substringBefore("]")
+                .takeIf { it.isNotEmpty() }
+                ?.split(",")
+                ?.map { it.toLong() }
+
+        private val numbers = listOf("cert.rsaBits", "leaf.notBefore", "leaf.lifetimeSeconds").map(::starts)
 
         private fun groups(fact: String): List<List<String>>? =
             axes
@@ -78,6 +120,10 @@ class RevoktCelTest {
             if ("\"cert.isIssuer\":[false,true]" in axes) axis(2, if (input.isIssuer) 1 else 0)
             if ("\"root.isSystem\":[false,true]" in axes) axis(2, if (input.isSystem) 1 else 0)
             hashes?.let { names(it, input.hash) }
+            for ((starts, value) in numbers.zip(listOf(input.bits, input.from, input.lifetime))) {
+                starts?.let { axis(it.size + 1, it.count { start -> start <= value }) }
+            }
+            roots?.let { names(it, input.root) }
             return hex[at / 4].digitToInt(16) and (8 shr at % 4) != 0
         }
     }
@@ -133,6 +179,186 @@ class RevoktCelTest {
         for ((expression, matches) in accepted) {
             assertAnswers(expression, matches)
         }
+    }
+
+    private fun assertCompiled(
+        expression: String,
+        tail: String,
+    ) {
+        val json = RevoktCel.compile(expression).toJson()
+        assertTrue(json.endsWith(""""axes":{$tail"}"""), "$expression: $json")
+    }
+
+    @Test
+    fun `cel compiles numbers, times and the root's key`() {
+        val bits = """"cert.key":[["RSA"]],"cert.rsaBits":"""
+        val rsa = """cert.key == "RSA" &&"""
+        val time = """timestamp("2027-01-01T00:00:00Z")"""
+        val at = 1_798_761_600L
+        val compiled =
+            mapOf(
+                "$rsa cert.rsaBits < 2048" to """$bits[2048]},"distrusts":"8""",
+                "$rsa 2048 > cert.rsaBits" to """$bits[2048]},"distrusts":"8""",
+                "$rsa cert.rsaBits <= 2047" to """$bits[2048]},"distrusts":"8""",
+                "$rsa !(cert.rsaBits >= 0x800)" to """$bits[2048]},"distrusts":"8""",
+                "$rsa cert.rsaBits > 2048" to """$bits[2049]},"distrusts":"4""",
+                "$rsa cert.rsaBits == 2048" to """$bits[2048,2049]},"distrusts":"40""",
+                "$rsa cert.rsaBits != 2048" to """$bits[2048,2049]},"distrusts":"a0""",
+                "$rsa cert.rsaBits in [2048, 2049, 4096]" to """$bits[2048,2050,4096,4097]},"distrusts":"500""",
+                "leaf.notBefore >= $time" to """"leaf.notBefore":[$at]},"distrusts":"4""",
+                "$time < leaf.notBefore" to """"leaf.notBefore":[${at + 1}]},"distrusts":"4""",
+                "leaf.notBefore in [$time]" to """"leaf.notBefore":[$at,${at + 1}]},"distrusts":"4""",
+                "leaf.notBefore > timestamp('1970-01-01T00:00:00Z')" to """"leaf.notBefore":[1]},"distrusts":"4""",
+                "leaf.notBefore >= timestamp('9999-12-31T23:59:59Z')" to
+                    """"leaf.notBefore":[253402300799]},"distrusts":"4""",
+                "leaf.notBefore >= timestamp('2028-02-29T23:59:59Z')" to
+                    """"leaf.notBefore":[1835481599]},"distrusts":"4""",
+                "leaf.lifetimeSeconds >= 17280000" to """"leaf.lifetimeSeconds":[17280000]},"distrusts":"4""",
+                "leaf.lifetimeSeconds == 0" to """"leaf.lifetimeSeconds":[1]},"distrusts":"8""",
+                "leaf.lifetimeSeconds == ${Long.MAX_VALUE}" to
+                    """"leaf.lifetimeSeconds":[${Long.MAX_VALUE}]},"distrusts":"4""",
+                "root.spkiSha256 in ['$B', '$A']" to """"root.spkiSha256":[["$A","$B"]]},"distrusts":"8""",
+                "root.spkiSha256 != '$A'" to """"root.spkiSha256":[["$A"]]},"distrusts":"4""",
+            )
+        for ((expression, tail) in compiled) assertCompiled(expression, tail)
+    }
+
+    @Test
+    fun `cel refuses a number, a time and an order that the language does not have`() {
+        val rsa = "cert.isIssuer || cert.key == 'RSA' &&"
+        val times =
+            listOf(
+                "2027-01-01",
+                "2027-01-01T00:00:00",
+                "2027-01-01T00:00:00z",
+                "2027-01-01T00:00:00.5Z",
+                "2027-01-01T00:00:00+00:00",
+                "2027-01-01T01:00:00+01:00",
+                "2027-1-1T00:00:00Z",
+                "2027-02-29T00:00:00Z",
+                "2027-02-30T00:00:00Z",
+                "2027-13-01T00:00:00Z",
+                "2027-01-01T24:00:00Z",
+                "2016-12-31T23:59:60Z",
+                "1969-12-31T23:59:59Z",
+                "10000-01-01T00:00:00Z",
+                "0000-01-01T00:00:00Z",
+                "",
+            )
+        val refused =
+            times.map { "cert.isIssuer && leaf.notBefore >= timestamp('$it')" } +
+                listOf(
+                    "$rsa cert.rsaBits < -1",
+                    "$rsa cert.rsaBits < 2048u",
+                    "$rsa cert.rsaBits < 2048.0",
+                    "$rsa cert.rsaBits < '2048'",
+                    "$rsa cert.rsaBits < 9223372036854775808",
+                    "$rsa cert.rsaBits < 2047 + 1",
+                    "$rsa cert.rsaBits < int('2048')",
+                    "$rsa cert.rsaBits < cert.rsaBits",
+                    "$rsa cert.rsaBits < leaf.lifetimeSeconds",
+                    "$rsa cert.rsaBits in [2048, -1]",
+                    "$rsa cert.rsaBits + 1 < 2048",
+                    "leaf.notBefore",
+                    "leaf.notBefore >= 1798761600",
+                    "leaf.notBefore >= '2027-01-01T00:00:00Z'",
+                    "leaf.notBefore >= timestamp(1798761600)",
+                    "leaf.notBefore >= timestamp(timestamp('2027-01-01T00:00:00Z'))",
+                    "leaf.notBefore >= timestamp(cert.key)",
+                    "leaf.notBefore >= leaf.notBefore",
+                    "leaf.notBefore >= timestamp('2027-01-01T00:00:00Z') + duration('1s')",
+                    "leaf.notBefore.getFullYear() == 2027",
+                    "leaf.notBefore in [timestamp(1798761600)]",
+                    "leaf.notAfter >= timestamp('2027-01-01T00:00:00Z')",
+                    "leaf.lifetimeSeconds > duration('1s')",
+                    "cert.isIssuer || timestamp('2027-01-01T00:00:00Z') < timestamp('2027-01-02T00:00:00Z')",
+                    "cert.isIssuer || timestamp('2027-01-01T00:00:00Z') == timestamp('2027-01-01T00:00:00Z')",
+                    "cert.isIssuer || 1 < 2",
+                    "cert.isIssuer || 1 in [1]",
+                    "cert.isIssuer < root.isSystem",
+                    "cert.isIssuer < true",
+                    "root.spkiSha256 == 'AB'",
+                    "root.spkiSha256 == cert.spkiSha256",
+                    "root.spkiSha256 > '$A'",
+                    "'$A' <= cert.spkiSha256",
+                    "cert.key >= 'RSA'",
+                    // Distrusts nothing, or everything.
+                    "leaf.lifetimeSeconds < 0",
+                    "leaf.lifetimeSeconds >= 0",
+                    "leaf.notBefore > timestamp('9999-12-31T23:59:59Z')",
+                )
+        for (expression in refused) {
+            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+        }
+    }
+
+    @Test
+    fun `cel refuses an RSA length that the key's algorithm does not guard`() {
+        for (expression in listOf(
+            "cert.rsaBits < 2048",
+            "cert.isIssuer && cert.rsaBits < 2048",
+            "cert.key != \"EC_P256\" && cert.rsaBits < 2048",
+            "cert.key in [\"RSA\", \"ML_DSA\"] && cert.rsaBits < 2048",
+            "cert.key == \"RSA\" ? cert.isIssuer : cert.rsaBits < 2048",
+        )) {
+            val e = assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+            assertTrue("cert.key == \"RSA\" &&" in e.message.orEmpty(), e.message)
+        }
+        RevoktCel.compile("cert.rsaBits < 2048 && cert.key == \"RSA\"")
+        RevoktCel.compile("cert.key != \"RSA\" || cert.rsaBits < 2048")
+        RevoktCel.compile("cert.key == \"RSA\" ? cert.rsaBits < 2048 : cert.isIssuer")
+    }
+
+    @Test
+    fun `cel refuses more than 16384 combinations and says which facts have them`() {
+        val times = (1..60).joinToString(",") { "timestamp('2027-01-01T00:00:%02dZ')".format(it - 1) }
+        val lives = (1..70).joinToString(",") { "${it * 2}" }
+        val e =
+            assertFailsWith<IllegalArgumentException> {
+                RevoktCel.compile("leaf.notBefore in [$times] && leaf.lifetimeSeconds in [$lives]")
+            }
+        assertTrue("leaf.lifetimeSeconds has 141" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
+    fun `cel table equals direct evaluation for generated expressions over every fact`() {
+        val compiler =
+            CelCompilerFactory
+                .standardCelCompilerBuilder()
+                .addVar("cert.key", SimpleType.STRING)
+                .addVar("cert.isIssuer", SimpleType.BOOL)
+                .addVar("root.isSystem", SimpleType.BOOL)
+                .addVar("cert.rsaBits", SimpleType.INT)
+                .addVar("leaf.notBefore", SimpleType.TIMESTAMP)
+                .addVar("leaf.lifetimeSeconds", SimpleType.INT)
+                .addVar("root.spkiSha256", SimpleType.STRING)
+                .build()
+        val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
+        var compiled = 0
+        var unguarded = 0
+        for (seed in 0 until 400) {
+            val generated = Generator(Random(seed), valued = true).bool(4)
+            val what = "seed $seed: ${generated.text}"
+            val program = runtime.createProgram(compiler.compile(generated.text).ast)
+            val direct = valued.associateWith { program.eval(it.facts) as Boolean }
+            for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
+            val others = direct.entries.filter { it.key.key != "RSA" }.groupBy { it.key.facts - "cert.rsaBits" }
+            val needsLength = others.values.any { alike -> alike.distinctBy { it.value }.size > 1 }
+            val condition =
+                try {
+                    RevoktCel.compile(generated.text)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            assertEquals(!needsLength && direct.values.toSet().size == 2, condition != null, what)
+            if (needsLength) unguarded++
+            if (condition == null) continue
+            val table = Table(condition.toJson())
+            for ((input, answer) in direct) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+            assertEquals(condition, DistrustCondition.parse(condition.toJson()), what)
+            compiled++
+        }
+        assertTrue(compiled > 200 && unguarded > 20, "$compiled compiled and $unguarded need a length")
     }
 
     @Test
@@ -241,6 +467,9 @@ class RevoktCelTest {
             "(\"RSA\" != cert.key)" to 248,
             "(cert.isIssuer == true)" to 248,
             "(cert.key in [\"RSA\"])" to 247,
+            "(leaf.lifetimeSeconds < 60)" to 248,
+            "(leaf.notBefore < timestamp('2027-01-01T00:00:00Z'))" to 247,
+            "(leaf.notBefore in [timestamp('2027-01-01T00:00:00Z')])" to 246,
         )) {
             RevoktCel.compile("!".repeat(most) + compared)
             assertFailsWith<IllegalArgumentException>(compared) { RevoktCel.compile("!".repeat(most + 1) + compared) }
@@ -357,9 +586,10 @@ class RevoktCelTest {
 
     private class Generator(
         private val random: Random,
+        private val valued: Boolean = false,
     ) {
         fun bool(depth: Int): Generated {
-            if (depth == 0 || random.nextInt(11) < 5) return leaf()
+            if (depth == 0 || random.nextInt(11) < 5) return if (valued) valued() else leaf()
             val a = bool(depth - 1)
             val b = bool(depth - 1)
             return when (random.nextInt(6)) {
@@ -400,6 +630,46 @@ class RevoktCelTest {
                 else -> comparison("cert.spkiSha256", HASHES) { it.hash }
             }
 
+        /** A leaf over the facts that [RevoktCelTest.valued] gives values. */
+        private fun valued(): Generated =
+            when (random.nextInt(9)) {
+                0 -> Generated("cert.isIssuer") { it.isIssuer }
+                1 -> Generated("root.isSystem") { it.isSystem }
+                2 -> comparison("cert.key", listOf("RSA", "ED448")) { it.key }
+                3 -> comparison("root.spkiSha256", listOf(A)) { it.root }
+                4 -> number("leaf.lifetimeSeconds", LIVES, Long::toString) { it.lifetime }
+                5, 6 -> number("leaf.notBefore", TIMES, { "timestamp(\"${Instant.ofEpochSecond(it)}\")" }) { it.from }
+                else -> length()
+            }
+
+        /** A comparison of the RSA length, guarded but for one in eight. */
+        private fun length(): Generated {
+            val bits = number("cert.rsaBits", BITS, Long::toString) { it.bits }
+            if (random.nextInt(8) == 0) return bits
+            return Generated("(cert.key == \"RSA\" && ${bits.text})") { it.key == "RSA" && bits.value(it) }
+        }
+
+        private fun number(
+            fact: String,
+            literals: List<Long>,
+            write: (Long) -> String,
+            value: (Input) -> Long,
+        ): Generated {
+            val n = literals.random(random)
+            val text = write(n)
+            return when (random.nextInt(9)) {
+                0 -> Generated("$fact < $text") { value(it) < n }
+                1 -> Generated("$fact <= $text") { value(it) <= n }
+                2 -> Generated("$fact > $text") { value(it) > n }
+                3 -> Generated("$fact >= $text") { value(it) >= n }
+                4 -> Generated("$text < $fact") { n < value(it) }
+                5 -> Generated("$text >= $fact") { n >= value(it) }
+                6 -> Generated("$fact == $text") { value(it) == n }
+                7 -> Generated("$text != $fact") { value(it) != n }
+                else -> Generated("$fact in ${literals.map(write)}") { value(it) in literals }
+            }
+        }
+
         private fun comparison(
             fact: String,
             literals: List<String>,
@@ -432,5 +702,8 @@ class RevoktCelTest {
         val B = "b1".repeat(32)
         val C = "2c".repeat(32)
         val HASHES = listOf(B, A, C)
+        val BITS = listOf(2_048L, 3_072L)
+        val TIMES = listOf(1_798_761_600L, 1_830_297_600L)
+        val LIVES = listOf(17_280_000L)
     }
 }

@@ -59,3 +59,45 @@ ML-DSA-65 --- ---
 SLH-DSA-SHA2-128s --- ---
 ML-DSA-next --- ---
 DSA --- ---
+
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.spkiSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" && leaf.notBefore > timestamp(\"2026-12-31T23:59:59Z\")","axes":{"cert.isIssuer":[false,true],"leaf.notBefore":[1798761600],"root.spkiSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"distrusts":"20"}
+RSA xxx ---
+P-256 xxx ---
+P-384 xxx ---
+P-521 xxx ---
+brainpoolP256r1 xxx ---
+EC-no-curve xxx ---
+Ed25519 xxx ---
+Ed448 xxx ---
+ML-DSA-65 xxx ---
+SLH-DSA-SHA2-128s xxx ---
+ML-DSA-next xxx ---
+DSA xxx ---
+
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.key == \"RSA\" && cert.rsaBits < 2048","axes":{"cert.key":[["RSA"]],"cert.isIssuer":[false,true],"cert.rsaBits":[2048]},"distrusts":"20"}
+RSA --- xxx
+P-256 --- ---
+P-384 --- ---
+P-521 --- ---
+brainpoolP256r1 --- ---
+EC-no-curve --- ---
+Ed25519 --- ---
+Ed448 --- ---
+ML-DSA-65 --- ---
+SLH-DSA-SHA2-128s --- ---
+ML-DSA-next --- ---
+DSA --- ---
+
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.isSystem && leaf.lifetimeSeconds >= 17280000","axes":{"cert.isIssuer":[false,true],"root.isSystem":[false,true],"leaf.lifetimeSeconds":[17280000]},"distrusts":"10"}
+RSA x-x ---
+P-256 x-x ---
+P-384 x-x ---
+P-521 x-x ---
+brainpoolP256r1 x-x ---
+EC-no-curve x-x ---
+Ed25519 x-x ---
+Ed448 x-x ---
+ML-DSA-65 x-x ---
+SLH-DSA-SHA2-128s x-x ---
+ML-DSA-next x-x ---
+DSA x-x ---
