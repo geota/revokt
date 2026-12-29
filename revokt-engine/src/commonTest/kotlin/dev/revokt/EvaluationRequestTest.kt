@@ -147,6 +147,7 @@ class EvaluationRequestTest {
                 "verifiedPath" to { verifiedPath(listOf(der(1), der(4))) },
                 "host" to { host(null) },
                 "nowMillis" to { nowMillis(1) },
+                "tlsScts" to { tlsScts(byteArrayOf(0, 1, 2)) },
             )
         for ((field, change) in changed) {
             assertNotEquals(base, change(base.newBuilder()).build(), field)
@@ -159,7 +160,52 @@ class EvaluationRequestTest {
         val leaf = der(1).toByteString().sha256().hex()
         assertTrue(text.startsWith("EvaluationRequest(presented=[$leaf, "), text)
         assertTrue("verifiedPath=[$leaf, " in text, text)
-        assertTrue("host=Corp.Example., nowMillis=1700000000000)" in text, text)
+        assertTrue("host=Corp.Example., nowMillis=1700000000000, tlsScts=not observed)" in text, text)
         assertTrue(der(1).toByteString().hex() !in text, text)
+    }
+
+    @Test
+    fun `the TLS extension's SCTs are not observed, none or bytes, and stay so`() {
+        val unset = request()
+        val none = request().newBuilder().tlsScts(ByteArray(0)).build()
+        val some = request().newBuilder().tlsScts(byteArrayOf(0, 1, 2)).build()
+        assertNull(unset.tlsScts, "the default")
+        assertEquals(0, none.tlsScts?.size)
+        assertEquals(byteArrayOf(0, 1, 2).toByteString(), some.tlsScts)
+        for (r in listOf(unset, none, some)) {
+            assertEquals(r, r.newBuilder().build())
+            assertEquals(r.tlsScts, r.newBuilder().build().tlsScts)
+        }
+        assertEquals(3, setOf(unset, none, some).size, "three different requests")
+        assertNotEquals(some, some.newBuilder().tlsScts(byteArrayOf(0, 1, 3)).build(), "as long, but not equal")
+        assertEquals(unset, some.newBuilder().tlsScts(null).build(), "null takes them back")
+        assertTrue(none.toString().endsWith("tlsScts=0 bytes)"), none.toString())
+        val shared = unset.toString().removeSuffix("tlsScts=not observed)")
+        assertEquals("${shared}tlsScts=3 bytes)", some.toString(), "nothing else in the text changed")
+    }
+
+    @Test
+    fun `the TLS extension's SCTs are copied`() {
+        val list = byteArrayOf(0, 1, 2)
+        val builder = EvaluationRequest.Builder().presented(listOf(der(1))).tlsScts(list)
+        list[2] = 9
+        assertEquals(byteArrayOf(0, 1, 2).toByteString(), builder.build().tlsScts)
+    }
+
+    @Test
+    fun `build throws for more SCT bytes than a list can hold`() {
+        val builder = EvaluationRequest.Builder().presented(listOf(der(1)))
+        assertEquals(
+            65_537,
+            builder
+                .tlsScts(ByteArray(65_537))
+                .build()
+                .tlsScts
+                ?.size,
+        )
+        builder.tlsScts(ByteArray(65_538))
+        val e = assertFailsWith<IllegalArgumentException> { builder.build() }
+        assertEquals("tlsScts holds more than 65537 bytes, the most an SCT list and its length can", e.message)
+        assertNull(builder.tlsScts(null).build().tlsScts, "a later call replaces it")
     }
 }

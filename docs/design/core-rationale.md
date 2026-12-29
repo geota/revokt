@@ -179,8 +179,8 @@ reuses an anchor until its nine-signer limit while it uses each presented certif
 wrong.
 
 **The 5-arg `checkServerTrusted`.** It would close the CT gap only with the TLS SCT bytes, which app code cannot read
-from a platform Conscrypt session, so 0.3 only records, per image, whether it is public; using it waits for M3's CT
-layer.
+from a platform Conscrypt session, so revokt only records, per image, whether it is public, and its CT layer does not call
+it ([android.md](../spec/android.md)).
 
 ## 5.4 Ktor engine caveats
 

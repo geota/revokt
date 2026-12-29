@@ -43,7 +43,7 @@ import kotlin.time.TimeSource
  * the preload set the index read at flow step 2 holds (spec §7.4 "The preload set"), null when it holds none, and
  * [origins] the roots the platform ships, from the same index (§4.1), read for a condition and for Certificate
  * Transparency. [tlsScts] is the TLS extension's SCT list as received (§5.7), empty when none was sent and null when the
- * caller did not say, which is every caller until a request can carry it.
+ * caller did not see it, as a trust manager never does.
  *
  * A trust manager's certificates are read from the platform's on demand, by `decide` (spec §5.3), so inside the
  * catch boundary (§5.5).

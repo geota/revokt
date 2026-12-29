@@ -59,8 +59,8 @@ public class RevoktPolicy private constructor(
          * Rejects everything but `NOT_COVERED` (§8). Certificate Transparency is among it only where a source provides the log
          * list, as `MozillaRemoteSettings` does: with a seed or other sources alone the three CT rules never fire, and
          * `validate()` warns with [DiagnosticCode.CT_REJECTS_WITHOUT_LIST] (§5.7).
-         * They do not judge a chain to a root the app or the user added, a public root in the app's own trust store that the
-         * platform does not ship included.
+         * They do not judge a chain that is in date and ends at a root revokt knows the app or the user added, a public root
+         * in the app's own trust store that the platform does not ship included.
          */
         @JvmField public val STRICT: RevoktPolicy = RevoktPolicy(PolicyForm.of(Preset.STRICT))
     }

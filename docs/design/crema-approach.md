@@ -17,6 +17,6 @@ Not normative. Moved out of the spec's §12 at revision 59 (#216), as it stood a
 Recommendation: ship **Phase 0 in crema now**; build revokt with the Kotlin engine, which stays
 published regardless. **Publication trigger** for `revokt-engine-upki`: if upki's library API
 (`RevocationCheckInput::new`, `Store::check`) is stable, the `upki` crate builds for Android targets
-under cargo-ndk, and upki gains verify-time CT or MTC evaluation before M3 starts, publish
+under cargo-ndk, and upki gains verify-time CT or MTC evaluation, publish
 `revokt-engine-upki` with `revokt-upki-shim` as a separately licensed artifact and re-evaluate a
-separate CT/MTC evaluator seam backed by upki for M3 onward (upki v1.0.3 has no MTC code, and an MTC now takes the ordinary flow, spec §5.1); `RevocationEngine` stays CRLite-only (the query ABI is ours, so upki's C ABI is no longer a condition).
+separate CT/MTC evaluator seam backed by upki (M3's CT layer was built in Kotlin instead, with no such seam; upki v1.0.3 has no MTC code, and an MTC now takes the ordinary flow, spec §5.1); `RevocationEngine` stays CRLite-only (the query ABI is ours, so upki's C ABI is no longer a condition).

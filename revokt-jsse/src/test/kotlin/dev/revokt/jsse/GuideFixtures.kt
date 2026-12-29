@@ -10,13 +10,12 @@ import java.io.File
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 
-/** The blocks of docs/guide/distrusting-keys.md, read from the page itself, so there is no second copy (spec test-plan.md). */
-internal object Guide {
-    private const val PATH = "docs/guide/distrusting-keys.md"
-    private val CONDITION = Regex("<!-- condition: ([a-z0-9-]+) -->")
-    private val SNIPPET = Regex("<!-- snippet: (\\S+)#([a-z]+) -->")
+/** The blocks of the page at [path], read from the page itself, so there is no second copy (spec test-plan.md). */
+internal open class GuidePage(
+    path: String,
+) {
     private val root = File(checkNotNull(System.getProperty("revokt.guideRoot")) { "revokt.guideRoot" })
-    val lines: List<String> = root.resolve(PATH).readLines()
+    val lines: List<String> = root.resolve(path).readLines()
 
     /** One fenced block: its [language], its [text] without the fence's indent, and the last non-blank line [before] it. */
     class Block(
@@ -65,17 +64,28 @@ internal object Guide {
 
     /** The guide's Kotlin by region name, and the same regions of the source file each block names. */
     val snippets: Map<String, Pair<String, String>> =
-        blocks.filter { it.language == "kotlin" }.associate { block ->
-            val (file, region) =
-                checkNotNull(SNIPPET.matchEntire(block.before)) { "no source: ${block.text}" }.destructured
-            // By lines: a Windows checkout has CRLF.
-            val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
-            val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
-            region to (block.text to tested.trimEnd())
+        buildMap {
+            for (block in blocks.filter { it.language == "kotlin" }) {
+                val (file, region) =
+                    checkNotNull(SNIPPET.matchEntire(block.before)) { "no source: ${block.text}" }.destructured
+                // By lines: a Windows checkout has CRLF.
+                val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
+                val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
+                check(put(region, block.text to tested.trimEnd()) == null) { "$region twice" }
+            }
         }
 
     fun json(name: String): String = conditions.getValue(name).json
+
+    private companion object {
+        val CONDITION = Regex("<!-- condition: ([a-z0-9-]+) -->")
+        val SNIPPET = Regex("<!-- snippet: (\\S+)#([a-z]+) -->")
+    }
 }
+
+internal object Guide : GuidePage("docs/guide/distrusting-keys.md")
+
+internal object CtGuide : GuidePage("docs/guide/certificate-transparency.md")
 
 /** The JDK's trust, on a platform that ships [roots]. */
 internal class Shipping(

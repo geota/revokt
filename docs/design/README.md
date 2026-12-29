@@ -17,7 +17,7 @@ there; until then a note may be stale, and the spec wins.
 | [condition-facts.md](condition-facts.md) | More CEL, before 1.0 | #81, #84: key hashes, RSA length, dates and the host in conditions; exemptions in CEL (a design) |
 | [distrust.md](distrust.md) | M4 | distrust dates per anchor, and telling a public anchor from a private one (a design) |
 | [merkle-tree-certificates.md](merkle-tree-certificates.md) | M5 | Merkle Tree Certificates as X.509 (a design) |
-| [certificate-transparency.md](certificate-transparency.md) | M3 | the CT policy over Mozilla's log list (a design) |
+| [certificate-transparency.md](certificate-transparency.md) | M3 | the CT policy over Mozilla's log list (built) |
 | [walker-pseudocode.md](walker-pseudocode.md) | 0.2, explanatory | §5.1: the `reconstruct` pseudocode; the code and the §9.1 properties are normative |
 | [mirror-and-system-cache.md](mirror-and-system-cache.md) | cut by #218 | §7.3 |
 | [fetcher-policy.md](fetcher-policy.md) | cut by #219 | §8 |

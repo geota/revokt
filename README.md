@@ -24,8 +24,8 @@ revokt reads Mozilla's signed
 [CRLite](https://blog.mozilla.org/security/2020/01/09/crlite-part-1-all-web-pki-revocations-compressed/) filters and
 checks each server certificate in a full TLS handshake against them. It runs after the platform verifier, looks
 revocation up in local data, and installs into OkHttp or Ktor (OkHttp, Java, Android, and CIO on the JVM) with one line each. It also applies OneCRL,
-Chrome's CRLSets, Mozilla's distrust dates and your own rules about which keys to trust. Certificate Transparency is
-next.
+Chrome's CRLSets, Mozilla's distrust dates and your own rules about which keys to trust, and it checks Certificate
+Transparency.
 
 > [!WARNING]
 > **revokt is not production ready.** Nothing is published to Maven Central, and the API below may change in any 0.x
@@ -89,7 +89,7 @@ flowchart LR
 |---|---|---|
 | **OneCRL** | certificates on Mozilla's revocation list, mostly CAs' | with Mozilla's feed, or a seed that holds it |
 | **Mozilla's intermediates** | nothing by itself: they help revokt find the path when a server leaves one out | with Mozilla's feed |
-| **Certificate Transparency** | in `STRICT` only: public certificates without enough proofs of logging (SCTs), those the server sends by TLS not read yet; and all of them when the first fetch of the log list fails | with Mozilla's feed |
+| **Certificate Transparency** | public certificates without enough signed promises to publish them (SCTs) inside: refused in `STRICT`, reported in `DEFAULT` | with Mozilla's feed: [the guide](docs/guide/certificate-transparency.md) |
 | **Denylist** | keys that Chromium and rustls refuse outright | the `revokt-denylist` jar |
 | **Distrust dates** | certificates issued after the date Mozilla set for their root, such as Entrust's | the same jar |
 | **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
@@ -98,8 +98,10 @@ flowchart LR
 A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
 for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
 
-Certificate Transparency does not judge a chain to a root that the app or the user added. That includes a public root in the app's own
-trust store that the platform does not ship, or no longer does.
+Certificate Transparency does not judge a chain in date to a root that revokt knows the app or the user added. That can be a
+public root that the platform does not ship. The list of logs comes with the first sync. Without one that was confirmed in the last 70 days, `STRICT`
+refuses every public certificate until a sync brings it. A server that sends its SCTs only in the TLS handshake is refused in `STRICT`
+too: revokt's trust managers do not get those. An app with a TLS stack that shows them can pass them to `revokt.evaluator`.
 
 ## Quickstart
 
@@ -352,7 +354,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
 | ⏳ | Baseline Profile | 0.3 |
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
-| 🚧 | Certificate Transparency policy | M3 |
+| ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |
 | 🚧 | Conditions on the root's key, RSA length, dates and the host; exemptions in CEL | more CEL |
 | ✅ | Per-anchor distrust dates | M4 |
@@ -432,6 +434,7 @@ reads committed results. [`docs/dev/local.md`](docs/dev/local.md) covers the loc
   [`docs/design/`](docs/design) holds non-normative notes for later milestones, and
   [`docs/decisions/`](docs/decisions) the decision log and the divergences from the reference implementations.
 - [Distrusting a kind of key, or one CA](docs/guide/distrusting-keys.md): a guide for app developers, with examples to paste.
+- [Requiring Certificate Transparency](docs/guide/certificate-transparency.md): what is checked, and how to turn it on step by step.
 - [`ROADMAP.md`](ROADMAP.md): the milestones in plain language, with progress.
 - [`docs/adr/`](docs/adr): the architecture decisions behind the spec and the process.
 - [`docs/dev/`](docs/dev): the corpora, fixtures, dependencies and the keyability audit.

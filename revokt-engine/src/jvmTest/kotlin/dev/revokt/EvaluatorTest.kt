@@ -3,6 +3,7 @@
 
 package dev.revokt
 
+import dev.revokt.engine.ct.SctFixtures
 import dev.revokt.engine.evaluate.ConditionWorld
 import dev.revokt.engine.evaluate.Conditions
 import dev.revokt.engine.evaluate.CtFixtures
@@ -16,6 +17,7 @@ import dev.revokt.engine.evaluate.noGeneration
 import dev.revokt.engine.evaluate.served
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.TestSct
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.FakeFallback
 import dev.revokt.engine.walker.WalkerCerts
@@ -231,6 +233,56 @@ class EvaluatorTest {
         val v = rig.evaluate(request(verified = h.path))
         assertEquals(setOf(Rule.CT_LIST_UNUSABLE), v.rules)
         assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(v).anchorSnapshotId)
+    }
+
+    @Test
+    fun `the TLS extension's SCTs reach CT, for a verified path and a presented chain`() {
+        val scripted = SctFixtures.Scripted()
+        val logKeys = SctFixtures.logs.keys.map { it.spki }
+        val rig =
+            EvaluatorRig(honest, generation = CtFixtures.withLogs(), verifier = { walk ->
+                object : SignatureVerifier by walk {
+                    override fun verify(
+                        sigAlg: ByteArray,
+                        spki: ByteArray,
+                        message: ByteArray,
+                        signature: ByteArray,
+                    ): VerifyResult {
+                        val from = if (spki.toByteString() in logKeys) scripted else walk
+                        return from.verify(sigAlg, spki, message, signature)
+                    }
+                }
+            })
+        val good = TestSct.list(SctFixtures.sct(SctFixtures.Log.A1), SctFixtures.sct(SctFixtures.Log.B1))
+        val one = TestSct.list(SctFixtures.sct(SctFixtures.Log.A1))
+        val cases =
+            listOf(
+                Triple(null, CtStatus.TLS_SCTS_NOT_OBSERVED, Rule.CT_UNVERIFIED),
+                Triple(ByteArray(0), CtStatus.NOT_MET, Rule.CT),
+                Triple(one, CtStatus.NOT_MET, Rule.CT),
+                Triple(good, CtStatus.MET, null),
+                // Bytes that are no list, and a list with a byte after it: observed, and ignored.
+                Triple(byteArrayOf(1), CtStatus.NOT_MET, Rule.CT),
+                Triple(good + 0, CtStatus.NOT_MET, Rule.CT),
+            )
+        val asked =
+            listOf(request(verified = h.path), request(presented = listOf(h.leaf, h.intermediate)))
+        for (request in asked) {
+            for ((i, case) in cases.withIndex()) {
+                val (list, status, rule) = case
+                val v =
+                    rig.evaluate(
+                        request
+                            .newBuilder()
+                            .tlsScts(list)
+                            .nowMillis(SctFixtures.NOW)
+                            .build(),
+                    )
+                val at = "${v.path.source}, case $i"
+                assertEquals(status, CtFixtures.ct(v)?.status, at)
+                assertEquals(setOfNotNull(rule), v.rules intersect setOf(Rule.CT, Rule.CT_UNVERIFIED), at)
+            }
+        }
     }
 
     @Test
