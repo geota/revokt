@@ -4,7 +4,7 @@
 # More facts for conditions, and exemptions in CEL
 
 Status: a design, not normative (issues #81 and #84). The facts of §2 were approved on 2026-12-28. All steps
-of §9 are built, with §8's recommended answers (B230 to B237, B260 to B263, B270 to B274, B280 to B285); spec §4.1 is normative for conditions and §4.3 for exemptions. It extends
+of §9 are built, with §8's recommended answers (B230 to B237, B260 to B263, B270 to B274, B280 to B287); spec §4.1 is normative for conditions and §4.3 for exemptions. It extends
 [policy.md](policy.md), whose rules, path selection and rollout stay. Section numbers are this note's unless they name another
 file. "Spec" is [the spec](../spec/revokt-spec.md), and its §4.2 is M4's.
 

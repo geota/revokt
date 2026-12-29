@@ -690,7 +690,7 @@ A key hash names one encoding of a key, whatever certificate it is in. The same 
 parameters for one, has another hash. A reissued or cross-signed certificate is matched only when it has the key in the same bytes, so
 an author lists the hash of each one known (`GuideExamplesTest`).
 
-**`cert.rsaBits`** is read from every key whose `KeyAlgorithm` is `RSA`, whichever of its three identifiers it has (`RsaBitsTest`). The key is
+**`cert.rsaBits`** is read from every key whose `KeyAlgorithm` is `RSA`, whichever of its four identifiers it has (`RsaBitsTest`). The key is
 a BIT STRING with no unused bits that holds an `RSAPublicKey` and nothing else: a SEQUENCE of two INTEGERs, lengths and
 values minimal, the first one, the modulus, above zero. The length of any other is unknown.
 
@@ -731,7 +731,7 @@ certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
 |---|---|
 | `id-ecPublicKey`, `id-ecDH` or `id-ecMQV`, and a named curve | the curve's name, or `EC_OTHER` for a valid OID that is not P-256, P-384 or P-521 |
 | one of those three with explicit parameters, NULL or none | `EC_UNNAMED` |
-| `rsaEncryption`, `id-RSASSA-PSS`, or X.509's `rsa` (`2.5.8.1.1`, which the JDK reads as an RSA key) | `RSA` |
+| `rsaEncryption`, `id-RSASSA-PSS`, or one of two others that the JDK reads as an RSA key: `pkcs-1` (`1.2.840.113549.1.1`) and X.509's `rsa` (`2.5.8.1.1`) | `RSA` |
 | Ed25519; Ed448; ML-DSA-44, 65 or 87; one of the 12 SLH-DSA sets | `ED25519`; `ED448`; `ML_DSA`; `SLH_DSA` |
 | any other valid OID, an arc over 2^63 included | `UNKNOWN` |
 | a malformed OID, malformed EC parameters, or trailing data | none: the key is unreadable |
@@ -1049,7 +1049,7 @@ combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
 | Fact | Unknown |
 |---|---|
 | `host.dns` | where there is no host, or it is neither a DNS name nor an IP address |
-| `root.certSha256` | where `context.path.anchorSha256` is null, and where the path's last certificate is not known to be its root (§4.2 "A full test") |
+| `root.certSha256` | where `context.path.anchorSha256` is null, where the path's last certificate is not known to be its root (§4.2 "A full test"), and where the path is not in date (onecrl.md §4 "In date") |
 | `path.platformOnly` | never |
 
 - `anchorSha256` is null for a path that is empty or ends at a preload certificate, and wherever this spec hides it: on a path that is not
@@ -1057,14 +1057,21 @@ combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
 - The last certificate must be known to be the root for every rule, not only for those of the dates. So an intermediate that a
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host. revokt works out whether it is known only
   when a compiled exemption asks.
+- **The path must be in date for every rule**, also for those whose exemptions see `anchorSha256` on a path that is not. Such a path is not the
+  platform's: a server could put an expired cross-certificate of the exempt root before its own chain, and the root would lift a rule for
+  another root's certificate. `!=` and `!` do not lift there either. The path the platform names and a `verifiedPath` count as in date, so
+  `MTC_UNCHECKED` never fires on one that is not.
+- What that costs: with a wrong clock no exemption by root holds on a path the walker built. And a private CA's server that still sends its expired intermediate before the
+  renewed one is exempt only if revokt looks for a second path, which it does with a generation of the denylist, OneCRL or a CRLSet, a source of the CT log list, a
+  condition or the distrust dates. Mozilla's feed brings two of them. Without any, the first path counts, so the renewed certificate must come first (`CompiledExemptionStageTest`).
 - `NO_ISSUER` fires on an empty path, so an exemption of it that needs `root.certSha256` never lifts it.
 - `root.certSha256` names one certificate. A root renewed with the same key has another hash and is not exempt.
 
-**Beside the helpers.** Where the host is a DNS name and the last certificate is known to be the root, a compiled exemption answers as the
+**Beside the helpers.** Where the host is a DNS name and the root is known, a compiled exemption answers as the
 helpers it is made of. Elsewhere there are two differences, and one made of the four helpers' questions with `&&` and `||` alone never lifts more
 than they do (`CompiledExemptionTest`). With a negation in any form, `== false` too, it can: an IP address is outside every domain. `hostIn` and `hostSuffixIn` compare any text as it was listed, an IP address too, where a compiled exemption can
 name no address and takes any other text for an unknown host, so it does not match there. And `anchorIn` takes the path's last certificate as
-it is, for all but the rules of the dates.
+it is, for all but the rules of the dates, and on a path that is not in date too, for the rules that do not hide it there.
 
 **It must name something.** `compileExemption` and `parse` refuse an exemption that lifts a rule for a host and a root that are both not
 listed in its table, for either value of `path.platformOnly`, and one whose table lifts nothing. The table is checked, so it does not matter how the
@@ -1079,7 +1086,8 @@ What it allows is the author's to judge:
 - **One name alone.** `host.dns == "a.example"` lifts the rule for that host under any root, and `root.certSha256 == "<hash>"` for any host
   under that root, which for a public CA's root is a large part of the web.
 - **`||` where `&&` is meant.** `root.certSha256 == "<hash>" || dnsWithin(host.dns, "corp.example")` lifts it for each of the two alone.
-- **A negation beside a name.** `host.dns == "a.example" && root.certSha256 != "<hash>"` lifts it for that host under every root but one.
+- **A negation beside a name.** `host.dns == "a.example" && root.certSha256 != "<hash>"` lifts it for that host under every root but one,
+  and under that one where the platform names a copy of it with other bytes (§10 residual 20). So `root.certSha256` belongs with `==` and `in`, never under `!=` or `!`.
 
 **The language** is that of §4.1 without `<`, `<=`, `>`, `>=`, numbers and `timestamp`, which no fact here takes. `RevoktCel.compileExemption`
 throws `IllegalArgumentException` where `compile` does, as far as a reason applies to these facts, and for an exemption that names nothing
@@ -2252,6 +2260,10 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      A condition judges the path the trust manager names, so a custom one must return the path it verified, never the list the server
      sent. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
      platform names that copy as the root. Conscrypt names its store's copy.
+     A last certificate that the platform names counts as a root of the store by name and key, not by its bytes (§4.2). So where a platform names the
+     server's own copy of a root, an exemption for every root but that one lifts under it, since the copy has another hash (§4.3). And
+     where a custom delegate leaves its root out and the path ends at a cross-certificate for another root of the store, that one counts as the root: a condition
+     on the key of the root left out passes, and `POLICY_UNCHECKED` does not fire.
   21. **An exemption by anchor moves with the report.** A hit on one path can move `Verdict.path` to another under an anchor the
      policy exempts from another rule, `NO_SCTS` for example, and a rejection becomes an acceptance. This holds for a new
      OneCRL record as for a condition. The exemption says that anchor is fine, and the path to it is a real one.

@@ -39,7 +39,7 @@ public class ExemptionContext private constructor(
     public val dataStates: Map<Dataset, Finding.DataState> = builder.dataStates
 
     /**
-     * Whether the last certificate of [path] is known to be the root it ends at (spec §4.2 "A full test"), for a [CompiledExemption]. It can
+     * Whether [path] is in date and its last certificate is known to be the root it ends at (spec §4.3), for a [CompiledExemption]. It can
      * verify a signature, so it is worked out when asked. No property, and no part of equality: it is false where nobody said.
      */
     internal val rootPlaced: () -> Boolean = builder.rootPlaced

@@ -16,7 +16,7 @@ import kotlin.jvm.JvmStatic
  * the TLS stack or the caller gives for the handshake, the hash of the root's certificate, and whether only the platform could complete the path.
  *
  * It lifts a rule only when it would for every value of what revokt cannot tell, and the last certificate of a path counts as the root only
- * where it is known to be that. One that would lift a rule for a host and a root it does not name is refused.
+ * where it is known to be that and no certificate between it and the server's is out of date. One that would lift a rule for a host and a root it does not name is refused.
  *
  * On a shared (coalesced) HTTP/2 connection the host is the one of the first
  * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
@@ -49,7 +49,7 @@ public class CompiledExemption private constructor(
         return answer == Answer.ALL
     }
 
-    /** The hash of the root the path ends at; null where there is none or its last certificate is not known to be one. */
+    /** The hash of the root the path ends at; null where there is none, it is not known to be one, or the path is out of date. */
     private fun ExemptionContext.root(): String? =
         path.anchorSha256
             ?.takeIf { rootPlaced() }

@@ -160,7 +160,7 @@ public object RevoktCel {
      * literals and `timestamp("2026-12-31T23:59:59Z")`. `dnsWithin(host.dns, "example.com")` is true for `example.com` and
      * every name below it, and takes at most 250 characters. All but the two bools can only be compared with a literal, or looked up in a list of literals.
      * The answer for a key that is not RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the
-     * comparison.
+     * comparison. A `//` comment ends at a line feed and at nothing else.
      *
      * On a shared (coalesced) HTTP/2 connection the host is the one of the first
      * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
@@ -183,7 +183,7 @@ public object RevoktCel {
     /**
      * Compiles [expression], which is true where a rule that fired is to be lifted. It can use `host.dns` and
      * `dnsWithin(host.dns, "corp.example")`, as in [compile], `root.certSha256` (the SHA-256 of the root's certificate, as 64
-     * lowercase hex digits) and `path.platformOnly` (whether only the platform could complete the path), with `&&`, `||`, `!`, `==`,
+     * lowercase hex digits; never lift a rule by another root, with `!=` or `!`, since a copy of a root has another hash) and `path.platformOnly` (whether only the platform could complete the path), with `&&`, `||`, `!`, `==`,
      * `!=`, `in`, `? :`, parentheses, and list, string and bool literals. The two strings can only be compared with a literal,
      * or looked up in a list of literals. It must name a host or a root: `path.platformOnly && dnsWithin(host.dns, "corp.example")` does, and
      * `path.platformOnly` alone does not.

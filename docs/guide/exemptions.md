@@ -24,6 +24,7 @@ yes, the rule is lifted for this connection. You write it in CEL, a small langua
 Join them with `&&` (and), `||` (or) and `!` (not).
 
 **A doubt never lets a server through.** If revokt cannot tell the host or the root, the exemption lifts the rule only if it would for any.
+The root is also unknown when an intermediate certificate of the path has expired.
 
 Some rules cannot be lifted at all: a certificate that is revoked, for one.
 
@@ -144,7 +145,7 @@ fun assertCompiled(
 ```
 
 **Do not edit the JSON by hand.** revokt refuses a text that was cut or has a space too many, but it cannot see that an edited answer no longer fits
-the CEL beside it. The test can.
+the CEL beside it. The test can. A comment in the CEL (`//`) ends at a line feed and at nothing else.
 
 An exemption must name a host or a root. revokt refuses one that would let through a host and a root it does not name, such as
 `path.platformOnly` alone or `host.dns != "a.example"`. It cannot see the rest, so check yourself:
@@ -152,6 +153,8 @@ An exemption must name a host or a root. revokt refuses one that would let throu
 - **Is the domain yours?** `dnsWithin(host.dns, "com")` is every host below `com`.
 - **Did you mean `&&`?** `root.certSha256 == "<hash>" || dnsWithin(host.dns, "corp.example")` lets through any host under that root,
   and any root for those hosts.
+- **Do you ask for another root?** Write `root.certSha256` with `==` or `in` only, never with `!=` or inside `!( )`. A copy of a root
+  can have the same name and key and another hash, so "any root but this one" can be true for this one too.
 - **Is the root private?** The hash of a public CA's root, alone, lets a large part of the web through.
 
 ## Limits
@@ -159,5 +162,8 @@ An exemption must name a host or a root. revokt refuses one that would let throu
 - **An address is no name.** For `https://192.0.2.1`, only a question about the root can say yes.
 - **The root must be one revokt knows for a root.** If your `network_security_config.xml` trusts an intermediate CA for one domain, ask
   for the host instead.
+- **An old intermediate can be in the way.** If your server still sends an expired intermediate before the renewed one, a question about the
+  root can say no. With Mozilla's feed, revokt looks for the renewed one itself. Better remove the old one from the server.
+- **The device's clock must be right.** With a wrong one your certificates can look expired, and a question about the root says no.
 - **It does not switch a rule off for you.** An exemption of `NOT_ENROLLED` does nothing about `NO_DATA`. Exempt each rule that you need.
 - A rule has one exemption: a second `exempt` for the same rule replaces the first.
