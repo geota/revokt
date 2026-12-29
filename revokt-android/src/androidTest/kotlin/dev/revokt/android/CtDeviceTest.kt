@@ -9,6 +9,7 @@ import dev.revokt.ChainSource
 import dev.revokt.CtStatus
 import dev.revokt.EvaluationRequest
 import dev.revokt.Finding
+import dev.revokt.PathStatus
 import dev.revokt.RevoktPolicy
 import dev.revokt.Verdict
 import dev.revokt.android.DevicePki.BASE
@@ -17,10 +18,13 @@ import dev.revokt.android.DevicePki.baseCa
 import dev.revokt.android.DevicePki.ownCa
 import dev.revokt.jsse.Revokt
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import dev.revokt.Rule as PolicyRule
@@ -29,6 +33,7 @@ import dev.revokt.Rule as PolicyRule
  * Certificate Transparency over the path the image's platform names (spec §5.7; android.md "Certificate
  * Transparency"), with logs minted on the device. [ownCa] is trusted by [OWN]'s `<domain-config>` alone, so its origin is
  * unknown and CT judges it as it does a root the system ships, which signs no test certificate. [baseCa] is an added one.
+ * A handshake here is the trust manager's call with an engine: no server sends anything.
  */
 class CtDeviceTest {
     @get:Rule
@@ -74,19 +79,21 @@ class CtDeviceTest {
             events.next().verdict.also { assertEquals(ChainSource.PLATFORM, it.path.source) }
         }
 
+    /** [verdict] accepts a path found to [anchor], and holds CT's one finding, [status], or none for null. */
     private fun assertCt(
         status: CtStatus?,
         rule: PolicyRule?,
         verdict: Verdict,
+        anchor: X509Certificate = ownCa.certificate,
     ) {
-        assertEquals(
-            status,
-            verdict.findings
-                .filterIsInstance<Finding.Ct>()
-                .singleOrNull()
-                ?.status,
-        )
-        assertEquals(setOfNotNull(rule), verdict.rules.filter { it in CT_RULES }.toSet())
+        assertTrue("$verdict", verdict is Verdict.Accepted)
+        assertEquals(PathStatus.FOUND, verdict.path.status)
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(anchor.encoded)
+        assertArrayEquals("the anchor", sha256, verdict.path.anchorSha256)
+        assertTrue("${verdict.findings}", verdict.findings.none { it is Finding.EngineError })
+        assertEquals(listOfNotNull(status), verdict.findings.filterIsInstance<Finding.Ct>().map { it.status })
+        val expected = setOfNotNull(rule)
+        assertEquals(expected, verdict.rules.filter { it in CT_RULES || it == PolicyRule.ENGINE_ERROR }.toSet())
     }
 
     @Test
@@ -99,10 +106,17 @@ class CtDeviceTest {
     }
 
     @Test
-    fun anAddedRootIsNotJudged() {
+    fun anAddedRootIsNotJudgedWhereAnotherRootIs() {
         val chain = DevicePki.leaf(baseCa, dns = listOf(BASE)).array
-        assertCt(null, null, revokt().verdict(chain, BASE))
-        assertCt(null, null, revokt(listed = false).verdict(chain, BASE))
+        val judged =
+            mapOf(
+                revokt() to (CtStatus.TLS_SCTS_NOT_OBSERVED to PolicyRule.CT_UNVERIFIED),
+                revokt(listed = false) to (CtStatus.LIST_UNUSABLE to PolicyRule.CT_LIST_UNUSABLE),
+            )
+        for ((revokt, answer) in judged) {
+            assertCt(answer.first, answer.second, revokt.verdict(without))
+            assertCt(null, null, revokt.verdict(chain, BASE), baseCa.certificate)
+        }
     }
 
     @Test
