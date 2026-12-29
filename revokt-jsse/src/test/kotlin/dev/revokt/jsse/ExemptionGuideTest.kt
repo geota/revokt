@@ -6,9 +6,12 @@
 package dev.revokt.jsse
 
 import dev.revokt.CompiledExemption
+import dev.revokt.CrliteChannel
 import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.HttpFetcher
+import dev.revokt.KotlinRevocationEngine
 import dev.revokt.PathReason
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
@@ -18,12 +21,15 @@ import dev.revokt.Verdict
 import dev.revokt.VerifyResult
 import dev.revokt.engine.generation.DatasetGeneration
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private object ExemptionGuide : GuidePage("docs/guide/exemptions.md")
@@ -32,6 +38,9 @@ private object ExemptionGuide : GuidePage("docs/guide/exemptions.md")
 @Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ExemptionGuideTest : GuideFixtures() {
     private val otherRoot = ca("Other Private Root", null, keys = rsaLeafKeys)
+
+    /** The company's root again: its name and its key, in another certificate. */
+    private val renewedRoot = ca(privateRoot.name, null, keys = privateRoot.keys)
     private val trusted = platform(privateRoot, otherRoot)
     private val company = ca("Company CA", privateRoot).let { listOf(leaf(it), it.certificate) }
     private val other = ca("Other CA", otherRoot).let { listOf(leaf(it), it.certificate) }
@@ -42,25 +51,31 @@ class ExemptionGuideTest : GuideFixtures() {
 
     private fun hash(root: Ca): String = hex(sha256(root.certificate.encoded))
 
-    /** revokt under [policy], with a CRLite generation of now that answers [answer] for every key. */
+    /** revokt under exactly [policy], with a CRLite generation of now that makes [rule] fire for every key. */
     private fun answering(
-        answer: CrliteQueryResult,
+        rule: Rule,
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
         configure: Revokt.Builder.() -> Unit = {},
     ): Revokt =
         starting {
-            revocationEngine(NotEnrolledEngine())
+            // STRICT asks for a seed; the generation below then takes its place.
+            channel(CrliteChannel.COMPAT)
+            revocationEngine(KotlinRevocationEngine())
+            seed(ScriptedSeed({ TestSeed.bytes }).source)
+            remoteSettings(TestSeed.remoteSettings)
+            http(HttpFetcher { throw IOException("offline") })
             configure()
         }.also {
             val now = System.currentTimeMillis()
             val held = DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true)
+            val answer = if (rule == Rule.NO_SCTS) CrliteQueryResult.NO_SCTS else CrliteQueryResult.NOT_ENROLLED
             it.publishGeneration(Dataset.CRLITE, held.copy(crlite = answeringHandle("crlite-1") { answer }))
-            // STRICT asks for a seed or a feed, which this instance has in the generation alone.
-            it.policy = policy.newBuilder().requiredDatasets(emptySet()).build()
+            if (rule == Rule.ISSUER_UNKNOWN_TO_MOZILLA) it.installPreload("$now", listOf(publicP256Ca[1]))
+            it.policy = policy
+            assertSame(policy, it.policy)
         }
 
-    private val answers =
-        mapOf(CrliteQueryResult.NOT_ENROLLED to Rule.NOT_ENROLLED, CrliteQueryResult.NO_SCTS to Rule.NO_SCTS)
+    private val answers = listOf(Rule.NO_SCTS, Rule.NOT_ENROLLED, Rule.ISSUER_UNKNOWN_TO_MOZILLA)
 
     @Test
     fun `every block of the guide is an exemption, its JSON or tested Kotlin`() {
@@ -78,8 +93,8 @@ class ExemptionGuideTest : GuideFixtures() {
 
     @Test
     fun `the company's CA works for the company's hosts alone, under STRICT`() {
-        for ((answer, rule) in answers) {
-            answering(answer, strictExceptCompany(companyJson)).use { revokt ->
+        for (rule in answers) {
+            answering(rule, strictExceptCompany(companyJson)).use { revokt ->
                 assertIs<Verdict.Accepted>(revokt.evaluate(company, "git.corp.example", trusted))
                 assertIs<Verdict.Accepted>(revokt.evaluate(company, "corp.example", trusted))
                 for ((chain, host) in listOf(
@@ -91,7 +106,7 @@ class ExemptionGuideTest : GuideFixtures() {
                     assertEquals(rule, assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, trusted), "$host").rule)
                 }
             }
-            answering(answer, RevoktPolicy.STRICT).use { revokt ->
+            answering(rule, RevoktPolicy.STRICT).use { revokt ->
                 assertEquals(rule, assertIs<Verdict.Rejected>(revokt.evaluate(company, "corp.example", trusted)).rule)
             }
         }
@@ -99,12 +114,16 @@ class ExemptionGuideTest : GuideFixtures() {
 
     @Test
     fun `a root that is renewed needs its own hash, and one list can hold both`() {
-        val renewed = companyJson.replace(hash(privateRoot), hash(otherRoot))
-        val both = listOf(hash(privateRoot), hash(otherRoot)).sorted().joinToString("\",\"")
+        assertEquals(privateRoot.certificate.publicKey, renewedRoot.certificate.publicKey)
+        assertNotEquals(hash(privateRoot), hash(renewedRoot))
+        // The same servers, on a device that holds the new root alone.
+        val moved = platform(renewedRoot)
+        val renewed = companyJson.replace(hash(privateRoot), hash(renewedRoot))
+        val both = listOf(hash(privateRoot), hash(renewedRoot)).sorted().joinToString("\",\"")
         val list = companyJson.replace("[[\"${hash(privateRoot)}\"]]", "[[\"$both\"]]")
         for ((json, works) in mapOf(companyJson to false, renewed to true, list to true)) {
-            answering(CrliteQueryResult.NOT_ENROLLED, strictExceptCompany(json)).use { revokt ->
-                assertEquals(works, revokt.evaluate(other, "git.corp.example", trusted) is Verdict.Accepted, json)
+            answering(Rule.NOT_ENROLLED, strictExceptCompany(json)).use { revokt ->
+                assertEquals(works, revokt.evaluate(company, "git.corp.example", moved) is Verdict.Accepted, json)
             }
         }
     }
@@ -147,7 +166,7 @@ class ExemptionGuideTest : GuideFixtures() {
     fun `watching changes nothing and reports the host and the rules the exemption lifts`() {
         val reports = LinkedBlockingQueue<Pair<String?, List<Rule>>>()
         val executor = Executors.newSingleThreadExecutor()
-        answering(CrliteQueryResult.NOT_ENROLLED) { shadowPolicy = strictExceptCompany(companyJson) }.use { revokt ->
+        answering(Rule.NOT_ENROLLED) { shadowPolicy = strictExceptCompany(companyJson) }.use { revokt ->
             revokt.addListener(Lifted { host, rules -> reports += host to rules }, executor)
             for ((chain, host) in listOf(other to "other.example", company to "git.corp.example")) {
                 assertIs<Verdict.Accepted>(revokt.evaluate(chain, host, trusted))

@@ -1061,14 +1061,15 @@ combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
 - `root.certSha256` names one certificate. A root renewed with the same key has another hash and is not exempt.
 
 **Beside the helpers.** Where the host is a DNS name and the last certificate is known to be the root, a compiled exemption answers as the
-helpers it is made of. Elsewhere there are two differences, and an expression without `!`, `!=` or `? :` lifts less in both
-(`CompiledExemptionTest`). `hostIn` and `hostSuffixIn` compare any text as it was listed, an IP address too, where a compiled exemption can
+helpers it is made of. Elsewhere there are two differences, and one made of the four helpers' questions with `&&` and `||` alone never lifts more
+than they do (`CompiledExemptionTest`). With a negation in any form, `== false` too, it can: an IP address is outside every domain. `hostIn` and `hostSuffixIn` compare any text as it was listed, an IP address too, where a compiled exemption can
 name no address and takes any other text for an unknown host, so it does not match there. And `anchorIn` takes the path's last certificate as
 it is, for all but the rules of the dates.
 
 **It must name something.** `compileExemption` and `parse` refuse an exemption that lifts a rule for a host and a root that are both not
-listed in its table, for either value of `path.platformOnly`, and one that lifts nothing. The table is checked, so it does not matter how the
-expression is written. Refused are `true`, `path.platformOnly` alone, `!path.platformOnly`, `host.dns != "a.example"`,
+listed in its table, for either value of `path.platformOnly`, and one whose table lifts nothing. The table is checked, so it does not matter how the
+expression is written. It also holds combinations that no path has: `root.certSha256 == "<hash>" && path.platformOnly` is taken and never lifts a rule, since
+a `PLATFORM_ONLY` path is empty. Refused are `true`, `path.platformOnly` alone, `!path.platformOnly`, `host.dns != "a.example"`,
 `root.certSha256 != "<hash>"`, `!dnsWithin(host.dns, "corp.example")`, and any of them after `||`. So where host and root are both unknown no
 compiled exemption lifts a rule.
 

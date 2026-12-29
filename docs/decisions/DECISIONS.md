@@ -3115,6 +3115,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `equals`, and a context that was not told says no. `TestOutputs.exemptionContext` says yes, so that an app can test its exemption.
 - 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **a decision after a re-walk keeps whether its reported path's root is placed (B283).** It was lost, and every last certificate then counted as placed. Until now only the paths themselves were asked, before that. A compiled exemption
   would have taken an intermediate for the root.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **a compiled exemption does not match a host that is no DNS name, where the shipped helpers compare its text (B284).** B273 leaves the helpers as they are. An IP address is known to be no name, so `root.certSha256 == "<hash>" &&
-  !dnsWithin(host.dns, "corp.example")` lifts a rule for one, and any other text is an unknown host, which lifts nothing.
+- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **in a compiled exemption a host that is no DNS name matches no name, where the shipped helpers compare its text (B284).** B273 leaves the helpers as they are. An IP address is known to be no name, so `root.certSha256 == "<hash>" &&
+  !dnsWithin(host.dns, "corp.example")` lifts a rule for one. Any other text is an unknown host, which cannot match by itself: a rule is lifted there only if the root alone is enough.
 - 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **`anchorSnapshotId` stays 0 for a verified path when only a compiled exemption asked for the root (B285).** The exemption runs after the decision, and one inside `and` or `or` cannot be seen before. It is a debug value.

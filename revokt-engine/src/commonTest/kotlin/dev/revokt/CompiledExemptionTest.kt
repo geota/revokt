@@ -322,6 +322,32 @@ class CompiledExemptionTest {
     }
 
     @Test
+    fun `exemption takes 16384 combinations, and more are refused before one is evaluated`() {
+        val hosts = List(127) { "h$it.example" }
+        val roots = List(63) { it.toString(16).padStart(64, '0') }
+        // With the group of the rest 128 * 64, twice for path.platformOnly. Each host has roots of its own.
+        val most =
+            compiled(hosts, roots) {
+                val (h, r) = hosts.indexOf(host) + 1 to roots.indexOf(root) + 1
+                h > 0 && r > 0 &&
+                    (if (r <= 7) h shr (r - 1) and 1 == 1 else (h + r) % 63 == 0 || (platformOnly && r == 8))
+            }
+        assertEquals(most, CompiledExemption.parse(most.toJson()))
+        assertTrue(most.isExempt(context("h0.example", roots[0])))
+        assertFalse(most.isExempt(context("h1.example", roots[0])))
+        for ((h, r) in listOf(hosts + "x.example" to roots, hosts to roots + OTHER)) {
+            val e = assertFailsWith<IllegalArgumentException> { compiled(h, r) { error("evaluated") } }
+            assertTrue("over 16384" in e.message.orEmpty(), e.message)
+        }
+        // parse counts before it reads the answers, which are missing here.
+        val names = (hosts + "x.example").sorted().joinToString(",") { "[\"$it\"]" }
+        val hashes = roots.joinToString(",") { "[\"$it\"]" }
+        val over = """"host.dns":[$names],"root.certSha256":[$hashes],$platform"""
+        val e = assertFailsWith<IllegalArgumentException> { CompiledExemption.parse(json(over, "0")) }
+        assertTrue("over 16384" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
     fun `exemption parse refuses a text that was cut, and any that toJson does not write`() {
         for (end in company.indices) assertRefused(company.take(end))
         for (start in 1 until company.length) assertRefused(company.drop(start))

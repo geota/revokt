@@ -19,8 +19,10 @@ public class ExemptionContext private constructor(
     public val chain: PresentedChain = requireNotNull(builder.chain) { "chain is not set" }
 
     /**
-     * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, for an L1/L2 [rule]
-     * or a Certificate Transparency one, when the reported path runs through an expired or not yet valid certificate, since it is not the platform's. A custom
+     * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, for an L1/L2 [rule],
+     * [Rule.POLICY], [Rule.DISTRUST], [Rule.DISTRUST_UNCHECKED] or a Certificate Transparency one, when the reported path runs through an expired or not
+     * yet valid certificate, since it is not the platform's. For the two rules of the distrust dates it is null too when the platform was asked about
+     * the path and did not accept it, or when its last certificate is not known to be the root (spec §4.2 "Exemptions"). A custom
      * predicate that matches a missing anchor matches in these cases too.
      */
     public val path: Finding.Path = requireNotNull(builder.path) { "path is not set" }

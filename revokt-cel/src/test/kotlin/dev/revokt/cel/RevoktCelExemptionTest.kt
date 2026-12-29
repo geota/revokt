@@ -168,6 +168,19 @@ class RevoktCelExemptionTest {
         assertTrue("<" in order && "rsaBits" !in order && "leaf." !in order, order)
     }
 
+    @Test
+    fun `cel exemption counts the combinations of the facts it uses, and refuses more than 16384`() {
+        val roots = (1..40).joinToString(",") { "'${it.toString().padStart(64, '0')}'" }
+
+        // 41 roots, twice for the bool: 199 hosts are 16,318 combinations, and 200 are 16,400.
+        fun expression(hosts: Int): String {
+            val names = ('a'..'z').flatMap { a -> ('a'..'z').map { b -> "'$a$b'" } }.take(hosts)
+            return "path.platformOnly && root.certSha256 in [$roots] && host.dns in [${names.joinToString(",")}]"
+        }
+        RevoktCel.compileExemption(expression(198))
+        assertTrue("over 16384" in refusal(expression(199)), refusal(expression(199)))
+    }
+
     private class Input(
         val host: String,
         val root: String,

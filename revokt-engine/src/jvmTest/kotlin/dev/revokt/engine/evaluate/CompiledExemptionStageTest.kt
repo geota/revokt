@@ -41,6 +41,7 @@ import dev.revokt.engine.walker.bytesHash
 import dev.revokt.or
 import dev.revokt.testing.FixtureCert
 import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.CertificateException
 import kotlin.test.Test
@@ -325,6 +326,53 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         val enforced = platform(listOf(end, i, a), exempting(Rule.NO_SCTS, hosted))
         assertIs<Verdict.Accepted>(enforced.verdict)
         assertIs<Verdict.Rejected>(assertNotNull(enforced.shadow(RevoktPolicy.STRICT.form)))
+    }
+
+    /** [i]'s name and another key, under a root whose key is no P-256. */
+    private val b = cw.root("B")
+    private val iB = cw.w.cert("I_B", i.subject, b.subject, cw.w.key(), b.key)
+    private val shared = cw.leaf(i).also { cw.w.verifies(it, iB.key) }
+
+    @Test
+    fun `a shadow that reports a path of its own asks about the root of that one`() {
+        for ((root, lifts) in listOf(a to false, b to true)) {
+            val run =
+                cw.run(
+                    listOf(shared, i, iB),
+                    listOf(a, b),
+                    RevoktPolicy.DEFAULT,
+                    engine = StubEngine.always(CrliteQueryResult.NO_SCTS),
+                )
+            val e = run.evaluate(keepAnswers = true)
+            assertEquals(
+                a.bytesHash,
+                e.verdict.path.anchorSha256
+                    ?.toByteString(),
+            )
+            val policy = exempting(Rule.NO_SCTS, rooted(root.bytesHash), RevoktPolicy.DEFAULT)
+            val shadow = assertNotNull(e.shadow(policy.distrusting(P256_ISSUERS).form))
+            assertEquals(b.bytesHash, shadow.path.anchorSha256?.toByteString())
+            assertEquals(listOf(Rule.NO_SCTS).filter { lifts }, lifted(shadow), root.label)
+            // As the enforced policy the exemption sees the first path's root.
+            val enforced = assertNotNull(e.shadow(policy.form))
+            assertEquals(listOf(Rule.NO_SCTS).filterNot { lifts }, lifted(enforced), root.label)
+        }
+    }
+
+    @Test
+    fun `a re-walk that replaces a path without its root is asked about the new path's root`() {
+        // The platform names [shared, I], without A, and accepts any path: OneCRL lists I, so the one over I_B is reported.
+        val f = cw.fixture(listOf(shared, i, iB), listOf(a, b))
+        val step = StepFour("api.corp.example", PlatformPaths { _, path -> path ?: ders(shared, i) })
+        for ((last, lifts) in listOf(i to false, a to false, b to true)) {
+            val policy = exempting(Rule.NO_SCTS, rooted(last.bytesHash), RevoktPolicy.DEFAULT)
+            val e =
+                Run(f.presented, policy, onecrl(i), StubEngine.always(CrliteQueryResult.NO_SCTS), "api.corp.example") {
+                    decideOver(f, stepFour = step)(it)
+                }.evaluate()
+            assertEquals(hashes(shared, iB, b), e.detail().reportedPathSha256s)
+            assertEquals(lifts, Rule.NO_SCTS in lifted(e.verdict), last.label)
+        }
     }
 
     /** A path found that ends at [a], whose place is asked through [placed]. */

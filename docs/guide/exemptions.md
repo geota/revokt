@@ -3,7 +3,7 @@
 
 # Letting your company's servers through
 
-A strict policy refuses servers that revokt cannot check. Your company's own servers can be among them. An **exemption** lets them
+A strict policy also refuses servers for which revokt gets no clear answer. Your company's own servers can be among them. An **exemption** lets them
 through and leaves the rule in force for everybody else. This page shows how to write one as text, which your app can load like any
 other setting.
 
@@ -29,8 +29,17 @@ Some rules cannot be lifted at all: a certificate that is revoked, for one.
 
 ## A private CA
 
-CRLite, Mozilla's list of revoked certificates, covers public CAs only. `STRICT` refuses what it does not cover, so it refuses your
-company's CA. This lets that CA through, for your company's hosts. The long number is the hash of the root's certificate. **The one here is made up: put
+CRLite, Mozilla's list of revoked certificates, is about public CAs only. For a server of your company's CA, revokt gets one of three answers from it,
+and `STRICT` refuses all three:
+
+- `NO_SCTS`: the certificate has none of the signed promises that public certificates carry, and CRLite cannot be asked without them.
+- `NOT_ENROLLED`: CRLite does not follow this CA.
+- `ISSUER_UNKNOWN_TO_MOZILLA`: the same, and Mozilla does not list the CA either.
+
+`STRICT` does not refuse everything that CRLite cannot answer: a certificate too new for the list (`NOT_COVERED`) is let through, with or
+without an exemption.
+
+This lets your company's CA through, for your company's hosts. The long number is the hash of the root's certificate. **The one here is made up: put
 your root's in its place, in all three places.**
 
 <!-- condition: company-ca -->
@@ -42,7 +51,7 @@ root.certSha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 {"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\" && dnsWithin(host.dns, \"corp.example\")","axes":{"host.dns":[["*.corp.example"]],"root.certSha256":[["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]]},"exempts":"8"}
 ```
 
-Give it to the three rules that a private CA breaks:
+Give it to those three rules:
 
 <!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/ExemptionGuideExamples.kt#company -->
 ```kotlin
@@ -66,6 +75,10 @@ openssl x509 -in root.pem -outform DER | openssl dgst -sha256
 
 It is the hash of the whole certificate, not of its key as in [Distrusting a kind of key](distrusting-keys.md). When your company renews its root,
 the hash changes: list both with `root.certSha256 in ["<old>", "<new>"]` before the servers move.
+
+**Two hosts can share one connection.** With HTTP/2, OkHttp can send a request for another host over a connection it opened to your company's
+host, if the certificate is valid for both, and revokt is not asked again. If that must not happen, give your company's hosts an `OkHttpClient` with
+a `ConnectionPool` of its own: the README has [more on this](../../README.md#what-to-know-before-you-ship).
 
 ## A chain that only Android could complete
 

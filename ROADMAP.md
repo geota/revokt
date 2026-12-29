@@ -3,8 +3,9 @@
 
 # Roadmap
 
-**Current focus**: what is left before 1.0: the Baseline Profile and `AWAIT_DATA` on devices ([0.3](#03-usable-in-apps), #387), the rest of
-[Merkle Tree Certificates](#m5-merkle-tree-certificates), and releasing what is built. Certificate Transparency (M3), all of CEL,
+**Current focus**: the rest of the backlog, which is what is left before 1.0: the follow-ups of the distrust dates (#646), policy by host on shared HTTP/2
+connections (#672), a cleanup of the public API, a tested OCSP example for private CAs (#626), the Baseline Profile and `AWAIT_DATA` on devices
+([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates). Certificate Transparency (M3), all of CEL,
 distrust dates (M4) and step A of M5 are built.
 
 > [!WARNING]

@@ -185,7 +185,7 @@ public object RevoktCel {
      * `dnsWithin(host.dns, "corp.example")`, as in [compile], `root.certSha256` (the SHA-256 of the root's certificate, as 64
      * lowercase hex digits) and `path.platformOnly` (whether only the platform could complete the path), with `&&`, `||`, `!`, `==`,
      * `!=`, `in`, `? :`, parentheses, and list, string and bool literals. The two strings can only be compared with a literal,
-     * or looked up in a list of literals. It must name a host or a root: `root.certSha256 == "..." && path.platformOnly` does, and
+     * or looked up in a list of literals. It must name a host or a root: `path.platformOnly && dnsWithin(host.dns, "corp.example")` does, and
      * `path.platformOnly` alone does not.
      *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
