@@ -110,7 +110,7 @@ cert.spkiSha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 ```kotlin
 @OptIn(RevoktTestingApi::class)
 fun keyHash(caFile: File): String {
-    val certificates = CertificateFactory.getInstance("X.509").generateCertificates(caFile.inputStream())
+    val certificates = caFile.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificates(it) }
     val ca = certificates.single() as X509Certificate
     val read = TestOutputs.presentedChainOf(listOf(ca))
     require(read.parsed(0)) { "revokt cannot read this certificate" }
