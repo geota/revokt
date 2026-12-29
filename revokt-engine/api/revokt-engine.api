@@ -43,6 +43,21 @@ public final class dev/revokt/ChromeCrlSet$Builder {
 public final class dev/revokt/ChromeCrlSet$Companion {
 }
 
+public final class dev/revokt/CompiledExemption : dev/revokt/Exemption {
+	public static final field Companion Ldev/revokt/CompiledExemption$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ldev/revokt/engine/policy/FactTable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun isExempt (Ldev/revokt/ExemptionContext;)Z
+	public static final fun parse (Ljava/lang/String;)Ldev/revokt/CompiledExemption;
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/CompiledExemption$Companion {
+	public final fun parse (Ljava/lang/String;)Ldev/revokt/CompiledExemption;
+}
+
 public final class dev/revokt/CrliteChannel : java/lang/Enum {
 	public static final field COMPAT Ldev/revokt/CrliteChannel;
 	public static final field DEFAULT Ldev/revokt/CrliteChannel;

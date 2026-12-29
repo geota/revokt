@@ -1170,8 +1170,8 @@ tests; **live checks** are informational.
     every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
     `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of
     each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
-    `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition with the published `revokt-cel` and
-    compares it with the JSON the app's sources hold (§4.1).
+    `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition and an exemption with the published `revokt-cel` and
+    compares them with the JSON the app's sources hold (§4.1, §4.3).
   - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to

@@ -36,6 +36,12 @@ public class ExemptionContext private constructor(
     /** The verdict's data states: an entry for every required and every consulted dataset. */
     public val dataStates: Map<Dataset, Finding.DataState> = builder.dataStates
 
+    /**
+     * Whether the last certificate of [path] is known to be the root it ends at (spec §4.2 "A full test"), for a [CompiledExemption]. It can
+     * verify a signature, so it is worked out when asked. No property, and no part of equality: it is false where nobody said.
+     */
+    internal val rootPlaced: () -> Boolean = builder.rootPlaced
+
     /** A builder holding this context's values. */
     internal fun newBuilder(): Builder =
         Builder()
@@ -45,6 +51,7 @@ public class ExemptionContext private constructor(
             .primedHost(host)
             .nowMillis(nowMillis)
             .dataStates(dataStates)
+            .rootPlaced(rootPlaced)
 
     /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
     private fun fields(): List<Pair<String, Any?>> =
@@ -79,6 +86,8 @@ public class ExemptionContext private constructor(
             private set
         internal var dataStates: Map<Dataset, Finding.DataState> = emptyMap()
             private set
+        internal var rootPlaced: () -> Boolean = { false }
+            private set
 
         public fun rule(rule: Rule): Builder = apply { this.rule = rule }
 
@@ -98,9 +107,8 @@ public class ExemptionContext private constructor(
         public fun dataStates(dataStates: Map<Dataset, Finding.DataState>): Builder =
             apply { this.dataStates = buildMap { putAll(dataStates) } }
 
-        /** Not built yet. */
-        @Suppress("UNUSED_PARAMETER")
-        public fun rootPlaced(placed: () -> Boolean): Builder = this
+        /** Whether the path's last certificate is known to be its root; asked only when a [CompiledExemption] needs it. */
+        public fun rootPlaced(placed: () -> Boolean): Builder = apply { rootPlaced = placed }
 
         public fun build(): ExemptionContext = ExemptionContext(this)
     }

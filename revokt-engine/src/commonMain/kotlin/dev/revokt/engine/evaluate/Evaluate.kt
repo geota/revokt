@@ -515,6 +515,7 @@ private fun exempt(
                 .primedHost(input.host)
                 .nowMillis(now)
                 .dataStates(dataStates)
+                .rootPlaced(decision.placed)
                 .build()
         @Suppress("TooGenericExceptionCaught") // §4: a throw of any kind but a fatal one is not exempt
         try {

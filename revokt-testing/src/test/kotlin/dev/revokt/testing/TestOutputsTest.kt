@@ -6,6 +6,7 @@
 package dev.revokt.testing
 
 import dev.revokt.ChainSource
+import dev.revokt.CompiledExemption
 import dev.revokt.CrliteChannel
 import dev.revokt.CrliteQueryResult
 import dev.revokt.CtStatus
@@ -363,6 +364,21 @@ class TestOutputsTest {
         }
         assertEquals(emptyList(), chain.dnsNames(1))
         assertEquals(TestOutputs.presentedChain(listOf(leaf.encoded)), TestOutputs.presentedChainOf(listOf(leaf)))
+    }
+
+    @Test
+    fun `a compiled exemption takes the path's anchor for its root`() {
+        val hash = "0a".repeat(32)
+        val exemption =
+            CompiledExemption.parse(
+                """{"exemptionFormat":1,"facts":1,"expression":"x","axes":{"root.certSha256":[["$hash"]]},"exempts":"8"}""",
+            )
+        for ((byte, lifts) in listOf(0x0a to true, 0x0b to false, null to false)) {
+            val anchor = byte?.let { b -> ByteArray(32) { b.toByte() } }
+            val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).anchorSha256(anchor).build()
+            val context = TestOutputs.exemptionContext(Rule.NO_SCTS, chainOf(), path, 5).build()
+            assertEquals(lifts, exemption.isExempt(context), "$byte")
+        }
     }
 
     // ---- the checks, and nothing more ----

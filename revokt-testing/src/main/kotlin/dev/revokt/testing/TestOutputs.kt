@@ -208,7 +208,10 @@ public object TestOutputs {
     public fun presentedChainOf(certificates: List<X509Certificate>): PresentedChain =
         presentedChain(certificates.map { it.encoded })
 
-    /** An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. */
+    /**
+     * An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. The path's `anchorSha256` counts as the
+     * root it ends at, for a `CompiledExemption` (spec §4.3).
+     */
     @JvmStatic
     public fun exemptionContext(
         rule: Rule,
@@ -425,6 +428,7 @@ public object TestOutputs {
                 .chain(chain)
                 .path(path)
                 .nowMillis(nowMillis)
+                .rootPlaced { true }
 
         /** The host as a call carries it, stored as host' (spec §5.1 flow step 2), an empty one as null. */
         public fun host(host: String?): ExemptionContextBuilder = apply { builder.host(host) }
