@@ -96,8 +96,8 @@ public object RevoktCel {
      * `leaf.lifetimeSeconds` (when the first certificate starts to be valid, and its `notAfter` minus that),
      * `root.spkiSha256` and `root.isSystem`, with `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`,
      * parentheses, and list, string, whole-number and bool literals and `timestamp("2026-12-31T23:59:59Z")`. All but the
-     * two bools can only be compared with a literal, or looked up in a list of literals. `cert.rsaBits` needs
-     * `cert.key == "RSA" &&` before it.
+     * two bools can only be compared with a literal, or looked up in a list of literals. The answer for a key that is not
+     * RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the comparison.
      *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
      * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, a

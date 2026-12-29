@@ -26,8 +26,8 @@ trusting P-256 the same day, without waiting for a system update.
 ## How it works
 
 A server sends a chain of certificates: its own first, then the CAs that issued it, up to a root that the device trusts. You write
-a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, the connection is
-refused.
+a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, that path is
+refused, and so is the connection unless revokt finds another path to a trusted root with no such certificate.
 
 A condition can use eight facts:
 
@@ -35,7 +35,7 @@ A condition can use eight facts:
 |---|---|
 | `cert.key` | the kind of key, such as `"EC_P256"` or `"RSA"` |
 | `cert.spkiSha256` | the hash of the certificate's key, to name one key exactly |
-| `cert.rsaBits` | the length of an RSA key, such as 2048; only after `cert.key == "RSA" &&` |
+| `cert.rsaBits` | the length of an RSA key, such as 2048; see [Short RSA keys](#short-rsa-keys) |
 | `cert.isIssuer` | true for a CA certificate, false for the server's own |
 | `root.isSystem` | true when the root came with the device or the JDK, false when somebody added it, such as your company's CA |
 | `root.spkiSha256` | the hash of the root's key |
@@ -172,7 +172,8 @@ cert.key == "RSA" && cert.rsaBits < 2048
 {"conditionFormat":1,"facts":1,"expression":"cert.key == \"RSA\" && cert.rsaBits < 2048","axes":{"cert.key":[["RSA"]],"cert.rsaBits":[2048]},"distrusts":"8"}
 ```
 
-Without `cert.key == "RSA" &&` the condition is refused, because no other key has an RSA length.
+No other key has an RSA length, so revokt refuses a condition whose answer for another key depends on it. Writing
+`cert.key == "RSA" &&` before the comparison is the simplest way.
 
 ### Certificates valid for too long
 
@@ -190,7 +191,8 @@ refuses a longer one under a public root. Certificates from before that day coul
 ```
 
 17280000 seconds are 200 days. The rule counts the first and the last second too, so a certificate of exactly 200 days has
-17279999 here. From 2027-03-15 on the limit for new certificates is 100 days.
+17279999 here. The condition goes by the start of validity, not the day of issue, so a certificate issued on 2026-03-15 that starts a
+day earlier gets through. From 2027-03-15 on the limit is 100 days, so change the condition then.
 
 ### Which servers each P-256 example refuses
 
@@ -364,7 +366,9 @@ this happens to your servers. These cases are known:
 
 - **Android, a CA for one domain only.** If your network security config trusts a CA in one `<domain-config>`, revokt cannot see that
   you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `POLICY`. Exempt its root. If the CA you trust there is
-  an intermediate, revokt cannot see the root above it: every example on this page refuses its servers, and an exemption does not help.
+  an intermediate, revokt cannot see the root above it. The P-256 examples, `blocked-key` and `short-rsa` then refuse its servers, and an
+  exemption does not help. `root-from-a-day` and `long-lived` look only at the server's own certificate: they take the root for any, and
+  refuse it only when its dates match.
 - **Android 16, Certificate Transparency and `<domain-config>`.** Android can require a public record of a certificate. Some servers
   send the proof of it during the handshake, not in the certificate. If your config has any `<domain-config>`, revokt cannot confirm
   the path of such a server, and refuses it. An exemption does not help.
