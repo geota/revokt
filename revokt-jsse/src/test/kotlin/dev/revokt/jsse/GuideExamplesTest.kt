@@ -7,17 +7,19 @@ import dev.revokt.DistrustCondition
 import dev.revokt.RevoktCertificateException
 import dev.revokt.Rule
 import dev.revokt.Verdict
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.security.KeyPair
 import java.security.cert.X509Certificate
+import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -38,10 +40,9 @@ class GuideExamplesTest : GuideFixtures() {
     private val p256 = listOf("p256-issuers", "p256-any-issuer", "p256-anywhere")
 
     @Test
-    fun `every block of the guide is a condition, its JSON, a tested command or tested Kotlin`() {
-        assertEquals(setOf("cel", "json", "sh", "kotlin"), Guide.blocks.map { it.language }.toSet())
+    fun `every block of the guide is a condition, its JSON or tested Kotlin`() {
+        assertEquals(setOf("cel", "json", "kotlin"), Guide.blocks.map { it.language }.toSet())
         assertEquals(p256 + "blocked-key", Guide.conditions.keys.toList())
-        assertEquals(setOf("hash"), Guide.commands.keys)
         for ((name, c) in Guide.conditions) {
             val parsed = DistrustCondition.parse(c.json)
             assertEquals(c.json, parsed.toJson(), name)
@@ -77,6 +78,17 @@ class GuideExamplesTest : GuideFixtures() {
         }
     }
 
+    @TempDir
+    lateinit var dir: File
+
+    private fun pem(certificate: X509Certificate): String {
+        val text = Base64.getMimeEncoder().encodeToString(certificate.encoded)
+        return "-----BEGIN CERTIFICATE-----\n$text\n-----END CERTIFICATE-----\n"
+    }
+
+    /** The guide's hash of [ca]'s key, from a file. */
+    private fun keyHash(ca: X509Certificate): String = keyHash(dir.resolve("ca.pem").apply { writeText(pem(ca)) })
+
     /** The guide's condition for one CA's key, with the hash of [ca]'s in place of the made-up one. */
     private fun blocking(ca: X509Certificate): String {
         val shown = Regex("[0-9a-f]{64}").findAll(Guide.json("blocked-key")).map { it.value }.toList()
@@ -109,24 +121,43 @@ class GuideExamplesTest : GuideFixtures() {
         }
     }
 
+    /** This key written without the NULL its RSA identifier should have, as some certificates have it. */
+    private class NoParameters(
+        private val key: RSAPublicKey,
+    ) : RSAPublicKey by key {
+        override fun getEncoded(): ByteArray {
+            val bits = key.encoded.let { it.copyOfRange(it.size - BIT_STRING_BYTES, it.size) }
+            return Der.seq(Der.seq(Der.oid("1.2.840.113549.1.1.1")), bits)
+        }
+    }
+
     @Test
-    fun `the guide's command prints the hash its Kotlin gives`(
-        @TempDir dir: File,
-    ) {
-        val found =
-            System
-                .getenv("PATH")
-                .orEmpty()
-                .split(File.pathSeparator)
-                .any { File(it, "openssl").canExecute() }
-        assumeTrue(found && File("/bin/sh").canExecute(), "no openssl here")
-        for (ca in listOf(publicRoot.certificate, publicP256Ca[1])) {
-            val pem = Base64.getMimeEncoder().encodeToString(ca.encoded)
-            dir.resolve("ca.pem").writeText("-----BEGIN CERTIFICATE-----\n$pem\n-----END CERTIFICATE-----\n")
-            val run = ProcessBuilder("/bin/sh", "-c", Guide.commands.getValue("hash")).directory(dir).start()
-            val printed = run.inputStream.bufferedReader().readText()
-            assertTrue(run.waitFor(30, TimeUnit.SECONDS))
-            assertEquals(keyHash(ca), printed.trim().substringAfterLast(' '))
+    fun `the guide's hash is the one revokt matches, of the key's bytes as the certificate has them`() {
+        val keys = rsaKeys()
+        val usual = ca("Blocked CA", publicRoot, keys = keys)
+        val bare = KeyPair(NoParameters(keys.public as RSAPublicKey), keys.private)
+        val other = ca("Blocked CA", publicRoot, keys = bare)
+        assertFalse(keyHash(other.certificate) == keyHash(usual.certificate), "two encodings, two hashes")
+        assertEquals(hex(sha256(bare.public.encoded)), keyHash(other.certificate))
+        val server = leaf(usual, keys = rsaLeafKeys)
+        starting().use { revokt ->
+            for (blocked in listOf(usual, other)) {
+                enforce(revokt, blocking(blocked.certificate))
+                for (issuer in listOf(usual, other)) {
+                    val verdict = revokt.evaluate(listOf(server, issuer.certificate), null, platform)
+                    val expected = if (issuer === blocked) setOf(Rule.POLICY) else emptySet()
+                    assertEquals(expected, verdict.rules, "${issuer === usual} ${blocked === usual}")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the guide's hash fails for a file that is not one certificate`() {
+        val file = dir.resolve("ca.pem")
+        for (text in listOf("", "no certificate", pem(clean[0]) + pem(clean[1]), pem(clean[1]).replace("MII", "MIJ"))) {
+            file.writeText(text)
+            assertFails(text.take(40)) { keyHash(file) }
         }
     }
 
@@ -188,5 +219,10 @@ class GuideExamplesTest : GuideFixtures() {
                 assertFalse(refusedByCondition(assertNotNull(connect(revokt.sslContext(platform), port))))
             }
         }
+    }
+
+    private companion object {
+        /** The BIT STRING of a 2,048-bit RSA key with the exponent 65537. */
+        const val BIT_STRING_BYTES = 275
     }
 }

@@ -209,6 +209,43 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
     }
 
     @Test
+    fun `a certificate with a shipped root's name and key is not known to be the root where the snapshot lacks it`() {
+        // `!cert.isIssuer && !root.isSystem`: the platform's path ends at a cross-signed certificate of the shipped A.
+        val added =
+            DistrustCondition.parse(
+                """{"conditionFormat":1,"facts":1,"expression":"added","axes":{"cert.isIssuer":[false,true],""" +
+                    """"root.isSystem":[false,true]},"distrusts":"8"}""",
+            )
+        val cross = cw.cross(a, b)
+        val path = listOf(end, i, cross)
+
+        fun verdict(vararg anchors: FixtureCert): Verdict {
+            val f = cw.fixture(path, anchors.toList())
+            val step =
+                StepFour(
+                    "h.test",
+                    PlatformPaths { _, asked ->
+                        if (asked ==
+                            null
+                        ) {
+                            path.map { it.der }
+                        } else {
+                            refuse()
+                        }
+                    },
+                )
+            val policy = RevoktPolicy.DEFAULT.distrusting(added)
+            return Run(f.presented, policy, layers(), host = "h.test", origins = cw.origins(listOf(a, b))) {
+                decideOver(f, stepFour = step)(it)
+            }.evaluate().verdict
+        }
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict(a, b)).rules, "an anchor of the snapshot")
+        val open = verdict(b)
+        assertEquals(setOf(Rule.POLICY), assertIs<Verdict.Rejected>(open).rules)
+        assertEquals(listOf(true), distrusted(open).map { it.restedOnUnknown })
+    }
+
+    @Test
     fun `a path to a root the snapshot holds takes the place of one without its root, once the platform verifies it`() {
         val shown = { listOf(end.der, iB.der) }
         val v = run(listOf(end, iB), chain = shown) { it }.evaluate(keepAnswers = true)

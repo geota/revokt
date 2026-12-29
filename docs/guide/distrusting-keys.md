@@ -103,29 +103,31 @@ cert.spkiSha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 {"conditionFormat":1,"facts":1,"expression":"cert.spkiSha256 == \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"","axes":{"cert.spkiSha256":[["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]]},"distrusts":"8"}
 ```
 
-**How to get the hash.** It is the SHA-256 of the certificate's public key (its `SubjectPublicKeyInfo`), as 64 lowercase digits. From
-the CA's certificate in a file:
-
-<!-- command: hash -->
-```sh
-openssl x509 -in ca.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256
-```
-
-Or in Kotlin:
+**How to get the hash.** Run this in a unit test, with the CA's certificate in a file (PEM or DER). It needs the
+`revokt-testing` library, and prints the hash that revokt itself computes:
 
 <!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#hash -->
 ```kotlin
-fun keyHash(ca: X509Certificate): String =
-    MessageDigest
-        .getInstance("SHA-256")
-        .digest(ca.publicKey.encoded)
-        .joinToString("") { "%02x".format(it) }
+@OptIn(RevoktTestingApi::class)
+fun keyHash(caFile: File): String {
+    val certificates = CertificateFactory.getInstance("X.509").generateCertificates(caFile.inputStream())
+    val ca = certificates.single() as X509Certificate
+    val read = TestOutputs.presentedChainOf(listOf(ca))
+    require(read.parsed(0)) { "revokt cannot read this certificate" }
+    return read.spkiSha256(0).joinToString("") { "%02x".format(it) }
+}
 ```
+
+It fails when the file does not hold exactly one certificate. **Do not use other tools for this**, such as `openssl` or
+`publicKey.encoded`: they can write the key anew, in other bytes, and then the hash matches nothing.
 
 Good to know:
 
-- **It is the hash of the key, not of the certificate.** So it also blocks a new certificate for the same key. The "SHA-256
-  fingerprint" that browsers show is of the certificate, and blocks nothing here.
+- **It is the hash of the key, not of the certificate.** The "SHA-256 fingerprint" that browsers show is of the certificate, and
+  blocks nothing here.
+- **It is the hash of the key's exact bytes.** The same key can be written in more than one way, and each has another hash. Another
+  certificate of the CA is blocked too only if it has the key in the same bytes. Take the hash from every certificate of the CA you
+  know, and list each one.
 - **A CA can have several keys**, and a new key has a new hash. Block each one.
 - **A server can still work through another CA.** If its CA is also signed by a CA you did not block, and revokt knows that path, the
   connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.

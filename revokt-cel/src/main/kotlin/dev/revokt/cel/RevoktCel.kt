@@ -136,12 +136,14 @@ public object RevoktCel {
         var level = listOf(root)
         var depth = 0
         while (level.isNotEmpty()) {
-            require(++depth <= MAX_DEPTH) { "the expression is over $MAX_DEPTH levels deep" }
+            requireDepth(++depth)
             level =
                 level.flatMap { expr ->
                     val compared = literals(expr)
                     if (compared != null) {
                         val (fact, values) = compared
+                        // The operands, read here and not as nodes of their own, count as levels too.
+                        requireDepth(depth + if (expr.call().function() == IN && values.isNotEmpty()) 2 else 1)
                         values.forEach { requireForm(fact, it) }
                         if (fact == SPKI_SHA256) hashes += values.map { it.constant().stringValue() }
                         emptyList()
@@ -154,6 +156,10 @@ public object RevoktCel {
                 }
         }
         return nodes
+    }
+
+    private fun requireDepth(levels: Int) {
+        require(levels <= MAX_DEPTH) { "the expression is over $MAX_DEPTH levels deep" }
     }
 
     /** The string fact that [expr] compares with literals or looks up in a list of them, and those; null for any other. */

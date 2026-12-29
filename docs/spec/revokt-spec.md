@@ -674,7 +674,9 @@ object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition
 | `root.isSystem` | bool | whether the platform ships the path's root |
 | `cert.spkiSha256` | string | the SHA-256 of the certificate's whole `SubjectPublicKeyInfo` as encoded, in 64 lowercase hex digits |
 
-A key hash names one encoding of a key, whatever certificate it is in: a reissued or cross-signed certificate has the same one.
+A key hash names one encoding of a key, whatever certificate it is in. The same key in another encoding, an RSA key without its NULL
+parameters for one, has another hash. A reissued or cross-signed certificate is matched only when it has the key in the same bytes, so
+an author lists the hash of each one known (`GuideExamplesTest`).
 
 **`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
 `KeyAlgorithmJdkTest`):
@@ -748,7 +750,8 @@ the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2,
   algorithm could not be read. `restedOnUnknown` is true when a value tried would have spared the certificate: on `Verdict.path` if it
   is distrusted there, else on the first path it is distrusted on.
 - **`POLICY_UNCHECKED`** fires unless `Verdict.path` was tested in full. It is set from the start and only such a test clears it, so
-  no path, whatever the status, an unreadable certificate, and a throw before, during or after the walk all leave it set. For
+  no path, whatever the status, an unreadable certificate, and a throw before the test is complete all leave it set. A throw after it, in
+  a CRLite query for example, is `ENGINE_ERROR` alone: the condition was asked, and its answer stands. For
   revocation `DEFAULT` allows what it could not evaluate; here a forger chooses the chain's shape.
 
 **A full test** is of an aggregated path in date (onecrl.md §4 "In date") on which every position has an answer. A certificate that
@@ -819,10 +822,11 @@ and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set 
 
 **The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. A string fact
 stands only directly beside a literal, on either side of `==` or `!=`, or before `in` and a list of literals, and a string literal
-stands only there. So each literal is checked against the fact beside it, and two facts are never compared.
+stands only there. So each literal is checked against the fact beside it, and two string facts are never compared. Two bool facts can
+be: `cert.isIssuer == root.isSystem`.
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
 does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
-mixed types included; that is nested over 250 levels deep; whose literal beside `cert.key` is not a `KeyAlgorithm` name, or beside
+mixed types included; that is nested over 250 levels deep, a fact, a literal and a list each being one; whose literal beside `cert.key` is not a `KeyAlgorithm` name, or beside
 `cert.spkiSha256` not 64 lowercase hex digits; whose evaluation fails for a value; or whose compiled form `parse` refuses.
 
 **The compiled form** is JSON text:
@@ -901,7 +905,7 @@ path is *confirmed* when the platform named it or verified it for this host; whe
      still reported, and then the paths in date past their root's date, in the order found.
 3. **The verdict on the dates.** When a confirmed path was held in full and its root is not past its date, no other path is a hit in its
    place. When there is none, the first confirmed path past its date becomes `Verdict.path` and `DISTRUST` fires, beside every rule that
-   fired for the path it replaces. `POLICY_UNCHECKED` then fires unless both paths were tested in full. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
+   fired for the path it replaces and every L1, L2 and condition rule with a hit on itself. `POLICY_UNCHECKED` then fires unless both paths were tested in full. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
 4. **With no aggregated path in date** `DISTRUST` fires when `Verdict.path` ends at a root past its date, and also when any path found in
    date does, refused or not, as an L1 or L2 rule does there; `DISTRUST_UNCHECKED` fires too. Otherwise an expired certificate would
    hide a dated root where the platform verifies nothing revokt asks (the CT gap).

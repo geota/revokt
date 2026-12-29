@@ -241,7 +241,7 @@ internal class PathTester(
                 ?: (inDate + aggregated).firstOrNull { paths[it].hit }
                 ?: paths.indices.firstOrNull { inDate.isEmpty() && paths[it].hits.isNotEmpty() }
                 ?: aggregated.first()
-        // §4.2 "Which path counts", 3: the rules of the path it replaces stay.
+        // §4.2 "Which path counts", 3: the rules of the path it replaces stay, beside those of its own hits.
         val reported = pastDateInstead() ?: chosen
         val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
         val distrustTested = (reported in aggregated && held(reported)) || inDate.any { paths[it].clean && held(it) }
@@ -249,7 +249,9 @@ internal class PathTester(
         return PathLayerResult(
             hits = pathHits(found) { it in shown.made } + pastDate(paths, shown.dates.passed),
             reported = reported,
-            rules = fired + paths[chosen].ownRules + shown.ownRules + dateRules(inDate.isEmpty(), distrustTested),
+            rules =
+                fired + paths[chosen].ownRules + shown.rules + shown.ownRules +
+                    dateRules(inDate.isEmpty(), distrustTested),
             failure = failure,
             distrusted = distrusted(paths, shown.condition),
             conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },

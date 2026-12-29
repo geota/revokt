@@ -156,7 +156,7 @@ class DistrustOracleTest : NoPathFixtures() {
             val tested = listOf(plain, reported).all { it in confirmed && ways[it].inDate && !open(it) }
             val rules =
                 setOfNotNull(
-                    Rule.ONECRL.takeIf { lists(found, plain) },
+                    Rule.ONECRL.takeIf { lists(found, plain) || ways[reported].listed },
                     Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
                     Rule.POLICY.takeIf { policy(plain) || policy(reported) },
                     Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && held.none(::clean) },

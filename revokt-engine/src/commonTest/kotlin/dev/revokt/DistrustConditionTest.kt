@@ -190,8 +190,10 @@ class DistrustConditionTest {
         assertFailsWith<IllegalArgumentException> {
             DistrustCondition.parse(json(one, expression = "\"${"\u00e9".repeat(4_000)}\""))
         }
-        // As many characters, but one is two bytes.
-        assertFailsWith<IllegalArgumentException> { DistrustCondition.parse(fits.replaceFirst("a", "\u00e9")) }
+        // Bytes are counted, of the text as given: the last fits as characters, and would without its spaces.
+        val spaced = json(one, expression = "\"\u00e9\"")
+        DistrustCondition.parse(spaced.padEnd(16_383))
+        assertFailsWith<IllegalArgumentException> { DistrustCondition.parse(spaced.padEnd(16_384)) }
     }
 
     @Test

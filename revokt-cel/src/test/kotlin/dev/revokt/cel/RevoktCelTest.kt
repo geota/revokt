@@ -128,6 +128,7 @@ class RevoktCelTest {
                     { it.key in setOf("RSA", "ED448", "ML_DSA") },
                 "cert.key == 'ED448' // a comment\n" to { it.key == "ED448" },
                 "cert.isIssuer" to { it.isIssuer },
+                "cert.isIssuer == root.isSystem" to { it.isIssuer == it.isSystem },
             )
         for ((expression, matches) in accepted) {
             assertAnswers(expression, matches)
@@ -234,6 +235,16 @@ class RevoktCelTest {
 
     @Test
     fun `cel reads an expression 250 levels deep and no deeper`() {
+        // A comparison and what it compares are two levels, and a list is one more.
+        for ((compared, most) in listOf(
+            "(cert.key == \"RSA\")" to 248,
+            "(\"RSA\" != cert.key)" to 248,
+            "(cert.isIssuer == true)" to 248,
+            "(cert.key in [\"RSA\"])" to 247,
+        )) {
+            RevoktCel.compile("!".repeat(most) + compared)
+            assertFailsWith<IllegalArgumentException>(compared) { RevoktCel.compile("!".repeat(most + 1) + compared) }
+        }
         // A fact is one level.
         assertEquals(RevoktCel.compile("!cert.isIssuer"), RevoktCel.compile("!".repeat(249) + "cert.isIssuer"))
         for (more in listOf(250, 600, 4_000)) {

@@ -99,6 +99,43 @@ class PolicyUncheckedTest {
     }
 
     @Test
+    fun `a throw once the path was tested in full leaves the condition answered`() {
+        val engine = StubEngine { throw IllegalStateException("query") }
+        val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
+        val e = cw.run(listOf(leaf, i), listOf(root), policy, engine = engine).evaluate()
+        assertEquals(setOf(Rule.ENGINE_ERROR), assertIs<Verdict.Accepted>(e.verdict).rules)
+        // A hit stands beside the throw.
+        val p = cw.ca("P", root, cw.p256())
+        val hit = cw.run(listOf(cw.leaf(p), p), listOf(root), policy, engine = engine).evaluate().verdict
+        assertEquals(setOf(Rule.POLICY, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(hit).rules)
+    }
+
+    @Test
+    fun `a path the dates report in place of a tested one must be tested in full too`() {
+        val other = cw.root("Other")
+        val iOther = cw.cross(i, other)
+
+        fun path(vararg certs: FixtureCert?) =
+            FoundPath(certs.map { c -> c?.let { MatchKeys.of(WalkerCerts.parse(it.der)) } }, TerminalKind.ANCHOR)
+        val rules =
+            PathRules(emptyMap(), P256_ISSUERS, cw.origins(listOf(root, other)), distrustFile(other to PAST))
+
+        fun result(replacement: FoundPath): PathLayerResult {
+            val tester = PathTester(rules)
+            // The dates need the leaf, which a condition on issuers does not.
+            tester.add(path(null, i, root))
+            tester.add(replacement)
+            return tester.result()
+        }
+        for ((complete, issuer) in listOf(true to iOther, false to null)) {
+            val r = result(path(leaf, issuer, other))
+            assertEquals(1, r.reported)
+            assertEquals(complete, r.conditionTested)
+            assertEquals(setOf(Rule.DISTRUST), r.rules)
+        }
+    }
+
+    @Test
     fun `it fires with no L1 or L2 generation and with CRLite unasked`() {
         for (snapshot in listOf(snapshot(), listed())) {
             assertUnchecked("$snapshot", setOf(Rule.NO_ISSUER)) {
