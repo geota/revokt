@@ -120,17 +120,20 @@ class PolicyUncheckedTest {
         val rules =
             PathRules(emptyMap(), P256_ISSUERS, cw.origins(listOf(root, other)), distrustFile(other to PAST))
 
-        fun result(replacement: FoundPath): PathLayerResult {
+        fun result(
+            replaced: FixtureCert?,
+            replacement: FixtureCert?,
+        ): PathLayerResult {
             val tester = PathTester(rules)
             // The dates need the leaf, which a condition on issuers does not.
-            tester.add(path(null, i, root))
-            tester.add(replacement)
+            tester.add(path(null, replaced, root))
+            tester.add(path(leaf, replacement, other))
             return tester.result()
         }
-        for ((complete, issuer) in listOf(true to iOther, false to null)) {
-            val r = result(path(leaf, issuer, other))
+        for ((replaced, replacement) in listOf(i to iOther, i to null, null to iOther, null to null)) {
+            val r = result(replaced, replacement)
             assertEquals(1, r.reported)
-            assertEquals(complete, r.conditionTested)
+            assertEquals(replaced != null && replacement != null, r.conditionTested, "both paths, in full")
             assertEquals(setOf(Rule.DISTRUST), r.rules)
         }
     }

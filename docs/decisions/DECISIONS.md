@@ -3136,3 +3136,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `RevoktHostnameVerifiers` in revokt-jsse, as it knows socket factories.
 - 2026-12-29 (builder, private CA guide; for the maintainer to confirm): **the example asks over OCSP alone and refuses when it gets no answer (B310).** The guide's delegate trusts the private root only, sets `NO_FALLBACK`, so a failed lookup never becomes a CRL
   download, and leaves soft fail to the caller: soft fail also accepts a revoked certificate whenever somebody blocks the lookup. The cost: an app that copies the example as it is cannot connect while the responder is down. The page says so beside the option.
+- 2026-12-29 (agent, #646; for the maintainer to confirm): **a named path that ends at no anchor of the snapshot has a known root only when every link verifies (B292).** Before, a self-signed last certificate was enough, so a trust manager
+  that returns the server's list let the server choose the root. The root's own signature is checked first, then the links from the leaf up, and the first failure ends it: at most one check for each certificate, and none on a path that
+  ends at an anchor, as Android's own do but for a root of one `<domain-config>`. A link the verifier does not support fails too, a Merkle Tree Certificate's included: under a private root that the snapshot lacks, such a chain now gets
+  `DISTRUST_UNCHECKED`, and `POLICY_UNCHECKED` under a condition on issuers. A list that ends at an anchor is still not checked, so a server that appends a public root still chooses it: checking that would cost every handshake its
+  signatures, and only a delegate that breaks its contract needs it (§10 residual 20).
+- 2026-12-29 (agent, #675; for the maintainer to confirm): **a verifier's throw while a named root is worked out is added to the findings when the verdict is made (B293).** The answer is lazy and asked from three places, the last of
+  them an exemption, after the other findings are collected. So the decision keeps it, and hands it on when another path is reported. One equal to a finding of the walk is not listed twice. The shadow shares
+  the decision, so it shows the finding also when only the enforced policy asked.
+- 2026-12-29 (agent, #646; for the maintainer to confirm): **beside a platform path set aside as not strict DER, only a clean confirmed path spares its dated root (B294).** The spec said so and the code let a confirmed path with a L1, L2 or
+  condition hit do it as well. The text is the strict side. In webpki a path with a revoked or distrusted certificate is a failed candidate like any other (`verify_cert.rs`, `build_chain_inner`: every such error goes on to the next
+  one), and in mozilla::pkix too (`pkixbuild.cpp`: `CheckRevocation` and `IsChainValid`, which holds the distrust-after dates, both only record an error), so there a listed path never vouches for another. Neither uses a
+  certificate that is not strict DER. upki has no such dates. Both readings reject under the presets; they differ only where the hit's rule is allowed or exempt.

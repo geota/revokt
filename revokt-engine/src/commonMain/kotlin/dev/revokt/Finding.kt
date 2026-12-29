@@ -568,7 +568,8 @@ public sealed class Finding {
 
     /**
      * A verifier or algorithm failure (spec §3 "Verifier contract", §4): one the walk recorded, whose link counts as
-     * `INVALID` (§5.1), or one of the Certificate Transparency check, whose SCT is not judged (§5.7). Never the PKIX fallback, which is [FallbackNotUsed].
+     * `INVALID` (§5.1), one met while a rule asked for the root of a path the platform or the caller named, which is then
+     * not known (§4.2), or one of the Certificate Transparency check, whose SCT is not judged (§5.7). Never the PKIX fallback, which is [FallbackNotUsed].
      */
     public class VerifierError private constructor(
         builder: Builder,

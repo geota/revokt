@@ -798,7 +798,7 @@ the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2,
   intermediate can be distrusted under a root the platform ships and not under one the user added. Its `key` is null when the
   algorithm could not be read. `restedOnUnknown` is true when a value tried would have spared the certificate: on `Verdict.path` if it
   is distrusted there, else on the first path it is distrusted on.
-- **`POLICY_UNCHECKED`** fires unless `Verdict.path` was tested in full. It is set from the start and only such a test clears it, so
+- **`POLICY_UNCHECKED`** fires unless `Verdict.path` was tested in full, and the path it replaced too where the dates moved it (§4.2). It is set from the start and only such a test clears it, so
   no path, whatever the status, an unreadable certificate, and a throw before the test is complete all leave it set. A throw after it, in
   a CRLite query for example, is `ENGINE_ERROR` alone: the condition was asked, and its answer stands. For
   revocation `DEFAULT` allows what it could not evaluate; here a forger chooses the chain's shape.
@@ -948,16 +948,22 @@ test ([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two r
   test clears it, so a throw leaves it set. With no path it does not fire: the path's own rule speaks (`NO_ISSUER`, for example).
 
 Only the root is tested, as Firefox, Chrome and the JDK do. A dated root that is an intermediate on the path, cross-signed by a root with
-no date, is no hit. An unreadable certificate between the leaf and the root takes nothing from the answer. A leaf that is itself
+no date, is no hit. An unreadable certificate between the leaf and the root takes nothing from the answer, where the root is an anchor of the snapshot. A leaf that is itself
 the anchor is held against its own date.
 
 **A full test** is of an aggregated path in date (onecrl.md §4 "In date"), whose leaf can be read and whose last certificate is the root
 the path ends at. The walker's paths and the PKIX fallback's always end at an anchor of the snapshot. The last certificate of a path the
 platform or the caller named counts as its root when it is such an anchor by canonical subject and key, or is self-signed: subject
-and issuer are one name, by their bytes or in canonical form, and its own key verifies it, as a root that one Android `<domain-config>` alone trusts is. Any other can be an issuer whose own issuer was
+and issuer are one name, by their bytes or in canonical form, its own key verifies it, and every link of the path verifies, as with a root that one Android `<domain-config>` alone trusts. So
+the list a server sent, returned by a trust manager as its path, does not end at an unrelated self-signed certificate at its end. A link whose algorithm the verifier does not support, a Merkle Tree Certificate's
+among them, does not verify. A path that ends at an anchor costs no signature check, and any other at most one for each of its certificates, up to the first that fails (`PlacedRootTest`). Any other last certificate can be an issuer whose own issuer was
 left out, and that one can be a dated root (`DistrustPlatformTest`). A path that ends at a preload certificate has no root to test. A hit
 on a root that is known stands beside a test that is not full, of a path out of date for example, and both rules then fire. A last
 certificate that is not known to be the root is no hit, whatever date its key has.
+
+A verifier that throws there has verified nothing, so the root is not known, and `Verdict.findings` has one `Finding.VerifierError` (`NamedRootErrorTest`). It is there once, whether
+a condition, the dates, a compiled exemption (§4.3) or several of them asked, and also when another path is reported in the end. The shadow shares the answer, so its verdict has the finding too, and has it alone when it
+alone asked. When nobody asks nothing is verified. No rule reads the finding.
 
 **Which path counts** (`DistrustPlatformTest`; `DistrustOracleTest`, which states this rule a second time and compares every combination
 of up to three paths). A path to a root past its date is not clean, so another path to a root with no date, or a later one, lifts the
@@ -986,15 +992,16 @@ another path (`DistrustEvidenceTest`, over the JDK). Two rules prevent it, and e
   L1 and L2 and also when neither is loaded. One in date past its root's date is a hit; one in date that carries nothing new lets
   the decision stand. A spent budget there is `PATH_BUDGET_EXCEEDED`.
 - When the platform named a path that step 4 set aside because it is not strict DER, and no confirmed path was held in full
-  and is clean or past its date, the root of the platform's path is held against the dates.
+  and is clean or past its date, the root of the platform's path is held against the dates. A confirmed path with a hit of L1, L2 or a condition
+  vouches for nothing, also when that rule is allowed or exempt: to Firefox and webpki such a path is a failed one like any other.
 
 So dates that touch no path found change no other rule, nor `Verdict.path`: they add `DISTRUST_UNCHECKED` at most. A throw while the
 re-walk runs for the dates alone is an `ENGINE_ERROR` like any other. What two questions leave open: when the first path and one clean path
 are both refused, a path past its date that the platform would verify is not asked about, and `DISTRUST_UNCHECKED` alone fires (§10
 residual 22).
 
-A chain whose path the platform named, with a root not past its date, costs no question. One whose first path it did not name costs one, and
-a refusal a re-walk and at most one more. A path past its date costs one or two.
+These are upper bounds. A chain whose path the platform named, with a root that is known and not past its date, costs no question for the dates. One whose first path it did not name costs at most one, and
+a refusal at most a re-walk and one more. A path past its date costs at most two.
 
 A preload certificate's missing root does not start the re-walk by itself; a leaf or root that cannot be read does. A condition and the dates each keep their own answer on a path.
 
@@ -1155,7 +1162,7 @@ checkServerTrusted(chain, authType, socket|engine|host|none)
 
 **Decision list** (steps 1–6 are `decide`, steps 7–8 are `evaluate`; total and ordered; **every exit from steps 1–6 continues to step 7**;
 `decide` and `evaluate` run inside the one catch boundary, and the walk itself never
-throws: a verifier throw is `INVALID` plus `VerifierError`, a `canonicalSubject` null or throw means "no
+throws: a verifier throw is `INVALID` plus `VerifierError` (also after these steps, where a rule asks for the root of a named path, §4.2 "A full test"), a `canonicalSubject` null or throw means "no
 canonical match" with raw-byte and SKI matching still applied, for any verifier):
 1. Use the `CandidateIndex` reference captured by the single `@Volatile` read at flow step 2 (built
    before any handshake can go past flow step 1, §5.1 "Anchor snapshot", and replaced whole by
@@ -2258,7 +2265,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      the platform may have validated the first. The cross-certificate is real: its issuer signed that name and key. A
      condition that holds for every root and position leaves only a path with no such key.
      A condition judges the path the trust manager names, so a custom one must return the path it verified, never the list the server
-     sent. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
+     sent ([trust-managers.md](trust-managers.md) "What a delegate returns"). revokt sees through such a list only where it ends at no anchor of the store: a server that
+     appends a public root of the store to its chain still has that one taken for the root, by a condition, the dates and an exemption by anchor. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
      platform names that copy as the root. Conscrypt names its store's copy.
      A last certificate that the platform names counts as a root of the store by name and key, not by its bytes (§4.2). So where a platform names the
      server's own copy of a root, an exemption for every root but that one lifts under it, since the copy has another hash (§4.3). And
