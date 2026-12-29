@@ -4,7 +4,8 @@
 # Distrusting keys with a CEL condition
 
 Status: a design, not normative (issues #81 and #84). Path selection, incomplete tests, anchor origin and the shadow are
-[evaluation.md](evaluation.md)'s. Section numbers are [the spec](../spec/revokt-spec.md)'s unless they name another file.
+[evaluation.md](evaluation.md)'s; the next facts are [condition-facts.md](condition-facts.md)'s. Section numbers are [the
+spec](../spec/revokt-spec.md)'s unless they name another file.
 
 ## 1. The problem
 
@@ -51,7 +52,7 @@ leaf, system root or not. The compiler evaluates all 44 and writes down which ar
 - where the platform does not say (evaluation.md §5), a private root counts as shipped, so its chains can be rejected;
 - a public root that the app bundles and the platform does not ship is not covered. Such an app leaves `root.isSystem` out.
 
-Facts with many values (dates, numbers, names) cannot be tabled. They come later, with a runtime (§8).
+Facts with many values (dates, numbers, names) fit a table too, since a condition compares them only with literals (§8).
 
 | Part | Holds | Depends on CEL |
 |---|---|---|
@@ -120,6 +121,9 @@ expressions. More can be allowed later without breaking a condition. `RevoktCel.
 
 ### The compiled form
 
+This is the table as it is built today. [condition-facts.md §4](condition-facts.md#4-one-table-without-cel-in-the-app) replaces
+the layout before the first release and keeps the guarantees below.
+
 JSON text, read by the core's strict parser. `p256-issuers`, wrapped here:
 
 ```json
@@ -142,7 +146,7 @@ JSON text, read by the core's strict parser. `p256-issuers`, wrapped here:
 `DistrustCondition.parse` does not trust the compiler. It throws `IllegalArgumentException` for a text or a `toJson()` over 16
 KiB, a missing or unknown member, a member of the wrong type, an algorithm with no position, a format or `facts` version it cannot
 apply, an unknown or repeated name, and an effective table that is empty or full. The format is not promised before 1.0. From 1.0,
-format 1 stays readable.
+every released format stays readable.
 
 **Each `facts` version keeps its complete classification of keys**, and revokt classifies a key by the condition's own version. So
 when revokt learns to tell a kind of key apart, an older condition still sees the old name: `EC_OTHER` for a newly named curve,
@@ -290,8 +294,8 @@ Otherwise another root can give another answer.
 
 1. **Check** the signature, the purpose, and that it is for this app. Refuse a revision that is lower, or equal with other
    content. To undo a change, sign a newer one.
-2. **Build** the policy from `revokt.policy.newBuilder()`, on one thread. `distrustWhen` **replaces** the condition in force, so the
-   new one must cover it, as `p256-anywhere` covers `p256-issuers`. Exemptions for `POLICY` still apply: review them.
+2. **Build** the policy from `revokt.policy.newBuilder()`, on one thread. `distrustWhen` **replaces** the condition in force, so
+   the new one must cover it, as `p256-anywhere` covers `p256-issuers`. Exemptions for `POLICY` still apply: review them.
 3. **Store** the signed instruction in one atomic write, beside the last one that worked, before it takes effect. revokt stores
    neither. Every start applies the newest before any traffic, so a crash here cannot bring the old condition back.
 4. **Set** `revokt.policy`. If `parse`, `build` or the setter throws, the old policy stays; report it. When the app starts and
@@ -318,45 +322,22 @@ its own.
 - **Key exchange.** The app disables P-256 groups in its TLS stack (`jdk.tls.namedGroups`; Android's platform stack has no
   such setting).
 
-## 8. Later facts, and the runtime they need
+## 8. More facts, and exemptions in CEL
 
-| Possible fact | From | Fits the table |
-|---|---|---|
-| `cert.spkiSha256`, `cert.rsaBits` | the parser | no |
-| `leaf.notBefore`, and the root's distrust date, which can be absent | M4 | no |
-| what CT verified | M3, only after the path is chosen | not decided: it cannot take part in choosing the path |
-
-None is designed here. The first one that does not fit needs `conditionFormat` 2, which carries an expression, and a module that
-evaluates it: `revokt-cel` on the JVM and a new `revokt-cel-android`. That module brings its own loader. `DistrustCondition.parse`
-refuses format 2, so an app without the module finds out before it sets a policy.
-
-**What the Android module would add:** 0.38 MB of dex (0.18 MB zipped) shrunk with R8 9.0.32, 4.2 MB (1.6 MB) not shrunk. Measured
-for minSdk 28 with `dev.cel:runtime-android` 0.16.0, its dependencies (Guava, protobuf-javalite and RE2/J are the large ones) and
-only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answers on a JVM. It has not run on a device.
-
-**What format 2 must follow**, from trials with that runtime:
-
-- It carries only CEL's `Expr` message, not the type and reference maps. On load revokt walks the tree and accepts only listed
-  functions, known facts and literals of the right type.
-- 4 KiB, 128 nodes, no macros, and one budget per policy for all certificates and paths of an evaluation. 127 nodes took 1.3 µs per
-  certificate on a desktop JVM, and 6 µs with an unknown fact. ART is still to be measured.
-- §3's facts keep §3's rule for uncertainty. Any other fact revokt could not read is given to CEL as unknown. An unknown answer, an
-  error or a spent budget is incomplete, and hits already found stay.
-- A fact that can be absent is a CEL optional, never an empty default. Equality is by format, `facts` and
-  compiled bytes.
+[condition-facts.md](condition-facts.md) has the next facts (key hashes, RSA length, the leaf's dates, the host), exemptions in
+CEL (#81), and the values that were refused. They need no CEL runtime in the app: every comparison is with a literal, so a table
+still holds the answers. One general table replaces the one of §3 before anything is released. No handshake evaluates CEL.
 
 ## 9. Costs of this choice
 
 - **Version 1 can say little more than a fixed setter could.** It adds combinations, `!` and one text form for remote delivery.
   CEL earns its place with the facts of §8.
-- **An app in the field has the facts of its release.** "Distrust this one CA key" is not possible in version 1.
+- **An app in the field has the facts of its release.** "Distrust this one CA key" needs `cert.spkiSha256` (§8).
 - **Mistakes move from the Kotlin compiler to `RevoktCel.compile`.** §3's checks refuse a misspelt name, but not a valid condition
   that says the wrong thing. Nor does `parse` notice a table that no longer matches its text; the app's test does (§3).
 - **A finding names the certificate, not the part of the condition that matched.** With one setter per scope it could.
 - **A new build dependency.** `dev.cel:cel` 0.15.0 (B190) and what it needs are 8.3 MB of jars, ANTLR and SnakeYAML among them,
   and it is below 1.0. It stays out of the app unless a JVM app compiles at run time. Test classpaths get it too.
-- **Format 2 on Android is heavier.** Its runtime is marked `@Beta`, and protobuf-javalite holds the same class names as
-  protobuf-java, so an app that has protobuf-java cannot add it as it is.
 
 ## 10. Tests
 
@@ -366,8 +347,8 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
 - Fuzz targets for the key reader and for `DistrustCondition.parse`, each in the same PR as its parser.
 - `RevoktCelTest`: each refusal of §3; for generated expressions, the table equals direct CEL evaluation on all 44 inputs.
 - `GuideExamplesTest`, in `revokt-jsse`, reads `docs/guide/distrusting-keys.md` itself, so there is no second copy:
-  - In the guide `<!-- condition: p256-issuers -->` stands before a `cel` block, and a `json` block follows. A `cel` or `json` block
-    outside such a pair, a repeated name, or a set of names other than the test's fails.
+  - In the guide `<!-- condition: p256-issuers -->` stands before a `cel` block, and a `json` block follows. A `cel` or `json`
+    block outside such a pair, a repeated name, or a set of names other than the test's fails.
   - The compiled expression's `toJson()` must equal the JSON block, character for character: a test of its own, in `revokt-cel`.
   - `parse` of the JSON block goes into a policy, which evaluates these chains and must give:
 
@@ -379,16 +360,16 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
     | P-256 leaf, RSA issuers | passes | passes | `POLICY` |
     | no P-256 | passes | passes | passes |
 
-  - The guide is a declared input of the test task. `ci.yml` skips Gradle for a PR that changes only documentation, so its `changes`
-    job must count `docs/guide/` as code.
+  - The guide is a declared input of the test task. `ci.yml` skips Gradle for a PR that changes only documentation, so its
+    `changes` job must count `docs/guide/` as code.
 - `consumers/android-consumer` runs §3's unit test against the published `revokt-cel`, and `verifyDex` finds no CEL class in the
   app.
 - `ConditionGoldenTest`: the JSON of every release still loads and gives the same answer for a fixed set of SPKIs, among them
   a curve and an ML-DSA parameter set that a test-only newer `facts` version names.
 - `PolicyPathTest`: P-256 as leaf, intermediate and root; cross-signed with a clean RSA path; two paths that share
   an intermediate, one to a `SYSTEM` and one to an `ADDED` root; an anchor leaf; a leaf hit that depends on the root.
-- `AlternativePathTest`, on each Android image: a `<domain-config>` that allows only one of two cross-signed roots; one that allows
-  both; a host in the CT gap; a plain delegate.
+- `AlternativePathTest`, on each Android image: a `<domain-config>` that allows only one of two cross-signed roots; one that
+  allows both; a host in the CT gap; a plain delegate.
 - `PolicyUncheckedTest`: every path status; a preload terminal, an unreadable certificate and an unreadable key, each with both
   rows of §4's table; an expired issuer; a path taken away after a hit; a throwing clock; no L1/L2 data. Each rejects in `DEFAULT`
   with a condition where §4 says so, and is unchanged without.
@@ -399,32 +380,20 @@ only `==`, `!=`, `!` and `in`. The same shrinking to class files gave right answ
 
 ## 11. Work split
 
-The first version is items 1 to 7. It follows MTC step A and comes before M4. The value and its compiler are built and not yet
-merged (B189 to B192): `KeyAlgorithm` and its reader, `DistrustCondition` with `parse`, their fuzz targets, `revokt-cel`, and the
-Android consumer's test. No policy takes a condition there. Left:
+The first version is in `main` (B189 to B198): the facts and their reader, `DistrustCondition`, `revokt-cel`, anchor origin, both
+rules and the finding, the shadow's own run, and the guide with `GuideExamplesTest`. What comes next is [condition-facts.md
+§9](condition-facts.md#9-build-order-and-tests). A command line over `compile` waits until someone needs it.
 
-1. evaluation.md §9 items 1 to 3 and 5. For policies without a condition these change only `onReportedPath`. L1/L2 with no path
-   and the paths' dates, which change verdicts for every policy, are in `main` (B180, B181).
-2. The facts from `Cert` and the platform path's certificates, through the reader.
-3. Anchor origin and `systemAnchors()`.
-4. `distrustWhen`, both rules and the finding.
-5. `revokt-cel`: merge what is built.
-6. The shadow's own run.
-7. The guide: the examples with `GuideExamplesTest` and the `ci.yml` change, and §5's runbook, tried once from end to end. After 5
-   and 6.
-8. Later, when someone needs it: a command line over `compile`.
-
-**The date.** An app needs MTC step A done, a revokt release with items 1 to 7, its own release and time in the shadow, all before
+**The date.** An app needs MTC step A done, a revokt release, its own release and time in the shadow, all before
 2027-03-15. That is 11 weeks from this decision (2026-12-27), so it is tight. If time runs short, only publishing `revokt-cel` can
 wait: the pasted examples need no compiler. An app that misses the date still accepts chains the browsers reject; nothing else
 fails.
 
 ## 12. Open decisions
 
-1. **How a condition reaches the app in version 1.** As a table (recommended, §2), or as an expression with the CEL runtime in the
-   app from the start: a module the app must have added before the emergency, and no more to say with these three facts.
-2. **`cert.spkiSha256` in version 1**, to distrust one CA key the same day. No (recommended): it brings the runtime, and the date
-   is close. It is the best reason for format 2.
+1. **How a condition reaches the app.** Settled on 2026-12-28: as a table, for the later facts too (§8).
+2. **`cert.spkiSha256`**, to distrust one CA key the same day. Settled on 2026-12-28: approved, and it needs no runtime. When it
+   comes is [condition-facts.md §8](condition-facts.md#8-open-points) point 8.
 3. **What the guide recommends.** `p256-issuers` for the March change and `p256-anywhere` for a real break (recommended).
 4. **A chain revokt cannot check while a condition is on.** Reject (recommended, §4), or allow and leave a way around it.
 5. **The rules' names.** `POLICY` and `POLICY_UNCHECKED` (recommended): later facts are not about keys, and a rule's name is fixed
