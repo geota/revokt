@@ -387,6 +387,13 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 }
             assertEquals(listOf(Rule.NO_SCTS).filter { placed && last != a.bytesHash }, by(but), "$what, but A")
         }
+        // The dates cannot place that last root, which hides it from their own two rules alone.
+        for (rule in listOf(Rule.NO_SCTS, Rule.DISTRUST_UNCHECKED)) {
+            val policy = exempting(rule, anchored(forged.bytesHash))
+            val v = platform(listOf(below, forged), policy, layers().distrusting(cw.root("Z"))).verdict
+            assertTrue(rule in v.rules, "$rule: ${v.rules}")
+            assertEquals(listOf(rule).filter { it == Rule.NO_SCTS }, lifted(v), "$rule")
+        }
     }
 
     @Test
