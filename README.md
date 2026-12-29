@@ -290,7 +290,7 @@ val client =
   `clientSessionContext.sessionTimeout`, in seconds (0 means no limit)
   ([§8](docs/spec/revokt-spec.md#8-policy), "Resumed sessions").
 - **HTTP/2 coalescing.** OkHttp reuses host A's HTTP/2 connection for host B when A's certificate covers B, so no
-  handshake runs for B: B inherits A's verdict, exemptions and `<domain-config>`. Per-host policy needs a separate
+  handshake runs for B: B inherits A's verdict, exemptions, conditions on the host and `<domain-config>`. Per-host policy needs a separate
   `OkHttpClient` or `ConnectionPool` per host ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").
 - **Your client as revokt's fetcher.** `http = OkHttpFetcher(baseClient)` sends revokt's requests through your client,
   and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
@@ -356,8 +356,8 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |
-| ✅ | Conditions on the root's key, the RSA length, and the start and lifetime of the server's certificate | more CEL |
-| 🚧 | Conditions on the host; exemptions in CEL | more CEL |
+| ✅ | Conditions on the root's key, the RSA length, the start and lifetime of the server's certificate, and the host | more CEL |
+| 🚧 | Exemptions in CEL | more CEL |
 | ✅ | Per-anchor distrust dates | M4 |
 | 🚧 | Merkle Tree Certificates: recognised (step A); their revocation is not checked yet | M5 |
 

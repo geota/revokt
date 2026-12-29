@@ -3,8 +3,12 @@
 
 package dev.revokt.cel
 
+import dev.cel.common.CelFunctionDecl
+import dev.cel.common.CelOverloadDecl
 import dev.cel.common.types.SimpleType
 import dev.cel.compiler.CelCompilerFactory
+import dev.cel.runtime.CelFunctionBinding
+import dev.cel.runtime.CelRuntime
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
@@ -14,6 +18,39 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+
+/** cel-java itself, over every fact, with a `dnsWithin` in other words than [RevoktCel]'s. */
+private object Cel {
+    private val COMPILER =
+        CelCompilerFactory
+            .standardCelCompilerBuilder()
+            .addVar("cert.key", SimpleType.STRING)
+            .addVar("cert.spkiSha256", SimpleType.STRING)
+            .addVar("cert.isIssuer", SimpleType.BOOL)
+            .addVar("root.isSystem", SimpleType.BOOL)
+            .addVar("cert.rsaBits", SimpleType.INT)
+            .addVar("leaf.notBefore", SimpleType.TIMESTAMP)
+            .addVar("leaf.lifetimeSeconds", SimpleType.INT)
+            .addVar("root.spkiSha256", SimpleType.STRING)
+            .addVar("host.dns", SimpleType.STRING)
+            .addFunctionDeclarations(
+                CelFunctionDecl.newFunctionDeclaration(
+                    "dnsWithin",
+                    CelOverloadDecl.newGlobalOverload("within", SimpleType.BOOL, SimpleType.STRING, SimpleType.STRING),
+                ),
+            ).build()
+    private val WITHIN =
+        CelFunctionBinding.from("within", String::class.java, String::class.java) { host, suffix ->
+            ".$host".endsWith(".$suffix")
+        }
+    private val RUNTIME =
+        CelRuntimeFactory
+            .plannerRuntimeBuilder()
+            .addFunctionBindings(CelFunctionBinding.fromOverloads("dnsWithin", WITHIN))
+            .build()
+
+    fun program(expression: String): CelRuntime.Program = RUNTIME.createProgram(COMPILER.compile(expression).ast)
+}
 
 /** Spec §4.1 "The language": what [RevoktCel.compile] accepts, refuses and writes. */
 class RevoktCelTest {
@@ -27,6 +64,7 @@ class RevoktCelTest {
         val from: Long = 0,
         val lifetime: Long = 0,
         val root: String? = null,
+        val host: String = "other.test",
     ) {
         val facts =
             mapOf(
@@ -38,6 +76,7 @@ class RevoktCelTest {
                 "leaf.notBefore" to Instant.ofEpochSecond(from),
                 "leaf.lifetimeSeconds" to lifetime,
                 "root.spkiSha256" to (root ?: "f".repeat(64)),
+                "host.dns" to host,
             )
     }
 
@@ -69,6 +108,16 @@ class RevoktCelTest {
             }
         }
 
+    /** Each host named, one below it and one that only ends alike, under each value of three other facts. */
+    private val hosted =
+        (SUFFIXES + NAMES).flatMap { listOf(it, "x.$it", "evil$it") }.plus("other.test").distinct().flatMap { h ->
+            listOf(false, true).flatMap { issuer ->
+                listOf(A, null).flatMap { root ->
+                    listOf("RSA", "ED448").map { Input(it, issuer, true, null, root = root, host = h) }
+                }
+            }
+        }
+
     private fun near(literals: List<Long>): List<Long> = literals.flatMap { listOf(it - 1, it, it + 1) }
 
     /** The compiled form read by its definition (spec §4.1), apart from the engine's reader: the answer for an input. */
@@ -80,6 +129,7 @@ class RevoktCelTest {
         private val keys = groups("cert.key")
         private val hashes = groups("cert.spkiSha256")
         private val roots = groups("root.spkiSha256")
+        private val hosts = groups("host.dns")
 
         /** The first values of a number's ranges but the first range's. */
         private fun starts(fact: String): List<Long>? =
@@ -104,6 +154,15 @@ class RevoktCelTest {
                     it.split(",").map { name -> name.trim('"') }
                 }
 
+        /** The one of [listed] that [host] belongs to: its own name, else the longest suffix around it. */
+        private fun entry(
+            listed: List<String>,
+            host: String,
+        ): String? {
+            val around = generateSequence(host) { it.substringAfter('.', "").ifEmpty { null } }
+            return (sequenceOf(host) + around.map { "*.$it" }).firstOrNull { it in listed }
+        }
+
         fun answer(input: Input): Boolean {
             var at = 0
 
@@ -119,13 +178,15 @@ class RevoktCelTest {
                 value: String?,
             ) = axis(groups.size + 1, groups.indexOfFirst { value in it }.let { if (it < 0) groups.size else it })
             keys?.let { names(it, input.key) }
-            if ("\"cert.isIssuer\":[false,true]" in axes) axis(2, if (input.isIssuer) 1 else 0)
-            if ("\"root.isSystem\":[false,true]" in axes) axis(2, if (input.isSystem) 1 else 0)
+            for ((bool, value) in listOf("cert.isIssuer" to input.isIssuer, "root.isSystem" to input.isSystem)) {
+                if ("\"$bool\":[false,true]" in axes) axis(2, if (value) 1 else 0)
+            }
             hashes?.let { names(it, input.hash) }
             for ((starts, value) in numbers.zip(listOf(input.bits, input.from, input.lifetime))) {
                 starts?.let { axis(it.size + 1, it.count { start -> start <= value }) }
             }
             roots?.let { names(it, input.root) }
+            hosts?.let { names(it, entry(it.flatten(), input.host)) }
             return hex[at / 4].digitToInt(16) and (8 shr at % 4) != 0
         }
     }
@@ -223,6 +284,143 @@ class RevoktCelTest {
                 "root.spkiSha256 != '$A'" to """"root.spkiSha256":[["$A"]]},"distrusts":"4""",
             )
         for ((expression, tail) in compiled) assertCompiled(expression, tail)
+    }
+
+    @Test
+    fun `cel compiles the host and the suffixes it is within`() {
+        val hosts = """"host.dns":"""
+        val compiled =
+            mapOf(
+                "host.dns == 'api.example.com'" to """$hosts[["api.example.com"]]},"distrusts":"8""",
+                "'api.example.com' != host.dns" to """$hosts[["api.example.com"]]},"distrusts":"4""",
+                "host.dns in ['b.example', 'a.example']" to """$hosts[["a.example","b.example"]]},"distrusts":"8""",
+                "dnsWithin(host.dns, 'corp.example')" to """$hosts[["*.corp.example"]]},"distrusts":"8""",
+                "!dnsWithin(host.dns, 'corp.example')" to """$hosts[["*.corp.example"]]},"distrusts":"4""",
+                "dnsWithin(host.dns, 'corp.example') == true" to """$hosts[["*.corp.example"]]},"distrusts":"8""",
+                "dnsWithin(host.dns, 'corp.example') && host.dns != 'a.corp.example'" to
+                    """$hosts[["*.corp.example"],["a.corp.example"]]},"distrusts":"8""",
+                "dnsWithin(host.dns, 'corp.example') || dnsWithin(host.dns, 'a.corp.example')" to
+                    """$hosts[["*.corp.example"]]},"distrusts":"8""",
+                "dnsWithin(host.dns, 'corp.example') && !dnsWithin(host.dns, 'a.corp.example')" to
+                    """$hosts[["*.a.corp.example"],["*.corp.example"]]},"distrusts":"4""",
+                "!dnsWithin(host.dns, 'corp.example') && host.dns == 'evilcorp.example'" to
+                    """$hosts[["evilcorp.example"]]},"distrusts":"8""",
+                "!dnsWithin(host.dns, 'corp.example') && dnsWithin(host.dns, 'evilcorp.example')" to
+                    """$hosts[["*.evilcorp.example"]]},"distrusts":"8""",
+                "dnsWithin(host.dns, 'example') && host.dns == 'example'" to """$hosts[["example"]]},"distrusts":"8""",
+            )
+        for ((expression, tail) in compiled) assertCompiled(expression, tail)
+    }
+
+    @Test
+    fun `cel refuses a host that is no DNS name and any other use of dnsWithin`() {
+        val names =
+            listOf(
+                "",
+                "API.example.com",
+                "api.example.com.",
+                "*.example.com",
+                ".example.com",
+                "a.example:443",
+                "192.0.2.1",
+                "::1",
+                "1.2.3",
+                "b\u00fccher.example",
+            )
+        for (name in names) {
+            for (expression in listOf(
+                "host.dns == '$name'",
+                "host.dns in ['a.test', '$name']",
+                "dnsWithin(host.dns, '$name')",
+            )) {
+                val e = assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+                assertTrue("DNS name" in e.message.orEmpty(), e.message)
+            }
+        }
+        for (expression in listOf(
+            "host.dns",
+            "host.dns == 1",
+            "host.dns < 'a.example'",
+            "host.dns == cert.key",
+            "host.dns.endsWith('.example')",
+            "host.dns in 'a.example'",
+            "host.ip == '192.0.2.1'",
+            "dnsWithin",
+            "dnsWithin(host.dns)",
+            "dnsWithin(host.dns, 'a.example', 'b.example')",
+            "dnsWithin(host.dns, ['a.example'])",
+            "dnsWithin(host.dns, host.dns)",
+            "dnsWithin(host.dns, cert.key)",
+            "dnsWithin(host.dns, 1)",
+            "dnsWithin('a.example', host.dns)",
+            "dnsWithin('a.example', 'example') || cert.isIssuer",
+            "dnsWithin(cert.key, 'RSA')",
+            "dnsWithin(cert.key, 'a.example')",
+            "dnsWithin(root.spkiSha256, 'a.example')",
+            "dnsWithin((cert.isIssuer ? host.dns : 'a.example'), 'example')",
+            "dnsWithin(host.dns, timestamp('2027-01-01T00:00:00Z'))",
+            "host.dnsWithin('a.example')",
+            "host.dns.dnsWithin('a.example')",
+            "cert.isIssuer.dnsWithin(host.dns, 'a.example')",
+            // Distrusts nothing, or everything.
+            "host.dns == 'a.example' && host.dns == 'b.example'",
+            "host.dns != 'a.example' || dnsWithin(host.dns, 'example')",
+        )) {
+            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+        }
+    }
+
+    @Test
+    fun `cel refuses a suffix over 250 characters, and says to compare the name`() {
+        fun name(length: Int) = "${"a".repeat(63)}.".repeat(3) + "b".repeat(length - 192)
+        val longest = RevoktCel.compile("dnsWithin(host.dns, '${name(250)}')").toJson()
+        assertTrue(longest.endsWith(""""axes":{"host.dns":[["*.${name(250)}"]]},"distrusts":"8"}"""), longest)
+        for (length in 251..253) {
+            val e =
+                assertFailsWith<IllegalArgumentException>("$length") {
+                    RevoktCel.compile("dnsWithin(host.dns, '${name(length)}')")
+                }
+            assertTrue("250" in e.message.orEmpty() && "==" in e.message.orEmpty(), e.message)
+            RevoktCel.compile("host.dns == '${name(length)}'")
+        }
+        assertFailsWith<IllegalArgumentException> { RevoktCel.compile("host.dns == '${name(254)}'") }
+    }
+
+    @Test
+    fun `cel table equals direct evaluation for generated expressions over the host`() {
+        val tables = HashMap<List<Boolean>, String>()
+        var compiled = 0
+        var nested = 0
+        for (seed in 0 until 1_200) {
+            val generated = Generator(Random(seed), hosted = true).bool(4)
+            val what = "seed $seed: ${generated.text}"
+            val program = Cel.program(generated.text)
+            val expected = hosted.associateWith { program.eval(it.facts) as Boolean }
+            // The generator's own reading of the expression, so that CEL is not the only witness.
+            for ((input, answer) in expected) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
+            val condition =
+                try {
+                    RevoktCel.compile(generated.text)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            assertEquals(expected.values.toSet().size == 2, condition != null, what)
+            if (condition == null) continue
+            val json = condition.toJson()
+            val table = Table(json)
+            for ((input, answer) in expected) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+            // Equal answers, equal table: the first expression with these answers wrote the same.
+            val written = json.substring(json.lastIndexOf("\"axes\":"))
+            assertEquals(tables.getOrPut(expected.values.toList()) { written }, written, what)
+            assertEquals(condition, DistrustCondition.parse(json), what)
+            compiled++
+            if (Regex("\\*\\.corp.*\\*\\.a\\.corp|\\*\\.a\\.corp.*\\*\\.corp") in
+                written
+            ) {
+                nested++
+            }
+        }
+        assertTrue(compiled > 300 && nested > 20, "$compiled compiled, $nested with nested suffixes")
     }
 
     @Test
@@ -334,25 +532,12 @@ class RevoktCelTest {
 
     @Test
     fun `cel table equals direct evaluation for generated expressions over every fact`() {
-        val compiler =
-            CelCompilerFactory
-                .standardCelCompilerBuilder()
-                .addVar("cert.key", SimpleType.STRING)
-                .addVar("cert.spkiSha256", SimpleType.STRING)
-                .addVar("cert.isIssuer", SimpleType.BOOL)
-                .addVar("root.isSystem", SimpleType.BOOL)
-                .addVar("cert.rsaBits", SimpleType.INT)
-                .addVar("leaf.notBefore", SimpleType.TIMESTAMP)
-                .addVar("leaf.lifetimeSeconds", SimpleType.INT)
-                .addVar("root.spkiSha256", SimpleType.STRING)
-                .build()
-        val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
         var compiled = 0
         var unguarded = 0
         for (seed in 0 until 400) {
             val generated = Generator(Random(seed), valued = true).bool(4)
             val what = "seed $seed: ${generated.text}"
-            val program = runtime.createProgram(compiler.compile(generated.text).ast)
+            val program = Cel.program(generated.text)
             val direct = valued.associateWith { program.eval(it.facts) as Boolean }
             for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
             val others = direct.entries.filter { it.key.key != "RSA" }.groupBy { it.key.facts - "cert.rsaBits" }
@@ -482,6 +667,8 @@ class RevoktCelTest {
             "(cert.key in [\"RSA\"])" to 247,
             "(leaf.lifetimeSeconds < 60)" to 248,
             "(leaf.notBefore < timestamp('2027-01-01T00:00:00Z'))" to 247,
+            "(host.dns == 'a.example')" to 248,
+            "dnsWithin(host.dns, 'a.example')" to 248,
             "(leaf.notBefore in [timestamp('2027-01-01T00:00:00Z')])" to 246,
         )) {
             RevoktCel.compile("!".repeat(most) + compared)
@@ -544,22 +731,13 @@ class RevoktCelTest {
 
     @Test
     fun `cel table equals direct evaluation on every input for generated expressions`() {
-        val compiler =
-            CelCompilerFactory
-                .standardCelCompilerBuilder()
-                .addVar("cert.key", SimpleType.STRING)
-                .addVar("cert.spkiSha256", SimpleType.STRING)
-                .addVar("cert.isIssuer", SimpleType.BOOL)
-                .addVar("root.isSystem", SimpleType.BOOL)
-                .build()
-        val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
         val curves = KeyAlgorithm.entries.map { it.name }.filter { it.startsWith("EC_") }
         val tables = HashMap<List<Boolean>, String>()
         var compiled = 0
         for (seed in 0 until 1_000) {
             val generated = Generator(Random(seed)).bool(4)
             val what = "seed $seed: ${generated.text}"
-            val program = runtime.createProgram(compiler.compile(generated.text).ast)
+            val program = Cel.program(generated.text)
             val direct = inputs.associateWith { program.eval(it.facts) as Boolean }
             // The generator's own reading of the expression, so that CEL is not the only witness.
             for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
@@ -600,9 +778,18 @@ class RevoktCelTest {
     private class Generator(
         private val random: Random,
         private val valued: Boolean = false,
+        private val hosted: Boolean = false,
     ) {
         fun bool(depth: Int): Generated {
-            if (depth == 0 || random.nextInt(11) < 5) return if (valued) valued() else leaf()
+            if (depth == 0 || random.nextInt(11) < 5) {
+                return if (hosted) {
+                    hosted()
+                } else if (valued) {
+                    valued()
+                } else {
+                    leaf()
+                }
+            }
             val a = bool(depth - 1)
             val b = bool(depth - 1)
             return when (random.nextInt(6)) {
@@ -654,6 +841,31 @@ class RevoktCelTest {
                 4 -> number("leaf.lifetimeSeconds", LIVES, Long::toString) { it.lifetime }
                 5, 6 -> number("leaf.notBefore", TIMES, { "timestamp(\"${Instant.ofEpochSecond(it)}\")" }) { it.from }
                 else -> length()
+            }
+
+        /** A leaf over the facts that [RevoktCelTest.hosted] gives values. */
+        private fun hosted(): Generated =
+            when (random.nextInt(9)) {
+                0 -> {
+                    Generated("cert.isIssuer") { it.isIssuer }
+                }
+
+                1 -> {
+                    comparison("root.spkiSha256", listOf(A)) { it.root }
+                }
+
+                2 -> {
+                    comparison("cert.key", listOf("RSA")) { it.key }
+                }
+
+                3, 4, 5 -> {
+                    comparison("host.dns", NAMES) { it.host }
+                }
+
+                else -> {
+                    val suffix = SUFFIXES.random(random)
+                    Generated("dnsWithin(host.dns, \"$suffix\")") { it.host == suffix || it.host.endsWith(".$suffix") }
+                }
             }
 
         /** A comparison of the RSA length, guarded but for one in eight. */
@@ -720,5 +932,7 @@ class RevoktCelTest {
         val BITS = listOf(2_048L, 3_072L)
         val TIMES = listOf(1_798_761_600L, 1_830_297_600L)
         val LIVES = listOf(17_280_000L)
+        val SUFFIXES = listOf("example", "corp.example", "a.corp.example", "evilcorp.example")
+        val NAMES = listOf("corp.example", "a.corp.example", "evilcorp.example", "c.example")
     }
 }

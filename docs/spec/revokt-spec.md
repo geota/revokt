@@ -683,6 +683,7 @@ object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition
 | `leaf.notBefore` | timestamp | the start of the validity of the path's first certificate |
 | `leaf.lifetimeSeconds` | int | that certificate's `notAfter` minus its `notBefore`, in seconds |
 | `root.spkiSha256` | string | `cert.spkiSha256` of the path's root |
+| `host.dns` | string | the DNS name the app connects to |
 
 A key hash names one encoding of a key, whatever certificate it is in. The same key in another encoding, an RSA key without its NULL
 parameters for one, has another hash. A reissued or cross-signed certificate is matched only when it has the key in the same bytes, so
@@ -695,6 +696,31 @@ values minimal, the first one, the modulus, above zero. The length of any other 
 **The leaf's times** are whole seconds. A path has a leaf only if it is strict DER (§9.2), so its times have seconds, `Z` and a date from
 1970 on. The CA writes `notBefore`, and can write an earlier day than the one it signed on. RFC 5280 counts both end seconds as valid, so a
 certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
+
+**The host** is host' (§5.1 flow step 2), which the client's TLS stack or the caller gives, never a certificate (`HostNameTest`,
+`ConditionHostTest`). `dnsWithin(host.dns, "corp.example")` is true for `corp.example` and for every name that ends in `.corp.example`.
+
+| host' | `host.dns` |
+|---|---|
+| ASCII labels of `a` to `z`, `0` to `9`, `-` and `_`, each 1 to 63 long, 253 characters in all with the dots, the last label not a number (digits alone, or `0x` with only hex digits or nothing after it) | that name |
+| an IP address: four decimal numbers from 0 to 255 without leading zeros, or RFC 4291's text of an IPv6 address, which can be in `[` and `]` and have a zone of letters, digits and `-._~` after `%` | known to be no DNS name: equal to no name, within no suffix |
+| none, or anything else, such as `api.example.com:443`, `1.2.3` or a name that is not ASCII | unknown |
+
+- A condition and an exemption read one host' and match suffixes alike: for a name of the first row, `host.dns == "a.example"` is
+  `hostIn(["a.example"])` and `dnsWithin(host.dns, "corp.example")` is `hostSuffixIn(["corp.example"])`. They differ in three ways (`HostNameTest`).
+  No host never matches an exemption, and is any host for a condition: each is the strict side. Text that is no DNS name, an IP address too, is
+  compared by the helpers as it was listed, where a condition knows that an address is no name and takes any other text for any host. And
+  the helpers normalise their entries, where a condition refuses a name that is not in the form of the first row.
+- The name in `dnsWithin` has at most 250 characters. Below it 1,482 labels of one or two characters still fit, and below a shorter one at least
+  56,354, so a text of 16 KiB cannot list all the names within a suffix, and no table has an answer for a name that cannot exist. A longer name is
+  refused, by `parse` too: `==` says the same but for a few names.
+- A handshake that names no host has an unknown one: the 2-argument `checkServerTrusted`, which Ktor's CIO engine calls, a socket that is not an
+  `SSLSocket`, an `SSLEngine` made without a peer host, and `Revokt.evaluate` or an `EvaluationRequest` without `host`. There a condition on the
+  host distrusts what it would distrust for any host, and `restedOnUnknown` says so. So under CIO `host.dns == "api.example.com" && …` holds for every server.
+- **A condition on the host judges a handshake, not a request.** On a coalesced HTTP/2 connection it was asked about the first host alone (§5.1
+  "HTTP/2 coalescing"), so a request to another host can go over a connection the condition would refuse for that host (`RevoktOkHttpTest`).
+- A condition on the host and the root judges the path revokt found. The JVM, and Android's plain delegate, do not say which root they
+  used (§10 residual 20).
 
 **`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
 `KeyAlgorithmJdkTest`):
@@ -724,6 +750,7 @@ the condition is true for one of them:
 | the RSA length, of an RSA key whose modulus was not read and of a key whose algorithm was not | every length |
 | a time of the leaf that was not read, and a lifetime below zero | every time, every lifetime |
 | the root's key, where the path's last certificate is not known to be its root (§4.2 "A full test") or was not read | every key |
+| the host, where there is none or it is neither a DNS name nor an IP address | every DNS name, and none |
 
 With more than one unknown fact every combination is tried. A fact has one value in the whole condition, never one for each comparison, so a P-256 key
 written out in full is distrusted by `cert.key == "EC_P256"` and by its negation, and nothing is distrusted by
@@ -842,7 +869,8 @@ and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set 
 (`ShadowEvaluateTest`).
 
 **The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`, parentheses, and list, string, bool and
-whole-number literals and `timestamp("…")` of a string literal. A fact that is not a bool stands only directly beside a literal, on either
+whole-number literals, `timestamp("…")` of a string literal, and `dnsWithin(host.dns, "…")`, whose first argument is that fact and whose
+second is a string literal. A fact that is not a bool stands only there, directly beside a literal, on either
 side of a comparison, or before `in` and a list of literals, and a literal that is not a bool stands only there. So each literal is checked
 against the fact beside it, and two such facts are never compared. Two bool facts can be: `cert.isIssuer == root.isSystem`. `<`, `<=`, `>`
 and `>=` compare numbers and times only.
@@ -852,13 +880,14 @@ and `>=` compare numbers and times only.
 | `cert.key` | a `KeyAlgorithm` name |
 | `cert.spkiSha256`, `root.spkiSha256` | 64 lowercase hex digits |
 | `cert.rsaBits`, `leaf.lifetimeSeconds` | a whole number, 0 or more |
+| `host.dns`, in `dnsWithin` too | a DNS name in the form of the first row of "The host": lowercase, with no trailing dot, `*`, port or IP address |
 | `leaf.notBefore` | `timestamp("2026-12-31T23:59:59Z")`: a real date from 1970 to 9999, whole seconds, `Z` |
 
 A condition whose answer for a key that is not RSA depends on `cert.rsaBits` is refused. `cert.key == "RSA" &&` before the
 comparison is the simplest way to avoid that, and any expression with such answers will do.
 
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
-does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
+does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, other functions and a list of
 mixed types included; that is nested over 250 levels deep, a fact, a literal, a list and `timestamp` each being one; whose literal is not
 in the form of the fact beside it; whose evaluation fails for a value; that has over 16,384 combinations; or whose compiled form `parse`
 refuses. The combinations are counted before the table is made as small as it can be, over the facts the expression uses: a bool has 2 values, `cert.key` 11, a hash one more
@@ -874,13 +903,16 @@ than are named, and a number or time the ranges that its literals make, each lit
 - `axes` holds each fact the answer depends on. A bool is `[false,true]`. A string fact has the groups of values that share their
   answers, one or more names in each. Every value no group lists is one more group, the last; the algorithm `UNKNOWN` is always in it and
   never listed. A number or time is cut into ranges, and lists where each but the first starts, which is at 0: `[2048]` is below 2048, and
-  2048 and up. A time is its seconds since 1970.
+  2048 and up. A time is its seconds since 1970. `host.dns` lists names, and suffixes as `*.corp.example`, which `corp.example` is within too. A
+  host belongs to its own name if that is listed, else to the longest suffix listed that it is within, else to the last group.
 - `distrusts` has one bit for each combination of groups, the facts in the order of the table above and the last changing fastest, as
   lowercase hex digits. The first bit is the highest of the first digit, and unused bits are 0. It holds the condition's answers as
   evaluated, before the rule for unknown values.
 - **The table is the smallest one with its answers.** Groups that share all their answers are one, a name that answers as the last group
   does is not listed, two neighbouring ranges with the same answers are one, and a fact that changes nothing has no axis. Names in a group are sorted, algorithms as in `KeyAlgorithm` and
-  hashes as text, and groups by their first name. So two conditions with the same answers have the same table.
+  hashes and hosts as text, and groups by their first name. A host's name or suffix is left out when the hosts that belong to it have the
+  answers they would have without it. So one that answers as the last group does is listed, in a group beside it, where a suffix around it answers
+  otherwise: `dnsWithin(host.dns, "corp.example") && host.dns != "a.corp.example"` has `[["*.corp.example"],["a.corp.example"]]`. So two conditions with the same answers have the same table.
 - `expression` is for people. revokt never evaluates it and does not check that it matches the table.
 - `toJson()` writes one line of ASCII with the members and facts in the order above, so equal text can be tested for.
 
@@ -1499,7 +1531,7 @@ points to; a reference in this file to either name means that file.
 
 **HTTP/2 coalescing** (OkHttp's `RealConnection.isEligible`). OkHttp reuses host A's HTTP/2 connection for host B when
 the route's address matches, A's certificate covers B and B's pins pass, so `checkServerTrusted` never runs for B.
-On a coalesced connection, `RevoktEvent.host`, `hostIn`/`hostSuffixIn`, `OBSERVE`
+On a coalesced connection, `RevoktEvent.host`, `hostIn`/`hostSuffixIn`, a condition's `host.dns`, `OBSERVE`
 attribution and flow step 1's `<domain-config>` are A's, and B inherits A's verdict (`RevoktOkHttpTest`). Per-host
 policy needs a separate `OkHttpClient` or `ConnectionPool` per host (§10 residual 11).
 
@@ -2058,7 +2090,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      is `NOT_COVERED` and allowed; Firefox goes to OCSP there, revokt does not; with no ceiling in
      `DEFAULT` an update blackout leaves every newer certificate unchecked. The only closures are
      `rule(NOT_COVERED, REJECT)` (rejects every certificate newer than the data) and a `rejectStaleAfter`.
-  11. **HTTP/2 coalescing** (§5.1): a coalesced host inherits the handshook host's verdict,
+  11. **HTTP/2 coalescing** (§5.1): a coalesced host inherits the handshook host's verdict, a condition on the host included,
      exemptions and `<domain-config>`; per-host policy needs a per-host client or pool.
   12. **Android default fetcher without OkHttp**: Android's `HttpsURLConnection` answers a server's 401 Basic
      challenge and a proxy's 407 from the VM-global `Authenticator.getDefault()` with no per-connection suppression

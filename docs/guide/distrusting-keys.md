@@ -5,8 +5,9 @@
 
 Your app can refuse servers whose certificates use a kind of key you no longer trust. This page shows how, with P-256 as the
 example. P-256 is a widely used elliptic curve. It also shows how to [block one CA](#one-cas-key) by its key, to
-[stop trusting a root from a day on](#a-root-from-a-day-on), and to refuse [short RSA keys](#short-rsa-keys) and
-[certificates that are valid for too long](#certificates-valid-for-too-long). revokt has no such rule of its own: nothing here happens until you turn it on.
+[stop trusting a root from a day on](#a-root-from-a-day-on), to refuse [short RSA keys](#short-rsa-keys) and
+[certificates that are valid for too long](#certificates-valid-for-too-long), and to write a rule for
+[one of your hosts](#one-host-one-root) or for [all but your company's hosts](#your-companys-root-for-your-companys-hosts). revokt has no such rule of its own: nothing here happens until you turn it on.
 
 revokt is not released yet, and the API and the JSON on this page can change before 1.0. Every example here is run by a test.
 
@@ -29,7 +30,7 @@ A server sends a chain of certificates: its own first, then the CAs that issued 
 a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, that path is
 refused, and so is the connection unless revokt finds another path to a trusted root with no such certificate.
 
-A condition can use eight facts:
+A condition can use nine facts:
 
 | Fact | Meaning |
 |---|---|
@@ -41,6 +42,7 @@ A condition can use eight facts:
 | `root.spkiSha256` | the hash of the root's key |
 | `leaf.notBefore` | when the server's own certificate starts to be valid |
 | `leaf.lifetimeSeconds` | how long the server's own certificate is valid: its end minus its start, in seconds |
+| `host.dns` | the name the connection was opened for, in lowercase: `host.dns == "api.example.com"`, or `dnsWithin(host.dns, "example.com")` for that name and every name below it |
 
 Each example below has two parts. The first is the condition in CEL, a small expression language, for people to read. The second is
 the same condition as JSON. **Your app needs only the JSON**: copy the whole line.
@@ -193,6 +195,45 @@ refuses a longer one under a public root. Certificates from before that day coul
 17280000 seconds are 200 days. The rule counts the first and the last second too, so a certificate of exactly 200 days has
 17279999 here. The condition goes by the start of validity, not the day of issue, so a certificate issued on 2026-03-15 that starts a
 day earlier gets through. From 2027-03-15 on the limit is 100 days, so change the condition then.
+
+### One host, one root
+
+This refuses a connection to `api.example.com` when the path revokt found ends at another root than the one you name. The hash is made
+up: put the root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it.
+
+revokt judges the path it found, and the host the connection was opened for. The platform may have used another path, two hosts can share
+one connection, and sometimes revokt is not told the host, which then counts as any. [Limits](#limits) says when.
+
+<!-- condition: one-host -->
+```cel
+!cert.isIssuer && host.dns == "api.example.com" && root.spkiSha256 != "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && host.dns == \"api.example.com\" && root.spkiSha256 != \"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\"","axes":{"cert.isIssuer":[false,true],"root.spkiSha256":[["abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"]],"host.dns":[["api.example.com"]]},"distrusts":"20"}
+```
+
+If the host changes to a CA under another root, your app is cut off from it until you send a new condition. To allow a second root,
+use `!(root.spkiSha256 in ["<hash>", "<hash>"])`.
+
+### Your company's root, for your company's hosts
+
+This refuses a root for every host but `corp.example` and the names below it. The hash is made up here too, and what the example above
+says about paths and hosts is true here as well.
+
+<!-- condition: company-root -->
+```cel
+!cert.isIssuer && root.spkiSha256 == "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" && !dnsWithin(host.dns, "corp.example")
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.spkiSha256 == \"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\" && !dnsWithin(host.dns, \"corp.example\")","axes":{"cert.isIssuer":[false,true],"root.spkiSha256":[["abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"]],"host.dns":[["*.corp.example"]]},"distrusts":"40"}
+```
+
+Good to know, for both:
+
+- **The name is the one the connection was opened for**, never one from the certificate. Write names in lowercase, without a port.
+- **A server that your app reaches by its IP address has no name.** It is no host you can name, so `company-root` refuses that root there.
 
 ### Which servers each P-256 example refuses
 
@@ -379,6 +420,15 @@ this happens to your servers. These cases are known:
   verified, never the list the server sent.
 - **revokt cannot always tell which root a path ends at.** A condition on `root.spkiSha256` then takes the root for any, so it can
   refuse a server under another root.
+- **The platform may have used another root.** Android usually says which path it accepted. The JDK does not, nor does a simple
+  `X509TrustManager`: a condition then judges the path revokt found from the server's certificates. When a CA is signed by two
+  roots, these can differ.
+- **revokt is not always told the host.** Ktor's CIO engine never says it, and code of yours that calls a trust manager without a host
+  does not either. The host then counts as any: `one-host` refuses every server under another root, and `company-root` every server
+  under that root. Use another engine with conditions on the host.
+- **Two hosts can share one connection.** With HTTP/2, OkHttp can send a request for a second host over a connection that is open to
+  a first one, if the certificate is valid for both. revokt checked that connection for the first host only. If your rule must hold for
+  each request, give the host an `OkHttpClient` with a connection pool of its own.
 - **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
   restarts. Exempt your private CA if this must never affect it.
 

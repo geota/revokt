@@ -28,10 +28,41 @@ internal fun compiledCondition(
 /** Both bool facts, for an expression that uses them. */
 internal val BOOLS: Map<String, Set<Any>> = mapOf("cert.isIssuer" to emptySet(), "root.isSystem" to emptySet())
 
-/** The answer where the key's length, the leaf's times and the root's key are not known. */
+/** The answer where the key's length, the leaf's times, the root's key and the host are not known. */
 internal fun DistrustCondition.distrusts(
     key: KeyAlgorithm?,
     spkiSha256: ByteString?,
     isIssuer: Boolean,
     isSystem: Boolean?,
-): Answer = distrusts(KeyFacts(key, spkiSha256) { null }, isIssuer, LeafFacts.UNKNOWN, RootFacts(isSystem, null))
+): Answer =
+    distrusts(
+        KeyFacts(key, spkiSha256) {
+            null
+        },
+        isIssuer,
+        LeafFacts.UNKNOWN,
+        RootFacts(isSystem, null),
+        host = null,
+    )
+
+/** Conditions over the host alone. */
+@OptIn(RevoktInternalApi::class)
+internal object HostTables {
+    /** A condition with [literals], names and suffixes such as `*.corp.example`; [matches] gets one value of each group. */
+    fun compiled(
+        vararg literals: String,
+        matches: (String) -> Boolean,
+    ): DistrustCondition =
+        DistrustCondition.compiled("x", mapOf("host.dns" to literals.toSet())) {
+            matches(it.getValue("host.dns") as String)
+        }
+
+    /** A DNS name of [length] characters, from 194 to 253. */
+    fun name(length: Int): String = "${"a".repeat(63)}.".repeat(3) + "b".repeat(length - 192)
+
+    /** `dnsWithin`. */
+    fun within(
+        host: String,
+        suffix: String,
+    ): Boolean = host == suffix || host.endsWith(".$suffix")
+}

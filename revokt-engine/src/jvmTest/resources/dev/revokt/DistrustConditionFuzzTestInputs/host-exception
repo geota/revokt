@@ -1,0 +1,1 @@
+{"conditionFormat":1,"facts":1,"expression":"dnsWithin(host.dns, \"corp.example\") && host.dns != \"a.corp.example\"","axes":{"host.dns":[["*.corp.example"],["a.corp.example"]]},"distrusts":"8"}

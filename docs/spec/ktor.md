@@ -51,7 +51,8 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
 
 **What each engine calls** (§5.1 overload table). The OkHttp and Android engines handshake on a socket and wait at
 flow step 0; the Java engine uses an `SSLEngine` and CIO calls the 2-arg `checkServerTrusted`, and neither waits (the
-same four test classes, each asserting the overload its engine reaches and whether it waits). The OkHttp engine
+same four test classes, each asserting the overload its engine reaches and whether it waits). The first three name the host. CIO names none,
+so an exemption by host never matches there and a condition on `host.dns` takes the host for any (core §4.1 "The host"; the same four test classes). The OkHttp engine
 coalesces HTTP/2 connections as §5.1 "HTTP/2 coalescing" states (`RevoktKtorOkHttpTest`).
 
 **The fetcher.** `revokt-ktor-core`'s fetcher over a client wired by any adapter above fails `Revokt.Builder.build()`

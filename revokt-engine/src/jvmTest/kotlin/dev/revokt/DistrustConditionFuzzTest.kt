@@ -18,7 +18,7 @@ import kotlin.test.Test
  * `toJson()` parses back to an equal condition with the same `toJson()`. Then the input's first bits are taken as the answers
  * of a condition over two key hashes: it is refused exactly when it distrusts nothing or everything, and otherwise its
  * table, made as small as it can be, answers as they do, for each unknown value too. The same bits are then the answers of a
- * condition over the RSA length, the leaf's times and the root's key, one bound each. With
+ * condition over the RSA length, the leaf's times and the root's key, one bound each, and of one over the host. With
  * `JAZZER_FUZZ` unset JUnit replays `DistrustConditionFuzzTestInputs/`; the nightly job runs it with `-max_len=16385`, the
  * 16 KiB cap + 1.
  */
@@ -52,7 +52,89 @@ class DistrustConditionFuzzTest {
         check(compiled > 1_000) { "only $compiled compiled" }
     }
 
+    @Test
+    fun `generated conditions over hosts answer as every host tried, whatever literals say the same`() {
+        val random = Random(20_261_230)
+        var compiled = 0
+        repeat(3_000) { n ->
+            val bits = random.nextInt(1 shl 2 * HOST_LITERALS.size + 2)
+            // Fewer different answers, so that entries drop out.
+            val data = if (n % 2 == 0) bits else bits and random.nextInt() and random.nextInt()
+            if (hosts(byteArrayOf(data.toByte(), (data shr 8).toByte()))) compiled++
+        }
+        check(compiled > 2_000) { "only $compiled compiled" }
+    }
+
     companion object {
+        private val HOST_LITERALS =
+            listOf("*.example", "*.corp.example", "*.a.corp.example", "corp.example", "a.corp.example", "b.example")
+
+        /** Each class [HOST_LITERALS] tell apart, some twice, with the literal that decides it, by hand; null for the rest. */
+        private val HOSTS =
+            mapOf(
+                "corp.example" to "corp.example",
+                "a.corp.example" to "a.corp.example",
+                "x.a.corp.example" to "*.a.corp.example",
+                "z.y.a.corp.example" to "*.a.corp.example",
+                "b.corp.example" to "*.corp.example",
+                "xa.corp.example" to "*.corp.example",
+                "b.example" to "b.example",
+                "evilcorp.example" to "*.example",
+                "example" to "*.example",
+                "a.b.example" to "*.example",
+                "notexample" to null,
+                "example.test" to null,
+                "192.0.2.1" to null,
+                "[::1]" to null,
+            )
+
+        /** The answers in [data] over a host and the certificate's place; whether they are a condition. */
+        private fun hosts(data: ByteArray): Boolean {
+            fun answer(
+                literal: String?,
+                issuer: Boolean,
+            ): Boolean {
+                val i = 2 * (HOST_LITERALS + null).indexOf(literal) + if (issuer) 1 else 0
+                return data.getOrElse(i / 8) { 0 }.toInt() shr (i % 8) and 1 == 1
+            }
+
+            // What an expression of these literals can ask of the value the compiler gives.
+            fun decides(host: String): String? =
+                HOST_LITERALS.firstOrNull { it == host && '*' !in it }
+                    ?: HOST_LITERALS
+                        .filter { it.startsWith("*.") && HostTables.within(host, it.drop(2)) }
+                        .maxByOrNull { it.length }
+
+            fun compiled(literals: List<String>): DistrustCondition? =
+                try {
+                    DistrustCondition.compiled("hosts", BOOLS + mapOf("host.dns" to literals.toSet())) {
+                        answer(decides(it.getValue("host.dns") as String), it.getValue("cert.isIssuer") as Boolean)
+                    }
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            val condition = compiled(HOST_LITERALS)
+            val both = listOf(false, true)
+            val all = both.flatMap { i -> (HOST_LITERALS + null).map { answer(it, i) } }.toSet()
+            check((condition == null) == (all.size == 1)) { "refused: ${condition == null}" }
+            if (condition == null) return false
+            for (issuer in both) {
+                fun read(host: String?) =
+                    condition.distrusts(KeyFacts.UNKNOWN, issuer, LeafFacts.UNKNOWN, RootFacts.UNKNOWN, host)
+                for ((host, literal) in HOSTS) {
+                    check(
+                        read(host) == summary(setOf(answer(literal, issuer))),
+                    ) { "$host, $issuer: ${condition.toJson()}" }
+                }
+                val any = summary((HOST_LITERALS + null).map { answer(it, issuer) }.toSet())
+                for (host in listOf(null, "a.example:443")) check(read(host) == any) { "$host, $issuer" }
+            }
+            val more = compiled(listOf("*.c.corp.example", "c.test", "x.a.corp.example", "*.test") + HOST_LITERALS)
+            check(more == condition) { "${more?.toJson()} says what ${condition.toJson()} does" }
+            check(condition)
+            return true
+        }
+
         private val CURVES = KeyAlgorithm.entries.filter { it.name.startsWith("EC_") }
 
         /** The static entry point a standalone Jazzer driver calls (CONTRIBUTING §6). */
@@ -67,6 +149,7 @@ class DistrustConditionFuzzTest {
             if (condition != null) check(condition)
             table(data)
             values(data)
+            hosts(data)
         }
 
         /** One value of each fact of the leaf in [values]' condition; [bits] is of an RSA key only. */
@@ -155,7 +238,7 @@ class DistrustConditionFuzzTest {
             val leaf = LeafFacts(one(times)?.times(1_000), one(lives)?.let { (times[0] + it) * 1_000 })
             val key = KeyFacts(one(keys), null) { one(bits) }
             val root = RootFacts(one(systems), one(roots)?.decodeHex())
-            val read = condition.distrusts(key, isIssuer = false, leaf, root)
+            val read = condition.distrusts(key, isIssuer = false, leaf, root, null)
 
             val curves = if (one(keys) == KeyAlgorithm.EC_UNNAMED) CURVES else keys
             val leaves =
@@ -170,7 +253,9 @@ class DistrustConditionFuzzTest {
             val expected = summary(roots.flatMap { r -> systems.flatMap { under(r, it) } }.toSet())
             check(read == expected) { "unknown $unknown, pick $pick: $read, not $expected" }
             val always = ROOTS.all { r -> listOf(false, true).all { true in under(r, it) } }
-            check(condition.distrustsUnderEveryRoot(key, leaf) == always) { "unknown $unknown, pick $pick: every root" }
+            check(
+                condition.distrustsUnderEveryRoot(key, leaf, null) == always,
+            ) { "unknown $unknown, pick $pick: every root" }
         }
 
         private fun summary(answers: Set<Boolean>): Answer =

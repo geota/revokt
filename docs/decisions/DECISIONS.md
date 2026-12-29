@@ -3095,3 +3095,15 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   condition can read: a certificate that starts earlier than it was issued gets through. The example must change when the limit falls to 100 days on 2027-03-15.
 - 2026-12-29 (agent, CEL values; for the maintainer to confirm): **only a fact the expression uses counts towards the 16,384 combinations, and `cert.key` then counts all 11 (B263).** Before, `cert.key` and both bools always counted. `DistrustCondition.compiled`, which only `revokt-cel` may call,
   takes the literals by fact and asks by a map of values, in place of a parameter for each fact.
+- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a table lists a suffix as `*.corp.example`, and an exception inside it in a group of its own (B270).** The design drops a name that answers as the rest does. For
+  `dnsWithin(host.dns, "corp.example") && host.dns != "a.corp.example"` that would lose the exception, so an entry is dropped only if its hosts would be answered the same without it: `[["*.corp.example"],["a.corp.example"]]`. There is still one table for
+  each set of answers. `conditionFormat` and `facts` stay 1, since nothing is published.
+- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **an IPv6 address in brackets or with a zone is an address, so it has no name (B271).** The JDK gives a trust manager `[::1]` or `0:0:0:0:0:0:0:1` as the peer's host, by how the socket was made, and
+  `getHostAddress` adds a zone. As unknown hosts, a condition on some other host would refuse them.
+- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a host whose last label is a number is no DNS name, `0x` and hex digits included (B272).** Resolvers read `1.2.3` or `0x7f000001` as an address, as browsers do (WHATWG URL, "ends in a number"). revokt does not guess which: the host is unknown,
+  and a literal like it is refused.
+- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a condition and an exemption share host' and the matching of suffixes, and differ in three things (B273).** No host is any host for a condition and never matches an exemption, the strict side of
+  each. For text that is no name and no address a condition tries every host, while `hostIn` and `hostSuffixIn` compare the text as it was listed; they do so for an address too, which a condition cannot name. The helpers are shipped and stay as they are. And a condition's
+  literal must already be in the form of host', where the helpers normalise their entries: a compiled condition is text that people compare.
+- 2026-12-29 (team lead, CEL host; for the maintainer to confirm): **the name in `dnsWithin` has at most 250 characters (B274).** No name fits below one of 252, so `dnsWithin` and `==` would be two tables for one meaning, and an unknown host could be refused for a name that cannot
+  exist. At 250 there are 1,482 first labels below it, more than 16 KiB can list; at 251 there are 38, which it could.

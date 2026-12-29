@@ -1280,6 +1280,15 @@ tests; **live checks** are informational.
     cannot be read, and a lifetime below zero → tried as every value; RSA lengths by position, and a modulus that cannot be read → a hit.
   - `RsaBitsTest`: 2,047, 2,048 and 2,049 bits under each of the three RSA identifiers; each malformed key → no length. `RsaBitsFuzzTest`: never throws, and
     a length read is `BigInteger`'s.
+  - `HostNameTest`: each row of §4.1's host table, at each limit; for generated names, `==` and `dnsWithin` in a table equal `hostIn` and `hostSuffixIn`; both beside each other for each row.
+    `HostNameFuzzTest`: never throws, an address read is one for the JDK, and every address the JDK writes is read.
+  - `ConditionHostTest`: a condition for one host, for all but a suffix, and for a host and a root → on paths, for each row of the host table; `evilcorp.example` is
+    not within `corp.example`; an unknown host → `POLICY` with `restedOnUnknown`, on the leaf ending the search, and lifted by
+    another root where the condition needs one; the shadow. Every trust-manager overload with a host and without one, `Revokt.evaluate` and an
+    `EvaluationRequest`; a TLS handshake over a socket, one whose peer host, SNI and certificate name differ too (`TrustManagerHostTest`).
+    `ConditionHostDeviceTest` [emulator]: the socket's host in Conscrypt's handshake, not another name of the certificate.
+  - `RevoktOkHttpTest`, `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`: a condition on the host refuses the named host in a handshake and no other;
+    `RevoktKtorCioTest`: it refuses every server. A request coalesced onto another host's connection is not refused.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.
@@ -1299,15 +1308,15 @@ tests; **live checks** are informational.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
     host with its own anchors → `POLICY_UNCHECKED`; a path without its root → `POLICY` and `POLICY_UNCHECKED`; a root shipped after `start()` → `POLICY`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
-  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
+  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the longest of nested suffixes counts; a suffix of 250 characters and of 251; the round trip; equality; every known value answers as written, and
     an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
-    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other, and a number or time
-    at each bound named and one on each side; equal
+    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other, a number or time
+    at each bound named and one on each side, and each host named, one below it and one that only ends alike; equal
     answers → the same table, others → another. `DistrustConditionFuzzTest`: for generated tables, each set of unknown
     values answers as every value tried one by one.
   - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
     fixed keys, two of them ones a newer `facts` could name.
-  - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition.
+  - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition; a condition on the host, by each.
   - `AlternativePathDeviceTest` [emulator]: Conscrypt answers another path with the same path; a host with its own anchors
     refuses the base configuration's path, and the reverse; a cross-signed CA under a condition → accepted.
   - `ShadowConditionTest`, and `PolicyPropertyTest`'s worlds: with each pair of conditions, none included, on the two policies → the
@@ -1318,7 +1327,7 @@ tests; **live checks** are informational.
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
-    a root blocked for new certificates, a short RSA key and a leaf valid for over 200 days → refused as the page says, and their neighbours accepted;
+    a root blocked for new certificates, a short RSA key, a leaf valid for over 200 days, another root for one host and a private root outside its domain → refused as the page says, and their neighbours accepted;
     the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
@@ -1450,7 +1459,7 @@ re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFu
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
 the denylist JSON, preload DER; the distrust condition's key readers and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
-`RsaBitsFuzzTest`, `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
+`RsaBitsFuzzTest`, `HostNameFuzzTest`, `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
 (`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
 precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), and the CT log
 list's records (`CtLogRecordsFuzzTest`). **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;

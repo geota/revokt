@@ -4,6 +4,7 @@
 package dev.revokt.android
 
 import dev.revokt.DistrustCondition
+import dev.revokt.Finding
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
@@ -147,6 +148,34 @@ class ConditionRouteTest {
             val delegate = delegate(accepts = false)
             call(trustManager(delegate, null))
             assertEquals(name, listOf(HOST to chain.toList()), delegate.calls)
+        }
+    }
+
+    @Test
+    fun `a condition on the host is asked about the overload's host, and any where there is none`() {
+        val hostless =
+            "3-arg, no host" to { manager: RevoktTrustManager ->
+                manager.checkServerTrusted(chain, "UNKNOWN", null as String?)
+                Unit
+            }
+        val twoArg = "2-arg" to { manager: RevoktTrustManager -> manager.checkServerTrusted(chain, "UNKNOWN") }
+        for ((name, call) in overloads + hostless + twoArg) {
+            val named = name in overloads
+            for (host in listOf(HOST, "other.example")) {
+                val onHost =
+                    DistrustCondition.parse(
+                        """{"conditionFormat":1,"facts":1,"expression":"one host",""" +
+                            """"axes":{"cert.isIssuer":[false,true],"host.dns":[["$host"]]},"distrusts":"8"}""",
+                    )
+                val manager = trustManager(delegate(accepts = true), onHost)
+                if (named && host != HOST) {
+                    call(manager)
+                    continue
+                }
+                val e = assertThrows("$name, $host", RevoktCertificateException::class.java) { call(manager) }
+                val found = checkNotNull(e.verdict).findings.filterIsInstance<Finding.DistrustedCertificate>()
+                assertEquals("$name, $host", listOf(!named), found.map { it.restedOnUnknown })
+            }
         }
     }
 
