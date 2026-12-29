@@ -211,17 +211,23 @@ class ConditionValuesTest {
     }
 
     /** A leaf of [i] with [key] in an RSA key's `SubjectPublicKeyInfo`. */
-    private fun rsaLeaf(key: ByteArray): FixtureCert {
-        val algorithm = TestDer.seq(TestDer.oid(FixtureOids.RSA_KEY), TestDer.bytes(0x05, 0x00))
+    private fun rsaLeaf(
+        key: ByteArray,
+        oid: String = FixtureOids.RSA_KEY,
+    ): FixtureCert {
+        val algorithm = TestDer.seq(TestDer.oid(oid), TestDer.bytes(0x05, 0x00))
         val spki = TestDer.seq(algorithm, TestDer.tlv(0x03, byteArrayOf(0) + key))
         return cw.w.endEntity("rsa", cw.w.name("leaf.example"), i.subject, spki, i.key)
     }
 
     /** An `RSAPublicKey` whose modulus has [bits] significant bits. */
-    private fun rsaKey(bits: Int): ByteArray {
+    private fun rsaKey(
+        bits: Int,
+        exponent: ByteArray = TestDer.bytes(1, 0, 1),
+    ): ByteArray {
         val top = ByteArray((bits + 7) / 8) { 0x55 }.also { it[0] = (1 shl (bits - 1) % 8).toByte() }
         val modulus = if (top[0] < 0) byteArrayOf(0) + top else top
-        return TestDer.seq(TestDer.tlv(0x02, modulus), TestDer.tlv(0x02, TestDer.bytes(1, 0, 1)))
+        return TestDer.seq(TestDer.tlv(0x02, modulus), TestDer.tlv(0x02, exponent))
     }
 
     @Test
@@ -233,19 +239,27 @@ class ConditionValuesTest {
             val hit = distrusted(rsa, isIssuer = false, key = KeyAlgorithm.RSA)
             assertEquals(if (short) listOf(hit) else emptyList(), distrusted(v))
         }
-        // The leaf's own profile refuses a malformed key before any rule, so such a key is asked about directly.
-        val long = of(rsaLeaf(rsaKey(4_096)))
-        val unread =
-            object : PathMatchCertificate by long {
-                override val rsaBits: Int? = null
-            }
-        for ((cert, hits) in listOf(long to emptyList(), unread to listOf(true))) {
-            val path = FoundPath(listOf(cert, of(i), of(a)), TerminalKind.ANCHOR)
-            assertEquals(hits, ask(shorterThan(2_048), cw.origins(listOf(a)), path).hits.values.toList())
-            val issuersOnly = ask(shorterThan(2_048, issuersOnly = true), cw.origins(listOf(a)), path)
-            assertEquals(emptyList(), issuersOnly.hits.values.toList())
-        }
         accepted(evaluated(shorterThan(2_048), leaf, i), "no RSA key on the path")
+    }
+
+    @Test
+    fun `an RSA key that cannot be read, under each identifier, is tried as every length`() {
+        val padded = rsaKey(4_096, exponent = TestDer.bytes(0, 3))
+        // Strict DER looks into the keys of the first two, and refuses such a leaf before any rule.
+        for (oid in listOf(FixtureOids.RSA_KEY, "1.2.840.113549.1.1.10", X500_RSA)) {
+            for ((key, hits) in listOf(rsaKey(4_096) to emptyList(), padded to listOf(true))) {
+                val path = FoundPath(listOf(of(rsaLeaf(key, oid)), of(i), of(a)), TerminalKind.ANCHOR)
+                assertEquals(hits, ask(shorterThan(2_048), cw.origins(listOf(a)), path).hits.values.toList(), oid)
+                val issuersOnly = ask(shorterThan(2_048, issuersOnly = true), cw.origins(listOf(a)), path)
+                assertEquals(emptyList(), issuersOnly.hits.values.toList(), oid)
+            }
+        }
+        val unread = rsaLeaf(padded, X500_RSA)
+        val v = evaluated(shorterThan(2_048), unread, i)
+        rejected(v)
+        val hit = distrusted(unread, isIssuer = false, key = KeyAlgorithm.RSA, restedOnUnknown = true)
+        assertEquals(listOf(hit), distrusted(v))
+        accepted(evaluated(shorterThan(2_048), rsaLeaf(rsaKey(4_096), X500_RSA), i))
     }
 
     private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))
@@ -260,5 +274,8 @@ class ConditionValuesTest {
     private companion object {
         /** 2027-01-01T00:00:00Z. */
         const val START = 1_798_761_600L
+
+        /** X.500's own `rsa`. */
+        const val X500_RSA = "2.5.8.1.1"
     }
 }

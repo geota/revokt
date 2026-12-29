@@ -12,6 +12,7 @@ class RsaBitsTest {
     private val nul = TestDer.bytes(0x05, 0x00)
     private val exponent = TestDer.tlv(0x02, TestDer.bytes(1, 0, 1))
     private val rsa = TestDer.oid("1.2.840.113549.1.1.1")
+    private val oids = listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "2.5.8.1.1")
 
     /** A modulus of [bits] significant bits as DER writes it, with a `00` ahead of a set top bit. */
     private fun modulus(bits: Int): ByteArray {
@@ -32,13 +33,29 @@ class RsaBitsTest {
 
     @Test
     fun `rsa bits are the modulus's significant bits under each identifier`() {
-        for (oid in listOf("1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "2.5.8.1.1")) {
+        for (oid in oids) {
             for (bits in listOf(1, 7, 8, 9, 1_024, 2_047, 2_048, 2_049, 4_096, 16_384)) {
                 for (parameters in listOf(nul, ByteArray(0))) {
                     val der = spki(key(modulus(bits)), TestDer.seq(TestDer.oid(oid), parameters))
                     assertEquals(KeyAlgorithm.RSA, KeyAlgorithmReader.read(der), oid)
                     assertEquals(bits, RsaBits.read(der), "$oid, $bits")
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `rsa bits are unknown when the exponent is no INTEGER of DER, whatever its value otherwise`() {
+        for (oid in oids) {
+            fun read(vararg exponent: Int): Int? {
+                val key = TestDer.seq(integer(modulus(2_048)), integer(TestDer.bytes(*exponent)))
+                return RsaBits.read(spki(key, TestDer.seq(TestDer.oid(oid), nul)))
+            }
+            assertEquals(null, read(), "$oid, empty")
+            assertEquals(null, read(0, 3), "$oid, a needless 00")
+            assertEquals(null, read(0xff, 0x80), "$oid, a needless ff")
+            for (e in listOf(intArrayOf(3), intArrayOf(0), intArrayOf(0x80), intArrayOf(0, 0x80))) {
+                assertEquals(2_048, read(*e), "$oid, ${e.toList()}")
             }
         }
     }
