@@ -133,7 +133,7 @@ so gets `CT_UNVERIFIED` with `TLS_SCTS_NOT_OBSERVED`, never `CT` (§5.7, row 9; 
 | BouncyCastle's own TLS API (`org.bouncycastle.tls`), without its JSSE provider | when the app adds it | yes |
 
 - An app on a stack that shows the list does what a trust manager would: it lets its platform validate the chain, then calls `Evaluator.evaluate` with
-  `verifiedPath`, `host` and `tlsScts`, and closes the connection on `Rejected` (`TlsSctsTest`). `evaluate` enforces nothing, emits no event and advances no counter (§4).
+  `verifiedPath` (or `presented`, when its platform names no path), `host` and `tlsScts`, and closes the connection on `Rejected` (`TlsSctsTest`). `evaluate` enforces nothing, emits no event and advances no counter (§4).
 - It passes the leaf's list only: in TLS 1.3 the extension of the first certificate entry, in TLS 1.2 that of the ServerHello.
 - It passes an empty list only when its client asked for the extension in a full handshake and the server sent none. A client that did not ask, or a resumed
   session whose first list is gone, passes null: an empty list there would turn `CT_UNVERIFIED` into `CT`.
