@@ -67,6 +67,7 @@ tasks.withType<Test>().configureEach {
             "revokt.writeProducerInputs",
             "revokt.writeRecords",
             "revokt.writeOracleInputs",
+            "revokt.writeSctInputs",
             "revokt.storeModel.seed",
             "revokt.writeSeedFixture",
         )

@@ -1038,3 +1038,15 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **Chromium** (`87c0b533`): `components/crx_file/crx_verifier.cc` lines 51 to 60 hold `kPublisherKeyHash` and
     `kPublisherTestKeyHash` (`6c46413b…12e9781e`) as `CrxVerifierTest` checks them; `third_party/modp_b64/modp_b64.cc`
     `modp_b64_decode` ignores the unused bits of a final partial group (B158).
+- **M3: SCTs and what a log signed** (core §5.6; read and run 2026-12-28):
+  - **Firefox** at `cac25a6fa321`: `security/ct/CTObjectsExtractor.cpp` removes the SCT-list extension, writes the lengths of the TBS,
+    of `[3]` and of its SEQUENCE in minimal form, and drops `[3]` when nothing is left in it.
+  - **certificate-transparency-go** v1.3.2 (Apache-2.0, the version `native/producer-oracle/go.mod` already pins). Its answers for the 466 replay inputs with an
+    SCT list are in `producer/sct.tsv`: 197 with an answer, of which revokt gives the same 196 and ignores one for skipped bytes; 269 refused, most
+    because the input is not strict DER. `SctSignedDataTest` holds its `TestCertPEM`, `TestCertProof` and `LogPublicKeyB64`.
+  - **A logged pair**, `parse/certs/sct/`: a Let's Encrypt certificate for an IP address (SHA-256 `e194545d…`) and its precertificate
+    (`4bbdcfc8…`), from revokt-corpus `ct-seed`.
+  - **Log keys** in `SctSignedDataTest`: four from Mozilla's `ct-logs` collection as revokt-corpus holds it (`ct-seed/ct-logs.json`).
+  - **revokt-corpus `ct-seed`**, a local run: 50,198 leaves with an SCT list. revokt and certificate-transparency-go give the same precertificate TBS,
+    items and signed bytes for 50,197, and both refuse the last, whose list is empty. Where the corpus has the issuer and `ct-logs` the log, all
+    120,607 SCTs verify; 1,303 are from logs not in the list, and 3,740 leaves have no issuer there.

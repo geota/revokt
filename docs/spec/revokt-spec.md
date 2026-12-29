@@ -1497,6 +1497,33 @@ fetch timeout path keeps its own interrupt handling.
 Layers by milestone: **[M2] L1/L2** over every path the walker (or an exhaustive re-walk) returned, every certificate on it, the anchor included ([onecrl.md §4](onecrl.md#4-the-l1l2-path-layer));
 **[M1] L3 CRLite** (leaf only, per distinct issuer key); **[M3] L4 CT**; **[M4] L5 distrust** (the root of every path L1/L2 test, §4.2).
 
+### 5.6 SCTs and what a log signed [M3]
+An **SCT** is a log's signed promise to publish a certificate (RFC 6962 §3.2). To verify one, revokt reads the list that holds it and
+rebuilds the bytes the log signed. No rule uses this yet, so no verdict changes. CRLite keeps its own reading of the same bytes (§6.1, §9.2),
+which is laxer and stays as it is.
+
+**The list.** An SCT list is a `SignedCertificateTimestampList`: a `u16` length, then items, each a `u16` length and its bytes.
+- Every length fits exactly. The list is ignored as a whole when a length does not fit, when the list or an item is empty, or when
+  bytes follow the list (`SctReaderTest`).
+- An item is a version 0 byte, a 32-byte log id, a `u64` timestamp, `u16`-prefixed extensions, the hash and signature algorithm
+  bytes and a `u16`-prefixed signature, with nothing after it. Any other item is not decoded: it counts for nothing, and the items beside it are kept.
+- **Embedded in the leaf:** the value of the leaf's SCT-list extension is exactly one OCTET STRING, in DER, that holds the list. The leaf's
+  SCTs are ignored when it has two such extensions, or when the parse skipped bytes of its TBS (§9.2 "trailing elements"): then what the log signed is not certain.
+- **From the TLS extension:** the list as received, at most 65,537 bytes.
+
+**The time** is unsigned milliseconds. An SCT is from the future when its time is above `now`; a time above `Long.MAX_VALUE` always is.
+
+**The leaf index.** A log of the static CT API (C2SP `static-ct-api`) puts the entry's index into the SCT's extensions. They are well-formed when they are
+a sequence of extensions, each a type byte and `u16`-prefixed data, that fits exactly and holds exactly one `leaf_index` (type 0), of 5 bytes.
+Other types are allowed. For any other log the extensions are signed over and not read.
+
+**The signed bytes** are version 0, signature type 0, the timestamp, the entry, and the `u16`-prefixed extensions (`SctSignedDataTest`). The entry is:
+- for an SCT from the TLS extension, type 0 and the leaf's DER with a `u24` length;
+- for an embedded SCT, type 1, the SHA-256 of the issuer's SPKI, and the *precertificate TBS* with a `u24` length.
+
+**The precertificate TBS** is the leaf's `Cert.tbs` (§9.2) without its SCT-list extension (`PrecertTbsTest`). All other bytes stay as they are. The lengths of the TBS, of `[3]` and
+of the SEQUENCE in it are written anew, in minimal form. When no extension is left, `[3]` goes too.
+
 ## 6. CRLite engine [M1]
 
 ### 6.1 Inputs
