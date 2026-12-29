@@ -101,9 +101,11 @@ internal fun preconfiguredVerifierReplaced(config: HttpClientEngineConfig): Bool
             .forName(OK_HOSTNAME_VERIFIER, false, client.javaClass.classLoader)
             .getField("INSTANCE")
             .get(null)
-    return verifier !== default
+    // revokt-okhttp's verifier makes the default's check; a client whose TLS was replaced after `.revokt(...)` has it.
+    return verifier !== default && verifier.javaClass.name != REVOKT_VERIFIER
 }
 
 private const val CIO_ENGINE_CONFIG = "io.ktor.client.engine.cio.CIOEngineConfig"
 private const val OKHTTP_ENGINE_CONFIG = "io.ktor.client.engine.okhttp.OkHttpConfig"
 private const val OK_HOSTNAME_VERIFIER = "okhttp3.internal.tls.OkHostnameVerifier"
+private const val REVOKT_VERIFIER = "dev.revokt.okhttp.PerHostVerifier"

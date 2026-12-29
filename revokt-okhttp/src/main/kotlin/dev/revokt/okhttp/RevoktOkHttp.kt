@@ -10,6 +10,7 @@ package dev.revokt.okhttp
 import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.RevoktTrustManager
 import okhttp3.OkHttpClient
+import okhttp3.internal.tls.OkHostnameVerifier
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -36,6 +37,13 @@ import javax.net.ssl.X509TrustManager
  * - **Connection pools.** Each call wires a socket factory of its own, and OkHttp pools connections per socket factory,
  *   so clients wired by separate calls never share a pooled connection (they share TLS sessions through the context).
  *   Wire once, then derive clients with `newBuilder()`.
+ * - **A handshake for every host.** By itself OkHttp can send a request for a second host over the HTTP/2 connection of
+ *   a first one, when both have the same address and the certificate names both; revokt would not be asked about the
+ *   second. So where the builder has OkHttp's default `hostnameVerifier`, this sets one that makes the same check and
+ *   that OkHttp does not share connections with (spec §5.1 "Shared connections"). It costs a further connection for each
+ *   such host. A verifier of the app's own stays, and has the same effect. To share connections again, call
+ *   `hostnameVerifier(OkHttpClient().hostnameVerifier)` after this. The second host then gets the first one's verdict,
+ *   whatever a condition, an exemption or Android's `<domain-config>` says about it.
  */
 @JvmName("install")
 @JvmOverloads
@@ -47,7 +55,12 @@ public fun OkHttpClient.Builder.revokt(
     // returns that same instance.
     val context = revokt.sslContext(delegate)
     val trustManager = if (delegate == null) revokt.trustManager else revokt.trustManager(delegate)
-    return sslSocketFactory(ContextSocketFactory(context, trustManager), trustManager)
+    sslSocketFactory(ContextSocketFactory(context, trustManager), trustManager)
+    // The builder does not show its verifier; a client made from it does. After sslSocketFactory, so that this one does
+    // not load the platform's trust store. It leaves the builder as it was, but for the pool OkHttp 5 puts into a builder
+    // that has none, which the app's own build() would do.
+    if (build().hostnameVerifier === OkHostnameVerifier) hostnameVerifier(PerHostVerifier)
+    return this
 }
 
 /**

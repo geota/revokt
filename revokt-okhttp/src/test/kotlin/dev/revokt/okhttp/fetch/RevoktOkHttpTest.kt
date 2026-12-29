@@ -461,13 +461,19 @@ class RevoktOkHttpTest {
     }
 
     @Test
-    fun `OkHttp's own verifier set after revokt() lets the hosts share a connection again`() {
+    fun `with OkHttp's own verifier set after revokt(), or wired by hand, the hosts share a connection`() {
         val revokt = builder().started()
         val wired = twoHostBuilder().revokt(revokt, delegate())
         assertEquals(2, handshakes(revokt, wired.build()))
         val shared = wired.hostnameVerifier(OkHttpClient().hostnameVerifier).build()
         assertEquals(1, handshakes(revokt, shared), "the second host rode the first one's connection")
         assertNotNull(shared.revoktTrustManager())
+        val delegate = delegate()
+        val byHand =
+            twoHostBuilder()
+                .sslSocketFactory(revokt.sslContext(delegate).socketFactory, revokt.trustManager(delegate))
+                .build()
+        assertEquals(1, handshakes(revokt, byHand))
     }
 
     @Test
