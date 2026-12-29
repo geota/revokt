@@ -2993,6 +2993,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
   no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
   vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
+<<<<<<< HEAD
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
   the three CT rules reject in `STRICT` from their first release; an old or missing list rejects there too; the list is not in the seed; `CT`
   can be exempted. The log list's part builds only the third: `CT_LOGS` has no seed. The other three bind the part that adds the rules.
@@ -3014,3 +3015,33 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **two findings of the review are left as they are (B217).** Mozilla's signature over
   another list at the same `<ts>` reads as unchanged, for every dataset, and only the signer can cause it. A P-256 key off the curve, or odd
   parameters of an unsupported key, load, and such a log can verify nothing.
+
+||||||| parent of 002d1e1b (feat(engine): try every value of what a condition cannot tell)
+
+=======
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **one table for every fact, and `cert.spkiSha256` (B230).**
+  - The layout is condition-facts.md §4's. It replaces the first one and keeps `conditionFormat` 1 and `facts` 1, since neither was released.
+  - `parse` takes members and facts in any order and refuses any other text that is not the smallest table: one set of answers has one
+    table, so equality of tables is equality of conditions.
+  - A string fact stands only beside a literal. `cert.key == cert.spkiSha256` and a computed list have no use, and the
+    check of each literal needs the fact it belongs to.
+  - 16,384 combinations are counted before anything is evaluated or allocated. With today's facts the 4 KiB of an expression do not reach it.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`restedOnUnknown` is the reported path's answer (B231).** One
+  certificate can be distrusted on two paths, under a known root on one and an unknown root on the other, and there is one finding for it.
+  It shows the answer that counted; for a certificate not distrusted on `Verdict.path`, the first.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a certificate whose key's algorithm cannot be read is a hit of
+  `POLICY` (B232)**, with `key` null, where some algorithm would be one. It was `POLICY_UNCHECKED`. Both reject in both presets; `POLICY`
+  can be exempted by anchor or host (condition-facts.md §8 point 1).
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a last certificate that is not known to be the root has missing issuers
+  (B233)**, as a preload certificate has (condition-facts.md §8 point 2; it settles what B197 left open for conditions).
+  - Known to be the root means what it means for the dates (§4.2): an anchor of the snapshot by name and key, or self-signed.
+  - Beyond the note: such a path starts the re-walk, as it does for the dates and as a preload certificate does not. No walk has shown that
+    there is no better path, and one the platform verifies is as good as its own. Without it a delegate that leaves the root out would
+    have every chain rejected.
+  - The cost: a `<domain-config>` that trusts an intermediate gives `POLICY_UNCHECKED` under a condition on issuers, with no exemption.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`POLICY_UNCHECKED` looks at both paths when the dates replace the
+  reported one (B234)**, the first item of #646. `DistrustOracleTest` found the case with a root whose key cannot be read. Since B232 and
+  B233 the replaced path is itself unchecked, or the condition is on the leaf alone, in every such case, so the check of the second path is
+  a safeguard that no chain reaches today.
+
+>>>>>>> 002d1e1b (feat(engine): try every value of what a condition cannot tell)

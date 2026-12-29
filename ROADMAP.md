@@ -29,7 +29,7 @@ follows the critical path in
 | [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 built, not released |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 built, not released |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
-| [More CEL](#more-cel) | Conditions over dates and key hashes, and exemptions | | 🚧 designed |
+| [More CEL](#more-cel) | Conditions over key hashes, dates and the host, and exemptions | | 🚧 key hashes built, not released |
 | 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
@@ -157,8 +157,8 @@ for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
 
 ## More CEL
 
-Conditions over more facts: one CA's key, RSA key length, a certificate's dates, and the host. Exemptions written in CEL. The app
-still needs no CEL library. The design is [condition-facts.md](docs/design/condition-facts.md).
+Conditions over more facts. Built: one CA's key, by its hash, so an app can block a CA before any list has it. To come: the root's key,
+a certificate's dates, RSA key length, and the host, then exemptions written in CEL. The app still needs no CEL library. The design is [condition-facts.md](docs/design/condition-facts.md).
 
 ## 1.0
 

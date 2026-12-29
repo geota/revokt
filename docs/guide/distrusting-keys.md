@@ -302,7 +302,8 @@ with `POLICY_UNCHECKED`. Otherwise an attacker could hide a bad key by sending a
 this happens to your servers. These cases are known:
 
 - **Android, a CA for one domain only.** If your network security config trusts a CA in one `<domain-config>`, revokt cannot see that
-  you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `POLICY`. Exempt its root.
+  you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `POLICY`. Exempt its root. If the CA you trust there is
+  an intermediate, revokt cannot see the root above it: every example on this page refuses its servers, and an exemption does not help.
 - **Android 16, Certificate Transparency and `<domain-config>`.** Android can require a public record of a certificate. Some servers
   send the proof of it during the handshake, not in the certificate. If your config has any `<domain-config>`, revokt cannot confirm
   the path of such a server, and refuses it. An exemption does not help.

@@ -221,7 +221,8 @@ class ConditionAttackRouteTest {
         val rejected = setOf(PolicyRule.POLICY)
         withStore(mapOf("system:1" to strong.x509)) {
             assertEquals(rejected, rules(AnsweringDelegate(arrayOf(strong.x509)) { it + strong.x509 }, system, chain))
-            assertEquals(rejected, rules(AnsweringDelegate(arrayOf(strong.x509)) { it }, system, chain))
+            val open = rejected + PolicyRule.POLICY_UNCHECKED
+            assertEquals(open, rules(AnsweringDelegate(arrayOf(strong.x509)) { it }, system, chain))
         }
         val since = AnsweringDelegate(arrayOf(weak.x509)) { it + strong.x509 }
         withStore(mapOf("system:9" to weak.x509)) {

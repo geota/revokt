@@ -156,9 +156,10 @@ public object TestOutputs {
     @JvmStatic
     public fun distrustedCertificate(
         certSha256: ByteArray,
-        key: KeyAlgorithm,
+        key: KeyAlgorithm?,
         isIssuer: Boolean,
         onReportedPath: Boolean,
+        restedOnUnknown: Boolean,
     ): Finding.DistrustedCertificate =
         Finding.DistrustedCertificate
             .Builder()
@@ -166,6 +167,7 @@ public object TestOutputs {
             .key(key)
             .isIssuer(isIssuer)
             .onReportedPath(onReportedPath)
+            .restedOnUnknown(restedOnUnknown)
             .build()
 
     @JvmStatic

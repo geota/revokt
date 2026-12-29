@@ -28,8 +28,8 @@ import kotlin.test.assertTrue
 /**
  * Spec §4.2 "Which path counts", stated a second time ([Oracle]) and compared with the evaluator over every combination of
  * one to three paths of one leaf: each in date or not, past its root's date or not, listed by OneCRL or not, accepted by the
- * platform or not, in every order; under no condition and under one that hits no path, the first or the second, or that cannot read
- * the root of one of those two. The platform names the first path, with its root or without, or fails, or has no host.
+ * platform or not, in every order; under no condition and under one that hits no path, the first or the second, or whose hit is
+ * that the key of one of those two roots cannot be read. The platform names the first path, with its root or without, or fails, or has no host.
  */
 @Timeout(180)
 class DistrustOracleTest : NoPathFixtures() {
@@ -51,13 +51,12 @@ class DistrustOracleTest : NoPathFixtures() {
         val asked: List<Int>,
     )
 
-    /** The rule, step by step as §4.2 numbers it. [distrusted] is the path the condition hits, [NO_PATH] for none. */
+    /** The rule, step by step as §4.2 numbers it. [distrusted] is the path whose root the condition hits, [NO_PATH] for none. */
     private class Oracle(
         private val ways: List<Way>,
         private val named: Boolean,
         private val distrusted: Int?,
         private val dates: Boolean,
-        private val unread: Int? = null,
     ) {
         private val condition = distrusted != null
         private val asked = ArrayList<Int>()
@@ -67,8 +66,8 @@ class DistrustOracleTest : NoPathFixtures() {
         /** The condition hits [i]'s root, which is on the path only when the platform named it. */
         private fun policy(i: Int) = i == distrusted && ways[i].placed
 
-        /** The condition cannot be asked about [i]'s root. */
-        private fun open(i: Int) = i == unread && ways[i].placed
+        /** The condition is on issuers, and those above the last certificate of [i] are missing. */
+        private fun open(i: Int) = condition && !ways[i].placed
 
         private fun dated(i: Int) = dates && ways[i].dated && ways[i].placed
 
@@ -180,9 +179,9 @@ class DistrustOracleTest : NoPathFixtures() {
     ): Outcome {
         val strict = ways.indices.filter { ways[it].strict }
         val named = mode == Mode.NAMED
-        val at = asked?.let { strict.indexOf(it.distrusted) }
-        val unread = asked?.let { strict.indexOf(it.unread) }
-        val oracle = Oracle(strict.map { ways[it] }, named && ways[0].strict, at, dates, unread)
+        // A key that cannot be read can be the distrusted one.
+        val at = asked?.let { strict.indexOf(maxOf(it.distrusted, it.unread)) }
+        val oracle = Oracle(strict.map { ways[it] }, named && ways[0].strict, at, dates)
         val plain = oracle.outcome()
         // With no path in date every presented certificate is tested by L1 and L2 (onecrl.md §4 "In date").
         val beside = setOf(Rule.ONECRL).filter { !oracle.inDate && ways.any(Way::listed) }
@@ -210,7 +209,7 @@ class DistrustOracleTest : NoPathFixtures() {
     private fun hides(paths: List<Pair<Boolean, Set<Rule>>>) =
         paths.any { it.second.isNotEmpty() } && paths.none { (inDate, adds) -> inDate && adds.isEmpty() }
 
-    /** A condition that distrusts the root of path [distrusted] and cannot read that of [unread], [NO_PATH] for none. */
+    /** A condition that distrusts the root of path [distrusted] and cannot read the key of that of [unread], [NO_PATH] for none. */
     private data class Asked(
         val distrusted: Int = NO_PATH,
         val unread: Int = NO_PATH,

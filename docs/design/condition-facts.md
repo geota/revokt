@@ -3,7 +3,8 @@
 
 # More facts for conditions, and exemptions in CEL
 
-Status: a design, not normative (issues #81 and #84). The facts of §2 were approved on 2026-12-28. It extends
+Status: a design, not normative (issues #81 and #84). The facts of §2 were approved on 2026-12-28. Steps 1 and 2
+of §9 are built, with §8's recommended answers for what they touch (B230 to B234); spec §4.1 is normative for them. It extends
 [policy.md](policy.md), whose rules, path selection and rollout stay. Section numbers are this note's unless they name another
 file. "Spec" is [the spec](../spec/revokt-spec.md), and its §4.2 is M4's.
 
@@ -270,7 +271,9 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 4. **An app that connects to an IP address.** It is no DNS name, so "only inside `corp.example`" rejects it and "for
    `api.example.com`" does not apply (recommended). Or unknown, which rejects both.
 5. **The limits.** 16,384 combinations, and today's 4 KiB and 16 KiB (recommended, until measured on ART). An unknown value makes
-   revokt read many combinations, so the benchmark must cover the largest table with every fact unknown.
+   revokt read many combinations, so the benchmark must cover the largest table with every fact unknown. On a desktop JVM (2026-12-28,
+   a timed loop, not JMH) one certificate costs 6.6 µs at the median there: 232 hashes, 10,252 combinations and 16,355 bytes of JSON, of which
+   the certificate's place on the path leaves half to read. Parsing that JSON costs 0.6 ms. ART is not measured.
 6. **What an exemption may say.** The whole language, with §6's check on the table (recommended): it catches what is dangerous
    and nothing else. Or only `==`, `in`, `dnsWithin`, `&&` and `||`, as the proposal had it.
 7. **Whether the exemption's text names its rule.** No (recommended): one private CA needs the same text for several rules, and

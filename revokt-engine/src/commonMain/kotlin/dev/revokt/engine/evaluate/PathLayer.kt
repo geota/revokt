@@ -345,13 +345,16 @@ private fun distrusted(
     paths: List<TestedPath>,
     reported: ConditionAnswer,
 ): List<Finding.DistrustedCertificate> =
-    paths.flatMap { it.condition.hits }.distinct().map {
+    // The reported path's answer first, so that one certificate has one value: under another root it can have another.
+    paths.flatMap { it.condition.hits.keys }.distinct().map { hit ->
+        val rested = reported.hits[hit] ?: paths.firstNotNullOf { it.condition.hits[hit] }
         Finding.DistrustedCertificate
             .Builder()
-            .certSha256(it.cert.toByteArray())
-            .key(it.key)
-            .isIssuer(it.isIssuer)
-            .onReportedPath(it in reported.hits)
+            .certSha256(hit.cert.toByteArray())
+            .key(hit.key)
+            .isIssuer(hit.isIssuer)
+            .onReportedPath(hit in reported.hits)
+            .restedOnUnknown(rested)
             .build()
     }
 

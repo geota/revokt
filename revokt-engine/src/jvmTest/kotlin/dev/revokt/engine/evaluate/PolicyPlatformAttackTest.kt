@@ -174,7 +174,8 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
         val p = cw.ca("P", b, cw.p256())
         val leaf = cw.leaf(p)
         assertEquals(rejected, named(listOf(leaf, p, b), P256_ISSUERS, listOf(b)).rules)
-        assertEquals(rejected, named(listOf(leaf, p), P256_ISSUERS, listOf(b)).rules, "without its root")
+        val open = rejected + Rule.POLICY_UNCHECKED
+        assertEquals(open, named(listOf(leaf, p), P256_ISSUERS, listOf(b)).rules, "without its root")
         assertEquals(rejected, named(listOf(leaf, p, b), P256_ISSUERS, listOf(a)).rules, "not in the snapshot")
         assertIs<Verdict.Accepted>(named(listOf(leaf, p, b), P256_ISSUERS, listOf(a, b), added = listOf(b)))
         val namesake = cw.root("A", cw.p256())
@@ -186,8 +187,40 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
         val mtc = cw.w.cert("MTC", cw.w.name("leaf.example"), name, cw.w.leafKey(), sigOid = MTC_PROOF)
         for (anchors in listOf(listOf(b, authority), listOf(b))) {
             val v = named(listOf(mtc, authority), P256_ISSUERS, anchors)
-            assertEquals(rejected + Rule.MTC_UNCHECKED, v.rules, "an MTC authority")
+            val fired = if (authority in anchors) rejected else open
+            assertEquals(fired + Rule.MTC_UNCHECKED, v.rules, "an MTC authority")
         }
+    }
+
+    @Test
+    fun `a platform path without its root is unchecked where the missing one could be distrusted`() {
+        // The root left out is A, on a key the condition distrusts.
+        val path = listOf(end, i)
+        for (condition in listOf(P256_ISSUERS, P256_ANYWHERE, Conditions.blocking(a))) {
+            for (anchors in listOf(listOf(b), listOf(a, b))) {
+                val v = named(path, condition, anchors)
+                // With A in the snapshot the walk finds the path that has it, and this platform accepts no other path.
+                assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(v).rules, "$condition")
+            }
+        }
+        for (condition in listOf(P256_LEAF, P256_LEAF_SYSTEM)) {
+            assertEquals(emptySet(), assertIs<Verdict.Accepted>(named(path, condition, listOf(b))).rules, "$condition")
+        }
+    }
+
+    @Test
+    fun `a path to a root the snapshot holds takes the place of one without its root, once the platform verifies it`() {
+        val shown = { listOf(end.der, iB.der) }
+        val v = run(listOf(end, iB), chain = shown) { it }.evaluate(keepAnswers = true)
+        assertEquals(1, asked)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(v.verdict).rules)
+        assertEquals(listOf(end, iB, b).map { it.bytesHash }, v.detail().reportedPathSha256s)
+        val refused = run(listOf(end, iB), chain = shown) { refuse() }.evaluate().verdict
+        assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(refused).rules)
+        // Without a condition nothing is asked.
+        val plain = run(listOf(end, iB), policy = RevoktPolicy.DEFAULT, chain = shown) { refuse() }.evaluate().verdict
+        assertIs<Verdict.Accepted>(plain)
+        assertEquals(0, asked)
     }
 
     private class Node(

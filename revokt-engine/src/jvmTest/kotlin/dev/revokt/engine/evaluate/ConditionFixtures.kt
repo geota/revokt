@@ -81,13 +81,16 @@ internal fun distrusted(
     c: FixtureCert,
     isIssuer: Boolean,
     onReportedPath: Boolean = true,
+    key: KeyAlgorithm? = KeyAlgorithm.EC_P256,
+    restedOnUnknown: Boolean = false,
 ): Finding.DistrustedCertificate =
     Finding.DistrustedCertificate
         .Builder()
         .certSha256(c.bytesHash.toByteArray())
-        .key(KeyAlgorithm.EC_P256)
+        .key(key)
         .isIssuer(isIssuer)
         .onReportedPath(onReportedPath)
+        .restedOnUnknown(restedOnUnknown)
         .build()
 
 /** A world of certificates and one evaluation over them. Anchors named in [added] are not the platform's. */

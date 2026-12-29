@@ -6,6 +6,8 @@ package dev.revokt
 import com.code_intelligence.jazzer.junit.FuzzTest
 import dev.revokt.engine.policy.Answer
 import okio.ByteString.Companion.decodeHex
+import kotlin.random.Random
+import kotlin.test.Test
 
 /**
  * Spec §9.1 target "the distrust condition's compiled form" (§4.1): over any text [DistrustCondition.parse] either
@@ -21,6 +23,16 @@ class DistrustConditionFuzzTest {
     @FuzzTest(maxDuration = "60s")
     fun parse(data: ByteArray) {
         fuzzerTestOneInput(data)
+    }
+
+    /** Tables of random answers, and of answers with a pattern, so that groups join and facts drop out. */
+    @Test
+    fun `generated conditions answer as every value tried, one by one, for each set of unknown ones`() {
+        val random = Random(20_261_228)
+        repeat(4_000) { n ->
+            val pool = ByteArray(1 + n % 4) { random.nextInt().toByte() }
+            table(ByteArray(17) { if (n % 5 == 0) random.nextInt().toByte() else pool[random.nextInt(pool.size)] })
+        }
     }
 
     companion object {

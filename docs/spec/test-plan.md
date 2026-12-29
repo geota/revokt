@@ -1262,11 +1262,13 @@ tests; **live checks** are informational.
 - **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`, so without `revokt-cel`):
   - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
     the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
-    off the path; a blocked key in both certificates of a cross-signed CA; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
+    off the path; a blocked key in both certificates of a cross-signed CA; a root whose
+    key cannot be read → `POLICY` with no `key`, lifted by another path; `restedOnUnknown` for a known and an unknown root; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
     OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
-  - `PolicyUncheckedTest`: each status with no path, a throw before, during and after the walk, an unreadable certificate or key, a
+  - `PolicyUncheckedTest`: each status with no path, a throw before, during and after the walk, an unreadable certificate, a
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
-    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; no L1 or L2 generation.
+    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
+    key in each position → `POLICY` where one could be distrusted; no L1 or L2 generation.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.
@@ -1280,14 +1282,17 @@ tests; **live checks** are informational.
     preload path); an exempt anchor on a refused path; over generated chains, an accepted one reports a path the platform verifies
     for the host and the condition spares.
     A path that ends at no shipped root and no anchor of the snapshot (no root, a root missing from the snapshot, a shipped root's
-    name with another key, an MTC authority) → as under a shipped root.
+    name with another key, an MTC authority) → as under a shipped root, with `POLICY_UNCHECKED` where the last certificate is not known
+    to be the root; the root left out has the blocked key → `POLICY_UNCHECKED`; a walked path to a known root that the platform
+    verifies → accepted.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
-    host with its own anchors → `POLICY_UNCHECKED`; a path without its root, and a root shipped after `start()` → `POLICY`; a CA of
+    host with its own anchors → `POLICY_UNCHECKED`; a path without its root → `POLICY` and `POLICY_UNCHECKED`; a root shipped after `start()` → `POLICY`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
   - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
     an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
     table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other; equal
-    answers → the same table, others → another.
+    answers → the same table, others → another. `DistrustConditionFuzzTest`: for generated tables, each set of unknown
+    values answers as every value tried one by one.
   - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
     fixed keys, two of them ones a newer `facts` could name.
   - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition.

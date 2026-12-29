@@ -11,6 +11,7 @@ import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.walker.AnchorOrigins
+import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
 
 /**
@@ -31,10 +32,10 @@ internal class PathRules(
     val asksPlatform: Boolean get() = condition != null || dates != null
 }
 
-/** One certificate the condition distrusts, by its DER hash [cert], with its [key] and place on the path. */
+/** One certificate the condition distrusts, by its DER hash [cert], with its [key], null if unreadable, and place on the path. */
 internal data class Distrusted(
     val cert: ByteString,
-    val key: KeyAlgorithm,
+    val key: KeyAlgorithm?,
     val isIssuer: Boolean,
 )
 
@@ -43,10 +44,14 @@ internal data class Distrusted(
  * test was [complete]. Both can be true of one path: a hit stands beside what could not be tested.
  */
 internal class ConditionAnswer(
-    val hits: Set<Distrusted>,
+    /** Each certificate with whether the answer rested on an unknown value: another value would have spared it. */
+    val hits: Map<Distrusted, Boolean>,
     /** The path is in date, and every position on it has an answer. */
     val complete: Boolean,
-    /** A certificate or key on the path could not be read, and the condition can distrust one in its position. */
+    /**
+     * A certificate on the path could not be read, or the path is to end at a root and its last certificate is not known to
+     * be one, and the condition can distrust one in that position.
+     */
     val unread: Boolean,
     /** The leaf is distrusted whatever the root is, so on every path. */
     val leafAlways: Boolean,
@@ -54,16 +59,17 @@ internal class ConditionAnswer(
     companion object {
         /** Without a condition: nothing distrusted, nothing left open. */
         val NO_CONDITION: ConditionAnswer =
-            ConditionAnswer(emptySet(), complete = true, unread = false, leafAlways = false)
+            ConditionAnswer(emptyMap(), complete = true, unread = false, leafAlways = false)
 
         /** A test that failed. */
-        val FAILED: ConditionAnswer = ConditionAnswer(emptySet(), complete = false, unread = true, leafAlways = false)
+        val FAILED: ConditionAnswer = ConditionAnswer(emptyMap(), complete = false, unread = true, leafAlways = false)
     }
 }
 
 /**
- * [condition] asked about each certificate of [path]. The root's origin is that of the path's last certificate when it
- * is an anchor, and unknown when it is a preload certificate, whose own issuers are missing from the path.
+ * [condition] asked about each certificate of [path]. A certificate that was read is asked about with what is not known of
+ * it tried as every value, its algorithm too. The root is known when the path's last certificate is an anchor and placed
+ * ([FoundPath.placed]). Any other, a preload certificate for one, has issuers that are missing from the path.
  */
 internal fun ask(
     condition: DistrustCondition,
@@ -71,37 +77,36 @@ internal fun ask(
     path: FoundPath,
 ): ConditionAnswer {
     val anchored = path.terminal == TerminalKind.ANCHOR
-    val isSystem = if (anchored) origins.of(path.certs.last()).isSystem else null
-    val hits = LinkedHashSet<Distrusted>()
+    val rootKnown = anchored && path.certs.last() != null && path.placed()
+    val isSystem = if (rootKnown) origins.of(path.certs.last()).isSystem else null
+    val hits = LinkedHashMap<Distrusted, Boolean>()
     var unread = false
     for ((index, cert) in path.certs.withIndex()) {
         val isIssuer = index > 0
-        val key = cert?.algorithm
-        when {
-            key == null -> {
-                unread = unread || condition.distrustsAny(isIssuer, isSystem)
-            }
-
-            condition.distrusts(key, cert.spkiHash, isIssuer, isSystem) != Answer.NONE -> {
-                hits +=
-                    Distrusted(cert.bytesHash, key, isIssuer)
-            }
+        if (cert == null) {
+            unread = unread || condition.distrustsAny(isIssuer, isSystem)
+            continue
         }
+        val answer = condition.distrusts(cert.algorithm, cert.spkiHash, isIssuer, isSystem)
+        if (answer != Answer.NONE) hits[Distrusted(cert.bytesHash, cert.algorithm, isIssuer)] = answer == Answer.SOME
     }
-    val leaf = path.certs.first()
-    val leafKey = leaf?.algorithm
+    val missing = !rootKnown && condition.distrustsAny(isIssuer = true, isSystem = null)
     return ConditionAnswer(
         hits,
-        complete = path.inDate && !unread && (anchored || !condition.distrustsAny(isIssuer = true, isSystem = null)),
-        unread = unread,
-        leafAlways =
-            leafKey != null &&
-                listOf(
-                    true,
-                    false,
-                ).all { condition.distrusts(leafKey, leaf.spkiHash, isIssuer = false, isSystem = it) != Answer.NONE },
+        complete = path.inDate && !unread && !missing,
+        unread = unread || (anchored && missing),
+        leafAlways = path.certs.first()?.let { leafAlways(condition, it) } == true,
     )
 }
+
+/** Whether [condition] distrusts [leaf] under each root there can be, each taken alone. */
+private fun leafAlways(
+    condition: DistrustCondition,
+    leaf: PathMatchCertificate,
+): Boolean =
+    listOf(true, false).all { isSystem ->
+        condition.distrusts(leaf.algorithm, leaf.spkiHash, isIssuer = false, isSystem = isSystem) != Answer.NONE
+    }
 
 /**
  * What the distrust dates say about one path (spec §4.2 "On a path"). As for a condition, a hit can stand beside a test

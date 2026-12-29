@@ -37,8 +37,9 @@ The app states a condition in CEL. It is asked about each certificate on a path,
 **The engine holds no condition of its own.** These two, and `p256-any-issuer` without `root.isSystem`, are examples in the guide,
 `docs/guide/distrusting-keys.md`, each as CEL and as compiled JSON ready to paste. A test proves them (§10).
 
-**Version 1 has three facts, and each has few values.** So a condition has only 44 possible inputs: 11 key algorithms, issuer or
-leaf, system root or not. The compiler evaluates all 44 and writes down which are distrusted. That table is the compiled form.
+**Each fact has few values that matter.** With the first three facts a condition has only 44 possible inputs: 11 key algorithms, issuer
+or leaf, system root or not. A key hash (`cert.spkiSha256`, B230) adds the hashes the condition names and "any other". The compiler
+evaluates every combination and writes down which are distrusted. That table is the compiled form.
 
 - The CEL compiler and runtime run where the condition is written: a build, a laptop, a server. The app holds the table.
 - The core reads and applies a table with no CEL dependency. So the lever is in every app, and Android needs no extra module.
@@ -88,8 +89,8 @@ a hash, not a curve.
 **How deep the reader goes** (B191). Explicit parameters are well-formed when they have the structure of RFC 3279's
 `ECParameters`: its fields, those of `FieldID` and those of `Curve`, each with its tag. No value is checked, and the field's own
 parameters are one element of any tag, unread. An empty SEQUENCE is malformed, and so is SEC 1's extra `hash` field. An OID is
-malformed when it is empty, ends inside an arc or has an arc with a leading `80` octet. An unreadable key is judged by its
-position on the path (§4). It is never `UNKNOWN` or `EC_OTHER`. `Cert` reads some of these cases as an empty OID or a null curve,
+malformed when it is empty, ends inside an arc or has an arc with a leading `80` octet. An unreadable key is tried as
+every algorithm (B232). It is never `UNKNOWN` or `EC_OTHER`. `Cert` reads some of these cases as an empty OID or a null curve,
 so the facts have their own reader, `KeyAlgorithmReader`.
 
 **A fact can be uncertain on a certificate revokt can read.** Then revokt evaluates the whole expression once for each consistent
@@ -99,9 +100,10 @@ set of values and takes the OR of the answers. It never expands one comparison o
 |---|---|
 | `EC_UNNAMED` | every `EC_*` value, itself included |
 | Anchor origin `UNKNOWN` | `root.isSystem` true and false |
+| The algorithm of a certificate that can be read, when it cannot | every `KeyAlgorithm` |
 
 So a P-256 key written out in full is distrusted by `cert.key == "EC_P256"` and by its negation. The **effective table** is the
-table after this step. It is computed once, when the condition is made.
+table after this step. The core reads it off the table at each question.
 
 ### The language
 
@@ -114,46 +116,46 @@ expressions. More can be allowed later without breaking a condition. `RevoktCel.
 - more than 250 levels of nesting;
 - a list of mixed types. CEL types its elements `dyn`, so `cert.key in [true, "RSA"]` would compile;
 - a string literal that is not a `KeyAlgorithm` name. CEL itself accepts `cert.key == "EC_P265"`, which would never match;
-- an evaluation error on any of the 44 inputs;
-- a condition whose effective table is empty or full. `cert.key != "EC_UNNAMED"` is true for 40 of the 44 inputs, and would still
+- an evaluation error on any input;
+- a condition that distrusts nothing or everything. `cert.key != "EC_UNNAMED"` is true for 40 of the 44 inputs, and would still
   distrust every key;
 - a condition whose JSON would be over `parse`'s 16 KiB. So what `toJson()` writes always parses.
 
 ### The compiled form
 
-This is the table as it is built today. [condition-facts.md §4](condition-facts.md#4-one-table-without-cel-in-the-app) replaces
-the layout before the first release and keeps the guarantees below.
-
-JSON text, read by the core's strict parser. `p256-issuers`, wrapped here:
+The layout is [condition-facts.md §4](condition-facts.md#4-one-table-without-cel-in-the-app)'s, which replaced this note's own before
+the first release (B230); spec §4.1 "The compiled form" states it. JSON text, read by the core's strict parser. `p256-issuers`,
+wrapped here:
 
 ```json
 {"conditionFormat":1,"facts":1,
  "expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"",
- "distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+ "axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},
+ "distrusts":"10"}
 ```
 
-`p256-anywhere` has `"distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}`.
+`p256-anywhere` has `"axes":{"cert.key":[["EC_P256"]]},"distrusts":"8"`.
 
 - `toJson()` writes one line of ASCII, always with the same member and name order, so equal text can be tested for.
 - `conditionFormat` names the purpose and the layout. An exemption in CEL (#81) gets its own type and its own first member, so
   one can never be loaded as the other.
 - `facts` is the version of the fact table. The compiler writes the lowest one that has every fact and name the expression uses.
-- `distrusts` maps an algorithm to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`. It holds
-  the answers as evaluated, before the step for uncertain facts.
+- `axes` holds the facts the answer depends on, with the groups of values that share their answers, and `distrusts` one bit for each
+  combination. They hold the answers as evaluated, before the step for unknown values.
 - `expression` is for people reading the JSON and for `toString()`. revokt never evaluates it and cannot tell whether it matches
   the table. It has no getter, since a later format may not have it.
 
 `DistrustCondition.parse` does not trust the compiler. It throws `IllegalArgumentException` for a text or a `toJson()` over 16
-KiB, a missing or unknown member, a member of the wrong type, an algorithm with no position, a format or `facts` version it cannot
-apply, an unknown or repeated name, and an effective table that is empty or full. The format is not promised before 1.0. From 1.0,
+KiB, a missing or unknown member, a member of the wrong type, a format or `facts` version it cannot apply, an unknown or repeated
+name, a table that is not the smallest one with its answers, and one that distrusts nothing or everything. The format is not promised before 1.0. From 1.0,
 every released format stays readable.
 
 **Each `facts` version keeps its complete classification of keys**, and revokt classifies a key by the condition's own version. So
 when revokt learns to tell a kind of key apart, an older condition still sees the old name: `EC_OTHER` for a newly named curve,
 `ML_DSA` for one of its parameter sets, `UNKNOWN` for an algorithm that had no name.
 
-**Two conditions are equal** when their format, `facts` and `distrusts` are, whatever their expressions. The effective tables are
-not compared: two conditions that differ only for `EC_UNNAMED` are not equal (B192). Conditions of different
+**Two conditions are equal** when their format, `facts`, `axes` and `distrusts` are, whatever their expressions. The answers for
+unknown values are not compared: two conditions that differ only for `EC_UNNAMED` are not equal (B192). Conditions of different
 formats are never equal.
 
 ### API
@@ -176,9 +178,10 @@ public fun distrustWhen(condition: DistrustCondition?): Builder   // replaces th
 // Finding: one per certificate, built as the others are
 public class DistrustedCertificate private constructor(…) : Finding() {
     public val certSha256: ByteArray   // a fresh copy at each read
-    public val key: KeyAlgorithm
+    public val key: KeyAlgorithm?   // null when it cannot be read
     public val isIssuer: Boolean
     public val onReportedPath: Boolean
+    public val restedOnUnknown: Boolean   // condition-facts.md §3
 }
 
 // revokt-cel
@@ -232,11 +235,12 @@ formats it can read.
   anchor or host. A condition with `root.isSystem` leaves out only roots known to be `ADDED`; where the platform does not
   say, a private CA needs the exemption.
 
-**What a full test is.** The reported path is in date (evaluation.md §3), and every position on it has an answer. A certificate or
-key revokt cannot read, and the issuers missing above a preload certificate, could be anything. If the effective table distrusts
-no key in that position, the answer is "clean" all the same. Otherwise the test is incomplete.
+**What a full test is.** The reported path is in date (evaluation.md §3), and every position on it has an answer. A certificate
+revokt cannot read, and the issuers missing above a preload certificate or above a last certificate that is not known to be the root
+(B233), could be anything. If the effective table distrusts nothing in that position, the answer is "clean" all the same. Otherwise
+the test is incomplete.
 
-| Condition | Path that ends at a preload certificate |
+| Condition | Path that ends below its root |
 |---|---|
 | Either example of §2 | incomplete: the missing root may be P-256 |
 | `!cert.isIssuer && cert.key == "EC_P256"` | full: no issuer can match |
@@ -345,7 +349,7 @@ still holds the answers. One general table replaces the one of §3 before anythi
 - `DistrustConditionTest`: each refusal of §3; `toJson` and `parse` round trip; equality; the effective table for `EC_UNNAMED` and
   an `UNKNOWN` origin, apart and together, also under `!`, and for an expression that is false for every set of values.
 - Fuzz targets for the key reader and for `DistrustCondition.parse`, each in the same PR as its parser.
-- `RevoktCelTest`: each refusal of §3; for generated expressions, the table equals direct CEL evaluation on all 44 inputs.
+- `RevoktCelTest`: each refusal of §3; for generated expressions, the table equals direct CEL evaluation on all 44 inputs, for each hash named and one other.
 - `GuideExamplesTest`, in `revokt-jsse`, reads `docs/guide/distrusting-keys.md` itself, so there is no second copy:
   - In the guide `<!-- condition: p256-issuers -->` stands before a `cel` block, and a `json` block follows. A `cel` or `json`
     block outside such a pair, a repeated name, or a set of names other than the test's fails.

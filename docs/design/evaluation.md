@@ -94,9 +94,10 @@ differ once a rule depends on the path's anchor.
 | State | L1/L2 | `POLICY` | `DISTRUST` |
 |---|---|---|---|
 | Ends at an anchor (walked, platform or fallback) | tested | tested | tested |
+| Named by the platform or the caller, its last certificate not known to be the root | tested | the root unknown; complete only if the condition can distrust no issuer | incomplete |
 | Caller's `verifiedPath` | tested, alone | tested, alone | tested, alone |
 | Ends at a preload certificate | tested | tested as far as visible; complete only if the condition can distrust no issuer | incomplete |
-| A certificate on it cannot be read | incomplete | complete only if the condition can distrust no key in that position | complete if the leaf and the anchor can be read |
+| A certificate on it cannot be read | incomplete | complete only if the condition can distrust nothing in that position. One that was read, with a key that was not, is tried as every algorithm | complete if the leaf and the anchor can be read |
 | The leaf is itself the anchor | tested | the leaf only, as a leaf | tested |
 | No reported path | on `NO_ISSUER` and `PARSE_FAILED`, every presented certificate revokt can read and every anchor that issued one; a hit fires its rule (B180). Nothing on `NOT_DER`, nor on a first walk's spent budget with a leaf revokt can read | incomplete | not in force: the path status speaks |
 

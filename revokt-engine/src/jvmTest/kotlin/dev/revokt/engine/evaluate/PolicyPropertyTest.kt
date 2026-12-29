@@ -5,6 +5,7 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.DistrustCondition
 import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
@@ -84,6 +85,19 @@ class PolicyPropertyTest {
             return Node(if (inDate) make() else cw.expired(make), n, parent, p256[n], inDate)
         }
 
+        private val blockedNames = List(2) { rng.nextInt(ROOTS + ISSUERS) }.toSet()
+
+        /** A condition that names two of the CAs by their keys. */
+        val blocked: DistrustCondition =
+            Conditions.blocking(
+                *(roots + issuers)
+                    .filter {
+                        it.name in blockedNames
+                    }.distinctBy { it.name }
+                    .map { it.cert }
+                    .toTypedArray(),
+            )
+
         private fun nameOf(n: Int): ByteArray = cw.w.name(if (n < ROOTS) "Root $n" else "Issuer $n")
 
         /** Every path of presented certificates from the leaf's issuer to an anchor. */
@@ -107,6 +121,7 @@ class PolicyPropertyTest {
                 P256_ISSUERS -> system && issuers.any { it.p256 }
                 P256_ANYWHERE -> leafP256 || issuers.any { it.p256 }
                 P256_LEAF -> leafP256
+                blocked -> issuers.any { it.name in blockedNames }
                 else -> leafP256 && system
             }
         }
@@ -140,7 +155,7 @@ class PolicyPropertyTest {
         for (seed in 1L..WORLDS) {
             val world = World(seed)
             val good = world.paths().filter { p -> p.all { it.inDate && it !in world.listed } }
-            for (condition in conditions) {
+            for (condition in conditions + world.blocked) {
                 val at = "seed $seed, $condition"
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(condition))
                 val accepted = e.verdict is Verdict.Accepted
@@ -184,7 +199,7 @@ class PolicyPropertyTest {
             val world = World(seed)
             if (world.evaluate(strictest).verdict !is Verdict.Rejected) continue
             rejected++
-            for (condition in conditions) {
+            for (condition in conditions + world.blocked) {
                 val v = world.evaluate(strictest.distrusting(condition)).verdict
                 assertTrue(v is Verdict.Rejected, "seed $seed, $condition")
             }
@@ -214,7 +229,7 @@ class PolicyPropertyTest {
             val world = World(seed)
             if (world.preload.isEmpty() || world.paths().none { p -> p.all { it.inDate } }) continue
             both++
-            for (condition in conditions) {
+            for (condition in conditions + world.blocked) {
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(condition))
                 assertEquals(TerminalKind.ANCHOR, e.detail().terminalKind, "seed $seed, $condition")
             }
@@ -226,10 +241,10 @@ class PolicyPropertyTest {
     fun `a shadow gives the verdict its policy gives alone, and leaves the enforced one as it was`() {
         for (seed in 1L..WORLDS / 4) {
             val world = World(seed)
-            for (enforced in conditions + null) {
+            for (enforced in conditions + world.blocked + null) {
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(enforced))
                 val before = e.verdict.toString()
-                for (shadow in conditions + null) {
+                for (shadow in conditions + world.blocked + null) {
                     val alone = world.evaluate(RevoktPolicy.DEFAULT.distrusting(shadow)).verdict
                     val v = assertNotNull(e.shadow(RevoktPolicy.DEFAULT.distrusting(shadow).form))
                     assertEquals(alone.findings, v.findings, "seed $seed, $enforced, $shadow")
