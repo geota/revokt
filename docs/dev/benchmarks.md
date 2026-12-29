@@ -45,6 +45,7 @@ Two generation sizes:
 | `warmHandshake` | A trust manager's flow steps 2–3a (`Handshakes.evaluate`) with no listener registered and the signature memo populated: goal 5's warm p95. Every call evaluates freshly. It measures revokt's evaluation, not the delegate's platform validation (step 1). |
 | `query` | `KotlinRevocationEngine.query` alone, each honest chain's query in turn. |
 | `prepare` | `KotlinRevocationEngine.prepare` of the whole generation (spec §6.4's load). |
+| `largestTableUnknown` | A distrust condition of nearly the most combinations, asked about one certificate with the root and the leaf's times unknown, so that half its table is read. |
 
 Verifications are calls into the injected verifier (spec §5.1 "Cost"). The unit test that holds the bound is the walker
 fixtures' (v) and (v2) and `ReconstructWorldTest` (`verifications <= depth + 1` over 200 generated worlds); the baseline
@@ -64,7 +65,7 @@ The output is the schema the private `revokt-bench` repository's device job writ
 | `jmh` | `version`, `mode` (`sample`), `warmupIterations`, `measurementIterations`, `iterationSeconds`, `forks` |
 | `goal` | `warmHandshakeP95MaxMicros` (1000), `warmHandshakeP95WorstMicros` (the worst `warmHandshake` p95), `met` (null when `warmHandshake` did not run) |
 | `handshakes[]` | per generation and chain: `depth` (the walked path's certificates less one), `pathStatus`, `crlite` (step 7's result), `accepted`, and `verifications` of one call of `firstContact`, `evaluate` and `warmHandshake` |
-| `results[]` | per benchmark run: `benchmark`, `generation`, `chain` (null for `query` and `prepare`), `unit` (JMH's), `samples`, `p50`, `p95`, `p99`, and `verifications` for the evaluation benchmarks |
+| `results[]` | per benchmark run: `benchmark`, `generation` (null for `largestTableUnknown`), `chain` (null for `query`, `prepare` and `largestTableUnknown`), `unit` (JMH's), `samples`, `p50`, `p95`, `p99`, and `verifications` for the evaluation benchmarks |
 
 ## Left for the device
 
