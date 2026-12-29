@@ -76,8 +76,7 @@ internal fun ask(
     origins: AnchorOrigins,
     path: FoundPath,
 ): ConditionAnswer {
-    val anchored = path.terminal == TerminalKind.ANCHOR
-    val rootKnown = anchored && path.certs.last() != null && path.placed()
+    val rootKnown = path.rootKnown()
     val isSystem = if (rootKnown) origins.of(path.certs.last()).isSystem else null
     val hits = LinkedHashMap<Distrusted, Boolean>()
     var unread = false
@@ -94,10 +93,12 @@ internal fun ask(
     return ConditionAnswer(
         hits,
         complete = path.inDate && !unread && !missing,
-        unread = unread || (anchored && missing),
+        unread = unread || (missing && path.terminal == TerminalKind.ANCHOR),
         leafAlways = path.certs.first()?.let { leafAlways(condition, it) } == true,
     )
 }
+
+private fun FoundPath.rootKnown(): Boolean = terminal == TerminalKind.ANCHOR && certs.last() != null && placed()
 
 /** Whether [condition] distrusts [leaf] under each root there can be, each taken alone. */
 private fun leafAlways(

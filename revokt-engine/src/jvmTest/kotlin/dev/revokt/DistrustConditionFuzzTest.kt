@@ -72,36 +72,38 @@ class DistrustConditionFuzzTest {
             return data.getOrElse(i / 8) { 0 }.toInt() shr (i % 8) and 1 == 1
         }
 
-        private fun table(data: ByteArray) {
-            /** Every value tried, by the rule: any curve for one that is not named, any value for null. */
-            fun expected(
-                key: KeyAlgorithm?,
-                hashes: List<String?>,
-                issuer: Boolean,
-                system: Boolean?,
-            ): Answer {
-                val keys =
-                    when (key) {
-                        null -> KeyAlgorithm.entries
-                        KeyAlgorithm.EC_UNNAMED -> CURVES
-                        else -> listOf(key)
-                    }
-                val answers =
-                    keys.flatMap { k ->
-                        hashes.flatMap { h ->
-                            FLAGS
-                                .filter { it.first == issuer && (system == null || it.second == system) }
-                                .map { bit(data, k, h, it) }
-                        }
-                    }
-                return if (true !in answers) {
-                    Answer.NONE
-                } else if (false in answers) {
-                    Answer.SOME
-                } else {
-                    Answer.ALL
+        /** Every value tried, by the rule: any curve for one that is not named, any value for null. */
+        private fun expected(
+            data: ByteArray,
+            key: KeyAlgorithm?,
+            hashes: List<String?>,
+            issuer: Boolean,
+            system: Boolean?,
+        ): Answer {
+            val keys =
+                when (key) {
+                    null -> KeyAlgorithm.entries
+                    KeyAlgorithm.EC_UNNAMED -> CURVES
+                    else -> listOf(key)
                 }
+            val answers =
+                keys.flatMap { k ->
+                    hashes.flatMap { h ->
+                        FLAGS
+                            .filter { it.first == issuer && (system == null || it.second == system) }
+                            .map { bit(data, k, h, it) }
+                    }
+                }
+            return if (true !in answers) {
+                Answer.NONE
+            } else if (false in answers) {
+                Answer.SOME
+            } else {
+                Answer.ALL
             }
+        }
+
+        private fun table(data: ByteArray) {
             val condition =
                 try {
                     DistrustCondition.compiled("fuzz", HASHES.filterNotNull().toSet()) { key, hash, issuer, system ->
@@ -112,7 +114,7 @@ class DistrustConditionFuzzTest {
                 }
             val known =
                 KeyAlgorithm.entries.flatMap { k ->
-                    HASHES.flatMap { h -> FLAGS.map { (i, s) -> expected(k, listOf(h), i, s) } }
+                    HASHES.flatMap { h -> FLAGS.map { (i, s) -> expected(data, k, listOf(h), i, s) } }
                 }
             val refused = known.none { it != Answer.NONE } || known.none { it == Answer.NONE }
             check((condition == null) == refused) { "refused: ${condition == null}" }
@@ -121,10 +123,12 @@ class DistrustConditionFuzzTest {
                 for ((issuer, system) in FLAGS + listOf(true to null, false to null)) {
                     for (hash in HASHES) {
                         val read = condition.distrusts(key, (hash ?: OTHER).decodeHex(), issuer, system)
-                        check(read == expected(key, listOf(hash), issuer, system)) { "$key $hash $issuer $system" }
+                        check(
+                            read == expected(data, key, listOf(hash), issuer, system),
+                        ) { "$key $hash $issuer $system" }
                     }
                     val any = condition.distrusts(key, null, issuer, system)
-                    check(any == expected(key, HASHES, issuer, system)) { "$key, any hash, $issuer $system" }
+                    check(any == expected(data, key, HASHES, issuer, system)) { "$key, any hash, $issuer $system" }
                 }
             }
             check(condition)

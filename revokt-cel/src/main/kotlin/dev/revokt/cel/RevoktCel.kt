@@ -144,12 +144,13 @@ public object RevoktCel {
                         val (fact, values) = compared
                         values.forEach { requireForm(fact, it) }
                         if (fact == SPKI_SHA256) hashes += values.map { it.constant().stringValue() }
-                        return@flatMap emptyList()
+                        emptyList()
+                    } else {
+                        val used = foreign(expr)
+                        require(used == null) { "a condition cannot use $used" }
+                        nodes += expr
+                        operands(expr)
                     }
-                    val used = foreign(expr)
-                    require(used == null) { "a condition cannot use $used" }
-                    nodes += expr
-                    operands(expr)
                 }
         }
         return nodes
@@ -157,33 +158,25 @@ public object RevoktCel {
 
     /** The string fact that [expr] compares with literals or looks up in a list of them, and those; null for any other. */
     private fun literals(expr: CelExpr): Pair<String, List<CelExpr>>? {
-        if (expr.kind != Kind.CALL) return null
-        val call = expr.call()
-        val args = call.args()
-        return when (call.function()) {
-            in EQUALITY -> {
-                val fact = args.firstNotNullOfOrNull(::stringFact) ?: return null
-                fact to args.filter { it.kind == Kind.CONSTANT }.also { if (it.size != 1) return null }
+        val call = expr.takeIf { it.kind == Kind.CALL }?.call()
+        val args = call?.args().orEmpty()
+        val fact = args.firstNotNullOfOrNull(::stringFact)
+        val values =
+            when (call?.function()) {
+                in EQUALITY -> args.filter { it.kind == Kind.CONSTANT }.takeIf { it.size == 1 }
+                IN -> args[1].takeIf { it.kind == Kind.LIST }?.list()?.elements()
+                else -> null
             }
-
-            IN -> {
-                val list = args[1].takeIf { it.kind == Kind.LIST }?.list()?.elements() ?: return null
-                (stringFact(args[0]) ?: return null) to list
-            }
-
-            else -> {
-                null
-            }
-        }
+        return if (fact != null && values != null) fact to values else null
     }
 
     private fun stringFact(expr: CelExpr): String? = factOf(expr)?.takeIf { it == KEY || it == SPKI_SHA256 }
 
     /** The dotted name of a selection from a plain name, a fact's or not; null for any other expression. */
     private fun factOf(expr: CelExpr): String? {
-        val select = expr.takeIf { it.kind == Kind.SELECT }?.select() ?: return null
-        val from = select.operand().takeIf { it.kind == Kind.IDENT } ?: return null
-        return "${from.ident().name()}.${select.field()}"
+        val select = expr.takeIf { it.kind == Kind.SELECT }?.select()
+        val from = select?.operand()?.takeIf { it.kind == Kind.IDENT }?.ident()
+        return if (from != null) "${from.name()}.${select.field()}" else null
     }
 
     /** That [literal], beside [fact], is a value it can have. */
