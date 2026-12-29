@@ -1053,9 +1053,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
 - **Which clients share a connection between hosts** (§5.1 "Shared connections"; read 2026-12-29):
   - **OkHttp** 4.12.1 and 5.5.1, `RealConnection.isEligible`: false for another host unless `address.hostnameVerifier === OkHostnameVerifier`. A WebSocket always has an HTTP/1.1 connection
     (`RealWebSocket.connect`, `ONLY_HTTP1`), and server pushes are cancelled (`PushObserver.CANCEL`). Neither version asks `isSameTrustConfiguration`, nor do 5.5.1's Android sources.
+    In 5.5.1 `RealInterceptorChain.withHostnameVerifier` replaces the verifier for one call, from an application interceptor.
   - **JDK** 17.0.21.1, 21.0.13, 25.0.5.1 and 27.0.1.1, `jdk/internal/net/http`: `Http2Connection.keyString` and, for TLS, `ConnectionPool.CacheKey.equals` compare the host's name.
     `sun/net/www/http/KeepAliveKey` (`HttpsURLConnection`; read in 21) does too.
-    In 5.5.1 `RealInterceptorChain.withHostnameVerifier` replaces the verifier for one call, from an application interceptor.
   - **Ktor** 3.6.0, `CIOEngine.selectEndpoint`: one endpoint for each host, port and protocol; behind an HTTP proxy the host and port are the proxy's. With `pipelining` (default false)
     `Endpoint.makePipelineRequest` gives a request to any open pipeline of its endpoint, and the tunnel and the TLS handshake were made for the request that opened it (`Endpoint.connect`).
     Without `pipelining` every request has a connection of its own (`makeDedicatedRequest`).
