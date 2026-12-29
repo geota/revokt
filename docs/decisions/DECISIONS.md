@@ -3072,3 +3072,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and whatever the list's state: a private CA whose server sends its expired and its renewed intermediate must not be rejected by `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE`. L1/L2 data, a condition
   and the distrust dates start it already. With the list alone a spent budget leaves the first path, where it is `PATH_BUDGET_EXCEEDED` otherwise: no evidence is loaded that expired
   certificates could hide, and `DEFAULT` would reject what it accepts without the list.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **`tlsScts` with an empty array says "asked, and none sent"; every doubt is null (B250).** The design has the three states. A client that did
+  not offer the extension, or resumed a session, knows nothing, and an empty array there would turn `CT_UNVERIFIED` into `CT`, a false finding. So the KDoc, trust-managers.md and the guide say when to pass which.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **no binding passes the TLS extension's SCTs, since none can see them (B251).** Read in the JDK's, Ktor's, Conscrypt's and Android's source or byte code
+  (references.md "M3: who sees the TLS extension"). revokt does not read Conscrypt's session by reflection, which only a test does. BouncyCastle's own TLS API shows the list, and `revokt-bc` stays a verifier: a binding to it would be a new dependency.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **`toString` of a request shows the list's size, not its bytes (B252).** As certificates are shown by their hash.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT device tests run on the emulator matrix as it is (B253).** The design names API 28, 35, 36 and 37, and the matrix has 28, 31, 34 and 36. New images are a
+  change to the pinned mirror. revokt uses no CT API of the platform, so the levels should agree; the tests ran by hand on API 31 and 37. On a device a shipped root signs no test certificate, so the judged paths end at
+  a CA of a `<domain-config>`, whose origin is unknown and is judged by the same row.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the guide turns CT on with four rules over `DEFAULT`, and does not suggest `STRICT` (B254).** `NO_ISSUER` is among them, as core §8 says. It tells an app that must
+  start without Mozilla's server to allow `CT_LIST_UNUSABLE`, and what that costs.

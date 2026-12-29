@@ -8,7 +8,19 @@
 A design for milestone M3, built on [evaluation.md](evaluation.md). Not normative. Written on 2026-12-27 against `main`
 at `e319a479`. References read: Firefox `cac25a6fa321` (our pin), Chromium `28653eed92b7`, Conscrypt `dbd45d1b1d69`,
 mozilla/crlite `eb3b48887546`, upki `0e5a125e7105`, RFC 6962, C2SP `static-ct-api`. "Measured" means by a script; no
-revokt code was run. An **SCT** is a log's signed promise to publish a certificate. The **list** is the set of logs we
+revokt code was run.
+
+**Built**, all five parts of §11. The spec is the reference: [core §5.6, §5.7 and §7.6](../spec/revokt-spec.md), and
+[ct-logs.md](../spec/ct-logs.md). What differs from this note:
+
+- **A path that is not in date** is judged whatever root it ends at, and an exemption by anchor does not reach it. A source of the list
+  starts the search for a path in date (B243, B247).
+- **Every build with a source of the list** reads the roots the platform ships, since only a root known to be added is excused (B242).
+- **Verified SCT signatures** are kept in the walk's memo (B246), and the verifier's failures are one finding for each different one (B244).
+- **§10's devices:** the emulator matrix is API 28, 31, 34 and 36, and the CT tests run there; there is no pinned image of API 35 or 37 (B253).
+- **The corpus test** runs wherever the large corpus is, not only at night (B241).
+
+An **SCT** is a log's signed promise to publish a certificate. The **list** is the set of logs we
 know.
 
 ## 2. What it is worth

@@ -3,8 +3,8 @@
 
 # Roadmap
 
-**Current focus**: Certificate Transparency (M3). CEL conditions, distrust dates (M4) and step A of M5 are built. All of them, and more CEL,
-come before 1.0.
+**Current focus**: [more CEL](#more-cel): conditions over the remaining facts, then exemptions written in CEL. Certificate Transparency (M3), CEL
+conditions, distrust dates (M4) and step A of M5 are built. All of them, and more CEL, come before 1.0.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any
@@ -28,7 +28,7 @@ follows the critical path in
 | [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 built, not released |
 | [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 built, not released |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 built, not released |
-| [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
+| [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 built, not released |
 | [More CEL](#more-cel) | Conditions over key hashes, dates and the host, and exemptions | | 🚧 key hashes built, not released |
 | 1.0 | The API promise | | ⏳ after the rest |
 
@@ -152,8 +152,9 @@ bundles the `revokt-denylist` jar. A later certificate is rejected in both prese
 
 ## M3: Certificate Transparency
 
-CT policy checking from the SCTs in the certificate, over Mozilla's log list, with separate rules for what cannot be checked and
-for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
+CT policy checking over Mozilla's log list, from the SCTs in the certificate, with separate rules for what cannot be checked and
+for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`. An app whose TLS stack shows the SCTs of the TLS handshake can pass them
+too; no trust manager sees those. The [guide](docs/guide/certificate-transparency.md) shows how to turn it on.
 
 ## More CEL
 
