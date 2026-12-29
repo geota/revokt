@@ -3,7 +3,8 @@
 
 # Roadmap
 
-**Current focus**: recognising Merkle Tree Certificates (M5, step A), after M2's data sources. M3 to M5 and CEL come before 1.0.
+**Current focus**: Certificate Transparency (M3). CEL conditions, distrust dates (M4) and step A of M5 are built. All of them, and more CEL,
+come before 1.0.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any
@@ -146,7 +147,8 @@ of its own; the guide has tested P-256 examples to paste. Chrome and Firefox sto
 
 ## M4: distrust
 
-A root is trusted only for certificates issued up to a date, from the dates Mozilla compiles into Firefox.
+A root is trusted only for certificates issued up to a date, from the dates Mozilla compiles into Firefox. It applies in an app that
+bundles the `revokt-denylist` jar. A later certificate is rejected in both presets; one revokt could not check is rejected in `STRICT` only.
 
 ## M3: Certificate Transparency
 

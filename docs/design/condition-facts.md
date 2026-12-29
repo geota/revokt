@@ -26,7 +26,7 @@ file. "Spec" is [the spec](../spec/revokt-spec.md), and its §4.2 is M4's.
 
 | Fact | Type | Condition | Exemption | Value |
 |---|---|---|---|---|
-| `cert.key`, `cert.isIssuer`, `root.isSystem` | | yes | no | as today (policy.md §3) |
+| `cert.key`, `cert.isIssuer`, `root.isSystem` | | yes | no | as today (policy.md §3), but `root.isSystem` is unknown on a path whose root is not placed (below) |
 | `cert.spkiSha256` | string | yes | no | SHA-256 of the certificate's whole `SubjectPublicKeyInfo` |
 | `cert.rsaBits` | int | yes | no | significant bits of the RSA modulus |
 | `leaf.notBefore` | timestamp | yes | no | the start of the first certificate's validity |
@@ -44,23 +44,24 @@ does, so a renewed root needs a new decision.
 **`cert.rsaBits`** covers the three RSA identifiers of `KeyAlgorithmReader`. No reader today does: `StrictDer` checks two of them
 and `KeyabilityKey` one. It needs its own, with a fuzz target, and the bit count that is private to `X5uFloor`.
 
-**Times.** Both leaf facts are whole seconds, read in the strict form of spec §9.2. A time in any other form is unknown, and a
-leaf that has one is `NOT_DER` before a condition is asked. The CA writes `notBefore` and can backdate it. After a key compromise,
+**Times.** Both leaf facts are whole seconds, read in the strict form of spec §9.2. A time in any other form is unknown, but a
+condition never meets one: such a leaf is `NOT_DER`, or `PARSE_FAILED` when the field has another type. The CA writes `notBefore` and can backdate it. After a key compromise,
 block the key with no date. The CA/Browser Forum counts both end seconds of a lifetime, so more than its 200 days is `>=
 17280000`, not `>`.
 
 **The root.** `root.spkiSha256` and `root.certSha256` are known when the path ends at an anchor that M4 can place (spec §4.2,
-`placedAsRoot`): one of the snapshot by name and key, or a certificate its own key signed. The walker's and the PKIX fallback's paths
-always do. They are unknown above a preload certificate. M4 already gives each path its placement, whether or not distrust dates
-are loaded.
+`placedAsRoot`): one of the snapshot by name and key, or a certificate whose subject and issuer are one name and whose own key
+verifies it. The walker's and the PKIX fallback's paths always do. They are unknown above a preload certificate, and on a path from
+the platform or the caller whose last certificate is not placed: its real root may have been left out. Every path already carries
+this check; for a path from the platform or the caller it runs only when asked, today for the distrust dates.
 
 **The host** is host' (spec §5.1), so it is lowercase and has lost one trailing dot. It never comes from a certificate.
 
 | host' | `host.dns` |
 |---|---|
-| ASCII labels of letters, digits, `-` and `_`, each 1 to 63 long, 253 in all | that name |
-| an IP address: it holds a `:`, or its last label is a number | no DNS name: equal to no literal, within no suffix |
-| missing, not ASCII, or anything else | unknown |
+| a complete IPv4 or IPv6 address, read by a strict parser | no DNS name: equal to no literal, within no suffix |
+| ASCII labels of letters, digits, `-` and `_`, each 1 to 63 long, 253 in all, the last one not a number | that name |
+| missing, not ASCII, or anything else, such as `api.example.com:443` or `1.2.3` | unknown |
 
 - **A condition on the host judges a handshake, not a request.** With HTTP/2, requests to another host can share the connection
   (spec §5.1 "HTTP/2 coalescing"). An app that needs the difference gives the host its own client.
@@ -74,7 +75,7 @@ One rule for all facts, the one today's `EC_UNNAMED` and unknown root origin alr
 
 - One fact has one value in the whole expression. So `host.dns == "a.example" && host.dns != "a.example"` never matches.
 - `Finding.DistrustedCertificate` gets `restedOnUnknown`: true when some value tried would not have distrusted the certificate.
-- An unknown host is the same on every path, so no other path clears its match. A condition that needs the host can reject
+- An unknown host is the same on every path. A match that holds whatever the root is cannot be cleared by another path. A condition that needs the host can reject
   every call that carries none: the 2-argument `checkServerTrusted`, `Revokt.evaluate(chain)`, an `SSLEngine` without a peer host.
 - An author cannot ask whether a value is known and cannot give a default. Either would be a way to pass what revokt could not
   check.
@@ -99,8 +100,11 @@ says what to add. `parse` checks the same. An IP address is not absent: it is kn
 | Root key unknown | no such fact | tried as every key |
 | Host, a time or an RSA length unknown | no such fact | tried as every value |
 | A certificate that was read, whose key's algorithm was not | `POLICY_UNCHECKED` | tried as every algorithm: a match, `POLICY` (§8 point 1) |
-| A certificate that was not read, or one missing above a preload certificate | `POLICY_UNCHECKED` if any key in that position can match | the same, over every value of every `cert.*` fact |
+| A certificate that was not read, or one missing above a preload certificate or above a last certificate that is not placed (§8 point 2) | `POLICY_UNCHECKED` if any key in that position can match; above one that is not placed, the path counts as tested in full | `POLICY_UNCHECKED` over every value of every `cert.*` fact |
 | No path, a path not in date, one the platform refuses, a throw | `POLICY_UNCHECKED` | the same |
+
+When the distrust dates put another path in the report (spec §4.2 "Which path counts", 3), the rules of the path it replaces stay, and
+`POLICY_UNCHECKED` must fire too unless both were tested in full. Today only the replaced one is checked (#646).
 
 The line is whether a finding can name the certificate. `DistrustedCertificate.key` becomes nullable: null when the algorithm
 could not be read.
@@ -210,7 +214,8 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 - **Its root is one M4 can place, for every rule.** `anchorIn` takes the path's last certificate as it is, for all but M4's
   rules. So the engine must hand a compiled exemption the placement, which `ExemptionContext` does not show. The cost: an intermediate that a
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host.
-- Where `ExemptionContext` shows no root, it is unknown too: an empty path, one that ends at a preload certificate, and the cases
+- It reads the same `ExemptionContext` as `anchorIn`, already filtered for its rule. Where that shows no root, the root is unknown:
+  an empty path, one that ends at a preload certificate, a path out of date for `POLICY`, L1, L2 and M4's rules, and the other cases
   spec §4.1 and §4.2 hide it in.
 - What can be exempted does not change. `POLICY_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `POLICY`
   still lifts the whole condition, so an exception for one root belongs in the condition (§1, last row).
@@ -255,7 +260,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 
 1. **A certificate whose key's algorithm cannot be read.** A match, so `POLICY` (recommended): one rule for unknown values, and
    the finding names the certificate. Both presets reject either way. The difference: `POLICY` can be exempted by root or host,
-   `POLICY_UNCHECKED` cannot. Or keep `POLICY_UNCHECKED` for this case alone.
+   `POLICY_UNCHECKED` cannot. Such an exemption already accepts there every key the condition distrusts, so it accepts nothing worse. Or keep `POLICY_UNCHECKED` for this case alone.
 2. **A path whose last certificate M4 cannot place.** Treat the root as missing, as above a preload certificate (recommended): it
    may be the blocked key. Today a condition calls such a path tested in full, which B197 leaves open. The cost: an app whose
    `<domain-config>` trusts an intermediate for one host gets `POLICY_UNCHECKED` there under a condition on issuers, and cannot
@@ -274,7 +279,8 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
    published (recommended). The other facts and exemptions after CT and before 1.0, as planned.
 9. **A throw after the paths were tested**, in a CRLite query for example. Spec §4.1 says `POLICY_UNCHECKED` stays set. The code
    clears it, because the test was complete (`Accumulator.facts`; read, not reproduced). Correct the spec's sentence and add a
-   test (recommended): `ENGINE_ERROR` reports the throw.
+   test (recommended): `ENGINE_ERROR` reports the throw, and the condition did pass the path. Or keep the sentence and change the
+   code: then a failing CRLite query rejects in `DEFAULT` whenever a condition is set, and only then. A reviewer preferred this.
 10. **Names.** `restedOnUnknown` and `CompiledExemption` (recommended).
 
 ## 9. Build order and tests
