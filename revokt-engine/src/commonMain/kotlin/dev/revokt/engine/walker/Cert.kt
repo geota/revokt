@@ -14,6 +14,7 @@ import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.RsaBits
 import dev.revokt.engine.parse.StrictDer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -63,6 +64,7 @@ internal class Cert private constructor(
 
     /** Read on first use, which only a policy with a condition makes; an anchor's [Cert] is shared between threads. */
     override val algorithm: KeyAlgorithm? by lazy { KeyAlgorithmReader.read(spki) }
+    override val rsaBits: Int? get() = RsaBits.read(spki)
     override val subjectRaw: ByteArray = p.rawSubject()
     override val issuerRaw: ByteArray = p.rawIssuer()
     val canonicalSubject: String? = canonical(canonicaliser, subjectRaw)
@@ -78,7 +80,7 @@ internal class Cert private constructor(
     /** §6.1: the union over every SCT-list extension of the items §9.2 keeps, in first-seen order. */
     val scts: List<CrliteSct> = p.fields.scts.map { CrliteSct.of(it.logId, it.timestamp) }
     override val notBefore: Long? = p.tbs.validity.notBeforeMillis
-    val notAfter: Long? = p.tbs.validity.notAfterMillis
+    override val notAfter: Long? = p.tbs.validity.notAfterMillis
     val keyabilityClause: KeyabilityClause? = Keyability.firstFailing(p)
     val producerKeyable: Boolean = keyabilityClause == null
     val derClause: DerClause? = StrictDer.firstViolation(p)
