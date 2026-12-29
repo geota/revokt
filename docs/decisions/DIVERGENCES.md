@@ -343,7 +343,7 @@ References and abbreviations as in section 8: upki v1.0.1 with rustls-webpki 0.1
 | I7 | Verified-poll freshness: a 304 never refreshes it, so the dataset sends no `If-None-Match` | n/a | No staleness rule; `lastCheckTimePref` set from the server's time after a `maybeSync` (`remote-settings.sys.mjs:543-548`) | stricter | An unsigned 304 must not stand for a verified poll | B121 | kept |
 | I8 | The bundle is read under the seed archive's zip rules (one disk, no zip64, no end-record comment, local headers equal to the central entries, no overlap, at most 2 × the record cap + 1 entries in 128 bytes each); one that fails is not used, and every attachment is fetched on its own | n/a | `nsIZipReader` with no such rules; an entry that fails is skipped and the rest used (`Attachments.sys.mjs:222-282`) | stricter | The bundle is unsigned; failing costs only fetches. Mozilla's bundle of 2026-12-06 passes | B148 | kept |
 
-## 11. SCTs and what a log signed (§5.6, M3)
+## 11. SCTs, what a log signed and what they are worth (§5.6, §5.7, M3)
 
 References: Firefox at cac25a6 ("CTO" = `security/ct/CTObjectsExtractor.cpp`), Chromium at `28653eed92b7`, and
 certificate-transparency-go v1.3.2 ("ct-go"). Firefox and Chromium cells are src, as read for `docs/design/certificate-transparency.md`
@@ -359,8 +359,13 @@ certificate-transparency-go v1.3.2 ("ct-go"). Firefox and Chromium cells are src
 | T6 | Non-minimal lengths in kept fields stay as they are; those of the TBS, `[3]` and its SEQUENCE are written anew | ct-go refuses them | the same as revokt for what its parser accepts (CTO:166-311) | looser than ct-go | revokt reads such certificates (§9.2) | §5.6 | kept |
 | T7 | `[3]` goes when the SCT list was the only extension | Chrome and ct-go leave an empty `[3]` | the same as revokt (CTO) | different from Chrome | X.509 allows no empty `Extensions` | §5.6 | kept |
 | T8 | A kept extension keeps its bytes, an explicit `critical FALSE` and a non-minimal OID arc included | Chrome the same; ct-go writes the extensions anew, without that FALSE and with minimal arcs | the same as revokt (CTO) | different from ct-go | a log that signs with ct-go's code signed other bytes, so its SCTs for such a certificate do not verify in revokt or a browser; none was found in the corpus | §5.6 | kept |
+| T9 | A log counts when Mozilla's record is `admissible` and `crlite_enrolled`; when a log was retired is not known | a retired log counts for an SCT, and a certificate, from before that (`chrome_ct_policy_enforcer.cc:249`) | the same as Chrome (`CTPolicyEnforcer.cpp`) | both: looser for a retired log Mozilla keeps enrolled, stricter for one it un-enrols | `ct-logs` has no state or time | B210 | open |
+| T10 | Embedded SCTs need no log that is good today | one | one | looser | the same | B210 | open |
+| T11 | At most 32 signatures are checked for each list; what is beyond is not judged | no limit | no limit | different | the server chooses how many SCTs it sends; 13 is the most seen in one certificate | B240 | open |
+| T12 | N is 3 when a date cannot be read or the two are the wrong way round | refused earlier | refused earlier | different | revokt reads certificates the references refuse | B240 | open |
 
 ## Log
+- 2026-12-28: Section 11 gained T9 to T12, the judging of SCTs.
 - 2026-12-28: Added section 11, the strict SCT reader and the precertificate TBS.
 - 2026-12-27 (#629): L8 added, paths out of date at the L1/L2 layer, against rustls-webpki 0.103.17 and mozilla::pkix
   (`pkixcheck.cpp`, `pkixbuild.cpp` on Firefox main, read 2026-12-27).
