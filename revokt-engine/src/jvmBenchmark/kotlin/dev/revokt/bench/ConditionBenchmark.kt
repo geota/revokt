@@ -72,7 +72,8 @@ public open class ConditionBenchmark {
 
     @Benchmark
     public fun largestTableUnknown(): Boolean =
-        condition.distrusts(KeyFacts.UNKNOWN, isIssuer = false, LeafFacts.UNKNOWN, RootFacts.UNKNOWN) == Answer.NONE
+        condition.distrusts(KeyFacts.UNKNOWN, isIssuer = false, LeafFacts.UNKNOWN, RootFacts.UNKNOWN, null) ==
+            Answer.NONE
 
     private companion object {
         const val STEP = 10L

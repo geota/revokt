@@ -6,8 +6,10 @@
 package dev.revokt.ktor.android
 
 import dev.revokt.CrliteChannel
+import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
+import dev.revokt.Finding
 import dev.revokt.HttpFetcher
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.Outcome
@@ -140,6 +142,38 @@ class RevoktKtorAndroidTest {
 
     private fun revoktCause(t: Throwable?): RevoktCertificateException? =
         generateSequence(t) { it.cause }.filterIsInstance<RevoktCertificateException>().firstOrNull()
+
+    /** `host.dns == [host]`. */
+    private fun onHost(host: String): RevoktPolicy =
+        accepting
+            .newBuilder()
+            .distrustWhen(
+                DistrustCondition.parse(
+                    """{"conditionFormat":1,"facts":1,"expression":"one host",""" +
+                        """"axes":{"host.dns":[["$host"]]},"distrusts":"8"}""",
+                ),
+            ).build()
+
+    /** The rule [t] was rejected by, and whether each of its findings rested on an unknown value. */
+    private fun rejection(t: Throwable): Pair<Rule?, Set<Boolean>> {
+        val verdict = assertNotNull(assertNotNull(revoktCause(t), "$t").verdict)
+        val found = verdict.findings.filterIsInstance<Finding.DistrustedCertificate>()
+        return verdict.rule to found.map { it.restedOnUnknown }.toSet()
+    }
+
+    @Test
+    fun `a condition on the host refuses the host the request names, and no other`() {
+        val server = track(LoopbackHttps(TestPki.localhost, mapOf("/ok" to respond(200, OK))))
+
+        fun client(host: String) =
+            builder(policy = onHost(host)).started().let { revokt ->
+                track(HttpClient(Android) { revokt(revokt, TestPki.recordingTrustManager()) })
+            }
+        assertEquals(OK_TEXT, client("other.example").fetch(server.url("localhost", "/ok")))
+        val thrown = assertFailsWith<IOException> { client("localhost").fetch(server.url("localhost", "/ok")) }
+        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(1, server.hits("/ok"))
+    }
 
     @Test
     fun `a rejected leaf fails a request under ENFORCE, and nothing reaches the server`() {

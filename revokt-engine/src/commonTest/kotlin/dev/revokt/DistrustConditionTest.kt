@@ -114,7 +114,7 @@ class DistrustConditionTest {
             mapOf(
                 "axes that are not an object" to json("[]"),
                 "an unknown fact" to json("""{"cert.kee":[["RSA"]]}"""),
-                "a fact of a later version" to json("""{"host.dns":[["a.example"]]}"""),
+                "a fact of a later version" to json("""{"host.ip":[["192.0.2.1"]]}"""),
                 "a repeated fact" to json("""{"cert.key":[["RSA"]],"cert.key":[["RSA"]]}"""),
                 "a fact that is not an array" to json("""{"cert.key":"RSA"}"""),
                 "a group that is not an array" to json("""{"cert.key":["RSA"]}"""),
@@ -360,7 +360,13 @@ class DistrustConditionTest {
         root: String? = null,
     ): Answer {
         val leaf = LeafFacts(notBefore?.times(1_000), lifetime?.let { (notBefore ?: 0) + it }?.times(1_000))
-        return distrusts(KeyFacts(key, null) { rsaBits }, isIssuer = false, leaf, RootFacts(null, root?.decodeHex()))
+        return distrusts(
+            KeyFacts(key, null) { rsaBits },
+            isIssuer = false,
+            leaf,
+            RootFacts(null, root?.decodeHex()),
+            null,
+        )
     }
 
     @Test
@@ -413,7 +419,7 @@ class DistrustConditionTest {
             val leaf = LeafFacts(millis, null)
             assertEquals(
                 answer,
-                exact.distrusts(KeyFacts.UNKNOWN, isIssuer = false, leaf, RootFacts.UNKNOWN),
+                exact.distrusts(KeyFacts.UNKNOWN, isIssuer = false, leaf, RootFacts.UNKNOWN, null),
                 "$millis",
             )
         }
@@ -424,7 +430,7 @@ class DistrustConditionTest {
         fun always(matches: (Map<String, Any>) -> Boolean) =
             values(
                 matches,
-            ).distrustsUnderEveryRoot(KeyFacts(KeyAlgorithm.RSA, null) { null }, LeafFacts(1_000_000, null))
+            ).distrustsUnderEveryRoot(KeyFacts(KeyAlgorithm.RSA, null) { null }, LeafFacts(1_000_000, null), null)
         assertTrue(always { it["cert.key"] == "RSA" })
         assertTrue(always { it["leaf.notBefore"] == 1_000L })
         assertFalse(always { it["leaf.notBefore"] == 0L })
@@ -560,6 +566,161 @@ class DistrustConditionTest {
                     Long.MAX_VALUE
             }
         }
+    }
+
+    private fun DistrustCondition.at(host: String?): Answer =
+        distrusts(KeyFacts.UNKNOWN, isIssuer = false, LeafFacts.UNKNOWN, RootFacts.UNKNOWN, host)
+
+    @Test
+    fun `condition a host belongs to its name, else to the longest suffix it is within, else to the rest`() {
+        val nested =
+            HostTables.compiled("*.corp.example", "*.a.corp.example", "x.a.corp.example", "corp.example") {
+                val inside = HostTables.within(it, "corp.example") && !HostTables.within(it, "a.corp.example")
+                (inside && it != "corp.example") || it == "x.a.corp.example"
+            }
+        // Two entries that answer as the rest does, since the suffix around them does not.
+        assertTrue(
+            "\"host.dns\":[[\"*.a.corp.example\",\"corp.example\"],[\"*.corp.example\",\"x.a.corp.example\"]]}," +
+                "\"distrusts\":\"4\"}" in nested.toJson(),
+            nested.toJson(),
+        )
+        for ((host, distrusted) in mapOf(
+            "corp.example" to false,
+            "b.corp.example" to true,
+            "a.b.corp.example" to true,
+            "a.corp.example" to false,
+            "b.a.corp.example" to false,
+            "x.a.corp.example" to true,
+            "y.x.a.corp.example" to false,
+            "xa.corp.example" to true,
+            "evilcorp.example" to false,
+            "corp.example.test" to false,
+            "example" to false,
+            "192.0.2.1" to false,
+            "::1" to false,
+        )) {
+            assertEquals(all(distrusted), nested.at(host), host)
+        }
+        assertEquals(Answer.SOME, nested.at(null))
+        assertEquals(Answer.SOME, nested.at("b.corp.example:443"))
+    }
+
+    @Test
+    fun `condition a host entry is listed only where its hosts would answer otherwise without it`() {
+        fun axes(
+            vararg literals: String,
+            matches: (String) -> Boolean,
+        ) = HostTables
+            .compiled(*literals, matches = matches)
+            .toJson()
+            .substringAfter("\"axes\":{")
+            .substringBefore("}")
+        val corp = { host: String -> HostTables.within(host, "corp.example") }
+        assertEquals("\"host.dns\":[[\"*.corp.example\"]]", axes("*.corp.example", matches = corp))
+        assertEquals(
+            "\"host.dns\":[[\"*.corp.example\"]]",
+            axes(
+                "*.corp.example",
+                "corp.example",
+                "a.corp.example",
+                "*.b.corp.example",
+                "*.example",
+                "c.test",
+                matches = corp,
+            ),
+        )
+        assertEquals(
+            "\"host.dns\":[[\"*.corp.example\"],[\"a.corp.example\"]]",
+            axes("*.corp.example", "a.corp.example", "b.corp.example") { corp(it) && it != "a.corp.example" },
+        )
+        // Below a suffix that is left out, an entry is held against the one around that.
+        assertEquals(
+            "\"host.dns\":[[\"a.b.corp.example\"]]",
+            axes("*.corp.example", "*.b.corp.example", "a.b.corp.example") { it == "a.b.corp.example" },
+        )
+    }
+
+    @Test
+    fun `condition parse refuses hosts the compiler does not write`() {
+        val good =
+            listOf(
+                """[["a.example"]]""",
+                """[["*.example"]]""",
+                """[["*.example","a.test"]]""",
+                """[["_a.xn--b.3com"]]""",
+            )
+        for (hosts in good) {
+            val text = json("""{"host.dns":$hosts}""")
+            assertEquals(text, DistrustCondition.parse(text).toJson())
+        }
+        DistrustCondition.parse(json("""{"host.dns":[["*.corp.example"],["a.corp.example"]]}"""))
+        val names =
+            listOf(
+                "",
+                "*",
+                "*.",
+                "*.*.example",
+                "a.*.example",
+                "*a.example",
+                ".example",
+                "A.example",
+                "a.example.",
+                "a.example:443",
+                "a..example",
+                "b\u00fccher.example",
+                "192.0.2.1",
+                "*.192.0.2.1",
+                "::1",
+                "1.2.3",
+                "a".repeat(64),
+                "a.".repeat(127),
+            )
+        for (name in names) {
+            assertFailsWith<IllegalArgumentException>(name) {
+                DistrustCondition.parse(json("""{"host.dns":[["$name"]]}"""))
+            }
+        }
+        for ((axes, distrusts) in listOf(
+            // An entry too many: as the suffix around it, as the rest with none around it, and in a group of the rest's.
+            """[["*.corp.example","a.corp.example"]]""" to "8",
+            """[["*.corp.example"],["a.example"]]""" to "8",
+            """[["a.example"]]""" to "0",
+            // Not in order, not together, twice.
+            """[["a.corp.example"],["*.corp.example"]]""" to "4",
+            """[["b.example","a.example"]]""" to "8",
+            """[["a.example"],["b.example"]]""" to "c",
+            """[["a.example","a.example"]]""" to "8",
+            """[[]]""" to "8",
+            """[]""" to "8",
+            """["a.example"]""" to "8",
+            """[false,true]""" to "8",
+        )) {
+            assertFailsWith<IllegalArgumentException>(axes) {
+                DistrustCondition.parse(json("""{"host.dns":$axes}""", "\"$distrusts\""))
+            }
+        }
+    }
+
+    @Test
+    fun `condition a literal that is no host is refused, listed in the table or not`() {
+        for (literal in listOf("A.example", "a.example.", "192.0.2.1", "a.example:443", "*.*.example", "")) {
+            val e =
+                assertFailsWith<IllegalArgumentException>(literal) {
+                    HostTables.compiled("a.example", literal) { it == "a.example" }
+                }
+            assertTrue("host.dns" in e.message.orEmpty() && "DNS name" in e.message.orEmpty(), e.message)
+        }
+    }
+
+    @Test
+    fun `condition a leaf is distrusted under every root for one host and not for another`() {
+        val pinned =
+            DistrustCondition.compiled("x", mapOf("host.dns" to setOf("a.example"), "root.spkiSha256" to setOf(A))) {
+                it["host.dns"] == "a.example" || it["root.spkiSha256"] == A
+            }
+
+        fun always(host: String?) = pinned.distrustsUnderEveryRoot(KeyFacts.UNKNOWN, LeafFacts.UNKNOWN, host)
+        assertEquals(listOf(true, false, false, true), listOf("a.example", "b.example", "::1", null).map(::always))
     }
 
     @Test

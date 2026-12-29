@@ -45,8 +45,9 @@ public class DistrustCondition private constructor(
         isIssuer: Boolean,
         leaf: LeafFacts,
         root: RootFacts,
+        host: String?,
     ): Answer =
-        read(key, isIssuer, leaf) { axis ->
+        read(key, isIssuer, leaf, host) { axis ->
             if (axis.fact == Fact.IS_SYSTEM) {
                 axis.tried(root.isSystem, axis::groupOf)
             } else {
@@ -58,12 +59,13 @@ public class DistrustCondition private constructor(
     internal fun distrustsUnderEveryRoot(
         key: KeyFacts,
         leaf: LeafFacts,
+        host: String?,
     ): Boolean {
         fun groups(fact: Fact) = table.axes.find { it.fact == fact }?.all ?: 0..0
         return groups(Fact.IS_SYSTEM).all { system ->
             groups(Fact.ROOT_SPKI_SHA256).all { hash ->
                 val answer =
-                    read(key, isIssuer = false, leaf) { listOf(if (it.fact == Fact.IS_SYSTEM) system else hash) }
+                    read(key, isIssuer = false, leaf, host) { listOf(if (it.fact == Fact.IS_SYSTEM) system else hash) }
                 answer != Answer.NONE
             }
         }
@@ -74,6 +76,7 @@ public class DistrustCondition private constructor(
         key: KeyFacts,
         isIssuer: Boolean,
         leaf: LeafFacts,
+        host: String?,
         root: (Axis) -> Iterable<Int>,
     ): Answer =
         table.read { axis ->

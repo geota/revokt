@@ -6,8 +6,10 @@
 package dev.revokt.okhttp.fetch
 
 import dev.revokt.CrliteChannel
+import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
+import dev.revokt.Finding
 import dev.revokt.PathReason
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktEvent
@@ -163,6 +165,42 @@ class RevoktOkHttpTest {
         generateSequence(t) { it.cause }.filterIsInstance<RevoktCertificateException>().firstOrNull()
 
     private fun delegate(): X509TrustManager = TestPki.recordingTrustManager()
+
+    /** `host.dns == [host]`. */
+    private fun onHost(host: String): RevoktPolicy =
+        accepting
+            .newBuilder()
+            .distrustWhen(
+                DistrustCondition.parse(
+                    """{"conditionFormat":1,"facts":1,"expression":"one host",""" +
+                        """"axes":{"host.dns":[["$host"]]},"distrusts":"8"}""",
+                ),
+            ).build()
+
+    /** The rule [t] was rejected by, and whether each of its findings rested on an unknown value. */
+    private fun rejection(t: Throwable): Pair<Rule?, Set<Boolean>> {
+        val verdict = assertNotNull(assertNotNull(revoktCause(t), "$t").verdict)
+        val found = verdict.findings.filterIsInstance<Finding.DistrustedCertificate>()
+        return verdict.rule to found.map { it.restedOnUnknown }.toSet()
+    }
+
+    @Test
+    fun `a condition on the host judges the handshake's host, and not a request coalesced onto its connection`() {
+        val server = server(TestPki.twoHosts, protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        val revokt = builder(policy = onHost(TestPki.HOST_B)).started()
+        val client =
+            OkHttpClient
+                .Builder()
+                .revokt(revokt, delegate())
+                .dns(loopbackDns(TestPki.HOST_A, TestPki.HOST_B))
+                .build()
+        val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
+        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
+        // The same request, now over the first host's connection (spec §5.1 "HTTP/2 coalescing").
+        assertEquals("ok", client.get("https://${TestPki.HOST_B}:${server.port}/b"))
+        assertEquals(2L, revokt.status().evaluations)
+    }
 
     @Test
     fun `a rejected leaf fails the call under ENFORCE with RevoktCertificateException in the cause chain`() {

@@ -51,6 +51,9 @@ internal object TestPki {
     /** A leaf for [NAMED_HOST], which a test's base client resolves to `127.0.0.1` through its own `Dns`. */
     val named: Leaf = leaf(sanDns = NAMED_HOST)
 
+    /** A leaf for `localhost`, a name every engine resolves to the loopback server. */
+    val localhost: Leaf = leaf(sanDns = "localhost")
+
     const val NAMED_HOST: String = "revokt.test"
 
     class Leaf(

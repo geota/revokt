@@ -38,7 +38,7 @@ class ConditionGoldenTest {
             }
 
     /** The answers for one key: as the leaf, then as an issuer, each under a shipped, an added and an unknown root. The
-     * keys have no RSA modulus, the leaf is [LEAF] and a known root's key is [ROOT]. */
+     * keys have no RSA modulus, the leaf is [LEAF] and a known root's key is [ROOT], and the host is [HOST]. */
     private fun answers(
         condition: DistrustCondition,
         spki: ByteArray,
@@ -48,14 +48,20 @@ class ConditionGoldenTest {
         return listOf(false, true).joinToString(" ") { isIssuer ->
             listOf(true, false, null).joinToString("") {
                 val root = RootFacts(it, ROOT.takeIf { _ -> it != null })
-                if (condition.distrusts(KeyFacts(key, hash) { null }, isIssuer, LEAF, root) == Answer.NONE) "-" else "x"
+                if (condition.distrusts(KeyFacts(key, hash) { null }, isIssuer, LEAF, root, HOST) ==
+                    Answer.NONE
+                ) {
+                    "-"
+                } else {
+                    "x"
+                }
             }
         }
     }
 
     @Test
     fun `the JSON of every release loads, is written back the same, and gives the same answers`() {
-        assertEquals(7, cases.size)
+        assertEquals(9, cases.size)
         for (case in cases) {
             val condition = DistrustCondition.parse(case.json)
             assertEquals(case.json, condition.toJson())
@@ -83,6 +89,7 @@ class ConditionGoldenTest {
 
         /** Valid from 2027-01-01T00:00:00Z for 200 days and a second, as RFC 5280 counts. */
         val LEAF = LeafFacts(1_798_761_600_000, 1_798_761_600_000 + 17_280_000_000)
+        const val HOST = "api.example.com"
         val ROOT = "0a".repeat(32).decodeHex()
 
         fun spki(

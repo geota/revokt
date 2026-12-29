@@ -29,6 +29,7 @@ internal class PathRules(
     val origins: AnchorOrigins = AnchorOrigins.NONE,
     val dates: DistrustFile? = null,
     val ctLogs: Boolean = false,
+    val host: String? = null,
 ) {
     /** Whether no path rule is in force, so there is nothing to test. */
     val none: Boolean get() = evidence.isEmpty() && !asksPlatform
@@ -83,13 +84,14 @@ internal fun ask(
     condition: DistrustCondition,
     origins: AnchorOrigins,
     path: FoundPath,
+    host: String? = null,
 ): ConditionAnswer {
     val known = path.root(origins)
     val root = known ?: RootFacts.UNKNOWN
     val leaf = leafFacts(path.certs.first())
     val keys = path.certs.map(::keyFacts)
 
-    fun couldBe(isIssuer: Boolean) = condition.distrusts(KeyFacts.UNKNOWN, isIssuer, leaf, root) != Answer.NONE
+    fun couldBe(isIssuer: Boolean) = condition.distrusts(KeyFacts.UNKNOWN, isIssuer, leaf, root, host) != Answer.NONE
     val hits = LinkedHashMap<Distrusted, Boolean>()
     var unread = false
     for ((index, cert) in path.certs.withIndex()) {
@@ -98,7 +100,7 @@ internal fun ask(
             unread = unread || couldBe(isIssuer)
             continue
         }
-        val answer = condition.distrusts(keys[index], isIssuer, leaf, root)
+        val answer = condition.distrusts(keys[index], isIssuer, leaf, root, host)
         if (answer != Answer.NONE) hits[Distrusted(cert.bytesHash, cert.algorithm, isIssuer)] = answer == Answer.SOME
     }
     val missing = known == null && couldBe(isIssuer = true)
@@ -106,7 +108,7 @@ internal fun ask(
         hits,
         complete = path.inDate && !unread && !missing,
         unread = unread || (missing && path.terminal == TerminalKind.ANCHOR),
-        leafAlways = path.certs.first() != null && condition.distrustsUnderEveryRoot(keys.first(), leaf),
+        leafAlways = path.certs.first() != null && condition.distrustsUnderEveryRoot(keys.first(), leaf, host),
     )
 }
 

@@ -154,7 +154,7 @@ internal class PathTester(
     private fun condition(path: FoundPath): ConditionAnswer {
         val condition = rules.condition ?: return ConditionAnswer.NO_CONDITION
         var answer = ConditionAnswer.FAILED
-        guardMatch({ if (failure == null) failure = it }) { answer = ask(condition, rules.origins, path) }
+        guardMatch({ if (failure == null) failure = it }) { answer = ask(condition, rules.origins, path, rules.host) }
         return answer
     }
 
