@@ -1050,3 +1050,13 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **revokt-corpus `ct-seed`**, a local run: 50,198 leaves with an SCT list. revokt and certificate-transparency-go give the same precertificate TBS,
     items and signed bytes for 50,197, and both refuse the last, whose list is empty. Where the corpus has the issuer and `ct-logs` the log, all
     120,607 SCTs verify; 1,303 are from logs not in the list, and 3,740 leaves have no issuer there.
+- **M3: who sees the TLS extension** `signed_certificate_timestamp` (trust-managers.md; read 2026-12-28):
+  - **JDK** 21.0.13 and 27.0.1.1, `src.zip`: `sun/security/ssl/SSLExtension.java` (lines 236 and 235) names the type 0x0012 with no producer and no consumer, so it is
+    neither sent nor read, and no `javax.net.ssl` API shows it.
+  - **Ktor** 3.6.0, `ktor-network-tls-jvm` (CIO's TLS), by its byte code: `TLSExtensionType` lists nine extensions, and this is not one.
+  - **OkHttp** 5: `Handshake` has no member for it.
+  - **Android** SDK sources 36.1 and 37.0: `ConscryptSession.getPeerSignedCertificateTimestamp()` belongs to a package-private interface; the extension is
+    sent when `isCTVerificationEnabled(hostname)`, and `TrustManagerImpl` reads the list from the session itself.
+  - **Conscrypt** 2.7.0 and 2.8.0, by their byte code: the same package-private getter.
+  - **BouncyCastle** `bc-java` at `dbd56aea`: `TlsClient.processServerExtensions(Hashtable)` gets the ServerHello's extensions, and
+    `CertificateEntry.getExtensions()` a TLS 1.3 certificate's; `ExtensionType.signed_certificate_timestamp` is the key.
