@@ -16,6 +16,12 @@ import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.RevoktInternalApi
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 /**
  * The compiler of distrust conditions (spec §4.1): CEL in, the table a [DistrustCondition] holds out. Run it where a
@@ -29,19 +35,32 @@ public object RevoktCel {
     private const val SPKI_SHA256 = "cert.spkiSha256"
     private const val IS_ISSUER = "cert.isIssuer"
     private const val IS_SYSTEM = "root.isSystem"
-    private val FACTS = listOf(KEY, SPKI_SHA256, IS_ISSUER, IS_SYSTEM)
+    private const val RSA_BITS = "cert.rsaBits"
+    private const val NOT_BEFORE = "leaf.notBefore"
+    private const val LIFETIME_SECONDS = "leaf.lifetimeSeconds"
+    private const val ROOT_SPKI_SHA256 = "root.spkiSha256"
+    private val STRINGS = setOf(KEY, SPKI_SHA256, ROOT_SPKI_SHA256)
+    private val NUMBERS = setOf(RSA_BITS, LIFETIME_SECONDS)
+
+    /** The facts that are compared with literals only. */
+    private val COMPARED = STRINGS + NUMBERS + NOT_BEFORE
+    private val FACTS = COMPARED + IS_ISSUER + IS_SYSTEM
 
     private const val IN = "@in"
+    private const val TIMESTAMP = "timestamp"
     private val EQUALITY = setOf("_==_", "_!=_")
+    private val ORDER = setOf("_<_", "_<=_", "_>_", "_>=_")
 
-    /** `&&`, `||`, `!`, `==`, `!=`, `in` and `? :`, as CEL names them. */
-    private val OPERATORS = EQUALITY + setOf("_&&_", "_||_", "!_", IN, "_?_:_")
+    /** `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `? :`, as CEL names them. */
+    private val OPERATORS = EQUALITY + ORDER + setOf("_&&_", "_||_", "!_", IN, "_?_:_")
 
     private val KEY_NAMES = KeyAlgorithm.entries.map { it.name }
     private val HASH = Regex("[0-9a-f]{64}")
+    private val TIME = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
-    /** Stands for every key hash the expression does not name: no literal beside `cert.spkiSha256` can be it. */
-    private const val OTHER_HASH = ""
+    /** Strict: a day its month has, and an hour, minute and second a clock shows. */
+    private val TIME_FORMAT =
+        DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'").withResolverStyle(ResolverStyle.STRICT)
 
     /**
      * The parser changes an expression's meaning nowhere before [requireLanguage] reads its tree: no macro is set, so
@@ -61,6 +80,10 @@ public object RevoktCel {
             .addVar(SPKI_SHA256, SimpleType.STRING)
             .addVar(IS_ISSUER, SimpleType.BOOL)
             .addVar(IS_SYSTEM, SimpleType.BOOL)
+            .addVar(RSA_BITS, SimpleType.INT)
+            .addVar(NOT_BEFORE, SimpleType.TIMESTAMP)
+            .addVar(LIFETIME_SECONDS, SimpleType.INT)
+            .addVar(ROOT_SPKI_SHA256, SimpleType.STRING)
             .setResultType(SimpleType.BOOL)
             .build()
 
@@ -69,12 +92,16 @@ public object RevoktCel {
     /**
      * Compiles [expression], which is asked about each certificate on a path and is true for a distrusted one. It can use
      * `cert.key` (a [KeyAlgorithm] name), `cert.spkiSha256` (the SHA-256 of the certificate's `SubjectPublicKeyInfo`, as 64
-     * lowercase hex digits), `cert.isIssuer` and `root.isSystem` with `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`,
-     * parentheses, and list, string and bool literals. The first two can only be compared with a literal, by `==` or
-     * `!=`, or looked up in a list of literals.
+     * lowercase hex digits), `cert.rsaBits` (the length of an RSA key), `cert.isIssuer`, `leaf.notBefore` and
+     * `leaf.lifetimeSeconds` (when the first certificate starts to be valid, and its `notAfter` minus that),
+     * `root.spkiSha256` and `root.isSystem`, with `&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`,
+     * parentheses, and list, string, whole-number and bool literals and `timestamp("2026-12-31T23:59:59Z")`. All but the
+     * two bools can only be compared with a literal, or looked up in a list of literals. The answer for a key that is not
+     * RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the comparison.
      *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
-     * that uses anything else or is over 250 levels deep, a string that is not in the form of the fact beside it, a
+     * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, a
+     * condition whose answer for a key that is not RSA depends on `cert.rsaBits`, one over 16,384 combinations, a
      * condition that distrusts nothing or everything, and one whose [DistrustCondition.toJson] would be over 16 KiB, which
      * escapes in a long comment can cause.
      */
@@ -85,19 +112,13 @@ public object RevoktCel {
         require(expression.length <= MAX_BYTES && expression.encodeToByteArray().size <= MAX_BYTES) {
             "the expression is over 4 KiB"
         }
-        val hashes = LinkedHashSet<String>()
-        val ast = check(expression, hashes)
+        val literals = HashMap<String, MutableSet<Any>>()
+        val ast = check(expression, literals)
         try {
             val program = RUNTIME.createProgram(ast)
-            return DistrustCondition.compiled(expression, hashes) { key, hash, isIssuer, isSystem ->
-                program.eval(
-                    mapOf(
-                        KEY to key.name,
-                        SPKI_SHA256 to (hash ?: OTHER_HASH),
-                        IS_ISSUER to isIssuer,
-                        IS_SYSTEM to isSystem,
-                    ),
-                ) as Boolean
+            return DistrustCondition.compiled(expression, literals) { values ->
+                val notBefore = Instant.ofEpochSecond(values.getValue(NOT_BEFORE) as Long)
+                program.eval(values + (NOT_BEFORE to notBefore)) as Boolean
             }
         } catch (e: CelEvaluationException) {
             // No test reaches this, and no expression should: every operator of the language has a value for all
@@ -107,14 +128,14 @@ public object RevoktCel {
         }
     }
 
-    /** The checked tree of [expression], whose key hashes go into [hashes]. */
+    /** The checked tree of [expression], whose literals go into [found] by the fact beside them, a bool fact with none. */
     private fun check(
         expression: String,
-        hashes: MutableSet<String>,
+        found: MutableMap<String, MutableSet<Any>>,
     ): CelAbstractSyntaxTree {
         try {
             val parsed = COMPILER.parse(expression).ast
-            val nodes = requireLanguage(parsed.expr, hashes)
+            val nodes = requireLanguage(parsed.expr, found)
             val checked = COMPILER.check(parsed).ast
             requireUniformLists(checked, nodes)
             return checked
@@ -124,13 +145,13 @@ public object RevoktCel {
     }
 
     /**
-     * Every node under [root], the parser's tree, but those of a comparison [literals] has read, whose key hashes go into
-     * [hashes]. Refuses a node the language does not have, and a tree over [MAX_DEPTH], since the parser's own limit does
+     * Every node under [root], the parser's tree, but those of a comparison [literals] has read, whose literals go into
+     * [found], as each bool fact does with none. Refuses a node the language does not have, and a tree over [MAX_DEPTH], since the parser's own limit does
      * not count repeated unary operators.
      */
     private fun requireLanguage(
         root: CelExpr,
-        hashes: MutableSet<String>,
+        found: MutableMap<String, MutableSet<Any>>,
     ): List<CelExpr> {
         val nodes = mutableListOf<CelExpr>()
         var level = listOf(root)
@@ -143,14 +164,16 @@ public object RevoktCel {
                     if (compared != null) {
                         val (fact, values) = compared
                         // The operands, read here and not as nodes of their own, count as levels too.
-                        requireDepth(depth + if (expr.call().function() == IN && values.isNotEmpty()) 2 else 1)
-                        values.forEach { requireForm(fact, it) }
-                        if (fact == SPKI_SHA256) hashes += values.map { it.constant().stringValue() }
+                        val listed = expr.call().function() == IN && values.isNotEmpty()
+                        val called = values.any { it.kind == Kind.CALL }
+                        requireDepth(depth + 1 + (if (listed) 1 else 0) + if (called) 1 else 0)
+                        values.mapTo(found.getOrPut(fact) { HashSet() }) { valueOf(fact, it) }
                         emptyList()
                     } else {
                         val used = foreign(expr)
                         require(used == null) { "a condition cannot use $used" }
                         nodes += expr
+                        factOf(expr)?.let { found.getOrPut(it) { HashSet() } }
                         operands(expr)
                     }
                 }
@@ -162,21 +185,36 @@ public object RevoktCel {
         require(levels <= MAX_DEPTH) { "the expression is over $MAX_DEPTH levels deep" }
     }
 
-    /** The string fact that [expr] compares with literals or looks up in a list of them, and those; null for any other. */
+    /**
+     * The fact that [expr] compares with literals or looks up in a list of them, and those; null for any other. Refuses an
+     * order of anything but a number or a time.
+     */
     private fun literals(expr: CelExpr): Pair<String, List<CelExpr>>? {
         val call = expr.takeIf { it.kind == Kind.CALL }?.call()
         val args = call?.args().orEmpty()
-        val fact = args.firstNotNullOfOrNull(::stringFact)
+        val fact = args.firstNotNullOfOrNull { arg -> factOf(arg)?.takeIf { it in COMPARED } }
+        val ordered = call?.function() in ORDER
+        require(!ordered || (fact != null && fact !in STRINGS)) {
+            "a condition can use <, <=, > and >= only between ${NUMBERS + NOT_BEFORE} and a literal"
+        }
         val values =
             when (call?.function()) {
-                in EQUALITY -> args.filter { it.kind == Kind.CONSTANT }.takeIf { it.size == 1 }
+                in EQUALITY, in ORDER -> args.filter(::isLiteral).takeIf { it.size == 1 }
                 IN -> args[1].takeIf { it.kind == Kind.LIST }?.list()?.elements()
                 else -> null
             }
         return if (fact != null && values != null) fact to values else null
     }
 
-    private fun stringFact(expr: CelExpr): String? = factOf(expr)?.takeIf { it == KEY || it == SPKI_SHA256 }
+    /** A constant, or `timestamp` of one. */
+    private fun isLiteral(expr: CelExpr): Boolean = expr.kind == Kind.CONSTANT || timestamp(expr) != null
+
+    /** The constant that [expr], a call of `timestamp`, is of; null for any other expression. */
+    private fun timestamp(expr: CelExpr): CelConstant? {
+        val call = expr.takeIf { it.kind == Kind.CALL }?.call()?.takeIf { it.function() == TIMESTAMP }
+        val of = call?.takeUnless { it.target().isPresent }?.args()?.singleOrNull()
+        return of?.takeIf { it.kind == Kind.CONSTANT }?.constant()
+    }
 
     /** The dotted name of a selection from a plain name, a fact's or not; null for any other expression. */
     private fun factOf(expr: CelExpr): String? {
@@ -185,20 +223,50 @@ public object RevoktCel {
         return if (from != null) "${from.name()}.${select.field()}" else null
     }
 
-    /** That [literal], beside [fact], is a value it can have. */
-    private fun requireForm(
+    /** The value of [literal], which has the form of the [fact] beside it: a String, or a Long, a time in seconds since 1970. */
+    private fun valueOf(
         fact: String,
         literal: CelExpr,
-    ) {
-        val constant = literal.takeIf { it.kind == Kind.CONSTANT }?.constant()
-        val value = constant?.takeIf { it.kind == CelConstant.Kind.STRING_VALUE }?.stringValue()
-        require(value != null) { "$fact can only be compared with string literals" }
-        if (fact == KEY) {
-            require(value in KEY_NAMES) { "$fact cannot be \"$value\", which is not one of $KEY_NAMES" }
-        } else {
-            require(HASH.matches(value)) { "$fact cannot be \"$value\", which is not 64 lowercase hex digits" }
+    ): Any =
+        when (fact) {
+            in NUMBERS -> {
+                val constant = literal.takeIf { it.kind == Kind.CONSTANT }?.constant()
+                val number = constant?.takeIf { it.kind == CelConstant.Kind.INT64_VALUE }?.int64Value()
+                require(number != null && number >= 0) { "$fact can only be compared with whole numbers, 0 or more" }
+                number
+            }
+
+            NOT_BEFORE -> {
+                requireNotNull(timestamp(literal)?.let(::string)?.let(::seconds)) {
+                    "$fact can only be compared with a time such as timestamp(\"2026-12-31T23:59:59Z\"), from 1970 on"
+                }
+            }
+
+            else -> {
+                val value = literal.takeIf { it.kind == Kind.CONSTANT }?.constant()?.let(::string)
+                require(value != null) { "$fact can only be compared with string literals" }
+                if (fact == KEY) {
+                    require(value in KEY_NAMES) { "$fact cannot be \"$value\", which is not one of $KEY_NAMES" }
+                } else {
+                    require(HASH.matches(value)) { "$fact cannot be \"$value\", which is not 64 lowercase hex digits" }
+                }
+                value
+            }
         }
-    }
+
+    private fun string(constant: CelConstant): String? =
+        constant.takeIf { it.kind == CelConstant.Kind.STRING_VALUE }?.stringValue()
+
+    /** [text] in seconds since 1970; null for another form, a date that does not exist and one before 1970. */
+    private fun seconds(text: String): Long? =
+        try {
+            text
+                .takeIf(TIME::matches)
+                ?.let { LocalDateTime.parse(it, TIME_FORMAT).toEpochSecond(ZoneOffset.UTC) }
+                ?.takeIf { it >= 0 }
+        } catch (_: DateTimeException) {
+            null
+        }
 
     /** What [expr] itself uses that the language does not have, or null; its [operands] are nodes of their own. */
     private fun foreign(expr: CelExpr): String? =
@@ -233,7 +301,7 @@ public object RevoktCel {
         when (val name = factOf(expr)) {
             null -> "a selection from an expression"
             !in FACTS -> "$name, which is not one of $FACTS"
-            KEY, SPKI_SHA256 -> "$name but directly beside a literal, or in a list of them"
+            in COMPARED -> "$name but directly beside a literal, or in a list of them"
             else -> null
         }
 

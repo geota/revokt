@@ -6,9 +6,9 @@ package dev.revokt.engine.verify
 import dev.revokt.engine.parse.DerException
 import dev.revokt.engine.parse.DerReader
 import dev.revokt.engine.parse.HeaderSite
-import dev.revokt.engine.parse.Keyability
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.ParseContext
+import dev.revokt.engine.parse.RsaBits
 import dev.revokt.engine.parse.Span
 import dev.revokt.engine.parse.VerifierInput
 import okio.ByteString.Companion.toByteString
@@ -115,24 +115,9 @@ internal object X5uFloor {
         val n = fields.read(INTEGER, SITE).content
         val e = fields.read(INTEGER, SITE).content
         fields.requireEnd("RSAPublicKey")
-        return positive(b, n) && positive(b, e) && bits(b, n) >= MIN_RSA_BITS
+        val bits = RsaBits.significant(b, n)
+        return bits != null && bits >= MIN_RSA_BITS && RsaBits.significant(b, e) != null
     }
-
-    /** `der::PositiveInteger`: minimal, the top bit clear, not zero. */
-    private fun positive(
-        b: ByteArray,
-        content: Span,
-    ): Boolean =
-        Keyability.minimalInteger(b, content) && b[content.start] >= 0 &&
-            !(content.length == 1 && b[content.start].toInt() == 0)
-
-    /** The significant bits of the minimal positive INTEGER at [content]; a `00` prefix adds none. */
-    private fun bits(
-        b: ByteArray,
-        content: Span,
-    ): Int =
-        (content.length - 1) * Byte.SIZE_BITS +
-            (Int.SIZE_BITS - (b[content.start].toInt() and 0xff).countLeadingZeroBits())
 
     /** An uncompressed point of exactly [curveOid]'s length, on P-256, P-384 or P-521. */
     private fun ec(

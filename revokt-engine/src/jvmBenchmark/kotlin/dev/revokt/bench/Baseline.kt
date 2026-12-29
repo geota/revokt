@@ -133,7 +133,7 @@ internal object BaselineJson {
         val rows =
             results
                 .map { r -> row(r, counts) }
-                .sortedWith(compareBy({ it.benchmark }, { it.generation }, { it.chain.orEmpty() }))
+                .sortedWith(compareBy({ it.benchmark }, { it.generation.orEmpty() }, { it.chain.orEmpty() }))
         val warm = rows.filter { it.benchmark == "warmHandshake" }
         val runtime = Runtime.getRuntime()
         return buildString {
@@ -193,7 +193,7 @@ internal object BaselineJson {
 
     private class Row(
         val benchmark: String,
-        val generation: String,
+        val generation: String?,
         val chain: String?,
         val unit: String,
         val samples: Long,
@@ -220,7 +220,7 @@ internal object BaselineJson {
     ): Row {
         val params = r.params
         val name = params.benchmark.substringAfterLast('.')
-        val generation = params.getParam("generation")
+        val generation = params.paramsKeys.takeIf { "generation" in it }?.let { params.getParam("generation") }
         val chain = params.paramsKeys.takeIf { "chain" in it }?.let { params.getParam("chain") }
         val stats = r.primaryResult.getStatistics()
         return Row(
@@ -232,7 +232,7 @@ internal object BaselineJson {
             p50 = stats.getPercentile(50.0),
             p95 = stats.getPercentile(95.0),
             p99 = stats.getPercentile(99.0),
-            counted = chain?.let { counts[Triple(name, generation, it)] },
+            counted = if (generation == null || chain == null) null else counts[Triple(name, generation, chain)],
         )
     }
 

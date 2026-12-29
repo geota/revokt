@@ -356,7 +356,8 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |
-| 🚧 | Conditions on the root's key, RSA length, dates and the host; exemptions in CEL | more CEL |
+| ✅ | Conditions on the root's key, the RSA length, and the start and lifetime of the server's certificate | more CEL |
+| 🚧 | Conditions on the host; exemptions in CEL | more CEL |
 | ✅ | Per-anchor distrust dates | M4 |
 | 🚧 | Merkle Tree Certificates: recognised (step A); their revocation is not checked yet | M5 |
 

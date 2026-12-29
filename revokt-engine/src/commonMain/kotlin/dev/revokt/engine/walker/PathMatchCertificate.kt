@@ -6,15 +6,17 @@ package dev.revokt.engine.walker
 import dev.revokt.KeyAlgorithm
 import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.ParsedCertificate
+import dev.revokt.engine.parse.RsaBits
+import dev.revokt.engine.parse.Validity
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
  * The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md): the DER and raw SPKI SHA-256s, and
  * the exact subject and issuer Name TLVs and serial INTEGER content as encoded; and what [mtcPath] reads.
- * [algorithm] is the key's as a distrust condition names it (spec §4.1), null for a key that cannot be read;
- * [notBefore] the start of validity in epoch milliseconds, which a distrust date is held against (§4.2), null for one
- * that cannot be read.
+ * [algorithm] is the key's as a distrust condition names it (spec §4.1), null for a key that cannot be read, and [rsaBits]
+ * an RSA key's length, null for one that cannot be read, which each use reads anew; [notBefore] and [notAfter] are the
+ * validity in epoch milliseconds, whose start a distrust date is held against (§4.2), null for one that cannot be read.
  */
 internal interface PathMatchCertificate {
     val bytesHash: ByteString
@@ -25,7 +27,9 @@ internal interface PathMatchCertificate {
     val isMtc: Boolean
     val isMtcCa: Boolean
     val algorithm: KeyAlgorithm?
+    val rsaBits: Int?
     val notBefore: Long?
+    val notAfter: Long?
 }
 
 /**
@@ -41,11 +45,14 @@ internal class MatchKeys private constructor(
     private val serialBytes: ByteString,
     override val isMtc: Boolean,
     override val isMtcCa: Boolean,
-    override val notBefore: Long?,
-    spki: ByteArray,
+    private val validity: Validity,
+    private val spki: ByteArray,
 ) : PathMatchCertificate {
     /** Read on first use, which only a policy with a condition makes. */
     override val algorithm: KeyAlgorithm? by lazy(LazyThreadSafetyMode.NONE) { KeyAlgorithmReader.read(spki) }
+    override val rsaBits: Int? get() = RsaBits.read(spki)
+    override val notBefore: Long? get() = validity.notBeforeMillis
+    override val notAfter: Long? get() = validity.notAfterMillis
 
     override val subjectRaw: ByteArray get() = subject.toByteArray()
     override val issuerRaw: ByteArray get() = issuer.toByteArray()
@@ -62,7 +69,7 @@ internal class MatchKeys private constructor(
                 parsed.rawSerial().toByteString(),
                 isMtc(parsed),
                 isMtcCa(parsed),
-                parsed.tbs.validity.notBeforeMillis,
+                parsed.tbs.validity,
                 spki,
             )
         }

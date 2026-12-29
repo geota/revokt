@@ -68,6 +68,16 @@ internal object Conditions {
                 }.sorted().joinToString { "\"$it\"" }}]]},""" +
                 """"distrusts":"8"}""",
         )
+
+    /** `!cert.isIssuer && root.spkiSha256 == ... && leaf.notBefore >= ...`: [root]'s key, and [second] since 1970. */
+    fun dated(
+        root: FixtureCert,
+        second: Long,
+    ): DistrustCondition =
+        DistrustCondition.parse(
+            """{"conditionFormat":1,"facts":1,"expression":"dated","axes":{"cert.isIssuer":[false,true],""" +
+                """"leaf.notBefore":[$second],"root.spkiSha256":[["${root.keyHash.hex()}"]]},"distrusts":"20"}""",
+        )
 }
 
 /** This policy with [condition]. */
@@ -138,10 +148,20 @@ internal class ConditionWorld {
 
     fun <T> expired(block: () -> T): T = w.withValidity(validity("250101000000Z", "270101000000Z"), block)
 
+    /** What [block] makes is valid from [from] to [to], each as a UTCTime, or a GeneralizedTime with four digits of year. */
+    fun <T> valid(
+        from: String,
+        to: String,
+        block: () -> T,
+    ): T = w.withValidity(validity(from, to), block)
+
     private fun validity(
         from: String,
         to: String,
-    ): ByteArray = TestDer.seq(TestDer.tlv(0x17, TestDer.ascii(from)), TestDer.tlv(0x17, TestDer.ascii(to)))
+    ): ByteArray = TestDer.seq(time(from), time(to))
+
+    private fun time(text: String): ByteArray =
+        TestDer.tlv(if (text.length == UTC_TIME) 0x17 else 0x18, TestDer.ascii(text))
 
     fun fixture(
         presented: List<FixtureCert>,
@@ -192,6 +212,9 @@ internal class ConditionWorld {
     }
 
     private companion object {
+        /** The characters of a UTCTime with seconds. */
+        const val UTC_TIME = 13
+
         /** An RSA key under an OID that ends inside an arc. */
         val UNREAD_SPKI: ByteArray =
             TestDer.seq(

@@ -98,6 +98,14 @@ class PolicyPropertyTest {
                     .toTypedArray(),
             )
 
+        private val datedRoot = rng.nextInt(ROOTS)
+
+        /** A condition on a leaf issued from 2020 on, as each here is, below one root by its key. */
+        val dated: DistrustCondition = Conditions.dated(roots[datedRoot].cert, FROM_2020)
+
+        /** The conditions that name keys of this world. */
+        val own = listOf(blocked, dated)
+
         private fun nameOf(n: Int): ByteArray = cw.w.name(if (n < ROOTS) "Root $n" else "Issuer $n")
 
         /** Every path of presented certificates from the leaf's issuer to an anchor. */
@@ -122,6 +130,7 @@ class PolicyPropertyTest {
                 P256_ANYWHERE -> leafP256 || issuers.any { it.p256 }
                 P256_LEAF -> leafP256
                 blocked -> issuers.any { it.name in blockedNames }
+                dated -> root.name == datedRoot
                 else -> leafP256 && system
             }
         }
@@ -155,7 +164,7 @@ class PolicyPropertyTest {
         for (seed in 1L..WORLDS) {
             val world = World(seed)
             val good = world.paths().filter { p -> p.all { it.inDate && it !in world.listed } }
-            for (condition in conditions + world.blocked) {
+            for (condition in conditions + world.own) {
                 val at = "seed $seed, $condition"
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(condition))
                 val accepted = e.verdict is Verdict.Accepted
@@ -199,7 +208,7 @@ class PolicyPropertyTest {
             val world = World(seed)
             if (world.evaluate(strictest).verdict !is Verdict.Rejected) continue
             rejected++
-            for (condition in conditions + world.blocked) {
+            for (condition in conditions + world.own) {
                 val v = world.evaluate(strictest.distrusting(condition)).verdict
                 assertTrue(v is Verdict.Rejected, "seed $seed, $condition")
             }
@@ -229,7 +238,7 @@ class PolicyPropertyTest {
             val world = World(seed)
             if (world.preload.isEmpty() || world.paths().none { p -> p.all { it.inDate } }) continue
             both++
-            for (condition in conditions + world.blocked) {
+            for (condition in conditions + world.own) {
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(condition))
                 assertEquals(TerminalKind.ANCHOR, e.detail().terminalKind, "seed $seed, $condition")
             }
@@ -241,10 +250,10 @@ class PolicyPropertyTest {
     fun `a shadow gives the verdict its policy gives alone, and leaves the enforced one as it was`() {
         for (seed in 1L..WORLDS / 4) {
             val world = World(seed)
-            for (enforced in conditions + world.blocked + null) {
+            for (enforced in conditions + world.own + null) {
                 val e = world.evaluate(RevoktPolicy.DEFAULT.distrusting(enforced))
                 val before = e.verdict.toString()
-                for (shadow in conditions + world.blocked + null) {
+                for (shadow in conditions + world.own + null) {
                     val alone = world.evaluate(RevoktPolicy.DEFAULT.distrusting(shadow)).verdict
                     val v = assertNotNull(e.shadow(RevoktPolicy.DEFAULT.distrusting(shadow).form))
                     assertEquals(alone.findings, v.findings, "seed $seed, $enforced, $shadow")
@@ -259,5 +268,6 @@ class PolicyPropertyTest {
         const val WORLDS = 800L
         const val ROOTS = 3
         const val ISSUERS = 4
+        const val FROM_2020 = 1_577_836_800L
     }
 }

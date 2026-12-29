@@ -14,13 +14,15 @@ import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.policy.Axis
 import dev.revokt.engine.policy.Fact
 import dev.revokt.engine.policy.FactTable
-import okio.ByteString
+import dev.revokt.engine.policy.KeyFacts
+import dev.revokt.engine.policy.LeafFacts
+import dev.revokt.engine.policy.RootFacts
 import kotlin.jvm.JvmStatic
 
 /**
  * Which certificates on a path are distrusted (spec §4.1 "Distrust conditions"), as a table over what a condition can ask:
- * the algorithm and the hash of a certificate's key, whether the certificate is an issuer, and whether the platform ships
- * the path's root.
+ * the algorithm, the hash and the RSA length of a certificate's key, whether the certificate is an issuer, the dates of the
+ * path's first certificate, and whether the platform ships the path's root and the hash of that root's key.
  *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
@@ -34,31 +36,90 @@ public class DistrustCondition private constructor(
     public fun toJson(): String = json(expression, table)
 
     /**
-     * Whether a certificate is distrusted, over every value a fact can have that revokt cannot tell (spec §4.1 "Unknown
-     * values"): its key's algorithm [key], null for any, and `EC_UNNAMED` for any curve; the SHA-256 of its key
-     * [spkiSha256], null for any; and whether the platform ships the root, [isSystem], null for either. [isIssuer] is
+     * Whether a certificate with the key [key] is distrusted on a path with this [leaf] and [root], over every value a fact
+     * can have that revokt cannot tell (spec §4.1 "Unknown values"), `EC_UNNAMED` for any curve among them. [isIssuer] is
      * always known.
      */
     internal fun distrusts(
-        key: KeyAlgorithm?,
-        spkiSha256: ByteString?,
+        key: KeyFacts,
         isIssuer: Boolean,
-        isSystem: Boolean?,
+        leaf: LeafFacts,
+        root: RootFacts,
     ): Answer =
-        table.read { axis ->
-            when (axis.fact) {
-                Fact.KEY -> if (key == null) axis.all else values(key).map { axis.groupOf(it.name) }.distinct()
-                Fact.IS_ISSUER -> listOf(axis.groupOf(isIssuer))
-                Fact.IS_SYSTEM -> if (isSystem == null) axis.all else listOf(axis.groupOf(isSystem))
-                Fact.SPKI_SHA256 -> if (spkiSha256 == null) axis.all else listOf(axis.groupOf(spkiSha256.hex()))
+        read(key, isIssuer, leaf) { axis ->
+            if (axis.fact == Fact.IS_SYSTEM) {
+                axis.tried(root.isSystem, axis::groupOf)
+            } else {
+                axis.tried(root.spkiSha256) { axis.groupOf(it.hex()) }
             }
         }
 
-    /** Whether a certificate of which only its position [isIssuer] is known could be a distrusted one. */
-    internal fun distrustsAny(
+    /** Whether the first certificate of a path, [leaf] with the key [key], is distrusted under each root there can be, each taken alone. */
+    internal fun distrustsUnderEveryRoot(
+        key: KeyFacts,
+        leaf: LeafFacts,
+    ): Boolean {
+        fun groups(fact: Fact) = table.axes.find { it.fact == fact }?.all ?: 0..0
+        return groups(Fact.IS_SYSTEM).all { system ->
+            groups(Fact.ROOT_SPKI_SHA256).all { hash ->
+                val answer =
+                    read(key, isIssuer = false, leaf) { listOf(if (it.fact == Fact.IS_SYSTEM) system else hash) }
+                answer != Answer.NONE
+            }
+        }
+    }
+
+    /** The answers over what is known of [key] and [leaf], and the groups [root] gives for an axis of the root's. */
+    private fun read(
+        key: KeyFacts,
         isIssuer: Boolean,
-        isSystem: Boolean?,
-    ): Boolean = distrusts(key = null, spkiSha256 = null, isIssuer, isSystem) != Answer.NONE
+        leaf: LeafFacts,
+        root: (Axis) -> Iterable<Int>,
+    ): Answer =
+        table.read { axis ->
+            when (axis.fact) {
+                Fact.KEY -> {
+                    key.algorithm?.let { read -> values(read).map { axis.groupOf(it.name) }.distinct() } ?: axis.all
+                }
+
+                Fact.IS_ISSUER -> {
+                    listOf(axis.groupOf(isIssuer))
+                }
+
+                Fact.SPKI_SHA256 -> {
+                    axis.tried(key.spkiSha256) { axis.groupOf(it.hex()) }
+                }
+
+                Fact.RSA_BITS -> {
+                    when (key.algorithm) {
+                        KeyAlgorithm.RSA -> axis.tried(key.rsaBits) { axis.groupOf(it.toLong()) }
+
+                        null -> axis.all
+
+                        // It has no such length, and parse() made sure that its answer is the same for any.
+                        else -> listOf(0)
+                    }
+                }
+
+                Fact.NOT_BEFORE -> {
+                    axis.tried(leaf.notBefore, axis::groupOf)
+                }
+
+                Fact.LIFETIME_SECONDS -> {
+                    axis.tried(leaf.lifetimeSeconds, axis::groupOf)
+                }
+
+                Fact.IS_SYSTEM, Fact.ROOT_SPKI_SHA256 -> {
+                    root(axis)
+                }
+            }
+        }
+
+    /** The group of [value], or every group where it is not known. */
+    private fun <T : Any> Axis.tried(
+        value: T?,
+        group: (T) -> Int,
+    ): Iterable<Int> = if (value == null) all else listOf(group(value))
 
     override fun equals(other: Any?): Boolean = other is DistrustCondition && table == other.table
 
@@ -115,6 +176,10 @@ public class DistrustCondition private constructor(
             require((answers - KeyAlgorithm.EC_UNNAMED).values.any { it != Answer.ALL }) {
                 "the condition distrusts everything"
             }
+            val others = KeyAlgorithm.entries - KeyAlgorithm.RSA
+            require(others.none { condition.table.changesWith(Fact.RSA_BITS, it.name) }) {
+                "only an RSA key has a cert.rsaBits: write cert.key == \"RSA\" && before the comparison"
+            }
             // Escaped, a text can grow: whatever toJson() writes, parse reads.
             require(condition.toJson().length <= MAX_BYTES) { TOO_LONG }
             return condition
@@ -122,35 +187,17 @@ public class DistrustCondition private constructor(
 
         /**
          * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answers, or [IllegalArgumentException]
-         * where [parse] would refuse it. [spkiSha256s] are the key hashes the expression names, each 64 lowercase hex
-         * digits; `distrusts` is asked about each, and with null about every other key.
+         * where [parse] would refuse it. [literals] has, by a fact's name, the values the expression compares it with: a
+         * String in the fact's form, or a Long, a time in seconds since 1970; a bool fact the expression uses is a key too,
+         * whatever its set. `distrusts` is asked about a value of each fact by its name; a hash the expression does not name
+         * is "", and a bool that is no key is false.
          */
         @RevoktInternalApi
         public fun compiled(
             expression: String,
-            spkiSha256s: Set<String> = emptySet(),
-            distrusts: (key: KeyAlgorithm, spkiSha256: String?, isIssuer: Boolean, isSystem: Boolean) -> Boolean,
-        ): DistrustCondition {
-            val keys = KeyAlgorithm.entries
-            val hashes = spkiSha256s.sorted()
-            val flags = listOf(false, true)
-            val axes =
-                listOf(
-                    // The last algorithm, UNKNOWN, is the group no name lists.
-                    Axis(Fact.KEY, keys.dropLast(1).map { listOf(it.name) }),
-                    Axis(Fact.IS_ISSUER),
-                    Axis(Fact.IS_SYSTEM),
-                    Axis(Fact.SPKI_SHA256, hashes.map(::listOf)),
-                )
-            FactTable.requireSize(axes)
-            val answers =
-                keys.flatMap { key ->
-                    flags.flatMap { issuer ->
-                        flags.flatMap { system -> (hashes + null).map { distrusts(key, it, issuer, system) } }
-                    }
-                }
-            return parse(json(expression, FactTable(axes, answers.toBooleanArray()).smallest()))
-        }
+            literals: Map<String, Set<Any>>,
+            distrusts: (values: Map<String, Any>) -> Boolean,
+        ): DistrustCondition = parse(json(expression, FactTable.over(literals, distrusts)))
 
         private const val TOO_LONG = "the condition is over 16 KiB"
 

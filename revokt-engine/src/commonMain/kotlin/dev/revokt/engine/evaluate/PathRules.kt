@@ -10,6 +10,9 @@ import dev.revokt.TerminalKind
 import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.policy.Answer
+import dev.revokt.engine.policy.KeyFacts
+import dev.revokt.engine.policy.LeafFacts
+import dev.revokt.engine.policy.RootFacts
 import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
@@ -81,38 +84,43 @@ internal fun ask(
     origins: AnchorOrigins,
     path: FoundPath,
 ): ConditionAnswer {
-    val rootKnown = path.rootKnown()
-    val isSystem = if (rootKnown) origins.of(path.certs.last()).isSystem else null
+    val known = path.root(origins)
+    val root = known ?: RootFacts.UNKNOWN
+    val leaf = leafFacts(path.certs.first())
+    val keys = path.certs.map(::keyFacts)
+
+    fun couldBe(isIssuer: Boolean) = condition.distrusts(KeyFacts.UNKNOWN, isIssuer, leaf, root) != Answer.NONE
     val hits = LinkedHashMap<Distrusted, Boolean>()
     var unread = false
     for ((index, cert) in path.certs.withIndex()) {
         val isIssuer = index > 0
         if (cert == null) {
-            unread = unread || condition.distrustsAny(isIssuer, isSystem)
+            unread = unread || couldBe(isIssuer)
             continue
         }
-        val answer = condition.distrusts(cert.algorithm, cert.spkiHash, isIssuer, isSystem)
+        val answer = condition.distrusts(keys[index], isIssuer, leaf, root)
         if (answer != Answer.NONE) hits[Distrusted(cert.bytesHash, cert.algorithm, isIssuer)] = answer == Answer.SOME
     }
-    val missing = !rootKnown && condition.distrustsAny(isIssuer = true, isSystem = null)
+    val missing = known == null && couldBe(isIssuer = true)
     return ConditionAnswer(
         hits,
         complete = path.inDate && !unread && !missing,
         unread = unread || (missing && path.terminal == TerminalKind.ANCHOR),
-        leafAlways = path.certs.first()?.let { leafAlways(condition, it) } == true,
+        leafAlways = path.certs.first() != null && condition.distrustsUnderEveryRoot(keys.first(), leaf),
     )
 }
 
-private fun FoundPath.rootKnown(): Boolean = terminal == TerminalKind.ANCHOR && certs.last() != null && placed()
-
-/** Whether [condition] distrusts [leaf] under each root there can be, each taken alone. */
-private fun leafAlways(
-    condition: DistrustCondition,
-    leaf: PathMatchCertificate,
-): Boolean =
-    listOf(true, false).all { isSystem ->
-        condition.distrusts(leaf.algorithm, leaf.spkiHash, isIssuer = false, isSystem = isSystem) != Answer.NONE
+/** What is known of the path's root; null when its last certificate is not known to be that, or was not read. */
+private fun FoundPath.root(origins: AnchorOrigins): RootFacts? =
+    certs.last().takeIf { terminal == TerminalKind.ANCHOR && it != null && placed() }?.let {
+        RootFacts(origins.of(it).isSystem, it.spkiHash)
     }
+
+private fun leafFacts(leaf: PathMatchCertificate?): LeafFacts =
+    if (leaf == null) LeafFacts.UNKNOWN else LeafFacts(leaf.notBefore, leaf.notAfter)
+
+private fun keyFacts(cert: PathMatchCertificate?): KeyFacts =
+    if (cert == null) KeyFacts.UNKNOWN else KeyFacts(cert.algorithm, cert.spkiHash) { cert.rsaBits }
 
 /**
  * What the distrust dates say about one path (spec §4.2 "On a path"). As for a condition, a hit can stand beside a test

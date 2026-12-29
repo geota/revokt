@@ -6,18 +6,20 @@ package dev.revokt.engine.policy
 import dev.revokt.KeyAlgorithm
 import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonBoolean
+import dev.revokt.engine.json.JsonInteger
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.json.JsonValue
 
 /**
  * The facts a table can depend on, in the order of its axes (spec §4.1 "The facts"). For one whose values are names
- * [rank] gives the place of a name a group can list, by which names and groups are sorted, and null for any other text;
- * a bool has no [rank].
+ * [rank] gives the place of a name a group can list, by which names and groups are sorted, and null for any other text.
+ * One whose values are whole numbers from 0 has a [last] one. A bool has neither.
  */
 internal enum class Fact(
     val id: String,
     val rank: ((String) -> String?)? = null,
+    val last: Long? = null,
 ) {
     /** `UNKNOWN` is no name a group can list: its group is the rest. */
     KEY("cert.key", { name ->
@@ -27,24 +29,36 @@ internal enum class Fact(
     }),
     IS_ISSUER("cert.isIssuer"),
     IS_SYSTEM("root.isSystem"),
-    SPKI_SHA256("cert.spkiSha256", { hash ->
-        hash.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
-    }),
+    SPKI_SHA256("cert.spkiSha256", ::hash),
+    RSA_BITS("cert.rsaBits", last = Long.MAX_VALUE),
+
+    /** In seconds since 1970, up to the last one X.509 can write, 9999-12-31T23:59:59Z. */
+    NOT_BEFORE("leaf.notBefore", last = 253_402_300_799),
+    LIFETIME_SECONDS("leaf.lifetimeSeconds", last = Long.MAX_VALUE),
+    ROOT_SPKI_SHA256("root.spkiSha256", ::hash),
+    ;
+
+    val isBool: Boolean get() = rank == null && last == null
 }
 
+/** A hash as a condition writes it, which is also its place among others; null for any other text. */
+private fun hash(text: String): String? = text.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
+
 /**
- * One fact the answers of a table depend on, with the [groups] of values that share theirs. The values no group lists are
- * one more, the last. A bool has no [groups]: false is its first and true its second.
+ * One fact the answers of a table depend on, with the groups of values that share theirs. Names have [groups], and the
+ * ones no group lists are one more, the last. Numbers have [starts], the first of each range but the first range's, 0. A bool has
+ * neither: false is its first group and true its second.
  */
 internal data class Axis(
     val fact: Fact,
     val groups: List<List<String>>? = null,
+    val starts: List<Long>? = null,
 ) {
     private val byName: Map<String, Int> =
         groups.orEmpty().flatMapIndexed { group, names -> names.map { it to group } }.toMap()
 
-    /** How many groups there are, the rest included. */
-    val size: Int = if (groups == null) 2 else groups.size + 1
+    /** How many groups there are, the rest and the first range included. */
+    val size: Int = (groups ?: starts)?.let { it.size + 1 } ?: 2
 
     /** Every group. */
     val all: IntRange get() = 0 until size
@@ -52,6 +66,55 @@ internal data class Axis(
     fun groupOf(name: String): Int = byName[name] ?: (size - 1)
 
     fun groupOf(value: Boolean): Int = if (value) 1 else 0
+
+    /** The range of [value], which is 0 or more. */
+    fun groupOf(value: Long): Int = starts.orEmpty().count { it <= value }
+
+    /** One value of [group]: a Boolean, a Long, or a name, which for the rest is one that no group can list. */
+    fun valueIn(group: Int): Any =
+        when {
+            groups != null -> {
+                groups.getOrNull(group)?.first() ?: if (fact == Fact.KEY) KeyAlgorithm.UNKNOWN.name else ""
+            }
+
+            starts != null -> {
+                if (group == 0) 0L else starts[group - 1]
+            }
+
+            else -> {
+                group == 1
+            }
+        }
+
+    companion object {
+        /**
+         * The axis of [fact] that tells apart all that an expression with these [literals] beside the fact can. Each algorithm
+         * has a group once one is named, since `UNKNOWN`, which no group lists, can be the one. A bool has its two.
+         */
+        fun over(
+            fact: Fact,
+            literals: Set<Any>,
+        ): Axis =
+            when {
+                fact == Fact.KEY && literals.isNotEmpty() -> {
+                    Axis(fact, (KeyAlgorithm.entries - KeyAlgorithm.UNKNOWN).map { listOf(it.name) })
+                }
+
+                fact.rank != null -> {
+                    Axis(fact, literals.map { it as String }.sorted().map(::listOf))
+                }
+
+                fact.last != null -> {
+                    // Whatever the comparison, its answer changes at the literal or right after it.
+                    val bounds = literals.flatMap { listOf(it as Long, it + 1) }
+                    Axis(fact, starts = bounds.filter { it in 1..fact.last }.distinct().sorted())
+                }
+
+                else -> {
+                    Axis(fact)
+                }
+            }
+    }
 }
 
 /** Which of the combinations that were read answer true. */
@@ -101,7 +164,8 @@ internal class FactTable(
 
     /**
      * The one table with these answers that has no group, name or axis to spare: groups whose answers are all equal are
-     * one, a name that answers as the rest does is not listed, and a fact that changes nothing has no axis.
+     * one, neighbouring ones for ranges, a name that answers as the rest does is not listed, and a fact that changes
+     * nothing has no axis.
      */
     fun smallest(): FactTable {
         val merged = axes.indices.map(::merged)
@@ -109,7 +173,10 @@ internal class FactTable(
         val small =
             kept.map { i ->
                 val axis = axes[i]
-                axis.copy(groups = axis.groups?.let { names -> merged[i].dropLast(1).map { names(axis, it) } })
+                axis.copy(
+                    groups = axis.groups?.let { merged[i].dropLast(1).map { names(axis, it) } },
+                    starts = axis.starts?.let { starts -> merged[i].drop(1).map { starts[it.first() - 1] } },
+                )
             }
         val strides = strides()
         val out =
@@ -125,12 +192,19 @@ internal class FactTable(
         return FactTable(small, out)
     }
 
-    /** The groups of axis [i] that share all their answers, together: in the order of their names, the rest last. */
+    /**
+     * The groups of axis [i] that share all their answers, together: in the order of their names, the rest last. Ranges
+     * keep their order, and only neighbours are together.
+     */
     private fun merged(i: Int): List<List<Int>> {
         val axis = axes[i]
         val stride = strides()[i]
         val slices = List(axis.size) { StringBuilder(answers.size / axis.size) }
         for ((index, answer) in answers.withIndex()) slices[index / stride % axis.size].append(if (answer) '1' else '0')
+        if (axis.starts != null) {
+            val first = axis.all.filter { it == 0 || !slices[it].contentEquals(slices[it - 1]) }
+            return first.mapIndexed { n, from -> (from until (first.getOrNull(n + 1) ?: axis.size)).toList() }
+        }
         val (rest, listed) =
             axis.all
                 .groupBy { slices[it].toString() }
@@ -152,13 +226,33 @@ internal class FactTable(
     /** How far apart two neighbouring groups of each axis are. */
     private fun strides(): List<Int> = axes.indices.map { i -> axes.drop(i + 1).fold(1) { n, axis -> n * axis.size } }
 
+    /** Whether an answer for the key algorithm [name] changes with [fact] alone. */
+    fun changesWith(
+        fact: Fact,
+        name: String,
+    ): Boolean {
+        val strides = strides()
+        val on = axes.indexOfFirst { it.fact == fact }
+        val key = axes.indexOfFirst { it.fact == Fact.KEY }
+
+        fun group(
+            index: Int,
+            axis: Int,
+        ) = index / strides[axis] % axes[axis].size
+        return on >= 0 &&
+            answers.indices.any { i ->
+                (key < 0 || group(i, key) == axes[key].groupOf(name)) &&
+                    answers[i] != answers[i - group(i, on) * strides[on]]
+            }
+    }
+
     /** The `axes` member of the compiled form. */
     fun axesJson(): String =
         axes.joinToString(",", "{", "}") { axis ->
             val groups =
                 axis.groups?.joinToString(",", "[", "]") { names ->
                     names.joinToString(",", "[", "]") { "\"$it\"" }
-                }
+                } ?: axis.starts?.joinToString(",", "[", "]")
             "\"${axis.fact.id}\":${groups ?: "[false,true]"}"
         }
 
@@ -196,6 +290,33 @@ internal class FactTable(
         }
 
         /**
+         * The smallest table of what [answer] says of each combination of values, by the facts' ids. [literals] are those an
+         * expression has beside each fact. A bool it uses has any or none there; one that is no key of it has no axis, and is
+         * false in each combination.
+         *
+         * @throws IllegalArgumentException for more than [MAX_COMBINATIONS], before [answer] is asked.
+         */
+        fun over(
+            literals: Map<String, Set<Any>>,
+            answer: (Map<String, Any>) -> Boolean,
+        ): FactTable {
+            val unused = Fact.entries.filter { it.isBool && it.id !in literals }
+            val axes = (Fact.entries - unused).map { Axis.over(it, literals[it.id].orEmpty()) }
+            requireSize(axes)
+            val answers =
+                BooleanArray(combinations(axes).toInt()) { index ->
+                    var rest = index
+                    val values = HashMap<String, Any>(unused.associate { it.id to false })
+                    for (axis in axes.asReversed()) {
+                        values[axis.fact.id] = axis.valueIn(rest % axis.size)
+                        rest /= axis.size
+                    }
+                    answer(values)
+                }
+            return FactTable(axes, answers).smallest()
+        }
+
+        /**
          * The table of the compiled form's members [axes] and [answers], the latter named [name] in messages.
          *
          * @throws IllegalArgumentException for anything [axesJson] and [answersHex] of a [smallest] table do not write.
@@ -221,6 +342,7 @@ internal class FactTable(
             value: JsonValue?,
         ): Axis {
             require(value is JsonArray) { "axes.${fact.id} is not an array" }
+            if (fact.last != null) return Axis(fact, starts = starts(fact.id, value, fact.last))
             val rank = fact.rank
             if (rank == null) {
                 require(value.items.map { (it as? JsonBoolean)?.value } == listOf(false, true)) {
@@ -240,6 +362,17 @@ internal class FactTable(
             val names = groups.flatten()
             require(names.toSet().size == names.size) { "axes.${fact.id} lists a value twice" }
             return Axis(fact, groups)
+        }
+
+        private fun starts(
+            id: String,
+            value: JsonArray,
+            last: Long,
+        ): List<Long> {
+            val starts = value.items.map { (it as? JsonInteger)?.toLongOrNull() ?: 0 }
+            require(starts.all { it in 1..last }) { "axes.$id lists a value it cannot" }
+            require(starts.zipWithNext().all { (a, b) -> a < b }) { "axes.$id is not in order" }
+            return starts
         }
 
         private fun bits(

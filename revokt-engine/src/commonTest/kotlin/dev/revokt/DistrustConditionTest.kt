@@ -4,6 +4,9 @@
 package dev.revokt
 
 import dev.revokt.engine.policy.Answer
+import dev.revokt.engine.policy.KeyFacts
+import dev.revokt.engine.policy.LeafFacts
+import dev.revokt.engine.policy.RootFacts
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import kotlin.test.Test
@@ -32,12 +35,12 @@ class DistrustConditionTest {
         """{"conditionFormat":$format,"facts":$facts,"expression":$expression,"axes":$axes,"distrusts":$distrusts}"""
 
     private fun compiled(matches: (KeyAlgorithm, Boolean, Boolean) -> Boolean): DistrustCondition =
-        DistrustCondition.compiled("x") { key, _, issuer, system -> matches(key, issuer, system) }
+        compiledCondition { key, _, issuer, system -> matches(key, issuer, system) }
 
     private fun hashed(
         vararg hashes: String,
         matches: (KeyAlgorithm, String?, Boolean, Boolean) -> Boolean,
-    ): DistrustCondition = DistrustCondition.compiled("x", hashes.toSet(), matches)
+    ): DistrustCondition = compiledCondition(hashes.toSet(), matches = matches)
 
     private fun DistrustCondition.asks(
         key: KeyAlgorithm?,
@@ -51,9 +54,12 @@ class DistrustConditionTest {
         val condition = DistrustCondition.parse(issuers)
         assertEquals(issuers, condition.toJson())
         val built =
-            DistrustCondition.compiled(
-                "cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"",
-            ) { key, _, issuer, system ->
+            compiledCondition(expression = "cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"") {
+                key,
+                _,
+                issuer,
+                system,
+                ->
                 issuer && system && key == KeyAlgorithm.EC_P256
             }
         assertEquals(issuers, built.toJson())
@@ -108,7 +114,7 @@ class DistrustConditionTest {
             mapOf(
                 "axes that are not an object" to json("[]"),
                 "an unknown fact" to json("""{"cert.kee":[["RSA"]]}"""),
-                "a fact of a later version" to json("""{"root.spkiSha256":[["$A"]]}"""),
+                "a fact of a later version" to json("""{"host.dns":[["a.example"]]}"""),
                 "a repeated fact" to json("""{"cert.key":[["RSA"]],"cert.key":[["RSA"]]}"""),
                 "a fact that is not an array" to json("""{"cert.key":"RSA"}"""),
                 "a group that is not an array" to json("""{"cert.key":["RSA"]}"""),
@@ -179,6 +185,39 @@ class DistrustConditionTest {
     }
 
     @Test
+    fun `condition counts a bool only when the expression uses it`() {
+        // 128 ranges each: 16,384 combinations.
+        val bounds = (1L..126L).toSet()
+
+        fun compiled(vararg bools: String) =
+            DistrustCondition.compiled(
+                "x",
+                bools.associateWith { emptySet<Any>() } +
+                    mapOf("leaf.notBefore" to bounds, "leaf.lifetimeSeconds" to bounds),
+            ) {
+                assertEquals(listOf<Any?>(false, false), listOf(it["cert.isIssuer"], it["root.isSystem"]))
+                it["leaf.notBefore"] == 5L
+            }
+        assertTrue(""""axes":{"leaf.notBefore":[5,6]}""" in compiled().toJson())
+        for (bool in listOf("cert.isIssuer", "root.isSystem")) {
+            val e = assertFailsWith<IllegalArgumentException> { compiled(bool) }
+            assertTrue("32768 combinations, over 16384" in e.message.orEmpty(), e.message)
+        }
+    }
+
+    @Test
+    fun `condition parse takes 16384 combinations and refuses more before it reads the answers`() {
+        val starts = (1..127).joinToString(",", "[", "]")
+        // Neighbours differ along both axes, as in a smallest table.
+        val board = List(64) { "5".repeat(32) + "a".repeat(32) }.joinToString("")
+        val most = json("""{"leaf.notBefore":$starts,"leaf.lifetimeSeconds":$starts}""", "\"$board\"")
+        assertEquals(most, DistrustCondition.parse(most).toJson())
+        val over = json("""{"leaf.notBefore":[${starts.trim('[', ']')},128],"leaf.lifetimeSeconds":$starts}""", "0")
+        val e = assertFailsWith<IllegalArgumentException> { DistrustCondition.parse(over) }
+        assertTrue("16512 combinations, over 16384" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
     fun `condition parse reads 16 KiB of UTF-8 and no more`() {
         val one = """{"cert.key":[["RSA"]]}"""
         val empty = json(one, expression = "\"\"").length
@@ -221,7 +260,7 @@ class DistrustConditionTest {
     fun `condition whose JSON would not fit is refused when it is compiled`() {
         val control = "//" + "\u0001".repeat(4_000)
         assertFailsWith<IllegalArgumentException> {
-            DistrustCondition.compiled(control) { key, _, _, _ -> key == KeyAlgorithm.RSA }
+            compiledCondition(expression = control) { key, _, _, _ -> key == KeyAlgorithm.RSA }
         }
     }
 
@@ -296,8 +335,231 @@ class DistrustConditionTest {
         assertEquals(Answer.ALL, blocked.asks(null, isIssuer = true, isSystem = null, hash = A.decodeHex()))
         assertEquals(Answer.NONE, blocked.asks(null, isIssuer = true, isSystem = null))
         assertEquals(Answer.NONE, blocked.asks(null, isIssuer = false, isSystem = null, hash = null))
-        assertTrue(blocked.distrustsAny(isIssuer = true, isSystem = false))
-        assertFalse(blocked.distrustsAny(isIssuer = false, isSystem = null))
+    }
+
+    /** `cert.key` RSA, a length, the leaf's times and the root's key [A], each with one bound. */
+    private fun values(matches: (Map<String, Any>) -> Boolean): DistrustCondition =
+        DistrustCondition.compiled(
+            "x",
+            BOOLS +
+                mapOf(
+                    "cert.key" to setOf("RSA"),
+                    "cert.rsaBits" to setOf(2_048L),
+                    "leaf.notBefore" to setOf(1_000L),
+                    "leaf.lifetimeSeconds" to setOf(60L),
+                    "root.spkiSha256" to setOf(A),
+                ),
+            matches,
+        )
+
+    private fun DistrustCondition.answer(
+        key: KeyAlgorithm? = KeyAlgorithm.ED448,
+        rsaBits: Int? = null,
+        notBefore: Long? = null,
+        lifetime: Long? = null,
+        root: String? = null,
+    ): Answer {
+        val leaf = LeafFacts(notBefore?.times(1_000), lifetime?.let { (notBefore ?: 0) + it }?.times(1_000))
+        return distrusts(KeyFacts(key, null) { rsaBits }, isIssuer = false, leaf, RootFacts(null, root?.decodeHex()))
+    }
+
+    @Test
+    fun `condition a number is in the range between two bounds, and unknown it is every number`() {
+        val short = values { it["cert.key"] == "RSA" && (it.getValue("cert.rsaBits") as Long) < 2_048 }
+        assertTrue(""""axes":{"cert.key":[["RSA"]],"cert.rsaBits":[2048]},"distrusts":"8"}""" in short.toJson())
+        for ((bits, answer) in listOf(
+            1 to Answer.ALL,
+            2_047 to Answer.ALL,
+            2_048 to Answer.NONE,
+            2_049 to Answer.NONE,
+        )) {
+            assertEquals(answer, short.answer(KeyAlgorithm.RSA, bits), "$bits")
+        }
+        assertEquals(Answer.SOME, short.answer(KeyAlgorithm.RSA))
+        assertEquals(Answer.SOME, short.answer(key = null))
+        assertEquals(Answer.SOME, short.answer(key = null, rsaBits = 4_096), "a length of no known key")
+        assertEquals(Answer.NONE, short.answer(KeyAlgorithm.UNKNOWN), "a key that is not RSA has no length")
+
+        val exact = values { it["leaf.notBefore"] == 1_000L }
+        assertTrue(""""axes":{"leaf.notBefore":[1000,1001]},"distrusts":"4"}""" in exact.toJson(), exact.toJson())
+        for ((time, answer) in listOf(
+            0L to Answer.NONE,
+            999L to Answer.NONE,
+            1_000L to Answer.ALL,
+            1_001L to Answer.NONE,
+        )) {
+            assertEquals(answer, exact.answer(notBefore = time), "$time")
+        }
+        assertEquals(Answer.SOME, exact.answer())
+
+        val long = values { it.getValue("leaf.lifetimeSeconds") as Long > 60 }
+        assertTrue(""""axes":{"leaf.lifetimeSeconds":[61]},"distrusts":"4"}""" in long.toJson(), long.toJson())
+        for ((seconds, answer) in listOf(
+            0L to Answer.NONE,
+            60L to Answer.NONE,
+            61L to Answer.ALL,
+            -1L to Answer.SOME,
+        )) {
+            assertEquals(answer, long.answer(notBefore = 5_000, lifetime = seconds), "$seconds")
+        }
+        assertEquals(Answer.SOME, long.answer(notBefore = 5_000), "no end")
+        assertEquals(Answer.SOME, long.answer(lifetime = 10), "no start")
+    }
+
+    @Test
+    fun `condition a leaf time that is not a whole second from 1970 on is unknown`() {
+        val exact = values { it["leaf.notBefore"] == 1_000L }
+        for ((millis, answer) in listOf(1_000_000L to Answer.ALL, 1_000_001L to Answer.SOME, -1_000L to Answer.SOME)) {
+            val leaf = LeafFacts(millis, null)
+            assertEquals(
+                answer,
+                exact.distrusts(KeyFacts.UNKNOWN, isIssuer = false, leaf, RootFacts.UNKNOWN),
+                "$millis",
+            )
+        }
+    }
+
+    @Test
+    fun `condition a leaf is distrusted under every root only when no origin and no key of a root spares it`() {
+        fun always(matches: (Map<String, Any>) -> Boolean) =
+            values(
+                matches,
+            ).distrustsUnderEveryRoot(KeyFacts(KeyAlgorithm.RSA, null) { null }, LeafFacts(1_000_000, null))
+        assertTrue(always { it["cert.key"] == "RSA" })
+        assertTrue(always { it["leaf.notBefore"] == 1_000L })
+        assertFalse(always { it["leaf.notBefore"] == 0L })
+        assertFalse(always { it["root.spkiSha256"] == A })
+        assertFalse(always { it["root.spkiSha256"] != A })
+        assertFalse(always { it["root.isSystem"] == true })
+        assertFalse(always { it["cert.key"] == "RSA" && (it["root.isSystem"] == true || it["root.spkiSha256"] != A) })
+        assertFalse(always { it["cert.key"] == "RSA" && it["cert.isIssuer"] == true })
+        // Under each root some length is distrusted, though not the same one.
+        assertTrue(
+            always {
+                it["cert.key"] == "RSA" &&
+                    ((it.getValue("cert.rsaBits") as Long) < 2_048) == (it["root.spkiSha256"] == A)
+            },
+        )
+    }
+
+    @Test
+    fun `condition a root's key is one of those named or another, and unknown it is every key`() {
+        val rooted = values { it["root.spkiSha256"] == A }
+        assertEquals(Answer.ALL, rooted.answer(root = A))
+        assertEquals(Answer.NONE, rooted.answer(root = B))
+        assertEquals(Answer.SOME, rooted.answer())
+        assertEquals(Answer.SOME, values { it["root.spkiSha256"] != A }.answer())
+        // One root has one key in the whole condition, so the first branch is never met.
+        val contradiction =
+            values {
+                val root = it["root.spkiSha256"]
+                (root == A && root != A) || (it["cert.key"] == "RSA" && root == A)
+            }
+        assertEquals(Answer.NONE, contradiction.answer(KeyAlgorithm.ED448))
+        assertEquals(Answer.SOME, contradiction.answer(KeyAlgorithm.RSA))
+        // Neither key, or both: two groups, each tried alone.
+        val hashes = mapOf("cert.key" to setOf("RSA"), "root.spkiSha256" to setOf(A, B))
+        val two =
+            DistrustCondition.compiled("x", hashes) {
+                val root = it["root.spkiSha256"]
+                if (it["cert.key"] == "RSA") root == A || root == B else root == A && root == B
+            }
+        assertEquals(Answer.NONE, two.answer(KeyAlgorithm.ED448))
+        assertEquals(Answer.SOME, two.answer(KeyAlgorithm.RSA))
+    }
+
+    @Test
+    fun `condition whose answer for a key that is not RSA needs its RSA length is refused`() {
+        val guard = "cert.key == \"RSA\" &&"
+        for (unguarded in listOf<(Map<String, Any>) -> Boolean>(
+            { (it.getValue("cert.rsaBits") as Long) < 2_048 },
+            { it["cert.key"] != "EC_P256" && (it.getValue("cert.rsaBits") as Long) < 2_048 },
+            {
+                it["cert.key"] == "ED448" && (
+                    it.getValue(
+                        "cert.rsaBits",
+                    ) as Long
+                ) < 2_048 && it["cert.isIssuer"] == true
+            },
+        )) {
+            val e = assertFailsWith<IllegalArgumentException> { values(unguarded) }
+            assertTrue(guard in e.message.orEmpty(), e.message)
+        }
+        values { it["cert.key"] != "RSA" || (it.getValue("cert.rsaBits") as Long) < 2_048 }
+        // The same in a text: RSA has to be a group of its own.
+        val bits = """"cert.rsaBits":[2048]"""
+        DistrustCondition.parse(json("""{"cert.key":[["RSA"]],$bits}""", "\"8\""))
+        for ((axes, distrusts) in listOf(
+            "{$bits}" to "\"8\"",
+            """{"cert.key":[["ED448"]],$bits}""" to "\"8\"",
+            """{"cert.key":[["RSA","ED448"]],$bits}""" to "\"8\"",
+            """{"cert.key":[["RSA"]],$bits}""" to "\"2\"",
+        )) {
+            val e = assertFailsWith<IllegalArgumentException>(axes) { DistrustCondition.parse(json(axes, distrusts)) }
+            assertTrue(guard in e.message.orEmpty(), e.message)
+        }
+    }
+
+    @Test
+    fun `condition parse refuses ranges the compiler does not write`() {
+        val day = 86_400L
+        DistrustCondition.parse(json("""{"leaf.lifetimeSeconds":[$day,${2 * day}]}""", "\"a\""))
+        DistrustCondition.parse(json("""{"leaf.notBefore":[253402300799]}"""))
+        DistrustCondition.parse(json("""{"leaf.lifetimeSeconds":[${Long.MAX_VALUE}]}"""))
+        val bad =
+            mapOf(
+                "no range" to """{"leaf.notBefore":[]}""",
+                "0" to """{"leaf.notBefore":[0]}""",
+                "a negative number" to """{"leaf.lifetimeSeconds":[-1]}""",
+                "a time after 9999" to """{"leaf.notBefore":[253402300800]}""",
+                "a number over a Long" to """{"leaf.lifetimeSeconds":[9223372036854775808]}""",
+                "a number that is not whole" to """{"leaf.lifetimeSeconds":[1.5]}""",
+                "a number as text" to """{"leaf.lifetimeSeconds":["1"]}""",
+                "a range in a group" to """{"leaf.lifetimeSeconds":[[1]]}""",
+                "ranges as text" to """{"leaf.lifetimeSeconds":"1"}""",
+                "a bool" to """{"leaf.lifetimeSeconds":[false,true]}""",
+                "a short hash" to """{"root.spkiSha256":[["${A.drop(1)}"]]}""",
+            )
+        for ((what, axes) in bad) {
+            assertFailsWith<IllegalArgumentException>(
+                what,
+            ) { DistrustCondition.parse(json(axes)) }
+        }
+        for ((what, axes) in mapOf("out of order" to "[2,1]", "twice" to "[1,1]")) {
+            assertFailsWith<IllegalArgumentException>(what) {
+                DistrustCondition.parse(json("""{"leaf.lifetimeSeconds":$axes}""", "\"a\""))
+            }
+        }
+        // Two neighbours with one answer are one range; two that are not neighbours stay.
+        assertFailsWith<IllegalArgumentException> {
+            DistrustCondition.parse(json("""{"leaf.lifetimeSeconds":[1,2]}""", "\"c\""))
+        }
+    }
+
+    @Test
+    fun `condition bounds at the ends of what a fact can be`() {
+        fun compiled(
+            fact: String,
+            literal: Long,
+            matches: (Long) -> Boolean,
+        ) = DistrustCondition.compiled("x", mapOf(fact to setOf(literal))) { matches(it.getValue(fact) as Long) }
+        val last = 253_402_300_799
+        assertTrue("[$last]" in compiled("leaf.notBefore", last) { it >= last }.toJson())
+        assertTrue("[1]" in compiled("leaf.lifetimeSeconds", 0) { it > 0 }.toJson())
+        assertTrue("[1]" in compiled("leaf.lifetimeSeconds", 0) { it == 0L }.toJson())
+        assertTrue(
+            "[${Long.MAX_VALUE}]" in compiled("leaf.lifetimeSeconds", Long.MAX_VALUE) { it == Long.MAX_VALUE }.toJson(),
+        )
+        // Always true, or never: no value is below 0, or a time after 9999.
+        assertFailsWith<IllegalArgumentException> { compiled("leaf.lifetimeSeconds", 0) { it >= 0 } }
+        assertFailsWith<IllegalArgumentException> { compiled("leaf.lifetimeSeconds", 0) { it < 0 } }
+        assertFailsWith<IllegalArgumentException> { compiled("leaf.notBefore", last) { it > last } }
+        assertFailsWith<IllegalArgumentException> {
+            compiled("leaf.lifetimeSeconds", Long.MAX_VALUE) {
+                it <=
+                    Long.MAX_VALUE
+            }
+        }
     }
 
     @Test

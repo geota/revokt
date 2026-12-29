@@ -1,0 +1,1 @@
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.key == \"RSA\" && cert.rsaBits < 2048","axes":{"cert.key":[["RSA"]],"cert.isIssuer":[false,true],"cert.rsaBits":[2048]},"distrusts":"20"}

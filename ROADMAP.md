@@ -3,7 +3,7 @@
 
 # Roadmap
 
-**Current focus**: [more CEL](#more-cel): conditions over the remaining facts, then exemptions written in CEL. Certificate Transparency (M3), CEL
+**Current focus**: [more CEL](#more-cel): conditions on the host, then exemptions written in CEL. Certificate Transparency (M3), CEL
 conditions, distrust dates (M4) and step A of M5 are built. All of them, and more CEL, come before 1.0.
 
 > [!WARNING]
@@ -29,7 +29,7 @@ follows the critical path in
 | [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 built, not released |
 | [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 built, not released |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 built, not released |
-| [More CEL](#more-cel) | Conditions over key hashes, dates and the host, and exemptions | | 🚧 key hashes built, not released |
+| [More CEL](#more-cel) | Conditions over key hashes, RSA length, dates and the host, and exemptions | | 🚧 all but the host and exemptions built, not released |
 | 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
@@ -158,8 +158,9 @@ too; revokt's trust managers do not get those. The [guide](docs/guide/certificat
 
 ## More CEL
 
-Conditions over more facts. Built: one CA's key, by its hash, so an app can block a CA before any list has it. To come: the root's key,
-a certificate's dates, RSA key length, and the host, then exemptions written in CEL. The app still needs no CEL library.
+Conditions over more facts. Built: one CA's key, by its hash, so an app can block a CA before any list has it; the root's key, RSA key
+length, and the start and lifetime of the server's certificate. To come: the host, then exemptions written in CEL. The app still needs
+no CEL library.
 The design is [condition-facts.md](docs/design/condition-facts.md).
 
 ## 1.0

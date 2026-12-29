@@ -13,6 +13,8 @@ import java.io.File
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
+import java.time.Duration
+import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -42,7 +44,10 @@ class GuideExamplesTest : GuideFixtures() {
     @Test
     fun `every block of the guide is a condition, its JSON or tested Kotlin`() {
         assertEquals(setOf("cel", "json", "kotlin"), Guide.blocks.map { it.language }.toSet())
-        assertEquals(p256 + "blocked-key", Guide.conditions.keys.toList())
+        assertEquals(
+            p256 + "blocked-key" + "root-from-a-day" + "short-rsa" + "long-lived",
+            Guide.conditions.keys.toList(),
+        )
         for ((name, c) in Guide.conditions) {
             val parsed = DistrustCondition.parse(c.json)
             assertEquals(c.json, parsed.toJson(), name)
@@ -89,11 +94,92 @@ class GuideExamplesTest : GuideFixtures() {
     /** The guide's hash of [ca]'s key, from a file. */
     private fun keyHash(ca: X509Certificate): String = keyHash(dir.resolve("ca.pem").apply { writeText(pem(ca)) })
 
-    /** The guide's condition for one CA's key, with the hash of [ca]'s in place of the made-up one. */
-    private fun blocking(ca: X509Certificate): String {
-        val shown = Regex("[0-9a-f]{64}").findAll(Guide.json("blocked-key")).map { it.value }.toList()
+    /** The guide's condition for one CA's key, or the one [name]d, with the hash of [ca]'s in place of the made-up one. */
+    private fun blocking(
+        ca: X509Certificate,
+        name: String = "blocked-key",
+    ): String {
+        val shown = Regex("[0-9a-f]{64}").findAll(Guide.json(name)).map { it.value }.toList()
         assertEquals(listOf(shown[0], shown[0]), shown, "one hash, in the expression and in the table")
-        return Guide.json("blocked-key").replace(shown.first(), keyHash(ca))
+        return Guide.json(name).replace(shown.first(), keyHash(ca))
+    }
+
+    /** From [day] days after [date] at midnight UTC until some days from now. */
+    private fun from(
+        date: String,
+        day: Long,
+    ): LongRange = Duration.between(Instant.now(), Instant.parse("${date}T00:00:00Z")).toDays() + day..CURRENT.last
+
+    /** That the guide's condition [json] refuses exactly the chains of [refused], for the condition alone. */
+    private fun assertRefuses(
+        json: String,
+        refused: List<List<X509Certificate>>,
+        works: List<List<X509Certificate>>,
+    ) = starting { policy = policy.newBuilder().distrustWhen(DistrustCondition.parse(json)).build() }.use { revokt ->
+        for ((i, chain) in refused.withIndex()) {
+            assertEquals(
+                setOf(Rule.POLICY),
+                assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), "$i").rules,
+            )
+        }
+        for ((i, chain) in works.withIndex()) {
+            assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform), "$i")
+        }
+    }
+
+    @Test
+    fun `a root is refused for certificates from a day on, and no other root is`() {
+        val (_, issuer) = clean
+        val ca = ca("New Public CA", publicRoot, keys = rsaKeys())
+        val other = ca("New Private CA", privateRoot, keys = rsaKeys())
+
+        fun server(
+            under: Ca,
+            day: Long,
+        ) = listOf(leaf(under, keys = rsaLeafKeys, days = from("2026-10-01", day)), under.certificate)
+        assertRefuses(
+            blocking(publicRoot.certificate, "root-from-a-day"),
+            refused = listOf(clean, server(ca, 2)),
+            works = listOf(server(ca, -2), server(other, 2), privateP256Ca),
+        )
+        // The hash is the root's, not that of a CA below it.
+        assertRefuses(blocking(issuer, "root-from-a-day"), refused = emptyList(), works = listOf(clean))
+    }
+
+    @Test
+    fun `a short RSA key is refused, a server's and a CA's`() {
+        val short = rsaKeys(bits = 2_047)
+        val good = ca("Public RSA CA", publicRoot, keys = rsaLeafKeys)
+        val weak = ca("Short CA", publicRoot, keys = short)
+        assertRefuses(
+            Guide.json("short-rsa"),
+            refused = listOf(listOf(leaf(good, keys = short), good.certificate), listOf(leaf(weak), weak.certificate)),
+            works = listOf(clean, publicP256Ca, p256Leaf),
+        )
+    }
+
+    @Test
+    fun `a new certificate valid for over 200 days is refused under a public root`() {
+        val public = ca("Public RSA CA", publicRoot, keys = rsaLeafKeys)
+        val private = ca("Private RSA CA", privateRoot, keys = rsaLeafKeys)
+
+        fun server(
+            under: Ca,
+            days: LongRange,
+            endsEarlier: Long = 0,
+        ) = listOf(leaf(under, keys = rsaLeafKeys, days = days, endsEarlier = endsEarlier), under.certificate)
+        assertRefuses(
+            Guide.json("long-lived"),
+            // 200 days from the start to the end are one second over the limit, which counts both.
+            refused = listOf(server(public, -1L..199L)),
+            works =
+                listOf(
+                    server(public, -1L..199L, endsEarlier = 1),
+                    server(private, -1L..397L),
+                    server(public, from("2026-03-15", -2)),
+                    clean,
+                ),
+        )
     }
 
     @Test

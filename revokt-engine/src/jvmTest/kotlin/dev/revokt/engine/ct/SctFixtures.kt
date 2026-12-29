@@ -115,7 +115,9 @@ internal object SctFixtures {
         override val isMtc = false
         override val isMtcCa = false
         override val algorithm: KeyAlgorithm? = null
+        override val rsaBits: Int? = null
         override val notBefore: Long? = null
+        override val notAfter: Long? = null
     }
 
     fun onPath(name: String): OnPath = OnPath(name.encodeToByteArray().toByteString().sha256())
